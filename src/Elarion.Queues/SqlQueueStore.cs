@@ -156,7 +156,7 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
     public async ValueTask<bool> BringForwardAsync(string name, string key, DateTimeOffset dueAt, CancellationToken ct = default) {
         ArgumentException.ThrowIfNullOrEmpty(name);
         ArgumentException.ThrowIfNullOrEmpty(key);
-        IReadOnlyCollection<string> names = catalog.Find(name) is { } queue ? [queue.Name, .. queue.Aliases] : [name];
+        var names = NamesOf(name);
         await using var store = QueueStoreCall.Open(services);
         var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
         var found = await store.Session.QueryAsync<MessageRow>(
@@ -168,6 +168,25 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
             .ConfigureAwait(false);
         Woken(store, found);
         return found.Count > 0;
+    }
+
+    private IReadOnlyCollection<string> NamesOf(string name) {
+        return catalog.Find(name) is { } queue ? [queue.Name, .. queue.Aliases] : [name];
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<MessageInfo>> FindAsync(string name, string key, CancellationToken ct = default) {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        await using var store = QueueStoreCall.Open(services);
+        var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
+        var rows = await store.Session.QueryAsync<MessageRow>(
+                $"""
+                 SELECT * FROM {store.Tables.M} WHERE key = {key} AND name {sql.In(NamesOf(name))}{TenantLabel.Matches(store.Tenant)}
+                 ORDER BY due_on_utc, id
+                 """, ct)
+            .ConfigureAwait(false);
+        return [.. rows.Select(static row => row.ToInfo())];
     }
 
     /// <inheritdoc />

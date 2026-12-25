@@ -24,4 +24,15 @@ public interface IMessageContext {
 
     /// <summary>Which attempt this is, starting at 1; the highest of a batch, and 0 outside a queue.</summary>
     int Attempt { get; }
+
+    /// <summary>
+    /// Ends the message, or the batch, on the scope's SQL session: for a <c>[NoTransaction]</c> handler that opens a
+    /// transaction of its own, so the end commits with what it writes there. Any other handler has this without a call.
+    /// </summary>
+    /// <remarks>
+    /// The handler still answers a success. When its transaction rolled back after all, the message ends as it would have
+    /// without this call.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The scope handles no message.</exception>
+    ValueTask CompleteAsync(CancellationToken ct = default);
 }

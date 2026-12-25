@@ -21,6 +21,12 @@ public sealed class MessageRun : IMessageContext {
     /// <summary>Whether the messages ended in the last run of the handler's transaction.</summary>
     public bool CompletedInTransaction { get; private set; }
 
+    /// <summary>
+    /// Whether the handler ended them itself (<see cref="IMessageContext.CompleteAsync"/>), in a transaction that may have
+    /// rolled back since.
+    /// </summary>
+    public bool CompletedByHandler { get; private set; }
+
     /// <summary>Starts the run of one message or a batch.</summary>
     /// <param name="request">The instance the queue dispatches next, which the completion stage recognises.</param>
     /// <param name="messageId">The id of the one message, or <see langword="null"/> for a batch.</param>
@@ -51,5 +57,14 @@ public sealed class MessageRun : IMessageContext {
     internal async ValueTask CompleteAsync(CancellationToken ct) {
         await _complete!(ct).ConfigureAwait(false);
         CompletedInTransaction = true;
+    }
+
+    /// <inheritdoc />
+    async ValueTask IMessageContext.CompleteAsync(CancellationToken ct) {
+        if (_complete is null)
+            throw new InvalidOperationException("IMessageContext.CompleteAsync was called where no queue handles a message.");
+
+        await _complete(ct).ConfigureAwait(false);
+        CompletedByHandler = true;
     }
 }

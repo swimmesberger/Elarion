@@ -45,6 +45,8 @@ internal sealed class QueueStoreWorker(
     // A message whose worker died so often is dead, however many attempts it has left: each one cost a process.
     internal const int LossesBeforeDead = 3;
     private static readonly TimeSpan OldTransaction = TimeSpan.FromMinutes(5);
+    // Long enough for the node of a rolling deployment that knows a new name to take its messages.
+    private static readonly TimeSpan Overdue = TimeSpan.FromMinutes(10);
 
     private readonly CancellationTokenSource _ended = new();
     private volatile WorkerLease? _lease;
@@ -52,6 +54,7 @@ internal sealed class QueueStoreWorker(
     private int _calls;
     private int _orderMissed;
     private OpenTransaction? _oldTransaction;
+    private string? _unconsumed;
 
     /// <summary>The tenant whose store it is; empty on one database and in the application's own store.</summary>
     public string Key => key;
@@ -257,6 +260,15 @@ internal sealed class QueueStoreWorker(
     public Task EndAsync(WorkerLease lease, QueueHandlerDescriptor queue, IReadOnlyList<MessageRow> messages, object request) {
         return InTransactionAsync((services, count) =>
             EndAsync(services, lease, queue, messages, request, count, CancellationToken.None));
+    }
+
+    /// <summary>Whether this worker still holds one of the messages: the transaction in which their handler ended them did not commit.</summary>
+    public async Task<bool> HoldsAnyAsync(WorkerLease lease, IReadOnlyList<MessageRow> messages) {
+        await using var scope = scopes.CreateAsyncScope();
+        return await SessionOf(scope).QueryValueAsync<bool>(
+                $"SELECT EXISTS (SELECT 1 FROM {tables.M} WHERE id {sql.In(Ids(messages))} AND worker_id = {lease.Id} AND state = 'running')",
+                CancellationToken.None)
+            .ConfigureAwait(false);
     }
 
     /// <summary>Lets a message wait for its next attempt, or makes it dead.</summary>
@@ -470,6 +482,7 @@ internal sealed class QueueStoreWorker(
                 if (Stopwatch.GetElapsedTime(repaired) >= MessageOrder.RepairInterval) {
                     await FreeBlockedAsync().ConfigureAwait(false);
                     await WarnOfOldTransactionAsync(OldTransaction).ConfigureAwait(false);
+                    await WarnOfUnconsumedAsync(Overdue).ConfigureAwait(false);
                     repaired = Stopwatch.GetTimestamp();
                 }
             }
@@ -552,6 +565,32 @@ internal sealed class QueueStoreWorker(
             "A transaction of the database session {Pid} ('{Application}', {State}) is open since {StartedAt}. While it is, PostgreSQL cannot "
             + "remove the messages that ended, and the queues get slower. End it, or keep long reads off this database.",
             oldest.Pid, oldest.ApplicationName, oldest.State, oldest.StartedOnUtc);
+    }
+
+    /// <summary>
+    /// Logs the names this application has no consumer of whose messages are due for longer than <paramref name="overdue"/>,
+    /// once for the same names: nobody would notice a message whose name was changed without an alias. One of a paused or
+    /// held queue waits for a reason.
+    /// </summary>
+    internal async Task WarnOfUnconsumedAsync(TimeSpan overdue) {
+        var now = time.GetUtcNow();
+        await using var scope = scopes.CreateAsyncScope();
+        var names = await SessionOf(scope).QueryValuesAsync<string>(
+                $"""
+                 SELECT DISTINCT m.name FROM {tables.M} m
+                 WHERE m.state = 'waiting' AND m.due_on_utc < {now - overdue} AND NOT (m.name {sql.In(catalog.Names)})
+                   AND {IsOpen(SqlStatement.Verbatim("m.queue"), now)}
+                 ORDER BY m.name LIMIT 20
+                 """, CancellationToken.None)
+            .ConfigureAwait(false);
+        var unconsumed = string.Join(", ", names);
+        if (unconsumed == (_unconsumed ?? "")) return;
+
+        _unconsumed = unconsumed;
+        if (names.Count > 0)
+            logger.LogWarning(
+                "Messages of names this application has no handler of are overdue and wait untouched: {Names}. Deploy the version that "
+                + "handles them, switch its module on, or list a renamed queue's former name in its Aliases.", unconsumed);
     }
 
     /// <summary>Lets messages wait that are blocked although none is before them, and counts them.</summary>

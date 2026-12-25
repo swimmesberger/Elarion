@@ -353,8 +353,8 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
         var single = new QueueHandlerDescriptor {
             Name = "a", Queues = ["shared"], OpenAsync = static (_, _, _) => default, DispatchAsync = static (_, _, _) => default
         };
-        Assert.Equal(["shared"], new QueueCatalog([single, single with { Name = "b" }]).Queues.Select(static queue => queue.Name));
-        Assert.Throws<InvalidOperationException>(() => new QueueCatalog([single, single with { Name = "b", BatchSize = 2 }]));
-        Assert.Throws<ArgumentException>(() => new QueueCatalog([single]).QueueOf("a", "another"));
+        Assert.Equal(["shared"], new QueueCatalog([single, single with { Name = "b" }], []).Queues.Select(static queue => queue.Name));
+        Assert.Throws<InvalidOperationException>(() => new QueueCatalog([single, single with { Name = "b", BatchSize = 2 }], []));
+        Assert.Throws<ArgumentException>(() => new QueueCatalog([single], []).QueueOf("a", "another"));
     }
 }

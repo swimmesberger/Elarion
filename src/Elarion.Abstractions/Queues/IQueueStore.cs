@@ -15,6 +15,12 @@ public interface IQueueStore {
     /// <summary>What the queue knows of the messages; one that is done or was never there is left out.</summary>
     ValueTask<IReadOnlyList<MessageInfo>> FindAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct = default);
 
+    /// <summary>
+    /// What the queue knows of the messages of <paramref name="name"/>, or of a former name of its consumer, with
+    /// <paramref name="key"/>: those that wait, run or are dead, the one due first in front.
+    /// </summary>
+    ValueTask<IReadOnlyList<MessageInfo>> FindAsync(string name, string key, CancellationToken ct = default);
+
     /// <summary>Changes when a waiting message is due.</summary>
     ValueTask<MessageChange> MoveAsync(Guid id, DateTimeOffset dueAt, CancellationToken ct = default);
 

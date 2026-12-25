@@ -34,6 +34,8 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
 - Given a handler with a transaction, when its process dies at any moment, then its writes exist once after the next run.
 - Given a batch handler, when one of its messages fails, then the writes of the call roll back, and the other messages
   are handled without it.
+- Given a handler that makes a long call first and then opens a transaction of its own, when it ends its message in that
+  transaction, then what it saves and the end are there together or not at all.
 - Given a message that kills its process each time, then it is dead after three processes, and the messages beside it are
   handled.
 - Given a handler that says a system is busy, then the message waits that long and has used no attempt.
@@ -87,7 +89,7 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
 - **FR-003**: The build MUST reject an unusable or shared queue name, a key that names no usable member, an order without a
   key, two handlers of one queue, a tuning attribute on a handler of no queue, and a handler of a batch or of dead messages
   of a type that is no queue's. A host MUST refuse to start when two consumers take one name.
-- **FR-004**: Former names MUST be readable.
+- **FR-004**: Former names MUST be readable. Overdue messages of a name the application has no handler of MUST be logged.
 
 ### Sending
 
@@ -102,8 +104,9 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
 
 - **FR-010**: `IMessageContext` MUST answer the message's id, the same in every attempt, and the attempt. Where there is
   no single message, `Id` MUST throw and say why.
-- **FR-011**: The end of a message MUST commit with its handler's transaction. A run whose messages were taken over MUST
-  change nothing.
+- **FR-011**: The end of a message MUST commit with its handler's transaction. A `[NoTransaction]` handler MUST be able to
+  end its message in a transaction it opens itself; when that one rolls back, the call's result decides as usual. A run
+  whose messages were taken over MUST change nothing.
 - **FR-012**: Success MUST end a message. An exception, an internal error and a `concurrency.*` conflict MUST be tried
   again after a growing delay, up to `MaxAttempts`. `RetryAfter` MUST wait without using an attempt. Any other error
   MUST make the message dead at once.
@@ -130,7 +133,7 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
 ### Layers
 
 - **FR-024**: A package MUST be able to register a handler by name, send under an id of its own, and find, move, cancel
-  and send again by id, with public API only. Several handlers of single messages MAY share one queue, and with it its
+  and send again by id, and find by name and key, with public API only. Several handlers of single messages MAY share one queue, and with it its
   limits, priority, weight and pause.
 - **FR-025**: It MUST be told of every end in the transaction of that end, whoever caused it.
 

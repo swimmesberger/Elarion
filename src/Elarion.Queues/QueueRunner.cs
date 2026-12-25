@@ -118,7 +118,7 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
             run.Begin(request, messages.Count == 1 && queue.BatchSize == 1 ? messages[0].Id : null,
                 messages.Max(static row => row.Attempt), token => store.EndAsync(services, lease, queue, messages, opened, count, token));
             if (await queue.DispatchAsync(services, request, stop.Token).ConfigureAwait(false) is { } error) return (request, error);
-            if (run.CompletedInTransaction) {
+            if (run.CompletedInTransaction || run.CompletedByHandler && !await store.HoldsAnyAsync(lease, messages).ConfigureAwait(false)) {
                 count.Record();
                 return (request, null);
             }

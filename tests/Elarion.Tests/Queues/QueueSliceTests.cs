@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Queues;
 using Elarion.Sql;
@@ -48,6 +49,41 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     // ---- Ending -----------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("commits")]
+    [InlineData("rolls back")]
+    [InlineData("rolls back and fails")]
+    public async Task Spec0112_FR011_AHandlerWithoutATransaction_EndsItsMessageInOneItOpens(string ending) {
+        await using var test = await fixture.StartAsync(start: false);
+        List<long> left = [];
+        test.Script.Behavior = async call => {
+            if (call.Attempt > 1) return Result.Success();
+            await using (var unit = await call.Services.GetRequiredService<IUnitOfWork>().BeginAsync(default, call.Token)) {
+                await QueueTestHost.WriteAsync(call);
+                await call.Services.GetRequiredService<IMessageContext>().CompleteAsync(call.Token);
+                if (ending == "commits") await unit.CommitAsync(call.Token);
+                else await unit.RollbackAsync(call.Token);
+            }
+
+            left.Add(await test.CountAsync("running"));
+            return ending == "rolls back and fails" ? AppError.Internal("later") : Result.Success();
+        };
+        await test.SendAsync(new FirstMessage("own", 1));
+        await test.StartWorkerAsync();
+        await test.EmptyAsync();
+
+        Assert.Equal([ending == "commits" ? 0L : 1L], left);
+        Assert.Equal(ending == "commits" ? 1 : 0, await test.Host.CountBusinessRowsAsync("own"));
+        Assert.Equal(ending == "rolls back and fails" ? 2 : 1, test.Script.Calls.Count);
+    }
+
+    [Fact]
+    public async Task Spec0112_FR011_OutsideAMessage_NothingCanBeEnded() {
+        await using var test = await fixture.StartAsync(start: false);
+        await using var scope = test.Host.CreateScope();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => scope.Get<IMessageContext>().CompleteAsync(Ct).AsTask());
+    }
 
     [Theory]
     [InlineData(StoreHost.Sql)]

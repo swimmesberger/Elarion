@@ -73,3 +73,12 @@ public sealed record QueueHandlerDescriptor {
     /// </summary>
     public Func<IServiceProvider, MessageEnd, CancellationToken, ValueTask>? EndedAsync { get; init; }
 }
+
+/// <summary>
+/// Consumers a layer knows only once the host is built, because it makes them from descriptors of its own; registered as an
+/// enumerable singleton. A layer that knows them earlier registers each <see cref="QueueHandlerDescriptor"/>.
+/// </summary>
+public interface IQueueHandlerSource {
+    /// <summary>The consumers, read once.</summary>
+    IReadOnlyList<QueueHandlerDescriptor> Handlers { get; }
+}

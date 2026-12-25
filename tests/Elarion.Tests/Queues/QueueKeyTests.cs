@@ -296,6 +296,24 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
+    public async Task Spec0112_FR024_ALayer_FindsTheMessagesOfAKey_UnderEveryNameOfTheirConsumer() {
+        await using var test = await fixture.StartAsync(start: false);
+        await using var scope = test.Host.CreateScope();
+        var store = scope.Get<IQueueStore>();
+        var ids = Enumerable.Range(0, 3).Select(static _ => Guid.CreateVersion7()).ToArray();
+        var now = DateTimeOffset.UtcNow;
+        await store.EnqueueAsync(new StoredMessage { Id = ids[0], Name = "tests.fragile", Key = "k", DueAt = now.AddHours(2), Body = "{}" }, Ct);
+        await store.EnqueueAsync(new StoredMessage { Id = ids[1], Name = "tests.fragile-before", Key = "k", DueAt = now.AddHours(1), Body = "{}" }, Ct);
+        await store.EnqueueAsync(new StoredMessage { Id = ids[2], Name = "tests.fragile", Key = "other", Body = "{}" }, Ct);
+
+        var found = await store.FindAsync("tests.fragile", "k", Ct);
+
+        Assert.Equal([ids[1], ids[0]], found.Select(static message => message.Id));
+        Assert.All(found, static message => Assert.Equal(MessageState.Waiting, message.State));
+        Assert.Empty(await store.FindAsync("tests.single", "k", Ct));
+    }
+
+    [Fact]
     public async Task Spec0112_FR009_AKey_IsBroughtForward_AndNeverPutOff() {
         await using var test = await fixture.StartAsync();
         var key = Guid.CreateVersion7();

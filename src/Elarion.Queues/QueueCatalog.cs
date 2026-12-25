@@ -16,8 +16,8 @@ internal sealed class QueueCatalog {
     /// <param name="OwnPlaces">Its places beside the shared ones, or <see langword="null"/>.</param>
     public sealed record Consumed(string Name, int BatchSize, bool ExclusiveKeys, int? OwnPlaces);
 
-    public QueueCatalog(IEnumerable<QueueHandlerDescriptor> descriptors) {
-        foreach (var descriptor in descriptors) {
+    public QueueCatalog(IEnumerable<QueueHandlerDescriptor> descriptors, IEnumerable<IQueueHandlerSource> sources) {
+        foreach (var descriptor in descriptors.Concat(sources.SelectMany(static source => source.Handlers))) {
             foreach (var name in descriptor.Aliases.Prepend(descriptor.Name))
                 if (!_byName.TryAdd(name, descriptor))
                     throw new InvalidOperationException(

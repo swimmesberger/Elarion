@@ -73,11 +73,8 @@ public sealed class QueueDeadMessageTests(QueueFixture fixture) : IClassFixture<
     [Fact]
     public async Task ATransactionThatStaysOpen_IsLoggedOnce_WithItsSession() {
         await using var test = await fixture.StartAsync(start: false);
-        var services = test.Host.Services;
         var logs = new JobLogs();
-        var store = new QueueStoreWorker("", services.GetRequiredService<IServiceScopeFactory>(), QueueDialect.PostgreSql, QueueTables.Default,
-            services.GetRequiredService<QueueCatalog>(), services.GetRequiredService<IOptionsMonitor<QueuesOptions>>(), TimeProvider.System,
-            services.GetRequiredService<QueueHints>(), logs.CreateLogger("queues"));
+        var store = StoreWorker(test, logs);
         await store.WarnOfOldTransactionAsync(TimeSpan.Zero);
         Assert.Empty(logs.Entries);
 
@@ -92,5 +89,32 @@ public sealed class QueueDeadMessageTests(QueueFixture fixture) : IClassFixture<
         var (level, _, message) = Assert.Single(logs.Entries);
         Assert.Equal(LogLevel.Warning, level);
         Assert.Contains($"session {pid} ", message);
+    }
+
+    [Fact]
+    public async Task Spec0112_FR004_OverdueMessagesNobodyHandles_AreLoggedOnce_ByName() {
+        await using var test = await fixture.StartAsync(start: false);
+        var logs = new JobLogs();
+        var store = StoreWorker(test, logs);
+        var hourAgo = DateTimeOffset.UtcNow.AddHours(-1);
+        await using (var scope = test.Host.CreateScope()) {
+            foreach (var (name, due) in new[] { ("gone.old", hourAgo), ("gone.new", DateTimeOffset.UtcNow), ("gone.paused", hourAgo), ("tests.fragile-before", hourAgo) })
+                await scope.Get<IQueueStore>().EnqueueAsync(new StoredMessage { Id = Guid.CreateVersion7(), Name = name, DueAt = due, Body = "{}" }, Ct);
+            await scope.Get<IQueueControl>().PauseAsync("gone.paused", ct: Ct);
+        }
+
+        await store.WarnOfUnconsumedAsync(TimeSpan.FromMinutes(10));
+        await store.WarnOfUnconsumedAsync(TimeSpan.FromMinutes(10));
+
+        var (level, _, message) = Assert.Single(logs.Entries);
+        Assert.Equal(LogLevel.Warning, level);
+        Assert.Contains("untouched: gone.old. ", message);
+    }
+
+    private static QueueStoreWorker StoreWorker(QueueTestHost test, JobLogs logs) {
+        var services = test.Host.Services;
+        return new QueueStoreWorker("", services.GetRequiredService<IServiceScopeFactory>(), QueueDialect.PostgreSql, QueueTables.Default,
+            services.GetRequiredService<QueueCatalog>(), services.GetRequiredService<IOptionsMonitor<QueuesOptions>>(), TimeProvider.System,
+            services.GetRequiredService<QueueHints>(), logs.CreateLogger("queues"));
     }
 }
