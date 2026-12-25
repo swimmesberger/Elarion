@@ -610,6 +610,9 @@ overrides come from the session's `Settings` returning `WebSocketConnectionSetti
 | `CloseTimeout` | `3 seconds` (how long a closing connection may take before the socket is aborted; must be positive and finite) |
 | `SingleConnectionPerPrincipal` | `false` (a new connection of a principal ends its older one on this endpoint of this node) |
 | `KeepAliveInterval` | `null` (the server's default ping interval) |
+| `KeepAliveTimeout` | `null` (how long a ping may stay unanswered before the connection ends with a failure) |
+| `MaxPendingSends` | `256` (admitted sends per connection, the one in progress included; at capacity a send throws `ClientConnectionSendQueueFullException`) |
+| `SendTimeout` | `30 seconds` (how long the client may take to accept one send before the connection ends) |
 | `IdleTimeout` | `null` (arms the codec's `OnIdleAsync`) |
 
 ### TCP endpoints (options, not config)
@@ -624,7 +627,8 @@ come from the session's `Settings` returning `TcpConnectionSettings`:
 | `MaxInboundFrameBytes` | `1 MiB` (total unconsumed wire bytes per inbound frame — prefix/header/body/trailer included) |
 | `MaxOutboundFrameBytes` | `1 MiB` (total framed wire bytes per outbound message) |
 | `InitialReadBufferBytes` / `InitialSendBufferBytes` | `8 KiB` / `4 KiB` (send buffer is pooled and trimmed after oversized frames) |
-| `MaxPendingSends` | `256` (bounded outbound admission — queued plus in-progress; at capacity a send throws `TcpSendQueueFullException`) |
+| `MaxPendingSends` | `256` (bounded outbound admission — queued plus in-progress; at capacity a send throws `ClientConnectionSendQueueFullException`) |
+| `SendTimeout` | `30 seconds` (how long the peer may take to accept one physical write before the connection ends) |
 | `ShutdownGracePeriod` | `5 seconds` (how long a closing connection may take, a message being handled included, before it is force-aborted; shutdown then awaits every connection task) |
 | `SingleConnectionPerPrincipal` | `false` (a new connection of a principal ends its older one on this endpoint of this node) |
 | `HandshakeTimeout` | `10 seconds` (framed application authentication deadline) |

@@ -377,7 +377,9 @@ over a connection; the sink (`SendAsync`/`InvokeAsync`) is for conversation traf
 `sink.CloseAsync(ClientConnectionCloseReason.Revoked)` (or `Requested`, `Replaced`) on any transport: no further message
 is handled, and a client that does not answer is cut off after the close timeout. `OnClosedAsync` and
 `OnDisconnectedAsync` receive a `ClientConnectionEnd`: `CloseReason`, `Failure`, or neither when the client left. For
-devices, set `o.SingleConnectionPerPrincipal = true` on the endpoint: a device that reconnects replaces its dead connection.
+devices, set `o.SingleConnectionPerPrincipal = true` on the endpoint: a device that reconnects replaces its dead connection;
+and `o.KeepAliveInterval` with `o.KeepAliveTimeout`, so that a device without power is noticed. On every adapter a send beyond
+`MaxPendingSends` throws `ClientConnectionSendQueueFullException`, and one nobody takes within `SendTimeout` ends the link.
 
 Raw TCP devices use `Elarion.Connections.Tcp` — same authenticator/codec seams over
 `AddElarionTcpConnectionListener/Dialer<THandler>` (or `TcpConnectionEndpoints.Apply*` for
@@ -387,7 +389,7 @@ so you don't: optional **TLS before framing** (`o.Tls = new TcpServerTlsOptions/
 authentication** (register the ticket anonymous, then `registry.PromoteAsync(connectionId, identity)` —
 one-way, exactly once, authenticated tickets always need a `PrincipalId`; client-event subscriptions drop
 so the peer resubscribes), **bounded backpressure** (`MaxPendingSends` admission throws
-`TcpSendQueueFullException` at capacity; a completed send means the frame was physically written; FIFO by
+`ClientConnectionSendQueueFullException` at capacity; a completed send means the frame was physically written; FIFO by
 admission order, so "reply, then follow-ups" is just admitting them in order from one codec/actor turn),
 and **deterministic shutdown** (`ShutdownGracePeriod`, then abort — no leaked connection tasks). For
 request/reply into the device, correlate with

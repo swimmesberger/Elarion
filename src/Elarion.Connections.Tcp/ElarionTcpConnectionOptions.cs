@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Connections;
 using System.Net;
 
 namespace Elarion.Connections.Tcp;
@@ -48,11 +49,18 @@ public class ElarionTcpConnectionOptions {
 
     /// <summary>
     /// The maximum outbound sends admitted per connection at once — queued plus in-progress (default 256).
-    /// At capacity a send fails deterministically with <see cref="TcpSendQueueFullException"/> before any
+    /// At capacity a send fails deterministically with <see cref="ClientConnectionSendQueueFullException"/> before any
     /// frame memory is allocated; admitted conversation/RPC frames are never silently dropped. This bounds
     /// the waiter population a slow or stalled peer can accumulate.
     /// </summary>
     public int MaxPendingSends { get; set; } = 256;
+
+    /// <summary>
+    /// How long the peer may take to accept one physical write (default 30 s) before the connection ends with a
+    /// <see cref="TimeoutException"/>; <see cref="Timeout.InfiniteTimeSpan"/> waits as long as TCP does. Time spent queued
+    /// behind other sends does not count.
+    /// </summary>
+    public TimeSpan SendTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// How long a closing connection may take: the message being handled finishes and the admitted outbound sends drain

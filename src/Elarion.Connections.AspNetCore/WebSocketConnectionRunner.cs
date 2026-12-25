@@ -47,16 +47,21 @@ internal static class WebSocketConnectionRunner {
 
         var overrides = session.Settings;
         var closeTimeout = overrides?.CloseTimeout ?? options.CloseTimeout;
-        ElarionConnectionSocketOptions.ValidateCloseTimeout(closeTimeout);
+        var keepAliveTimeout = overrides?.KeepAliveTimeout ?? options.KeepAliveTimeout;
+        var maxPendingSends = overrides?.MaxPendingSends ?? options.MaxPendingSends;
+        var sendTimeout = overrides?.SendTimeout ?? options.SendTimeout;
+        ElarionConnectionSocketOptions.ValidateBounds(closeTimeout, keepAliveTimeout, maxPendingSends, sendTimeout);
 
         using var socket = await context.WebSockets.AcceptWebSocketAsync(new WebSocketAcceptContext {
             SubProtocol = subprotocol,
-            KeepAliveInterval = overrides?.KeepAliveInterval ?? options.KeepAliveInterval
+            KeepAliveInterval = overrides?.KeepAliveInterval ?? options.KeepAliveInterval,
+            KeepAliveTimeout = keepAliveTimeout
         });
         using var reader = new WebSocketMessageReader(
             socket, overrides?.MaxMessageBytes ?? options.MaxMessageBytes,
             overrides?.ReceiveBufferBytes ?? options.ReceiveBufferBytes);
-        using var lifetime = new WebSocketConnectionLifetime(socket, closeTimeout, timeProvider, logger);
+        using var lifetime = new WebSocketConnectionLifetime(
+            socket, closeTimeout, maxPendingSends, sendTimeout, timeProvider, logger);
         // Registered per connection rather than kept in a set: a host that stops while the handshake runs is covered,
         // and so is one that stopped since the check above, because the callback then runs at once.
         using var onStopping = stopping.UnsafeRegister(

@@ -124,6 +124,31 @@ The first name of the endpoint's own list that the client offers is selected, an
 `WebSocketClientConnection` show it as `Subprotocol`, so a session can create the codec of that version. A client that
 offers none of them is refused with `400` before the handler runs. An endpoint without the list selects none.
 
+## Clients that do not read or are gone
+
+A client that stops reading, or whose power was cut, does not close anything. Three limits of the endpoint keep it from
+costing the server more than it should:
+
+| Option | What happens |
+| --- | --- |
+| `MaxPendingSends` (256) | Sends beyond this number of waiting ones, the one in progress included, fail at once with `ClientConnectionSendQueueFullException`; nothing of them is queued. |
+| `SendTimeout` (30 s) | A send the client does not take within this time ends the connection with a `TimeoutException`. |
+| `KeepAliveTimeout` (off) | A ping that stays unanswered this long ends the connection with a failure. |
+
+Turn on `KeepAliveTimeout` for devices. Without it the server learns of a cut power only when a send fails, which can take
+minutes. The connection ends at the latest one `KeepAliveInterval` and one `KeepAliveTimeout` after the device was gone,
+so set both:
+
+```csharp
+app.MapElarionConnectionSocket<GatewaySocketHandler>("/gateway/ws", o => {
+    o.SingleConnectionPerPrincipal = true;
+    o.KeepAliveInterval = TimeSpan.FromSeconds(20);
+    o.KeepAliveTimeout = TimeSpan.FromSeconds(10);
+});
+```
+
+WebSocket clients answer pings without code of their own as long as they read.
+
 ## Closing and shutdown
 
 `CloseAsync(reason)` on the connection sends a close frame whose status says why, stops the dispatch of messages, and
@@ -153,7 +178,7 @@ handshake, codec, and close path — see [Simulation & testing](/docs/capabiliti
 Settings can vary **per connection on one route**: `CreateSessionAsync(HttpContext, …)` resolves the
 binding configuration from the upgrade request (route values, query, headers) before the socket is
 accepted, and the session's `Settings` returns `WebSocketConnectionSettings` (size cap, idle window,
-keep-alive interval, close timeout, transport tag — nulls inherit the endpoint options). And where the
+keep-alive interval and timeout, send limits, close timeout, transport tag — nulls inherit the endpoint options). And where the
 [TCP adapter](/docs/capabilities/connections/tcp) needs a runtime endpoint manager (ports are OS
 resources), WebSocket **bindings-as-data are just routing**: map one wildcard route
 (`/gateway/{binding}/ws`) and let `CreateSessionAsync` consult the binding row per connection — an

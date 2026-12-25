@@ -79,7 +79,7 @@ internal static class TcpEndpointLoops {
         }
         finally {
             listener.Stop();
-            await ShutDownConnectionsAsync(live, running.Keys, options.ShutdownGracePeriod, timeProvider);
+            await ShutDownConnectionsAsync(live, running.Keys, timeProvider);
         }
     }
 
@@ -110,7 +110,7 @@ internal static class TcpEndpointLoops {
                     await run.WaitAsync(ct);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) {
-                    await ShutDownConnectionsAsync(live, [run], options.ShutdownGracePeriod, timeProvider);
+                    await ShutDownConnectionsAsync(live, [run], timeProvider);
                     return;
                 }
 
@@ -149,7 +149,9 @@ internal static class TcpEndpointLoops {
     // connection runs its ordered teardown (codec close, unregistration, disposal) before the endpoint
     // loop returns — the registry is empty of this endpoint's connections when stop completes.
     private static async Task ShutDownConnectionsAsync(
-        TcpLiveConnectionSet live, IEnumerable<Task> running, TimeSpan gracePeriod, TimeProvider timeProvider) {
+        TcpLiveConnectionSet live, IEnumerable<Task> running, TimeProvider timeProvider) {
+        // Read first: a connection that ends leaves the set.
+        var gracePeriod = live.LongestGracePeriod();
         live.RequestGracefulCloseAll();
         var runners = Task.WhenAll(running);
         try {

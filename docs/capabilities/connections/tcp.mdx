@@ -225,7 +225,7 @@ application `HandshakeTimeout` that follows it.
 
 Each connection's outbound leg is a **bounded FIFO pipeline**: up to `MaxPendingSends` (256 default)
 sends may be admitted at once — queued *plus* in-progress — and at capacity a send fails immediately
-with `TcpSendQueueFullException` before any frame memory is allocated. Admitted sends are never
+with `ClientConnectionSendQueueFullException` before any frame memory is allocated. Admitted sends are never
 silently dropped; saturation is always that deterministic fault, so a slow device produces visible
 backpressure instead of an unbounded waiter population. A send that **completes** means its complete
 frame was physically written to the stream — never merely queued. Under contention the drainer
@@ -236,6 +236,10 @@ picked up withdraws it (nothing is emitted, the slot frees); a frame the drainer
 completes regardless (the batch write is connection-owned — like bytes already on the wire);
 cancellation or an I/O failure *during* an inline physical write aborts the connection, because a
 partial frame may have corrupted stream boundaries — at-most-once covers loss, never corruption.
+
+A peer that takes no bytes for `SendTimeout` (30 s default) ends the connection with a `TimeoutException`, and every
+waiting send faults with `ClientConnectionClosedException`. The time counts per physical write, not from the moment a send
+was queued.
 
 ## Deterministic close and endpoint shutdown
 

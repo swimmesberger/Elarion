@@ -9,7 +9,7 @@ namespace Elarion.Connections.Tcp;
 /// <summary>
 /// The connection's bounded FIFO outbound pipeline: admission is count-bounded
 /// (<see cref="ElarionTcpConnectionOptions.MaxPendingSends"/>, in-progress work included) and fails
-/// deterministically with <see cref="TcpSendQueueFullException"/> at capacity; one writer at a time frames
+/// deterministically with <see cref="ClientConnectionSendQueueFullException"/> at capacity; one writer at a time frames
 /// into a pooled, budget-capped buffer and performs the physical stream write, so a send's completion means
 /// its complete frame reached the stream — never merely "queued".
 /// </summary>
@@ -36,6 +36,7 @@ internal sealed class TcpOutboundWriter : IDisposable {
     private readonly BoundedArrayBufferWriter _frameBuffer;
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TcpConnectionLifetime _lifetime;
+    private readonly SendDeadline _deadline;
     private readonly string _connectionId;
     private readonly string _transport;
     private readonly int _maxPendingSends;
@@ -49,7 +50,8 @@ internal sealed class TcpOutboundWriter : IDisposable {
 
     public TcpOutboundWriter(
         Stream stream, TcpMessageFramer framer, int initialBufferBytes, int maxFrameBytes,
-        int maxPendingSends, string connectionId, string transport, TcpConnectionLifetime lifetime) {
+        int maxPendingSends, string connectionId, string transport, TcpConnectionLifetime lifetime,
+        TimeSpan sendTimeout, TimeProvider timeProvider) {
         _stream = stream;
         _framer = framer;
         _flushThresholdBytes = Math.Min(FlushThresholdBytes, maxFrameBytes);
@@ -61,6 +63,7 @@ internal sealed class TcpOutboundWriter : IDisposable {
         _connectionId = connectionId;
         _transport = transport;
         _lifetime = lifetime;
+        _deadline = new SendDeadline(sendTimeout, timeProvider, () => _lifetime.Abort(_deadline!.Failure!));
     }
 
     /// <summary>Resolves once the writer is closed and every admitted send has settled.</summary>
@@ -78,7 +81,7 @@ internal sealed class TcpOutboundWriter : IDisposable {
 
             if (_pending >= _maxPendingSends) {
                 TcpConnectionTelemetry.RecordOutboundSaturated(_transport);
-                throw new TcpSendQueueFullException(_connectionId, _maxPendingSends);
+                throw new ClientConnectionSendQueueFullException(_connectionId, _maxPendingSends);
             }
 
             _pending++;
@@ -137,7 +140,7 @@ internal sealed class TcpOutboundWriter : IDisposable {
 
             if (_pending >= _maxPendingSends) {
                 TcpConnectionTelemetry.RecordOutboundSaturated(_transport);
-                throw new TcpSendQueueFullException(_connectionId, _maxPendingSends);
+                throw new ClientConnectionSendQueueFullException(_connectionId, _maxPendingSends);
             }
 
             _pending++;
@@ -243,17 +246,34 @@ internal sealed class TcpOutboundWriter : IDisposable {
         }
 
         try {
-            await _stream.WriteAsync(_frameBuffer.WrittenMemory, ct);
+            await WriteWithinDeadlineAsync(ct);
             return (null, false);
         }
         catch (OperationCanceledException cancelled) {
             return (cancelled, Fatal: true);
         }
         catch (Exception ioFailure) {
-            return (new ClientConnectionClosedException(_connectionId, ioFailure), Fatal: true);
+            return (new ClientConnectionClosedException(_connectionId, _deadline.Failure ?? ioFailure), Fatal: true);
         }
         finally {
             _frameBuffer.Trim();
+        }
+    }
+
+    // Not async: a write that completes at once, the usual case, costs neither a state machine nor a look at the clock.
+    private ValueTask WriteWithinDeadlineAsync(CancellationToken ct) {
+        var write = _stream.WriteAsync(_frameBuffer.WrittenMemory, ct);
+        return write.IsCompleted ? write : AwaitWithinDeadlineAsync(write);
+    }
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    private async ValueTask AwaitWithinDeadlineAsync(ValueTask write) {
+        _deadline.Start();
+        try {
+            await write;
+        }
+        finally {
+            _deadline.Stop();
         }
     }
 
@@ -294,6 +314,7 @@ internal sealed class TcpOutboundWriter : IDisposable {
     }
 
     public void Dispose() {
+        _deadline.Dispose();
         _frameBuffer.Dispose();
     }
 
@@ -351,10 +372,10 @@ internal sealed class TcpOutboundWriter : IDisposable {
 
             Exception? error = null;
             try {
-                await _stream.WriteAsync(_frameBuffer.WrittenMemory, CancellationToken.None);
+                await WriteWithinDeadlineAsync(CancellationToken.None);
             }
             catch (Exception ioFailure) {
-                error = new ClientConnectionClosedException(_connectionId, ioFailure);
+                error = new ClientConnectionClosedException(_connectionId, _deadline.Failure ?? ioFailure);
             }
             finally {
                 _frameBuffer.Trim();

@@ -42,15 +42,16 @@ public sealed class WebSocketClientConnection : IClientConnectionSink {
         _protocol ?? throw new InvalidOperationException("The connection's protocol is not attached yet.");
 
     /// <summary>Sends one text frame; at-most-once, faults with
-    /// <see cref="ClientConnectionClosedException"/> when the socket is gone or closing.</summary>
+    /// <see cref="ClientConnectionClosedException"/> when the socket is gone or closing, and with
+    /// <see cref="ClientConnectionSendQueueFullException"/> when
+    /// <see cref="ElarionConnectionSocketOptions.MaxPendingSends"/> sends already wait for the client.</summary>
     public ValueTask SendTextAsync(string message, CancellationToken ct = default) {
         ArgumentNullException.ThrowIfNull(message);
         return _lifetime.SendAsync(
             Connection.ConnectionId, Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, ct);
     }
 
-    /// <summary>Sends one binary frame; at-most-once, faults with
-    /// <see cref="ClientConnectionClosedException"/> when the socket is gone or closing.</summary>
+    /// <summary>Sends one binary frame; faults as <see cref="SendTextAsync"/> does.</summary>
     public ValueTask SendBinaryAsync(ReadOnlyMemory<byte> message, CancellationToken ct = default) {
         return _lifetime.SendAsync(Connection.ConnectionId, message, WebSocketMessageType.Binary, ct);
     }

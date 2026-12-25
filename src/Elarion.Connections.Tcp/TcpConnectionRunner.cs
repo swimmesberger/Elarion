@@ -97,8 +97,13 @@ internal static class TcpConnectionRunner {
             var readBufferBytes = overrides?.InitialReadBufferBytes ?? options.InitialReadBufferBytes;
             var sendBufferBytes = overrides?.InitialSendBufferBytes ?? options.InitialSendBufferBytes;
             var tls = overrides?.Tls ?? options.Tls;
+            var sendTimeout = overrides?.SendTimeout ?? options.SendTimeout;
+            var gracePeriod = overrides?.ShutdownGracePeriod ?? options.ShutdownGracePeriod;
             ValidateResolvedSettings(
                 framer, maxMessageBytes, maxOutboundMessageBytes, readBufferBytes, sendBufferBytes, maxPendingSends);
+            SendDeadline.Validate(sendTimeout, nameof(sendTimeout));
+            ArgumentOutOfRangeException.ThrowIfLessThan(gracePeriod, TimeSpan.Zero);
+            lifetime.GracePeriod = gracePeriod;
             applyNoDelay?.Invoke(overrides?.NoDelay ?? options.NoDelay);
             stream = await UpgradeToTlsAsync(stream, peer, tls, options, timeProvider, lifetime.ReceiveToken);
             tlsStream = stream as SslStream;
@@ -134,7 +139,7 @@ internal static class TcpConnectionRunner {
             };
             writer = new TcpOutboundWriter(
                 stream, framer, sendBufferBytes, maxOutboundMessageBytes, maxPendingSends,
-                identity.ConnectionId, transportTag, lifetime);
+                identity.ConnectionId, transportTag, lifetime, sendTimeout, timeProvider);
             lifetime.AttachWriter(writer);
             var connection = new TcpClientConnection(identity, writer, lifetime, defaultInvokeTimeout);
             connection.AttachProtocol(session.CreateProtocol(connection));
@@ -142,7 +147,7 @@ internal static class TcpConnectionRunner {
             var registration = new ClientConnectionRegistration {
                 // The options object stands for the endpoint: each one has its own.
                 SinglePerPrincipalScope = options.SingleConnectionPerPrincipal ? options : null,
-                CloseTimeout = options.ShutdownGracePeriod
+                CloseTimeout = gracePeriod
             };
             var ownsRegistration = false;
             try {
@@ -189,7 +194,7 @@ internal static class TcpConnectionRunner {
                     // connection ended before observers do — its pending invokes and conversation waiters
                     // must fault, not hang. Then unregister must run even when the token is already
                     // cancelled — observers tear down subscriptions and presence.
-                    await SettleOutboundAsync(writer, lifetime, options.ShutdownGracePeriod, timeProvider);
+                    await SettleOutboundAsync(writer, lifetime, gracePeriod, timeProvider);
                     await NotifyClosedSafelyAsync(connection, lifetime.End!, logger);
                     await registry.UnregisterAsync(identity.ConnectionId, lifetime.End!, CancellationToken.None);
                     TcpConnectionTelemetry.RecordClosed(transportTag, lifetime.WasForced);

@@ -830,7 +830,7 @@ public sealed class TcpConnectionAdapterTests {
     /// for tests that exercise the outbound path without a full connection lifecycle.</summary>
     internal static (TcpClientConnection Connection, TcpConnectionLifetime Lifetime) CreateStandaloneConnection(
         Stream stream, TcpMessageFramer framer, int initialSendBufferBytes, int maxOutboundMessageBytes,
-        int maxPendingSends = 8) {
+        int maxPendingSends = 8, TimeSpan? sendTimeout = null, TimeProvider? timeProvider = null) {
         var identity = new ClientConnection {
             ConnectionId = "standalone",
             Transport = "test",
@@ -840,7 +840,8 @@ public sealed class TcpConnectionAdapterTests {
         var lifetime = new TcpConnectionLifetime(stream, TimeSpan.FromSeconds(5), TimeProvider.System);
         var writer = new TcpOutboundWriter(
             stream, framer, initialSendBufferBytes, maxOutboundMessageBytes, maxPendingSends,
-            identity.ConnectionId, identity.Transport, lifetime);
+            identity.ConnectionId, identity.Transport, lifetime, sendTimeout ?? Timeout.InfiniteTimeSpan,
+            timeProvider ?? TimeProvider.System);
         lifetime.AttachWriter(writer);
         return (new TcpClientConnection(identity, writer, lifetime, null), lifetime);
     }

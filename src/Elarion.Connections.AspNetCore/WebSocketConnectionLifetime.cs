@@ -22,12 +22,15 @@ internal sealed class WebSocketConnectionLifetime : IDisposable {
     private readonly Lock _gate = new();
     private readonly WebSocket _socket;
     private readonly TimeSpan _closeTimeout;
+    private readonly int _maxPendingSends;
+    private readonly SendDeadline _sendDeadline;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger _logger;
     private readonly SemaphoreSlim _sendTurn = new(1, 1);
     private readonly CancellationTokenSource _connectionCts = new();
     private readonly TaskCompletionSource _closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _codecIdle = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _pendingSends;
     private Task _closeFrame = Task.CompletedTask;
     private ITimer? _deadline;
     private ClientConnectionEnd? _end;
@@ -35,11 +38,14 @@ internal sealed class WebSocketConnectionLifetime : IDisposable {
     private bool _disposed;
 
     public WebSocketConnectionLifetime(
-        WebSocket socket, TimeSpan closeTimeout, TimeProvider timeProvider, ILogger logger) {
+        WebSocket socket, TimeSpan closeTimeout, int maxPendingSends, TimeSpan sendTimeout, TimeProvider timeProvider,
+        ILogger logger) {
         _socket = socket;
         _closeTimeout = closeTimeout;
         _timeProvider = timeProvider;
         _logger = logger;
+        _maxPendingSends = maxPendingSends;
+        _sendDeadline = new SendDeadline(sendTimeout, timeProvider, OnSendExpired);
     }
 
     /// <summary>The token of the codec, the observers and the handshake: cancelled when the link is lost or when the
@@ -132,12 +138,46 @@ internal sealed class WebSocketConnectionLifetime : IDisposable {
             if (_end is not null || _socket.State != WebSocketState.Open)
                 throw new ClientConnectionClosedException(connectionId);
 
+            if (_pendingSends >= _maxPendingSends)
+                throw new ClientConnectionSendQueueFullException(connectionId, _maxPendingSends);
+
+            _pendingSends++;
             turn = _sendTurn.WaitAsync(ct);
         }
 
-        await turn;
         try {
-            await _socket.SendAsync(payload, type, true, ct);
+            await turn;
+            await SendInTurnAsync(connectionId, payload, type, ct);
+        }
+        finally {
+            lock (_gate) {
+                _pendingSends--;
+            }
+        }
+    }
+
+    private async ValueTask SendInTurnAsync(
+        string connectionId, ReadOnlyMemory<byte> payload, WebSocketMessageType type, CancellationToken ct) {
+        try {
+            var send = _socket.SendAsync(payload, type, true, ct);
+            if (send.IsCompleted) {
+                await send;
+                return;
+            }
+
+            _sendDeadline.Start();
+            try {
+                await send;
+            }
+            finally {
+                _sendDeadline.Stop();
+            }
+
+            // Kestrel completes a write that waited when its connection is aborted, as if the client had taken it.
+            if (_socket.State == WebSocketState.Aborted)
+                throw new ClientConnectionClosedException(connectionId,
+                    (Exception?)_sendDeadline.Failure
+                    ?? new WebSocketException(WebSocketError.ConnectionClosedPrematurely));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             // A cancelled WebSocket send leaves the socket in an indeterminate state — abort it so the receive loop
@@ -148,7 +188,7 @@ internal sealed class WebSocketConnectionLifetime : IDisposable {
         catch (Exception failure) when (failure is WebSocketException or ObjectDisposedException
                                             or OperationCanceledException) {
             // Without the caller's cancellation an OperationCanceledException is how an aborted socket ends a send.
-            throw new ClientConnectionClosedException(connectionId, failure);
+            throw new ClientConnectionClosedException(connectionId, _sendDeadline.Failure ?? failure);
         }
         finally {
             _sendTurn.Release();
@@ -161,6 +201,7 @@ internal sealed class WebSocketConnectionLifetime : IDisposable {
             _deadline?.Dispose();
         }
 
+        _sendDeadline.Dispose();
         _connectionCts.Dispose();
     }
 
@@ -183,6 +224,12 @@ internal sealed class WebSocketConnectionLifetime : IDisposable {
         _deadline ??= _timeProvider.CreateTimer(
             static state => ((WebSocketConnectionLifetime)state!).ForceDown(), this, _closeTimeout,
             Timeout.InfiniteTimeSpan);
+    }
+
+    // A part of the frame may be on the wire, so nothing else can be said on this socket, a close frame included.
+    private void OnSendExpired() {
+        TryClose(ClientConnectionEnd.Failed(_sendDeadline.Failure!), WebSocketCloseStatus.EndpointUnavailable, "");
+        ForceDown();
     }
 
     // The socket first: the token's callbacks are the application's and may take their time.

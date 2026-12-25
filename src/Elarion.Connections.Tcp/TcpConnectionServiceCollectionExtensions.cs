@@ -1,3 +1,4 @@
+using Elarion.Connections;
 using Elarion.Connections.Tcp;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -81,6 +82,7 @@ public static class TcpConnectionServiceCollectionExtensions {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.InitialSendBufferBytes, 0);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaxPendingSends, 0);
         ArgumentOutOfRangeException.ThrowIfLessThan(options.ShutdownGracePeriod, TimeSpan.Zero);
+        SendDeadline.Validate(options.SendTimeout, nameof(options.SendTimeout));
         if (options.InitialReadBufferBytes > options.MaxInboundFrameBytes)
             throw new ArgumentOutOfRangeException(nameof(options.InitialReadBufferBytes),
                 "InitialReadBufferBytes cannot exceed MaxInboundFrameBytes.");

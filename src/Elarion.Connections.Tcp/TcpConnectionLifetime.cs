@@ -17,7 +17,7 @@ internal sealed class TcpConnectionLifetime : IDisposable {
     private readonly CancellationTokenSource _receiveCts = new();
     private readonly CancellationTokenSource _connectionCts = new();
     private readonly CancellationTokenRegistration _hostStopping;
-    private readonly TimeSpan _gracePeriod;
+    private TimeSpan _gracePeriod;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger _logger;
     private readonly IDisposable _transport;
@@ -80,6 +80,20 @@ internal sealed class TcpConnectionLifetime : IDisposable {
         get {
             lock (_gate) {
                 return _forced;
+            }
+        }
+    }
+
+    /// <summary>How long the end may take. The session of a connection may change it while the connection is open.</summary>
+    public TimeSpan GracePeriod {
+        get {
+            lock (_gate) {
+                return _gracePeriod;
+            }
+        }
+        set {
+            lock (_gate) {
+                _gracePeriod = value;
             }
         }
     }

@@ -18,6 +18,11 @@ minor releases may include breaking changes.
   and the observers learn how a connection ended from a `ClientConnectionEnd`, and the metric `connection.closed` carries
   it as `elarion.connection.end`. A stopping host closes its connections as soon as it begins to stop, instead of waiting
   its whole shutdown timeout for WebSocket clients, and refuses new WebSockets with `503` and `Retry-After`.
+- **A client that does not read or is gone has a limited cost** (`Elarion.Connections.AspNetCore`,
+  `Elarion.Connections.Tcp`, spec 0110): a WebSocket endpoint admits `MaxPendingSends` sends per connection, 256 by default,
+  and refuses more at once; on both adapters a send that is not taken within `SendTimeout`, 30 seconds by default, ends the
+  connection; `KeepAliveTimeout` on a WebSocket endpoint ends a connection whose client answers no ping. All of them, and
+  TCP's `ShutdownGracePeriod`, can be set per connection.
 - **A refused WebSocket learns why, and subprotocols are negotiated** (`Elarion.Connections.AspNetCore`, spec 0110):
   `WebSocketConnectionAdmission.Refuse(status, retryAfter)` answers the upgrade request with a status from 400 to 599 and
   `Retry-After`, together with the headers the handler set. `ElarionConnectionSocketOptions.Subprotocols` lists what an
@@ -1675,6 +1680,9 @@ minor releases may include breaking changes.
 - **`WebSocketConnectionHandler.CreateSessionAsync` returns a `WebSocketConnectionAdmission`** (spec 0110) **[BREAKING]**.
   Change the return type to `ValueTask<WebSocketConnectionAdmission>` and return the session as before; write
   `WebSocketConnectionAdmission.Refuse(StatusCodes.Status403Forbidden)` where the handler returned `null`.
+- **`TcpSendQueueFullException` is `ClientConnectionSendQueueFullException`** (`Elarion.Abstractions.Connections`, spec 0110)
+  **[BREAKING]**, because the WebSocket adapter throws it too. A send that waits longer than 30 seconds for its client now
+  ends the connection; set `SendTimeout` to `Timeout.InfiniteTimeSpan` for the former behaviour.
 - **The connection contracts say how a connection ended** (spec 0110, ADR-0268) **[BREAKING]**. Write instead:
   `IClientConnectionProtocol.OnClosedAsync(connection, ClientConnectionEnd end, ct)` for `(connection, Exception? reason, ct)`,
   where `end.Failure` is the former `reason`; `IClientConnectionObserver.OnDisconnectedAsync(connection, end, ct)`;

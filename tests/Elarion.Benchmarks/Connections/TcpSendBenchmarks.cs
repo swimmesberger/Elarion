@@ -103,7 +103,8 @@ public class TcpSendBenchmarks {
         _saturatedLifetime = new TcpConnectionLifetime(blocked, TimeSpan.FromSeconds(5), TimeProvider.System);
         var writer = new TcpOutboundWriter(
             blocked, _framer, 4 * 1024, 64 * 1024, 1,
-            identity.ConnectionId, identity.Transport, _saturatedLifetime);
+            identity.ConnectionId, identity.Transport, _saturatedLifetime, TimeSpan.FromSeconds(30),
+            TimeProvider.System);
         _saturatedLifetime.AttachWriter(writer);
         _saturatedSink = new TcpClientConnection(identity, writer, _saturatedLifetime, null);
         _saturatedSend = _saturatedSink.SendBinaryAsync(_payload).AsTask();
@@ -257,7 +258,7 @@ public class TcpSendBenchmarks {
             try {
                 await _saturatedSink.SendBinaryAsync(_payload);
             }
-            catch (TcpSendQueueFullException) {
+            catch (ClientConnectionSendQueueFullException) {
                 rejections++;
             }
 

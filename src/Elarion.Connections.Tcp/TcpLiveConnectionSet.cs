@@ -26,6 +26,16 @@ internal sealed class TcpLiveConnectionSet {
             lifetime.RequestGracefulClose(ClientConnectionCloseReason.ServerStopping);
     }
 
+    /// <summary>The longest time one of the live connections may take to end.</summary>
+    public TimeSpan LongestGracePeriod() {
+        var longest = TimeSpan.Zero;
+        foreach (var lifetime in _live.Keys)
+            if (lifetime.GracePeriod > longest)
+                longest = lifetime.GracePeriod;
+
+        return longest;
+    }
+
     /// <summary>Force-aborts every remaining connection's raw transport so blocked I/O fails immediately.</summary>
     public void AbortAll() {
         foreach (var lifetime in _live.Keys) lifetime.ForceDown();

@@ -129,7 +129,7 @@ public sealed class TcpConnectionLifecycleTests {
         var framedBeforeRejection = framer.WriteCalls;
 
         var saturated = async () => await connection.SendBinaryAsync(new byte[] { 3 }, ct);
-        var rejection = await saturated.Should().ThrowAsync<TcpSendQueueFullException>();
+        var rejection = await saturated.Should().ThrowAsync<ClientConnectionSendQueueFullException>();
         rejection.Which.Capacity.Should().Be(2);
         framer.WriteCalls.Should().Be(framedBeforeRejection);
 
@@ -403,7 +403,7 @@ public sealed class TcpConnectionLifecycleTests {
         var third = connection.SendTextAsync("w-2", ct).AsTask();
         var saturated = async () => await connection.SendBinaryAsync(
             "w-3", static (s, o) => o.Write(Encoding.UTF8.GetBytes(s)), ct);
-        await saturated.Should().ThrowAsync<TcpSendQueueFullException>();
+        await saturated.Should().ThrowAsync<ClientConnectionSendQueueFullException>();
 
         stream.ReleaseAll();
         await Task.WhenAll(first, second, third).WaitAsync(ct);
@@ -478,7 +478,7 @@ public sealed class TcpConnectionLifecycleTests {
 
     /// <summary>A write-side stream whose writes block until released — the barrier the writer tests use
     /// instead of sleeps. Reads never complete (these tests drive the outbound leg only).</summary>
-    private sealed class GatedWriteStream : Stream {
+    internal sealed class GatedWriteStream : Stream {
         private readonly Lock _gate = new();
         private readonly Queue<PendingWrite> _entered = new();
         private readonly List<byte[]> _completed = [];
