@@ -189,7 +189,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
         // Such a transaction cannot see whether another message is before it, so it is blocked until the worker looks.
         Assert.Equal(1, await test.CountAsync("blocked"));
         await using (var scope = test.Host.CreateScope())
-            Assert.Equal(1, await MessageOrder.FreeBlockedAsync(scope.Session, Ct));
+            Assert.Equal(1, await MessageOrder.FreeBlockedAsync(scope.Session, QueueDialect.PostgreSql, QueueTables.Default, Ct));
         await test.StartWorkerAsync();
         await test.EmptyAsync();
         Assert.Equal([1], test.Numbers("snapshot"));

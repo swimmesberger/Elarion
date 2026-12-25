@@ -2,8 +2,12 @@ namespace Elarion.Abstractions.Queues;
 
 /// <summary>
 /// The untyped side of the queue (ADR-0268, point 11), for a package that builds a layer on it. Every call runs on the
-/// scope's SQL session.
+/// scope's SQL session, and one in a tenant finds the messages of that tenant only.
 /// </summary>
+/// <remarks>
+/// Where the host keeps a store per tenant, a call works on the store of the scope's tenant, and one in no tenant on the
+/// application's own.
+/// </remarks>
 public interface IQueueStore {
     /// <summary>Writes a message under an id of the caller.</summary>
     ValueTask<EnqueuedMessage> EnqueueAsync(StoredMessage message, CancellationToken ct = default);
@@ -35,6 +39,12 @@ public sealed record StoredMessage {
 
     /// <summary>The name its handler is registered under.</summary>
     public required string Name { get; init; }
+
+    /// <summary>The queue it waits in, one of <see cref="QueueHandlerDescriptor.Queues"/>; the first of them when it is <see langword="null"/>.</summary>
+    public string? Queue { get; init; }
+
+    /// <summary>The role whose holder alone may handle it (<see cref="Coordination.IRoleLease"/>), or <see langword="null"/>.</summary>
+    public string? Role { get; init; }
 
     /// <summary>What the handler reads, as the layer or the generated code wrote it.</summary>
     public required string Body { get; init; }

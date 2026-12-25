@@ -75,7 +75,7 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
 
 - Given a message for a role, then only the process that holds the role handles it.
 - Given a message sent in a tenant, then it is handled in that tenant, and in the tenant's own store where the host keeps
-  stores apart.
+  stores apart. One sent in no tenant is handled in the application's own store.
 
 ## Requirements
 
@@ -116,7 +116,7 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
 - **FR-018**: Messages of a key in order MUST be handled in the order in which their transactions committed. One keeps its
   place while it waits, runs or is dead, unless the queue goes on after a failure.
 - **FR-019**: A message MUST NOT start in a queue that is paused, held or at a limit, nor for a role the process does not
-  hold. None of these MUST keep other queues from being served.
+  hold. None of these MUST keep other queues from being served. A limit counts calls, so a batch is one.
 - **FR-020**: A message MUST run in the tenant and under the trace it was sent in.
 - **FR-021**: A due message SHOULD start without waiting for a poll when a place is free, on the node that sent it and on
   the others.
@@ -129,7 +129,8 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
 ### Layers
 
 - **FR-024**: A package MUST be able to register a handler by name, send under an id of its own, and find, move, cancel
-  and send again by id, with public API only.
+  and send again by id, with public API only. Several handlers of single messages MAY share one queue, and with it its
+  limits, priority, weight and pause.
 - **FR-025**: It MUST be told of every end in the transaction of that end, whoever caused it.
 
 ### Composition

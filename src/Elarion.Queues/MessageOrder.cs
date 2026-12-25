@@ -16,21 +16,21 @@ internal static class MessageOrder {
     /// appears, and the first one stays the first until it ends. The walk visits each key with a place once, over the index
     /// of the places, whatever else the table holds.
     /// </remarks>
-    public static Task<int> FreeBlockedAsync(ISqlStatementSession session, CancellationToken ct) {
+    public static Task<int> FreeBlockedAsync(ISqlStatementSession session, QueueDialect sql, QueueTables tables, CancellationToken ct) {
         return session.ExecuteAsync(
             $"""
              WITH RECURSIVE ordered(k) AS (
-                 SELECT min(key) FROM elarion_queue_messages WHERE order_no > 0
+                 SELECT min(key) FROM {tables.M} WHERE order_no > 0
                  UNION ALL
-                 SELECT (SELECT min(m.key) FROM elarion_queue_messages m WHERE m.order_no > 0 AND m.key > ordered.k)
+                 SELECT (SELECT min(m.key) FROM {tables.M} m WHERE m.order_no > 0 AND m.key > ordered.k)
                  FROM ordered WHERE ordered.k IS NOT NULL)
-             UPDATE elarion_queue_messages SET state = 'waiting'
+             UPDATE {tables.M} SET state = 'waiting'
              WHERE state = 'blocked' AND id IN (
-                 SELECT b.id FROM elarion_queue_messages b
+                 SELECT b.id FROM {tables.M} b
                  WHERE b.state = 'blocked' AND b.id IN (
-                     SELECT (SELECT f.id FROM elarion_queue_messages f WHERE f.key = ordered.k AND f.order_no > 0
+                     SELECT (SELECT f.id FROM {tables.M} f WHERE f.key = ordered.k AND f.order_no > 0
                              ORDER BY f.order_no LIMIT 1)
-                     FROM ordered WHERE ordered.k IS NOT NULL) FOR NO KEY UPDATE SKIP LOCKED)
+                     FROM ordered WHERE ordered.k IS NOT NULL){sql.SkipLockedNoKey})
              """, ct);
     }
 }

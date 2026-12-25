@@ -252,7 +252,7 @@ internal static class QueueSliceRunner {
         if (jobStore || !runWorker) services.AddElarionJobs(configure: options => options.RunWorker = runWorker);
         if (!jobStore || !runWorker) {
             MiniJobs.Add(services);
-            services.AddElarionQueues(options => {
+            services.AddElarionQueues(configure: options => {
                 options.RunWorker = runWorker;
                 options.LeaseDuration = TimeSpan.FromSeconds(2);
                 options.RetryDelay = static _ => TimeSpan.FromMilliseconds(100);

@@ -1,33 +1,31 @@
-using System.Data.Common;
+using System.Diagnostics;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
+using Elarion.AmbientTenant;
 using Elarion.Sql;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Queues;
 
 /// <summary><see cref="IQueueStore"/> on the scope's SQL session.</summary>
-internal sealed class SqlQueueStore(
-    ISqlSession session, IUnitOfWork unitOfWork, QueueCatalog catalog, IServiceProvider services, TimeProvider time) : IQueueStore {
+internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase database, QueueCatalog catalog, TimeProvider time) : IQueueStore {
+    private static readonly SqlStatement Columns = SqlStatement.Verbatim(
+        "id, name, queue, body, state, due_on_utc, attempt, losses, enqueued_on_utc, key, order_no, order_continues, one_waiting, role, "
+        + "tenant_id, trace_parent");
+
     /// <inheritdoc />
     public async ValueTask<EnqueuedMessage> EnqueueAsync(StoredMessage message, CancellationToken ct = default) {
         ArgumentNullException.ThrowIfNull(message);
         if (message.InOrder && (message.Key is null || message.OneWaiting != OneWaiting.No))
             throw new ArgumentException("A message in order needs a key, and any number of messages of the key may wait.", nameof(message));
 
+        await using var store = QueueStoreCall.Open(services);
         if (message.OneWaiting != OneWaiting.No)
-            return (await EnqueueOneWaitingAsync(message.Name, message.OneWaiting, [message], ct).ConfigureAwait(false))[0];
+            return (await EnqueueOneWaitingAsync(store, message.Name, message.OneWaiting, [message], ct).ConfigureAwait(false))[0];
 
-        var now = time.GetUtcNow();
-        long? order = message.InOrder ? MessageOrder.AskForPlace : null;
-        await session.ExecuteAsync(
-                $"""
-                 INSERT INTO elarion_queue_messages (id, name, body, state, due_on_utc, attempt, losses, enqueued_on_utc, key, order_no,
-                     order_continues, one_waiting)
-                 VALUES ({message.Id}, {message.Name}, {message.Body}, 'waiting', {message.DueAt ?? now}, 0, 0, {now}, {message.Key}, {order},
-                     {message.ContinueAfterFailure}, false)
-                 """, ct)
-            .ConfigureAwait(false);
+        await InsertAsync(store, message, time.GetUtcNow(), ct).ConfigureAwait(false);
+        await SentAsync(store, message.Name, message.Queue, message.DueAt, message.Role, message.InOrder, ct).ConfigureAwait(false);
         return new EnqueuedMessage(message.Id, EnqueueOutcome.Added);
     }
 
@@ -35,6 +33,7 @@ internal sealed class SqlQueueStore(
         CancellationToken ct) {
         if (messages.Count == 0) return;
 
+        await using var store = QueueStoreCall.Open(services);
         var now = time.GetUtcNow();
         if (queue.OneWaiting != OneWaiting.No) {
             // Of the messages of one key only one can wait: the first under Keep, the last under Replace. In the order of the
@@ -45,63 +44,109 @@ internal sealed class SqlQueueStore(
                 .Select(message => new StoredMessage {
                     Id = Guid.CreateVersion7(now), Name = queue.Name, Body = message.Body, Key = message.Key
                 });
-            await EnqueueOneWaitingAsync(queue.Name, queue.OneWaiting, [.. single], ct).ConfigureAwait(false);
+            await EnqueueOneWaitingAsync(store, queue.Name, queue.OneWaiting, [.. single], ct).ConfigureAwait(false);
             return;
         }
 
-        var ids = new Guid[messages.Count];
-        for (var i = 0; i < ids.Length; i++) ids[i] = Guid.CreateVersion7(now);
-        long? order = queue.InOrder ? MessageOrder.AskForPlace : null;
-        // A microsecond apart, so they are due in their order: ids of one millisecond are in none. Written key by key, so two
-        // sends take the locks of their keys in one order.
-        await session.ExecuteAsync(
-                $"""
-                 INSERT INTO elarion_queue_messages (id, name, body, state, due_on_utc, attempt, losses, enqueued_on_utc, key, order_no,
-                     order_continues, one_waiting)
-                 SELECT m.id, {queue.Name}, m.body, 'waiting', {now} + (m.n - {messages.Count}) * interval '1 microsecond', 0, 0, {now},
-                     nullif(m.key, ''), {order}, {queue.ContinueAfterFailure}, false
-                 FROM unnest({SqlArray.Of(ids)}, {SqlArray.Of(messages.Select(static message => message.Body))},
-                     {SqlArray.Of(messages.Select(static message => message.Key ?? ""))}) WITH ORDINALITY AS m(id, body, key, n)
-                 ORDER BY m.key, m.n
-                 """, ct)
-            .ConfigureAwait(false);
+        var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
+        // A microsecond apart, so they are due in their order: ids of one millisecond are in none.
+        if (sql.IsPostgreSql) {
+            var ids = new Guid[messages.Count];
+            for (var i = 0; i < ids.Length; i++) ids[i] = Guid.CreateVersion7(now);
+            long? order = queue.InOrder ? MessageOrder.AskForPlace : null;
+            // Written key by key, so two sends take the locks of their keys in one order.
+            await store.Session.ExecuteAsync(
+                    $"""
+                     INSERT INTO {store.Tables.M} ({Columns})
+                     SELECT m.id, {queue.Name}, {catalog.QueueOf(queue.Name, null)}, m.body, 'waiting',
+                         {now} + (m.n - {messages.Count}) * interval '1 microsecond', 0, 0, {now}, nullif(m.key, ''), {order},
+                         {queue.ContinueAfterFailure}, false, NULL, {store.Tenant}, {Trace()}
+                     FROM unnest({SqlArray.Of(ids)}, {SqlArray.Of(messages.Select(static message => message.Body))},
+                         {SqlArray.Of(messages.Select(static message => message.Key ?? ""))}) WITH ORDINALITY AS m(id, body, key, n)
+                     ORDER BY m.key, m.n
+                     """, ct)
+                .ConfigureAwait(false);
+        }
+        else {
+            await using var unit = await store.Services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct)
+                .ConfigureAwait(false);
+            for (var i = 0; i < messages.Count; i++)
+                await InsertAsync(store, new StoredMessage {
+                    Id = Guid.CreateVersion7(now), Name = queue.Name, Body = messages[i].Body, Key = messages[i].Key,
+                    DueAt = now.AddMicroseconds(i + 1 - messages.Count), InOrder = queue.InOrder,
+                    ContinueAfterFailure = queue.ContinueAfterFailure
+                }, now, ct).ConfigureAwait(false);
+            await unit.CommitAsync(ct).ConfigureAwait(false);
+        }
+
+        await SentAsync(store, queue.Name, null, null, null, queue.InOrder, ct).ConfigureAwait(false);
+    }
+
+    private Task InsertAsync(QueueStoreCall store, StoredMessage message, DateTimeOffset now, CancellationToken ct) {
+        long? order = message.InOrder ? MessageOrder.AskForPlace : null;
+        return store.Session.ExecuteAsync(
+            $"INSERT INTO {store.Tables.M} ({Columns}) VALUES {Values(store, message, message.DueAt ?? now, now, order, false)}", ct);
+    }
+
+    private SqlStatement Values(QueueStoreCall store, StoredMessage message, DateTimeOffset due, DateTimeOffset now, long? order, bool oneWaiting) {
+        return new SqlStatement(
+            $"""
+             ({message.Id}, {message.Name}, {catalog.QueueOf(message.Name, message.Queue)}, {message.Body}, 'waiting', {due}, 0, 0, {now},
+                 {message.Key}, {order}, {message.ContinueAfterFailure}, {oneWaiting}, {message.Role}, {store.Tenant}, {Trace()})
+             """);
+    }
+
+    private static string? Trace() {
+        return Activity.Current is { IdFormat: ActivityIdFormat.W3C } activity ? activity.Id : null;
+    }
+
+    // Wakes the workers once the message is there.
+    private async ValueTask SentAsync(QueueStoreCall store, string name, string? queue, DateTimeOffset? due, string? role, bool inOrder,
+        CancellationToken ct) {
+        var committed = store.Services.GetRequiredService<QueueCommitted>();
+        if (due is null || due <= time.GetUtcNow()) committed.Sent(store.Key, catalog.QueueOf(name, queue), role);
+        if (inOrder && store.Session.CurrentTransaction is { } transaction
+                    && (await database.DialectAsync(store.Session, ct).ConfigureAwait(false)).MayMissOrder(transaction))
+            committed.OrderMissed(store.Key);
     }
 
     // The unique index over the waiting ones decides between two sends, and between a send and a message that waits again.
-    private async ValueTask<EnqueuedMessage[]> EnqueueOneWaitingAsync(string name, OneWaiting rule, StoredMessage[] messages, CancellationToken ct) {
+    private async ValueTask<EnqueuedMessage[]> EnqueueOneWaitingAsync(QueueStoreCall store, string name, OneWaiting rule, StoredMessage[] messages,
+        CancellationToken ct) {
         var now = time.GetUtcNow();
-        var keeps = rule == OneWaiting.Keep;
+        var tenant = store.Tenant ?? "";
         // One that waits under a former name counts too: it takes the name the index compares.
-        if (catalog.Find(name) is { Aliases: { Count: > 0 } aliases } queue && queue.Name == name)
-            await session.ExecuteAsync(
+        if (catalog.Find(name) is { Aliases: { Count: > 0 } aliases } queue && queue.Name == name) {
+            var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
+            await store.Session.ExecuteAsync(
                     $"""
-                     UPDATE elarion_queue_messages m SET name = {name}
-                     WHERE m.name = ANY({SqlArray.Of(aliases)}) AND m.state = 'waiting' AND m.one_waiting
-                       AND NOT EXISTS (SELECT 1 FROM elarion_queue_messages w WHERE w.name = {name} AND w.state = 'waiting'
-                                       AND w.one_waiting AND coalesce(w.key, '') = coalesce(m.key, ''))
+                     UPDATE {store.Tables.M} AS m SET name = {name}
+                     WHERE m.name {sql.In(aliases)} AND m.state = 'waiting' AND m.one_waiting AND coalesce(m.tenant_id, '') = {tenant}
+                       AND NOT EXISTS (SELECT 1 FROM {store.Tables.M} w WHERE w.name = {name} AND w.state = 'waiting' AND w.one_waiting
+                                       AND coalesce(w.tenant_id, '') = {tenant} AND coalesce(w.key, '') = coalesce(m.key, ''))
                      """, ct)
                 .ConfigureAwait(false);
+        }
 
+        // What a waiting message takes over from the new one.
+        var takes = rule == OneWaiting.Keep
+            ? SqlStatement.Verbatim("due_on_utc = CASE WHEN excluded.due_on_utc < m.due_on_utc THEN excluded.due_on_utc ELSE m.due_on_utc END")
+            : SqlStatement.Verbatim(
+                "due_on_utc = excluded.due_on_utc, body = excluded.body, attempt = 0, losses = 0, error = NULL, queue = excluded.queue, "
+                + "role = excluded.role, trace_parent = excluded.trace_parent");
         var outcomes = new EnqueuedMessage[messages.Length];
         for (var i = 0; i < messages.Length; i++) {
             var message = messages[i];
-            var due = message.DueAt ?? now;
-            var written = await session.QueryFirstOrDefaultAsync<WrittenMessage>(
+            var id = await store.Session.QueryValueAsync<Guid>(
                     $"""
-                     INSERT INTO elarion_queue_messages AS m (id, name, body, state, due_on_utc, attempt, losses, enqueued_on_utc, key,
-                         order_continues, one_waiting)
-                     VALUES ({message.Id}, {name}, {message.Body}, 'waiting', {due}, 0, 0, {now}, {message.Key}, false, true)
-                     ON CONFLICT (name, coalesce(key, '')) WHERE state = 'waiting' AND one_waiting DO UPDATE
-                     SET due_on_utc = CASE WHEN {keeps} THEN least(m.due_on_utc, excluded.due_on_utc) ELSE excluded.due_on_utc END,
-                         body = CASE WHEN {keeps} THEN m.body ELSE excluded.body END,
-                         attempt = CASE WHEN {keeps} THEN m.attempt ELSE 0 END,
-                         losses = CASE WHEN {keeps} THEN m.losses ELSE 0 END,
-                         error = CASE WHEN {keeps} THEN m.error END
-                     RETURNING m.id, m.xmax = 0 AS added
+                     INSERT INTO {store.Tables.M} AS m ({Columns}) VALUES {Values(store, message, message.DueAt ?? now, now, null, true)}
+                     ON CONFLICT (coalesce(tenant_id, ''), name, coalesce(key, '')) WHERE state = 'waiting' AND one_waiting DO UPDATE SET {takes}
+                     RETURNING id
                      """, ct)
-                .ConfigureAwait(false) ?? throw new InvalidOperationException("The insert of a message answered no row.");
-            outcomes[i] = new EnqueuedMessage(written.Id,
-                written.Added ? EnqueueOutcome.Added : keeps ? EnqueueOutcome.Kept : EnqueueOutcome.Replaced);
+                .ConfigureAwait(false);
+            outcomes[i] = new EnqueuedMessage(id,
+                id == message.Id ? EnqueueOutcome.Added : rule == OneWaiting.Keep ? EnqueueOutcome.Kept : EnqueueOutcome.Replaced);
+            await SentAsync(store, name, message.Queue, message.DueAt, message.Role, false, ct).ConfigureAwait(false);
         }
 
         return outcomes;
@@ -112,12 +157,17 @@ internal sealed class SqlQueueStore(
         ArgumentException.ThrowIfNullOrEmpty(name);
         ArgumentException.ThrowIfNullOrEmpty(key);
         IReadOnlyCollection<string> names = catalog.Find(name) is { } queue ? [queue.Name, .. queue.Aliases] : [name];
-        return await session.ExecuteAsync(
-                   $"""
-                    UPDATE elarion_queue_messages SET due_on_utc = least(due_on_utc, {dueAt})
-                    WHERE key = {key} AND name = ANY({SqlArray.Of(names)}) AND state IN ('waiting', 'blocked')
-                    """, ct)
-               .ConfigureAwait(false) > 0;
+        await using var store = QueueStoreCall.Open(services);
+        var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
+        var found = await store.Session.QueryAsync<MessageRow>(
+                $"""
+                 UPDATE {store.Tables.M} SET due_on_utc = CASE WHEN due_on_utc < {dueAt} THEN due_on_utc ELSE {dueAt} END
+                 WHERE key = {key} AND name {sql.In(names)} AND state IN ('waiting', 'blocked'){TenantLabel.Matches(store.Tenant)}
+                 RETURNING *
+                 """, ct)
+            .ConfigureAwait(false);
+        Woken(store, found);
+        return found.Count > 0;
     }
 
     /// <inheritdoc />
@@ -125,45 +175,62 @@ internal sealed class SqlQueueStore(
         ArgumentNullException.ThrowIfNull(ids);
         if (ids.Count == 0) return [];
 
-        var rows = await session.QueryAsync<MessageRow>(
-            $"{MessageRow.Select} WHERE id = ANY({SqlArray.Of(ids)})", ct).ConfigureAwait(false);
+        await using var store = QueueStoreCall.Open(services);
+        var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
+        var rows = await store.Session.QueryAsync<MessageRow>(
+                $"SELECT * FROM {store.Tables.M} WHERE id {sql.In(ids)}{TenantLabel.Matches(store.Tenant)}", ct)
+            .ConfigureAwait(false);
         return [.. rows.Select(static row => new MessageInfo(row.Id, StateOf(row.State), row.DueOnUtc, row.Attempt, row.Error))];
     }
 
     /// <inheritdoc />
     public async ValueTask<MessageChange> MoveAsync(Guid id, DateTimeOffset dueAt, CancellationToken ct = default) {
-        var moved = await session.ExecuteAsync(
-                $"UPDATE elarion_queue_messages SET due_on_utc = {dueAt} WHERE id = {id} AND state IN ('waiting', 'blocked')", ct)
+        await using var store = QueueStoreCall.Open(services);
+        var moved = await store.Session.QueryAsync<MessageRow>(
+                $"""
+                 UPDATE {store.Tables.M} SET due_on_utc = {dueAt}
+                 WHERE id = {id} AND state IN ('waiting', 'blocked'){TenantLabel.Matches(store.Tenant)} RETURNING *
+                 """, ct)
             .ConfigureAwait(false);
-        return moved > 0 ? MessageChange.Made : await WhyNotAsync(id, ct).ConfigureAwait(false);
+        Woken(store, moved);
+        return moved.Count > 0 ? MessageChange.Made : await WhyNotAsync(store, id, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async ValueTask<MessageChange> RetryAsync(Guid id, CancellationToken ct = default) {
+        await using var store = QueueStoreCall.Open(services);
         // One that gave its place up goes behind the messages of its key that wait; one that kept it is still the first.
-        var retried = 0;
-        var alone = await TryUniqueAsync(async token => retried = await session.ExecuteAsync(
+        List<MessageRow> retried = [];
+        var alone = await TryUniqueAsync(store.Session, async token => retried = await store.Session.QueryAsync<MessageRow>(
                     $"""
-                     UPDATE elarion_queue_messages SET state = 'waiting', due_on_utc = {time.GetUtcNow()}, attempt = 0, losses = 0,
+                     UPDATE {store.Tables.M} SET state = 'waiting', due_on_utc = {time.GetUtcNow()}, attempt = 0, losses = 0,
                          order_no = CASE WHEN order_no < 0 THEN {MessageOrder.AskForPlace} ELSE order_no END
-                     WHERE id = {id} AND state = 'dead'
+                     WHERE id = {id} AND state = 'dead'{TenantLabel.Matches(store.Tenant)} RETURNING *
                      """, token)
                 .ConfigureAwait(false), ct)
             .ConfigureAwait(false);
         if (!alone) return MessageChange.AnotherWaits;
 
-        return retried > 0 ? MessageChange.Made : await WhyNotAsync(id, ct).ConfigureAwait(false);
+        Woken(store, retried);
+        return retried.Count > 0 ? MessageChange.Made : await WhyNotAsync(store, id, ct).ConfigureAwait(false);
+    }
+
+    private void Woken(QueueStoreCall store, List<MessageRow> messages) {
+        var now = time.GetUtcNow();
+        foreach (var row in messages)
+            if (row.State == MessageStates.Waiting && row.DueOnUtc <= now)
+                store.Services.GetRequiredService<QueueCommitted>().Sent(store.Key, row.Queue, row.Role);
     }
 
     // Under a savepoint of the caller's transaction, so a newer message that waits leaves it usable: false then.
-    private async ValueTask<bool> TryUniqueAsync(Func<CancellationToken, Task> write, CancellationToken ct) {
+    private static async ValueTask<bool> TryUniqueAsync(ISqlSession session, Func<CancellationToken, Task> write, CancellationToken ct) {
         const string savepoint = "elarion_queue_unique";
         var transaction = session.CurrentTransaction;
         if (transaction is not null) await transaction.SaveAsync(savepoint, ct).ConfigureAwait(false);
         try {
             await write(ct).ConfigureAwait(false);
         }
-        catch (DbException ex) when (IsUniqueViolation(ex)) {
+        catch (Exception ex) when (QueueDialect.IsUniqueViolation(ex)) {
             if (transaction is not null) await transaction.RollbackAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
             return false;
         }
@@ -172,26 +239,34 @@ internal sealed class SqlQueueStore(
         return true;
     }
 
-    internal static bool IsUniqueViolation(Exception exception) {
-        return exception is DbException { SqlState: "23505" };
-    }
-
     /// <inheritdoc />
     public async ValueTask<MessageChange> CancelAsync(Guid id, CancellationToken ct = default) {
-        await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
-        var row = await session.QueryFirstOrDefaultAsync<MessageRow>(
-            $"DELETE FROM elarion_queue_messages WHERE id = {id} AND state <> 'running' RETURNING *", ct).ConfigureAwait(false);
-        if (row is not null && catalog.Find(row.Name)?.EndedAsync is { } ended)
-            await ended(services, new MessageEnd(row.Id, row.Name, MessageOutcome.Cancelled, row.Attempt, row.Error), ct)
+        await using var store = QueueStoreCall.Open(services);
+        await using var unit = await store.Services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct)
+            .ConfigureAwait(false);
+        var row = await store.Session.QueryFirstOrDefaultAsync<MessageRow>(
+                $"DELETE FROM {store.Tables.M} WHERE id = {id} AND state <> 'running'{TenantLabel.Matches(store.Tenant)} RETURNING *", ct)
+            .ConfigureAwait(false);
+        if (row is not null && catalog.Find(row.Name)?.EndedAsync is { } ended) {
+            using var tenant = TenantLabel.Enter(store.Services, row.TenantId);
+            await ended(store.Services, new MessageEnd(row.Id, row.Name, MessageOutcome.Cancelled, row.Attempt, row.Error), ct)
                 .ConfigureAwait(false);
+        }
 
-        await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
-        return row is not null ? MessageChange.Made : await WhyNotAsync(id, ct).ConfigureAwait(false);
+        // The next one of its key may start now.
+        if (row is { OrderNo: > 0 }) store.Services.GetRequiredService<QueueCommitted>().Sent(store.Key, row.Queue, row.Role);
+        await unit.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+        if (row is null) return await WhyNotAsync(store, id, ct).ConfigureAwait(false);
+
+        var count = new MessageCount();
+        count.Ended(row, MessageOutcome.Cancelled);
+        count.Record();
+        return MessageChange.Made;
     }
 
-    private async ValueTask<MessageChange> WhyNotAsync(Guid id, CancellationToken ct) {
-        var state = await session.QueryValueOrDefaultAsync<string?>(
-            $"SELECT state FROM elarion_queue_messages WHERE id = {id}", ct).ConfigureAwait(false);
+    private static async ValueTask<MessageChange> WhyNotAsync(QueueStoreCall store, Guid id, CancellationToken ct) {
+        var state = await store.Session.QueryValueOrDefaultAsync<string?>(
+            $"SELECT state FROM {store.Tables.M} WHERE id = {id}{TenantLabel.Matches(store.Tenant)}", ct).ConfigureAwait(false);
         return state == MessageStates.Running ? MessageChange.Running : MessageChange.NotApplicable;
     }
 
@@ -206,7 +281,7 @@ internal sealed class SqlQueueStore(
 }
 
 /// <summary><see cref="IQueue{T}"/> on the scope's SQL session.</summary>
-internal sealed class SqlQueue<T>(SqlQueueStore store, QueueCatalog catalog, IElarionJsonSerialization json, TimeProvider time)
+internal sealed class SqlQueue<T>(SqlQueueStore store, QueueCatalog catalog, IElarionJsonSerialization json, TimeProvider time, IServiceProvider services)
     : IQueue<T> where T : class {
     private static readonly EnqueueOptions Now = new();
 
@@ -222,7 +297,7 @@ internal sealed class SqlQueue<T>(SqlQueueStore store, QueueCatalog catalog, IEl
         var queue = catalog.For(typeof(T));
         return store.EnqueueAsync(new StoredMessage {
             Id = Guid.CreateVersion7(), Name = queue.Name, Body = queue.Serialize!(message, json.Options), DueAt = options.DueAt,
-            Key = queue.KeyOf?.Invoke(message), InOrder = queue.InOrder, ContinueAfterFailure = queue.ContinueAfterFailure,
+            Role = options.Role, Key = KeyOf(queue, message), InOrder = queue.InOrder, ContinueAfterFailure = queue.ContinueAfterFailure,
             OneWaiting = queue.OneWaiting
         }, ct);
     }
@@ -231,8 +306,7 @@ internal sealed class SqlQueue<T>(SqlQueueStore store, QueueCatalog catalog, IEl
     public ValueTask EnqueueManyAsync(IReadOnlyCollection<T> messages, CancellationToken ct = default) {
         ArgumentNullException.ThrowIfNull(messages);
         var queue = catalog.For(typeof(T));
-        return store.EnqueueManyAsync(queue,
-            [.. messages.Select(message => (queue.Serialize!(message, json.Options), queue.KeyOf?.Invoke(message)))], ct);
+        return store.EnqueueManyAsync(queue, [.. messages.Select(message => (queue.Serialize!(message, json.Options), KeyOf(queue, message)))], ct);
     }
 
     /// <inheritdoc />
@@ -242,6 +316,15 @@ internal sealed class SqlQueue<T>(SqlQueueStore store, QueueCatalog catalog, IEl
             throw new InvalidOperationException($"The queue '{queue.Name}' has no key; name a member with [Queue(…, Key = nameof(…))].");
 
         // As the generated key: the queue's name, then the value.
-        return store.BringForwardAsync(queue.Name, $"{queue.Name}:{key.Text}", dueAt ?? time.GetUtcNow(), ct);
+        return store.BringForwardAsync(queue.Name, InTenant($"{queue.Name}:{key.Text}"), dueAt ?? time.GetUtcNow(), ct);
+    }
+
+    private string? KeyOf(QueueHandlerDescriptor queue, T message) {
+        return queue.KeyOf is { } keyOf ? InTenant(keyOf(message)) : null;
+    }
+
+    // Two tenants may have the same key, and neither waits for the other.
+    private string InTenant(string key) {
+        return TenantLabel.Read(services) is { } tenant ? $"{tenant}/{key}" : key;
     }
 }

@@ -13,6 +13,18 @@ public sealed record QueueHandlerDescriptor {
     /// <summary>Former names it handles too.</summary>
     public IReadOnlyList<string> Aliases { get; init; } = [];
 
+    /// <summary>
+    /// The queues its messages may wait in, the first one unless the message names another; its <see cref="Name"/> when it is
+    /// empty. Several names of single messages may share a queue, and with it the queue's limits, priority and pause.
+    /// </summary>
+    public IReadOnlyList<string> Queues { get; init; } = [];
+
+    /// <summary>
+    /// How many calls of its queue run at once on a node beside the places all queues share, or <see langword="null"/> when
+    /// it takes one of those. For work that must not wait for the long work of others.
+    /// </summary>
+    public int? OwnPlaces { get; init; }
+
     /// <summary>The most messages one call gets.</summary>
     public int BatchSize { get; init; } = 1;
 

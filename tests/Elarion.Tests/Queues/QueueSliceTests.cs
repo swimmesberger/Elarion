@@ -141,7 +141,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
             await test.Host.ScalarAsync<long>("SELECT count(*) FROM elarion_queue_messages WHERE state = 'waiting' AND due_on_utc > now()") == 64);
 
         Assert.InRange(test.Script.Calls.Count, 7, 12);
-        Assert.Equal(QueueWorker.LoneFailuresBeforeWaiting,
+        Assert.Equal(QueueRunner.LoneFailuresBeforeWaiting,
             await test.Host.ScalarAsync<long>("SELECT count(*) FROM elarion_queue_messages WHERE attempt = 1"));
     }
 

@@ -1,5 +1,4 @@
 using Elarion.Migrations;
-using Elarion.Sql.Stores;
 
 namespace Elarion.Queues.Migrations;
 
@@ -10,70 +9,50 @@ internal static class QueuesMigrations {
         HistoryTableName = "elarion_queues_schema_history",
         Scopes = [new MigrationStreamScope(typeof(QueuesMigrations).Assembly, typeof(QueuesMigrations).Namespace)]
     };
-}
 
-/// <summary>Version 1: the messages, the workers, and the order of the messages of a key.</summary>
-/// <remarks>
-/// <para>
-/// A message that may run is in one of two indexes, and any other in neither: <c>_due</c> holds those no worker was lost
-/// with, <c>_suspect</c> the others, which run in calls of their own. The table turns over completely, so it is vacuumed by a
-/// number of dead rows and not by a share of a table that is nearly empty.
-/// </para>
-/// <para>
-/// <b>The order of a key.</b> <c>order_no</c> is null for a message without an order. A statement that wants a place writes
-/// zero, and the trigger <c>…_take_place</c> gives it the next number under a transaction lock of the key, so two sends of one
-/// key commit in the order of their numbers. It is <c>blocked</c> while another one holds a place before it. A message gives
-/// its place up when it is deleted, or dead where the key goes on, and <c>…_free_next</c> lets the next one wait. The
-/// functions are volatile, so each of their statements reads what committed while they waited for the lock. Only a
-/// transaction above read committed keeps an old snapshot: its message is always blocked, and its end may miss the next
-/// one. The worker frees those (<see cref="MessageOrder"/>).
-/// </para>
-/// </remarks>
-internal sealed class QueueTablesMigration : ICodeMigration {
-    /// <inheritdoc />
-    public string Version => "1";
-
-    /// <inheritdoc />
-    public string Description => "Create the queue tables";
-
-    /// <inheritdoc />
-    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
-        ArgumentNullException.ThrowIfNull(context);
-        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion queue");
-        return context.ExecuteSqlAsync(PostgreSql("elarion_queue_messages", "elarion_queue_workers"), cancellationToken);
+    /// <summary>The tables under these names, on the database of the step.</summary>
+    public static string Tables(MigrationStepContext context, string messages, string workers, string states) {
+        return QueueDialect.Of(context.Connection).IsPostgreSql
+            ? PostgreSql(messages, workers, states)
+            : Sqlite(messages, workers, states);
     }
 
     // The functions name the table they fire on, so they work in any schema.
-    private static string PostgreSql(string messages, string workers) {
+    private static string PostgreSql(string messages, string workers, string states) {
         return $"""
                 CREATE TABLE IF NOT EXISTS {messages} (
                     id uuid NOT NULL,
                     name character varying(128) NOT NULL,
+                    queue character varying(128) NOT NULL,
                     body text NOT NULL,
                     state character varying(8) NOT NULL,
                     due_on_utc timestamp with time zone NOT NULL,
                     attempt integer NOT NULL,
                     losses integer NOT NULL,
                     worker_id uuid,
+                    call_no integer,
                     enqueued_on_utc timestamp with time zone NOT NULL,
                     error text,
                     key text,
                     order_no bigint,
                     order_continues boolean NOT NULL,
                     one_waiting boolean NOT NULL,
+                    role character varying(200),
+                    tenant_id text,
+                    trace_parent character varying(55),
                     CONSTRAINT pk_{messages} PRIMARY KEY (id)
                 ) WITH (fillfactor = 80, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 5000,
                         autovacuum_analyze_scale_factor = 0, autovacuum_analyze_threshold = 5000);
                 CREATE INDEX IF NOT EXISTS ix_{messages}_due
-                    ON {messages} (name, due_on_utc, id) WHERE state = 'waiting' AND losses = 0;
+                    ON {messages} (queue, due_on_utc, id) WHERE state = 'waiting' AND losses = 0;
                 CREATE INDEX IF NOT EXISTS ix_{messages}_suspect
-                    ON {messages} (name, due_on_utc, id) WHERE state = 'waiting' AND losses > 0;
+                    ON {messages} (queue, due_on_utc, id) WHERE state = 'waiting' AND losses > 0;
                 CREATE INDEX IF NOT EXISTS ix_{messages}_worker
                     ON {messages} (worker_id) WHERE state = 'running';
                 CREATE INDEX IF NOT EXISTS ix_{messages}_key
                     ON {messages} (key, state) WHERE key IS NOT NULL;
                 CREATE UNIQUE INDEX IF NOT EXISTS ux_{messages}_one_waiting
-                    ON {messages} (name, coalesce(key, '')) WHERE state = 'waiting' AND one_waiting;
+                    ON {messages} (coalesce(tenant_id, ''), name, coalesce(key, '')) WHERE state = 'waiting' AND one_waiting;
                 CREATE UNIQUE INDEX IF NOT EXISTS ux_{messages}_order
                     ON {messages} (key, order_no) WHERE order_no > 0;
                 CREATE SEQUENCE IF NOT EXISTS {messages}_order_seq;
@@ -140,6 +119,130 @@ internal sealed class QueueTablesMigration : ICodeMigration {
                     lease_until timestamp with time zone NOT NULL,
                     CONSTRAINT pk_{workers} PRIMARY KEY (id)
                 );
+
+                CREATE TABLE IF NOT EXISTS {states} (
+                    queue character varying(128) NOT NULL,
+                    paused_on_utc timestamp with time zone,
+                    pause_note text,
+                    held_until timestamp with time zone,
+                    hold_reason text,
+                    CONSTRAINT pk_{states} PRIMARY KEY (queue)
+                );
                 """;
+    }
+
+    // One writer at a time, so no lock of a key is needed, and a statement of a trigger sees what the last one committed.
+    private static string Sqlite(string messages, string workers, string states) {
+        var take = $"""
+                    UPDATE {messages} SET
+                        state = CASE WHEN EXISTS (SELECT 1 FROM {messages} p WHERE p.key = NEW.key AND p.order_no > 0) THEN 'blocked' ELSE state END,
+                        order_no = (SELECT coalesce(max(abs(p.order_no)), 0) + 1 FROM {messages} p WHERE p.key = NEW.key)
+                    WHERE id = NEW.id;
+                    """;
+        var free = $"""
+                    UPDATE {messages} SET state = 'waiting' WHERE state = 'blocked' AND id = (
+                        SELECT p.id FROM {messages} p WHERE p.key = OLD.key AND p.order_no > 0 ORDER BY p.order_no LIMIT 1);
+                    """;
+        return $"""
+                CREATE TABLE IF NOT EXISTS {messages} (
+                    id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    queue TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    due_on_utc TEXT NOT NULL,
+                    attempt INTEGER NOT NULL,
+                    losses INTEGER NOT NULL,
+                    worker_id TEXT,
+                    call_no INTEGER,
+                    enqueued_on_utc TEXT NOT NULL,
+                    error TEXT,
+                    key TEXT,
+                    order_no INTEGER,
+                    order_continues INTEGER NOT NULL,
+                    one_waiting INTEGER NOT NULL,
+                    role TEXT,
+                    tenant_id TEXT,
+                    trace_parent TEXT,
+                    CONSTRAINT pk_{messages} PRIMARY KEY (id)
+                );
+                CREATE INDEX IF NOT EXISTS ix_{messages}_due
+                    ON {messages} (queue, due_on_utc, id) WHERE state = 'waiting';
+                CREATE INDEX IF NOT EXISTS ix_{messages}_worker
+                    ON {messages} (worker_id) WHERE state = 'running';
+                CREATE INDEX IF NOT EXISTS ix_{messages}_key
+                    ON {messages} (key, state) WHERE key IS NOT NULL;
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_{messages}_one_waiting
+                    ON {messages} (coalesce(tenant_id, ''), name, coalesce(key, '')) WHERE state = 'waiting' AND one_waiting;
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_{messages}_order
+                    ON {messages} (key, order_no) WHERE order_no > 0;
+
+                CREATE TRIGGER IF NOT EXISTS tr_{messages}_take_place_insert AFTER INSERT ON {messages} WHEN NEW.order_no = 0
+                BEGIN
+                    {take}
+                END;
+                CREATE TRIGGER IF NOT EXISTS tr_{messages}_take_place AFTER UPDATE OF order_no ON {messages} WHEN NEW.order_no = 0
+                BEGIN
+                    {take}
+                END;
+                CREATE TRIGGER IF NOT EXISTS tr_{messages}_give_place AFTER UPDATE OF state ON {messages}
+                WHEN OLD.order_no > 0 AND NEW.state = 'dead' AND NEW.order_continues
+                BEGIN
+                    UPDATE {messages} SET order_no = -OLD.order_no WHERE id = NEW.id;
+                    {free}
+                END;
+                CREATE TRIGGER IF NOT EXISTS tr_{messages}_free_next_delete AFTER DELETE ON {messages} WHEN OLD.order_no > 0
+                BEGIN
+                    {free}
+                END;
+
+                CREATE TABLE IF NOT EXISTS {workers} (
+                    id TEXT NOT NULL,
+                    node TEXT NOT NULL,
+                    lease_until TEXT NOT NULL,
+                    CONSTRAINT pk_{workers} PRIMARY KEY (id)
+                );
+
+                CREATE TABLE IF NOT EXISTS {states} (
+                    queue TEXT NOT NULL,
+                    paused_on_utc TEXT,
+                    pause_note TEXT,
+                    held_until TEXT,
+                    hold_reason TEXT,
+                    CONSTRAINT pk_{states} PRIMARY KEY (queue)
+                );
+                """;
+    }
+}
+
+/// <summary>Version 1: the messages, the workers, and the order of the messages of a key.</summary>
+/// <remarks>
+/// <para>
+/// A message that may run is in one of two indexes, and any other in neither: <c>_due</c> holds those no worker was lost
+/// with, <c>_suspect</c> the others, which run in calls of their own. The table turns over completely, so it is vacuumed by a
+/// number of dead rows and not by a share of a table that is nearly empty.
+/// </para>
+/// <para>
+/// <b>The order of a key.</b> <c>order_no</c> is null for a message without an order. A statement that wants a place writes
+/// zero, and the trigger <c>…_take_place</c> gives it the next number under a transaction lock of the key, so two sends of one
+/// key commit in the order of their numbers. It is <c>blocked</c> while another one holds a place before it. A message gives
+/// its place up when it is deleted, or dead where the key goes on, and <c>…_free_next</c> lets the next one wait. The
+/// functions are volatile, so each of their statements reads what committed while they waited for the lock. Only a
+/// transaction above read committed keeps an old snapshot: its message is always blocked, and its end may miss the next
+/// one. The worker frees those (<see cref="MessageOrder"/>).
+/// </para>
+/// </remarks>
+internal sealed class QueueTablesMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "1";
+
+    /// <inheritdoc />
+    public string Description => "Create the queue tables";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(QueuesMigrations.Tables(context, QueueTables.Messages, QueueTables.Workers, QueueTables.States),
+            cancellationToken);
     }
 }

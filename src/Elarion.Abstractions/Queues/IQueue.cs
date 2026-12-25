@@ -87,4 +87,7 @@ public readonly record struct MessageKey {
 public sealed record EnqueueOptions {
     /// <summary>When the message is due; now when it is <see langword="null"/>.</summary>
     public DateTimeOffset? DueAt { get; init; }
+
+    /// <summary>The role whose holder alone may handle the message (<see cref="Coordination.IRoleLease"/>), or <see langword="null"/>.</summary>
+    public string? Role { get; init; }
 }

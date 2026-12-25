@@ -3,25 +3,33 @@ using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Elarion.Tests.Queues;
 
 public sealed class QueueFixture : PostgreSqlStoreFixture {
     protected override void AddStore(IServiceCollection services) {
+        Add(services);
+    }
+
+    /// <summary>The test module's queues on whatever database the host has.</summary>
+    public static void Add(IServiceCollection services) {
         services.AddSingleton<QueueScript>();
         QueueTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
         MiniJobs.Add(services);
-        services.AddElarionQueues(options => {
+        services.AddElarionQueues(configure: options => {
             options.PollingInterval = TimeSpan.FromMilliseconds(50);
             options.LeaseDuration = TimeSpan.FromSeconds(10);
             options.RetryDelay = static _ => TimeSpan.Zero;
+            options.ShutdownGrace = TimeSpan.FromMilliseconds(200);
         });
     }
 
-    public async Task<QueueTestHost> StartAsync(StoreHost kind = StoreHost.Sql, bool start = true, Action<QueuesOptions>? configure = null) {
-        var host = await CreateHostAsync(kind);
-        configure?.Invoke(host.Services.GetRequiredService<QueuesOptions>());
+    public async Task<QueueTestHost> StartAsync(StoreHost kind = StoreHost.Sql, bool start = true, Action<QueuesOptions>? configure = null,
+        Action<IServiceCollection>? services = null) {
+        var host = await CreateHostAsync(kind, services);
+        configure?.Invoke(host.Services.GetRequiredService<IOptionsMonitor<QueuesOptions>>().CurrentValue);
         await using (var scope = host.CreateScope()) await scope.Session.ExecuteAsync(SqlStatement.Verbatim(MiniJobs.CreateTable), TestContext.Current.CancellationToken);
         var running = new QueueTestHost(host);
         if (start) await running.StartWorkerAsync();
