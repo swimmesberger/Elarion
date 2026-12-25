@@ -68,6 +68,20 @@ app.MapElarionConnectionSocket<GatewaySocketHandler>("/gateway/ws",
     o => o.MaxMessageBytes = 64 * 1024);
 ```
 
+A device with a [device token](/docs/capabilities/devices#device-tokens) needs no handshake of its own: the scheme of
+`Elarion.Devices.AspNetCore` signs it in on the upgrade request, and `RequireAuthorization()` answers `401` or `403` before the
+socket exists. The session hands the principal on:
+
+```csharp
+app.MapElarionConnectionSocket<ValveSocketHandler>("/valves/ws").RequireAuthorization();
+
+public override ValueTask<ClientConnectionTicket?> AuthenticateAsync(
+    WebSocketHandshakeContext handshake, CancellationToken ct) {
+    var user = handshake.HttpContext.User;
+    return new(new ClientConnectionTicket { Principal = user, PrincipalId = DevicePrincipal.GetDeviceId(user) });
+}
+```
+
 A browser attaches its cookies to a WebSocket handshake from any site, and the Same-Origin Policy does not
 apply to the socket. When browser clients authenticate the handshake with a cookie (rather than a token sent in
 the socket, as devices do), install `app.UseElarionCrossOriginProtection()` before `UseWebSockets()`: it refuses a

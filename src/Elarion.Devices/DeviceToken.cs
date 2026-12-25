@@ -40,6 +40,11 @@ public static class DeviceToken {
     /// Whether they are random cannot be told.
     /// </summary>
     public static bool IsWellFormed(ReadOnlySpan<char> token) {
-        return token.Length is >= MinLength and <= MaxLength && !token.ContainsAnyExcept(Allowed);
+        return token.Length is >= MinLength and <= MaxLength && HasAlphabet(token);
+    }
+
+    /// <summary>Whether <paramref name="text"/> is base64url of any length but none.</summary>
+    internal static bool HasAlphabet(ReadOnlySpan<char> text) {
+        return !text.IsEmpty && !text.ContainsAnyExcept(Allowed);
     }
 }

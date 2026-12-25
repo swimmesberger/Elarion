@@ -128,12 +128,62 @@ node, because a credential is checked against the row each time. `ListAsync` pag
 
 ## Device tokens
 
-A device token is a random secret that Elarion stores as its SHA-256, so a copy of the database signs in as nobody.
-`IDeviceCredentials.VerifyTokenAsync(deviceId, token)` checks one and returns the device; build its principal with
-`DevicePrincipal.Create(match.Device)`. A blocked device's token is still recognized, and `IsBlocked` says so.
+A device token is a random secret that Elarion stores as its SHA-256, so a copy of the database signs in as nobody. The
+device sends it with its id on every request:
+
+```http
+Authorization: Bearer {deviceId}.{token}
+```
+
+`Elarion.Devices.AspNetCore` is the authentication scheme for it. It signs the device in on every kind of endpoint: an
+operation, an upload, a download, and the request that opens a WebSocket.
+
+```csharp
+builder.Services.AddAuthentication(DeviceAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie()
+    .AddElarionDevices(o => o.ForwardWithoutCredentialTo = CookieAuthenticationDefaults.AuthenticationScheme);
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapElarion().RequireAuthorization();
+```
+
+The scheme takes a bearer credential only when it has this form: an id, one dot, a base64url text. A JWT and an
+[API token](/docs/capabilities/app-passwords#api-tokens) do not have it, so they belong to other schemes.
+`ForwardWithoutCredentialTo` names the scheme that gets every request without a device's credential, and people and devices then
+call the same routes. Pairing stays open, because its operation has `[AllowAnonymous]`.
+
+On a route that requires authorization the device is told only what it needs to know:
+
+| Request | Answer |
+| --- | --- |
+| No credential | `401` with `WWW-Authenticate: Bearer`, or the answer of the scheme it is forwarded to |
+| Unknown id, wrong token, a device that is `Pending` or `Retired` | `401` with `WWW-Authenticate: Bearer error="invalid_token"` |
+| The right token of a `Blocked` device | `403`, so that it keeps its token and tries again later |
+
+Set `Events.OnCreatePrincipal` to add claims to the principal, or return null from it to refuse the device.
+`IDeviceCredentials.VerifyTokenAsync(deviceId, token)` checks a token without the scheme, for example one sent over TCP;
+build the principal with `DevicePrincipal.Create(match.Device)`, and refuse the device when `match.IsBlocked`.
+
+### Limit the rate per device
+
+The devices of one site often share one address. `DeviceRateLimit.PartitionKey` returns one key per device that signed in, and one per
+address for everybody else; an IPv6 address counts by its first 64 bits.
+
+```csharp
+builder.Services.AddRateLimiter(limiter => limiter.AddPolicy("devices", context =>
+    RateLimitPartition.GetTokenBucketLimiter(DeviceRateLimit.PartitionKey(context), _ => new TokenBucketRateLimiterOptions {
+        TokenLimit = 60, TokensPerPeriod = 1, ReplenishmentPeriod = TimeSpan.FromSeconds(1)
+    })));
+
+app.UseAuthentication();
+app.UseRateLimiter();   // after it, or every request counts by its address
+```
+
+### Renew a token
 
 `ReplaceTokenAsync` stores a new token beside the current one, for a device that renews its own. Both work until the new
-one was used once, and then only the new one.
+one was used once, and then only the new one. The device's open connections stay.
 
 ## Bring devices along
 

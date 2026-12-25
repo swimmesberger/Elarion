@@ -125,6 +125,7 @@ bidirectional connection, or device identity chain is actually the consistency b
 | `Elarion.Connections.AspNetCore.Simulation` | WebSocket adapter tests need a real Kestrel upgrade, handshake, codec, and close path via `WebSocketTestHost`. |
 | `Elarion.Devices` | An application has hardware of its own: `IDevices` creates, pairs, blocks and retires devices, `IDeviceCredentials` checks a device token, `HmacChallengeVerifier` a device key. The store is a package of its own; `AddElarionInMemoryDevices()` is for tests. |
 | `Elarion.Devices.PostgreSql` | The devices are rows of the application's PostgreSQL database, with or without EF Core: `AddElarionPostgreSqlDevices()` writes them in the caller's unit of work, and its tables are the migration stream `Elarion.Devices`. A host that sets `AllowDeviceKeys` also registers an `IColumnProtector` (`Elarion.DataProtection`: `AddElarionColumnProtection()`), or it does not start. |
+| `Elarion.Devices.AspNetCore` | Devices call over HTTP or open a WebSocket: `AddElarionDevices()` is the authentication scheme for `Authorization: Bearer {deviceId}.{token}` beside those of people and API tokens, and `DeviceRateLimit.PartitionKey` counts requests per device. |
 
 Read the [actor decision guide](/docs/concepts/actors) before adding the actor packages.
 

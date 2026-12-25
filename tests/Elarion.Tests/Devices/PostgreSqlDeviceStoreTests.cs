@@ -249,6 +249,25 @@ public sealed class PostgreSqlDeviceStoreTests(PostgreSqlDevicesFixture fixture)
         (await caller.Devices.PairAsync(request, Ct)).IsSuccess.Should().BeTrue();
     }
 
+    // FR-025.
+    [Fact]
+    public async Task AChange_HoldsForTheNextRequest_OnAnotherNode() {
+        var host = await fixture.GetHostAsync(StoreHost.Sql);
+        await using var peer = fixture.CreatePeer(host);
+        await using var caller = new DeviceCaller(host.Services);
+        await using var elsewhere = new DeviceCaller(peer.Services);
+        var device = await caller.CreateAsync();
+        var token = (await caller.PairAsync(device.Id, sendToken: false)).Token!;
+        (await elsewhere.SignsInAsync(device.Id, token)).Should().BeTrue();
+
+        await caller.Devices.BlockAsync(device.Id, Ct);
+        (await elsewhere.SignsInAsync(device.Id, token)).Should().BeFalse();
+        await caller.Devices.UnblockAsync(device.Id, Ct);
+        (await elsewhere.SignsInAsync(device.Id, token)).Should().BeTrue();
+        await caller.Devices.RetireAsync(device.Id, Ct);
+        (await elsewhere.Credentials.VerifyTokenAsync(device.Id, token, Ct)).Should().BeNull();
+    }
+
     // FR-020 and SC-002.
     [Fact]
     public async Task NoTable_HoldsAToken() {

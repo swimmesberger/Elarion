@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <!-- The Native AOT check of the packages no sample uses: the PostgreSQL blob store and its endpoints, app passwords with
-       service accounts and their schemes, and proxy identity, together in one host as an application composes them. CI
+       service accounts and their schemes, devices and theirs, and proxy identity, together in one host as an application composes them. CI
        publishes it, fails on a trimming or AOT warning, and runs aot-smoke.sh against the binary and a PostgreSQL. It is no
        sample: it shows nobody how to build an application, it proves that these packages work in a native one. -->
   <PropertyGroup>
@@ -20,6 +20,8 @@
     <ProjectReference Include="../../src/Elarion.Blobs.AspNetCore/Elarion.Blobs.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords.PostgreSql/Elarion.AppPasswords.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords.AspNetCore/Elarion.AppPasswords.AspNetCore.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Devices.PostgreSql/Elarion.Devices.PostgreSql.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Devices.AspNetCore/Elarion.Devices.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.ProxyIdentity/Elarion.AspNetCore.ProxyIdentity.csproj"/>
   </ItemGroup>
 

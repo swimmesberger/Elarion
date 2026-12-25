@@ -14,6 +14,8 @@
     <InternalsVisibleTo Include="Elarion.Tests"/>
     <!-- The durable store is rows under the rules of this package. -->
     <InternalsVisibleTo Include="Elarion.Devices.PostgreSql"/>
+    <!-- The form of a device's bearer credential. -->
+    <InternalsVisibleTo Include="Elarion.Devices.AspNetCore"/>
   </ItemGroup>
 
 </Project>

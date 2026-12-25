@@ -425,7 +425,11 @@ token (32 random bytes, base64url) and store it before it sends it: the same req
 was lost. `device.hardware_known` means the chip is already another device; the operator reads which one from
 `Device.Refusal`, and a code with `AdoptKnownHardware` pairs it as that device. `BlockAsync`, `UnblockAsync`, `RetireAsync`,
 `ReplaceTokenAsync` and `ImportAsync` (an existing fleet, by token hash) do the rest. In a handler `user.GetDeviceId()` and
-`GetDeviceKind()` name the calling device; it has the roles `device` and `device:{kind}`. Only a device that must not send
+`GetDeviceKind()` name the calling device; it has the roles `device` and `device:{kind}`. A device calls with
+`Authorization: Bearer {deviceId}.{token}`: `AddAuthentication(DeviceAuthenticationDefaults.AuthenticationScheme)` with
+`.AddElarionDevices(o => o.ForwardWithoutCredentialTo = …)` (`Elarion.Devices.AspNetCore`) signs it in on operations, uploads and
+WebSocket upgrades alike, beside cookies and API tokens; rate-limit by `DeviceRateLimit.PartitionKey(context)`.
+Only a device that must not send
 its secret (no TLS) gets a device key: set `AllowDeviceKeys`, reference `Elarion.DataProtection` and call
 `AddElarionColumnProtection()` with a persisted key ring, pair with `DeviceCredentialKind.Key`, and check it in the socket
 handshake with `HmacChallengeVerifier`. `AddElarionInMemoryDevices()` is for tests.

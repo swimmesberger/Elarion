@@ -71,6 +71,7 @@
     <ProjectReference Include="../../src/Elarion.Spreadsheets/Elarion.Spreadsheets.csproj"/>
     <ProjectReference Include="../../src/Elarion.CardDav/Elarion.CardDav.csproj"/>
     <ProjectReference Include="../../src/Elarion.Devices/Elarion.Devices.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Devices.AspNetCore/Elarion.Devices.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.DataProtection/Elarion.DataProtection.csproj"/>
     <!-- The idiomatic application the end-to-end web benchmark measures (Web/). -->
     <ProjectReference Include="../Elarion.Benchmarks.WebApp/Elarion.Benchmarks.WebApp.csproj"/>

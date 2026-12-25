@@ -4,10 +4,12 @@ using Elarion.AotHost;
 using Elarion.AppPasswords;
 using Elarion.AppPasswords.AspNetCore;
 using Elarion.AspNetCore.ProxyIdentity;
+using Elarion.Devices.AspNetCore;
 
 // The host the Native AOT check publishes and aot-smoke.sh calls: people sign in at a reverse proxy, which forwards a JWT;
-// scripts and machines sign in with an API token over Bearer, HTTP Basic or X-Api-Key; blobs live in PostgreSQL. The script
-// sets everything it configures (the ConnectionStrings, ProxyIdentity and AppPasswords sections) through the environment.
+// scripts and machines sign in with an API token over Bearer, HTTP Basic or X-Api-Key, devices with the token they paired
+// with; blobs live in PostgreSQL. The script sets everything it configures (the ConnectionStrings, ProxyIdentity and
+// AppPasswords sections) through the environment.
 
 var builder = WebApplication.CreateSlimBuilder(args);
 
@@ -19,11 +21,15 @@ builder.Services.AddElarionProxyIdentitySessionSection();
 
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("Default"))
-    .UseAuthorization(grants => grants.GrantAll("member").GrantAll("robot")));
+    .UseAuthorization(grants => grants.GrantAll("member").GrantAll("robot")
+        .Grant("device:greenhouse.valve", ElarionPermissions.Accounts.WhoAmI)));
 
 builder.Services.AddElarionPostgreSqlAppPasswords(builder.Configuration.GetSection(AppPasswordOptions.SectionName));
-// The default scheme: a request without a token is the proxy's.
-builder.Services.AddAuthentication(ApiTokenAuthenticationDefaults.AuthenticationScheme)
+builder.Services.AddElarionPostgreSqlDevices();
+// The default scheme is the devices'; another bearer token is an API token, and a request without one is the proxy's.
+builder.Services.AddAuthentication(DeviceAuthenticationDefaults.AuthenticationScheme)
+    .AddElarionDevices(static options =>
+        options.ForwardWithoutCredentialTo = ApiTokenAuthenticationDefaults.AuthenticationScheme)
     .AddElarionApiTokenAuthentication(options => {
         options.ForwardWithoutCredentialTo = ProxyIdentityDefaults.AuthenticationScheme;
         options.AcceptBasic = true;
