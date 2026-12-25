@@ -162,7 +162,7 @@ var open = batch.Add(OpenOrders(id));
   errors does not change.
 - **FR-015**: After a failed run, `SqlBatch.Failed` MUST be the result of the statement that failed. It MUST be `null`
   when the error does not tell a single statement: a connection lost before any answer, a constraint checked at the
-  commit, or, on PostgreSQL, a value the driver cannot bind, which fails before anything is sent.
+  commit, or, in one round trip, a value the driver cannot bind, which fails before anything is sent.
 - **FR-016**: The text a `SqlBatchResult<T>` or an error shows for its statement MUST hold the position and the SQL with
   its placeholders, and MUST NOT hold a bound value.
 - **FR-017**: Cancelling the token MUST cancel the statement that runs and MUST throw `OperationCanceledException`. A
@@ -188,9 +188,10 @@ var open = batch.Add(OpenOrders(id));
 
 - **FR-024**: On PostgreSQL, `QueryOffsetPageAsync` MUST read the count and the page in one round trip, with the answer
   it gave before.
-- **FR-025**: On SQLite, and on a session without a batch driver, a batch MUST run its statements one after another, in the open transaction or in one of its own,
-  with the same results and the same `Failed`. The page SHOULD say that a read that fails there takes the batch's own
-  transaction back, and that such a batch waits for another writer even when it only reads.
+- **FR-025**: On SQLite, and on a session without a batch driver, a batch MUST run its statements one after another, in the
+  open transaction or in one of its own, with the same results and the same `Failed`, except that it can name the statement
+  whose value cannot be bound. The page SHOULD say that a read that fails there takes the batch's own transaction back, and
+  that on SQLite such a batch waits for another writer even when it only reads.
 - **FR-026**: A batch MUST work in an application published with NativeAOT without trim or AOT warnings.
 - **FR-027**: The documentation SHOULD say when a batch is the wrong tool: a statement that needs an earlier answer, many
   rows of one record, slow reads, and statements that begin or end a transaction.
@@ -206,6 +207,7 @@ var open = batch.Add(OpenOrders(id));
   query with an array parameter MUST make the run throw `NotSupportedException` before any statement runs.
 - **FR-031**: The values a statement of the batch binds MUST be those the declared query's method took when it was called
   (spec 0043, FR-022).
+- **FR-032**: Adding a text that holds no statement, only blanks, semicolons or comments, MUST throw `ArgumentException`.
 
 ## Success criteria
 

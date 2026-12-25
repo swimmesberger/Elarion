@@ -101,8 +101,9 @@ Run against PostgreSQL 18.7 with Npgsql 10.0.3, and Microsoft.Data.Sqlite 11.0.0
    none. Without a driver the statements run one by one, as on SQLite, so there is one way to match results and no second
    one to keep right.
 
-6. **On SQLite, and without a driver, the statements run one by one**, in the open transaction or in one of the batch's own. There is no network
-   to save there, so nothing is lost, and all or nothing holds.
+6. **On SQLite, and without a driver, the statements run one by one**, in the open transaction or in one of the batch's
+   own, so all or nothing holds. SQLite has no network to save. A PostgreSQL session without a driver pays a round trip for
+   each statement.
 
 7. **The offset page uses it.** On PostgreSQL `QueryOffsetPageAsync` sends the count and the page together. It gives up
    leaving out the page's statement when the count is 0.
@@ -126,7 +127,7 @@ Bad:
 - **Another way to send statements to learn.** The page has to say when it is the wrong tool.
 - **A PostgreSQL session made by hand without the driver loses the round trip silently.** Its answers are the same. The page
   says how to name the driver, and every registration of the PostgreSQL package does.
-- A text that is only a comment never completes, so a read after it in a batch throws.
+- PostgreSQL never completes a text that is only a comment, so `batch` refuses one where it is added, on every database.
 - A batch waits for its slowest statement before any result can be read, and holds all of them in memory.
 - An empty list costs the page's statement as well.
 - The generator's list of method names grows, and it now looks at calls named `Query` and `Execute` in application code.

@@ -18,8 +18,7 @@ public sealed class PostgreSqlBatchDriver : ISqlBatchDriver {
     /// <inheritdoc />
     /// <remarks>
     /// Npgsql sets the type of a statement when it reads the server's word that the statement is complete
-    /// (<c>CommandComplete</c>). A text that holds nothing but a comment gets no such word and never completes, so a read
-    /// after it throws.
+    /// (<c>CommandComplete</c>). A text that holds no statement gets no such word, which is why a batch refuses one.
     /// </remarks>
     public bool IsComplete(DbBatchCommand command) {
         return ((NpgsqlBatchCommand)command).StatementType != StatementType.Unknown;

@@ -268,6 +268,27 @@ public abstract partial class SqlBatchTests {
 
     // ---- Once (FR-007) --------------------------------------------------------------------------------
 
+    // FR-032: the database answers nothing to such a text, so the answers after it could not be told apart.
+    [Fact]
+    public async Task ATextWithoutAStatement_IsRefusedWhereItIsAdded() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        var batch = session.CreateBatch();
+        Action[] refused = [
+            () => batch.Execute($""), () => batch.Execute($" ; \n;"), () => batch.Execute($"-- nothing"),
+            () => batch.QueryValue<int>($"-- one\n  -- two\n"), () => batch.Execute($"/* a * / b */ ;"),
+            () => batch.Execute($"/* never closed")
+        ];
+        foreach (var add in refused) add.Should().Throw<ArgumentException>().WithMessage("*no statement*");
+
+        var one = batch.QueryValue<int>($"-- first\nSELECT 1");
+        var two = batch.QueryValue<int>($"/* a / * b */ SELECT 2 /* c */");
+        await batch.RunAsync(Ct);
+
+        one.Value.Should().Be(1);
+        two.Value.Should().Be(2);
+    }
+
     [Fact]
     public async Task ABatch_RunsOnce_AndTakesNoStatementAfterwards() {
         SkipUnlessAvailable();

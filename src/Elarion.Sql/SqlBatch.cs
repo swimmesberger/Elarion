@@ -212,9 +212,50 @@ public sealed class SqlBatch {
     private SqlBatchResult<T> AddBuilt<T>(
         ISqlBatchStatement statement, Func<DbDataReader, CancellationToken, ValueTask<T>>? read) {
         ThrowUnlessCollecting();
+        if (!HoldsAStatement(statement.Text))
+            throw new ArgumentException(
+                "The text holds no statement, only blanks or comments. The database answers nothing to it, so the answers of a "
+                + "batch could not be told apart.");
+
         var result = new SqlBatchResult<T>(this, statement, _results.Count + 1, read);
         _results.Add(result);
         return result;
+    }
+
+    // Whether anything stands beside blanks, semicolons and comments, which PostgreSQL nests.
+    private static bool HoldsAStatement(ReadOnlySpan<char> text) {
+        while (true) {
+            text = text.TrimStart().TrimStart(';');
+            if (text.IsEmpty) return false;
+            if (char.IsWhiteSpace(text[0])) continue;
+
+            if (text.StartsWith("--")) {
+                var end = text.IndexOfAny('\r', '\n');
+                if (end < 0) return false;
+
+                text = text[end..];
+            }
+            else if (text.StartsWith("/*")) {
+                var depth = 0;
+                do {
+                    var mark = text.IndexOfAny('/', '*');
+                    if (mark < 0) return false;
+
+                    text = text[mark..];
+                    if (text.StartsWith("/*")) depth++;
+                    else if (text.StartsWith("*/")) depth--;
+                    else {
+                        text = text[1..];
+                        continue;
+                    }
+
+                    text = text[2..];
+                } while (depth > 0);
+            }
+            else {
+                return true;
+            }
+        }
     }
 
     private void ThrowUnlessCollecting() {
@@ -328,11 +369,11 @@ public sealed class SqlBatch {
     private async Task ReadAsync(
         DbDataReader reader, DbBatchCommand[] commands, Progress progress, CancellationToken cancellationToken) {
         // The statement whose result the reader stands on; the reader passes over those that return none.
-        var current = reader.FieldCount > 0 ? progress.Current(reader) : commands.Length;
+        var current = progress.OnResult(reader) ? progress.Current(reader) : commands.Length;
         for (var i = 0; i < commands.Length; i++) {
             var result = _results[i];
             if (result.ReadsRows) {
-                if (current != i) throw ReturnedNoRows(result);
+                if (current != i || reader.FieldCount == 0) throw ReturnedNoRows(result);
 
                 await ReadResultAsync(result, reader, cancellationToken).ConfigureAwait(false);
             }
@@ -345,7 +386,16 @@ public sealed class SqlBatch {
                     : commands.Length;
             }
 
-            if (!result.ReadsRows) SetAffected(result, commands[i].RecordsAffected);
+            if (result.ReadsRows) continue;
+
+            // Never a guess: the count of a statement that is not complete is not its answer.
+            if (progress.Completed() <= i) {
+                Failed = result;
+                throw new InvalidOperationException(
+                    $"The database did not say that a statement of the batch is complete. It was {result}");
+            }
+
+            SetAffected(result, commands[i].RecordsAffected);
         }
     }
 
@@ -357,6 +407,14 @@ public sealed class SqlBatch {
         public int Completed() {
             while (_completed < commands.Length && driver.IsComplete(commands[_completed])) _completed++;
             return _completed;
+        }
+
+        /// <summary>
+        /// Whether a reader that was just opened stands on a result, and not behind the last statement. A result without
+        /// columns (<c>SELECT FROM … FOR UPDATE</c>) has no field either; then statements are left, or rows.
+        /// </summary>
+        public bool OnResult(DbDataReader reader) {
+            return reader.FieldCount > 0 || reader.HasRows || Completed() < commands.Length;
         }
 
         /// <summary>
@@ -392,7 +450,7 @@ public sealed class SqlBatch {
         }
     }
 
-    // ---- One by one (SQLite, or no batch driver) ----------------------------------------------------------------------
+    // ---- One by one (SQLite, or no batch driver) ----------------------------------------------
 
     private async Task RunOneByOneAsync(DbConnection connection, CancellationToken cancellationToken) {
         var commands = new List<DbCommand>(_results.Count);
@@ -409,7 +467,7 @@ public sealed class SqlBatch {
                 }
 
             if (_session.CurrentTransaction is { } transaction) {
-                await RunInAsync(transaction, commands, cancellationToken).ConfigureAwait(false);
+                await RunInAsync(connection, transaction, commands, cancellationToken).ConfigureAwait(false);
                 return;
             }
 
@@ -417,7 +475,7 @@ public sealed class SqlBatch {
             // read. Disposed without a commit, the transaction is rolled back.
             var own = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
             await using (own.ConfigureAwait(false)) {
-                await RunInAsync(own, commands, cancellationToken).ConfigureAwait(false);
+                await RunInAsync(connection, own, commands, cancellationToken).ConfigureAwait(false);
                 await own.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
         }
@@ -426,7 +484,8 @@ public sealed class SqlBatch {
         }
     }
 
-    private async Task RunInAsync(DbTransaction transaction, List<DbCommand> commands, CancellationToken cancellationToken) {
+    private async Task RunInAsync(DbConnection connection, DbTransaction transaction, List<DbCommand> commands,
+        CancellationToken cancellationToken) {
         for (var i = 0; i < commands.Count; i++) {
             var result = _results[i];
             var command = commands[i];
@@ -445,8 +504,12 @@ public sealed class SqlBatch {
                     while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) { }
                 }
             }
-            catch (Exception exception) when (exception is not OperationCanceledException) {
-                Failed = result;
+            catch (Exception exception) {
+                // As in one round trip, neither a lost connection nor a cancellation the database did not see is the
+                // statement's. Any other error is, since this statement alone ran.
+                var elsewhere = exception is OperationCanceledException or DbException { SqlState: ['5', '7', 'P', ..] }
+                                || connection.State != ConnectionState.Open;
+                if (IsAStatementsFailure(exception) || !elsewhere) Failed = result;
                 throw;
             }
         }

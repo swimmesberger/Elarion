@@ -268,19 +268,45 @@ public sealed class PostgreSqlBatchTests(PostgreSqlBatchFixture fixture)
         }
     }
 
-    // PostgreSQL never says that a text without a statement is complete: a read after it fails and gets no other's rows.
-    [Fact]
-    public async Task AfterATextThatIsOnlyAComment_AReadThrows() {
+    // A result without columns is a result too: the plain way to lock rows, wherever it stands.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALockThatSelectsNoColumn_KeepsTheAnswersApart(bool oneRoundTrip) {
         SkipUnlessAvailable();
-        await using var session = NewSession();
+        await SeedAsync("a");
+        await using var session = new SqlSession(
+            new DataSourceSqlDatabase(fixture.DataSource, oneRoundTrip ? PostgreSqlBatchDriver.Instance : null));
         var batch = session.CreateBatch();
-        batch.Execute($"-- nothing");
+        batch.Execute($"SELECT FROM batch_rows WHERE run = {Run} FOR UPDATE");
+        var updated = batch.Execute($"UPDATE batch_rows SET amount = 7 WHERE run = {Run}");
+        batch.Execute($"SELECT FROM batch_rows WHERE run = {"no such run"} FOR UPDATE");
+        var amount = batch.QueryValue<int>($"SELECT amount FROM batch_rows WHERE run = {Run}");
+        var none = batch.Execute($"UPDATE batch_rows SET amount = 8 WHERE run = {"no such run"}");
+        batch.Execute($"SELECT FROM batch_rows WHERE run = {"no such run"} FOR UPDATE");
+
+        await batch.RunAsync(Ct);
+
+        updated.Value.Should().Be(1);
+        amount.Value.Should().Be(7);
+        none.Value.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARead_OfAResultWithoutColumns_Fails_AndNamesIt(bool oneRoundTrip) {
+        SkipUnlessAvailable();
+        await using var session = new SqlSession(
+            new DataSourceSqlDatabase(fixture.DataSource, oneRoundTrip ? PostgreSqlBatchDriver.Instance : null));
+        var batch = session.CreateBatch();
         batch.QueryValue<int>($"SELECT 1");
-        batch.QueryValue<int>($"SELECT 2");
+        var wrong = batch.QueryValue<int>($"SELECT FROM generate_series(1, 2)");
 
         var run = () => batch.RunAsync(Ct);
 
-        await run.Should().ThrowAsync<InvalidOperationException>().WithMessage("*tatement 2*");
+        await run.Should().ThrowAsync<InvalidOperationException>().WithMessage("*returned none*");
+        batch.Failed.Should().BeSameAs(wrong);
     }
 
     // The rows a first-row read leaves unread are still its own: an error among them is not the next statement's.
@@ -571,5 +597,54 @@ public sealed class PostgreSqlBatchWithoutDriverTests(PostgreSqlBatchFixture fix
 
     private protected override SqlSession NewSession() {
         return new SqlSession(new DataSourceSqlDatabase(fixture.DataSource));
+    }
+
+    [Fact]
+    public async Task ALostConnection_IsNoStatementsError() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        var pid = await session.QueryValueAsync<int>($"SELECT pg_backend_pid()", Ct);
+        await using (var other = NewSession()) await other.ExecuteAsync($"SELECT pg_terminate_backend({pid}, 5000)", Ct);
+        var batch = session.CreateBatch();
+        batch.QueryValue<int>($"SELECT 1");
+
+        var run = () => batch.RunAsync(Ct);
+
+        await run.Should().ThrowAsync<NpgsqlException>();
+        batch.Failed.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ACancelledStatement_IsNamed() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        await session.QueryValueAsync<int>($"SELECT 1", Ct);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var batch = session.CreateBatch();
+        batch.QueryValue<int>($"SELECT 1");
+        var slow = batch.Execute($"SELECT pg_sleep(60)");
+
+        var run = batch.RunAsync(cancellation.Token);
+        cancellation.CancelAfter(200);
+        var awaiting = () => run;
+
+        await awaiting.Should().ThrowAsync<OperationCanceledException>();
+        batch.Failed.Should().BeSameAs(slow);
+        (await session.QueryValueAsync<int>($"SELECT 1", Ct)).Should().Be(1);
+    }
+
+    // One statement runs at a time, so this says more than one round trip can: whose value it was.
+    [Fact]
+    public async Task AValueTheDriverCannotBind_NamesItsStatement() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        var batch = session.CreateBatch();
+        batch.QueryValue<int>($"SELECT 1");
+        var wrong = batch.Execute($"UPDATE batch_rows SET name = {new Version(1, 2)} WHERE run = {Run}");
+
+        var run = () => batch.RunAsync(Ct);
+
+        await run.Should().ThrowAsync<Exception>();
+        batch.Failed.Should().BeSameAs(wrong);
     }
 }

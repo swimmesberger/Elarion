@@ -63,7 +63,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
             .And.Contain(
                 "\"SELECT device_id, name, notes FROM devices WHERE name = $1 OR device_id = $2 OR notes = $1\",")
             .And.Contain("private static partial global::Elarion.Sql.SqlQuery<global::System.Collections.Generic.List<global::Sample.Domain.Device>> ByName(string id, string name) {")
-            .And.Contain("(__ByName_String_String_2.Definition, [id, name]);")
+            .And.MatchRegex(@"\(__ByName_String_String_[0-9a-f]{16}\.Definition, \[id, name\]\);")
             .And.Contain("ReadAllAsync<global::Sample.Domain.Device>(__reader, __cancellation)")
             // One parameter per name, in the order the positional text numbers them.
             .And.Contain("[1, 0]),");
@@ -152,7 +152,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
               """), Snapshot());
 
         errors.Should().BeEmpty();
-        generated.Should().Contain("(__All_0.Definition, []);");
+        generated.Should().MatchRegex(@"\(__All_[0-9a-f]{16}\.Definition, \[\]\);");
     }
 
     [Fact]
@@ -182,6 +182,41 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
 
         errors.Should().BeEmpty();
         generated.Split("SqlQueryDefinition<int> Definition").Should().HaveCount(6);
+    }
+
+    // The types read alike without their dots, and the names of generated files are compared without case.
+    [Fact]
+    public void OverloadsAndNamesThatReadAlike_AreSeparateQueries() {
+        var (errors, generated) = Compile(Records + """
+            public static class Unit {
+                public readonly record struct Kind(string Value) : ISqlConverter<Kind, string> {
+                    public static string ToProvider(Kind value) => value.Value;
+                    public static Kind FromProvider(string value) => new(value);
+                }
+            }
+
+            public readonly record struct UnitKind(string Value) : ISqlConverter<UnitKind, string> {
+                public static string ToProvider(UnitKind value) => value.Value;
+                public static UnitKind FromProvider(string value) => new(value);
+            }
+
+            public static partial class DeviceQueries {
+                [SqlQuery("DELETE FROM devices WHERE name = @kind")]
+                public static partial SqlQuery<int> Drop(Unit.Kind kind);
+
+                [SqlQuery("DELETE FROM devices WHERE name = @kind")]
+                public static partial SqlQuery<int> Drop(UnitKind kind);
+
+                [SqlQuery("DELETE FROM devices")]
+                public static partial SqlQuery<int> Clear();
+
+                [SqlQuery("DELETE FROM devices")]
+                public static partial SqlQuery<int> CLEAR();
+            }
+            """, Snapshot());
+
+        errors.Should().BeEmpty();
+        generated.Split("SqlQueryDefinition<int> Definition").Should().HaveCount(5);
     }
 
     [Fact]

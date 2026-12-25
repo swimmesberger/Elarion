@@ -798,11 +798,13 @@ created and never run does nothing, which the build reports in the simple case (
 A batch saves waiting for the network, not work in the database. Do not use it for a statement that needs an earlier
 answer, for many rows of one record (`InsertManyAsync`, `CopyInAsync`), to speed up slow reads (they still run one after
 another, and no result is there before the last), or for `BEGIN` and `COMMIT`. One text per call: two statements separated
-by `;` are refused, and a text that is only a comment is no statement: a read after it throws. The generated statements (by key, `InsertAsync`) have no batch form.
+by `;` are refused, and so is a text that is only a comment. The generated statements (by key, `InsertAsync`) have no
+batch form.
 
 On SQLite there is no network to save: the statements run one after another, in the open transaction or in one of the
-batch's own, with the same results and the same `Failed`. Two things differ outside a transaction: a read that does not
-fit takes the batch's writes back too, and a batch waits for another writer even when it only reads.
+batch's own, with the same results and the same `Failed`. Outside a transaction a read that does not fit takes the batch's
+writes back too, and on SQLite a batch waits for another writer even when it only reads. A PostgreSQL session without a
+batch driver runs its statements in the same way, with a round trip for each.
 
 #### A declared query in a batch
 

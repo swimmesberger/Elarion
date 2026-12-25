@@ -67,8 +67,11 @@ The rules that follow:
 - `Failed` is set only for an error the server gave (a `SqlState`, also inside the cancellation) or a timeout. A lost
   connection has neither, nor has a value the driver cannot bind, which fails before anything is sent; and the class `57P`,
   the server's farewell to a connection it ends, does not count.
-- A text that is only a comment gets an `EmptyQueryResponse` and never completes. A read after it throws and gets no other
-  statement's rows.
+- A result without columns (`SELECT FROM … FOR UPDATE`) has a `FieldCount` of 0 as the end has, so whether the reader stands
+  on a result also asks for rows and for statements that are not complete.
+- A text that is only a comment gets an `EmptyQueryResponse` and never completes, which would shift every answer after it.
+  Adding one throws (FR-032).
+- The count of a statement that is not complete is never handed out: the run fails instead.
 
 The first form sent a marker, `SHOW server_version_num`, after statements that ADO.NET alone cannot tell to be done
 (ADR-0263, rejected alternatives).
@@ -160,6 +163,7 @@ before it was on `main`.
 | FR-020 | `PostgreSqlTenantRowPolicyTests` with a batch in two tenants on one pooled connection; the tenant store tests |
 | FR-021, FR-022 | generator and analyzer tests, and the incremental cache test |
 | FR-025 | the SQLite class, with a read that fails after a write |
+| FR-032 | shared scenario on every database: each such text is refused, a comment beside a statement is not |
 | FR-028 to FR-031 | generator tests for the generated body and each refusal; every answer against the same query on the session, on both databases; a variant with and without its value; a list changed before the run; a listener; the analyzer |
 | FR-026 | a batch in the EdgeTelemetry sample, which CI publishes with NativeAOT |
 
@@ -173,7 +177,6 @@ rounds of 2,000 runs each, medians. Other sessions worked on the machine, so the
 | Three short reads | 147 µs | 60 µs |
 | Three updates in a transaction | 230 µs | 95 µs |
 | Count and page over 20,000 rows without an index | 705 µs | 635 µs |
-| `SET` and a read, without and with a marker | | 49 and 53 µs; again 38 and 39 µs |
 
 The prototype sends plain text through ADO.NET. `PostgreSqlSqlBatchBenchmarks` measures the tier's own code against PostgreSQL 17 in a container on the same machine, means of ten iterations (2026-12-23). Other
 sessions worked on the machine again; the three writes one by one spread most, by ±257 µs:
@@ -207,6 +210,10 @@ medians of two alternating runs each, with the page written by hand as two state
 | --- | --- | --- | --- |
 | Time | 667 and 683 µs | 495 and 508 µs | 680 to 709 µs |
 | Allocated | 9,440 B | 9,424 B | about 7,000 B |
+
+With the batch driver in place of the marker statements (2026-12-25, `PostgreSqlSqlBatchBenchmarks` and
+`PostgreSqlSqlPagingBenchmarks`), times are the same within the noise: three reads 177 µs, three writes 180 µs. Three
+declared reads in a batch allocate 3.0 KB instead of 3.2 KB, and the offset page 9.1 KB instead of 9.2 KB.
 
 The batch costs the page no memory. What it allocates over the page by hand was there before: it wraps the caller's text for
 the count, composes it a second time with the order and the limit, and looks the requested sort up.

@@ -994,9 +994,8 @@ public sealed partial class SqlRecordMapperGenerator {
 
         var hint = (query.Namespace.Length > 0 ? query.Namespace + "." : "")
                    + string.Join(".", query.Types.Select(static t => t.Name)) + ".";
-        // A file per method, its parameter types in the name: overloads of one name are separate declared queries. The dots
-        // stay, so 'Invoice.ExportCount' and 'InvoiceExport.Count' are two files; a type parameter list is no file name.
-        context.AddSource(hint.Replace('<', '-').Replace('>', '-').Replace(", ", "-") + QualifiedName(query) + ".SqlQuery.g.cs",
+        // A file per method: overloads of one name are separate declared queries.
+        context.AddSource(Sanitize(hint) + QualifiedName(query) + ".SqlQuery.g.cs",
             SourceText.From(builder.ToString(), Encoding.UTF8));
     }
 
@@ -1130,15 +1129,22 @@ public sealed partial class SqlRecordMapperGenerator {
               + $"{(answer.Cardinality == QueryCardinality.OneOrNone ? "true" : "false")}, __cancellation)";
     }
 
-    // The method, its parameter types and their number as one identifier, which no other method of its type has: 'Foo(int)'
-    // is not 'Foo_Int()', nor is it another overload.
+    // The method and its parameter types as one identifier, for a reader, and a hash of what they are exactly, with the types
+    // around the method. The readable part alone is not unique: 'Shop.Order.Id' and 'Shop.OrderId' read alike, and the names
+    // of generated files are compared without case.
     private static string QualifiedName(DeclaredQueryModel query) {
         var name = new StringBuilder(query.Name);
         foreach (var parameter in query.Parameters)
             name.Append('_').Append(Sanitize(
                 parameter.TypeFqn.Replace("global::", "").Replace("?", "Nullable").Replace("[]", "Array")));
 
-        return name.Append('_').Append(query.Parameters.Count.ToString(CultureInfo.InvariantCulture)).ToString();
+        var exact = query.Namespace + ":" + string.Join(".", query.Types.Select(static t => t.Name)) + ":" + query.Name + "("
+                    + string.Join(",", query.Parameters.Select(static p => p.TypeFqn)) + ")";
+        // FNV-1a: the same on every machine and in every build, which string.GetHashCode is not.
+        var hash = 14695981039346656037UL;
+        foreach (var c in exact) hash = unchecked((hash ^ c) * 1099511628211UL);
+
+        return name.Append('_').Append(hash.ToString("x16", CultureInfo.InvariantCulture)).ToString();
     }
 
     /// <summary>The value a parameter binds, as an interpolated statement binds it.</summary>
