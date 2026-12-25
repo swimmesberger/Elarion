@@ -57,6 +57,9 @@ public abstract class SqlPagingTests {
 
     protected abstract string SkipReason { get; }
 
+    /// <summary>The statements one round trip carries for a page without a row: both where they are sent together.</summary>
+    protected abstract int StatementsOfAnEmptyOffsetPage { get; }
+
     /// <summary>A scoped session over the database, as a handler gets one.</summary>
     private protected abstract SqlSession NewSession();
 
@@ -175,7 +178,7 @@ public abstract class SqlPagingTests {
     }
 
     [Fact]
-    public async Task OffsetPage_NoMatchingRow_ReturnsAnEmptyPage_WithOneStatement() {
+    public async Task OffsetPage_NoMatchingRow_ReturnsAnEmptyPage_InOneRoundTrip() {
         SkipUnlessAvailable();
         var batch = "none" + Guid.CreateVersion7().ToString("N");
         var listener = new CountingListener(batch);
@@ -190,7 +193,7 @@ public abstract class SqlPagingTests {
         page.Total.Should().Be(0);
         page.HasNext.Should().BeFalse();
         page.HasPrevious.Should().BeFalse();
-        listener.Count.Should().Be(1);
+        listener.Count.Should().Be(StatementsOfAnEmptyOffsetPage);
     }
 
     [Fact]

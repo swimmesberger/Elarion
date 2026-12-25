@@ -16,6 +16,7 @@ using Elarion.Migrations;
 using Elarion.Settings;
 using Elarion.Settings.DataProtection;
 using Elarion.Sql;
+using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Tenancy;
 using Elarion.Tests.Migrations;
 using Elarion.Tests.SqlTenancy.Steps;
@@ -94,6 +95,10 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
         host.Services.GetRequiredService<ITenantStoreProvider>().Locate("acme").Should().Be("app_acme");
         await using var scope = host.Services.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<ISqlDatabase>().Should().BeOfType<TenantStoreDatabase>();
+        scope.ServiceProvider.GetRequiredService<ISqlSession>().BatchDriver
+            .Should().BeSameAs(PostgreSqlBatchDriver.Instance);
+        scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>().BatchDriver
+            .Should().BeSameAs(PostgreSqlBatchDriver.Instance);
         scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>()
             .Should().NotBeSameAs(scope.ServiceProvider.GetRequiredService<ISqlSession>());
     }

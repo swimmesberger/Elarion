@@ -40,6 +40,8 @@ public sealed class SqlitePagingTests : SqlPagingTests, IDisposable {
 
     protected override string SkipReason => "";
 
+    protected override int StatementsOfAnEmptyOffsetPage => 1;
+
     private protected override SqlSession NewSession() {
         return new SqlSession(new DataSourceSqlDatabase(new SqliteDataSource(ConnectionString)));
     }

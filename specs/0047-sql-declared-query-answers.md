@@ -21,7 +21,7 @@ changed. A developer who wants one value (a sum, a count, an id from `RETURNING`
 response has no declared form: they fall back to the interpolated `QueryValueAsync<T>` (spec 0048), whose text is
 composed on every call and whose types are checked only when it runs, or write a SQL record only to copy it into the
 response. A developer who declared
-`Task<int>` over a `SELECT` got -1 (fixed as the build error `ELSQL074` by ADR-0196). With this change the answer
+`int` as the answer over a `SELECT` got -1 (fixed as the build error `ELSQL074` by ADR-0196). With this change the answer
 follows what the statement returns, as in Micronaut Data and Room: a statement that returns rows is read into the
 answer the method declares, whether a SQL record, a single value or a plain row type; a statement that changes rows
 answers the rows changed as `int`; and any statement can run without an answer. Where the schema snapshot describes
@@ -36,22 +36,22 @@ A handler `GetUnbilledTime` declared `partial`, on PostgreSQL with a current sch
 
 ```csharp
 [SqlQuery("SELECT coalesce(sum(minutes), 0)::integer FROM unbilled_time WHERE client_id = @clientId")]
-private static partial Task<int> MinutesOfAsync(ISqlStatementSession db, ClientId clientId, CancellationToken ct);
+private static partial SqlQuery<int> MinutesOf(ClientId clientId);
 ```
 
 - Given rows of the client, when the query runs, then it answers the sum.
-- Given a declared query answering `Task<long?>` over `SELECT max(seq) FROM t`, when the table is empty, then it
-  answers `null`; when the method answers `Task<long>` instead, then `InvalidOperationException` is thrown.
-- Given a declared query answering `Task<bool>` over `SELECT EXISTS (SELECT 1 FROM t WHERE …)`, when it runs, then it
+- Given a declared query answering `SqlQuery<long?>` over `SELECT max(seq) FROM t`, when the table is empty, then it
+  answers `null`; when the method answers `SqlQuery<long>` instead, then `InvalidOperationException` is thrown.
+- Given a declared query answering `SqlQuery<bool>` over `SELECT EXISTS (SELECT 1 FROM t WHERE …)`, when it runs, then it
   answers whether a row exists.
-- Given a declared query answering `Task<OrderId?>`, an enum or a `DateTimeOffset`, when it runs, then the value is
+- Given a declared query answering `SqlQuery<OrderId?>`, an enum or a `DateTimeOffset`, when it runs, then the value is
   read as a SQL record's property of that type is read, and as `QueryValueAsync<T>` reads it: through its converter, by
   the enum's storage, a `DateTimeOffset` as stored.
-- Given a declared query answering `Task<List<Guid>>` over `SELECT id FROM t WHERE …`, when it runs, then it answers
+- Given a declared query answering `SqlQuery<List<Guid>>` over `SELECT id FROM t WHERE …`, when it runs, then it answers
   every row's value in order.
 - Given a single-value answer over a statement that returns two rows, when it runs, then
   `InvalidOperationException` is thrown.
-- Given a statement described with `sum(minutes)` (`bigint`) and a method answering `Task<int>`, when the project
+- Given a statement described with `sum(minutes)` (`bigint`) and a method answering `SqlQuery<int>`, when the project
   builds, then it fails with `ELSQL039`; given a statement described with two result columns, then with `ELSQL075`.
 
 ### Read rows into the handler's response type (P1)
@@ -64,7 +64,7 @@ no Elarion attribute and not `partial`.
     SELECT i.id, c.name AS customer, i.total FROM invoices i JOIN customers c ON c.id = i.customer_id
     WHERE i.customer_id = @customerId ORDER BY i.issued_on DESC
     """)]
-private static partial Task<List<InvoiceSummary>> SummariesAsync(ISqlStatementSession db, CustomerId customerId, CancellationToken ct);
+private static partial SqlQuery<List<InvoiceSummary>> Summaries(CustomerId customerId);
 ```
 
 - Given invoices of the customer, when the query runs, then each row is read into an `InvoiceSummary`, the column
@@ -82,20 +82,20 @@ private static partial Task<List<InvoiceSummary>> SummariesAsync(ISqlStatementSe
 
 ### Change rows, read what they return (P1)
 
-- Given a declared query answering `Task<int>` over `UPDATE … WHERE …`, when it runs, then it answers the rows changed.
-- Given `INSERT … RETURNING id` answered as `Task<OrderId>`, when it runs, then it answers the new row's id; answered
-  as `Task<int>` over `RETURNING seq`, then it answers `seq`, not the rows changed.
-- Given `UPDATE … RETURNING *` answered as `Task<List<Order>>`, when it runs, then it answers the changed rows.
-- Given a declared query answering `Task<long>`, `Task<bool>`, a list or a record over an `UPDATE` without
+- Given a declared query answering `SqlQuery<int>` over `UPDATE … WHERE …`, when it runs, then it answers the rows changed.
+- Given `INSERT … RETURNING id` answered as `SqlQuery<OrderId>`, when it runs, then it answers the new row's id; answered
+  as `SqlQuery<int>` over `RETURNING seq`, then it answers `seq`, not the rows changed.
+- Given `UPDATE … RETURNING *` answered as `SqlQuery<List<Order>>`, when it runs, then it answers the changed rows.
+- Given a declared query answering `SqlQuery<long>`, `SqlQuery<bool>`, a list or a record over an `UPDATE` without
   `RETURNING`, when the project builds, then it fails with `ELSQL074`.
-- Given a declared query answering `Task<int>` over a `SELECT`, when the project builds, then it builds and answers
+- Given a declared query answering `SqlQuery<int>` over a `SELECT`, when the project builds, then it builds and answers
   the value selected.
 
 ### Run a statement for its effect (P2)
 
-- Given `SELECT pg_advisory_xact_lock(@key)` declared on a method answering `Task` or `ValueTask`, when it runs, then
+- Given `SELECT pg_advisory_xact_lock(@key)` declared on a method answering `SqlQuery`, when it runs, then
   the statement runs and the method completes.
-- Given `CALL archive_orders(@before)` declared on a method answering `Task`, when it runs, then the procedure runs;
+- Given `CALL archive_orders(@before)` declared on a method answering `SqlQuery`, when it runs, then the procedure runs;
   answering anything else, when the project builds, then it fails with `ELSQL074`.
 
 ### Variants and providers (P2)
@@ -110,7 +110,7 @@ private static partial Task<List<InvoiceSummary>> SummariesAsync(ISqlStatementSe
 - **FR-001**: A declared query's statement MUST be classified at build time as returning rows (its main statement is
   `SELECT`, `VALUES`, `TABLE` or `WITH … SELECT`, or `INSERT`, `UPDATE`, `DELETE` or `MERGE` with a top-level
   `RETURNING`), as changing rows (`INSERT`, `UPDATE`, `DELETE`, `MERGE` or `REPLACE` without one), or as neither.
-- **FR-002**: A method MAY answer `Task` or `ValueTask` without a result over any statement; it MUST run the statement
+- **FR-002**: A method MAY answer `SqlQuery` without a type argument over any statement; its run MUST run the statement
   and complete.
 - **FR-003**: A method over a statement that changes rows MUST answer `int`, the rows changed, or no result.
 - **FR-004**: A method over a statement that returns rows MUST answer `List<T>` (every row, in order), `T` (exactly
@@ -158,7 +158,7 @@ private static partial Task<List<InvoiceSummary>> SummariesAsync(ISqlStatementSe
 
 ## Success criteria
 
-- **SC-001**: The method of the originating sample (`Task<int>` over `SELECT coalesce(sum(minutes), 0)::integer`)
+- **SC-001**: The method of the originating sample (`SqlQuery<int>` over `SELECT coalesce(sum(minutes), 0)::integer`)
   builds and answers the sum, with no change to its text.
 - **SC-002**: Reading one value through a declared query allocates no more than reading it with `QueryValueAsync<T>`,
   on PostgreSQL and on SQLite.

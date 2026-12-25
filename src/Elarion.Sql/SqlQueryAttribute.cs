@@ -10,11 +10,16 @@ namespace Elarion.Sql;
 /// <remarks>
 /// <para>
 /// The method is <c>static partial</c> in a <c>partial</c> type, kept in the handler that runs it, or in its module
-/// when several handlers run it; no interface, no repository. Its first parameter is the session
-/// (<see cref="ISqlStatementSession"/>), its last may be a <see cref="CancellationToken"/>, and every other parameter is
-/// named by a placeholder: one value, or a collection bound as one array. It answers <c>Task&lt;List&lt;T&gt;&gt;</c> (every row), <c>Task&lt;T?&gt;</c> (one
-/// row or <see langword="null"/>; more than one throws) or <c>Task&lt;int&gt;</c> (the rows changed), or the same as
-/// <see cref="ValueTask{TResult}"/>, where <c>T</c> is a <see cref="SqlRecordAttribute">[SqlRecord]</see>.
+/// when several handlers run it; no interface, no repository. Its parameters are the query's values, each named by a
+/// placeholder: one value, or a collection bound as one array. It answers a <see cref="SqlQuery{T}"/> of
+/// <c>List&lt;T&gt;</c> (every row), <c>T</c> (exactly one row) or <c>T?</c> (one row or <see langword="null"/>), where
+/// <c>T</c> is a <see cref="SqlRecordAttribute">[SqlRecord]</see>, a single value or a plain row type, of <c>int</c> for
+/// the rows changed, or a <see cref="SqlQuery"/> for a statement run for its effect.
+/// </para>
+/// <para>
+/// Calling the method sends nothing. <see cref="SqlQueryExtensions.RunAsync{T}"/> runs the query on a session, and
+/// <c>batch.Add</c> adds it to a <see cref="SqlBatch"/>; the declaration does not say which. A query that is called and
+/// never run is <c>ELSQL079</c>.
 /// </para>
 /// <para>
 /// A declared query is a fixed-text statement: <c>db snapshot</c> describes it and the build checks it and its record
@@ -26,15 +31,16 @@ namespace Elarion.Sql;
 /// A parameter of type <c>T[]</c>, <see cref="List{T}"/>, <see cref="IReadOnlyList{T}"/> or
 /// <see cref="IReadOnlyCollection{T}"/> is bound as one PostgreSQL array (spec 0102), its elements as single values are:
 /// <c>id = ANY(@ids)</c>, <c>status &lt;&gt; ALL(@statuses)</c>, <c>unnest(@ids)</c>. An empty collection is an empty
-/// array, and a nullable one makes an optional filter. The text never follows its length, so <c>IN (@ids)</c> is
-/// <c>ELSQL078</c>. A provider without array parameters throws <see cref="NotSupportedException"/> when the query is
-/// called.
+/// array, and a nullable one makes an optional filter. A <c>T[]</c> is not copied, so leave it unmodified until the query has
+/// run or pass <c>ids.ToArray()</c>; any other collection is copied when the method is called. The text never follows its length, so <c>IN (@ids)</c> is
+/// <c>ELSQL078</c>. A provider without array parameters throws <see cref="NotSupportedException"/> when the query
+/// runs, or the batch it was added to.
 /// </para>
 /// <para>
 /// An optional filter, a parenthesised group <c>(@p IS NULL OR condition)</c> where <c>p</c> is a nullable parameter, is
 /// folded when the project builds (spec 0044): for every combination of such parameters being null or not, the
-/// generator writes a query variant with each filter replaced by <c>(TRUE)</c> or by its condition, and the call runs
-/// the variant that matches its values. Each variant means what the declared SQL means and is described, checked and
+/// generator writes a query variant with each filter replaced by <c>(TRUE)</c> or by its condition, and the variant that
+/// matches the values runs. Each variant means what the declared SQL means and is described, checked and
 /// planned on its own. More than five such parameters is <c>ELSQL072</c> and runs the SQL as one text; a null test the
 /// generator does not fold is <c>ELSQL073</c>.
 /// </para>
@@ -48,8 +54,10 @@ namespace Elarion.Sql;
 ///         WHERE customer_id = @customerId AND status = @status
 ///         ORDER BY created_at DESC
 ///         """)]
-///     private static partial Task&lt;List&lt;OrderRow&gt;&gt; OpenOrdersAsync(
-///         ISqlStatementSession db, CustomerId customerId, OrderStatus status, CancellationToken ct);
+///     private static partial SqlQuery&lt;List&lt;OrderRow&gt;&gt; OpenOrders(CustomerId customerId, OrderStatus status);
+///
+///     public async ValueTask&lt;Result&lt;List&lt;OrderRow&gt;&gt;&gt; HandleAsync(Query query, CancellationToken ct) =&gt;
+///         await db.RunAsync(OpenOrders(query.CustomerId, OrderStatus.Open), ct);
 /// }
 /// </code>
 /// </example>

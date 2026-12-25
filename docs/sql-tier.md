@@ -268,6 +268,11 @@ and groups them by parent. The same statement gives every keyed record rows by k
 locking of several rows in key order. The measurement for a page of parents against JSON aggregation is not
 written yet; the benchmark compares the calls with the statements a handler writes by hand.
 
+The third way was asked for on 2026-12-23, first by the framework's own job claim.
+[ADR-0263](decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md) and
+[spec 0103](../specs/0103-several-statements-in-one-round-trip.md) offer it as a batch with a typed result per
+statement, not as `QueryMultipleAsync`.
+
 ### 2.6 There is no workflow
 
 The [migration plan](capabilities/migrations.mdx) itself holds up against the

@@ -431,19 +431,45 @@ public sealed class SqlTenantRowsGeneratorTests {
     }
 
     [Fact]
+    public void AStatementOfABatchOverTenantRows_WithoutTheTenantColumn_IsELSQL068() {
+        var result = Generate(Record(Records + """
+
+            public static partial class Declared {
+                [SqlQuery("DELETE FROM tasks WHERE title = @title")]
+                public static partial SqlQuery<int> Tasks(string title);
+
+                [SqlQuery("DELETE FROM users WHERE name = @name")]
+                public static partial SqlQuery<int> Users(string name);
+            }
+
+            public static class Queries {
+                public static void Add(ISqlStatementSession db, SqlBatch batch, string name) {
+                    batch.Query<Project>($"SELECT id, tenant_id, name FROM projects WHERE name = {name}");
+                    batch.Query<Project>($"SELECT id, tenant_id, name FROM projects WHERE tenant_id = {db.TenantId<Guid>()}");
+                    batch.Execute($"DELETE FROM users WHERE name = {name}");
+                }
+            }
+            """));
+
+        var messages = result.Diagnostics.Where(d => d.Id == "ELSQL068").Select(d => d.GetMessage()).ToList();
+        messages.Should().HaveCount(2).And.Contain(m => m.Contains("'projects'")).And.Contain(m => m.Contains("'tasks'"));
+    }
+
+    [Fact]
     public void ADeclaredQueryOverTenantRows_WithoutTheTenantColumn_IsELSQL068_UnlessTheMethodSuppressesIt() {
         var source = Record(Records + """
 
             public static partial class Queries {
                 [SqlQuery("SELECT id, tenant_id, name FROM projects WHERE name = @name")]
-                public static partial System.Threading.Tasks.Task<System.Collections.Generic.List<Project>> UnscopedAsync(ISqlStatementSession db, string name);
+                public static partial SqlQuery<System.Collections.Generic.List<Project>> Unscoped(string name);
 
                 [SqlQuery("SELECT id, tenant_id, name FROM projects WHERE name = @name AND tenant_id = @tenant")]
-                public static partial System.Threading.Tasks.Task<System.Collections.Generic.List<Project>> ScopedAsync(ISqlStatementSession db, string name, Guid tenant);
+                public static partial SqlQuery<System.Collections.Generic.List<Project>> Scoped(
+                    string name, Guid tenant);
 
                 [System.Diagnostics.CodeAnalysis.SuppressMessage("Elarion.Sql", "ELSQL068", Justification = "every tenant")]
                 [SqlQuery("DELETE FROM projects WHERE name = @name")]
-                public static partial System.Threading.Tasks.Task<int> PurgeAsync(ISqlStatementSession db, string name);
+                public static partial SqlQuery<int> Purge(string name);
             }
             """);
         var result = Generate(source);
@@ -459,10 +485,11 @@ public sealed class SqlTenantRowsGeneratorTests {
 
             public static partial class Queries {
                 [SqlQuery("SELECT id, tenant_id, name FROM projects WHERE (@tenant IS NULL OR tenant_id = @tenant)")]
-                public static partial System.Threading.Tasks.Task<System.Collections.Generic.List<Project>> MaybeScopedAsync(ISqlStatementSession db, Guid? tenant);
+                public static partial SqlQuery<System.Collections.Generic.List<Project>> MaybeScoped(Guid? tenant);
 
                 [SqlQuery("SELECT id, tenant_id, name FROM projects WHERE tenant_id = @tenant AND (@name IS NULL OR name = @name)")]
-                public static partial System.Threading.Tasks.Task<System.Collections.Generic.List<Project>> ScopedAsync(ISqlStatementSession db, Guid tenant, string? name);
+                public static partial SqlQuery<System.Collections.Generic.List<Project>> Scoped(
+                    Guid tenant, string? name);
             }
             """);
         var result = Generate(source);
