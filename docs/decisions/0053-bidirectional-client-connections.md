@@ -228,10 +228,11 @@ Two multi-node deltas are acknowledged and deliberately deferred, not designed a
 
 - **Connection ingress must co-locate with the home.** A single-homed actor and a connection that landed
   on a different node do not meet (no actor forwarding by design, ADR-0048). The documented posture is
-  that connection routes belong under the ADR-0050 home-routed prefixes; whether the role-holder proxy
-  forwards a WebSocket *upgrade* (it streams SSE today) is unverified — until it is, the multi-node
-  answer for device links is "point devices at the home" and the single-node answer covers the target
-  tier (1–10 nodes, and the IoT shape is 1,000–3,000 devices — one node carries it).
+  that connection routes belong under the ADR-0050 home-routed prefixes; the role-holder proxy
+  forwards a WebSocket opened below them (since 2026-12-24, see ADR-0050's addendum), so a device may
+  connect to any node. TCP endpoints have no such proxy: point those devices at the home. The
+  single-node answer covers the target tier (1–10 nodes, and the IoT shape is 1,000–3,000 devices — one
+  node carries it).
 - **No actor placement or balancing.** Single-homing puts *all* actors of a role on the one lease-holding
   node; there is no "spread 3,000 device twins evenly across 3 nodes." That is sharding — a placement
   directory, rebalancing on membership change, and connection draining — and it will not grow out of the
@@ -357,6 +358,12 @@ adapter-tier requirements or explicit non-absorptions:
 - **Widening `HandlerTransports` per protocol** (`SignalR`, `Tcp`, …). Rejected — the flag gates a semantic
   exposure surface; one `Connection` flag covers all adapters, and an app that must distinguish adapters is
   hosting two conversations, not two flags.
+- **A foreign socket protocol as a package** (SocketCluster, looked at on 2026-12-24 in a
+  [research note](../research/2026-12-24-socketcluster-protocol.md)). Not built: most of its protocol would run as a
+  codec on the WebSocket adapter, but publishing by clients, a login that changes on an open socket and channels
+  invented at run time do not fit, and no application needs its clients. An application that has them can write the
+  codec itself. When one needs calls and events over one browser socket, that is JSON-RPC and client events over the
+  WebSocket adapter, with the client generated from the schema.
 - **Foundation-level reliability** (acks, redelivery, per-connection durable queues). Rejected — ADR-0043's
   broker-per-browser-tab argument; reliability beyond the primitives' stated guarantees is a product tier
   (Ably/Pusher/SignalR Service) or adapter-internal (TCP already is one).

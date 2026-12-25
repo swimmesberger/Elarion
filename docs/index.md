@@ -70,6 +70,7 @@ okf_version: "0.2"
 * [Large files in PostgreSQL rows](research/2026-12-21-large-files-in-postgresql-rows.md) - what PostgreSQL's manual says about large values (the 1 GB limit, TOAST, `STORAGE EXTERNAL`, unchanged values in an `UPDATE`, replication), and how large objects, JuiceFS, Apache Jackrabbit Oak and MongoDB GridFS cut content into pieces, compared with ADR-0254
 * [How PostgreSQL stores a blob and serves a part of it](research/2026-12-22-how-postgresql-serves-a-part-of-a-blob.md) - what one range read does inside the server, from the content row over the TOAST pointer to the chunks on their pages, with a diagram and page counts on PostgreSQL 18, and which of these details could make the blob store faster later; for [ADR-0257](decisions/0257-a-blob-is-read-by-range-and-a-streamed-file-opens-the-part-it-answers.md)
 * [Serving a web UI from a Native AOT executable](research/2026-12-23-serving-a-web-ui-from-a-native-aot-executable.md) - what a 7.5 MB single-page application inside the executable costs: size, start, memory, CPU per request and build time of embedded resources, `MapStaticAssets` and plain files, on Linux and macOS
+* [SocketCluster's wire protocol](research/2026-12-24-socketcluster-protocol.md) - what SocketCluster 21 offers, its WebSocket protocol message by message and where its server differs from its document, how each part maps onto connections, operations and client events, and why Elarion should not ship it; input for ADR-0053.
 
 # Published documentation
 
