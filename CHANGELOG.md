@@ -2753,6 +2753,10 @@ minor releases may include breaking changes.
 ### Fixed
 - **A declared query without parameters no longer stops the SQL generator** (`Elarion.Sql`). A `[SqlQuery]` method without
   any parameter made the generator fail with `CS8785`, and with it every record's mapper. It is a valid declaration now.
+- **Enums and SQL records whose names read alike no longer break the build** (`Elarion.Sql`): two enums stored as text
+  such as `Unit.Kind` and `UnitKind` got one generated method for both (`CS0111`). A `[SqlRecord]` in a namespace with an
+  escaped name, such as `App.@event`, or two such as `App.A_B.Row` and `App.A.B_Row`, stopped the SQL generator, and every
+  mapper of the project with it. Nothing changes in application code.
 - **An `[HttpEndpoint]` whose response is an interface, a number or an enum answered `204` and dropped the value**
   (`Elarion.Generators`): the generator took a response type without public properties of its own for one without a value,
   which `IReadOnlyList<T>`, `IEnumerable<T>`, `int`, `bool`, an enum and a type with its own `[JsonConverter]` are not.

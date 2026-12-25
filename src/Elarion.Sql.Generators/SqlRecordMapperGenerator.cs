@@ -559,7 +559,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         var typeName = type.Name;
         var typeFqn = type.ToDisplayString(fmt);
         var mapperName = typeName + "SqlMapper";
-        var hintName = (ns.Length == 0 ? typeName : ns + "." + typeName).Replace('.', '_');
+        var hintName = HintNames.Sanitize(ns.Length == 0 ? typeName : ns + "." + typeName);
         var diagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
 
         string? tableName = null;
