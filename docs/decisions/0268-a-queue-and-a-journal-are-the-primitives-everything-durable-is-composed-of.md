@@ -69,16 +69,31 @@ ground: [Marten](../research/2026-12-25-marten-event-streams.md),
    writes. That is the inbox for work in this database. Calls of other systems happen at least once; the message's id is
    the key to send along.
 
-5. **A consumer is a handler.** `IHandler<T>` handles one message, `IHandler<Message<T>>` one with its id and attempt, and
-   `IHandler<Batch<T>>` many in one transaction. Pipeline, `[NoTransaction]`, telemetry and tests are those of every
-   handler, and there is no second concept beside it.
+5. **A consumer is a handler of the plain type.** `IHandler<T>` handles one message and `IHandler<Batch<T>>` many in one
+   transaction. Pipeline, `[NoTransaction]`, telemetry and tests are those of every handler, and nothing is wrapped around
+   the message. A handler that needs its id or attempt injects **`IMessageContext`**, which works as `IJobContext` does:
+   - The id is the same in every attempt. In a job, both contexts name the same id.
+   - The id of a journal entry is made from the consumer and the entry. So it stays the same when the entry goes through
+     the consumer's private queue, and two consumers never send the same key to another system.
+   - Where there is no single message, in a batch or outside a queue and a journal, reading `Id` throws and says why. A batch
+     answers `batch.IdOf(index)`.
+
+   ```csharp
+   [NoTransaction]
+   public sealed class MailSender(IMail mail, IMessageContext message) : IHandler<SendMail> {
+       public async ValueTask<Result> HandleAsync(SendMail m, CancellationToken ct) {
+           await mail.SendAsync(m.To, m.Text, idempotencyKey: message.Id.ToString("N"), ct);
+           return Result.Success();
+       }
+   }
+   ```
 
 6. **The `Result` ends the message,** by the rules jobs have: success is done and commits. An exception, an internal error
    or a `concurrency.*` conflict is tried again. `AppError.RetryAfter` waits without using up an attempt. Every other error
    is dead: the message is kept with its error, and an operator finds it and sends it again.
 
 7. **A batch that fails is rolled back and halved** until the message that fails stands alone. The author writes nothing for
-   it. `batch.Fail(message, error)` names a message only where the effect lies in another system and cannot be rolled back.
+   it. `batch.Fail(index, error)` names a message only where the effect lies in another system and cannot be rolled back.
 
 ### The queue
 
@@ -118,7 +133,8 @@ public sealed class SearchIndexer(ISqlSession db) : IHandler<Batch<IndexChange>>
     repeat what the queue knows (waiting, running, attempt). `EndedAsync` writes its outcome.
 
 13. **A dead message can have a handler,** `IHandler<DeadMessage<T>>`, for the application that has to mark its own row as
-    failed. It is a message of its own, written where the first one ends, so it comes also when the worker died.
+    failed. It carries the message, its id and its error, because the failure is what this handler handles. It is a message
+    of its own, written where the first one ends, so it comes also when the worker died.
 
 14. **A waiting message can be brought forward by its key,** never put off. A change can so ask for "sooner" in its own
     transaction. How soon is the caller's to say, since the queue keeps nothing about earlier runs.
@@ -305,6 +321,9 @@ Bad:
 - **A lock per journal,** as Message DB: every writer waits for every other one until it commits.
 - **`IReceiver`, `IReader` and a `Receipt`,** also from the first draft. In .NET a reader and a receiver are objects one
   pulls from, a `Receipt` repeats `Result`, and one receipt cannot say which message of a batch failed.
+- **`IHandler<Message<T>>`,** beside `IHandler<T>` or as the only form. Beside it, one consumer can be written in two ways.
+  Alone, every handler and every test pays with a wrapper for an id few of them need. What it does better: the need shows in
+  the method and not in the constructor, and a test needs no fake context.
 - **Event sourcing.** Aggregates, expected versions and projections are a programming model. A journal can carry one; it does
   not ask for it.
 

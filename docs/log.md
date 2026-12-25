@@ -4,7 +4,7 @@
 
 * **Update**: [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) is accepted, says what the other packages gain or keep, and amends ADR-0260 and ADR-0232; its terms are in the glossary
 * **Creation**: four more notes for ADR-0268, on [consumers in brokers](research/2026-12-25-queue-and-stream-consumers-in-brokers.md), [PostgreSQL queues](research/2026-12-25-how-postgresql-queues-are-built.md), [APIs](research/2026-12-25-apis-for-queues-and-logs.md) and [a reader's position](research/2026-12-25-a-snapshot-as-a-readers-position.md)
-* **Creation**: the proposed [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), which puts a public queue and a public journal below jobs, events, workflows and durable objects, numbers a journal's entries after their commit, and makes every consumer a handler
+* **Creation**: the proposed [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), which puts a public queue and a public journal below jobs, events, workflows and durable objects, numbers a journal's entries after their commit, and makes every consumer a handler of the plain message
 * **Creation**: the notes on [Marten's event streams](research/2026-12-25-marten-event-streams.md) and on [streams inside PostgreSQL](research/2026-12-25-streams-inside-postgresql.md), input for ADR-0268
 
 ## 2026-12-24
