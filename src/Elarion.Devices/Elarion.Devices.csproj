@@ -1,12 +1,19 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Device identity and provisioning for Elarion (ADR-0054): single-use pairing codes (CSPRNG, human-typeable alphabet, TTL) redeemed for a per-device symmetric key, the IDeviceKeyStore/IPairingCodeStore seams, a constant-time HMAC challenge verifier shaped for connection-handshake authenticators, and the device ClaimsPrincipal factory.</Description>
+    <Description>Devices for Elarion (ADR-0269, ADR-0054): IDevices keeps a row per device with a kind, a name and a state, issues single-use pairing codes a person can type, pairs a device in the caller's unit of work, repeatably when the answer was lost, replaces a device token with an overlap and imports existing devices; IDeviceCredentials checks a device token (stored as its SHA-256) or gives the key to HmacChallengeVerifier, for connections without TLS; DevicePrincipal says who a device is. In memory for tests; the durable store is Elarion.Devices.PostgreSql.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- ClaimsCurrentUserOptions and TenantScopingOptions: the claim types a device's principal is built under. -->
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
+    <!-- The durable store is rows under the rules of this package. -->
+    <InternalsVisibleTo Include="Elarion.Devices.PostgreSql"/>
   </ItemGroup>
 
 </Project>

@@ -4,20 +4,20 @@ using Elarion.Sql.Stores;
 namespace Elarion.Devices.PostgreSql.Migrations;
 
 /// <summary>
-/// The device identity stores' migration stream (ADR-0143, ADR-0145): the steps that create and change the device key
-/// and pairing-code tables, with a version sequence and a history of their own, <c>elarion_devices_schema_history</c>,
+/// The device store's migration stream (ADR-0143, ADR-0145): the steps that create and change the tables of the devices,
+/// their keys and their pairing codes, with a version sequence and a history of their own, <c>elarion_devices_schema_history</c>,
 /// where the connection points. The tables sit beside it, in the application's schema.
 /// </summary>
-internal static class DeviceIdentityMigrations {
-    /// <summary>The stream, registered once by <c>AddElarionPostgreSqlDeviceIdentity</c>.</summary>
+internal static class DeviceMigrations {
+    /// <summary>The stream, registered once by <c>AddElarionPostgreSqlDevices</c>.</summary>
     public static readonly MigrationStream Stream = new() {
         Name = "Elarion.Devices",
         HistoryTableName = "elarion_devices_schema_history",
         // Not a tenant's: on a store per tenant it is in the catalog (ADR-0160).
         Store = MigrationStore.Catalog,
         Scopes = [
-            new MigrationStreamScope(typeof(DeviceIdentityMigrations).Assembly,
-                typeof(DeviceIdentityMigrations).Namespace)
+            new MigrationStreamScope(typeof(DeviceMigrations).Assembly,
+                typeof(DeviceMigrations).Namespace)
         ]
     };
 }
@@ -39,7 +39,7 @@ internal sealed class DeviceIdentityTablesMigration : ICodeMigration {
     /// <inheritdoc />
     public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(context);
-        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion device identity store");
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion device store");
         return context.ExecuteSqlAsync(
             """
             CREATE TABLE IF NOT EXISTS elarion_device_keys (
@@ -80,7 +80,7 @@ internal sealed class DeviceKeyProtectionMigration : ICodeMigration {
     /// <inheritdoc />
     public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(context);
-        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion device identity store");
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion device store");
         return context.ExecuteSqlAsync(
             """
             ALTER TABLE elarion_device_keys ALTER COLUMN key DROP NOT NULL;
@@ -89,5 +89,62 @@ internal sealed class DeviceKeyProtectionMigration : ICodeMigration {
                 CHECK (key IS NOT NULL OR protected_key IS NOT NULL);
             """,
             cancellationToken);
+    }
+}
+
+/// <summary>
+/// Version 3 of the device stream (spec 0111, ADR-0269): creates <c>elarion_devices</c>, makes every device an earlier
+/// version paired, or issued a code for, a row of it, and lets a used pairing code be repeated.
+/// </summary>
+/// <remarks>
+/// A node of the earlier version keeps pairing during a rolling deployment. It knows only <c>elarion_device_keys</c> and
+/// looks at <c>expires_on_utc</c> alone, so a used code expires when it is used and <c>repeat_until</c> says how long its
+/// request can be repeated; <see cref="DeviceAdoption"/> brings the devices it paired along later.
+/// </remarks>
+internal sealed class DevicesTableMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "3";
+
+    /// <inheritdoc />
+    public string Description => "Create the device table";
+
+    /// <inheritdoc />
+    public async Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion device store");
+        await context.ExecuteSqlAsync(
+            """
+            CREATE TABLE elarion_devices (
+                device_id character varying(128) NOT NULL,
+                tenant_id text,
+                kind character varying(64) NOT NULL,
+                name character varying(200) NOT NULL,
+                state smallint NOT NULL,
+                hardware_id character varying(128),
+                token_hash character varying(64),
+                next_token_hash character varying(64),
+                kind_assigned boolean NOT NULL,
+                credential_generation integer NOT NULL,
+                refused_at timestamp with time zone,
+                refused_for character varying(128),
+                created_at timestamp with time zone NOT NULL,
+                paired_at timestamp with time zone,
+                CONSTRAINT "PK_elarion_devices" PRIMARY KEY (device_id)
+            );
+            CREATE UNIQUE INDEX "UX_elarion_devices_hardware_id"
+                ON elarion_devices (COALESCE(tenant_id, ''), hardware_id) WHERE hardware_id IS NOT NULL AND state <> 3;
+            CREATE INDEX "IX_elarion_devices_tenant_id_device_id" ON elarion_devices (tenant_id, device_id);
+
+            ALTER TABLE elarion_device_pairing_codes
+                ADD COLUMN adopt boolean NOT NULL DEFAULT false,
+                ADD COLUMN used_token_hash character varying(64),
+                ADD COLUMN paired_device_id character varying(128),
+                ADD COLUMN repeat_until timestamp with time zone;
+            CREATE INDEX "IX_elarion_device_pairing_codes_paired_device_id"
+                ON elarion_device_pairing_codes (paired_device_id) WHERE paired_device_id IS NOT NULL;
+            """,
+            cancellationToken).ConfigureAwait(false);
+        await context.ExecuteSqlAsync(DeviceAdoption.EveryPairedDevice, cancellationToken).ConfigureAwait(false);
+        await context.ExecuteSqlAsync(DeviceAdoption.EveryIssuedDevice, cancellationToken).ConfigureAwait(false);
     }
 }

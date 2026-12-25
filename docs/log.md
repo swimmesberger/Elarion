@@ -2,6 +2,7 @@
 
 ## 2026-12-25
 
+* **Update**: [spec 0111](../specs/0111-device-identity.md) says that a call which finds a device in the state it asks for succeeds, and its example reads the results; its plan has the lock order and the indexes as built
 * **Update**: [ADR-0053](decisions/0053-bidirectional-client-connections.md) and [ADR-0054](decisions/0054-device-identity-and-provisioning.md) name the decisions that amend them, and [ADR-0268](decisions/0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md) says that the application hears of an end before the client answers: the first part of spec 0110 is built
 * **Update**: approved [spec 0110](../specs/0110-controlled-connections.md) and [spec 0111](../specs/0111-device-identity.md), and accepted the decisions they rest on, [ADR-0268](decisions/0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md) and [ADR-0269](decisions/0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md)
 * **Creation**: the draft [spec 0110](../specs/0110-controlled-connections.md) and [spec 0111](../specs/0111-device-identity.md) with their plans, the proposed [ADR-0268](decisions/0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md) and [ADR-0269](decisions/0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md), and the glossary terms device, device kind, hardware id, device token and close reason: the first two slices of [Devices](devices.md), connections the server ends and devices it knows. They amend ADR-0053 and ADR-0054

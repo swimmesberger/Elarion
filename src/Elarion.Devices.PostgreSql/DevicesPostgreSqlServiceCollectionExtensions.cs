@@ -1,0 +1,46 @@
+using Elarion.Devices;
+using Elarion.Devices.PostgreSql;
+using Elarion.Devices.PostgreSql.Migrations;
+using Elarion.Migrations;
+using Elarion.Sql.Stores;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
+
+/// <summary>Registers devices on the application's PostgreSQL database (spec 0111, ADR-0269).</summary>
+public static class DevicesPostgreSqlServiceCollectionExtensions {
+    /// <summary>
+    /// Registers <see cref="IDevices"/>, <see cref="IDeviceCredentials"/> and <see cref="HmacChallengeVerifier"/> on the
+    /// host's PostgreSQL database, and the migration stream <c>Elarion.Devices</c> that creates their tables.
+    /// </summary>
+    /// <remarks>
+    /// The host registers its database (<c>UsePostgreSql</c>), with or without EF Core contexts on it, and runs the migration
+    /// plan (<c>AddElarionMigrations</c>). <see cref="IDevices"/> writes in the caller's unit of work.
+    /// <para>
+    /// A host that allows device keys (<see cref="DeviceOptions.AllowDeviceKeys"/>) stores them encrypted (ADR-0262), so it
+    /// also registers an <c>IColumnProtector</c>: <c>AddElarionColumnProtection()</c> from <c>Elarion.DataProtection</c>, or
+    /// its own. Without one it does not start, and neither does a host that has stored keys and does not allow them.
+    /// Register the migration plan before this call, because the start looks at the keys after the plan has run.
+    /// </para>
+    /// </remarks>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configure">Changes the options; a repeated call changes the same ones.</param>
+    /// <returns>The same service collection for chaining.</returns>
+    public static IServiceCollection AddElarionPostgreSqlDevices(
+        this IServiceCollection services, Action<DeviceOptions>? configure = null) {
+        DeviceRegistration.AddCore(services, configure);
+        services.AddScoped<IDeviceStore, PostgreSqlDeviceStore>();
+        services.AddSingleton<IDeviceCredentialStore, PostgreSqlDeviceCredentialStore>();
+        services.TryAddSingleton<DeviceKeyCiphers>();
+
+        StoreDatabase.AddStream(services, DeviceMigrations.Stream);
+        services.AddCodeMigration<DeviceIdentityTablesMigration>();
+        services.AddCodeMigration<DeviceKeyProtectionMigration>();
+        services.AddCodeMigration<DevicesTableMigration>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, DeviceKeyProtectionStart>());
+        return services;
+    }
+}

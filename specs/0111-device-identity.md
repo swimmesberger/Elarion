@@ -19,9 +19,10 @@ slice of [Devices](../docs/devices.md).
 
 ```csharp
 // An operator's handler: the device and the application's own row commit together.
-var device = await devices.CreateAsync(new DeviceCreateOptions { Kind = "greenhouse.valve", Name = "North 3" }, ct);
-await db.InsertAsync(new ValveRow { DeviceId = device.Id, BedId = command.BedId }, ct);
-var code = await devices.IssueCodeAsync(device.Id, cancellationToken: ct);
+var created = await devices.CreateAsync(new DeviceCreateOptions { Kind = "greenhouse.valve", Name = "North 3" }, ct);
+if (!created.IsSuccess) return created.Error;
+await db.InsertAsync(new ValveRow { DeviceId = created.Value.Id, BedId = command.BedId }, ct);
+var code = await devices.IssueCodeAsync(created.Value.Id, cancellationToken: ct);
 
 // The application's anonymous, rate-limited operation the device calls.
 var paired = await devices.PairAsync(new DevicePairingRequest { Code = command.Code, Token = command.Token }, ct);
@@ -93,7 +94,8 @@ A device:
   device with the same id MUST fail with `device.id_taken`.
 - FR-004: The states MUST be `Pending` (never paired), `Active`, `Blocked` and `Retired`, and MUST change only from `Pending`
   to `Active` by pairing or importing, between `Active` and `Blocked`, and from any state to `Retired`, which is final; any
-  other change MUST fail with `device.state`.
+  other change MUST fail with `device.state`. A call that finds the device in the state it asks for MUST succeed and change
+  nothing.
 - FR-005: Listing MUST return pages in a stable order and narrow by kind and by state.
 - FR-006: On a host with one database, everything `IDevices` writes MUST be part of the caller's unit of work, and MUST be
   committed when the call returns if there is none.

@@ -1,0 +1,99 @@
+using AwesomeAssertions;
+using Elarion.Devices;
+using Elarion.Devices.PostgreSql;
+using Elarion.Devices.PostgreSql.Migrations;
+using Elarion.Migrations;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Elarion.Tests.Devices;
+
+/// <summary>What the registrations of the devices register, and which options they refuse.</summary>
+public sealed class DeviceRegistrationTests {
+    [Fact]
+    public void ThePostgreSqlStore_TakesThePlaceOfTheOneInMemory_AndKeepsTheOptions() {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionInMemoryDevices(static options => options.CodeLength = 10);
+
+        services.AddElarionPostgreSqlDevices(static options => options.AllowDeviceKeys = true);
+
+        services.Should().ContainSingle(static descriptor => descriptor.ServiceType == typeof(IDevices));
+        services.Should().ContainSingle(static descriptor => descriptor.ServiceType == typeof(IDeviceStore))
+            .Which.ImplementationType.Should().Be<PostgreSqlDeviceStore>();
+        services.Should().ContainSingle(static descriptor => descriptor.ServiceType == typeof(IDeviceCredentialStore))
+            .Which.ImplementationType.Should().Be<PostgreSqlDeviceCredentialStore>();
+        using var provider = services.BuildServiceProvider();
+        var options = provider.GetRequiredService<DeviceOptions>();
+        options.CodeLength.Should().Be(10);
+        options.AllowDeviceKeys.Should().BeTrue();
+        provider.GetRequiredService<HmacChallengeVerifier>().Should().NotBeNull();
+    }
+
+    [Fact]
+    public void ThePostgreSqlStore_RegistersItsMigrationsOnce() {
+        var services = new ServiceCollection();
+
+        services.AddElarionPostgreSqlDevices();
+        services.AddElarionPostgreSqlDevices();
+
+        using var provider = services.BuildServiceProvider();
+        var stream = provider.GetServices<MigrationStream>().Should().ContainSingle().Subject;
+        stream.Name.Should().Be("Elarion.Devices");
+        stream.Schema.Should().BeNull();
+        stream.HistoryTableName.Should().Be("elarion_devices_schema_history");
+        provider.GetServices<ICodeMigration>().Select(static step => (step.GetType(), step.Version)).Should().Equal(
+            (typeof(DeviceIdentityTablesMigration), "1"), (typeof(DeviceKeyProtectionMigration), "2"),
+            (typeof(DevicesTableMigration), "3"));
+        services.Should().ContainSingle(static descriptor => descriptor.ImplementationType == typeof(DeviceKeyProtectionStart));
+    }
+
+    [Theory]
+    [InlineData("abcdefghijkmnp")] // lowercase: redeem uppercases what a person typed
+    [InlineData("ABCDEFGHJK-LMN")] // a separator redeem removes
+    [InlineData("AABCDEFGHJK")] // twice as likely
+    [InlineData("ABC")]
+    public void AnAlphabetWhoseCodesCouldNotBeUsedOrWouldBeWeaker_IsRefused(string alphabet) {
+        var act = () => new ServiceCollection().AddElarionInMemoryDevices(options => options.CodeAlphabet = alphabet);
+
+        act.Should().Throw<ArgumentException>().WithParameterName("CodeAlphabet");
+    }
+
+    [Fact]
+    public void UnsafeOptions_AreRefused() {
+        Refused(static options => options.CodeLength = 5);
+        Refused(static options => options.CodeTimeToLive = TimeSpan.Zero);
+        Refused(static options => options.KeySizeBytes = 15);
+
+        static void Refused(Action<DeviceOptions> configure) {
+            var act = () => new ServiceCollection().AddElarionInMemoryDevices(configure);
+            act.Should().Throw<ArgumentException>();
+        }
+    }
+
+    [Fact]
+    public void OptionsTheHostRegisteredItself_AreRefused() {
+        var services = new ServiceCollection();
+        services.AddSingleton(static _ => new DeviceOptions());
+
+        var act = () => services.AddElarionInMemoryDevices();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*DeviceOptions is registered with a factory*");
+    }
+
+    [Fact]
+    public async Task DeviceKeys_NeedToBeAllowed() {
+        await using var provider = new ServiceCollection().AddElarionInMemoryDevices().BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var devices = scope.ServiceProvider.GetRequiredService<IDevices>();
+        var ct = TestContext.Current.CancellationToken;
+
+        var pair = async () => await devices.PairAsync(
+            new DevicePairingRequest { Code = "ABCD2345", Credential = DeviceCredentialKind.Key }, ct);
+        var verify = async () => await provider.GetRequiredService<HmacChallengeVerifier>()
+            .VerifyAsync("d", HmacChallengeVerifier.CreateNonce(), new byte[32], ct);
+
+        await pair.Should().ThrowAsync<InvalidOperationException>().WithMessage("*AllowDeviceKeys*");
+        await verify.Should().ThrowAsync<InvalidOperationException>().WithMessage("*AllowDeviceKeys*");
+    }
+}

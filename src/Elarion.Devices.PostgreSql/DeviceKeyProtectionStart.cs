@@ -8,7 +8,9 @@ namespace Elarion.Devices.PostgreSql;
 
 /// <summary>
 /// Encrypts, when the host starts, every device key that rests in the clear or under a retired or revoked key of the key
-/// ring, and says how many keys do not open (ADR-0262). A host without an <see cref="IColumnProtector"/> does not start.
+/// ring, and says how many keys do not open (ADR-0262). A host that allows device keys and has no
+/// <see cref="IColumnProtector"/> does not start, nor does one that has stored keys and does not allow them: its devices
+/// would all be refused without a word.
 /// </summary>
 /// <remarks>
 /// It runs on every node at every start: it reads the whole table, and writes only what needs it. What it does not reach
@@ -18,6 +20,7 @@ namespace Elarion.Devices.PostgreSql;
 internal sealed class DeviceKeyProtectionStart(
     IServiceScopeFactory scopeFactory,
     ILogger<DeviceKeyProtectionStart> logger,
+    DeviceOptions options,
     IColumnProtector? protector = null) : IHostedService {
     private const int PageSize = 500;
 
@@ -28,10 +31,15 @@ internal sealed class DeviceKeyProtectionStart(
 
     /// <inheritdoc />
     public async Task StartAsync(CancellationToken cancellationToken) {
-        if (protector is null) throw new InvalidOperationException(DeviceKeyCipher.MissingProtector);
-
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         bounded.CancelAfter(Timeout);
+        if (!options.AllowDeviceKeys) {
+            await RefuseStoredKeysAsync(cancellationToken, bounded.Token).ConfigureAwait(false);
+            return;
+        }
+
+        if (protector is null) throw new InvalidOperationException(DeviceKeyCipher.MissingProtector);
+
         var progress = new Progress();
         try {
             await ProtectAllAsync(new DeviceKeyCipher(protector), progress, bounded.Token).ConfigureAwait(false);
@@ -60,6 +68,26 @@ internal sealed class DeviceKeyProtectionStart(
     /// <inheritdoc />
     public Task StopAsync(CancellationToken cancellationToken) {
         return Task.CompletedTask;
+    }
+
+    private async Task RefuseStoredKeysAsync(CancellationToken stopping, CancellationToken bounded) {
+        bool stored;
+        try {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            await using var session = await scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>()
+                .OpenSessionAsync(bounded).ConfigureAwait(false);
+            stored = await session.QueryValueAsync<bool>($"SELECT EXISTS (SELECT 1 FROM {DeviceKeyRow.Table})", bounded)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!stopping.IsCancellationRequested) {
+            // Nobody signs in with a key either way, so a database that does not answer yet is no reason to stay down.
+            logger.LogError(ex, "Whether device keys are stored, which this host does not allow, could not be read.");
+            return;
+        }
+
+        if (stored)
+            throw new InvalidOperationException(
+                "The database holds device keys, and their devices could not sign in. " + DeviceOptions.DeviceKeysNotAllowed);
     }
 
     private async Task ProtectAllAsync(DeviceKeyCipher cipher, Progress progress, CancellationToken cancellationToken) {

@@ -6,12 +6,10 @@ description: The ASP.NET Core connection adapter — subclass one handler for th
 `Elarion.Connections.AspNetCore` ships the first adapter, shaped for device gateways: the endpoint
 owns accept, message reassembly (size-capped), registry lifecycle, and teardown; the app supplies an
 **authenticator** and a **codec** by subclassing `WebSocketConnectionHandler`. For device links, the
-provisioning chain behind the authenticator — pairing codes, per-device keys, the HMAC
-challenge/response — is [device identity](/docs/capabilities/devices) (`Elarion.Devices`).
+pairing codes and credentials behind the authenticator are [devices](/docs/capabilities/devices) (`Elarion.Devices`).
 
 ```csharp
-// HmacChallengeVerifier + DevicePrincipal come from Elarion.Devices — pairing codes, key storage,
-// and the constant-time verification are covered on the device identity page. The handler is a
+// HmacChallengeVerifier comes from Elarion.Devices, for a device that has a device key. The handler is a
 // factory: it creates one session per upgrade request; per-connection state lives on the session.
 public sealed class GatewaySocketHandler(IActorSystem actors, HmacChallengeVerifier verifier)
     : WebSocketConnectionHandler {

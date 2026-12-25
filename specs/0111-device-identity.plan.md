@@ -48,13 +48,15 @@ CREATE TABLE elarion_devices (
 );
 CREATE UNIQUE INDEX "UX_elarion_devices_hardware_id"
     ON elarion_devices (COALESCE(tenant_id, ''), hardware_id) WHERE hardware_id IS NOT NULL AND state <> 3;
-CREATE INDEX "IX_elarion_devices_list" ON elarion_devices (tenant_id, created_at, device_id);
+CREATE INDEX "IX_elarion_devices_tenant_id_device_id" ON elarion_devices (tenant_id, device_id);
 
 ALTER TABLE elarion_device_pairing_codes
     ADD COLUMN adopt boolean NOT NULL DEFAULT false,
     ADD COLUMN used_token_hash varchar(64),
     ADD COLUMN paired_device_id varchar(128),
     ADD COLUMN repeat_until timestamptz;             -- set when the code is used
+CREATE INDEX "IX_elarion_device_pairing_codes_paired_device_id"
+    ON elarion_device_pairing_codes (paired_device_id) WHERE paired_device_id IS NOT NULL;
 ```
 
 The step then inserts the devices of FR-035 from both existing tables. `elarion_device_keys` stays as it is.
@@ -70,14 +72,15 @@ alone. Using a code therefore sets `expires_on_utc` to now, and `repeat_until` t
   work. Under a store per tenant that session commits per statement, so the calls with several statements open a
   transaction on `ISqlCatalogDatabase`; one private method makes that choice.
 - **`PairAsync`**, in one transaction:
-  1. `SELECT … FROM elarion_device_pairing_codes WHERE code_hash = … FOR UPDATE`. The row lock is what makes one of two
-     callers win. Used, with the same token hash and before `repeat_until`: answer from the row and the device.
+  1. Read the code without a lock: it names the device, and every operation locks in one order, hardware id, devices by
+     their ids, code, so that none waits for another in a circle.
   2. With a hardware id, take a transaction-scoped advisory lock on the tenant and that id, in a new framework scope of
      `AdvisoryLockKey`, and look for the device that holds it. Two pairings with one hardware id so run one after the other,
      and the unique index stays a safeguard nobody should meet.
-  3. Known elsewhere and not to be adopted: write the refusal, return the error.
-  4. Lock the devices concerned in the order of their ids, check state and kind, write the device, the credential and the
-     code.
+  3. Known elsewhere and not to be adopted: end the transaction, write the refusal, return the error.
+  4. Lock the devices concerned in the order of their ids, then the code with `FOR UPDATE`. That lock is what makes one of two
+     callers win. Used, with the same token hash and before `repeat_until`: answer from the row and the device. Otherwise
+     check state and kind, write the device, the credential and the code.
 - **The refusal of FR-018** is written on a session of its own, because the caller's transaction is about to be rolled back.
   This transaction has not locked the device's row at that point, so the write does not wait for it. A handler that locked
   the row itself would block it, so the write has a lock timeout of one second; when that passes, the refusal is logged and
