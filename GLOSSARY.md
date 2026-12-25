@@ -779,6 +779,18 @@ tiers, and it is the scope's unit of work (`IUnitOfWork`). Registering the datab
 join its transaction; an EF Core context enlists in it (ADR-0142).
 _Avoid_: SQL unit of work, EF unit of work, DbSession, connection (the session owns one)
 
+**Statement batch** (SQL tier):
+Several different statements, written by hand or declared, that are sent to the database in one round trip and answer one
+typed result each, `db.CreateBatch()` on a session. It runs in the session's transaction, or is all or nothing on its own (ADR-0263).
+Not for many rows of one record, which is an insert of many rows or a copy-in.
+_Avoid_: multi-query, query futures, pipeline, bulk operation
+
+**Batch driver** (SQL tier):
+What a provider's package tells a statement batch: which of its statements the database has completed
+(`ISqlBatchDriver`, on PostgreSQL `PostgreSqlBatchDriver`). A session has the one of its database; without one a batch
+runs its statements one after another (ADR-0263).
+_Avoid_: batch service, batch provider, batch strategy
+
 **Protected column**:
 A column that only ever holds a payload encrypted at rest, never a plaintext: on both tiers a property of type
 `ProtectedValue`, stored as text. The application protects and unprotects through the column protector; neither tier
@@ -1481,9 +1493,10 @@ _Avoid_: list parameter, table-valued parameter, collection binding, bulk parame
 **Declared query**:
 A hand-written SQL statement declared as plain SQL with `@name` placeholders in `[SqlQuery]` on a `static partial`
 method, kept in the handler that runs it, whose body the generator writes: its text fixed at build time, its
-parameters bound by type, a collection as an array parameter, and what it answers following what its statement returns: rows read into a SQL record, a
-single value or a plain row type, the rows changed as `int`, or nothing. It is a fixed-text statement for the
-descriptions and their checks (ADR-0194, ADR-0197, spec 0043, spec 0047). Not a repository method: no interface, no query derived from a
+parameters bound by type, a collection as an array parameter. The method takes the values and answers a `SqlQuery<T>`,
+which the caller runs on a session or adds to a statement batch; `T` follows what the statement returns: rows read into a
+SQL record, a single value or a plain row type, the rows changed as `int`, or nothing. It is a fixed-text statement for
+the descriptions and their checks (ADR-0194, ADR-0197, spec 0043, spec 0047). Not a repository method: no interface, no query derived from a
 name.
 _Avoid_: repository method, named query, compiled query, query method, generated query
 
@@ -1508,7 +1521,7 @@ _Avoid_: catch-all predicate, conditional SQL, dynamic filter, optional paramete
 **Query variant**:
 One of the fixed texts the generator writes for a declared query with optional filters: the declared SQL with each
 optional filter replaced by `(TRUE)` or by its condition, for one combination of their parameters being null or not.
-The call runs the variant that matches its bound values; each is described and checked like a fixed-text statement
+The variant that matches the bound values runs; each is described and checked like a fixed-text statement
 (ADR-0194, spec 0044).
 _Avoid_: query permutation, SQL template, dynamic SQL, plan variant
 

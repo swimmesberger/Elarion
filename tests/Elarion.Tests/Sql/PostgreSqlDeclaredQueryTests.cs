@@ -36,8 +36,7 @@ public sealed class PostgreSqlDeclaredQueryTests(PostgreSqlKeyStatementsFixture 
 
         // A null shipped date and a value alternate: the typed null keeps one prepared statement for both.
         for (var run = 0; run < 4; run++)
-            (await KeyOrderQueries.ShipAsync(db, customer, KeyOrderStatus.Open,
-                run % 2 == 0 ? null : DateTimeOffset.UtcNow, Ct)).Should().Be(1);
+            (await db.RunAsync(KeyOrderQueries.Ship(customer, KeyOrderStatus.Open, run % 2 == 0 ? null : DateTimeOffset.UtcNow), Ct)).Should().Be(1);
 
         await using var prepared = new NpgsqlCommand("SELECT statement FROM pg_prepared_statements", connection);
         var statements = new List<string>();
@@ -73,9 +72,9 @@ public sealed class PostgreSqlDeclaredQueryTests(PostgreSqlKeyStatementsFixture 
             await using var dataSource = builder.Build();
             await using var connection = await dataSource.OpenConnectionAsync(Ct);
             var db = connection.AsSqlSession();
-            for (var run = 0; run < 6; run++) await KeyOrderSearches.FlatAsync(db, null, null, Ct);
+            for (var run = 0; run < 6; run++) await db.RunAsync(KeyOrderSearches.Flat(null, null), Ct);
             for (var run = 0; run < 3; run++)
-                (await KeyOrderSearches.FlatAsync(db, bulk + "7", null, Ct)).Should().HaveCount(10);
+                (await db.RunAsync(KeyOrderSearches.Flat(bulk + "7", null), Ct)).Should().HaveCount(10);
 
             string name;
             await using (var find = new NpgsqlCommand(

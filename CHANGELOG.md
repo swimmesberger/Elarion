@@ -9,6 +9,20 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Several statements in one round trip** (`Elarion.Sql`, spec 0103, ADR-0263): `db.CreateBatch()` collects statements
+  that do not need each other's answers, and `await batch.RunAsync(ct)` sends them together. `Query`,
+  `QueryFirstOrDefault`, `QuerySingleOrDefault`, `QueryValue`, `QueryValueOrDefault`, `QueryValues` and `Execute` take what
+  the session's methods with `Async` take; each answers a `SqlBatchResult<T>` whose `Value` is there after the run. A batch
+  joins the open transaction, is all or nothing without one, throws the provider's exception unchanged and names the
+  statement that failed in `batch.Failed`. Its fixed-text statements are described and checked like the session's, so run
+  `db snapshot` after adding one. On SQLite the statements run one after another with the same results, and so they do on a
+  PostgreSQL session made without `UsePostgreSql`, until it is given `PostgreSqlBatchDriver.Instance`
+  (`Elarion.Sql.PostgreSql`), the new `ISqlBatchDriver`. `ELSQL079` warns
+  about a batch that is created and never run.
+- **Declared queries in a statement batch** (`Elarion.Sql`, spec 0103, ADR-0263): `batch.Add(CountOrders(id))` adds a
+  declared query to the batch and answers its `SqlBatchResult<T>`, or a `SqlBatchResult` for a statement run for its
+  effect. It is the declaration `db.RunAsync` runs. Optional filters, array parameters, plain row types and the checks at
+  build time work as on the session.
 - **A new app password secret ends in a checksum** (`Elarion.AppPasswords`, ADR-0267, spec 0108): the prefix, 43 random
   characters as before, and six characters computed from both, so a scanner for leaked secrets tells a real one from text
   that looks like one without a request. `AppPasswordSecrets.HasValidChecksum(text)` checks it; the published page gives the
@@ -836,7 +850,7 @@ minor releases may include breaking changes.
   single value (`long`, `bool`, an enum, a typed id; read exactly as `QueryValueAsync<T>` reads it, NULL `null` only
   for a nullable answer) or a plain row type (any class, record or struct, built through its constructor and settable
   properties, each member read from the column of its name or its snake_case); a statement that changes rows answers
-  `int`; and any statement may answer `Task` or `ValueTask` without a result, run for its effect. With a schema
+  `int`; and any statement may answer `SqlQuery` without a type argument, run for its effect. With a schema
   snapshot the build checks the answer against the result columns: `ELSQL075` (a single value over other than one
   column), `ELSQL076` (a type that cannot be read as a plain row type), `ELSQL077` (a column no member reads), and
   `ELSQL038`–`ELSQL040` for each value. An enum or converted type that only a declared query reads or binds is now
@@ -845,14 +859,14 @@ minor releases may include breaking changes.
   written `WHERE (@author IS NULL OR author = @author)` ran as one text: SQLite scanned the table on every call, and
   PostgreSQL, once a few calls left the filter out, kept a plan that scanned it for calls that set it too. The
   generator now writes one text per combination of the filtered parameters being null or not, each filter replaced by
-  `(TRUE)` or by its condition, and the call runs the one its values choose; each variant is planned with its index and
+  `(TRUE)` or by its condition, and the one the values choose runs; each variant is planned with its index and
   checked against the snapshot. The fold is exact under SQL's three-valued logic, and only the exact shape is folded.
   New diagnostics: `ELSQL072` (filters over more than five parameters, run as one text), `ELSQL073` (a null test that
   is not an optional filter). `[SqlQuery(sql, FoldOptionalFilters = false)]` keeps one text.
 - **Declared queries: plain SQL on a `static partial` method** (`Elarion.Sql`, ADR-0194, spec 0043). A statement
   whose text never changes was still composed on every call, its placeholders numbered and its values boxed through
   the interpolation handler. `[SqlQuery("… WHERE customer_id = @customerId …")]` on a `static partial` method in the
-  handler now has the generator write the body: the text in both forms as constants (as written, and with `$n` for
+  handler answers a `SqlQuery<T>`, which `db.RunAsync(query, ct)` runs, and the generator writes the body: the text in both forms as constants (as written, and with `$n` for
   PostgreSQL, numbered by first appearance), each parameter bound as a column of its type binds, a `null` typed, the
   rows read by the record's mapper, in the session's transaction. A declared query is a described statement, checked
   against the schema snapshot and for the tenant column like any fixed text. New diagnostics: `ELSQL069` (a
@@ -1654,6 +1668,9 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **An offset page is one round trip on PostgreSQL** (`Elarion.Sql`, spec 0103, ADR-0263): `QueryOffsetPageAsync` sends
+  its count and its rows together, with the same answer and no change to the caller. An empty list now runs the page's
+  statement too, so a command listener or an Npgsql span sees both. SQLite is unchanged.
 - **`Elarion.Blobs`, `Elarion.Blobs.AspNetCore` and `Elarion.AspNetCore.ProxyIdentity` declare that they are AOT
   compatible**: the trimming and AOT analyzers check them on every build, and CI publishes a host that uses them with the
   PostgreSQL blob store, app passwords and service accounts as a Native AOT binary and calls it against PostgreSQL.
@@ -2110,12 +2127,20 @@ minor releases may include breaking changes.
   knows one, and build it from the request as before when it does not. The cross-origin protection treats the public
   base URL's origin as the request's own, so a host behind a proxy without forwarded headers that sets `PublicBaseUrl`
   no longer needs to repeat its origin in `AllowedOrigins` for browsers without Fetch Metadata.
+- **BREAKING: a declared query answers a `SqlQuery<T>` that its caller runs** (`Elarion.Sql`, ADR-0194, spec 0043).
+  Preview versions gave the `[SqlQuery]` method the session first and a `CancellationToken` last, so the declaration said
+  how the query runs. It takes the query's values alone now, and calling it sends nothing: `db.RunAsync(query, ct)` runs
+  it, `batch.Add(query)` adds it to a statement batch. Change
+  `static partial Task<List<Order>> OfCustomerAsync(ISqlStatementSession db, Guid id, CancellationToken ct)` to
+  `static partial SqlQuery<List<Order>> OfCustomer(Guid id)`, `Task` without a result to `SqlQuery`, and the call
+  `OfCustomerAsync(db, id, ct)` to `db.RunAsync(OfCustomer(id), ct)`. The old form is the build error `ELSQL070`, which
+  names the new one, and a call that is not run is the warning `ELSQL079`. No database change.
 - **BREAKING: what a declared query answers follows what its statement returns** (`Elarion.Sql`, ADR-0197,
-  spec 0047). Three methods that built before answer differently or fail the build. `Task<int>` over a statement with
+  spec 0047). Three methods that built before answer differently or fail the build. An `int` over a statement with
   `RETURNING` answers the value returned, not the rows changed: count the rows in the SQL, or answer `List<T>`.
-  `Task<T>` of a `[SqlRecord]` without `?` throws `InvalidOperationException` when no row matches, where it answered
-  `null`: write `Task<T?>`. `ELSQL074` widens from an `int` over a `SELECT` to any answer the statement cannot give,
-  such as a `long` over an `UPDATE` without `RETURNING`: answer `int`, add `RETURNING`, or answer `Task`.
+  A `[SqlRecord]` answered without `?` throws `InvalidOperationException` when no row matches, where it answered
+  `null`: write `SqlQuery<T?>`. `ELSQL074` widens from an `int` over a `SELECT` to any answer the statement cannot give,
+  such as a `long` over an `UPDATE` without `RETURNING`: answer `int`, add `RETURNING`, or answer `SqlQuery`.
 - **BREAKING: one value is read with `QueryValueAsync<T>`, `QueryValueOrDefaultAsync<T>` and `QueryValuesAsync<T>`;
   `ExecuteScalarAsync<T>` is removed** (`Elarion.Sql`, ADR-0198, spec 0048). `ExecuteScalarAsync<T>` answered
   `default` whenever the provider's value was not already a `T`: `ExecuteScalarAsync<int>` over a PostgreSQL `count(*)`
@@ -2726,6 +2751,12 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A declared query without parameters no longer stops the SQL generator** (`Elarion.Sql`). A `[SqlQuery]` method without
+  any parameter made the generator fail with `CS8785`, and with it every record's mapper. It is a valid declaration now.
+- **Enums and SQL records whose names read alike no longer break the build** (`Elarion.Sql`): two enums stored as text
+  such as `Unit.Kind` and `UnitKind` got one generated method for both (`CS0111`). A `[SqlRecord]` in a namespace with an
+  escaped name, such as `App.@event`, or two such as `App.A_B.Row` and `App.A.B_Row`, stopped the SQL generator, and every
+  mapper of the project with it. Nothing changes in application code.
 - **An `[HttpEndpoint]` whose response is an interface, a number or an enum answered `204` and dropped the value**
   (`Elarion.Generators`): the generator took a response type without public properties of its own for one without a value,
   which `IReadOnlyList<T>`, `IEnumerable<T>`, `int`, `bool`, an enum and a type with its own `[JsonConverter]` are not.

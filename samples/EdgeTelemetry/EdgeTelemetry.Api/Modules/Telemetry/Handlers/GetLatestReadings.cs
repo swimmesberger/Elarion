@@ -15,7 +15,7 @@ public sealed partial class GetLatestReadings(ISqlSession db)
     public sealed record Query(string Metric, string[] DeviceIds) : IQuery;
 
     public async ValueTask<Result<List<ReadingRow>>> HandleAsync(Query query, CancellationToken ct) {
-        return await LatestAsync(db, query.Metric, query.DeviceIds, ct);
+        return await db.RunAsync(Latest(query.Metric, query.DeviceIds), ct);
     }
 
     [SqlQuery("""
@@ -23,6 +23,5 @@ public sealed partial class GetLatestReadings(ISqlSession db)
         WHERE metric = @metric AND device_id = ANY(@deviceIds)
         ORDER BY device_id, recorded_at DESC
         """)]
-    private static partial Task<List<ReadingRow>> LatestAsync(
-        ISqlStatementSession db, string metric, string[] deviceIds, CancellationToken ct);
+    private static partial SqlQuery<List<ReadingRow>> Latest(string metric, string[] deviceIds);
 }

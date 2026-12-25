@@ -103,6 +103,7 @@ curl -X POST localhost:5217/readings -H 'Content-Type: application/json' -d '[
 
 curl "localhost:5217/devices/edge-1/latest?metric=temperature"
 curl "localhost:5217/readings/latest?metric=temperature&deviceIds=edge-1&deviceIds=edge-2"  # one array parameter
+curl "localhost:5217/devices/edge-1/overview"  # three reads in one round trip
 curl "localhost:5217/devices/edge-1/history?metric=temperature&limit=50"          # buffered JSON array
 curl -N "localhost:5217/devices/edge-1/history/stream?metric=temperature&limit=50" # finite SSE export
 curl "localhost:5217/devices/edge-1/stats?metric=temperature&hours=24"    # time_bucket rollup

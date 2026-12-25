@@ -43,7 +43,7 @@ public abstract partial class SqlDeclaredQueryTests {
         await StoreAsync(Customer());
 
         await using var session = NewSession();
-        var rows = await KeyOrderQueries.OfCustomerAsync(session, customer, KeyOrderStatus.Open, Ct);
+        var rows = await session.RunAsync(KeyOrderQueries.OfCustomer(customer, KeyOrderStatus.Open), Ct);
 
         // Two version 7 ids made in one millisecond are in no order, so the rows are compared as a set.
         rows.Should().BeEquivalentTo([first, second]);
@@ -55,8 +55,53 @@ public abstract partial class SqlDeclaredQueryTests {
         var stored = await StoreAsync(Customer());
 
         await using var session = NewSession();
-        (await KeyOrderQueries.FindAsync(session, stored.Id, Ct)).Should().Be(stored);
-        (await KeyOrderQueries.FindAsync(session, Guid.CreateVersion7(), Ct)).Should().BeNull();
+        (await session.RunAsync(KeyOrderQueries.Find(stored.Id), Ct)).Should().Be(stored);
+        (await session.RunAsync(KeyOrderQueries.Find(Guid.CreateVersion7()), Ct)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ADeclaredQuery_IsAValue_ThatRunsAsOftenAsItIsAwaited_OnAnySession_AndInABatch() {
+        SkipUnlessAvailable();
+        var customer = Customer();
+        var query = KeyOrderQueries.OfCustomer(customer, KeyOrderStatus.Open);
+        var first = await StoreAsync(customer);
+
+        await using var session = NewSession();
+        (await session.RunAsync(query, Ct)).Should().Equal(first);
+        var second = await StoreAsync(customer);
+
+        await using var other = NewSession();
+        (await other.RunAsync(query, Ct)).Should().BeEquivalentTo([first, second]);
+        var batch = other.CreateBatch();
+        var results = new[] { batch.Add(query), batch.Add(query) };
+        await batch.RunAsync(Ct);
+        results.Should().AllSatisfy(result => result.Value.Should().BeEquivalentTo([first, second]));
+    }
+
+    [Fact]
+    public async Task AQueryThatIsNotDeclared_IsRefused_OnTheSessionAndByABatch() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        var batch = session.CreateBatch();
+
+        await FluentActions.Awaiting(() => session.RunAsync(default(SqlQuery<int>), Ct))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("*[SqlQuery]*");
+        await FluentActions.Awaiting(() => session.RunAsync(default(SqlQuery), Ct))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("*[SqlQuery]*");
+        FluentActions.Invoking(() => batch.Add(default(SqlQuery<int>)))
+            .Should().Throw<InvalidOperationException>().WithMessage("*[SqlQuery]*");
+        FluentActions.Invoking(() => batch.Add(default(SqlQuery)))
+            .Should().Throw<InvalidOperationException>().WithMessage("*[SqlQuery]*");
+        // Nothing was added: the batch runs as an empty one.
+        await batch.RunAsync(Ct);
+    }
+
+    [Fact]
+    public void ADeclaredQueryAsText_NamesItsMethodAndTheVariantItRuns_AndNoValue() {
+        KeyOrderSearches.Flat("secret", null).ToString().Should()
+            .StartWith("KeyOrderSearches.Flat: SELECT").And.Contain("(customer = @customer) AND (TRUE)")
+            .And.NotContain("secret");
+        default(SqlQuery<int>).ToString().Should().BeEmpty();
     }
 
     [Fact]
@@ -67,7 +112,7 @@ public abstract partial class SqlDeclaredQueryTests {
         await StoreAsync(customer);
 
         await using var session = NewSession();
-        var read = () => KeyOrderQueries.OnlyOfCustomerAsync(session, customer, Ct);
+        var read = () => session.RunAsync(KeyOrderQueries.OnlyOfCustomer(customer), Ct);
 
         await read.Should().ThrowAsync<InvalidOperationException>().WithMessage("*more than one row*");
     }
@@ -81,11 +126,11 @@ public abstract partial class SqlDeclaredQueryTests {
         var shippedAt = new DateTimeOffset(2026, 12, 11, 10, 0, 0, TimeSpan.FromHours(1));
 
         await using var session = NewSession();
-        (await KeyOrderQueries.ShipAsync(session, customer, KeyOrderStatus.Shipped, shippedAt, Ct)).Should().Be(2);
-        (await KeyOrderQueries.FindAsync(session, first.Id, Ct))!.ShippedAt.Should().Be(shippedAt);
+        (await session.RunAsync(KeyOrderQueries.Ship(customer, KeyOrderStatus.Shipped, shippedAt), Ct)).Should().Be(2);
+        (await session.RunAsync(KeyOrderQueries.Find(first.Id), Ct))!.ShippedAt.Should().Be(shippedAt);
 
-        (await KeyOrderQueries.ShipAsync(session, customer, KeyOrderStatus.Open, null, Ct)).Should().Be(2);
-        var reset = (await KeyOrderQueries.FindAsync(session, first.Id, Ct))!;
+        (await session.RunAsync(KeyOrderQueries.Ship(customer, KeyOrderStatus.Open, null), Ct)).Should().Be(2);
+        var reset = (await session.RunAsync(KeyOrderQueries.Find(first.Id), Ct))!;
         reset.ShippedAt.Should().BeNull();
         reset.Status.Should().Be(KeyOrderStatus.Open);
     }
@@ -99,13 +144,13 @@ public abstract partial class SqlDeclaredQueryTests {
         await using (var session = NewSession()) {
             IUnitOfWork unitOfWork = session;
             await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
-            (await KeyOrderQueries.ShipAsync(session, customer, KeyOrderStatus.Shipped, null, Ct)).Should().Be(1);
-            (await KeyOrderQueries.FindAsync(session, stored.Id, Ct))!.Status.Should().Be(KeyOrderStatus.Shipped);
+            (await session.RunAsync(KeyOrderQueries.Ship(customer, KeyOrderStatus.Shipped, null), Ct)).Should().Be(1);
+            (await session.RunAsync(KeyOrderQueries.Find(stored.Id), Ct))!.Status.Should().Be(KeyOrderStatus.Shipped);
             await scope.RollbackAsync(Ct);
         }
 
         await using var after = NewSession();
-        (await KeyOrderQueries.FindAsync(after, stored.Id, Ct))!.Status.Should().Be(KeyOrderStatus.Open);
+        (await after.RunAsync(KeyOrderQueries.Find(stored.Id), Ct))!.Status.Should().Be(KeyOrderStatus.Open);
     }
 
     [Fact]
@@ -117,7 +162,7 @@ public abstract partial class SqlDeclaredQueryTests {
 
         await using var session = NewSession();
         using (SqlCommandListeners.Add(listener))
-            await KeyOrderQueries.OfCustomerAsync(session, customer, KeyOrderStatus.Open, Ct);
+            await session.RunAsync(KeyOrderQueries.OfCustomer(customer, KeyOrderStatus.Open), Ct);
 
         listener.Text.Should().Contain("WHERE customer = @customer AND status = @status");
         listener.Names.Select(name => name.TrimStart('@')).Should().Equal("customer", "status");
@@ -161,20 +206,20 @@ public abstract partial class SqlDeclaredQueryTests {
         foreach (var customer in customerValues)
         foreach (var status in statusValues) {
             var combination = $"customer {customer ?? "null"}, status {status?.ToString() ?? "null"}";
-            await SameRows(() => KeyOrderSearches.FlatAsync(session, customer, status, Ct),
-                () => KeyOrderSearches.FlatAsWrittenAsync(session, customer, status, Ct), "flat, " + combination);
-            await SameRows(() => KeyOrderSearches.CteAsync(session, customer, status, Ct),
-                () => KeyOrderSearches.CteAsWrittenAsync(session, customer, status, Ct), "cte, " + combination);
+            await SameRows(() => session.RunAsync(KeyOrderSearches.Flat(customer, status), Ct),
+                () => session.RunAsync(KeyOrderSearches.FlatAsWritten(customer, status), Ct), "flat, " + combination);
+            await SameRows(() => session.RunAsync(KeyOrderSearches.Cte(customer, status), Ct),
+                () => session.RunAsync(KeyOrderSearches.CteAsWritten(customer, status), Ct), "cte, " + combination);
             foreach (var like in prefixes)
-                await SameRows(() => KeyOrderSearches.ShapesAsync(session, customer, status, like, Ct),
-                    () => KeyOrderSearches.ShapesAsWrittenAsync(session, customer, status, like, Ct),
+                await SameRows(() => session.RunAsync(KeyOrderSearches.Shapes(customer, status, like), Ct),
+                    () => session.RunAsync(KeyOrderSearches.ShapesAsWritten(customer, status, like), Ct),
                     $"shapes, {combination}, prefix {like ?? "null"}");
         }
 
         foreach (var customer in customerValues)
         foreach (var instant in instants)
-            await SameRows(() => KeyOrderSearches.NestedAsync(session, customer, instant, Ct),
-                () => KeyOrderSearches.NestedAsWrittenAsync(session, customer, instant, Ct),
+            await SameRows(() => session.RunAsync(KeyOrderSearches.Nested(customer, instant), Ct),
+                () => session.RunAsync(KeyOrderSearches.NestedAsWritten(customer, instant), Ct),
                 $"nested, customer {customer ?? "null"}, shipped after {instant?.ToString("O") ?? "null"}");
 
         compared.Should().Be(9 * 2 + 9 * 3 + 6);
@@ -190,7 +235,7 @@ public abstract partial class SqlDeclaredQueryTests {
 
         await using var session = NewSession();
         using (SqlCommandListeners.Add(listener))
-            await KeyOrderSearches.FlatAsync(session, customer, null, Ct);
+            await session.RunAsync(KeyOrderSearches.Flat(customer, null), Ct);
 
         listener.Text.Should().Contain("WHERE (customer = @customer) AND (TRUE)");
         listener.Names.Select(name => name.TrimStart('@')).Should().Equal("customer");

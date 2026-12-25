@@ -23,17 +23,14 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, generated) = Compile(Handler(
             $$"""
               [SqlQuery("SELECT device_id, name, notes FROM devices WHERE device_id = ANY(@ids) AND name <> @name")]
-              private static partial Task<List<Device>> QueryAsync(ISqlStatementSession db, {{type}} ids, string name);
+              private static partial SqlQuery<List<Device>> Query({{type}} ids, string name);
               """), Snapshot());
 
         errors.Should().BeEmpty();
-        generated.Should().Contain("WHERE device_id = ANY($1) AND name <> $2\";")
-            .And.Contain("__parameter.Value = global::Elarion.Sql.SqlDeclaredQueries.ArrayValue<string>(ids ?? throw new global::System.ArgumentNullException(\"ids\"));")
-            .And.Contain("RequireArrayParameters(__connection, \"ListDevices.QueryAsync\", \"ids\");");
-        generated.Split("CreateParameter()").Should().HaveCount(3);
-        // The provider is refused before the connection is opened.
-        generated.IndexOf("RequireArrayParameters(", StringComparison.Ordinal).Should()
-            .BeLessThan(generated.IndexOf("OpenAsync(", StringComparison.Ordinal));
+        generated.Should().Contain("WHERE device_id = ANY($1) AND name <> $2\",")
+            .And.Contain(".Definition, [global::Elarion.Sql.SqlDeclaredQueries.ArrayValue<string>(ids ?? throw new global::System.ArgumentNullException(\"ids\")), name]);")
+            // The parameter a provider without arrays is refused for.
+            .And.Contain("[],\n            \"ids\",");
     }
 
     [Theory]
@@ -53,7 +50,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, generated) = Compile(Handler(
             $$"""
               [SqlQuery("SELECT cardinality(@values)")]
-              private static partial Task<int> CountAsync(ISqlStatementSession db, {{type}} values);
+              private static partial SqlQuery<int> Count({{type}} values);
               """) + ElementTypes, Snapshot());
 
         errors.Should().BeEmpty();
@@ -65,7 +62,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, _) = Compile(Handler(
             """
             [SqlQuery("SELECT cardinality(@values)")]
-            private static partial Task<int> CountAsync(ISqlStatementSession db, params int[] values);
+            private static partial SqlQuery<int> Count(params int[] values);
             """), Snapshot());
 
         errors.Should().BeEmpty();
@@ -85,7 +82,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var result = Generate(Handler(
             $$"""
               [SqlQuery("SELECT device_id, name, notes FROM devices WHERE device_id = ANY(@ids)")]
-              private static partial Task<List<Device>> QueryAsync(ISqlStatementSession db, {{type}} ids);
+              private static partial SqlQuery<List<Device>> Query({{type}} ids);
               """), Snapshot());
 
         var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
@@ -98,11 +95,11 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, generated) = Compile(Handler(
             """
             [SqlQuery("SELECT device_id, name, notes FROM devices WHERE sha256(name::bytea) = @hash")]
-            private static partial Task<List<Device>> QueryAsync(ISqlStatementSession db, byte[] hash);
+            private static partial SqlQuery<List<Device>> Query(byte[] hash);
             """), Snapshot());
 
         errors.Should().BeEmpty();
-        generated.Should().Contain("__parameter.Value = hash;").And.NotContain("ArrayValue").And.NotContain("RequireArrayParameters");
+        generated.Should().Contain(".Definition, [hash]);").And.NotContain("ArrayValue").And.Contain("[],\n            null,");
     }
 
     [Theory]
@@ -115,7 +112,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var result = Generate(Handler(
             $$"""
               [SqlQuery("SELECT device_id, name, notes FROM devices WHERE {{where}}")]
-              private static partial Task<List<Device>> QueryAsync(ISqlStatementSession db, string[] ids);
+              private static partial SqlQuery<List<Device>> Query(string[] ids);
               """), Snapshot());
 
         var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
@@ -133,7 +130,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, _) = Compile(Handler(
             $$"""
               [SqlQuery("SELECT device_id, name, notes FROM devices WHERE {{where}}")]
-              private static partial Task<List<Device>> QueryAsync(ISqlStatementSession db, string[] ids);
+              private static partial SqlQuery<List<Device>> Query(string[] ids);
               """), Snapshot());
 
         errors.Should().BeEmpty();
@@ -144,15 +141,14 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, generated) = Compile(Handler(
             """
             [SqlQuery("SELECT device_id, name, notes FROM devices WHERE (@ids IS NULL OR device_id = ANY(@ids)) AND (@name IS NULL OR name = @name)")]
-            private static partial Task<List<Device>> SearchAsync(ISqlStatementSession db, IReadOnlyCollection<string>? ids, string? name);
+            private static partial SqlQuery<List<Device>> Search(IReadOnlyCollection<string>? ids, string? name);
             """), Snapshot());
 
         errors.Should().BeEmpty();
-        generated.Should().Contain($"0 => \"{Select} WHERE (TRUE) AND (TRUE)\",")
-            .And.Contain($"1 => \"{Select} WHERE (device_id = ANY($1)) AND (TRUE)\",")
-            .And.Contain("object? __value0 = global::Elarion.Sql.SqlDeclaredQueries.ArrayValue<string>(ids);")
-            .And.Contain("(__value0 is null or global::System.DBNull ? 0 : 1)")
-            .And.Contain("RequireArrayParameters(");
+        generated.Should().Contain($"\"{Select} WHERE (TRUE) AND (TRUE)\",")
+            .And.Contain($"\"{Select} WHERE (device_id = ANY($1)) AND (TRUE)\",")
+            .And.Contain("ArrayValue<string>(ids), (object?)name ?? global::System.DBNull.Value]);")
+            .And.Contain("[0, 1],\n            \"ids\",");
     }
 
     [Fact]
@@ -160,7 +156,8 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var source = Handler(
             """
             [SqlQuery("SELECT device_id, name, notes FROM devices WHERE (@ids IS NULL OR device_id = ANY(@ids)) AND (@kinds IS NULL OR name = ANY(@kinds)) AND @refs IS NULL AND @at IS NULL")]
-            private static partial Task<List<Device>> SearchAsync(ISqlStatementSession db, string[]? ids, List<DeviceKind>? kinds, DeviceRef[]? refs, DateTime[]? at);
+            private static partial SqlQuery<List<Device>> Search(
+                string[]? ids, List<DeviceKind>? kinds, DeviceRef[]? refs, DateTime[]? at);
             """) + ElementTypes;
 
         var (portableErrors, portable) = Compile(source, Snapshot());
@@ -169,7 +166,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         portableErrors.Should().BeEmpty();
         portable.Should().NotContain("Npgsql.").And.NotContain("DbType");
         errors.Should().BeEmpty();
-        generated.Should().Contain("if (__typed is null && __parameter is global::Npgsql.NpgsqlParameter __npgsql) __npgsql.NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Array | global::NpgsqlTypes.NpgsqlDbType.Text;")
+        generated.Should().Contain("if (__value is null or global::System.DBNull && __parameter is global::Npgsql.NpgsqlParameter __npgsql) __npgsql.NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Array | global::NpgsqlTypes.NpgsqlDbType.Text;")
             .And.Contain("global::NpgsqlTypes.NpgsqlDbType.Array | global::NpgsqlTypes.NpgsqlDbType.Uuid;");
         // What a DateTime binds as depends on its kind, so its null names no type.
         generated.Split("NpgsqlDbType.Array").Should().HaveCount(4);
@@ -181,7 +178,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var handler = Handler(
             """
             [SqlQuery("SELECT device_id, notes FROM devices WHERE device_id = ANY(@ids)")]
-            private static partial Task<List<Device>> SomeAsync(ISqlStatementSession db, string[] ids);
+            private static partial SqlQuery<List<Device>> Some(string[] ids);
             """);
         var described = new SchemaStatement {
             Text = text,
@@ -200,7 +197,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
             Handler(
                 """
                 [SqlQuery("SELECT device_id, name, notes FROM devices WHERE device_id = ANY(@ids) AND (@kinds IS NULL OR name = ANY(@kinds))")]
-                private static partial Task<List<Device>> SomeAsync(ISqlStatementSession db, string[] ids, IReadOnlyList<DeviceKind>? kinds);
+                private static partial SqlQuery<List<Device>> Some(string[] ids, IReadOnlyList<DeviceKind>? kinds);
                 """),
             "SqlDeclaredQueries", "SqlDeclaredQueriesChecked", "SqlDeclaredQueryRules");
     }

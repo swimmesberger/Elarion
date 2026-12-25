@@ -1,14 +1,14 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0194: A query is declared on a static partial method in plain SQL"
-description: "Besides the interpolated statement, a hand-written query can be declared: plain SQL with @name placeholders in [SqlQuery] on a static partial method, kept in the handler that runs it, whose body the generator writes with the text fixed at build time in its provider's forms, parameters bound by type and rows read into an existing SQL record; it is described and checked like a fixed-text statement. An optional filter written (@p IS NULL OR …) is folded at build time into one query variant per combination of nulls. A collection binds as one array value (= ANY(@ids)), without a wrapper. Call-site interception, interpolation holes in the attribute, repository interfaces with derived queries, .sql files, directives in comments, one text for every filter combination and an IN list expanded at run time are rejected."
+description: "Besides the interpolated statement, a hand-written query can be declared: plain SQL with @name placeholders in [SqlQuery] on a static partial method, kept in the handler that runs it, whose body the generator writes with the text fixed at build time in its provider's forms, parameters bound by type and rows read into an existing SQL record. The method takes the values and answers a SqlQuery<T>, which the caller runs on a session or adds to a statement batch. It is described and checked like a fixed-text statement. An optional filter written (@p IS NULL OR …) is folded at build time into one query variant per combination of nulls. A collection binds as one array value (= ANY(@ids)), without a wrapper. A method that runs itself, call-site interception, interpolation holes in the attribute, repository interfaces with derived queries, .sql files, directives in comments, one text for every filter combination and an IN list expanded at run time are rejected."
 status: draft
 ---
 # ADR-0194: A query is declared on a static partial method in plain SQL
 
 - Status: Proposed
-- Date: 2026-12-11, amended 2026-12-12 (optional filters, point 6; table and column names) and 2026-12-23 (array
-  parameters, point 7)
+- Date: 2026-12-11, amended 2026-12-12 (optional filters, point 6; table and column names), 2026-12-23 (array
+  parameters, point 7) and 2026-12-25 (the query is a value, point 8)
 - Related: [ADR-0193](0193-the-sql-tier-runs-each-statement-in-its-providers-fastest-form.md) (the provider forms a
   declared query is generated in), [ADR-0159](0159-fixed-text-statements-are-described-in-the-schema-snapshot.md)
   (the descriptions it is checked against), [ADR-0058](0058-aot-sql-row-mapping.md) (no query DSL, SQL stays
@@ -38,8 +38,8 @@ call-site interception (Dapper.AOT): a call the interceptor cannot see compiles 
 A query can be declared as well as interpolated.
 
 1. **The declaration.** `[SqlQuery("…")]` on a `static partial` method of a `partial` type; the generator writes the
-   body. The first parameter is the SQL session, the last may be a `CancellationToken`, the others are the query's
-   values. The method answers a list of a SQL record, one record or `null`, or the number of rows changed.
+   body. Its parameters are the query's values, and it answers a `SqlQuery<T>`, where `T` is a list of a SQL record, one
+   record or `null`, or the number of rows changed. How the query runs is not part of it (point 8).
 2. **Plain SQL with `@name` placeholders.** The attribute holds the SQL as the database takes it, a placeholder naming
    a parameter by its exact spelling. It reads, highlights and runs in a SQL console as written, and the text the
    database receives is that text with the placeholders numbered, or a query variant of it (point 6). No interpolation holes and no generated fragments:
@@ -47,8 +47,8 @@ A query can be declared as well as interpolated.
 3. **Placed where it is used.** A declared query lives in the handler that runs it, or in its module when several
    handlers share it. There is no interface to implement and no query derived from a name.
 4. **Fixed at build time, in the provider's form.** The generator lexes the SQL once (the rules of the run-time rewrite
-   of ADR-0193) and emits the named and the positional text as constants and a binder in placeholder order with typed
-   values and typed nulls; at run time the command picks the form of its provider. Nothing is parsed, composed or
+   of ADR-0193) and emits the named and the positional text as constants, the order of the placeholders and what types
+   a null; at run time the command picks the form of its provider. Nothing is parsed, composed or
    boxed per call beyond what the provider's API requires.
 5. **Checked like a fixed-text statement.** A declared query is registered for `db snapshot`, described on PostgreSQL,
    and checked by `ELSQL037`–`ELSQL041` against the record it answers, and by `ELSQL068` for a tenant-scoped table. A
@@ -56,7 +56,7 @@ A query can be declared as well as interpolated.
 6. **Optional filters fold into query variants.** A parenthesised group `(@p IS NULL OR condition)`, `p` a nullable
    parameter, is an optional filter. For every combination of its parameters being null or not (at most five
    parameters, 32 variants), the generator writes a query variant with each filter replaced by `(TRUE)` or by its
-   condition, and the call runs the one that matches its bound values. `@p IS NULL` is never unknown, so the variant
+   condition, and the one that matches the bound values runs. `@p IS NULL` is never unknown, so the variant
    means exactly what the declared SQL means; each variant is a fixed text, described, checked and planned on its own.
    One text for every combination is planned badly: SQLite scans the table on every call, and PostgreSQL keeps a
    full-scan generic plan once unfiltered calls made it look as cheap (spec 0044). Past five parameters the query
@@ -67,8 +67,15 @@ A query can be declared as well as interpolated.
    interpolated statement because a collection hole already means an `IN` list there, and a text fixed at build time has
    no such list, so a collection has one meaning. An empty collection is an empty array, a null one is NULL and so an
    optional filter that is left out, and a null passed for a non-nullable one throws. `IN (@ids)` is the error
-   `ELSQL078`, which names `= ANY(@ids)`. A provider without array parameters refuses the query by name before the
-   connection is opened, whatever the values.
+   `ELSQL078`, which names `= ANY(@ids)`. A provider without array parameters refuses the query by name before it is
+   sent, whatever the values.
+8. **The query is a value; the caller runs it.** Calling the method sends nothing. `db.RunAsync(OpenOrders(id), ct)` runs
+   it on a session, `batch.Add(OpenOrders(id))` adds it to a statement batch (ADR-0263). The declaration says what is asked
+   and what comes back, and neither where it runs nor with what it shares a round trip, so one declaration serves both.
+   `SqlQuery<T>` is a struct that holds the query's definition, one object per declaration, and the values as ADO.NET takes
+   them. ADO.NET boxes each value anyway, so the value moves an allocation and adds none; an array for the values from the
+   fifth on is the exception, and the measured queries still allocate less than when their method ran them (plan 0103). The
+   definition is data; the code that binds and runs it is the library's, not written again for every query.
 
 The first step covers one value per parameter and existing records as row types (spec 0043); the second, optional
 filters (spec 0044); a later one, array parameters (spec 0102). Sorting, paging and row types written from the
@@ -100,6 +107,12 @@ way to compose a statement at run time.
 
 ## Rejected alternatives
 
+- **A method that runs itself**, `Task<List<OrderRow>> OpenOrdersAsync(ISqlStatementSession db, …, CancellationToken ct)`,
+  the first form of this decision. It reads like any async method and the compiler warns about a missing `await`, but the
+  declaration then says how the query runs. A statement batch needed a second signature, and a query used both ways a
+  second declaration. The warning about a query that goes nowhere is `ELSQL079` instead.
+- **A second method per query, written by the generator**, that takes the batch. One declaration would serve both, but the
+  method appears in no source, and every query would carry one that most never use.
 - **Intercepting the tier's query calls.** It gives the same generated code without a declaration, but a call the
   interceptor cannot see runs the slow path silently, a reviewer cannot tell from a diff which calls were
   specialised, and every consuming project must opt into the interceptor namespaces. It also needs source locations in

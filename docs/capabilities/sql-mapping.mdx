@@ -62,7 +62,7 @@ checked when the project builds ([Declared queries](#declared-queries)):
 [Operation]
 public sealed partial class ListOrders(ISqlSession db) {
     public async ValueTask<Result<List<Order>>> HandleAsync(ListOrdersQuery query, CancellationToken ct) {
-        return await OfCustomerAsync(db, query.CustomerName, query.Status, ct);
+        return await db.RunAsync(OfCustomer(query.CustomerName, query.Status), ct);
     }
 
     [SqlQuery("""
@@ -70,8 +70,7 @@ public sealed partial class ListOrders(ISqlSession db) {
         WHERE customer_name = @customerName AND status = @status
         ORDER BY created_at DESC
         """)]
-    private static partial Task<List<Order>> OfCustomerAsync(
-        ISqlStatementSession db, string customerName, OrderStatus status, CancellationToken ct);
+    private static partial SqlQuery<List<Order>> OfCustomer(string customerName, OrderStatus status);
 }
 ```
 
@@ -349,7 +348,7 @@ public sealed partial class ListOpenOrders(ISqlSession db)
     public sealed record Query(CustomerId CustomerId) : IQuery;
 
     public async ValueTask<Result<List<OrderRow>>> HandleAsync(Query query, CancellationToken ct) {
-        return await OpenOrdersAsync(db, query.CustomerId, OrderStatus.Open, ct);
+        return await db.RunAsync(OpenOrders(query.CustomerId, OrderStatus.Open), ct);
     }
 
     [SqlQuery("""
@@ -358,17 +357,20 @@ public sealed partial class ListOpenOrders(ISqlSession db)
         WHERE customer_id = @customerId AND status = @status
         ORDER BY created_at DESC
         """)]
-    private static partial Task<List<OrderRow>> OpenOrdersAsync(
-        ISqlStatementSession db, CustomerId customerId, OrderStatus status, CancellationToken ct);
+    private static partial SqlQuery<List<OrderRow>> OpenOrders(CustomerId customerId, OrderStatus status);
 }
 ```
 
-- **The method.** `static partial` in a `partial` type, of any accessibility. Its first parameter is the session
-  (`ISqlStatementSession` or a type that implements it), its last may be a `CancellationToken`, and every other
-  parameter is one value (a scalar, an enum or a type with a
+- **The method.** `static partial` in a `partial` type, of any accessibility. Its parameters are the query's values: each
+  is one value (a scalar, an enum or a type with a
   [converter](#converters-strongly-typed-ids-and-value-objects-of-one-value), nullable or not) or a collection of such
-  values, bound as [one array](#arrays-in-a-declared-query). It answers `Task` or
-  `ValueTask`; what of follows what its statement returns ([What a declared query answers](#what-a-declared-query-answers)).
+  values, bound as [one array](#arrays-in-a-declared-query). It answers a `SqlQuery<T>`, whose `T` follows what the
+  statement returns ([What a declared query answers](#what-a-declared-query-answers)).
+- **Running it.** Calling the method sends nothing: it answers the query with its values. `db.RunAsync(query, ct)` runs it
+  on the session and answers the `T`; `batch.Add(query)` adds it to a
+  [statement batch](#several-statements-in-one-round-trip). The method does not say which, so it takes neither the session
+  nor a `CancellationToken`. The value may be run again, on any session. A query that is called and never run is reported
+  in the simple case (`ELSQL079`).
 - **The placeholders.** `@name` binds the parameter spelled exactly so; a name used twice binds once. A placeholder
   without a parameter, or a parameter no placeholder names, is `ELSQL069`. An `@` inside a string, a quoted name, a
   comment or a dollar-quoted body is text. A `$1` the SQL numbers itself, or a second statement after a `;`, is
@@ -376,7 +378,8 @@ public sealed partial class ListOpenOrders(ISqlSession db)
   [optional filter](#optional-filters).
 - **Binding and reading.** Each value binds as a column of its type does in a generated binder: an enum as its
   storage, a converted type through its converter, a `DateTimeOffset` as its UTC instant, a `null` with the type its
-  values have. The query runs on the session's connection, in its transaction.
+  values have. The values are taken when the method is
+  called. The query runs on the session's connection, in its transaction.
 - **Per provider.** On PostgreSQL the command carries the text with `$1`, `$2` numbered by each name's first
   appearance, computed when the project builds, and its parameters unnamed, so Npgsql sends it without parsing it and
   prepares it like any statement the tier runs ([What the tier does per provider](#what-the-tier-does-per-provider)).
@@ -403,7 +406,7 @@ What the method answers follows what its statement returns, as in Micronaut Data
 | anything else (`CALL`, `SET`, `CREATE`, …) | neither | no result |
 
 An answer the statement cannot give is `ELSQL074`: a `long` over an `UPDATE` without `RETURNING`, a list over a
-`CALL`. A method answering `Task` or `ValueTask` without a result runs any statement for its effect:
+`CALL`. A method answering `SqlQuery` without a type argument runs any statement for its effect:
 `SELECT pg_advisory_xact_lock(@key)`. `T` (not `T?`) throws `InvalidOperationException` when the statement returns no
 row; `T` and `T?` throw when it returns more than one. The `T` of rows is one of three:
 
@@ -425,16 +428,16 @@ row; `T` and `T?` throw when it returns more than one. The `T` of rows is one of
 public sealed record InvoiceSummary(Guid Id, string Customer, decimal Total);
 
 [SqlQuery("SELECT coalesce(sum(minutes), 0)::integer FROM unbilled_time WHERE client_id = @clientId")]
-private static partial Task<int> MinutesOfAsync(ISqlStatementSession db, ClientId clientId, CancellationToken ct);
+private static partial SqlQuery<int> MinutesOf(ClientId clientId);
 
 [SqlQuery("INSERT INTO orders (customer_id, total) VALUES (@customerId, @total) RETURNING id")]
-private static partial Task<OrderId> CreateAsync(ISqlStatementSession db, CustomerId customerId, decimal total, CancellationToken ct);
+private static partial SqlQuery<OrderId> Create(CustomerId customerId, decimal total);
 
 [SqlQuery("""
     SELECT i.id, c.name AS customer, i.total FROM invoices i JOIN customers c ON c.id = i.customer_id
     WHERE i.customer_id = @customerId ORDER BY i.issued_on DESC
     """)]
-private static partial Task<List<InvoiceSummary>> SummariesAsync(ISqlStatementSession db, CustomerId customerId, CancellationToken ct);
+private static partial SqlQuery<List<InvoiceSummary>> Summaries(CustomerId customerId);
 ```
 
 With a current [schema snapshot](#described-statements), the build checks the answer against the statement's result
@@ -455,8 +458,7 @@ A filter the caller may leave out is written in plain SQL as a group that holds 
       AND (@author IS NULL OR author = @author)
     ORDER BY created_at DESC, id
     """)]
-private static partial Task<List<BookRow>> SearchAsync(
-    ISqlStatementSession db, string? title, string? author, CancellationToken ct);
+private static partial SqlQuery<List<BookRow>> Search(string? title, string? author);
 ```
 
 Run as one text, such a query is planned for no call in particular: SQLite scans the whole table on every call, and
@@ -464,7 +466,7 @@ PostgreSQL, once a few calls left every filter out, keeps a plan that scans the 
 the generator folds each **optional filter** when the project builds
 ([spec 0044](https://github.com/swimmesberger/Elarion/blob/main/specs/0044-sql-query-variants.md)): for every
 combination of its parameters being null or not it writes a **query variant**, the SQL with each filter replaced by
-`(TRUE)` or by its condition in parentheses, and the call runs the variant its values choose. A call with `author`
+`(TRUE)` or by its condition in parentheses, and the variant the values choose runs. A call with `author`
 set and `title` null runs `WHERE (TRUE) AND (author = @author)`, which the database plans with the index on
 `author`.
 
@@ -496,16 +498,14 @@ On PostgreSQL a declared query takes a collection and binds it as one **array va
 
 ```csharp
 [SqlQuery("SELECT id, customer_id, status, total, created_at FROM orders WHERE id = ANY(@ids) ORDER BY id")]
-private static partial Task<List<OrderRow>> OfIdsAsync(
-    ISqlStatementSession db, IReadOnlyList<OrderId> ids, CancellationToken ct);
+private static partial SqlQuery<List<OrderRow>> OfIds(IReadOnlyList<OrderId> ids);
 
 // One row per position of the arrays; a null element is NULL.
 [SqlQuery("""
     INSERT INTO shipments (order_id, shipped_at)
     SELECT order_id, shipped_at FROM unnest(@orderIds, @shippedAt) AS given (order_id, shipped_at)
     """)]
-private static partial Task<int> ShipAllAsync(
-    ISqlStatementSession db, IReadOnlyList<OrderId> orderIds, DateTimeOffset?[] shippedAt, CancellationToken ct);
+private static partial SqlQuery<int> ShipAll(IReadOnlyList<OrderId> orderIds, DateTimeOffset?[] shippedAt);
 ```
 
 - **The parameter.** `T[]`, `List<T>`, `IReadOnlyList<T>` or `IReadOnlyCollection<T>` (a `HashSet<T>` or an
@@ -514,8 +514,12 @@ private static partial Task<int> ShipAllAsync(
   `DateTimeOffset` as its UTC instant. `byte[]` stays one binary value. Any other collection, and elements that are
   records, collections, `char`, `uint` or a type only PostgreSQL has, are `ELSQL070`.
 - **Fixed text.** The text and the prepared statement are the same whatever the length, and the query is described and
-  checked like any other. A `T[]` whose elements need no conversion is bound as it is, so leave it unmodified until the
-  query has run; any other collection is copied once.
+  checked like any other.
+- **An array is not copied.** A `T[]` whose elements need no conversion is bound as it is, which saves the memory of a copy.
+  Do not change it between the call and the end of the run, of the query or of the batch it was added to: the change would
+  be sent. Where the array is reused, copy it at the call, `OfIds(ids.ToArray())`. Any other collection is copied once,
+  when the method is called, so changing a list afterwards changes nothing. Prefer `ToArray()` to `[.. ids]`, which for an
+  `IReadOnlyList<T>` parameter makes a list that is copied again. A `byte[]` is not copied either.
 - **Empty.** An empty collection is an empty array: `= ANY` matches nothing, `<> ALL` matches everything.
 - **Null.** A nullable collection makes an [optional filter](#optional-filters): `(@ids IS NULL OR id = ANY(@ids))` is
   left out when `ids` is null, and applies when it is empty. A `null` passed for a non-nullable collection throws
@@ -523,8 +527,8 @@ private static partial Task<int> ShipAllAsync(
   exclusion: `<> ALL` over an array that holds NULL is never true, so the query answers no row.
 - **Not an `IN` list.** `IN (@ids)` is `ELSQL078`: the text is fixed, so no list can grow in it. Write `= ANY(@ids)`, or
   `<> ALL(@ids)` for `NOT IN`; both also hold for an empty collection, which `IN` cannot express.
-- **PostgreSQL only.** On another provider the call throws `NotSupportedException` naming the query, before anything
-  runs and whatever the values. There, interpolate `IN {ids}`.
+- **PostgreSQL only.** On another provider the run, of the query or of the batch it was added to, throws
+  `NotSupportedException` naming the query, before anything runs and whatever the values. There, interpolate `IN {ids}`.
 - **A null array in one text.** With `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]` a null array is sent with
   its type. An assembly without it cannot name an array type; a folded filter never sends the null, but a query that runs
   as one text (`FoldOptionalFilters = false`, or `ELSQL072`) then casts the test, `@ids::uuid[] IS NULL`, or PostgreSQL
@@ -550,8 +554,8 @@ var orders = await db.QueryAsync<Order>($"{Order.Select} WHERE id = ANY({SqlArra
 
 The statement carries one parameter whatever the length (one cached plan), and an empty array is
 valid: `= ANY` matches nothing and `<> ALL` matches everything, both correct for the empty set. An
-existing `T[]` is bound by reference — leave it unmodified until the statement has executed; any other
-sequence is copied once when wrapped. `byte` elements are rejected, since a `byte[]` always binds as a
+existing `T[]` is bound by reference — leave it unmodified until the statement has executed, or copy it,
+`SqlArray.Of(ids.ToArray())`; any other sequence is copied once when wrapped. `byte` elements are rejected, since a `byte[]` always binds as a
 scalar binary value.
 
 <Callout type="warn">
@@ -742,6 +746,90 @@ missing: `QueryValueAsync<string>` throws on NULL, `QueryValueOrDefaultAsync<str
 value type, or filtered with `WHERE … IS NOT NULL` for a reference type. A query whose text is fixed answers a single
 value declared, read the same way, with its nullability taken from the annotation
 ([What a declared query answers](#what-a-declared-query-answers)).
+
+### Several statements in one round trip
+
+Each call on the session waits for the database before the next one is sent. Statements that do not need each other's
+answers can go together: `CreateBatch()` collects them in a **statement batch**, and `RunAsync` sends them in one round
+trip ([spec 0103](https://github.com/swimmesberger/Elarion/blob/main/specs/0103-several-statements-in-one-round-trip.md),
+[ADR-0263](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md)).
+
+```csharp
+var batch = db.CreateBatch();
+var open = batch.Query<Order>(
+    $"{Order.Select} WHERE customer_id = {id} AND status = {OrderStatus.Open} ORDER BY created_at DESC LIMIT 5");
+var total = batch.QueryValue<long>($"SELECT count(*) FROM {Order.Table} WHERE customer_id = {id}");
+var seen = batch.Execute($"UPDATE {Customer.Table} SET last_seen = {now} WHERE id = {id}");
+await batch.RunAsync(ct);
+
+return new Response(open.Value, total.Value, seen.Value == 1);
+```
+
+`Query`, `QueryFirstOrDefault`, `QuerySingleOrDefault`, `QueryValue`, `QueryValueOrDefault`, `QueryValues` and `Execute`
+take and answer what the session's methods of the same name with `Async` do, each statement with its own type. The answer
+is a `SqlBatchResult<T>`; its `Value` is there once the batch has run and throws before that. Statements can be added
+under a condition or in a loop. `Add` takes a [declared query](#a-declared-query-in-a-batch).
+A batch runs once, one without statements runs without the database, and one that is
+created and never run does nothing, which the build reports in the simple case (`ELSQL079`).
+
+- **One round trip** on PostgreSQL, on every session of a host with `UsePostgreSql`. The provider's package tells the batch
+  which statements are complete, an `ISqlBatchDriver`; without one the statements run one after another, with the same
+  answers. Name it where you compose the pieces yourself: `connection.AsSqlSession(batchDriver:
+  PostgreSqlBatchDriver.Instance)`, `services.AddSingleton<ISqlBatchDriver>(PostgreSqlBatchDriver.Instance)` beside
+  `AddElarionSqlDatabase()`, or `BatchDriver` of an `ISqlDatabase` of your own.
+- **Order.** The statements run in the order they were added, each seeing what the ones before it wrote.
+- **Transaction.** A batch joins the session's open transaction and never ends it. Outside one it is a transaction of its
+  own: when a statement fails in the database, nothing any of them wrote stays. It then runs at the database's default
+  isolation level. At read committed each statement sees what was committed when it began, so two reads are not of one
+  moment; for that, open a transaction at `RepeatableRead` and run the batch in it.
+- **Errors.** `RunAsync` throws the exception the statement throws on its own, so a deadlock, a serialization failure or a
+  violated constraint is handled as before. `batch.Failed` is the result of the statement that failed: compare it with a
+  result you hold, or log it, since its text has the SQL with placeholders and never a value. It is `null` when the
+  error does not tell a statement: a lost connection, a constraint checked at the commit, or on PostgreSQL a value the
+  driver cannot bind, for which nothing is sent.
+- **A read that does not fit.** Two rows for `QuerySingleOrDefault`, or a statement without rows added with a `Query…`
+  method, fails the batch with an error that names the statement. On PostgreSQL this is found after a batch outside a
+  transaction was committed, as for a single `UPDATE … RETURNING`.
+- **Cancellation and time limit.** Cancelling stops the statement that runs; a batch outside a transaction has then
+  written everything or nothing. The connection's command timeout counts for the whole batch, not per statement.
+- **Tenant.** The batch runs on the session's connection, so [the tenant's rows](#rows-per-tenant) and
+  [a store per tenant](/docs/capabilities/tenant-stores) hold as for a single statement.
+
+A batch saves waiting for the network, not work in the database. Do not use it for a statement that needs an earlier
+answer, for many rows of one record (`InsertManyAsync`, `CopyInAsync`), to speed up slow reads (they still run one after
+another, and no result is there before the last), or for `BEGIN` and `COMMIT`. One text per call: two statements separated
+by `;` are refused, and so is a text that is only a comment. The generated statements (by key, `InsertAsync`) have no
+batch form.
+
+On SQLite there is no network to save: the statements run one after another, in the open transaction or in one of the
+batch's own, with the same results and the same `Failed`. Outside a transaction a read that does not fit takes the batch's
+writes back too, and on SQLite a batch waits for another writer even when it only reads. A PostgreSQL session without a
+batch driver runs its statements in the same way, with a round trip for each.
+
+#### A declared query in a batch
+
+`batch.Add` takes a [declared query](#declared-queries), the same one `db.RunAsync` runs:
+
+```csharp
+[SqlQuery("SELECT id, status, total FROM orders WHERE customer_id = @customerId ORDER BY created_at DESC LIMIT 5")]
+private static partial SqlQuery<List<OrderLine>> LatestOrders(CustomerId customerId);
+
+[SqlQuery("SELECT count(*) FROM orders WHERE customer_id = @customerId")]
+private static partial SqlQuery<long> CountOrders(CustomerId customerId);
+```
+
+```csharp
+var batch = db.CreateBatch();
+var latest = batch.Add(LatestOrders(id));
+var total = batch.Add(CountOrders(id));
+await batch.RunAsync(ct);
+```
+
+The result is a `SqlBatchResult<T>` of the query's `T`, or a `SqlBatchResult` for a statement run for its effect. The
+values are taken when the query's method is called, and with them the variant of an [optional filter](#optional-filters);
+a list changed afterwards changes nothing. An array is [not copied](#arrays-in-a-declared-query): leave it alone until the
+batch has run, or pass `ids.ToArray()`. The checks at build time, `db snapshot` and [array parameters](#arrays-in-a-declared-query) work as on the session.
+Declared and hand-written statements mix in one batch.
 
 ### Insert many rows
 
@@ -1252,8 +1340,9 @@ public sealed class ListOrders(ISqlSession db) : IHandler<ListOrders.Query, Resu
 ```
 
 `QueryOffsetPageAsync` counts the statement, then reads the page: `SELECT * FROM (…) AS elarion_page ORDER BY
-created_at DESC, id DESC LIMIT @p1 OFFSET @p2`, the count `SELECT count(*) FROM (…) AS elarion_count`. With no
-matching row it skips the second statement. `QueryKeysetPageAsync` reads one row more than the page to know whether
+created_at DESC, id DESC LIMIT @p1 OFFSET @p2`, the count `SELECT count(*) FROM (…) AS elarion_count`. On
+PostgreSQL both are sent [in one round trip](#several-statements-in-one-round-trip); on SQLite an empty list skips the
+second statement. `QueryKeysetPageAsync` reads one row more than the page to know whether
 there is a next one, and seeks past the request's `After` cursor (or before its `Before` cursor) with the sort
 columns' values the cursor carries: `WHERE (created_at, id) < (@p1, @p2)` when every key runs the same way, which an
 index on the filter and the sort serves on PostgreSQL and SQLite, and the expanded `OR` form for mixed directions.
@@ -1459,7 +1548,8 @@ every statement against its description:
 Only a **fixed-text statement** is described: an interpolated string passed directly to `QueryAsync`,
 `QueryFirstOrDefaultAsync`, `QuerySingleOrDefaultAsync`, `QueryUnbufferedAsync`, `QueryValueAsync`,
 `QueryValueOrDefaultAsync`, `QueryValuesAsync` or `ExecuteAsync`, or to one of the paging calls `QueryOffsetPageAsync`, `QueryKeysetPageAsync` and
-`QueryCountAsync` (described as the derived-table read the call runs, see [Described pages](#pages)), whose holes are
+`QueryCountAsync` (described as the derived-table read the call runs, see [Described pages](#pages)), or to a method of a
+[statement batch](#several-statements-in-one-round-trip), whose holes are
 values, collections, `SqlArray`, a record's `Table`, `Select` and column tokens, `Verbatim` of a constant, or
 `SqlStatement.Empty`. Its text is the same on every call, so the build knows it:
 
@@ -1635,7 +1725,7 @@ source itself. Register it with one of:
 | `UsePostgreSql(connectionString)` (over `AddElarionPostgreSql`) | `Elarion.Sql.PostgreSql` | the common PostgreSQL host — one central `NpgsqlDataSource` shared by the access tier and migrations; its optional `configure` delegate adjusts the `NpgsqlSlimDataSourceBuilder` |
 | `UseSqlite(connectionString)` (over `AddElarionSqlite`) | `Elarion.Sql.Sqlite` | a single-node / edge SQLite host — a `DbDataSource` over `Microsoft.Data.Sqlite` plus migrations, the same shape as PostgreSQL |
 | `AddElarionSqlDatabase(sp => …)` | `Elarion.Sql` | build and own a `DbDataSource` yourself (any provider); name its kind with `elarion.UseDatabase(new ElarionDatabase { Kind = …, ConnectionString = … })`, since a composed host that names no database refuses to start |
-| `AddElarionSqlDatabase()` | `Elarion.Sql` | a `DbDataSource` is already in the container (`AddNpgsqlDataSource`) |
+| `AddElarionSqlDatabase()` | `Elarion.Sql` | a `DbDataSource` is already in the container (`AddNpgsqlDataSource`); for [statement batches](#several-statements-in-one-round-trip) in one round trip, register the `ISqlBatchDriver` too |
 | `UsePostgreSqlTenantStores(connectionString)`, `UseSqliteTenantStores(connectionString, directory)` (over `AddElarionPostgreSqlTenantStores`, `AddElarionSqliteTenantStores`) | `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite` | [a store per tenant](/docs/capabilities/tenant-stores): the connection string is the tenant catalog, and the session routes to the scope's tenant's database or file |
 | `AddElarionSqlDatabase<T>()` | `Elarion.Sql` | route per scope yourself — a read replica: `T.GetDataSource()` decides per scope |
 
@@ -1952,6 +2042,9 @@ every command span nests under an `Elarion.Handlers` span — the dashboard read
 HTTP → `handle IngestReadings` → `INSERT INTO readings …`, so a slow query is attributed to its use
 case without any extra wiring. The [`samples/EdgeTelemetry`](https://github.com/swimmesberger/Elarion/tree/main/samples/EdgeTelemetry)
 host wires all of it (OTLP-gated) and its e2e test asserts the span nesting.
+
+A [statement batch](#several-statements-in-one-round-trip) is one Npgsql span with the texts of all its statements, so
+`batch.Failed` and not the span says which one failed. An `ISqlCommandListener` is told of each statement by itself.
 
 ## Non-goals
 

@@ -103,6 +103,50 @@ public sealed class SqlDescribedStatementsGeneratorTests {
         catalog.Should().Contain("SELECT device_id, name, notes FROM devices");
     }
 
+    // Spec 0103, FR-021: a batch's methods take the statement as the session's do.
+    [Fact]
+    public void AStatementOfABatch_IsRegistered_AsOnTheSession() {
+        var catalog = Catalog(Generate(Queries(
+            """
+            public static async Task Read(ISqlSession db, string id, string name, CancellationToken ct) {
+                var batch = db.CreateBatch();
+                batch.Query<Device>($"{Device.Select} WHERE device_id = {id}");
+                batch.QueryFirstOrDefault<Device>($"{Device.Select} WHERE name = {name}");
+                batch.QuerySingleOrDefault<Device>($"{Device.Select} WHERE notes = {name}");
+                batch.QueryValue<long>($"SELECT count(*) FROM devices");
+                batch.QueryValueOrDefault<string>($"SELECT name FROM devices WHERE device_id = {id}");
+                batch.QueryValues<string>($"SELECT name FROM {Device.Table}");
+                batch.Query(DeviceSqlMapper.Instance, $"{Device.Select} WHERE 1 = 1");
+                batch.Execute($"UPDATE {Device.Table} SET name = {name} WHERE device_id = {id}");
+                await batch.RunAsync(ct);
+            }
+            """), Snapshot()));
+
+        catalog.Should().BeEquivalentTo(
+            SelectById,
+            "SELECT device_id, name, notes FROM devices WHERE name = @p0",
+            "SELECT device_id, name, notes FROM devices WHERE notes = @p0",
+            "SELECT count(*) FROM devices",
+            "SELECT name FROM devices WHERE device_id = @p0",
+            "SELECT name FROM devices",
+            "SELECT device_id, name, notes FROM devices WHERE 1 = 1",
+            "UPDATE devices SET name = @p0 WHERE device_id = @p1");
+    }
+
+    [Fact]
+    public void ARecordReadInABatch_IsCheckedAgainstTheStatementsResult() {
+        var source = Queries(
+            """
+            public static SqlBatchResult<List<Device>> ById(SqlBatch batch, string id) =>
+                batch.Query<Device>($"{Device.Select} WHERE device_id = {id}");
+            """);
+
+        Generate(source, Snapshot(statements: [SelectByIdDescribed])).Diagnostics.Should().BeEmpty();
+        Ids(Generate(source, Snapshot(statements: []))).Should().Equal("ELSQL041");
+        var missing = SelectByIdDescribed with { Columns = [Column("device_id", "text", false), Column("notes", "text", true)] };
+        Generate(source, Snapshot(statements: [missing])).Diagnostics.Should().ContainSingle().Which.Id.Should().Be("ELSQL038");
+    }
+
     [Fact]
     public void APagingCall_IsRegistered_AsTheDerivedTableReadItRuns() {
         var catalog = Catalog(Generate(Paging(

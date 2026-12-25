@@ -219,7 +219,7 @@ public sealed partial class SqlRecordMapperGenerator {
                 }
 
             return new TextEnumModel(
-                enumType.ToDisplayString(Fqn), Sanitize(enumType.ToDisplayString()) + "FromText",
+                enumType.ToDisplayString(Fqn), HintNames.Sanitize(enumType.ToDisplayString(Fqn)) + "FromText",
                 names.ToEquatableArray(), written.ToEquatableArray());
     }
 
