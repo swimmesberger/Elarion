@@ -244,10 +244,13 @@ public sealed partial class HandlerRegistrationGenerator {
         // The transaction stage (ADR-0146): a command, or an integration-event consumer that opted out of the inbox with
         // [AllowDuplicates], gets a unit of work of its own unless it declared [NoTransaction] or the idempotency stage
         // owns it ([Idempotent], the inbox). Queries and domain-event consumers run in the caller's transaction or none.
+        // The handler of a queue's message (ADR-0268) has one as well: its effect and the end of its messages commit together.
+        var queue = ParseQueue(classSymbol, requestType);
         var hasTransaction = idempotent is null
                              && !HasNoTransaction(classSymbol)
                              && (RequestImplementsMarker(requestType, compilation, CommandMarkerMetadataName)
-                                 || RequestImplementsMarker(requestType, compilation, IntegrationEventMetadataName));
+                                 || RequestImplementsMarker(requestType, compilation, IntegrationEventMetadataName)
+                                 || queue is not null);
         // An integration-event consumer with [NoTransaction] has none where its delivery is a job (spec 0104), so it
         // declares nothing about one; under [Idempotent] the attribute changes nothing.
         var hasNoTransaction = HasNoTransaction(classSymbol);
@@ -327,7 +330,8 @@ public sealed partial class HandlerRegistrationGenerator {
             hasOptionalSources,
             job,
             isOperation,
-            hasNoTransaction);
+            hasNoTransaction,
+            queue);
     }
 
     private const string OptionalSourceAttributeMetadataName = "Elarion.Abstractions.Modules.OptionalSourceAttribute";

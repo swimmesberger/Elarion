@@ -124,7 +124,9 @@ public sealed partial class HandlerRegistrationGenerator {
         bool IsOperation = false,
         // [NoTransaction]: an integration-event consumer whose delivery is a job then runs without a transaction, and the
         // worker writes its end (spec 0104). Every other handler says it with HasTransaction.
-        bool HasNoTransaction = false
+        bool HasNoTransaction = false,
+        // The queue whose messages the handler takes (ADR-0268), alone or as a batch; null for every other handler.
+        QueueInfo? Queue = null
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.

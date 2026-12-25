@@ -100,6 +100,7 @@
     <ProjectReference Include="../../src/Elarion.AspNetCore.OpenApi/Elarion.AspNetCore.OpenApi.csproj"/>
     <ProjectReference Include="../../src/Elarion.Paging/Elarion.Paging.csproj"/>
     <ProjectReference Include="../../src/Elarion.Jobs/Elarion.Jobs.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Queues/Elarion.Queues.csproj"/>
     <ProjectReference Include="../../src/Elarion.Workflows/Elarion.Workflows.csproj"/>
     <ProjectReference Include="../../src/Elarion.DurableObjects/Elarion.DurableObjects.csproj"/>
     <!-- The modules whose code the generators write, built as an application's assembly (the durable objects' tests). -->

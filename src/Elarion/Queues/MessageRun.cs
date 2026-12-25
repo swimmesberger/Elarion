@@ -1,0 +1,55 @@
+using System.ComponentModel;
+using Elarion.Abstractions.Queues;
+
+namespace Elarion.Queues;
+
+/// <summary>
+/// The scoped <see cref="IMessageContext"/> (ADR-0268): it answers "no message" until a queue starts a run in its scope.
+/// Called by a queue's worker; an application injects <see cref="IMessageContext"/>.
+/// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class MessageRun : IMessageContext {
+    private object? _request;
+    private Func<CancellationToken, ValueTask>? _complete;
+
+    /// <inheritdoc />
+    public Guid? MessageId { get; private set; }
+
+    /// <inheritdoc />
+    public int Attempt { get; private set; }
+
+    /// <summary>Whether the messages ended in the last run of the handler's transaction.</summary>
+    public bool CompletedInTransaction { get; private set; }
+
+    /// <summary>Starts the run of one message or a batch.</summary>
+    /// <param name="request">The instance the queue dispatches next, which the completion stage recognises.</param>
+    /// <param name="messageId">The id of the one message, or <see langword="null"/> for a batch.</param>
+    /// <param name="attempt">The attempt, starting at 1.</param>
+    /// <param name="complete">Ends the messages on the scope's session; throws when they belong to another worker now.</param>
+    /// <exception cref="InvalidOperationException">The scope already handles a message.</exception>
+    public void Begin(object request, Guid? messageId, int attempt, Func<CancellationToken, ValueTask> complete) {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(complete);
+        if (_request is not null) throw new InvalidOperationException("This scope already handles a message; a run needs a scope of its own.");
+
+        _request = request;
+        _complete = complete;
+        MessageId = messageId;
+        Attempt = attempt;
+    }
+
+    internal bool IsDispatched(object? request) {
+        return _request is not null && ReferenceEquals(_request, request);
+    }
+
+    // The handler's transaction may run more than once (ADR-0147): what an earlier run said does not count.
+    internal void StartTransactionRun() {
+        CompletedInTransaction = false;
+        (_request as IMessageBatch)?.ClearFailures();
+    }
+
+    internal async ValueTask CompleteAsync(CancellationToken ct) {
+        await _complete!(ct).ConfigureAwait(false);
+        CompletedInTransaction = true;
+    }
+}

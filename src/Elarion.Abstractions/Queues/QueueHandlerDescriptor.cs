@@ -1,0 +1,42 @@
+using System.Text.Json;
+
+namespace Elarion.Abstractions.Queues;
+
+/// <summary>
+/// The consumer of a message name (ADR-0268, point 11): the generator registers one per handler of a queue, and a layer
+/// registers its own.
+/// </summary>
+public sealed record QueueHandlerDescriptor {
+    /// <summary>The name of the messages it handles.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>Former names it handles too.</summary>
+    public IReadOnlyList<string> Aliases { get; init; } = [];
+
+    /// <summary>The most messages one call gets.</summary>
+    public int BatchSize { get; init; } = 1;
+
+    /// <summary>How often a message is tried before it is dead.</summary>
+    public int MaxAttempts { get; init; } = ConsumeQueueAttribute.DefaultMaxAttempts;
+
+    /// <summary>The type <see cref="IQueue{T}"/> sends under the name; <see langword="null"/> for a layer's.</summary>
+    public Type? MessageType { get; init; }
+
+    /// <summary>Writes a message of <see cref="MessageType"/>; <see langword="null"/> for a layer's.</summary>
+    public Func<object, JsonSerializerOptions, string>? Serialize { get; init; }
+
+    /// <summary>
+    /// Makes the request the handler gets from the stored messages, in the run's scope. The queue ends the messages in
+    /// the transaction of the handler that receives this very instance.
+    /// </summary>
+    public required Func<IServiceProvider, IReadOnlyList<StoredMessage>, CancellationToken, ValueTask<object>> OpenAsync { get; init; }
+
+    /// <summary>Sends the request to its handler and answers the handler's error, or <see langword="null"/>.</summary>
+    public required Func<IServiceProvider, object, CancellationToken, ValueTask<AppError?>> DispatchAsync { get; init; }
+
+    /// <summary>
+    /// Called for every end of a message, in the transaction that ends it, also when no handler saw the end. It writes on
+    /// the scope's SQL session only.
+    /// </summary>
+    public Func<IServiceProvider, MessageEnd, CancellationToken, ValueTask>? EndedAsync { get; init; }
+}

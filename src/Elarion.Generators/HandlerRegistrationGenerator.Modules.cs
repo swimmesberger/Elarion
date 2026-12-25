@@ -104,6 +104,11 @@ public sealed partial class HandlerRegistrationGenerator {
             sb.AppendLine(
                 $"        services.AddSingleton({handler.Namespace}.{handler.HandlerName}Registration.__JobDescriptor({SymbolDisplay.FormatLiteral(module.Name, true)}));");
 
+        // The consumers of the module's queues (ADR-0268), registered with the module like its jobs.
+        foreach (var handler in handlers.Where(static h => h.Queue is not null).OrderBy(x => x.HandlerName, StringComparer.Ordinal))
+            sb.AppendLine(
+                $"        services.AddSingleton({handler.Namespace}.{handler.HandlerName}Registration.__QueueDescriptor());");
+
         // The capabilities the module's handlers use (ADR-0152): the composition entry calls the default of every
         // referenced package one of them needs, and its start check names the handler whose capability has no provider.
         // An optional use (an [Auditable(RequiresTrail = false)] handler) says so, and refuses no host.

@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>A queue on the application's own PostgreSQL (ADR-0268): messages sent in the caller's transaction, handled one by one or in batches, ended with the handler's writes, retried, and kept when they are dead.</Description>
+    <PackageTags>elarion;queue;durable;retry;outbox;postgresql;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

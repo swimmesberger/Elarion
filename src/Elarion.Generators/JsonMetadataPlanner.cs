@@ -58,6 +58,7 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _settingDefinition1;
     private readonly INamedTypeSymbol? _operationAttribute;
     private readonly INamedTypeSymbol? _jobAttribute;
+    private readonly INamedTypeSymbol? _queueAttribute;
     private readonly INamedTypeSymbol? _workflowAttribute;
     private readonly INamedTypeSymbol? _workflow1;
     private readonly INamedTypeSymbol? _signal1;
@@ -87,6 +88,7 @@ internal sealed class JsonMetadataPlanner {
         _settingDefinition1 = compilation.GetTypeByMetadataName("Elarion.Abstractions.Settings.SettingDefinition`1");
         _operationAttribute = compilation.GetTypeByMetadataName(OperationDefaults.OperationAttribute);
         _jobAttribute = compilation.GetTypeByMetadataName(HandlerRegistrationGenerator.JobAttributeMetadataName);
+        _queueAttribute = compilation.GetTypeByMetadataName(HandlerRegistrationGenerator.QueueAttributeMetadataName);
         _workflowAttribute = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.WorkflowAttributeMetadataName);
         _workflow1 = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.WorkflowInterfaceMetadataName);
         _signal1 = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.SignalMetadataName);
@@ -163,7 +165,10 @@ internal sealed class JsonMetadataPlanner {
             var stored = onTransport || (_jobAttribute is not null && HasAttribute(type, _jobAttribute));
             foreach (var contract in type.AllInterfaces) {
                 if (Is(contract.OriginalDefinition, _handler2)) {
-                    yield return new Root(contract.TypeArguments[0], "request", type, stored);
+                    // A queue stores its messages one by one (ADR-0268), so a batch is no root, its message is.
+                    var request = HandlerRegistrationGenerator.MessageOf(contract.TypeArguments[0]);
+                    var queued = _queueAttribute is not null && request is INamedTypeSymbol message && HasAttribute(message, _queueAttribute);
+                    yield return new Root(request, "request", type, stored || queued);
                     if (UnwrapResponse(contract.TypeArguments[1]) is { } response)
                         yield return new Root(response, "response", type, onTransport);
                     // A declared error travels as the data of its AppError (ADR-0170).
