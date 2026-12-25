@@ -429,6 +429,7 @@ was lost. `device.hardware_known` means the chip is already another device; the 
 `Authorization: Bearer {deviceId}.{token}`: `AddAuthentication(DeviceAuthenticationDefaults.AuthenticationScheme)` with
 `.AddElarionDevices(o => o.ForwardWithoutCredentialTo = …)` (`Elarion.Devices.AspNetCore`) signs it in on operations, uploads and
 WebSocket upgrades alike, beside cookies and API tokens; rate-limit by `DeviceRateLimit.PartitionKey(context)`.
+Blocking, retiring or pairing a device again ends its open connections on every node as `Revoked`; do not close them yourself.
 Only a device that must not send
 its secret (no TLS) gets a device key: set `AllowDeviceKeys`, reference `Elarion.DataProtection` and call
 `AddElarionColumnProtection()` with a persisted key ring, pair with `DeviceCredentialKind.Key`, and check it in the socket

@@ -22,6 +22,9 @@ minor releases may include breaking changes.
   upgrades. It leaves other bearer credentials to other schemes, and `ForwardWithoutCredentialTo` lets people and devices call the
   same routes. Every refused credential gets the same `401`, and a blocked device with the right token `403`.
   `DeviceRateLimit.PartitionKey(context)` is the key of a rate limit per device, or per network for a caller that is none.
+- **Blocking a device ends its open connections** (`Elarion.Devices.PostgreSql`, spec 0111): so does retiring it or pairing it
+  again. On a host with `AddElarionConnections()` they end as `Revoked` on every node within a second of the commit, and
+  within a minute when the notice between the nodes is lost. Connections of people are not touched, whatever their id.
 - **The server ends a connection, with a reason and a deadline** (`Elarion.Abstractions`, `Elarion.Connections`,
   `Elarion.Connections.AspNetCore`, `Elarion.Connections.Tcp`, `Elarion.Connections.Simulation`, spec 0110, ADR-0268).
   `IClientConnectionSink.CloseAsync(reason)` closes on every transport, with `Requested`, `Replaced`, `Revoked` or

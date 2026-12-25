@@ -126,6 +126,20 @@ Any other change fails with `device.state`. A change holds for the first request
 node, because a credential is checked against the row each time. `ListAsync` pages through the devices by kind and state, and
 `RenameAsync` renames one.
 
+### Open connections end
+
+On a host with [`AddElarionConnections()`](/docs/capabilities/connections) blocking, retiring or pairing a device again ends its open connections, whichever
+node holds them. There is nothing to call:
+
+- The connections end as `Revoked` within a second of the commit. A rollback ends nothing. If the notice between the nodes is
+  lost, they end within a minute, because every node also checks its connected devices at an interval.
+- A connection that was being opened during the change does not stay open: a device is checked again when it connects.
+- Only connections whose principal is a device are touched. A person whose user id has the same text keeps theirs.
+- Renaming a device, unblocking it or replacing its token ends nothing.
+
+The principal must be the one the device scheme, `HmacChallengeVerifier` or `DevicePrincipal.Create` made, with claims of your
+own added or not. A principal you build yourself is not recognized as a device.
+
 ## Device tokens
 
 A device token is a random secret that Elarion stores as its SHA-256, so a copy of the database signs in as nobody. The

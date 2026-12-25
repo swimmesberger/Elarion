@@ -1,7 +1,7 @@
 ---
 type: Concept
 title: "Devices: a fleet of an application's own hardware, managed on its database"
-description: "Proposed direction: a device becomes a thing Elarion knows (a row with a kind, a credential, a state, a configuration, commands and a history), reachable over a link or by polling, with an operator's page and firmware updates; the decisions, the packages, what stays the application's, what was rejected, and the order to build it in."
+description: "Direction, with its first two slices built: a device becomes a thing Elarion knows (a row with a kind, a credential, a state, a configuration, commands and a history), reachable over a link or by polling, with an operator's page and firmware updates; the decisions, the packages, what stays the application's, what was rejected, and the order to build it in."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-25T12:00:00Z }
 status: draft
 stale_after: 2027-06-30
@@ -15,13 +15,13 @@ sources:
 
 Elarion can pair a device and keep a connection open. Everything between the two is left to the application: which
 devices exist, whether one is alive, what it should be configured to, whether it did what it was told, how it gets new
-firmware. This page is the plan for closing that gap. Nothing on it is built, and each decision becomes an ADR and each
-slice of section 9 a spec before code is written. Slices 1 and 2 have theirs, approved:
+firmware. This page is the plan for closing that gap. Each decision becomes an ADR and each
+slice of section 9 a spec before code is written. Slices 1 and 2 are built, nothing else is:
 [spec 0110](../specs/0110-controlled-connections.md) with
 [ADR-0268](decisions/0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md), and
 [spec 0111](../specs/0111-device-identity.md) with
 [ADR-0269](decisions/0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md). Where they say more than sections 3 and
-4, they win.
+4, they win, and [the published page](capabilities/devices.mdx) says how devices are used today.
 
 **In one paragraph.** A **device** is a row in the application's PostgreSQL with a kind, a credential and a state. The
 application declares the **device kind** in C#: the type of its configuration, of the status it reports, and of its

@@ -13,6 +13,7 @@ internal sealed class PostgreSqlDeviceStore(
     ISqlCatalogSession session,
     ISqlCatalogDatabase database,
     DeviceKeyCiphers ciphers,
+    DeviceChangeNotice notice,
     ILogger<PostgreSqlDeviceStore> logger) : IDeviceStore {
     /// <summary>The text of the lock on one hardware id of one tenant.</summary>
     internal static string HardwareLockKey(string? tenant, string hardwareId) {
@@ -42,10 +43,10 @@ internal sealed class PostgreSqlDeviceStore(
 
     /// <inheritdoc />
     public async ValueTask<IDeviceWork> BeginAsync(CancellationToken cancellationToken) {
-        if (session.CurrentTransaction is not null) return new Work(session, null, ciphers);
+        if (session.CurrentTransaction is not null) return new Work(session, null, ciphers, notice);
 
         var transaction = await database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        return new Work(transaction, transaction, ciphers);
+        return new Work(transaction, transaction, ciphers, notice);
     }
 
     /// <inheritdoc />
@@ -76,7 +77,11 @@ internal sealed class PostgreSqlDeviceStore(
         return (await on.FindAsync(DeviceRow.ByKey(deviceId), cancellationToken).ConfigureAwait(false))?.ToEntry();
     }
 
-    private sealed class Work(ISqlStatementSession on, ISqlTransaction? own, DeviceKeyCiphers ciphers) : IDeviceWork {
+    private sealed class Work(ISqlStatementSession on, ISqlTransaction? own, DeviceKeyCiphers ciphers,
+        DeviceChangeNotice notice) : IDeviceWork {
+        // Changed in the transaction of this work; those in the caller's are the notice's to keep.
+        private readonly List<string> _changed = [];
+
         /// <inheritdoc />
         public async ValueTask<DeviceEntry?> FindAsync(string deviceId, CancellationToken cancellationToken) {
             return await PostgreSqlDeviceStore.FindAsync(on, deviceId, cancellationToken).ConfigureAwait(false)
@@ -125,6 +130,10 @@ internal sealed class PostgreSqlDeviceStore(
         /// <inheritdoc />
         public async ValueTask UpdateAsync(DeviceEntry device, CancellationToken cancellationToken) {
             await on.OverwriteAsync(DeviceRow.From(device), cancellationToken).ConfigureAwait(false);
+            // A device that was never paired has no connection to end.
+            if (device.State == DeviceState.Pending) return;
+            if (own is null) notice.SendAfterCommit((ISqlSessionEnlistment)on, device.Id);
+            else _changed.Add(device.Id);
         }
 
         /// <inheritdoc />
@@ -207,7 +216,9 @@ internal sealed class PostgreSqlDeviceStore(
 
         /// <inheritdoc />
         public async ValueTask CommitAsync(CancellationToken cancellationToken) {
-            if (own is not null) await own.CommitAsync(cancellationToken).ConfigureAwait(false);
+            if (own is null) return;
+            await own.CommitAsync(cancellationToken).ConfigureAwait(false);
+            notice.Send(_changed);
         }
 
         /// <inheritdoc />

@@ -137,6 +137,9 @@ foreach (var sink in registry.GetForPrincipal(deviceId))
 | `Revoked` | the credential or the permission was withdrawn | `1008` `revoked` |
 | `ServerStopping` | the host or the endpoint stops; the framework uses it, the client should come back | `1012` `server-stopping` |
 
+For [devices](/docs/capabilities/devices#open-connections-end) this is done for you: blocking, retiring or pairing one again ends its
+connections on every node.
+
 A TCP peer sees the stream end and no reason, so a codec that wants to say more sends its own farewell first.
 
 The call does not ask the client, it ends the connection:

@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Connections;
 using Elarion.Devices;
 using Elarion.Devices.PostgreSql;
 using Elarion.Devices.PostgreSql.Migrations;
@@ -25,6 +26,10 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
     /// its own. Without one it does not start, and neither does a host that has stored keys and does not allow them.
     /// Register the migration plan before this call, because the start looks at the keys after the plan has run.
     /// </para>
+    /// <para>
+    /// On a host with <c>AddElarionConnections()</c> the open connections of a device that is blocked, retired or paired
+    /// again end on every node.
+    /// </para>
     /// </remarks>
     /// <param name="services">The service collection.</param>
     /// <param name="configure">Changes the options; a repeated call changes the same ones.</param>
@@ -35,12 +40,19 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
         services.AddScoped<IDeviceStore, PostgreSqlDeviceStore>();
         services.AddSingleton<IDeviceCredentialStore, PostgreSqlDeviceCredentialStore>();
         services.TryAddSingleton<DeviceKeyCiphers>();
+        services.TryAddScoped<DeviceChangeNotice>();
 
         StoreDatabase.AddStream(services, DeviceMigrations.Stream);
         services.AddCodeMigration<DeviceIdentityTablesMigration>();
         services.AddCodeMigration<DeviceKeyProtectionMigration>();
         services.AddCodeMigration<DevicesTableMigration>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, DeviceKeyProtectionStart>());
+        // One object: what it checks at an interval and what it checks when a device connects are the same thing.
+        services.TryAddSingleton<DeviceConnectionGuard>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, DeviceConnectionGuard>(
+            static provider => provider.GetRequiredService<DeviceConnectionGuard>()));
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IClientConnectionObserver, DeviceConnectionGuard>(
+            static provider => provider.GetRequiredService<DeviceConnectionGuard>()));
         return services;
     }
 }

@@ -101,14 +101,21 @@ claims.
 
 ## Ending connections
 
-- After the commit (`IAfterCommit`, or at once without a unit of work) the store sends the device id over `ISqlHints` on the
-  channel `elarion_devices`; the sender's node hears it too.
-- `DeviceConnectionGuard`, a hosted service in `Elarion.Devices.PostgreSql`: on a hint it reads the device's state and
-  `credential_generation` and ends the connections of `IClientConnectionRegistry.GetForPrincipal(id)` whose principal is a device. When it
-  begins to listen again, and every 60 seconds, it reads all devices connected to this node in one statement.
+- After the commit the store sends the device id over `ISqlHints` on the channel `elarion_devices`; the sender's node hears
+  it too. In the caller's unit of work a participant of the session (`DeviceChangeNotice`, on the model of `JobsCommitted`)
+  sends it, so a transaction somebody else began works as well. The notice names every device whose row was written, a
+  rename too: which change it was is read from the row, and a needless notice costs one read, only on a node that has the
+  device connected.
+- `DeviceConnectionGuard`, a hosted service in `Elarion.Devices.PostgreSql`: on a notice it reads the device's state and
+  `credential_generation` and ends the connections whose principal is that device. When it begins to listen again, and every
+  50 seconds, it reads all devices connected to this node in one statement. The spec allows 60 seconds, the read and the
+  close included.
 - Pairing again must end a connection although the device is `Active`. The principal carries the generation it signed in
   with as a claim; a replaced token does not raise it, so its connections stay.
-- It is an `IClientConnectionObserver` as well and checks a device once more when it connects (FR-031).
+- It is an `IClientConnectionObserver` as well and checks a device once more when it connects or is promoted (FR-031). The
+  registry calls it after it added the connection, so a change is either in the row it reads or its notice finds the
+  connection. It asks for the registry when it needs it, not in its constructor, because the registry asks for its
+  observers in its own.
 - Without `Elarion.Connections` in the host there is no registry, and the service does nothing.
 
 ## Tests
