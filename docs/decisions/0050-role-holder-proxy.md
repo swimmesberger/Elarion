@@ -83,6 +83,21 @@ and outbox delivery without turning the actor runtime into a remote-call subsyst
 an `affinityScope` hashes scope and key as separate components; virtual-sharded actor ingress passes the
 logical actor name so HTTP and actor activation cannot select different shards for the same key.
 
+### WebSockets (addendum 2026-12-24, [spec 0109](../../specs/0109-websockets-through-the-role-holder-proxy.md))
+
+The proxy forwards a WebSocket handshake too. [ADR-0053](0053-bidirectional-client-connections.md) sends connection
+routes below these prefixes, because a connection has to meet its single-homed actor, and left open whether the proxy
+carries them; it did not. The handshake follows every rule above, and the open socket then runs through the forwarding
+node as bytes: the node reads no frame, so subprotocol, compression and close handshake stay between the client and the
+holder. The leg to the holder is always an HTTP/1.1 upgrade; the client's leg may also be HTTP/2, which browsers use
+when they already hold such a connection. An open socket is not moved when the role moves, as a socket the holder
+accepted itself is not.
+
+Rejected: relaying message by message through two WebSocket endpoints, because the forwarding node would have to agree
+on subprotocols and extensions by itself, buffer messages, and imitate each side's close; a redirect to the holder's
+address, because clients cannot reach an internal address and browsers do not follow a redirect of a handshake; and
+YARP's forwarder, which does the same relaying but adds a dependency to the base HTTP package.
+
 ### What stays out
 
 - **Actor-call forwarding** — unchanged red line (ADR-0048). This proxies HTTP requests to a role

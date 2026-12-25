@@ -166,10 +166,21 @@ HTTPS between themselves:
 builder.Services.AddElarionInstanceAddress("https://app-03.internal:8443");
 ```
 
-The proxy forwards at most one hop and supports streaming responses such as SSE. It never retries or
+The proxy forwards at most one hop and supports streaming responses such as SSE and WebSockets. It never retries or
 queues a request: an unknown/unreachable holder or a failover race returns `503` with
 `Retry-After`. The loop guard prevents a forwarded request from bouncing again. When the named lease
 is not registered (for example in single-instance development), the call installs no middleware.
+
+A WebSocket opened on any node below a prefix ends up on the holder, over HTTP/1.1 and HTTP/2; the
+forwarding node only relays bytes, so subprotocols, compression, and close statuses are the holder's.
+Three things to know about a forwarded socket:
+
+- It stays with the node that accepted it. When the role moves, open sockets do not follow, whether they
+  were forwarded or not; close them when the role is lost and let the clients reconnect.
+- A client that vanishes without closing is gone for the holder about a second later.
+- The holder sees its own address as `Host`, as for every forwarded request. With
+  [cross-origin protection](/docs/capabilities/hosting#cross-origin-protection-middleware), set the
+  public base URL so that a browser without `Sec-Fetch-Site` still counts as same-origin.
 
 The prefix list is intentionally the same rule a future ingress or service mesh would own. When
 external routing can target the holder directly, remove the in-app proxy rather than layering both.
