@@ -1,7 +1,7 @@
 ---
 type: Plan
 title: "Plan 0074: durable objects"
-description: "How spec 0074 is built: a generated interface whose methods queue per key in memory, lock and load one row, run the method in a unit of work or a savepoint and save what changed, and an alarm stored in that row with a job that only wakes it."
+description: "How spec 0074 is built: a generated interface whose methods queue per key in memory, lock and load one row, run the method in a unit of work or a savepoint and save what changed, and an alarm stored in that row with a message that only wakes it."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-17T20:00:00Z }
 status: stable
 ---
@@ -54,21 +54,26 @@ A conflict of a root turn runs again, as ADR-0147 has it for a command.
 
 ## The alarm
 
-The generator registers one job per class with `IDurableAlarm`, named `<object>.alarm`. Its `[JobKey]` contains the tenant,
-because the index of running keys does not.
+Since [ADR-0268](../docs/decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) an
+alarm is a message of a queue and not a job; the sections below that speak of its job tell how it was built first.
 
-- **Setting** writes `alarm_on_utc` and makes sure that a job waits that is due no later: insert, or on a conflict lower the
-  due time when the new one is earlier, and write nothing otherwise. When the waiting job is one that waits for a retry, its
-  failures are set to zero, or a new alarm would start with used-up attempts.
-- **Clearing** empties the column. The job wakes, finds nothing and ends. One empty run is cheaper than a cancel each time.
-- **When the job runs**, it takes the lock and compares: no alarm, then it ends; an alarm in the future, then it enqueues
-  itself for that time and ends; otherwise it empties the column, calls the method and is marked done in the same
-  transaction.
-- **`AlarmAt`** (FR-023) answers the column only when a job waits or runs for it. That is one read over an index, made when
-  the property is first asked for an object with a stored alarm. The property is therefore filled in step 3, in the same
-  round trip, and not read lazily.
+`DurableObjectCatalog` hands the queue one consumer per class with `IDurableAlarm`, named `<object>.alarm`; all of them take
+the queue `durable-objects.alarms`. The key of a message is the object's name, tenant and key, because the keys of a queue
+are the store's. Everything goes through `IQueueStore` and `IMessageContext`, never through the queue's tables.
 
-A removed class leaves its alarms waiting; the worker names them as it does for any unknown job.
+- **Setting** writes `alarm_on_utc` and makes sure that a message waits that is due no later: it asks the queue by name and
+  key, writes nothing when one waits early enough, and otherwise sends one with `OneWaiting.Replace`. One that waits for a
+  retry is replaced as well, or a new alarm would start with used-up attempts. Reading first and writing then is safe,
+  because the call holds the object's row.
+- **Clearing** empties the column. The message wakes, finds nothing and ends. One empty run is cheaper than a cancel each
+  time.
+- **When the message runs**, it takes the lock and compares: no alarm, then it ends; an alarm in the future, then it sends
+  itself for that time and ends; otherwise it empties the column, calls the method and ends in the same transaction, with
+  `IMessageContext.CompleteAsync`, since the turn opens the transaction and not the pipeline.
+- **`AlarmAt`** (FR-023) answers the column only when a message waits or runs for it. That is one read over an index, made
+  after the row for an object with a stored alarm.
+
+A removed class leaves its alarms waiting; the worker names them as it does for any unknown message.
 
 ## Kept open for actors
 
@@ -113,7 +118,7 @@ on a job, a scope per turn and the store of an actor's state belong to the spec 
 - **An unreadable or too large state throws** and the turn rolls back; `SetAlarm` in a class without `IDurableAlarm`
   throws at run time until the build refuses it (ELDUR005). `[ReadsOnly]` calls obey the rule against calling an
   object again further up the chain, and catch a change at the setters, not inside a mutable state.
-- **The test support needed nothing new:** alarms are jobs, so `RunDueAsync` runs them with the test's clock.
+- **The test support needed nothing new:** `RunDueAsync` runs alarms with the test's clock.
 - **A host with descriptors but without the package** is not caught yet; the generator's pull request adds the check.
 
 ## Decided while building pull request 2: the generator
@@ -133,9 +138,7 @@ on a job, a scope per turn and the store of an actor's state belong to the spec 
 - **ELDUR003** flags fields that are not `readonly` and properties with a setter that is not `init`, statics too; not a
   `readonly` field of a mutable type, which would flag every injected service. It is a warning, and the object is
   registered.
-- **The host references the package, a module does not.** `Elarion.DurableObjects` brings `Elarion.Jobs` and its
-  module, which a module's assembly may not reference (ELMOD018). Every contract a module needs is in
-  `Elarion.Abstractions`.
+- **The host references the package, a module does not.** Every contract a module needs is in `Elarion.Abstractions`.
 - **The start check** uses the capability `ElarionCapability.DurableObjects`: a host whose modules declare objects but
   that has no `IDurableObjects` is refused, naming the class and the package; off PostgreSQL the message names the
   database instead, because the package alone would not help.

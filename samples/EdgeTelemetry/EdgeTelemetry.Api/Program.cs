@@ -39,8 +39,8 @@ builder.Services.AddElarionMigrations(
 // Command logging is wired from the host's logger factory; parameter values stay out of logs unless
 // EnableParameterLogging is set, here in development only. Because the database is SQL and the packages are
 // referenced, the entry registers the job store, which delivers the integration events (RegisterDevice's
-// DeviceRegistered commits with the device) and runs the alarms of the durable objects (DeviceSilence), the durable
-// object store, the validator, the module's handlers, JSON metadata and kernel services. Every operation requires a signed-in caller holding the permission named like it (ADR-0141); the
+// DeviceRegistered commits with the device), the queues, which run the alarms of the durable objects (DeviceSilence), the
+// durable object store, the validator, the module's handlers, JSON metadata and kernel services. Every operation requires a signed-in caller holding the permission named like it (ADR-0141); the
 // consumer is no operation and takes none. The device role holds the Telemetry module's permissions and no others: the
 // job store brings the Jobs module, whose operations (list, cancel and retry jobs, pause queues) are for an operator,
 // not for every device that holds the shared key.

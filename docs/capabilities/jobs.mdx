@@ -977,9 +977,8 @@ Jobs are designed for PostgreSQL and also work on SQLite, with these differences
   Nodes take jobs side by side, except where a start is checked against what every node runs: jobs with a `[JobKey]`, and
   queues with a limit across nodes (`AcrossNodes`), are taken by one node at a time. Where many starts per second matter,
   give jobs with a key a queue of their own.
-  Everything that runs as a job shares that ceiling: a [schedule](/docs/capabilities/schedules-and-timers)'s runs, every advance of
-  a [workflow](/docs/capabilities/workflows) and each of its steps that is a job, and the alarm of a
-  [durable object](/docs/capabilities/durable-objects). Beyond that tier, run a dedicated job engine beside Elarion.
+  Everything that runs as a job shares that ceiling: a [schedule](/docs/capabilities/schedules-and-timers)'s runs, and every
+  advance of a [workflow](/docs/capabilities/workflows) and each of its steps that is a job. Beyond that tier, run a dedicated job engine beside Elarion.
 
 The design and its rejected alternatives are in
 [ADR-0221](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0221-a-durable-job-is-a-command-that-runs-later.md).

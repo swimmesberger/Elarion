@@ -3,7 +3,7 @@ using System.Globalization;
 namespace Elarion.DurableObjects;
 
 /// <summary>
-/// The text of an object's key in its row and in its alarm's job (spec 0074, FR-005): a string as it is, a
+/// The text of an object's key in its row and in its alarm's message (spec 0074, FR-005): a string as it is, a
 /// <see cref="Guid"/> in its <c>D</c> format, an integral value in invariant digits.
 /// </summary>
 internal static class DurableObjectKeys {

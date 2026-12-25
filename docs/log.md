@@ -2,6 +2,7 @@
 
 ## 2026-12-25
 
+* **Update**: queues are built: the glossary, [Durable work](durable-work.md) and the plan of [spec 0074](../specs/0074-durable-objects.plan.md) say that a durable object's alarm is a message of a queue and no job, as [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) decided
 * **Update**: what the first slice of the queue answered, in [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md): attempts after a lost worker, batches in the pipeline, and a job layer on the public API alone.
 * **Update**: [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) is accepted, says what the other packages gain or keep, and amends ADR-0260 and ADR-0232; its terms are in the glossary
 * **Creation**: four more notes for ADR-0268, on [consumers in brokers](research/2026-12-25-queue-and-stream-consumers-in-brokers.md), [PostgreSQL queues](research/2026-12-25-how-postgresql-queues-are-built.md), [APIs](research/2026-12-25-apis-for-queues-and-logs.md) and [a reader's position](research/2026-12-25-a-snapshot-as-a-readers-position.md)

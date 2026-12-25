@@ -15,6 +15,17 @@
       ]
     },
     {
+      "name": "Elarion.DurableObjects",
+      "history": "elarion_durable_objects_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "DurableObjectsTableMigration"
+        }
+      ]
+    },
+    {
       "name": "Elarion.Jobs",
       "history": "elarion_jobs_schema_history",
       "steps": [
@@ -71,13 +82,13 @@
       ]
     },
     {
-      "name": "Elarion.DurableObjects",
-      "history": "elarion_durable_objects_schema_history",
+      "name": "Elarion.Queues",
+      "history": "elarion_queues_schema_history",
       "steps": [
         {
           "kind": "code",
           "version": "1",
-          "name": "DurableObjectsTableMigration"
+          "name": "QueueTablesMigration"
         }
       ]
     },
@@ -868,6 +879,210 @@
         {
           "name": "ux_elarion_jobs_single_waiting",
           "partial": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_queue_messages",
+      "stream": "Elarion.Queues",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "queue",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "body",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "state",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "due_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "attempt",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "losses",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "worker_id",
+          "type": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "call_no",
+          "type": "int4",
+          "nullable": true
+        },
+        {
+          "name": "enqueued_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "error",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "key",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "order_no",
+          "type": "int8",
+          "nullable": true
+        },
+        {
+          "name": "order_continues",
+          "type": "bool",
+          "nullable": false
+        },
+        {
+          "name": "one_waiting",
+          "type": "bool",
+          "nullable": false
+        },
+        {
+          "name": "role",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "tenant_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "trace_parent",
+          "type": "varchar",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_queue_messages",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        },
+        {
+          "name": "ux_elarion_queue_messages_one_waiting",
+          "partial": true
+        },
+        {
+          "name": "ux_elarion_queue_messages_order",
+          "columns": [
+            "key",
+            "order_no"
+          ],
+          "partial": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_queue_states",
+      "stream": "Elarion.Queues",
+      "columns": [
+        {
+          "name": "queue",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "paused_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "pause_note",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "held_until",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "hold_reason",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "queue"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_queue_states",
+          "columns": [
+            "queue"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_queue_workers",
+      "stream": "Elarion.Queues",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "node",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "lease_until",
+          "type": "timestamptz",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_queue_workers",
+          "columns": [
+            "id"
+          ],
+          "primary": true
         }
       ]
     },

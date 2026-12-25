@@ -1,7 +1,6 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.DurableObjects;
 using Elarion.Abstractions.Hosting;
-using Elarion.Abstractions.Jobs;
 using Elarion.DurableObjects;
 using Elarion.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,7 +11,7 @@ namespace Elarion.Tests.DurableObjects;
 
 /// <summary>
 /// The parts of the durable object runtime that need no database (spec 0074): keys, the wait in memory, the context of a
-/// call, the catalog with the alarms' jobs, and the refusal of a host that is not on PostgreSQL (FR-028).
+/// call, the catalog with the alarms' consumers, and the refusal of a host that is not on PostgreSQL (FR-028).
 /// </summary>
 public sealed class DurableObjectUnitTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -112,20 +111,18 @@ public sealed class DurableObjectUnitTests {
     }
 
     [Fact]
-    public void Spec0074_FR026_AClassWithAnAlarm_HasOneJob_KeptWaiting_InTheTransactionOfItsRun() {
+    public void Spec0074_FR026_AClassWithAnAlarm_HasOneConsumer_InTheQueueOfAllAlarms() {
         var catalog = new DurableObjectCatalog([CounterDurableObjectHandle.Descriptor, PairingDurableObjectHandle.Descriptor]);
 
-        var job = catalog.Descriptors.Should().ContainSingle().Subject;
-        job.Name.Should().Be("tests.pairing.alarm");
-        job.WhenWaiting.Should().Be(WhenWaiting.Keep);
-        job.RunsInTransaction.Should().BeTrue();
-        job.Module.Should().Be("DurableObjectTests");
-        catalog.AlarmJob(PairingDurableObjectHandle.Descriptor).Should().BeSameAs(job);
-        var command = new DurableAlarmCommand("acme", "k:1");
-        job.Key!(command).Should().Be("tests.pairing:4:acme:k:1", "the key names the class and the tenant");
-        job.Key!(new DurableAlarmCommand("", "k:1")).Should().NotBe(job.Key!(command));
-        var stored = job.Serialize(command, new System.Text.Json.JsonSerializerOptions());
-        job.Deserialize(stored, new System.Text.Json.JsonSerializerOptions()).Should().Be(command);
+        var consumer = catalog.Handlers.Should().ContainSingle().Subject;
+        consumer.Name.Should().Be("tests.pairing.alarm");
+        consumer.Queues.Should().Equal(DurableObjectCatalog.AlarmQueue);
+        consumer.ExclusiveKeys.Should().BeTrue();
+        DurableObjectCatalog.AlarmOf(PairingDurableObjectHandle.Descriptor).Should().Be(consumer.Name);
+        new DurableObjectId("acme", "tests.pairing", "k:1").AlarmKey.Should().Be("tests.pairing:4:acme:k:1", "the key names the class and the tenant");
+        new DurableObjectId("", "tests.pairing", "4:acme:k:1").AlarmKey.Should().NotBe(new DurableObjectId("acme", "tests.pairing", "k:1").AlarmKey);
+        var alarm = new DurableAlarm("acme", "k:1");
+        DurableAlarm.Read(alarm.Write()).Should().Be(alarm);
     }
 
     [Fact]

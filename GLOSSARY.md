@@ -743,7 +743,7 @@ _Avoid_: grain, entity, virtual object, persistent actor, durable state (as a th
 
 **Alarm**:
 The one moment at which a durable object acts by itself. It is stored with the object's state, setting it again replaces
-it, and a job merely wakes the object for it.
+it, and a message merely wakes the object for it.
 _Avoid_: timer, reminder, schedule
 
 **Job progress**:

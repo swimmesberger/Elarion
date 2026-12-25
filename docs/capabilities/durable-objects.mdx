@@ -37,7 +37,7 @@ All three give a key an address and run its calls one at a time. They differ in 
 | One at a time | across all nodes, by a row lock | in one process; across nodes only with a [home node](/docs/concepts/actors/state-and-placement) | across the cluster, through its grain directory |
 | The state | read on every call, saved in the caller's transaction | in memory; an optional snapshot in a commit of its own | in memory; written explicitly through a storage provider |
 | When a call fails | its state, its alarm and the caller's writes roll back together | the snapshot may be ahead of or behind the caller's data | as for an actor, unless the grain uses Orleans transactions |
-| Acting by itself | one alarm, run as a job, exactly once | none; a timer dies with the process | reminders, which last, and timers, which do not |
+| Acting by itself | one alarm, run as a message, exactly once | none; a timer dies with the process | reminders, which last, and timers, which do not |
 | Calls per key | hundreds a second | far more, from memory | far more, from memory |
 | What it needs | the PostgreSQL the application already runs | the application's processes | a cluster runtime with membership and placement |
 
@@ -48,9 +48,9 @@ cluster, the step to take when actors outgrow one process or a home node; the
 ## Setting it up
 
 The host references `Elarion.DurableObjects` and runs on PostgreSQL. The package brings
-[`Elarion.Jobs`](/docs/capabilities/jobs), whose jobs run the alarms, and adds the table `elarion_durable_objects` as a
-migration stream of its own. A module's assembly does not reference the package: everything a module needs is in
-`Elarion.Abstractions`, and the package carries the Jobs module, which a module may not reference.
+[`Elarion.Queues`](/docs/capabilities/queues), whose messages run the alarms, and adds the table
+`elarion_durable_objects` as a migration stream of its own. A module's assembly does not reference the package:
+everything a module needs is in `Elarion.Abstractions`.
 
 ```xml
 <ProjectReference Include="Elarion.DurableObjects" />  <!-- or PackageReference, in the host's project -->
@@ -177,9 +177,9 @@ it. `self.Clear()` empties the state and the alarm, and then nothing of the obje
 - **A state that cannot be read** fails the call, names the object and the key, and stays as it is.
 - **The name is the identity.** The state is stored under the object's name and key, so a new name is a new, empty
   object. To rename one, copy its rows in a migration:
-  `UPDATE elarion_durable_objects SET name = 'new.name' WHERE name = 'old.name'`. An alarm that waits stays a job of
-  the old name (`old.name.alarm`), which no class runs any more: cancel those jobs, and set each alarm again with a
-  call of the renamed object.
+  `UPDATE elarion_durable_objects SET name = 'new.name' WHERE name = 'old.name'`. An alarm that waits stays a message
+  of the old name (`old.name.alarm`), which no class runs any more: set each alarm again with a call of the renamed
+  object.
 
 ## The alarm
 
@@ -190,12 +190,14 @@ An object that implements `IDurableAlarm` has one alarm. `self.SetAlarm(time)` r
   the next alarm.
 - **It runs for the time it was set for, or not at all.** An alarm that a call moved or cleared before it got hold of
   the object does not run for the old time. A countdown moved on every event runs once, after the last one.
-- **Its changes take effect exactly once.** The alarm is a job named `{object}.alarm`, retried, taken over after a
-  crash and kept as a [job](/docs/capabilities/jobs) is. An alarm that failed for good is a failed job that an
-  operator can [run again](/docs/capabilities/operating-jobs); `AlarmAt` then answers nothing, and a new `SetAlarm`
-  starts with a fresh number of attempts.
-- **Moving it costs nothing extra.** The time is kept in the object's row; the job only wakes it, and is written only
-  when the alarm comes earlier than the job.
+- **Its changes take effect exactly once.** The alarm is a message named `{object}.alarm`, retried and taken
+  over after a crash as any message of a [queue](/docs/capabilities/queues#handling) is. An alarm that failed for good is
+  a [dead message](/docs/capabilities/queues#dead-messages) that an operator can send again; `AlarmAt` then answers
+  nothing, and a new `SetAlarm` starts with a fresh number of attempts.
+- **Moving it costs nothing extra.** The time is kept in the object's row; the message only wakes it, and is
+  written only when the alarm comes earlier than the message.
+- **All alarms wait in one queue,** `durable-objects.alarms`, whose limits, priority and pause are those of
+  [any queue](/docs/capabilities/queues#limits-priority-and-pause).
 
 ## One object or many
 
@@ -226,8 +228,8 @@ Add `DurableObjectTelemetry.ActivitySourceName` and `.MeterName` to the host's
 
 ## Testing
 
-Alarms are jobs, so the test host runs them as it runs jobs: `host.Jobs.RunDueAsync()` runs every due job by the
-host's `TimeProvider`, without a worker and without waiting.
+Alarms are messages, so the test host runs them as it runs [any message](/docs/capabilities/testing#the-messages-of-a-queue):
+`host.Queues.RunDueAsync()` runs every due one by the host's `TimeProvider`, without a worker and without waiting.
 
 ```csharp
 [Fact]
@@ -236,7 +238,7 @@ public async Task AnUnredeemedCode_IsGoneAfterItExpires() {
         .Get<IPairing>(pairingId).StartAsync("4711", TimeSpan.FromMinutes(10), ct).AsTask());
 
     clock.Advance(TimeSpan.FromMinutes(11));
-    await host.Jobs.RunDueAsync();                    // the alarm runs and clears the object
+    await host.Queues.RunDueAsync();                  // the alarm runs and clears the object
 
     var outcome = await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IDurableObjects>()
         .Get<IPairing>(pairingId).RedeemAsync("4711", ct).AsTask());

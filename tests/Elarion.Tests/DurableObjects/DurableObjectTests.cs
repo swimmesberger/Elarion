@@ -155,7 +155,7 @@ public sealed class DurableObjectTests(PostgreSqlJobStoreFixture fixture)
         failed.IsSuccess.Should().BeFalse();
         await thrown.Should().ThrowAsync<InvalidOperationException>().WithMessage("Broken.");
         (await RowsAsync(host, Pairing.Name, key.ToString())).Should().Be(0);
-        (await AlarmJobsAsync(host, Pairing.Name)).Should().Be(0);
+        (await AlarmMessagesAsync(host, Pairing.Name)).Should().Be(0);
         (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE command LIKE {"%" + tag + "%"}")).Should().Be(0);
 
         var succeeded = await OnScopeAsync(host, scope => PairingOf(scope, key)
@@ -163,7 +163,7 @@ public sealed class DurableObjectTests(PostgreSqlJobStoreFixture fixture)
 
         succeeded.IsSuccess.Should().BeTrue();
         (await RowsAsync(host, Pairing.Name, key.ToString())).Should().Be(1);
-        (await AlarmJobsAsync(host, Pairing.Name)).Should().Be(1);
+        (await AlarmMessagesAsync(host, Pairing.Name)).Should().Be(1);
         (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE command LIKE {"%" + tag + "%"}")).Should().Be(1);
         (await OnScopeAsync(host, scope => PairingOf(scope, key).AlarmAtAsync(Ct).AsTask())).Value
             .Should().Be(Start.AddMinutes(10));

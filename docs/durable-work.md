@@ -196,8 +196,9 @@ stand on a workflow as well, because a run is a job.
 
 ### 3.7 What else a job row gives
 
-**The job row is the only thing in Elarion that wakes up later.** A delay, a retry, a schedule, an alarm and a
-workflow's sleep are the same due time, found by the same worker. Two small calls come with it
+**The job row is the only thing in Elarion that wakes up later.** A delay, a retry, a schedule and a
+workflow's sleep are the same due time, found by the same worker. (A durable object's alarm was a job too; it is a message
+of a queue since [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md).) Two small calls come with it
 ([spec 0073](../specs/0073-durable-primitives.md)):
 
 | Call | For |

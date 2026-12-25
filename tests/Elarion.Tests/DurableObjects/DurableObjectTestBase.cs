@@ -1,8 +1,7 @@
 using Elarion.Abstractions.DurableObjects;
-using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
-using Elarion.Jobs;
 using Elarion.Pipeline;
+using Elarion.Queues;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,21 +19,20 @@ public abstract class DurableObjectTestBase(IJobStoreFixture fixture) : JobStore
     protected FakeTimeProvider Clock { get; } = new(Start);
 
     /// <summary>
-    /// A node with the test objects. <paramref name="lockTimeout"/> replaces the host's lock timeout; <paramref name="drain"/>
-    /// false keeps the host's job worker.
+    /// A node with the test objects. <paramref name="lockTimeout"/> replaces the host's lock timeout.
     /// </summary>
-    protected Task<JobTestHost> ObjectHostAsync(TimeSpan? lockTimeout = null, bool tenants = false, bool drain = true,
+    protected Task<JobTestHost> ObjectHostAsync(TimeSpan? lockTimeout = null, bool tenants = false,
         bool fakeClock = true, Action<IServiceCollection>? configure = null) {
-        return HostAsync(configure: Registration(lockTimeout, tenants, drain, fakeClock, configure));
+        return HostAsync(configure: Registration(lockTimeout, tenants, fakeClock, configure));
     }
 
     /// <summary>Another node of <paramref name="host"/>'s deployment, with the same objects.</summary>
-    protected JobTestHost ObjectPeer(JobTestHost host, TimeSpan? lockTimeout = null, bool tenants = false, bool drain = true,
+    protected JobTestHost ObjectPeer(JobTestHost host, TimeSpan? lockTimeout = null, bool tenants = false,
         bool fakeClock = true) {
-        return Peer(host, Registration(lockTimeout, tenants, drain, fakeClock, null));
+        return Peer(host, Registration(lockTimeout, tenants, fakeClock, null));
     }
 
-    private Action<IServiceCollection> Registration(TimeSpan? lockTimeout, bool tenants, bool drain, bool fakeClock,
+    private Action<IServiceCollection> Registration(TimeSpan? lockTimeout, bool tenants, bool fakeClock,
         Action<IServiceCollection>? configure) {
         return services => {
             if (fakeClock) services.AddSingleton<TimeProvider>(Clock);
@@ -45,7 +43,7 @@ public abstract class DurableObjectTestBase(IJobStoreFixture fixture) : JobStore
                 services.AddElarionTenantScoping();
             }
 
-            DurableObjectTestRegistration.Add(services, drain);
+            DurableObjectTestRegistration.Add(services);
             configure?.Invoke(services);
         };
     }
@@ -90,15 +88,15 @@ public abstract class DurableObjectTestBase(IJobStoreFixture fixture) : JobStore
              """);
     }
 
-    /// <summary>The jobs of the alarms of <paramref name="name"/>'s objects in <paramref name="state"/>.</summary>
-    protected static Task<long> AlarmJobsAsync(JobTestHost host, string name, string state = "waiting") {
+    /// <summary>The messages of the alarms of <paramref name="name"/>'s objects in <paramref name="state"/>.</summary>
+    protected static Task<long> AlarmMessagesAsync(JobTestHost host, string name, string state = "waiting") {
         return host.ValueAsync<long>(
-            $"SELECT count(*) FROM elarion_jobs WHERE name = {name + ".alarm"} AND state = {state}");
+            $"SELECT count(*) FROM elarion_queue_messages WHERE name = {name + ".alarm"} AND state = {state}");
     }
 
     /// <summary>Runs what is due by the test's clock, without a worker (FR-031).</summary>
-    internal static async Task<IReadOnlyList<JobAttemptReport>> DrainAsync(JobTestHost host) {
-        return await host.Services.GetRequiredService<IJobTestSupport>()
+    internal static async Task<IReadOnlyList<QueueCallReport>> DrainAsync(JobTestHost host) {
+        return await host.Services.GetRequiredService<IQueueTestSupport>()
             .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
     }
 }

@@ -5,11 +5,14 @@ using BenchmarkDotNet.Attributes;
 using Elarion.Abstractions.DurableObjects;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
-using Elarion.Jobs;
+using Elarion.DurableObjects;
 using Elarion.Migrations;
+using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Tests.DurableObjects;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using Testcontainers.PostgreSql;
 
@@ -160,10 +163,10 @@ public class DurableObjectStateBenchmarks {
     }
 }
 
-// The claim of the alarms' jobs while many alarms move: 10,000 pairings hold an alarm a day ahead, and with Moving a task
-// keeps moving the alarms of random pairings (StartAsync again, which reschedules the alarm's job in the call's
-// transaction) while the worker claims. Nothing is due, so each claim is the worker's lock, lease renewal, sweep and the
-// search for due jobs among rows that keep changing; without Moving the same claim on still rows is the baseline.
+// The search for due alarms while many alarms move: 10,000 pairings hold an alarm a day ahead, and with Moving a task
+// keeps moving the alarms of random pairings (StartAsync again, which writes the alarm's message anew in the call's
+// transaction when it comes earlier) while the worker looks. Nothing is due, so each look is the search among rows that
+// keep changing; without Moving the same search on still rows is the baseline.
 //
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- --filter "*DurableObjectAlarm*" --job short
 [MemoryDiagnoser]
@@ -172,13 +175,9 @@ public class DurableObjectAlarmBenchmarks {
     private const int Movers = 8;
 
     private readonly DurableObjectDatabase _database = new();
-    private readonly string[] _known = [Pairing.Name + ".alarm"];
-    private readonly HashSet<Guid> _owned = [];
-    private readonly QueueRoom[] _rooms = [new("default", 10)];
+    private readonly string[] _queues = [DurableObjectCatalog.AlarmQueue];
     private readonly Guid[] _keys = new Guid[Objects];
-    private JobStoreWorker _worker = null!;
-    private JobCatalog _catalog = null!;
-    private IElarionJsonSerialization _json = null!;
+    private QueueStoreWorker _worker = null!;
     private CancellationTokenSource? _moving;
     private Task _movers = Task.CompletedTask;
 
@@ -193,18 +192,17 @@ public class DurableObjectAlarmBenchmarks {
         Parallel.ForEach(Partitioner(), new ParallelOptions { MaxDegreeOfParallelism = 16 }, range => {
             for (var i = range.Start; i < range.End; i++) MoveAsync(_keys[i]).GetAwaiter().GetResult();
         });
-        _database.Execute("ANALYZE elarion_jobs; ANALYZE elarion_durable_objects;");
+        _database.Execute("ANALYZE elarion_queue_messages; ANALYZE elarion_durable_objects;");
 
-        _catalog = _database.Services.GetRequiredService<JobCatalog>();
-        _json = _database.Services.GetRequiredService<IElarionJsonSerialization>();
-        // The provider is read from the session: its type is internal to more than one package.
-        using (var scope = _database.Services.CreateScope()) {
-            var provider = JobStatements.ProviderOfAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(),
-                CancellationToken.None).AsTask().GetAwaiter().GetResult();
-            _worker = new JobStoreWorker("", _database.Services.GetRequiredService<IServiceScopeFactory>(), provider);
+        var services = _database.Services;
+        using (var scope = services.CreateScope()) {
+            var dialect = services.GetRequiredService<QueueDatabase>()
+                .DialectAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), CancellationToken.None).AsTask().GetAwaiter().GetResult();
+            _worker = new QueueStoreWorker("", services.GetRequiredService<IServiceScopeFactory>(), dialect, QueueTables.Default,
+                services.GetRequiredService<QueueCatalog>(), services.GetRequiredService<IOptionsMonitor<QueuesOptions>>(),
+                TimeProvider.System, services.GetRequiredService<QueueHints>(), NullLogger.Instance);
         }
 
-        _worker.RegisterAsync(JobTimings.Default, CancellationToken.None).GetAwaiter().GetResult();
         if (!Moving) return;
 
         _moving = new CancellationTokenSource();
@@ -219,7 +217,7 @@ public class DurableObjectAlarmBenchmarks {
         for (var start = 0; start < Objects; start += 500) yield return (start, Math.Min(start + 500, Objects));
     }
 
-    // Sets the pairing's alarm a day ahead, a little later each time: the alarm's job moves with it.
+    // Sets the pairing's alarm a day ahead, at a slightly different time each time.
     private async Task MoveAsync(Guid key) {
         await using var scope = _database.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<IDurableObjects>().Get<IPairing>(key)
@@ -236,10 +234,8 @@ public class DurableObjectAlarmBenchmarks {
     }
 
     [Benchmark]
-    public async Task<int> ClaimAmong10000Alarms() {
-        var result = await _worker.ClaimAsync(_known, _owned, _catalog, () => new NodeRoom(_rooms, 10), static _ => null, TimeProvider.System,
-            Random.Shared.NextDouble, _json.Options, JobTimings.Default, null, CancellationToken.None);
-        return result.Claimed.Count;
+    public async Task<int> LookAmong10000Alarms() {
+        return (await _worker.DueAsync(_queues, [], CancellationToken.None)).Count;
     }
 }
 
@@ -264,7 +260,7 @@ internal sealed class DurableObjectDatabase : IDisposable {
         services.AddElarionPostgreSql(_connectionString);
         services.AddElarionMigrations(static options => options.ApplyOnStartup = false);
         services.AddElarionAfterCommit();
-        services.AddElarionJobs(configure: static options => options.RunWorker = false);
+        services.AddElarionQueues(configure: static options => options.RunWorker = false);
         services.AddElarionDurableObjects();
         // The module's generated registration: the objects' descriptors and their states' JSON metadata.
         DurableObjectTestsModuleElarionModuleServices.ConfigureDefaultServices(services);

@@ -29,9 +29,9 @@
     <ProjectReference Include="..\..\..\src\Elarion.Jobs\Elarion.Jobs.csproj"/>
   </ItemGroup>
 
-  <!-- Durable objects (spec 0074): DeviceSilence keeps each device's heartbeat and marks it silent with an alarm, a job of
-       the job store that comes with the package. The composition entry registers both on PostgreSQL; each ships its tables
-       as a migration stream of its own. -->
+  <!-- Durable objects (spec 0074): DeviceSilence keeps each device's heartbeat and marks it silent with an alarm, a
+       message of the queues that come with the package. The composition entry registers both on PostgreSQL; each ships its
+       tables as a migration stream of its own. -->
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Elarion.DurableObjects\Elarion.DurableObjects.csproj"/>
   </ItemGroup>

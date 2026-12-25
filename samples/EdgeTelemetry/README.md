@@ -56,7 +56,7 @@ claim that a specialized workload is a *recipe over the one PostgreSQL*, never a
 | --- | --- |
 | Publish output | **21 MB** self-contained native executable, **zero** trim/AOT warnings (17 MB without the OpenTelemetry pipeline) |
 | Publish output with spreadsheets (.NET 11, osx-arm64, 2026-11) | **26 MB** with the spreadsheet records, their reader and validation added, still **zero** trim/AOT warnings; CI publishes it on Linux and fails on any IL2xxx/IL3xxx warning |
-| Publish output with a durable object (.NET 11, osx-arm64, 2026-12) | **36 MB** with `DeviceSilence` and the job store that runs its alarm, still **zero** trim/AOT warnings. Most of the growth is the job store and the Jobs module, whose operator page's static files are published as well although this host serves no static files |
+| Publish output with a durable object (.NET 11, osx-arm64, 2026-12) | **36 MB** with `DeviceSilence` and the job store, still **zero** trim/AOT warnings. Most of the growth is the job store and the Jobs module, whose operator page's static files are published as well although this host serves no static files |
 | Cold start, fresh database | **≈630 ms** to the first `200 /healthz` — dominated by the one-time `CREATE EXTENSION timescaledb` + `create_hypertable`; the runner, lock, and history bookkeeping are noise |
 | Warm restarts (schema current) | **≈115–160 ms** to first response, migration validation and handler registration included — the handler pipeline costs nothing measurable |
 
@@ -90,7 +90,7 @@ Every call carries the device key: each operation requires a signed-in caller ho
 host signs a device in from the `X-Device-Key` header (`Telemetry:DeviceKey` in `appsettings.json`) with the
 `device` role, which one line in `AddElarion` grants the Telemetry module's permissions:
 `UseAuthorization(grants => grants.Grant("device", ElarionPermissions.ByModule["Telemetry"]))`. The operations of the Jobs
-module, which comes with the job store that runs the alarms, stay refused to a device.
+module, which comes with the job store that delivers the events, stay refused to a device.
 
 ```bash
 alias curl='curl -H "X-Device-Key: local-development-key"'
@@ -174,8 +174,8 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   `TelemetryJsonContext` lists the two generic page envelopes the generator does not describe.
   `ProvisioningRow` declares nothing: `[SqlRecord("device_provisioning", FromSchema = true)]` takes its properties
   and its key from the table in the schema snapshot.
-- **`elarion-sql-schema.json`** — the schema snapshot (ADR-0150): every table the plan creates, the job store's
-  stream included, written by `dotnet run -- db snapshot` on a throwaway database. The build
+- **`elarion-sql-schema.json`** — the schema snapshot (ADR-0150): every table the plan creates, the packages'
+  streams included, written by `dotnet run -- db snapshot` on a throwaway database. The build
   checks every `[SqlRecord]` against it (a wrong column or type is a compile error) and generates `ProvisioningRow`
   from it. After a new script, run `db snapshot` against a TimescaleDB server and commit both files;
   `dotnet run -- db status` tells a database's state, and `dotnet run -- migration add <Name>` names the next
