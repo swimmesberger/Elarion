@@ -785,6 +785,12 @@ typed result each, `db.CreateBatch()` on a session. It runs in the session's tra
 Not for many rows of one record, which is an insert of many rows or a copy-in.
 _Avoid_: multi-query, query futures, pipeline, bulk operation
 
+**Batch driver** (SQL tier):
+What a provider's package tells a statement batch: which of its statements the database has completed
+(`ISqlBatchDriver`, on PostgreSQL `PostgreSqlBatchDriver`). A session has the one of its database; without one a batch
+runs its statements one after another (ADR-0263).
+_Avoid_: batch service, batch provider, batch strategy
+
 **Protected column**:
 A column that only ever holds a payload encrypted at rest, never a plaintext: on both tiers a property of type
 `ProtectedValue`, stored as text. The application protects and unprotects through the column protector; neither tier

@@ -1,14 +1,14 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0263: Statements share a round trip through a batch with typed results"
-description: "The SQL tier gets a public statement batch: db.CreateBatch() collects hand-written statements and declared queries, each answers a SqlBatchResult<T>, and RunAsync sends them in one round trip in the session's transaction or as one of its own; the provider's exception is thrown unchanged and batch.Failed names the statement; results are matched to statements through ADO.NET alone, with a marker statement where it cannot tell; SQLite runs the statements one by one. A reader over several results, a tuple of queries, a public DbBatch, an isolation level, a batch form of a declared query's method and a wrapping exception rejected."
+description: "The SQL tier gets a public statement batch: db.CreateBatch() collects hand-written statements and declared queries, each answers a SqlBatchResult<T>, and RunAsync sends them in one round trip in the session's transaction or as one of its own; the provider's exception is thrown unchanged and batch.Failed names the statement; the PostgreSQL package tells through ISqlBatchDriver which statements are complete, which matches results and failures to them; SQLite, and a session without a driver, runs the statements one by one. A reader over several results, a tuple of queries, a public DbBatch, an isolation level, a batch form of a declared query's method, marker statements and a wrapping exception rejected."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-23T22:00:00Z }
 status: stable
 ---
 # ADR-0263: Statements share a round trip through a batch with typed results
 
 - Status: Accepted (2026-12-23)
-- Date: 2026-12-23
+- Date: 2026-12-23, amended 2026-12-25 before its release (declared queries as values; the batch driver, point 5)
 - Related: [ADR-0194](0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md) (declared queries),
   [ADR-0058](0058-aot-sql-row-mapping.md) (the SQL tier),
   [ADR-0138](0138-a-concurrency-failure-has-a-default-answer.md) (concurrency failures),
@@ -58,7 +58,7 @@ Run against PostgreSQL 18.7 with Npgsql 10.0.3, and Microsoft.Data.Sqlite 11.0.0
 | Does a cancelled batch leave a part behind? | No, and the connection stays usable. |
 | What if the client fails while it reads? | The database has committed already: a write after the failing read stayed. |
 | Does the exception name the statement? | No. `DbException.BatchCommand` is empty unless the connection string asks for it. |
-| How are results matched to statements? | The reader passes over statements without rows. `RecordsAffected` tells whether an `INSERT`, `UPDATE` or `DELETE` is done; for others, such as `SET`, ADO.NET cannot tell. |
+| How are results matched to statements? | The reader passes over statements without rows. `RecordsAffected` tells whether an `INSERT`, `UPDATE` or `DELETE` is done; for others, such as `SET`, ADO.NET cannot tell. Npgsql can: `NpgsqlBatchCommand.StatementType` is `Unknown` until the server has said that the statement is complete. |
 | What does tracing show? | One span with all the texts. |
 | Does SQLite have batches? | No. `CanCreateBatch` is `false`. |
 
@@ -89,15 +89,19 @@ Run against PostgreSQL 18.7 with Npgsql 10.0.3, and Microsoft.Data.Sqlite 11.0.0
    constraints read the provider's exception. `batch.Failed` is the result object of the statement that failed, which
    code can compare and a log can print, with placeholders and never with values.
 
-5. **Results are matched through ADO.NET alone.** `Elarion.Sql` does not reference Npgsql. A statement that begins with
-   `INSERT`, `UPDATE`, `DELETE` or `MERGE` without `RETURNING` tells by its count that it is done, and a read of a query
-   tells by its rows.
-   After any other statement the tier sends a marker statement, `SHOW server_version_num`, which returns one known column
-   and takes no snapshot. The last statement gets one too: without it, a constraint checked at the commit would be blamed
-   on it. A prototype matched every result and every
-   failure this way, a constraint checked at the commit included. The marker cost 1 to 4 µs.
+5. **The provider's package tells which statements are complete.** `Elarion.Sql` does not reference Npgsql, so it asks:
+   `ISqlBatchDriver.IsComplete(DbBatchCommand)`. `PostgreSqlBatchDriver` in `Elarion.Sql.PostgreSql` answers from
+   `NpgsqlBatchCommand.StatementType`, which Npgsql sets when it reads the server's `CommandComplete`. The database
+   completes the statements in order, which gives two rules. The statement that failed is the first that is not complete;
+   when all are, the commit failed. A result with rows to come belongs to the first that is not complete; one without a
+   row belongs to the last that is, since the reader learns that there is no row from the statement's completion.
 
-6. **On SQLite the statements run one by one**, in the open transaction or in one of the batch's own. There is no network
+   A session has the driver of the `ISqlDatabase` it was opened on, and `AddElarionPostgreSql` registers it. It is not
+   resolved from the container by the batch, because a one-shot session and a session over a caller's connection have
+   none. Without a driver the statements run one by one, as on SQLite, so there is one way to match results and no second
+   one to keep right.
+
+6. **On SQLite, and without a driver, the statements run one by one**, in the open transaction or in one of the batch's own. There is no network
    to save there, so nothing is lost, and all or nothing holds.
 
 7. **The offset page uses it.** On PostgreSQL `QueryOffsetPageAsync` sends the count and the page together. It gives up
@@ -120,8 +124,9 @@ Bad:
 
 - **A batch that is never run does nothing**, silently when it only writes. The build warns about the simple case.
 - **Another way to send statements to learn.** The page has to say when it is the wrong tool.
-- A marker statement shows in the provider's span and in `pg_stat_statements` where `Execute` runs something other than a
-  write of rows.
+- **A PostgreSQL session made by hand without the driver loses the round trip silently.** Its answers are the same. The page
+  says how to name the driver, and every registration of the PostgreSQL package does.
+- A text that is only a comment never completes, so a read after it in a batch throws.
 - A batch waits for its slowest statement before any result can be read, and holds all of them in memory.
 - An empty list costs the page's statement as well.
 - The generator's list of method names grows, and it now looks at calls named `Query` and `Execute` in application code.
@@ -151,8 +156,14 @@ Bad:
   would miss it.
 - **A commit after each statement**, which Npgsql offers as error barriers. Half a batch written is the case the default
   must not produce.
-- **Npgsql's own state to match results**, by a package reference, reflection or an unsafe accessor. The first breaks the
-  package's boundary, the others break trimming or rest on names the driver may change.
+- **A marker statement**, `SHOW server_version_num`, after each statement whose answer does not show that it is done. It
+  was built first, on the wrong belief that Npgsql does not say publicly which statements are complete. It works with
+  ADO.NET alone and on every session, at 1 to 4 µs a marker. But it guessed from the text when one was needed, showed in
+  traces and in `pg_stat_statements`, and sent the database statements nobody wrote.
+- **Npgsql in `Elarion.Sql`**, by a package reference, reflection or an unsafe accessor. The first breaks the package's
+  boundary and brings the driver to SQLite hosts, the others break trimming.
+- **A driver registered for the process**, in a static field. Every session would have it, one made over a bare connection
+  too, but a host would depend on what another part of the process registered.
 - **Several sessions at once.** It helps when the reads are slow, because they run side by side. It takes a connection for
   each and leaves the transaction, so it is an application's decision and not a default.
 - **Refuse SQLite.** Its closest form keeps every guarantee and is cheap.

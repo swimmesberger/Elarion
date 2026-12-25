@@ -84,7 +84,7 @@ public static class SqlPagingExtensions {
         long total;
         List<T> items;
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        if (SqlBatch.IsSentAsOne(connection)) {
+        if (SqlBatch.IsSentAsOne(session, connection)) {
             // One round trip for both (ADR-0263), which outweighs the page's statement an empty list would not need.
             var batch = session.CreateBatch();
             var counted = batch.QueryValue<long>(CountStatement(sql));

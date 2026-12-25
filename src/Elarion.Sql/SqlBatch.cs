@@ -18,9 +18,10 @@ namespace Elarion.Sql;
 /// threads.
 /// </para>
 /// <para>
-/// It saves waiting for the network, not work in the database. Use the session for a statement that needs an earlier
+/// It is one round trip on PostgreSQL, on a session of a database registered with <c>AddElarionPostgreSql</c> or given a
+/// <see cref="ISqlBatchDriver"/>. It saves waiting for the network, not work in the database. Use the session for a statement that needs an earlier
 /// answer, and <see cref="SqlSessionExtensions.CopyInAsync{T}"/> or <c>InsertManyAsync</c> for many rows of one record. On
-/// SQLite, which has no batches, the statements run one after another.
+/// SQLite, which has no batches, and on a session without a batch driver, the statements run one after another.
 /// </para>
 /// </remarks>
 /// <example>
@@ -269,7 +270,7 @@ public sealed class SqlBatch {
         var connection = await _session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         var opened = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
-            if (IsSentAsOne(connection)) await SendAsync(connection, cancellationToken).ConfigureAwait(false);
+            if (IsSentAsOne(_session, connection)) await SendAsync(connection, cancellationToken).ConfigureAwait(false);
             else await RunOneByOneAsync(connection, cancellationToken).ConfigureAwait(false);
         }
         finally {
@@ -278,41 +279,31 @@ public sealed class SqlBatch {
     }
 
     /// <summary>
-    /// Whether a batch on <paramref name="connection"/> is one round trip. Matching answers to statements rests on how
-    /// PostgreSQL and Npgsql answer, so another provider's batches are not used.
+    /// Whether a batch of <paramref name="session"/> is one round trip: its provider has batches, and its package tells
+    /// which statements are complete.
     /// </summary>
-    internal static bool IsSentAsOne(DbConnection connection) {
-        return connection.CanCreateBatch && SqlProviderDetection.IsNpgsql(connection);
+    internal static bool IsSentAsOne(ISqlStatementSession session, DbConnection connection) {
+        return session.BatchDriver is not null && connection.CanCreateBatch;
     }
 
     // ---- One round trip (PostgreSQL) --------------------------------------------------------------
 
-    // The reader passes over statements that return no rows, so the position of a result does not say whose it is, and
-    // the provider's exception does not name its statement. Three things tell that a statement is done: its rows were read
-    // to their end, a write without RETURNING has its count, or the marker sent after it has arrived.
     private async Task SendAsync(DbConnection connection, CancellationToken cancellationToken) {
         var batch = connection.CreateBatch();
         await using (batch.ConfigureAwait(false)) {
             batch.Transaction = _session.CurrentTransaction;
             var commands = new DbBatchCommand[_results.Count];
-            var markers = new string?[_results.Count];
-            for (var i = 0; i < commands.Length; i++) {
-                commands[i] = _results[i].Statement.AddToRun(batch, connection);
-                markers[i] = MarkerAfter(_results[i]);
-                if (markers[i] is not { } marker) continue;
+            for (var i = 0; i < commands.Length; i++) commands[i] = _results[i].Statement.AddToRun(batch, connection);
 
-                var command = batch.CreateBatchCommand();
-                command.CommandText = "SHOW " + marker;
-                batch.BatchCommands.Add(command);
-            }
-
-            var progress = new Progress();
+            var progress = new Progress(_session.BatchDriver!, commands);
             try {
                 var reader = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                 try {
-                    await ReadAsync(reader, commands, markers, progress, cancellationToken).ConfigureAwait(false);
+                    await ReadAsync(reader, commands, progress, cancellationToken).ConfigureAwait(false);
                 }
-                catch {
+                catch (Exception exception) {
+                    // Before the reader is disposed, which reads on.
+                    NameFailed(exception, progress);
                     await DisposeAfterFailureAsync(reader).ConfigureAwait(false);
                     throw;
                 }
@@ -320,85 +311,61 @@ public sealed class SqlBatch {
                 await reader.DisposeAsync().ConfigureAwait(false);
             }
             catch (Exception exception) {
-                if (Failed is null && IsAStatementsFailure(exception)) {
-                    // A write that followed the last statement read may be done as well: its count tells.
-                    var done = progress.Done;
-                    while (done < commands.Length && markers[done] is null && commands[done].RecordsAffected >= 0) done++;
-                    // All done: the commit failed.
-                    if (done < commands.Length) Failed = _results[done];
-                }
-
+                NameFailed(exception, progress);
                 throw;
             }
         }
     }
 
+    // The statement that failed is the first that is not complete. When all are, the commit failed.
+    private void NameFailed(Exception exception, Progress progress) {
+        if (Failed is not null || !IsAStatementsFailure(exception)) return;
+
+        var completed = progress.Completed();
+        if (completed < _results.Count) Failed = _results[completed];
+    }
+
     private async Task ReadAsync(
-        DbDataReader reader, DbBatchCommand[] commands, string?[] markers, Progress progress,
-        CancellationToken cancellationToken) {
-        // Whether the reader stands on a result that is still to be read.
-        var onResult = reader.FieldCount > 0;
+        DbDataReader reader, DbBatchCommand[] commands, Progress progress, CancellationToken cancellationToken) {
+        // The statement whose result the reader stands on; the reader passes over those that return none.
+        var current = reader.FieldCount > 0 ? progress.Current(reader) : commands.Length;
         for (var i = 0; i < commands.Length; i++) {
             var result = _results[i];
             if (result.ReadsRows) {
-                // Without a marker a count says that the statement was a write that returns nothing. With one it says
-                // nothing: a write whose RETURNING has no row has its count while the reader stands on its empty result.
-                var returnedNone = markers[i] is null ? commands[i].RecordsAffected >= 0 : IsMarker(reader, markers[i]);
-                if (!onResult || reader.FieldCount == 0 || returnedNone) throw ReturnedNoRows(result);
+                if (current != i) throw ReturnedNoRows(result);
 
                 await ReadResultAsync(result, reader, cancellationToken).ConfigureAwait(false);
-                // Rows the read left are the statement's too, and so is an error among them. Counted as done before the
-                // reader moves on, because moving on throws the next statement's error.
-                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) { }
-                progress.Done = i + 1;
-                onResult = await reader.NextResultAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            if (markers[i] is not null) {
-                while (!IsMarker(reader, markers[i]))
-                    if (!await reader.NextResultAsync(cancellationToken).ConfigureAwait(false))
-                        throw new InvalidOperationException(
-                            $"The database did not answer the marker sent after {result}");
-
-                progress.Done = i + 1;
-                onResult = await reader.NextResultAsync(cancellationToken).ConfigureAwait(false);
+            if (current == i) {
+                // Rows the read left are the statement's too, and so is an error among them.
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) { }
+                current = await reader.NextResultAsync(cancellationToken).ConfigureAwait(false)
+                    ? progress.Current(reader)
+                    : commands.Length;
             }
 
             if (!result.ReadsRows) SetAffected(result, commands[i].RecordsAffected);
         }
     }
 
-    // The setting whose value the marker after a statement shows, or null when the statement tells by itself that it is
-    // done. SHOW and not SELECT, because a SELECT takes a snapshot, which a transaction at repeatable read then keeps. SELECT
-    // … INTO returns no rows, and a RETURNING without a row cannot be told from no result by its count; a marker too many is
-    // harmless, so the word anywhere in the text is enough.
-    private static string? MarkerAfter(SqlBatchResult result) {
-        var text = result.Statement.Text;
-        var start = text.AsSpan().TrimStart();
-        if (!text.Contains("RETURNING", StringComparison.OrdinalIgnoreCase)) {
-            if (StartsWithAny(start, "INSERT", "UPDATE", "DELETE", "MERGE")) return null;
-            if (result.ReadsRows && StartsWithAny(start, "SELECT", "WITH", "VALUES", "TABLE")
-                                 && !text.Contains("INTO", StringComparison.OrdinalIgnoreCase))
-                return null;
+    // How far the database is with the statements, which it completes in order.
+    private sealed class Progress(ISqlBatchDriver driver, DbBatchCommand[] commands) {
+        private int _completed;
+
+        /// <summary>How many statements, from the first, are complete.</summary>
+        public int Completed() {
+            while (_completed < commands.Length && driver.IsComplete(commands[_completed])) _completed++;
+            return _completed;
         }
 
-        // A result of the statement's own must not pass for the marker.
-        return text.Contains(FirstMarker, StringComparison.OrdinalIgnoreCase) ? SecondMarker : FirstMarker;
-    }
-
-    private const string FirstMarker = "server_version_num";
-    private const string SecondMarker = "max_index_keys";
-
-    private static bool StartsWithAny(ReadOnlySpan<char> text, params ReadOnlySpan<string> words) {
-        foreach (var word in words)
-            if (text.StartsWith(word, StringComparison.OrdinalIgnoreCase))
-                return true;
-
-        return false;
-    }
-
-    private static bool IsMarker(DbDataReader reader, string? marker) {
-        return marker is not null && reader.FieldCount == 1 && reader.GetName(0) == marker;
+        /// <summary>
+        /// The statement whose result the reader was just moved to. With rows to come it is the first that is not complete.
+        /// That there is no row the reader knows because the statement is complete, so it is the last that is.
+        /// </summary>
+        public int Current(DbDataReader reader) {
+            return reader.HasRows ? Completed() : Completed() - 1;
+        }
     }
 
     // An error the server gave has a state; a statement that ran out of time has none. A lost connection has neither, and
@@ -425,12 +392,7 @@ public sealed class SqlBatch {
         }
     }
 
-    // How many statements, from the first, are known to be done.
-    private sealed class Progress {
-        public int Done { get; set; }
-    }
-
-    // ---- One by one (SQLite) ----------------------------------------------------------------------
+    // ---- One by one (SQLite, or no batch driver) ----------------------------------------------------------------------
 
     private async Task RunOneByOneAsync(DbConnection connection, CancellationToken cancellationToken) {
         var commands = new List<DbCommand>(_results.Count);

@@ -20,6 +20,14 @@ namespace Elarion.Sql;
 public interface ISqlDatabase {
     /// <summary>Returns the data source the current scope should open connections from.</summary>
     DbDataSource GetDataSource();
+
+    /// <summary>
+    /// What tells the sessions of this database which statements of a batch are complete, so that a <see cref="SqlBatch"/>
+    /// is sent in one round trip; <see langword="null"/> runs its statements one after another. The registrations of a
+    /// provider's package set it; a database of your own names the provider's
+    /// (<c>PostgreSqlBatchDriver.Instance</c>).
+    /// </summary>
+    ISqlBatchDriver? BatchDriver => null;
 }
 
 /// <summary>
@@ -27,7 +35,10 @@ public interface ISqlDatabase {
 /// (a container-registered <see cref="DbDataSource"/>, or the one a provider registration such as
 /// <c>AddElarionPostgreSql</c> created). The single-database happy path.
 /// </summary>
-internal sealed class DataSourceSqlDatabase(DbDataSource dataSource) : ISqlDatabase {
+internal sealed class DataSourceSqlDatabase(DbDataSource dataSource, ISqlBatchDriver? batchDriver = null)
+    : ISqlDatabase {
+    public ISqlBatchDriver? BatchDriver => batchDriver;
+
     public DbDataSource GetDataSource() {
         return dataSource;
     }

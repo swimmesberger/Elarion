@@ -96,6 +96,10 @@ internal sealed class TenantStoreDatabase(
     private TenantDataSources.Lease? _lease;
 
     /// <inheritdoc />
+    /// <remarks>The catalog's: every tenant's store is on the catalog's provider.</remarks>
+    public ISqlBatchDriver? BatchDriver => catalog.BatchDriver;
+
+    /// <inheritdoc />
     public DbDataSource GetDataSource() {
         if (access.TenantId is { } maintained) return Pin(maintained, access.Location!);
 

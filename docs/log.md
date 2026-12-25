@@ -2,6 +2,7 @@
 
 ## 2026-12-25
 
+* **Update**: [ADR-0263](decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md), with [spec 0103](../specs/0103-several-statements-in-one-round-trip.md) and its plan: the PostgreSQL package tells a batch which statements are complete (`ISqlBatchDriver`), because Npgsql says it publicly; it replaces the marker statements between them
 * **Update**: [ADR-0194](decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md) gains point 8, with [spec 0043](../specs/0043-sql-declared-queries.md), [spec 0047](../specs/0047-sql-declared-query-answers.md), [spec 0103](../specs/0103-several-statements-in-one-round-trip.md) and [ADR-0263](decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md): a declared query's method takes the values and answers a `SqlQuery<T>` that its caller runs on a session or adds to a batch, because a query should not say how it runs; it replaces the methods that took the session or the batch
 
 ## 2026-12-24

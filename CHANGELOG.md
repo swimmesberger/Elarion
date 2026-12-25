@@ -15,7 +15,9 @@ minor releases may include breaking changes.
   the session's methods with `Async` take; each answers a `SqlBatchResult<T>` whose `Value` is there after the run. A batch
   joins the open transaction, is all or nothing without one, throws the provider's exception unchanged and names the
   statement that failed in `batch.Failed`. Its fixed-text statements are described and checked like the session's, so run
-  `db snapshot` after adding one. On SQLite the statements run one after another with the same results. `ELSQL079` warns
+  `db snapshot` after adding one. On SQLite the statements run one after another with the same results, and so they do on a
+  PostgreSQL session made without `UsePostgreSql`, until it is given `PostgreSqlBatchDriver.Instance`
+  (`Elarion.Sql.PostgreSql`), the new `ISqlBatchDriver`. `ELSQL079` warns
   about a batch that is created and never run.
 - **Declared queries in a statement batch** (`Elarion.Sql`, spec 0103, ADR-0263): `batch.Add(CountOrders(id))` adds a
   declared query to the batch and answers its `SqlBatchResult<T>`, or a `SqlBatchResult` for a statement run for its

@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions.Paging;
 using Elarion.Paging;
 using Elarion.Sql;
+using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Infrastructure;
 using Npgsql;
 using Testcontainers.PostgreSql;
@@ -74,7 +75,7 @@ public sealed class PostgreSqlPagingTests(PostgreSqlPagingFixture fixture)
     protected override int StatementsOfAnEmptyOffsetPage => 2;
 
     private protected override SqlSession NewSession() {
-        return new SqlSession(new DataSourceSqlDatabase(fixture.DataSource));
+        return new SqlSession(new DataSourceSqlDatabase(fixture.DataSource, PostgreSqlBatchDriver.Instance));
     }
 
     [Fact]

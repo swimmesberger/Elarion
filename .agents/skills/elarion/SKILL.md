@@ -650,7 +650,8 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   each other's answers go into `var batch = db.CreateBatch();`: `var open = batch.Query<Order>($"…");`,
   `var total = batch.QueryValue<long>($"…");`, `batch.Execute($"…");`, then `await batch.RunAsync(ct);` and only then
   `open.Value`, `total.Value`. The methods are the session's without `Async`; there is no generated key statement and no
-  `InsertAsync`. A declared query joins with `var latest = batch.Add(LatestOrders(id));`. The batch joins the unit of work, and is all or nothing outside
+  `InsertAsync`. A declared query joins with `var latest = batch.Add(LatestOrders(id));`; an array
+  passed to it is not copied, so pass `ids.ToArray()` if it changes before the run. The batch joins the unit of work, and is all or nothing outside
   one; `batch.Failed` names the statement that failed. Not for a statement that needs an earlier answer, nor for many
   rows. An offset page does this by itself. A batch that is never run does nothing (`ELSQL079`).
 - **On the SQL tier, write a selection with one call, never a loop of key statements.** `db.DeleteManyAsync(keys, ct)`,

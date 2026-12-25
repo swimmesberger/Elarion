@@ -31,7 +31,8 @@ namespace Elarion.Sql;
 /// A parameter of type <c>T[]</c>, <see cref="List{T}"/>, <see cref="IReadOnlyList{T}"/> or
 /// <see cref="IReadOnlyCollection{T}"/> is bound as one PostgreSQL array (spec 0102), its elements as single values are:
 /// <c>id = ANY(@ids)</c>, <c>status &lt;&gt; ALL(@statuses)</c>, <c>unnest(@ids)</c>. An empty collection is an empty
-/// array, and a nullable one makes an optional filter. The text never follows its length, so <c>IN (@ids)</c> is
+/// array, and a nullable one makes an optional filter. A <c>T[]</c> is not copied, so leave it unmodified until the query has
+/// run or pass <c>ids.ToArray()</c>; any other collection is copied when the method is called. The text never follows its length, so <c>IN (@ids)</c> is
 /// <c>ELSQL078</c>. A provider without array parameters throws <see cref="NotSupportedException"/> when the query
 /// runs, or the batch it was added to.
 /// </para>

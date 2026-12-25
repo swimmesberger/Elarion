@@ -1,5 +1,6 @@
 using BenchmarkDotNet.Attributes;
 using Elarion.Sql;
+using Elarion.Sql.PostgreSql;
 using Npgsql;
 using Testcontainers.PostgreSql;
 
@@ -28,7 +29,7 @@ public partial class PostgreSqlSqlBatchBenchmarks {
         // As AddElarionPostgreSql sets it.
         _connection = new NpgsqlConnection(_container.GetConnectionString() + ";Max Auto Prepare=64");
         _connection.Open();
-        _db = _connection.AsSqlSession();
+        _db = _connection.AsSqlSession(batchDriver: PostgreSqlBatchDriver.Instance);
         using var command = new NpgsqlCommand(
             "CREATE TABLE batch_rows (id int PRIMARY KEY, quantity int NOT NULL); "
             + "INSERT INTO batch_rows SELECT i, i % 100 FROM generate_series(1, 1000) AS i;", _connection);
@@ -97,7 +98,7 @@ public partial class PostgreSqlSqlBatchBenchmarks {
     [Benchmark(Baseline = true), BenchmarkCategory("Writes")]
     public async Task<int> ThreeWrites_InATransaction_OneByOne() {
         await using var transaction = await _connection.BeginTransactionAsync();
-        var db = _connection.AsSqlSession(transaction);
+        var db = _connection.AsSqlSession(transaction, batchDriver: PostgreSqlBatchDriver.Instance);
         var changed = await db.ExecuteAsync($"UPDATE batch_rows SET quantity = quantity + 1 WHERE id = {_id}");
         changed += await db.ExecuteAsync($"UPDATE batch_rows SET quantity = quantity - 1 WHERE id = {_id + 1}");
         changed += await db.ExecuteAsync($"UPDATE batch_rows SET quantity = {_id} WHERE id = {_id + 2}");

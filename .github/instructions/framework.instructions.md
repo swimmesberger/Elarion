@@ -199,7 +199,8 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   navigation properties or lazy loading: children are a second statement and a grouping. The set-based moves into an archive table take the caller's predicate as written, and the insert from a query (ADR-0250) the caller's query, between the record's column lists. Use real bulk COPY for
   bulk throughput rather than growing convenience batch APIs into a second bulk subsystem. A statement batch
   (`db.CreateBatch()`, ADR-0263) is for a handful of different statements that do not need each other's answers, never
-  for many rows of one record. `batch.Add` takes a declared query.
+  for many rows of one record. `batch.Add` takes a declared query. Which statement a result or an error belongs to is the
+  provider's knowledge: `ISqlBatchDriver`, implemented in the provider's package and handed over by `ISqlDatabase`.
 - The SQL tier runs each statement in its provider's fastest form (ADR-0193), measured, never assumed. Its texts stay
   named (`@name`) where they are written; tier code executes a command it built through `SqlCommandExecution`
   (`RunReaderAsync`, `RunNonQueryAsync`, `RunScalarAsync`), which sends it to PostgreSQL with positional parameters,

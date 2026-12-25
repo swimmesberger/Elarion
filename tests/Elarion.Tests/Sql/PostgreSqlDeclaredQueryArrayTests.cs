@@ -169,6 +169,20 @@ public sealed class PostgreSqlDeclaredQueryArrayTests(PostgreSqlKeyStatementsFix
     }
 
     [Fact]
+    public async Task AnArray_IsNotCopied_UnlessTheCallerCopiesIt() {
+        await using var session = NewSession();
+        var (open, shipped) = await StoreAsync(session, Customer());
+        Guid[] ids = [open.Id];
+
+        var held = KeyOrderArrayQueries.InArray(ids);
+        var copied = KeyOrderArrayQueries.InArray(ids.ToArray());
+        ids[0] = shipped.Id;
+
+        (await session.RunAsync(held, Ct)).Should().ContainSingle().Which.Id.Should().Be(shipped.Id);
+        (await session.RunAsync(copied, Ct)).Should().ContainSingle().Which.Id.Should().Be(open.Id);
+    }
+
+    [Fact]
     public async Task EveryElementType_BindsAsItsArrayType_AndNullElementsAsNull() {
         await using var session = NewSession();
 

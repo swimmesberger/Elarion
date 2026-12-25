@@ -10,10 +10,12 @@ namespace Elarion.Sql;
 /// under the unit of work); the returned scope's commit/rollback/dispose clears it, returning the session to
 /// autonomous mode. Disposal disposes any still-open transaction (rolling it back) and then the connection.
 /// </summary>
-internal sealed class OwnedSqlSession(DbConnection connection) : ISqlOwnedSession {
+internal sealed class OwnedSqlSession(DbConnection connection, ISqlBatchDriver? batchDriver) : ISqlOwnedSession {
     private DbTransaction? _transaction;
 
     public DbTransaction? CurrentTransaction => _transaction;
+
+    public ISqlBatchDriver? BatchDriver => batchDriver;
 
     public ValueTask<DbConnection> GetConnectionAsync(CancellationToken cancellationToken = default) {
         return new ValueTask<DbConnection>(connection);
@@ -51,6 +53,8 @@ internal sealed class OwnedSqlSession(DbConnection connection) : ISqlOwnedSessio
         private bool _completed;
 
         public DbTransaction? CurrentTransaction => transaction;
+
+        public ISqlBatchDriver? BatchDriver => owner.BatchDriver;
 
         public ValueTask<DbConnection> GetConnectionAsync(CancellationToken cancellationToken = default) {
             return owner.GetConnectionAsync(cancellationToken);

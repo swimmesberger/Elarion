@@ -134,7 +134,9 @@ var open = batch.Add(OpenOrders(id));
 ### Running it
 
 - **FR-005**: `RunAsync` MUST run the statements in the order they were added, each seeing what the ones before it wrote.
-- **FR-006**: On PostgreSQL, `RunAsync` MUST send all statements in one round trip.
+- **FR-006**: On PostgreSQL, `RunAsync` MUST send all statements in one round trip on every session of a database that the
+  PostgreSQL package registered, and on one that was given its batch driver (`ISqlBatchDriver`). Without a driver it MUST
+  run them one after another as FR-025 says. It MUST NOT send a statement the caller did not add.
 - **FR-007**: A batch MUST run at most once: running it again, or adding to it afterwards, MUST throw
   `InvalidOperationException`. A batch without statements MUST complete without using the connection.
 - **FR-008**: After a successful run, `SqlBatchResult<T>.Value` MUST be what the session's method would have answered.
@@ -186,7 +188,7 @@ var open = batch.Add(OpenOrders(id));
 
 - **FR-024**: On PostgreSQL, `QueryOffsetPageAsync` MUST read the count and the page in one round trip, with the answer
   it gave before.
-- **FR-025**: On SQLite, a batch MUST run its statements one after another, in the open transaction or in one of its own,
+- **FR-025**: On SQLite, and on a session without a batch driver, a batch MUST run its statements one after another, in the open transaction or in one of its own,
   with the same results and the same `Failed`. The page SHOULD say that a read that fails there takes the batch's own
   transaction back, and that such a batch waits for another writer even when it only reads.
 - **FR-026**: A batch MUST work in an application published with NativeAOT without trim or AOT warnings.

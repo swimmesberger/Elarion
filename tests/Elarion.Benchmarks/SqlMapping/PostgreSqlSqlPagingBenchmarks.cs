@@ -3,6 +3,7 @@ using BenchmarkDotNet.Configs;
 using Elarion.Abstractions.Paging;
 using Elarion.Paging;
 using Elarion.Sql;
+using Elarion.Sql.PostgreSql;
 using Npgsql;
 using Testcontainers.PostgreSql;
 
@@ -45,7 +46,7 @@ public class PostgreSqlSqlPagingBenchmarks {
 
         _connection = new NpgsqlConnection(_container.GetConnectionString());
         _connection.Open();
-        _db = _connection.AsSqlSession();
+        _db = _connection.AsSqlSession(batchDriver: PostgreSqlBatchDriver.Instance);
         using (var create = new NpgsqlCommand(
                    """
                    CREATE TABLE page_rows (

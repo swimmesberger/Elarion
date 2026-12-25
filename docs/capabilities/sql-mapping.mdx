@@ -514,8 +514,12 @@ private static partial SqlQuery<int> ShipAll(IReadOnlyList<OrderId> orderIds, Da
   `DateTimeOffset` as its UTC instant. `byte[]` stays one binary value. Any other collection, and elements that are
   records, collections, `char`, `uint` or a type only PostgreSQL has, are `ELSQL070`.
 - **Fixed text.** The text and the prepared statement are the same whatever the length, and the query is described and
-  checked like any other. A `T[]` whose elements need no conversion is bound as it is, so leave it unmodified until the
-  query has run; any other collection is copied once.
+  checked like any other.
+- **An array is not copied.** A `T[]` whose elements need no conversion is bound as it is, which saves the memory of a copy.
+  Do not change it between the call and the end of the run, of the query or of the batch it was added to: the change would
+  be sent. Where the array is reused, copy it at the call, `OfIds(ids.ToArray())`. Any other collection is copied once,
+  when the method is called, so changing a list afterwards changes nothing. Prefer `ToArray()` to `[.. ids]`, which for an
+  `IReadOnlyList<T>` parameter makes a list that is copied again. A `byte[]` is not copied either.
 - **Empty.** An empty collection is an empty array: `= ANY` matches nothing, `<> ALL` matches everything.
 - **Null.** A nullable collection makes an [optional filter](#optional-filters): `(@ids IS NULL OR id = ANY(@ids))` is
   left out when `ids` is null, and applies when it is empty. A `null` passed for a non-nullable collection throws
@@ -550,8 +554,8 @@ var orders = await db.QueryAsync<Order>($"{Order.Select} WHERE id = ANY({SqlArra
 
 The statement carries one parameter whatever the length (one cached plan), and an empty array is
 valid: `= ANY` matches nothing and `<> ALL` matches everything, both correct for the empty set. An
-existing `T[]` is bound by reference — leave it unmodified until the statement has executed; any other
-sequence is copied once when wrapped. `byte` elements are rejected, since a `byte[]` always binds as a
+existing `T[]` is bound by reference — leave it unmodified until the statement has executed, or copy it,
+`SqlArray.Of(ids.ToArray())`; any other sequence is copied once when wrapped. `byte` elements are rejected, since a `byte[]` always binds as a
 scalar binary value.
 
 <Callout type="warn">
@@ -768,6 +772,11 @@ under a condition or in a loop. `Add` takes a [declared query](#a-declared-query
 A batch runs once, one without statements runs without the database, and one that is
 created and never run does nothing, which the build reports in the simple case (`ELSQL079`).
 
+- **One round trip** on PostgreSQL, on every session of a host with `UsePostgreSql`. The provider's package tells the batch
+  which statements are complete, an `ISqlBatchDriver`; without one the statements run one after another, with the same
+  answers. Name it where you compose the pieces yourself: `connection.AsSqlSession(batchDriver:
+  PostgreSqlBatchDriver.Instance)`, `services.AddSingleton<ISqlBatchDriver>(PostgreSqlBatchDriver.Instance)` beside
+  `AddElarionSqlDatabase()`, or `BatchDriver` of an `ISqlDatabase` of your own.
 - **Order.** The statements run in the order they were added, each seeing what the ones before it wrote.
 - **Transaction.** A batch joins the session's open transaction and never ends it. Outside one it is a transaction of its
   own: when a statement fails in the database, nothing any of them wrote stays. It then runs at the database's default
@@ -789,7 +798,7 @@ created and never run does nothing, which the build reports in the simple case (
 A batch saves waiting for the network, not work in the database. Do not use it for a statement that needs an earlier
 answer, for many rows of one record (`InsertManyAsync`, `CopyInAsync`), to speed up slow reads (they still run one after
 another, and no result is there before the last), or for `BEGIN` and `COMMIT`. One text per call: two statements separated
-by `;` are refused. The generated statements (by key, `InsertAsync`) have no batch form.
+by `;` are refused, and a text that is only a comment is no statement: a read after it throws. The generated statements (by key, `InsertAsync`) have no batch form.
 
 On SQLite there is no network to save: the statements run one after another, in the open transaction or in one of the
 batch's own, with the same results and the same `Failed`. Two things differ outside a transaction: a read that does not
@@ -816,8 +825,8 @@ await batch.RunAsync(ct);
 
 The result is a `SqlBatchResult<T>` of the query's `T`, or a `SqlBatchResult` for a statement run for its effect. The
 values are taken when the query's method is called, and with them the variant of an [optional filter](#optional-filters);
-a list changed afterwards changes nothing. An array may be bound without a copy, so do not change one before the batch has
-run. The checks at build time, `db snapshot` and [array parameters](#arrays-in-a-declared-query) work as on the session.
+a list changed afterwards changes nothing. An array is [not copied](#arrays-in-a-declared-query): leave it alone until the
+batch has run, or pass `ids.ToArray()`. The checks at build time, `db snapshot` and [array parameters](#arrays-in-a-declared-query) work as on the session.
 Declared and hand-written statements mix in one batch.
 
 ### Insert many rows
@@ -1714,7 +1723,7 @@ source itself. Register it with one of:
 | `UsePostgreSql(connectionString)` (over `AddElarionPostgreSql`) | `Elarion.Sql.PostgreSql` | the common PostgreSQL host — one central `NpgsqlDataSource` shared by the access tier and migrations; its optional `configure` delegate adjusts the `NpgsqlSlimDataSourceBuilder` |
 | `UseSqlite(connectionString)` (over `AddElarionSqlite`) | `Elarion.Sql.Sqlite` | a single-node / edge SQLite host — a `DbDataSource` over `Microsoft.Data.Sqlite` plus migrations, the same shape as PostgreSQL |
 | `AddElarionSqlDatabase(sp => …)` | `Elarion.Sql` | build and own a `DbDataSource` yourself (any provider); name its kind with `elarion.UseDatabase(new ElarionDatabase { Kind = …, ConnectionString = … })`, since a composed host that names no database refuses to start |
-| `AddElarionSqlDatabase()` | `Elarion.Sql` | a `DbDataSource` is already in the container (`AddNpgsqlDataSource`) |
+| `AddElarionSqlDatabase()` | `Elarion.Sql` | a `DbDataSource` is already in the container (`AddNpgsqlDataSource`); for [statement batches](#several-statements-in-one-round-trip) in one round trip, register the `ISqlBatchDriver` too |
 | `UsePostgreSqlTenantStores(connectionString)`, `UseSqliteTenantStores(connectionString, directory)` (over `AddElarionPostgreSqlTenantStores`, `AddElarionSqliteTenantStores`) | `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite` | [a store per tenant](/docs/capabilities/tenant-stores): the connection string is the tenant catalog, and the session routes to the scope's tenant's database or file |
 | `AddElarionSqlDatabase<T>()` | `Elarion.Sql` | route per scope yourself — a read replica: `T.GetDataSource()` decides per scope |
 
@@ -2033,9 +2042,7 @@ case without any extra wiring. The [`samples/EdgeTelemetry`](https://github.com/
 host wires all of it (OTLP-gated) and its e2e test asserts the span nesting.
 
 A [statement batch](#several-statements-in-one-round-trip) is one Npgsql span with the texts of all its statements, so
-`batch.Failed` and not the span says which one failed. An `ISqlCommandListener` is told of each statement by itself. After
-a statement whose answer does not show that it is done, such as a `SET`, a lock taken with `Execute` or a write with `RETURNING`, the batch sends a
-short `SHOW server_version_num`; it appears in the span, and listeners do not see it.
+`batch.Failed` and not the span says which one failed. An `ISqlCommandListener` is told of each statement by itself.
 
 ## Non-goals
 

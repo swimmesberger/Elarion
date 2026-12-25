@@ -26,9 +26,13 @@ against PostgreSQL 18.7 and Npgsql 10.0.3, and is now held by `PostgreSqlBatchTe
     sets `elarion.tenant` before the batch, so a batch cannot get past either. It opens and closes a closed connection of
     the caller's as the other methods do, and sets `CurrentTransaction` on the batch.
   - `SqlStatement.AddToRun` adds a statement to the batch in the form `CreateCommandToRun` gives a command. Only with a
-    listener does it go through that method, which tells the listener; none is told of a marker.
-  - `QueryOffsetPageAsync` runs the count and the page as a batch on a connection of Npgsql's (`SqlBatch.IsSentAsOne`),
+    listener does it go through that method, which tells the listener.
+  - `QueryOffsetPageAsync` runs the count and the page as a batch on a session with a batch driver (`SqlBatch.IsSentAsOne`),
     and keeps today's two statements otherwise.
+- **The batch driver**: `ISqlBatchDriver` in `src/Elarion.Sql`, `PostgreSqlBatchDriver` in `src/Elarion.Sql.PostgreSql`,
+  registered by `AddProviderOverDataSource`. `ISqlDatabase`, `ISqlCatalogDatabase` and `ISqlStatementSession` have a
+  `BatchDriver`, `null` by default; the scoped session, the one-shot session and its transaction take the database's, a
+  tenant's store the catalog's, and `AsSqlSession` a parameter.
 - **`src/Elarion.Sql.Generators`**: `ExecuteMethodNames` and `ExecuteTypeNames` in
   `SqlRecordMapperGenerator.Statements.cs` gain the batch's methods and type; `RecordOf` works by the prefix `Query` as it
   is. An analyzer for a batch that is never run (`ELSQL079`, `SqlNotRunAnalyzer`): a local initialized by `CreateBatch()`, used
@@ -43,41 +47,31 @@ against PostgreSQL 18.7 and Npgsql 10.0.3, and is now held by `PostgreSqlBatchTe
 
 ## Matching results to statements
 
-Npgsql's reader stops only at statements that return rows. The state of a statement, seen through ADO.NET:
+Npgsql's reader stops only at statements that return rows, and its exception does not name a statement. What tells them
+apart is which statements are complete, which `PostgreSqlBatchDriver` reads from `NpgsqlBatchCommand.StatementType`
+(checked against Npgsql 10.0.3): `Unknown` until the driver has read the server's `CommandComplete` for it, also for a
+statement the connection prepared.
 
-| Statement | How the tier knows that it is done |
+| The reader | The statement |
 | --- | --- |
-| Added with a read, text that begins with `SELECT`, `WITH`, `VALUES` or `TABLE` and does not hold the word `INTO` or `RETURNING` | Its rows were read to the end |
-| Any text that begins with `INSERT`, `UPDATE`, `DELETE` or `MERGE` and does not hold the word `RETURNING` | `DbBatchCommand.RecordsAffected` is 0 or more |
-| Anything else, the last one included | The marker after it, `SHOW server_version_num`, arrived |
+| Stands on a result with rows to come | The first that is not complete |
+| Stands on a result without a row | The last that is complete: the driver knows that there is no row because it read the completion |
+| Threw an error the server gave | The first that is not complete; when all are, the commit failed and `Failed` is `null` |
 
 The rules that follow:
 
-- A read whose command already has a count returned no rows, and so did one that finds its marker or no result left: each
-  is FR-009's error, and it names that statement. Without the marker after a read such as `SET`, the next statement's rows
-  would be taken for its own, and a last `Execute` of a `SELECT` would hide it; the prototype has this case.
-- The statement that failed is the first that is not done. When all are done, the commit failed and `Failed` is `null`.
-- A statement counts as done **before** the reader moves on, since moving on is what throws the next one's error. The
-  first version of the prototype had this wrong and blamed the statement before.
-- `SHOW` and not `SELECT`: a `SELECT` takes a snapshot, which under repeatable read would be older than a lock the next
-  statement waits for, and PostgreSQL refuses `SET TRANSACTION ISOLATION LEVEL` after one. Both were run, and neither
-  happens after `SHOW`.
-- A comment before the first word makes the tier send a marker it did not need. That is harmless, and so is one after a
-  read that holds `INTO` for another reason: `SELECT … INTO` returns no rows, and the next statement's would be taken for
-  its own.
-- A write with `RETURNING` gets a marker. Its count does not tell: when no row matched, Npgsql has the count while the
-  reader still stands on the empty result, so a read of it would look like a write that returns nothing, and after an
-  `Execute` of it the next statement would take the empty result for its own.
-- The last statement gets a marker as well. The first form left it out, and a constraint checked at the commit was then
-  blamed on a last `SET`.
-- A statement that names `server_version_num` itself gets `SHOW max_index_keys` as its marker, so its own row does not
-  pass for one.
-- The rows a first-row read leaves are read before the statement counts as done: an error among them is still its own.
+- A read whose turn comes while the reader stands on a later statement's result, or on none, returned no rows: FR-009's
+  error, and it names that statement.
+- The rows a first-row read leaves are read before the reader moves on: an error among them is still its own.
+- The failed statement is named before the reader is disposed, because disposing it reads on.
 - `Failed` is set only for an error the server gave (a `SqlState`, also inside the cancellation) or a timeout. A lost
-  connection has neither, nor has a value the driver cannot bind, which fails before anything is sent; and the class `57P`, the server's farewell to a connection it ends, does not count.
+  connection has neither, nor has a value the driver cannot bind, which fails before anything is sent; and the class `57P`,
+  the server's farewell to a connection it ends, does not count.
+- A text that is only a comment gets an `EmptyQueryResponse` and never completes. A read after it throws and gets no other
+  statement's rows.
 
-An alternative would be to ask Npgsql for a public way to see which statement a result belongs to. It would remove the
-marker, and is worth an issue there.
+The first form sent a marker, `SHOW server_version_num`, after statements that ADO.NET alone cannot tell to be done
+(ADR-0263, rejected alternatives).
 
 ## Transactions, errors, cancellation
 
@@ -96,7 +90,7 @@ marker, and is worth an issue there.
 `SqlStatementBatch.CreateBatchToRun` is on the branch of ADR-0260 and not on `main`. The claim sends `BEGIN ISOLATION
 LEVEL READ COMMITTED`, a lock with the renewal, the claim and `COMMIT`, and reads two results by hand. On the public form
 these are `Execute`, `QueryValueOrDefault`, `Query` and `Execute` on a session the claim opens for itself. A failure leaves
-that session's connection in a failed transaction, which the pool resets, as today. It costs one marker, after `BEGIN`.
+that session's connection in a failed transaction, which the pool resets, as today.
 The page tells applications not to do this; the framework needs it because it names the isolation level in one round trip.
 
 ## Places in the packages that could follow
@@ -162,7 +156,7 @@ before it was on `main`.
 | FR-009, FR-010 | an `UPDATE` without `RETURNING` read as rows, two reads of one type after it; `Execute` of a `SELECT` before and after reads |
 | FR-011, FR-012, FR-017 | in a unit of work that commits and one that fails; outside one with a failing last statement; cancelled during `pg_sleep` |
 | FR-014, FR-015, FR-016 | a failure at each position, after `SET`, while rows are read, and of a deferred constraint; a deadlock through the pipeline; no bound value in any text |
-| FR-019 | a listener on both databases; no marker in what it sees |
+| FR-019 | a listener on both databases |
 | FR-020 | `PostgreSqlTenantRowPolicyTests` with a batch in two tenants on one pooled connection; the tenant store tests |
 | FR-021, FR-022 | generator and analyzer tests, and the incremental cache test |
 | FR-025 | the SQLite class, with a read that fails after a write |

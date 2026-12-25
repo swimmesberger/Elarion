@@ -6,6 +6,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Paging;
 using Elarion.Pipeline;
 using Elarion.Sql;
+using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Services;
 using Npgsql;
@@ -65,7 +66,7 @@ public sealed class PostgreSqlBatchTests(PostgreSqlBatchFixture fixture)
     protected override string SkipReason => fixture.SkipReason;
 
     private protected override SqlSession NewSession() {
-        return new SqlSession(new DataSourceSqlDatabase(fixture.DataSource));
+        return new SqlSession(new DataSourceSqlDatabase(fixture.DataSource, PostgreSqlBatchDriver.Instance));
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Elarion.Sql", "ELSQL042",
@@ -99,6 +100,33 @@ public sealed class PostgreSqlBatchTests(PostgreSqlBatchFixture fixture)
         });
 
         spans.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task EverySessionOfADatabaseWithTheDriver_SendsABatchAsOne() {
+        SkipUnlessAvailable();
+        var driver = PostgreSqlBatchDriver.Instance;
+        var database = new DataSourceSqlDatabase(fixture.DataSource, driver);
+        var catalog = new DataSourceCatalogDatabase(fixture.DataSource, driver);
+        await using var opened = await database.OpenSessionAsync(Ct);
+        await using var begun = await opened.BeginTransactionAsync(cancellationToken: Ct);
+        await using var transaction = await database.BeginTransactionAsync(Ct);
+        await using var onCatalog = await catalog.OpenSessionAsync(Ct);
+        await using var inCatalog = await catalog.BeginTransactionAsync(Ct);
+        await using var connection = await fixture.DataSource.OpenConnectionAsync(Ct);
+
+        foreach (ISqlStatementSession session in new ISqlStatementSession[] {
+                     opened, begun, transaction, onCatalog, inCatalog, connection.AsSqlSession(batchDriver: driver)
+                 }) {
+            var spans = await SpansAsync(async () => {
+                var batch = session.CreateBatch();
+                batch.QueryValue<int>($"SELECT 1");
+                batch.QueryValue<int>($"SELECT 2");
+                await batch.RunAsync(Ct);
+            });
+
+            spans.Should().ContainSingle();
+        }
     }
 
     [Fact]
@@ -207,6 +235,52 @@ public sealed class PostgreSqlBatchTests(PostgreSqlBatchFixture fixture)
 
         await run.Should().ThrowAsync<PostgresException>();
         batch.Failed!.Position.Should().Be(failing);
+    }
+
+    // A statement the driver prepared answers without the messages of its first runs.
+    [Fact]
+    public async Task PreparedStatements_AreMatchedLikeNewOnes() {
+        SkipUnlessAvailable();
+        await using var source = NpgsqlDataSource.Create(
+            fixture.ConnectionString + ";Max Auto Prepare=20;Auto Prepare Min Usages=2");
+        await using var session = new SqlSession(new DataSourceSqlDatabase(source, PostgreSqlBatchDriver.Instance));
+        for (var i = 0; i < 6; i++) {
+            var batch = session.CreateBatch();
+            var update = batch.Execute($"UPDATE batch_rows SET amount = 1 WHERE false");
+            var none = batch.QueryValues<int>($"UPDATE batch_rows SET amount = 1 WHERE false RETURNING amount");
+            batch.Execute($"SET application_name = 'batch'");
+            var empty = batch.QueryValues<int>($"SELECT 1 WHERE false");
+            var value = batch.QueryValue<int>($"SELECT {i}");
+            await batch.RunAsync(Ct);
+
+            (update.Value, value.Value).Should().Be((0, i));
+            none.Value.Should().BeEmpty();
+            empty.Value.Should().BeEmpty();
+
+            var failing = session.CreateBatch();
+            failing.Execute($"UPDATE batch_rows SET amount = 1 WHERE false");
+            failing.QueryValues<int>($"SELECT 1 WHERE false");
+            var wrong = failing.QueryValue<int>($"SELECT 1/(1 - g) FROM generate_series(1, 1) AS g");
+            failing.QueryValue<int>($"SELECT 1");
+            var run = () => failing.RunAsync(Ct);
+            await run.Should().ThrowAsync<PostgresException>();
+            failing.Failed.Should().BeSameAs(wrong);
+        }
+    }
+
+    // PostgreSQL never says that a text without a statement is complete: a read after it fails and gets no other's rows.
+    [Fact]
+    public async Task AfterATextThatIsOnlyAComment_AReadThrows() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        var batch = session.CreateBatch();
+        batch.Execute($"-- nothing");
+        batch.QueryValue<int>($"SELECT 1");
+        batch.QueryValue<int>($"SELECT 2");
+
+        var run = () => batch.RunAsync(Ct);
+
+        await run.Should().ThrowAsync<InvalidOperationException>().WithMessage("*tatement 2*");
     }
 
     // The rows a first-row read leaves unread are still its own: an error among them is not the next statement's.
@@ -426,7 +500,7 @@ public sealed class PostgreSqlBatchTests(PostgreSqlBatchFixture fixture)
     public async Task TheCommandTimeout_CountsForTheWholeBatch_AndNamesTheStatementThatRan() {
         SkipUnlessAvailable();
         await using var source = NpgsqlDataSource.Create(fixture.ConnectionString + ";Command Timeout=2");
-        await using var session = new SqlSession(new DataSourceSqlDatabase(source));
+        await using var session = new SqlSession(new DataSourceSqlDatabase(source, PostgreSqlBatchDriver.Instance));
         var batch = session.CreateBatch();
         batch.QueryValue<int>($"SELECT 1 FROM pg_sleep(1.4)");
         var second = batch.QueryValue<int>($"SELECT 2 FROM pg_sleep(1.4)");
@@ -482,5 +556,20 @@ public sealed class PostgreSqlBatchTests(PostgreSqlBatchFixture fixture)
 
         add.Should().Throw<ArgumentNullException>().WithParameterName("amounts");
         await batch.RunAsync(Ct);
+    }
+}
+
+/// <summary>
+/// Spec 0103 on PostgreSQL without a batch driver: the shared scenarios hold when the statements run one after another.
+/// </summary>
+[Trait("Category", "Integration")]
+public sealed class PostgreSqlBatchWithoutDriverTests(PostgreSqlBatchFixture fixture)
+    : SqlBatchTests, IClassFixture<PostgreSqlBatchFixture> {
+    protected override bool IsAvailable => fixture.IsAvailable;
+
+    protected override string SkipReason => fixture.SkipReason;
+
+    private protected override SqlSession NewSession() {
+        return new SqlSession(new DataSourceSqlDatabase(fixture.DataSource));
     }
 }
