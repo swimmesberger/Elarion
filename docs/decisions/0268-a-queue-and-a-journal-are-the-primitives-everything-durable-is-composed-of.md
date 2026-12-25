@@ -333,8 +333,23 @@ Bad:
 job waits under to the primitive, and **consumer** from events to both primitives, when each is built. *Slice* and *step*
 stay internal. "Stream" is avoided: the glossary has *ordered stream* and *migration stream*.
 
+## What the first slice answered
+
+One queue, a batch handler and a small job layer were built through .NET on 2026-12-25, before the rest.
+
+- **Attempts, when a batch kills its process.** The claim counts the attempt. A message whose worker died runs in a call of
+  its own, after the second death one at a time per node, and after the third it is dead whatever attempts are left. In two
+  runs of 5,000 messages with 3 deadly ones, nine processes died; no message was lost or handled twice. The price is that
+  kills from outside count too: with a node killed every 1.5 seconds, 25 of 20,000 healthy messages were declared dead.
+- **`Batch<T>` in the pipeline and the generators.** The pipeline takes it as it is. The generator needs one rule: a request
+  that is a queue's message, or a batch of one, gets a transaction.
+- **A layer on the public API.** A job layer that runs generated `[Job]` handlers needs no internals. It has to put its
+  command into the message: reading it from the record cost 13 % at one node.
+
+A job as message and record ran at 90 % of the job store's rate on three nodes (3,464 against 3,832 a second) and at the
+same rate on one. The slice did less than the job store does, so this is an upper bound. Batches of 64 reached 79,130 a
+second on one node.
+
 ## Open questions
 
-1. How do attempts count when a batch kills its process? It has to count for all of its messages, or it comes back for ever.
-2. How many slices by default? Ten idle nodes answer it.
-3. Can the pipeline and its generators take `Batch<T>` without a special case? To be tried first in step 1.
+1. How many slices by default? Ten idle nodes answer it.
