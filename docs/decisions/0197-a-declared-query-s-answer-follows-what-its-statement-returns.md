@@ -7,7 +7,8 @@ status: stable
 # ADR-0197: A declared query's answer follows what its statement returns
 
 - Status: Accepted
-- Date: 2026-12-12
+- Date: 2026-12-12, reworded 2026-12-25: a method answers `SqlQuery<T>` where it answered `Task<T>` (ADR-0194, point 8);
+  what `T` may be is unchanged
 - Supersedes: [ADR-0196](0196-a-declared-query-that-reads-rows-cannot-answer-rows-changed.md) (its rule that `int` is
   always the rows changed, and its rejection of single values)
 - Related:

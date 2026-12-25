@@ -21,7 +21,7 @@ changed. A developer who wants one value (a sum, a count, an id from `RETURNING`
 response has no declared form: they fall back to the interpolated `QueryValueAsync<T>` (spec 0048), whose text is
 composed on every call and whose types are checked only when it runs, or write a SQL record only to copy it into the
 response. A developer who declared
-`SqlQuery<int>` over a `SELECT` got -1 (fixed as the build error `ELSQL074` by ADR-0196). With this change the answer
+`int` as the answer over a `SELECT` got -1 (fixed as the build error `ELSQL074` by ADR-0196). With this change the answer
 follows what the statement returns, as in Micronaut Data and Room: a statement that returns rows is read into the
 answer the method declares, whether a SQL record, a single value or a plain row type; a statement that changes rows
 answers the rows changed as `int`; and any statement can run without an answer. Where the schema snapshot describes

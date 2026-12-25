@@ -177,8 +177,8 @@ var open = batch.Add(OpenOrders(id));
   the scope belongs to and the row-level security of the tenant.
 - **FR-021**: A fixed-text statement added to a batch MUST be described by `db snapshot` and checked by the build as one
   passed to the session is, `ELSQL068` included.
-- **FR-022**: The build SHOULD warn about a batch that is created and neither run, returned nor passed on. Passing it to a
-  declared query adds a statement to it, and does not count as passing it on.
+- **FR-022**: The build SHOULD warn about a batch that is created and neither run, returned nor passed on. Adding a
+  statement or a declared query to it does not run it.
 - **FR-023**: The tier MUST add no span or metric of its own for a batch; the observability section SHOULD say what the
   provider's own show for one.
 

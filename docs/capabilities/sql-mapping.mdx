@@ -466,7 +466,7 @@ PostgreSQL, once a few calls left every filter out, keeps a plan that scans the 
 the generator folds each **optional filter** when the project builds
 ([spec 0044](https://github.com/swimmesberger/Elarion/blob/main/specs/0044-sql-query-variants.md)): for every
 combination of its parameters being null or not it writes a **query variant**, the SQL with each filter replaced by
-`(TRUE)` or by its condition in parentheses, and the call runs the variant its values choose. A call with `author`
+`(TRUE)` or by its condition in parentheses, and the variant the values choose runs. A call with `author`
 set and `title` null runs `WHERE (TRUE) AND (author = @author)`, which the database plans with the index on
 `author`.
 

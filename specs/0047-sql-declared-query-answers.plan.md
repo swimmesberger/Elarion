@@ -7,6 +7,10 @@ status: stable
 ---
 # Plan 0047: what a declared query answers
 
+This plan describes the first form, whose generated method ran the query. Since 2026-12-25 the method answers a
+`SqlQuery<T>`, and choosing the variant, binding, refusing and running are in `SqlQueryDefinition`
+([plan 0043](0043-sql-declared-queries.plan.md#state)).
+
 How [spec 0047](0047-sql-declared-query-answers.md) is built. The decision is
 [ADR-0197](../docs/decisions/0197-a-declared-query-s-answer-follows-what-its-statement-returns.md). It builds on
 ADR-0196 (`ELSQL074`, the verb read in `LexDeclaredQuery`) and on spec 0048 (`QueryValueAsync<T>`, and the read each

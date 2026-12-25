@@ -119,7 +119,7 @@ A record `ProjectRow` marked `[SqlTenantScoped]` over the table `projects`.
   `RunAsync(query, cancellationToken)` on any session a statement of the SQL tier runs on, or be added to a statement
   batch (spec 0103), and MUST be runnable more than once.
 - **FR-004**: Every parameter MUST be of a type a SQL record column binds as one value: a scalar the tier maps,
-  an enum, a type with a SQL converter, or a nullable one of these.
+  an enum, a type with a SQL converter, or a nullable one of these; or, since spec 0102, a collection of such values.
 - **FR-005**: The SQL MUST be the attribute's constant string, sent as written apart from its placeholders, each
   placeholder `@name` naming a parameter of the method by its exact spelling; a name MAY appear more than once.
 - **FR-006**: A `[SqlQuery]` method MUST answer `SqlQuery<List<T>>`, `SqlQuery<T?>` or `SqlQuery<int>`, where `T` is a
@@ -149,16 +149,17 @@ A record `ProjectRow` marked `[SqlTenantScoped]` over the table `projects`.
 - **FR-018**: A declared query over the table of a `[SqlTenantScoped]` record that never names its tenant column MUST
   be reported with `ELSQL068`, and `[SuppressMessage("Elarion.Sql", "ELSQL068")]` on the method MUST suppress it.
 - **FR-019**: A declared query MUST work in an application published with NativeAOT, without trim or AOT warnings.
-- **FR-022**: The values, and with them the query variant (spec 0044), MUST be taken when the method is called: changing
-  a collection other than an array afterwards MUST NOT change what is bound.
-- **FR-023**: The build MUST report `ELSQL079` as a warning where a member calls a `[SqlQuery]` method and neither runs
-  what it answers, adds it to a batch, returns it nor passes it on.
 - **FR-020**: Declared queries SHOULD be documented as kept in the handler that runs them, or in its module when
   several handlers run them, and not behind an interface.
 - **FR-021**: The build MUST report `ELSQL074` as an error for a method whose answer does not fit what its main
   statement returns, as spec 0047 specifies (FR-001 to FR-006 there); an `int` over a statement that reads rows answers
   the value it reads. (It read: `ELSQL074` for any `int` over a statement whose main verb is `SELECT`, `VALUES` or
   `TABLE`.)
+- **FR-022**: The values, and with them the query variant (spec 0044), MUST be taken when the method is called: changing
+  a collection other than an array afterwards MUST NOT change what is bound.
+- **FR-023**: The build MUST report `ELSQL079` as a warning where a member calls a `[SqlQuery]` method and does nothing
+  with what it answers, or only initializes a local with it that is never used. Discarding it with `_ =` says that this is
+  meant and is not reported.
 
 ## Success criteria
 
@@ -177,8 +178,8 @@ A record `ProjectRow` marked `[SqlTenantScoped]` over the table `projects`.
 - A list of values for `IN` and a flattened value object as a parameter. An array parameter came with
   [spec 0102](0102-sql-declared-query-arrays.md).
 - Optional filters, sorting, paging, row locks and any other part chosen when the query runs.
-- Row types written from the statement's description, a scalar answer other than the row count, and streaming rows
-  (`IAsyncEnumerable<T>`).
+- Row types written from the statement's description, and streaming rows (`IAsyncEnumerable<T>`). Single values and plain
+  row types as answers came with [spec 0047](0047-sql-declared-query-answers.md).
 - Generated fragments inside the SQL (`Order.Select`, `Order.Table`, column tokens) and interpolation holes.
 - A code fix that turns an interpolated statement into a declared query.
 - Call-site interception of the tier's query methods.

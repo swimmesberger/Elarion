@@ -71,6 +71,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
     [InlineData("SqlQuery<List<string?>>", "SELECT notes FROM devices WHERE name = @id", "ReadValuesAsync<string?>(__reader, true, __cancellation)")]
     [InlineData("SqlQuery<List<long?>>", "SELECT length(notes) FROM devices WHERE name = @id", "ReadValuesAsync<long?>(__reader, true, __cancellation)")]
     [InlineData("SqlQuery<DeviceKind>", "SELECT 'Sensor' WHERE @id IS NOT NULL", "ReadValueAsync<global::Sample.Domain.DeviceKind>(__reader, false, __cancellation)")]
+    [InlineData("SqlQuery<DeviceKind?>", "SELECT notes FROM devices WHERE device_id = @id", "ReadValueAsync<global::Sample.Domain.DeviceKind?>(__reader, true, __cancellation)")]
     // A RETURNING of the main statement returns rows: an int is the value returned, not the rows changed (FR-021).
     [InlineData("SqlQuery<int>", "DELETE FROM devices WHERE device_id = @id RETURNING length(name)", "ReadValueAsync<int>(__reader, false, __cancellation)")]
     [InlineData("SqlQuery<string>", "INSERT INTO devices (device_id, name) VALUES (@id, 'x') RETURNING device_id", "ReadValueAsync<string>(__reader, false, __cancellation)")]
@@ -276,6 +277,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
     [InlineData("SqlQuery<int?>", "DELETE FROM devices WHERE device_id = @id", "a DELETE without RETURNING")]
     [InlineData("SqlQuery<List<Device>>", "UPDATE devices SET name = (SELECT name FROM devices WHERE device_id = @id)", "an UPDATE without RETURNING")]
     [InlineData("SqlQuery<Device?>", "WITH x AS (SELECT @id AS id) DELETE FROM devices WHERE device_id IN (SELECT id FROM x)", "a DELETE without RETURNING")]
+    [InlineData("SqlQuery<int>", "SET search_path TO @id", "a SET, which neither returns rows nor changes them")]
     [InlineData("SqlQuery<int>", "CALL archive_devices(@id)", "a CALL, which neither returns rows nor changes them")]
     [InlineData("SqlQuery<List<string>>", "CALL archive_devices(@id)", "a CALL, which neither returns rows nor changes them")]
     public void AnAnswerThatDoesNotFitWhatTheStatementReturns_IsELSQL074(string answer, string sql, string expected) {
