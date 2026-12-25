@@ -994,8 +994,9 @@ public sealed partial class SqlRecordMapperGenerator {
 
         var hint = (query.Namespace.Length > 0 ? query.Namespace + "." : "")
                    + string.Join(".", query.Types.Select(static t => t.Name)) + ".";
-        // A file per method, its parameter types in the name: overloads of one name are separate declared queries.
-        context.AddSource(Sanitize(hint) + QualifiedName(query) + ".SqlQuery.g.cs",
+        // A file per method, its parameter types in the name: overloads of one name are separate declared queries. The dots
+        // stay, so 'Invoice.ExportCount' and 'InvoiceExport.Count' are two files; a type parameter list is no file name.
+        context.AddSource(hint.Replace('<', '-').Replace('>', '-').Replace(", ", "-") + QualifiedName(query) + ".SqlQuery.g.cs",
             SourceText.From(builder.ToString(), Encoding.UTF8));
     }
 
@@ -1129,12 +1130,15 @@ public sealed partial class SqlRecordMapperGenerator {
               + $"{(answer.Cardinality == QueryCardinality.OneOrNone ? "true" : "false")}, __cancellation)";
     }
 
-    // The method and its parameter types as one identifier, which tells overloads of one name apart.
+    // The method, its parameter types and their number as one identifier, which no other method of its type has: 'Foo(int)'
+    // is not 'Foo_Int()', nor is it another overload.
     private static string QualifiedName(DeclaredQueryModel query) {
-        if (query.Parameters.Count == 0) return query.Name;
+        var name = new StringBuilder(query.Name);
+        foreach (var parameter in query.Parameters)
+            name.Append('_').Append(Sanitize(
+                parameter.TypeFqn.Replace("global::", "").Replace("?", "Nullable").Replace("[]", "Array")));
 
-        return query.Name + "_" + Sanitize(string.Join("_", query.Parameters.Select(static p =>
-            p.TypeFqn.Replace("global::", "").Replace("?", "Nullable").Replace("[]", "Array"))));
+        return name.Append('_').Append(query.Parameters.Count.ToString(CultureInfo.InvariantCulture)).ToString();
     }
 
     /// <summary>The value a parameter binds, as an interpolated statement binds it.</summary>

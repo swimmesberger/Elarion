@@ -63,7 +63,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
             .And.Contain(
                 "\"SELECT device_id, name, notes FROM devices WHERE name = $1 OR device_id = $2 OR notes = $1\",")
             .And.Contain("private static partial global::Elarion.Sql.SqlQuery<global::System.Collections.Generic.List<global::Sample.Domain.Device>> ByName(string id, string name) {")
-            .And.Contain("(__ByName_StringString.Definition, [id, name]);")
+            .And.Contain("(__ByName_String_String_2.Definition, [id, name]);")
             .And.Contain("ReadAllAsync<global::Sample.Domain.Device>(__reader, __cancellation)")
             // One parameter per name, in the order the positional text numbers them.
             .And.Contain("[1, 0]),");
@@ -152,7 +152,36 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
               """), Snapshot());
 
         errors.Should().BeEmpty();
-        generated.Should().Contain("(__All.Definition, []);");
+        generated.Should().Contain("(__All_0.Definition, []);");
+    }
+
+    [Fact]
+    public void MethodsWhoseNamesAndTypesRunTogether_AreSeparateQueries() {
+        var (errors, generated) = Compile(Records + """
+            public static partial class Device_ {
+                [SqlQuery("DELETE FROM devices WHERE name = @id")]
+                public static partial SqlQuery<int> Drop(string id);
+
+                [SqlQuery("DELETE FROM devices")]
+                public static partial SqlQuery<int> Drop_String();
+
+                [SqlQuery("DELETE FROM devices")]
+                public static partial SqlQuery<int> LogDrop();
+
+                public static partial class Log {
+                    [SqlQuery("DELETE FROM devices")]
+                    public static partial SqlQuery<int> Drop();
+                }
+            }
+
+            public static partial class Device_Log {
+                [SqlQuery("DELETE FROM devices")]
+                public static partial SqlQuery<int> Drop();
+            }
+            """, Snapshot());
+
+        errors.Should().BeEmpty();
+        generated.Split("SqlQueryDefinition<int> Definition").Should().HaveCount(6);
     }
 
     [Fact]
