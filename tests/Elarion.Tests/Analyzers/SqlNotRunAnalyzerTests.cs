@@ -9,10 +9,10 @@ using Xunit;
 namespace Elarion.Tests.Analyzers;
 
 /// <summary>
-/// Covers ELSQL079 (<see cref="SqlBatchNotRunAnalyzer"/>): a statement batch a member creates and neither runs, returns
-/// nor passes on.
+/// Covers ELSQL079 (<see cref="SqlNotRunAnalyzer"/>): a statement batch a member creates, and a declared query
+/// it calls, that it neither runs, returns nor passes on.
 /// </summary>
-public sealed class SqlBatchNotRunAnalyzerTests {
+public sealed class SqlNotRunAnalyzerTests {
     private const string Preamble =
         """
         using System;
@@ -26,7 +26,8 @@ public sealed class SqlBatchNotRunAnalyzerTests {
             private static SqlBatch? _kept;
             private static void Add(SqlBatch batch) { }
             [SqlQuery("DELETE FROM t WHERE id = @id")]
-            private static SqlBatchResult<int> Delete(this SqlBatch batch, int id) => null!;
+            private static SqlQuery<int> Delete(int id) => default;
+            private static void Keep(SqlQuery<int> query) { }
 
         """;
 
@@ -38,10 +39,9 @@ public sealed class SqlBatchNotRunAnalyzerTests {
     [InlineData("""var batch = db.CreateBatch(); batch.Execute($"DELETE FROM t"); Console.WriteLine(batch.Failed);""")]
     [InlineData("""db.CreateBatch().Execute($"DELETE FROM t");""")]
     [InlineData("db.CreateBatch();")]
-    // A declared query adds its statement to the batch it is passed (FR-022).
-    [InlineData("var batch = db.CreateBatch(); Delete(batch, 1);")]
-    [InlineData("var batch = db.CreateBatch(); batch.Delete(1);")]
-    [InlineData("Delete(db.CreateBatch(), 1);")]
+    // Adding a declared query runs it no more than adding a statement does.
+    [InlineData("var batch = db.CreateBatch(); batch.Add(Delete(1));")]
+    [InlineData("db.CreateBatch().Add(Delete(1));")]
     public async Task Flags_ABatchThatIsNeverRun(string body) {
         var flagged = (await AnalyzeAsync(body)).Should().ContainSingle().Subject;
 
@@ -58,12 +58,40 @@ public sealed class SqlBatchNotRunAnalyzerTests {
     [InlineData("""var batch = db.CreateBatch(); Func<Task> run = () => batch.RunAsync(ct); await run();""")]
     [InlineData("""var batch = db.CreateBatch(); await Run(); async Task Run() { await batch.RunAsync(ct); }""")]
     [InlineData("var batch = db.CreateBatch(); Add(batch);")]
-    [InlineData("var batch = db.CreateBatch(); batch.Delete(1); await batch.RunAsync(ct);")]
+    [InlineData("var batch = db.CreateBatch(); batch.Add(Delete(1)); await batch.RunAsync(ct);")]
     [InlineData("var batch = db.CreateBatch(); _kept = batch;")]
     [InlineData("_kept = db.CreateBatch();")]
     [InlineData("Add(db.CreateBatch());")]
     [InlineData("await db.CreateBatch().RunAsync(ct);")]
     public async Task Ignores_ABatchThatRuns_OrLeavesTheMembersSight(string body) {
+        (await AnalyzeAsync(body)).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Delete(1);", "Delete(1)")]
+    [InlineData("Handlers.Delete(1);", "Handlers.Delete(1)")]
+    [InlineData("var delete = Delete(1);", "Delete(1)")]
+    [InlineData("SqlQuery<int> delete = (Delete(1));", "Delete(1)")]
+    [InlineData("foreach (var id in new[] { 1, 2 }) Delete(id);", "Delete(id)")]
+    public async Task Flags_ADeclaredQueryThatIsNeverRun(string body, string call) {
+        var flagged = (await AnalyzeAsync(body)).Should().ContainSingle().Subject;
+
+        flagged.Id.Should().Be("ELSQL079");
+        flagged.Severity.Should().Be(DiagnosticSeverity.Warning);
+        flagged.GetMessage().Should().Contain("'Delete'").And.Contain("db.RunAsync(Delete(");
+        flagged.Location.SourceTree!.GetText(TestContext.Current.CancellationToken)
+            .ToString(flagged.Location.SourceSpan).Should().Be(call);
+    }
+
+    [Theory]
+    [InlineData("await db.RunAsync(Delete(1), ct);")]
+    [InlineData("var delete = Delete(1); await db.RunAsync(delete, ct);")]
+    [InlineData("var batch = db.CreateBatch(); var delete = Delete(1); batch.Add(delete); await batch.RunAsync(ct);")]
+    [InlineData("var delete = Delete(1); Keep(delete);")]
+    [InlineData("Keep(Delete(1));")]
+    [InlineData("Func<SqlQuery<int>> delete = () => Delete(1); await db.RunAsync(delete(), ct);")]
+    [InlineData("_ = Delete(1);")]
+    public async Task Ignores_ADeclaredQueryThatRuns_OrLeavesTheMembersSight(string body) {
         (await AnalyzeAsync(body)).Should().BeEmpty();
     }
 
@@ -85,14 +113,14 @@ public sealed class SqlBatchNotRunAnalyzerTests {
         var source = "#nullable enable\n" + Preamble
             + "public static async Task Handle(ISqlSession db, CancellationToken ct) {\n" + body + "\n}\n" + members + "\n}\n";
         var syntaxTree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Preview));
-        var compilation = CSharpCompilation.Create("SqlBatchNotRunAnalyzerTests", [syntaxTree], CreateMetadataReferences(),
+        var compilation = CSharpCompilation.Create("SqlNotRunAnalyzerTests", [syntaxTree], CreateMetadataReferences(),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
         compilation.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
             .Should().BeEmpty();
 
-        return await compilation.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new SqlBatchNotRunAnalyzer()))
+        return await compilation.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new SqlNotRunAnalyzer()))
             .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
     }
 

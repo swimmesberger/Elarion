@@ -92,18 +92,20 @@ return new Response(open.Value, balance.Value, contact.Value);
 
 ```csharp
 [SqlQuery("SELECT id, status, total FROM orders WHERE customer_id = @customerId")]
-private static partial SqlBatchResult<List<OrderRow>> OpenOrders(SqlBatch batch, CustomerId customerId);
+private static partial SqlQuery<List<OrderRow>> OpenOrders(CustomerId customerId);
+
+var open = batch.Add(OpenOrders(id));
 ```
 
-- Given a declared query whose method takes a batch, when the method is called, then it adds its statement and sends
-  nothing, and once the batch has run its result holds what the same query declared on the session would have answered.
-- Given such a query with an optional filter, when it is added with and without the value, then each time the query
+- Given a declared query, when it is added to a batch, then nothing is sent, and once the batch has run its result holds
+  what the same query run on the session would have answered.
+- Given a declared query with an optional filter, when it is added with and without the value, then each time the query
   variant of the values it was called with runs.
-- Given a list passed to such a query and changed before the batch runs, when the batch runs, then the statement binds
+- Given a list passed to a declared query and changed before the batch runs, when the batch runs, then the statement binds
   what the list held at the call.
-- Given such a query whose SQL names a column that does not exist, when the project builds against a schema snapshot, then
+- Given a declared query whose SQL names a column that does not exist, when the project builds against a schema snapshot, then
   the build fails as it does for the same query on the session.
-- Given a batch that is only passed to declared queries and never run, when the project builds, then it reports the
+- Given a batch to which only declared queries are added and that never runs, when the project builds, then it reports the
   warning of a batch that is never run.
 
 ### Run on SQLite (P2)
@@ -193,17 +195,15 @@ private static partial SqlBatchResult<List<OrderRow>> OpenOrders(SqlBatch batch,
 
 ### Declared queries
 
-- **FR-028**: A method with `[SqlQuery]` MAY take a `SqlBatch` as its first parameter instead of the session. Calling it
-  MUST add its statement to that batch and MUST NOT use the connection.
-- **FR-029**: Such a method MUST answer `SqlBatchResult<T>`, where `T` is what the method on the session answers in its
-  task, or `SqlBatchResult` where that task has no result. It MUST NOT take a `CancellationToken`, which belongs to
-  `RunAsync`. The build MUST refuse any other pairing of first parameter and answer, and say what to write.
-- **FR-030**: Everything else a declared query offers MUST hold in a batch as it does on the session: the types of its
+- **FR-028**: `SqlBatch` MUST offer `Add`, which takes what a declared query's method answers, a `SqlQuery<T>` or a
+  `SqlQuery`, adds its statement and MUST NOT use the connection. The same declaration MUST run on the session.
+- **FR-029**: `Add` MUST answer `SqlBatchResult<T>` for a `SqlQuery<T>`, and `SqlBatchResult` for a `SqlQuery`.
+- **FR-030**: Everything a declared query offers MUST hold in a batch as it does on the session: the types of its
   parameters and its answer, array parameters, optional filters, its checks at build time and its description by
   `db snapshot`. FR-005 to FR-020 and FR-025 apply to it as to any statement of a batch. On a provider without arrays, a
   query with an array parameter MUST make the run throw `NotSupportedException` before any statement runs.
-- **FR-031**: The values, and with them the query variant, MUST be taken when the method is called: changing a collection
-  other than an array afterwards MUST NOT change what is bound.
+- **FR-031**: The values a statement of the batch binds MUST be those the declared query's method took when it was called
+  (spec 0043, FR-022).
 
 ## Success criteria
 
@@ -217,8 +217,6 @@ private static partial SqlBatchResult<List<OrderRow>> OpenOrders(SqlBatch batch,
 ## Out of scope
 
 - The generated statements in a batch: by key, `InsertAsync`, by keys and the tenant's rows; the plan says what each needs.
-- One declared query that runs both ways. A query needed on the session and in a batch is declared twice, with its SQL in
-  a constant.
 - An isolation level for a batch. An application that needs one opens a transaction at that level and runs the batch in
   it, for one round trip more.
 - Statements that go on after one failed, each committed by itself.

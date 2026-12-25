@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0263: Statements share a round trip through a batch with typed results"
-description: "The SQL tier gets a public statement batch: db.CreateBatch() collects hand-written statements and declared queries, each answers a SqlBatchResult<T>, and RunAsync sends them in one round trip in the session's transaction or as one of its own; the provider's exception is thrown unchanged and batch.Failed names the statement; results are matched to statements through ADO.NET alone, with a marker statement where it cannot tell; SQLite runs the statements one by one. A reader over several results, a tuple of queries, a public DbBatch, an isolation level, a declared query that runs both ways and a wrapping exception rejected."
+description: "The SQL tier gets a public statement batch: db.CreateBatch() collects hand-written statements and declared queries, each answers a SqlBatchResult<T>, and RunAsync sends them in one round trip in the session's transaction or as one of its own; the provider's exception is thrown unchanged and batch.Failed names the statement; results are matched to statements through ADO.NET alone, with a marker statement where it cannot tell; SQLite runs the statements one by one. A reader over several results, a tuple of queries, a public DbBatch, an isolation level, a batch form of a declared query's method and a wrapping exception rejected."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-23T22:00:00Z }
 status: stable
 ---
@@ -9,9 +9,8 @@ status: stable
 
 - Status: Accepted (2026-12-23)
 - Date: 2026-12-23
-- Amends: [ADR-0194](0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md), whose method took the session as
-  its first parameter only
-- Related: [ADR-0058](0058-aot-sql-row-mapping.md) (the SQL tier),
+- Related: [ADR-0194](0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md) (declared queries),
+  [ADR-0058](0058-aot-sql-row-mapping.md) (the SQL tier),
   [ADR-0138](0138-a-concurrency-failure-has-a-default-answer.md) (concurrency failures),
   [ADR-0157](0157-rows-and-children-are-loaded-by-keys.md) (related rows),
   [ADR-0179](0179-many-rows-are-inserted-in-one-statement-per-chunk.md) (many rows),
@@ -73,10 +72,11 @@ Run against PostgreSQL 18.7 with Npgsql 10.0.3, and Microsoft.Data.Sqlite 11.0.0
 
 2. **Hand-written statements and declared queries.** Interpolated statements and `SqlStatement` cover every place found.
    But the tier tells applications to declare a query whose text is fixed (ADR-0194), and a batch must not force them off
-   that form. A declared query says in its signature how it runs: its method takes the `SqlBatch` first and answers a
-   `SqlBatchResult<T>`, where the method on the session takes the session and answers a `Task<T>`. The parameters, the
-   optional filters and the checks at build time are the same. The values are read at the call, not at the run, as an
-   interpolated statement reads them; only an array may be bound without a copy, as `SqlArray.Of` binds one.
+   that form. What a declared query's
+   method answers is a value the caller runs on the session or adds with `batch.Add` (ADR-0194, point 8), so one
+   declaration serves both. Its parameters, optional filters and checks at build time are the same. The values are read
+   when its method is called, not at the run, as an interpolated statement reads them; only an array may be bound without a
+   copy, as `SqlArray.Of` binds one.
 
    The generated statements by key stay out. An update or delete by key can need a second statement to explain a miss,
    and an insert under a unique constraint needs a savepoint around it; they join later if an application asks.
@@ -124,7 +124,6 @@ Bad:
   write of rows.
 - A batch waits for its slowest statement before any result can be read, and holds all of them in memory.
 - An empty list costs the page's statement as well.
-- A query needed on the session and in a batch is declared twice, with its SQL in a constant.
 - The generator's list of method names grows, and it now looks at calls named `Query` and `Execute` in application code.
 
 ## Rejected alternatives
@@ -143,10 +142,9 @@ Bad:
 - **Results as tasks.** Awaiting one before the batch runs would wait for ever.
 - **Batching behind the scenes**, sending what was collected when the first result is read. A statement would run at a
   place that does not show it, which this tier avoids everywhere.
-- **A batch form of every declared query**, written by the generator beside the method on the session. One declaration
-  would serve both, but every query gets a second method that most never use, and no signature in the source shows it.
-- **Handing the batch a declared query**, `batch.Add(OpenOrders, id)`. A method group of a partial method runs its
-  statement when it is called, so the batch would need a second form of the method anyway.
+- **A declared query's method that takes the batch**, `SqlBatchResult<T> OpenOrders(SqlBatch batch, …)` beside the one on
+  the session. It was built first: the query's signature then says how it runs, and a query needed both ways is declared
+  twice.
 - **An isolation level on `RunAsync`.** It would save one round trip against opening a transaction, and needs a rollback
   after each failure and a rule for a batch inside a transaction of another level. It can be added without a break.
 - **An exception of our own around the provider's.** Every `catch (DbException)` and the framework's own classification

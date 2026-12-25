@@ -1487,9 +1487,10 @@ _Avoid_: list parameter, table-valued parameter, collection binding, bulk parame
 **Declared query**:
 A hand-written SQL statement declared as plain SQL with `@name` placeholders in `[SqlQuery]` on a `static partial`
 method, kept in the handler that runs it, whose body the generator writes: its text fixed at build time, its
-parameters bound by type, a collection as an array parameter, and what it answers following what its statement returns: rows read into a SQL record, a
-single value or a plain row type, the rows changed as `int`, or nothing. It is a fixed-text statement for the
-descriptions and their checks (ADR-0194, ADR-0197, spec 0043, spec 0047). Not a repository method: no interface, no query derived from a
+parameters bound by type, a collection as an array parameter. The method takes the values and answers a `SqlQuery<T>`,
+which the caller runs on a session or adds to a statement batch; `T` follows what the statement returns: rows read into a
+SQL record, a single value or a plain row type, the rows changed as `int`, or nothing. It is a fixed-text statement for
+the descriptions and their checks (ADR-0194, ADR-0197, spec 0043, spec 0047). Not a repository method: no interface, no query derived from a
 name.
 _Avoid_: repository method, named query, compiled query, query method, generated query
 
@@ -1514,7 +1515,7 @@ _Avoid_: catch-all predicate, conditional SQL, dynamic filter, optional paramete
 **Query variant**:
 One of the fixed texts the generator writes for a declared query with optional filters: the declared SQL with each
 optional filter replaced by `(TRUE)` or by its condition, for one combination of their parameters being null or not.
-The call runs the variant that matches its bound values; each is described and checked like a fixed-text statement
+The variant that matches the bound values runs; each is described and checked like a fixed-text statement
 (ADR-0194, spec 0044).
 _Avoid_: query permutation, SQL template, dynamic SQL, plan variant
 

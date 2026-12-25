@@ -234,7 +234,7 @@ public sealed partial class SqlRecordMapperGenerator {
         if (!fold) return (EquatableArray<string>.Empty, EquatableArray<QueryVariantModel>.Empty);
 
         var nullable = new HashSet<string>(parameters
-            .Where(static p => p is { Role: QueryParameterRole.Value, IsNullable: true })
+            .Where(static p => p.IsNullable)
             .Select(static p => p.Name), StringComparer.Ordinal);
         var (filters, notFolded) = FindOptionalFilters(sql, nullable);
         foreach (var name in notFolded)

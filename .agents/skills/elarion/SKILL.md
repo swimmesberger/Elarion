@@ -621,11 +621,12 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
 - **On the SQL tier, declare a query whose text is fixed; interpolate only a shape that varies.** Next to the handler
   that runs it (never a repository), on a `static partial` method of the `partial` class:
   `[SqlQuery("SELECT id, name FROM clients WHERE owner_id = @ownerId ORDER BY name")] private static partial
-  Task<List<Client>> OfOwnerAsync(ISqlStatementSession db, string ownerId, CancellationToken ct);`. Each `@name` binds
-  the parameter of that name. What it answers follows what the statement returns: rows as `List<T>`, `T` (exactly
-  one) or `T?` (one or none) of a SQL record, a single value (`Task<long>` over `SELECT count(*)`, `Task<OrderId>` over
+  SqlQuery<List<Client>> OfOwner(string ownerId);`, run with `await db.RunAsync(OfOwner(user.UserId), ct)`. The method
+  takes the values alone, never the session or a `CancellationToken`, and sends nothing by itself (`ELSQL079` when it is
+  called and not run). Each `@name` binds the parameter of that name. What it answers follows what the statement returns: rows as `List<T>`, `T` (exactly
+  one) or `T?` (one or none) of a SQL record, a single value (`SqlQuery<long>` over `SELECT count(*)`, `SqlQuery<OrderId>` over
   `INSERT … RETURNING id`) or the handler's own response type, read by column name; the rows changed as `int`; or no
-  result (`Task`). Don't write a SQL record only to copy it into a response. The build checks the text and the answer
+  result (`SqlQuery`). Don't write a SQL record only to copy it into a response. The build checks the text and the answer
   against the snapshot like any statement (`ELSQL069`–`ELSQL078`). An
   optional filter is declared too, as `(@author IS NULL OR author = @author)` with a nullable parameter: the generator
   writes one text per combination, each planned with its index; don't interpolate it, and don't write it another way.
@@ -649,8 +650,7 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   each other's answers go into `var batch = db.CreateBatch();`: `var open = batch.Query<Order>($"…");`,
   `var total = batch.QueryValue<long>($"…");`, `batch.Execute($"…");`, then `await batch.RunAsync(ct);` and only then
   `open.Value`, `total.Value`. The methods are the session's without `Async`; there is no generated key statement and no
-  `InsertAsync`. A fixed text is declared for a batch: a `[SqlQuery]` method that takes the `SqlBatch` first and answers
-  `SqlBatchResult<T>`, without a `CancellationToken`, called as `LatestOrders(batch, id)`. It joins the unit of work, and is all or nothing outside
+  `InsertAsync`. A declared query joins with `var latest = batch.Add(LatestOrders(id));`. The batch joins the unit of work, and is all or nothing outside
   one; `batch.Failed` names the statement that failed. Not for a statement that needs an earlier answer, nor for many
   rows. An offset page does this by itself. A batch that is never run does nothing (`ELSQL079`).
 - **On the SQL tier, write a selection with one call, never a loop of key statements.** `db.DeleteManyAsync(keys, ct)`,

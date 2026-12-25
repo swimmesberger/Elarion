@@ -54,34 +54,32 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
 
         """;
 
-    private const string RowsChangedCall = "return await global::Elarion.Sql.SqlDeclaredQueries.ExecuteAsync(__command, default)";
-
     [Theory]
-    [InlineData("Task<int>", "SELECT coalesce(count(*), 0)::integer FROM devices WHERE name = @id", "ReadValueAsync<int>(__command, false, default)")]
-    [InlineData("ValueTask<int>", "select count(*) from devices where name = @id", "ReadValueAsync<int>(__command, false, default)")]
-    [InlineData("Task<int>", "-- UPDATE devices\\n/* DELETE */ ((SELECT count(*) FROM devices WHERE name = @id))", "ReadValueAsync<int>(__command, false, default)")]
-    [InlineData("Task<int>", "WITH gone AS (DELETE FROM devices WHERE name = @id RETURNING device_id) SELECT count(*) FROM gone", "ReadValueAsync<int>(__command, false, default)")]
-    [InlineData("Task<int>", "WITH RECURSIVE \\\"update\\\" AS MATERIALIZED (SELECT @id AS n) SELECT count(*) FROM \\\"update\\\"", "ReadValueAsync<int>(__command, false, default)")]
-    [InlineData("Task<int>", "(WITH a AS (SELECT @id AS n) SELECT count(*) FROM a)", "ReadValueAsync<int>(__command, false, default)")]
-    [InlineData("Task<int>", "VALUES (length(@id))", "ReadValueAsync<int>(__command, false, default)")]
-    [InlineData("Task<long?>", "TABLE devices ORDER BY @id", "ReadValueAsync<long?>(__command, true, default)")]
-    [InlineData("Task<string?>", "SELECT notes FROM devices WHERE device_id = @id", "ReadValueAsync<string?>(__command, true, default)")]
-    [InlineData("Task<string>", "SELECT name FROM devices WHERE device_id = @id", "ReadValueAsync<string>(__command, false, default)")]
-    [InlineData("ValueTask<bool>", "SELECT EXISTS (SELECT 1 FROM devices WHERE device_id = @id)", "ReadValueAsync<bool>(__command, false, default)")]
-    [InlineData("Task<Guid?>", "SELECT gen_random_uuid() WHERE @id IS NOT NULL", "ReadValueAsync<global::System.Guid?>(__command, true, default)")]
-    [InlineData("Task<List<string>>", "SELECT device_id FROM devices WHERE name = @id", "ReadValuesAsync<string>(__command, false, default)")]
-    [InlineData("Task<List<string?>>", "SELECT notes FROM devices WHERE name = @id", "ReadValuesAsync<string?>(__command, true, default)")]
-    [InlineData("Task<List<long?>>", "SELECT length(notes) FROM devices WHERE name = @id", "ReadValuesAsync<long?>(__command, true, default)")]
-    [InlineData("Task<DeviceKind>", "SELECT 'Sensor' WHERE @id IS NOT NULL", "ReadValueAsync<global::Sample.Domain.DeviceKind>(__command, false, default)")]
+    [InlineData("SqlQuery<int>", "SELECT coalesce(count(*), 0)::integer FROM devices WHERE name = @id", "ReadValueAsync<int>(__reader, false, __cancellation)")]
+    [InlineData("SqlQuery<int>", "select count(*) from devices where name = @id", "ReadValueAsync<int>(__reader, false, __cancellation)")]
+    [InlineData("SqlQuery<int>", "-- UPDATE devices\\n/* DELETE */ ((SELECT count(*) FROM devices WHERE name = @id))", "ReadValueAsync<int>(__reader, false, __cancellation)")]
+    [InlineData("SqlQuery<int>", "WITH gone AS (DELETE FROM devices WHERE name = @id RETURNING device_id) SELECT count(*) FROM gone", "ReadValueAsync<int>(__reader, false, __cancellation)")]
+    [InlineData("SqlQuery<int>", "WITH RECURSIVE \\\"update\\\" AS MATERIALIZED (SELECT @id AS n) SELECT count(*) FROM \\\"update\\\"", "ReadValueAsync<int>(__reader, false, __cancellation)")]
+    [InlineData("SqlQuery<int>", "(WITH a AS (SELECT @id AS n) SELECT count(*) FROM a)", "ReadValueAsync<int>(__reader, false, __cancellation)")]
+    [InlineData("SqlQuery<int>", "VALUES (length(@id))", "ReadValueAsync<int>(__reader, false, __cancellation)")]
+    [InlineData("SqlQuery<long?>", "TABLE devices ORDER BY @id", "ReadValueAsync<long?>(__reader, true, __cancellation)")]
+    [InlineData("SqlQuery<string?>", "SELECT notes FROM devices WHERE device_id = @id", "ReadValueAsync<string?>(__reader, true, __cancellation)")]
+    [InlineData("SqlQuery<string>", "SELECT name FROM devices WHERE device_id = @id", "ReadValueAsync<string>(__reader, false, __cancellation)")]
+    [InlineData("SqlQuery<bool>", "SELECT EXISTS (SELECT 1 FROM devices WHERE device_id = @id)", "ReadValueAsync<bool>(__reader, false, __cancellation)")]
+    [InlineData("SqlQuery<Guid?>", "SELECT gen_random_uuid() WHERE @id IS NOT NULL", "ReadValueAsync<global::System.Guid?>(__reader, true, __cancellation)")]
+    [InlineData("SqlQuery<List<string>>", "SELECT device_id FROM devices WHERE name = @id", "ReadValuesAsync<string>(__reader, false, __cancellation)")]
+    [InlineData("SqlQuery<List<string?>>", "SELECT notes FROM devices WHERE name = @id", "ReadValuesAsync<string?>(__reader, true, __cancellation)")]
+    [InlineData("SqlQuery<List<long?>>", "SELECT length(notes) FROM devices WHERE name = @id", "ReadValuesAsync<long?>(__reader, true, __cancellation)")]
+    [InlineData("SqlQuery<DeviceKind>", "SELECT 'Sensor' WHERE @id IS NOT NULL", "ReadValueAsync<global::Sample.Domain.DeviceKind>(__reader, false, __cancellation)")]
     // A RETURNING of the main statement returns rows: an int is the value returned, not the rows changed (FR-021).
-    [InlineData("Task<int>", "DELETE FROM devices WHERE device_id = @id RETURNING length(name)", "ReadValueAsync<int>(__command, false, default)")]
-    [InlineData("Task<string>", "INSERT INTO devices (device_id, name) VALUES (@id, 'x') RETURNING device_id", "ReadValueAsync<string>(__command, false, default)")]
-    [InlineData("Task<List<string>>", "UPDATE devices SET name = @id RETURNING device_id", "ReadValuesAsync<string>(__command, false, default)")]
+    [InlineData("SqlQuery<int>", "DELETE FROM devices WHERE device_id = @id RETURNING length(name)", "ReadValueAsync<int>(__reader, false, __cancellation)")]
+    [InlineData("SqlQuery<string>", "INSERT INTO devices (device_id, name) VALUES (@id, 'x') RETURNING device_id", "ReadValueAsync<string>(__reader, false, __cancellation)")]
+    [InlineData("SqlQuery<List<string>>", "UPDATE devices SET name = @id RETURNING device_id", "ReadValuesAsync<string>(__reader, false, __cancellation)")]
     public void ADeclaredQueryOfASingleValue_ReadsItAsQueryValueAsyncDoes(string answer, string sql, string call) {
         var (errors, generated) = Compile(Handler(
             $$"""
               [SqlQuery("{{sql}}")]
-              private static partial {{answer}} ValueAsync(ISqlStatementSession db, string id);
+              private static partial {{answer}} Value(string id);
               """), Snapshot());
 
         errors.Should().BeEmpty();
@@ -93,11 +91,11 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, generated) = Compile(Handler(
             """
             [SqlQuery("SELECT name FROM devices WHERE device_id = @id")]
-            private static partial Task<string> NameAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<string> Name(string id);
             """), Snapshot());
 
         errors.Should().BeEmpty();
-        generated.Should().Contain("return (await global::Elarion.Sql.SqlDeclaredQueries.ReadValueAsync<string>(__command, false, default).ConfigureAwait(false))!;");
+        generated.Should().Contain("=> global::Elarion.Sql.SqlDeclaredQueries.ReadValueAsync<string>(__reader, false, __cancellation)!);");
     }
 
     [Fact]
@@ -105,7 +103,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var result = Generate(Handler(
             """
             [SqlQuery("SELECT 'Sensor' WHERE @id IS NOT NULL")]
-            private static partial Task<DeviceKind> KindAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<DeviceKind> Kind(string id);
             """), Snapshot());
 
         // No record maps DeviceKind; its storage is registered for the declared query's read (spec 0048).
@@ -114,14 +112,14 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
     }
 
     [Theory]
-    [InlineData("Task<Device>", "ReadOneAsync<global::Sample.Domain.Device>(__command, default)")]
-    [InlineData("Task<Device?>", "ReadSingleOrDefaultAsync<global::Sample.Domain.Device>(__command, default)")]
-    [InlineData("ValueTask<List<Device>>", "ReadAllAsync<global::Sample.Domain.Device>(__command, default)")]
+    [InlineData("SqlQuery<Device>", "ReadOneAsync<global::Sample.Domain.Device>(__reader, __cancellation)")]
+    [InlineData("SqlQuery<Device?>", "ReadSingleOrDefaultAsync<global::Sample.Domain.Device>(__reader, __cancellation)")]
+    [InlineData("SqlQuery<List<Device>>", "ReadAllAsync<global::Sample.Domain.Device>(__reader, __cancellation)")]
     public void ADeclaredQueryOfASqlRecord_ReadsExactlyOneRow_OneOrNone_OrAll(string answer, string call) {
         var (errors, generated) = Compile(Handler(
             $$"""
               [SqlQuery("SELECT device_id, name, notes FROM devices WHERE device_id = @id")]
-              private static partial {{answer}} FindAsync(ISqlStatementSession db, string id);
+              private static partial {{answer}} Find(string id);
               """), Snapshot());
 
         errors.Should().BeEmpty();
@@ -133,19 +131,18 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, generated) = Compile(Handler(
             """
             [SqlQuery("SELECT device_id, notes FROM devices WHERE name = @id")]
-            private static partial Task<List<Sample.Domain.DeviceSummary>> SummariesAsync(ISqlStatementSession db, string id, CancellationToken ct);
+            private static partial SqlQuery<List<Sample.Domain.DeviceSummary>> Summaries(string id);
             """) + RowTypes, Snapshot());
 
         errors.Should().BeEmpty();
         generated.Should()
-            .Contain("ReadRowsAsync<global::Sample.Domain.DeviceSummary>(__command, static (__reader, __ordinals) => "
+            .Contain("ReadRowsAsync<global::Sample.Domain.DeviceSummary>(__reader, static (__row, __ordinals) => "
                      + "(global::Sample.Domain.DeviceSummary)new global::Sample.Domain.DeviceSummary("
-                     + "global::Elarion.Sql.SqlDeclaredQueries.ReadColumn<string>(__reader, __ordinals[0], false), "
-                     + "global::Elarion.Sql.SqlDeclaredQueries.ReadColumn<string?>(__reader, __ordinals[1], true)), "
-                     + "__SummariesAsync_ElarionSqlISqlStatementSessionStringSystemThreadingCancellationTokenMembers, "
-                     + "__SummariesAsync_ElarionSqlISqlStatementSessionStringSystemThreadingCancellationTokenColumns, ct)")
-            .And.Contain("private static readonly string[] __SummariesAsync_ElarionSqlISqlStatementSessionStringSystemThreadingCancellationTokenMembers = [\"DeviceId\", \"Notes\"];")
-            .And.Contain("private static readonly string[] __SummariesAsync_ElarionSqlISqlStatementSessionStringSystemThreadingCancellationTokenColumns = [\"device_id\", \"notes\"];");
+                     + "global::Elarion.Sql.SqlDeclaredQueries.ReadColumn<string>(__row, __ordinals[0], false), "
+                     + "global::Elarion.Sql.SqlDeclaredQueries.ReadColumn<string?>(__row, __ordinals[1], true)), "
+                     + "Members, Columns, __cancellation)")
+            .And.Contain("private static readonly string[] Members = [\"DeviceId\", \"Notes\"];")
+            .And.Contain("private static readonly string[] Columns = [\"device_id\", \"notes\"];");
     }
 
     [Fact]
@@ -153,14 +150,14 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, generated) = Compile(Handler(
             """
             [SqlQuery("SELECT device_id, name AS display_name FROM devices WHERE device_id = @id")]
-            private static partial Task<Sample.Domain.DeviceLine?> LineAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<Sample.Domain.DeviceLine?> Line(string id);
             """) + RowTypes, Snapshot());
 
         errors.Should().BeEmpty();
         generated.Should()
-            .Contain("new global::Sample.Domain.DeviceLine() { DeviceId = global::Elarion.Sql.SqlDeclaredQueries.ReadColumn<string>(__reader, __ordinals[0], false), "
-                     + "DisplayName = global::Elarion.Sql.SqlDeclaredQueries.ReadColumn<string?>(__reader, __ordinals[1], true) }")
-            .And.Contain("Members, __LineAsync_ElarionSqlISqlStatementSessionStringColumns, true, default)")
+            .Contain("new global::Sample.Domain.DeviceLine() { DeviceId = global::Elarion.Sql.SqlDeclaredQueries.ReadColumn<string>(__row, __ordinals[0], false), "
+                     + "DisplayName = global::Elarion.Sql.SqlDeclaredQueries.ReadColumn<string?>(__row, __ordinals[1], true) }")
+            .And.Contain("Members, Columns, true, __cancellation)")
             .And.NotContain("Computed");
     }
 
@@ -169,13 +166,13 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, _) = Compile(Handler(
             """
             [SqlQuery("SELECT device_id, notes FROM devices WHERE name = @id")]
-            private static partial Task<List<DeviceSummary>> SummariesAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<List<DeviceSummary>> Summaries(string id);
 
             [SqlQuery("SELECT device_id, notes FROM devices WHERE length(name) = @id")]
-            private static partial Task<List<DeviceSummary>> SummariesAsync(ISqlStatementSession db, int id);
+            private static partial SqlQuery<List<DeviceSummary>> Summaries(int id);
 
             [SqlQuery("SELECT device_id, notes FROM devices WHERE length(name) = @id OR @id IS NULL")]
-            private static partial Task<List<DeviceSummary>> SummariesAsync(ISqlStatementSession db, int? id);
+            private static partial SqlQuery<List<DeviceSummary>> Summaries(int? id);
             """) + RowTypes, Snapshot());
 
         errors.Should().BeEmpty();
@@ -186,7 +183,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, generated) = Compile(Handler(
             """
             [SqlQuery("SELECT device_id FROM devices WHERE name = @id")]
-            private static partial Task<List<Renamed>> RenamedAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<List<Renamed>> Renamed(string id);
             """) + RowTypes, Snapshot());
 
         errors.Should().BeEmpty();
@@ -199,21 +196,21 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
             """
             #nullable disable
             [SqlQuery("SELECT device_id, name, notes FROM devices WHERE name = @id")]
-            private static partial Task<List<Device>> DevicesAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<List<Device>> Devices(string id);
 
             [SqlQuery("SELECT device_id, notes FROM devices WHERE name = @id")]
-            private static partial Task<List<DeviceSummary>> SummariesAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<List<DeviceSummary>> Summaries(string id);
 
             [SqlQuery("SELECT name FROM devices WHERE device_id = @id")]
-            private static partial Task<string> NameAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<string> Name(string id);
             #nullable enable
             """) + RowTypes, Snapshot());
 
         errors.Should().BeEmpty();
         // A type without annotations may be null: one row or none, NULL as null (FR-018).
-        generated.Should().Contain("ReadAllAsync<global::Sample.Domain.Device>(__command, default)")
+        generated.Should().Contain("ReadAllAsync<global::Sample.Domain.Device>(__reader, __cancellation)")
             .And.Contain("ReadRowsAsync<global::Sample.Domain.DeviceSummary>(")
-            .And.Contain("ReadValueAsync<string?>(__command, true, default)");
+            .And.Contain("ReadValueAsync<string?>(__reader, true, __cancellation)");
     }
 
     [Fact]
@@ -226,7 +223,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var source = Handler(
             """
             [SqlQuery("SELECT device_id, notes FROM devices WHERE name = @id")]
-            private static partial Task<List<Sample.Contracts.Summary>> SummariesAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<List<Sample.Contracts.Summary>> Summaries(string id);
             """);
         var compilation = CreateCompilation(source).AddReferences(contracts.ToMetadataReference());
 
@@ -242,11 +239,11 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, generated) = Compile(Handler(
             """
             [SqlQuery("SELECT name, count(*) AS total FROM devices WHERE name = @id GROUP BY name")]
-            private static partial Task<Sample.Domain.DeviceCount?> CountAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<Sample.Domain.DeviceCount?> Count(string id);
             """) + RowTypes, Snapshot());
 
         errors.Should().BeEmpty();
-        generated.Should().Contain("ReadRowAsync<global::Sample.Domain.DeviceCount?>(__command, static (__reader, __ordinals) => (global::Sample.Domain.DeviceCount?)new global::Sample.Domain.DeviceCount()");
+        generated.Should().Contain("ReadRowAsync<global::Sample.Domain.DeviceCount?>(__reader, static (__row, __ordinals) => (global::Sample.Domain.DeviceCount?)new global::Sample.Domain.DeviceCount()");
     }
 
     [Theory]
@@ -262,56 +259,56 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var source = Handler(
             $$"""
               [SqlQuery("SELECT device_id FROM devices WHERE name = @id")]
-              private static partial Task<List<{{type}}>> RowsAsync(ISqlStatementSession db, string id);
+              private static partial SqlQuery<List<{{type}}>> Rows(string id);
               """) + RowTypes;
         var result = Generate(source, Snapshot());
 
         var diagnostic = result.Diagnostics.Should().ContainSingle(d => d.Id == "ELSQL076").Which;
         diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
-        diagnostic.GetMessage().Should().Contain("'ListDevices.RowsAsync'").And.Contain(expected);
+        diagnostic.GetMessage().Should().Contain("'ListDevices.Rows'").And.Contain(expected);
         source[diagnostic.Location.SourceSpan.Start..].Should().StartWith("SqlQuery(");
         result.GeneratedTrees.Should().NotContain(tree => tree.FilePath.EndsWith(".SqlQuery.g.cs", StringComparison.Ordinal));
     }
 
     [Theory]
-    [InlineData("Task<long>", "UPDATE devices SET notes = 'x' WHERE device_id = @id", "an UPDATE without RETURNING")]
-    [InlineData("Task<bool>", "DELETE FROM devices WHERE device_id = @id", "a DELETE without RETURNING")]
-    [InlineData("Task<int?>", "DELETE FROM devices WHERE device_id = @id", "a DELETE without RETURNING")]
-    [InlineData("Task<List<Device>>", "UPDATE devices SET name = (SELECT name FROM devices WHERE device_id = @id)", "an UPDATE without RETURNING")]
-    [InlineData("Task<Device?>", "WITH x AS (SELECT @id AS id) DELETE FROM devices WHERE device_id IN (SELECT id FROM x)", "a DELETE without RETURNING")]
-    [InlineData("Task<int>", "CALL archive_devices(@id)", "a CALL, which neither returns rows nor changes them")]
-    [InlineData("Task<List<string>>", "CALL archive_devices(@id)", "a CALL, which neither returns rows nor changes them")]
+    [InlineData("SqlQuery<long>", "UPDATE devices SET notes = 'x' WHERE device_id = @id", "an UPDATE without RETURNING")]
+    [InlineData("SqlQuery<bool>", "DELETE FROM devices WHERE device_id = @id", "a DELETE without RETURNING")]
+    [InlineData("SqlQuery<int?>", "DELETE FROM devices WHERE device_id = @id", "a DELETE without RETURNING")]
+    [InlineData("SqlQuery<List<Device>>", "UPDATE devices SET name = (SELECT name FROM devices WHERE device_id = @id)", "an UPDATE without RETURNING")]
+    [InlineData("SqlQuery<Device?>", "WITH x AS (SELECT @id AS id) DELETE FROM devices WHERE device_id IN (SELECT id FROM x)", "a DELETE without RETURNING")]
+    [InlineData("SqlQuery<int>", "CALL archive_devices(@id)", "a CALL, which neither returns rows nor changes them")]
+    [InlineData("SqlQuery<List<string>>", "CALL archive_devices(@id)", "a CALL, which neither returns rows nor changes them")]
     public void AnAnswerThatDoesNotFitWhatTheStatementReturns_IsELSQL074(string answer, string sql, string expected) {
         var source = Handler(
             $$"""
               [SqlQuery("{{sql}}")]
-              private static partial {{answer}} RunAsync(ISqlStatementSession db, string id);
+              private static partial {{answer}} Run(string id);
               """);
         var result = Generate(source, Snapshot());
 
         var diagnostic = result.Diagnostics.Should().ContainSingle(d => d.Id == "ELSQL074").Which;
         diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
-        diagnostic.GetMessage().Should().Contain("'ListDevices.RunAsync'").And.Contain("its SQL is " + expected);
+        diagnostic.GetMessage().Should().Contain("'ListDevices.Run'").And.Contain("its SQL is " + expected)
+            .And.Contain("SqlQuery without a type argument");
         source[diagnostic.Location.SourceSpan.Start..].Should().StartWith("SqlQuery(");
         result.GeneratedTrees.Should().NotContain(tree => tree.FilePath.EndsWith(".SqlQuery.g.cs", StringComparison.Ordinal));
     }
 
     [Theory]
-    [InlineData("Task", "SELECT pg_advisory_xact_lock(hashtext(@id))")]
-    [InlineData("ValueTask", "CALL archive_devices(@id)")]
-    [InlineData("Task", "UPDATE devices SET notes = NULL WHERE device_id = @id")]
-    [InlineData("ValueTask", "DELETE FROM devices WHERE device_id = @id RETURNING device_id")]
+    [InlineData("SqlQuery", "SELECT pg_advisory_xact_lock(hashtext(@id))")]
+    [InlineData("SqlQuery", "CALL archive_devices(@id)")]
+    [InlineData("SqlQuery", "UPDATE devices SET notes = NULL WHERE device_id = @id")]
+    [InlineData("SqlQuery", "DELETE FROM devices WHERE device_id = @id RETURNING device_id")]
     public void ADeclaredQueryWithoutAResult_RunsAnyStatement(string answer, string sql) {
         var (errors, generated) = Compile(Handler(
             $$"""
               [SqlQuery("{{sql}}")]
-              private static partial {{answer}} RunAsync(ISqlStatementSession db, string id);
+              private static partial {{answer}} Run(string id);
               """) + RowTypes, Snapshot());
 
         errors.Should().BeEmpty();
-        generated.Should().Contain($"private static async partial global::System.Threading.Tasks.{answer} RunAsync(")
-            .And.Contain("await global::Elarion.Sql.SqlDeclaredQueries.ExecuteAsync(__command, default).ConfigureAwait(false);")
-            .And.NotContain(RowsChangedCall);
+        generated.Should().Contain("private static partial global::Elarion.Sql.SqlQuery Run(")
+            .And.Contain("global::Elarion.Sql.SqlQueryDefinition Definition").And.NotContain("__reader");
     }
 
     [Fact]
@@ -319,12 +316,12 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, generated) = Compile(Handler(
             """
             [SqlQuery("SELECT count(*) FROM devices WHERE (@name IS NULL OR name = @name)")]
-            private static partial Task<long> CountAsync(ISqlStatementSession db, string? name);
+            private static partial SqlQuery<long> Count(string? name);
             """), Snapshot());
 
         errors.Should().BeEmpty();
-        generated.Should().Contain("var __variant =")
-            .And.Contain("return (await global::Elarion.Sql.SqlDeclaredQueries.ReadValueAsync<long>(__command, false, default).ConfigureAwait(false))!;");
+        Variants(generated).Should().HaveCount(2);
+        generated.Should().Contain("ReadValueAsync<long>(__reader, false, __cancellation)");
     }
 
     [Fact]
@@ -338,12 +335,12 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var result = Generate(Handler(
             """
             [SqlQuery("SELECT sum(length(notes)) FROM devices WHERE name = @id")]
-            private static partial Task<int> TotalAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<int> Total(string id);
             """), Snapshot([described]));
 
         // sum() of an integer is bigint, which int does not hold; and NULL over no row, which int cannot hold.
         result.Diagnostics.Select(d => d.Id).Should().Equal("ELSQL039", "ELSQL040");
-        result.Diagnostics[0].GetMessage().Should().Contain("'ListDevices.TotalAsync'").And.Contain("'sum'").And.Contain("'int8'");
+        result.Diagnostics[0].GetMessage().Should().Contain("'ListDevices.Total'").And.Contain("'sum'").And.Contain("'int8'");
     }
 
     [Fact]
@@ -357,12 +354,12 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var result = Generate(Handler(
             """
             [SqlQuery("SELECT device_id, name FROM devices WHERE name = @id")]
-            private static partial Task<List<string>> IdsAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<List<string>> Ids(string id);
             """), Snapshot([described]));
 
         var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
         diagnostic.Id.Should().Be("ELSQL075");
-        diagnostic.GetMessage().Should().Contain("'ListDevices.IdsAsync'").And.Contain("'string'").And.Contain("2 result columns");
+        diagnostic.GetMessage().Should().Contain("'ListDevices.Ids'").And.Contain("'string'").And.Contain("2 result columns");
     }
 
     [Fact]
@@ -376,13 +373,13 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var result = Generate(Handler(
             """
             [SqlQuery("SELECT device_id, notes AS notes_text, name FROM devices WHERE name = @id")]
-            private static partial Task<List<Sample.Domain.DeviceSummary>> SummariesAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<List<Sample.Domain.DeviceSummary>> Summaries(string id);
             """) + RowTypes, Snapshot([described]));
 
         // device_id holds no string; Notes has no column; notes_text and name have no member.
         result.Diagnostics.Select(d => d.Id).Should().Equal("ELSQL039", "ELSQL038", "ELSQL077", "ELSQL077");
         result.Diagnostics[1].GetMessage().Should().Contain("'Sample.Domain.DeviceSummary.Notes'").And.Contain("'notes'");
-        result.Diagnostics[2].GetMessage().Should().Contain("'ListDevices.SummariesAsync'").And.Contain("'notes_text'");
+        result.Diagnostics[2].GetMessage().Should().Contain("'ListDevices.Summaries'").And.Contain("'notes_text'");
     }
 
     [Fact]
@@ -396,7 +393,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var result = Generate(Handler(
             """
             [SqlQuery("SELECT device_id, notes AS \"Notes\" FROM devices WHERE name = @id")]
-            private static partial Task<List<Sample.Domain.DeviceSummary>> SummariesAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<List<Sample.Domain.DeviceSummary>> Summaries(string id);
             """) + RowTypes, Snapshot([described]));
 
         result.Diagnostics.Should().BeEmpty();
@@ -413,7 +410,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var result = Generate(Handler(
             """
             [SqlQuery("SELECT device_id, notes, notes AS \"Notes\" FROM devices WHERE name = @id")]
-            private static partial Task<List<DeviceSummary>> SummariesAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<List<DeviceSummary>> Summaries(string id);
             """) + RowTypes, Snapshot([described]));
 
         var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
@@ -432,7 +429,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var result = Generate(Handler(
             """
             [SqlQuery("UPDATE devices SET notes = NULL WHERE name = @id")]
-            private static partial Task<int> ClearAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<int> Clear(string id);
             """), Snapshot([described]));
 
         var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
@@ -447,7 +444,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var result = Generate(Handler(
             """
             [SqlQuery("SELECT FROM devices WHERE name = @id")]
-            private static partial Task<List<string>> NothingAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery<List<string>> Nothing(string id);
             """), Snapshot([described]));
 
         var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
@@ -466,7 +463,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var result = Generate(Handler(
             """
             [SqlQuery("SELECT device_id, name FROM devices WHERE name = @id")]
-            private static partial Task TouchAsync(ISqlStatementSession db, string id);
+            private static partial SqlQuery Touch(string id);
             """), Snapshot([described]));
 
         result.Diagnostics.Should().BeEmpty();
@@ -479,7 +476,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
             Handler(
                 """
                 [SqlQuery("SELECT device_id, notes FROM devices WHERE name = @id")]
-                private static partial Task<List<Sample.Domain.DeviceSummary>> SummariesAsync(ISqlStatementSession db, string id);
+                private static partial SqlQuery<List<Sample.Domain.DeviceSummary>> Summaries(string id);
                 """) + RowTypes,
             "SqlDeclaredQueries", "SqlDeclaredQueriesChecked", "SqlDeclaredQueryRules");
     }

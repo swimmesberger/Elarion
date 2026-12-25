@@ -23,7 +23,7 @@ public sealed partial class ListClients(ISqlSession db, ICurrentUser user)
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
         var prefix = string.IsNullOrWhiteSpace(query.Search) ? null : Prefix(query.Search);
-        var clients = await OfOwnerAsync(db, user.UserId, prefix, ct);
+        var clients = await db.RunAsync(OfOwner(user.UserId, prefix), ct);
 
         return new Response(clients.ConvertAll(c => new Item(c.Id, c.Number, c.Name, c.Email)));
     }
@@ -37,8 +37,7 @@ public sealed partial class ListClients(ISqlSession db, ICurrentUser user)
           AND (@prefix IS NULL OR (lower(name) LIKE @prefix ESCAPE '\' OR lower(number) LIKE @prefix ESCAPE '\'))
         ORDER BY number
         """)]
-    internal static partial Task<List<Client>> OfOwnerAsync(
-        ISqlStatementSession db, string ownerId, string? prefix, CancellationToken ct);
+    internal static partial SqlQuery<List<Client>> OfOwner(string ownerId, string? prefix);
 
     // A LIKE pattern for "starts with": the text's own wildcards and the escape character match themselves.
     internal static string Prefix(string search) =>

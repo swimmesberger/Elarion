@@ -533,11 +533,11 @@ public sealed partial class HoursByProject(ISqlSession db)
     public sealed record Response(IReadOnlyList<ProjectHoursRow> Projects);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        return new Response(await ByProjectAsync(db, ct));
+        return new Response(await db.RunAsync(ByProject(), ct));
     }
 
     [SqlQuery("SELECT project, sum(hours) AS hours FROM time_tracking.booked_hours GROUP BY project ORDER BY project")]
-    private static partial Task<List<ProjectHoursRow>> ByProjectAsync(ISqlStatementSession db, CancellationToken ct);
+    private static partial SqlQuery<List<ProjectHoursRow>> ByProject();
 }
 
 [SqlRecord]

@@ -31,8 +31,8 @@ internal sealed partial class PostgreSqlIdempotencyStore(ISqlSession session, Ti
 
         int inserted;
         try {
-            inserted = await InsertPendingAsync(
-                    session, key.Operation, scope, key.Owner, key.Key, fingerprint, now, ct)
+            inserted = await session
+                .RunAsync(InsertPending(key.Operation, scope, key.Owner, key.Key, fingerprint, now), ct)
                 .ConfigureAwait(false);
         }
         catch (DbException ex) when (ex.SqlState == PostgresLockNotAvailable) {
@@ -45,7 +45,7 @@ internal sealed partial class PostgreSqlIdempotencyStore(ISqlSession session, Ti
         // handler's business statements — an ordinary hot-row wait inside the handler would otherwise surface
         // as 55P03 (a 500). The claim is done, so revert to the session default for the rest of the transaction.
         if (session.CurrentTransaction is not null)
-            await ResetLockTimeoutAsync(session, ct).ConfigureAwait(false);
+            await session.RunAsync(ResetLockTimeout(), ct).ConfigureAwait(false);
 
         if (inserted == 1) return IdempotencyBeginResult.Began();
 
@@ -77,8 +77,8 @@ internal sealed partial class PostgreSqlIdempotencyStore(ISqlSession session, Ti
         // A permanent key has no expiry; the purge skips rows without one.
         DateTimeOffset? expiresOnUtc = retention == Timeout.InfiniteTimeSpan ? null : now + retention;
 
-        await CompletePendingAsync(
-                session, key.Operation, scope, key.Owner, key.Key, payload, isFailure, now, expiresOnUtc, ct)
+        await session.RunAsync(
+                CompletePending(key.Operation, scope, key.Owner, key.Key, payload, isFailure, now, expiresOnUtc), ct)
             .ConfigureAwait(false);
     }
 
@@ -91,7 +91,7 @@ internal sealed partial class PostgreSqlIdempotencyStore(ISqlSession session, Ti
 
     /// <inheritdoc />
     public async ValueTask<int> PurgeCompletedAsync(DateTimeOffset olderThanUtc, CancellationToken ct) =>
-        await DeleteExpiredAsync(session, olderThanUtc, ct).ConfigureAwait(false);
+        await session.RunAsync(DeleteExpired(olderThanUtc), ct).ConfigureAwait(false);
 
     [SqlQuery("""
         INSERT INTO elarion_idempotency_keys
@@ -99,12 +99,11 @@ internal sealed partial class PostgreSqlIdempotencyStore(ISqlSession session, Ti
         VALUES (@operation, @scope, @owner, @key, @fingerprint, false, false, @now, 1)
         ON CONFLICT (operation, scope, owner, key) DO NOTHING
         """)]
-    private static partial Task<int> InsertPendingAsync(
-        ISqlStatementSession db, string operation, string scope, string owner, string key, string fingerprint,
-        DateTimeOffset now, CancellationToken ct);
+    private static partial SqlQuery<int> InsertPending(
+        string operation, string scope, string owner, string key, string fingerprint, DateTimeOffset now);
 
     [SqlQuery("SET LOCAL lock_timeout TO DEFAULT")]
-    private static partial Task ResetLockTimeoutAsync(ISqlStatementSession db, CancellationToken ct);
+    private static partial SqlQuery ResetLockTimeout();
 
     [SqlQuery("""
         UPDATE elarion_idempotency_keys
@@ -112,16 +111,15 @@ internal sealed partial class PostgreSqlIdempotencyStore(ISqlSession session, Ti
             expires_on_utc = @expiresOnUtc, version = version + 1
         WHERE operation = @operation AND scope = @scope AND owner = @owner AND key = @key AND NOT completed
         """)]
-    private static partial Task<int> CompletePendingAsync(
-        ISqlStatementSession db, string operation, string scope, string owner, string key, string payload,
-        bool isFailure, DateTimeOffset now, DateTimeOffset? expiresOnUtc, CancellationToken ct);
+    private static partial SqlQuery<int> CompletePending(
+        string operation, string scope, string owner, string key, string payload, bool isFailure, DateTimeOffset now,
+        DateTimeOffset? expiresOnUtc);
 
     [SqlQuery("""
         DELETE FROM elarion_idempotency_keys
         WHERE completed AND expires_on_utc IS NOT NULL AND expires_on_utc < @olderThanUtc
         """)]
-    private static partial Task<int> DeleteExpiredAsync(
-        ISqlStatementSession db, DateTimeOffset olderThanUtc, CancellationToken ct);
+    private static partial SqlQuery<int> DeleteExpired(DateTimeOffset olderThanUtc);
 
     private static string MapScope(IdempotencyScope scope) {
         return scope switch {

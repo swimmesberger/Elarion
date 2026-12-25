@@ -41,7 +41,7 @@ Implemented. Where the build differs from the design below:
     already reads the main verb in its one pass; it also notes a top-level `RETURNING` (depth 0, outside the common
     table expressions) after a verb that changes rows.
   - `QueryResultKind` grows from `List`/`Single`/`Count` to an answer: shape (`None`, `Count`, `List`, `One`,
-    `OneOrNull`) and element (`Record`, `Value`, `Plain`). `ReadQueryResult` accepts non-generic `Task`/`ValueTask`
+    `OneOrNull`) and element (`Record`, `Value`, `Plain`). `ReadQueryAnswer` accepts the non-generic `SqlQuery`
     (FR-002), classifies the element in the order SQL record → single value (the `MapValue` the parameters use, FR-008)
     → plain row type (FR-009), and reports `ELSQL070` for the rest as today.
   - `ELSQL074` widens from "int over a statement that reads rows" to "the answer does not fit the statement's kind"

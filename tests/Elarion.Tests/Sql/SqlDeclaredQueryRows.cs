@@ -10,22 +10,20 @@ public static partial class KeyOrderQueries {
         WHERE customer = @customer AND status = @status
         ORDER BY id
         """)]
-    public static partial Task<List<KeyOrder>> OfCustomerAsync(
-        ISqlStatementSession db, string customer, KeyOrderStatus status, CancellationToken ct);
+    public static partial SqlQuery<List<KeyOrder>> OfCustomer(string customer, KeyOrderStatus status);
 
     [SqlQuery("SELECT id, customer, status, shipped_at, version FROM key_orders WHERE id = @id")]
-    public static partial ValueTask<KeyOrder?> FindAsync(ISqlStatementSession db, Guid id, CancellationToken ct);
+    public static partial SqlQuery<KeyOrder?> Find(Guid id);
 
     [SqlQuery("SELECT id, customer, status, shipped_at, version FROM key_orders WHERE customer = @customer")]
-    public static partial Task<KeyOrder?> OnlyOfCustomerAsync(ISqlStatementSession db, string customer, CancellationToken ct);
+    public static partial SqlQuery<KeyOrder?> OnlyOfCustomer(string customer);
 
     // The same name twice, and a nullable value: bound once, the null typed.
     [SqlQuery("""
         UPDATE key_orders SET shipped_at = @shippedAt, status = @status
         WHERE customer = @customer AND (customer <> '@notAPlaceholder' OR customer = @customer)
         """)]
-    public static partial Task<int> ShipAsync(
-        ISqlStatementSession db, string customer, KeyOrderStatus status, DateTimeOffset? shippedAt, CancellationToken ct);
+    public static partial SqlQuery<int> Ship(string customer, KeyOrderStatus status, DateTimeOffset? shippedAt);
 }
 
 /// <summary>
@@ -36,21 +34,21 @@ public static partial class KeyOrderSearches {
     private const string Columns = "SELECT id, customer, status, shipped_at, version FROM key_orders";
 
     // Two flat filters.
-    private const string Flat = Columns + """
+    private const string FlatSql = Columns + """
 
         WHERE (@customer IS NULL OR customer = @customer) AND (@status IS NULL OR status = @status)
         ORDER BY id
         """;
 
     // A filter inside another's condition, whose condition holds an OR and a test of a null column.
-    private const string Nested = Columns + """
+    private const string NestedSql = Columns + """
 
         WHERE (@customer IS NULL OR (customer = @customer AND (@shippedAfter IS NULL OR shipped_at >= @shippedAfter OR shipped_at IS NULL)))
         ORDER BY id
         """;
 
     // A subquery, a CASE, NOT, and a parameter named both in a filter and outside it.
-    private const string Shapes = Columns + """
+    private const string ShapesSql = Columns + """
 
         WHERE id IN (SELECT id FROM key_orders WHERE (@status IS NULL OR status = @status))
           AND CASE WHEN (@customer IS NULL OR customer <> @customer) THEN TRUE ELSE customer = @customer END
@@ -59,34 +57,35 @@ public static partial class KeyOrderSearches {
         """;
 
     // A common table expression.
-    private const string Cte = """
+    private const string CteSql = """
         WITH scoped AS (SELECT id FROM key_orders WHERE (@customer IS NULL OR customer = @customer))
         SELECT id, customer, status, shipped_at, version FROM key_orders
         WHERE id IN (SELECT id FROM scoped) AND (@status IS NULL OR status = @status)
         ORDER BY id
         """;
 
-    [SqlQuery(Flat)]
-    public static partial Task<List<KeyOrder>> FlatAsync(ISqlStatementSession db, string? customer, KeyOrderStatus? status, CancellationToken ct);
+    [SqlQuery(FlatSql)]
+    public static partial SqlQuery<List<KeyOrder>> Flat(string? customer, KeyOrderStatus? status);
 
-    [SqlQuery(Flat, FoldOptionalFilters = false)]
-    public static partial Task<List<KeyOrder>> FlatAsWrittenAsync(ISqlStatementSession db, string? customer, KeyOrderStatus? status, CancellationToken ct);
+    [SqlQuery(FlatSql, FoldOptionalFilters = false)]
+    public static partial SqlQuery<List<KeyOrder>> FlatAsWritten(string? customer, KeyOrderStatus? status);
 
-    [SqlQuery(Nested)]
-    public static partial Task<List<KeyOrder>> NestedAsync(ISqlStatementSession db, string? customer, DateTimeOffset? shippedAfter, CancellationToken ct);
+    [SqlQuery(NestedSql)]
+    public static partial SqlQuery<List<KeyOrder>> Nested(string? customer, DateTimeOffset? shippedAfter);
 
-    [SqlQuery(Nested, FoldOptionalFilters = false)]
-    public static partial Task<List<KeyOrder>> NestedAsWrittenAsync(ISqlStatementSession db, string? customer, DateTimeOffset? shippedAfter, CancellationToken ct);
+    [SqlQuery(NestedSql, FoldOptionalFilters = false)]
+    public static partial SqlQuery<List<KeyOrder>> NestedAsWritten(string? customer, DateTimeOffset? shippedAfter);
 
-    [SqlQuery(Shapes)]
-    public static partial Task<List<KeyOrder>> ShapesAsync(ISqlStatementSession db, string? customer, KeyOrderStatus? status, string? prefix, CancellationToken ct);
+    [SqlQuery(ShapesSql)]
+    public static partial SqlQuery<List<KeyOrder>> Shapes(string? customer, KeyOrderStatus? status, string? prefix);
 
-    [SqlQuery(Shapes, FoldOptionalFilters = false)]
-    public static partial Task<List<KeyOrder>> ShapesAsWrittenAsync(ISqlStatementSession db, string? customer, KeyOrderStatus? status, string? prefix, CancellationToken ct);
+    [SqlQuery(ShapesSql, FoldOptionalFilters = false)]
+    public static partial SqlQuery<List<KeyOrder>> ShapesAsWritten(
+        string? customer, KeyOrderStatus? status, string? prefix);
 
-    [SqlQuery(Cte)]
-    public static partial Task<List<KeyOrder>> CteAsync(ISqlStatementSession db, string? customer, KeyOrderStatus? status, CancellationToken ct);
+    [SqlQuery(CteSql)]
+    public static partial SqlQuery<List<KeyOrder>> Cte(string? customer, KeyOrderStatus? status);
 
-    [SqlQuery(Cte, FoldOptionalFilters = false)]
-    public static partial Task<List<KeyOrder>> CteAsWrittenAsync(ISqlStatementSession db, string? customer, KeyOrderStatus? status, CancellationToken ct);
+    [SqlQuery(CteSql, FoldOptionalFilters = false)]
+    public static partial SqlQuery<List<KeyOrder>> CteAsWritten(string? customer, KeyOrderStatus? status);
 }

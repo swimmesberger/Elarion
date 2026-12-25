@@ -360,13 +360,13 @@ public sealed partial class ListClients(ISqlSession db, ICurrentUser user)
     public sealed record Response(IReadOnlyList<Item> Clients);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var clients = await OfOwnerAsync(db, user.UserId, ct);
+        var clients = await db.RunAsync(OfOwner(user.UserId), ct);
 
         return new Response(clients.ConvertAll(c => new Item(c.Id, c.Number, c.Name, c.Email)));
     }
 
     [SqlQuery("SELECT id, owner_id, number, name, email, created_at FROM clients WHERE owner_id = @ownerId ORDER BY number")]
-    private static partial Task<List<Client>> OfOwnerAsync(ISqlStatementSession db, string ownerId, CancellationToken ct);
+    private static partial SqlQuery<List<Client>> OfOwner(string ownerId);
 }
 ```
 

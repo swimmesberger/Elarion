@@ -23,7 +23,7 @@ public sealed partial class GetUnbilledTime(ISqlSession db, ICurrentUser user)
         var client = await db.FindAsync(Client.ByKey(query.ClientId), ct);
         if (client is null || client.OwnerId != user.UserId) return new InvoiceClientNotFound(query.ClientId);
 
-        return new Response(await MinutesOfAsync(db, query.ClientId, ct));
+        return new Response(await db.RunAsync(MinutesOf(query.ClientId), ct));
     }
 
     // The statement returns one row of one column, so the int is that value (spec 0047): the sum, cast to integer so
@@ -32,5 +32,5 @@ public sealed partial class GetUnbilledTime(ISqlSession db, ICurrentUser user)
         SELECT coalesce(sum(minutes), 0)::integer FROM booked_time
         WHERE client_id = @clientId AND invoice_id IS NULL
         """)]
-    private static partial Task<int> MinutesOfAsync(ISqlStatementSession db, Guid clientId, CancellationToken ct);
+    private static partial SqlQuery<int> MinutesOf(Guid clientId);
 }

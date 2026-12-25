@@ -14,44 +14,44 @@ public abstract partial class SqlBatchTests {
         await using var session = NewSession();
 
         var batch = session.CreateBatch();
-        var rows = BatchQueries.Rows(batch, Run);
-        var noRows = BatchQueries.Rows(batch, "none");
-        var found = BatchQueries.Find(batch, Run, "b");
-        var notFound = BatchQueries.Find(batch, Run, "z");
-        var got = BatchQueries.Get(batch, Run, "b");
-        var amount = BatchQueries.FindAmount(batch, Run, "c");
-        var noAmount = BatchQueries.FindAmount(batch, Run, "z");
-        var count = BatchQueries.Count(batch, Run);
-        var name = BatchQueries.NameOrNull(batch, Run, "a");
-        var noName = BatchQueries.NameOrNull(batch, Run, "z");
-        var names = BatchQueries.Names(batch, Run);
-        var bigNames = BatchQueries.BigNames(batch, Run);
-        var summaries = BatchQueries.Summaries(batch, Run);
-        var summary = BatchQueries.FindSummary(batch, Run, "a");
-        var noSummary = BatchQueries.FindSummary(batch, Run, "z");
-        var oneSummary = BatchQueries.GetSummary(batch, Run, "a");
-        var total = BatchQueries.Total(batch, Run);
-        var noTotal = BatchQueries.Total(batch, "none");
+        var rows = batch.Add(BatchQueries.Rows(Run));
+        var noRows = batch.Add(BatchQueries.Rows("none"));
+        var found = batch.Add(BatchQueries.Find(Run, "b"));
+        var notFound = batch.Add(BatchQueries.Find(Run, "z"));
+        var got = batch.Add(BatchQueries.Get(Run, "b"));
+        var amount = batch.Add(BatchQueries.FindAmount(Run, "c"));
+        var noAmount = batch.Add(BatchQueries.FindAmount(Run, "z"));
+        var count = batch.Add(BatchQueries.Count(Run));
+        var name = batch.Add(BatchQueries.NameOrNull(Run, "a"));
+        var noName = batch.Add(BatchQueries.NameOrNull(Run, "z"));
+        var names = batch.Add(BatchQueries.Names(Run));
+        var bigNames = batch.Add(BatchQueries.BigNames(Run));
+        var summaries = batch.Add(BatchQueries.Summaries(Run));
+        var summary = batch.Add(BatchQueries.FindSummary(Run, "a"));
+        var noSummary = batch.Add(BatchQueries.FindSummary(Run, "z"));
+        var oneSummary = batch.Add(BatchQueries.GetSummary(Run, "a"));
+        var total = batch.Add(BatchQueries.Total(Run));
+        var noTotal = batch.Add(BatchQueries.Total("none"));
         await batch.RunAsync(Ct);
 
-        rows.Value.Should().Equal(await BatchQueries.Rows(session, Run, Ct)).And.HaveCount(3);
+        rows.Value.Should().Equal(await session.RunAsync(BatchQueries.Rows(Run), Ct)).And.HaveCount(3);
         noRows.Value.Should().BeEmpty();
-        found.Value.Should().Be(await BatchQueries.Find(session, Run, "b", Ct)).And.NotBeNull();
+        found.Value.Should().Be(await session.RunAsync(BatchQueries.Find(Run, "b"), Ct)).And.NotBeNull();
         notFound.Value.Should().BeNull();
-        got.Value.Should().Be(await BatchQueries.Get(session, Run, "b", Ct));
-        amount.Value.Should().Be(await BatchQueries.FindAmount(session, Run, "c", Ct));
+        got.Value.Should().Be(await session.RunAsync(BatchQueries.Get(Run, "b"), Ct));
+        amount.Value.Should().Be(await session.RunAsync(BatchQueries.FindAmount(Run, "c"), Ct));
         amount.Value!.Value.Amount.Should().Be(3);
         noAmount.Value.Should().BeNull();
-        count.Value.Should().Be(await BatchQueries.Count(session, Run, Ct)).And.Be(3);
-        name.Value.Should().Be(await BatchQueries.NameOrNull(session, Run, "a", Ct)).And.Be("a");
+        count.Value.Should().Be(await session.RunAsync(BatchQueries.Count(Run), Ct)).And.Be(3);
+        name.Value.Should().Be(await session.RunAsync(BatchQueries.NameOrNull(Run, "a"), Ct)).And.Be("a");
         noName.Value.Should().BeNull();
-        names.Value.Should().Equal(await BatchQueries.Names(session, Run, Ct)).And.Equal("a", "b", "c");
-        bigNames.Value.Should().Equal(await BatchQueries.BigNames(session, Run, Ct)).And.Equal(null, "b", "c");
-        summaries.Value.Should().Equal(await BatchQueries.Summaries(session, Run, Ct)).And.HaveCount(3);
-        summary.Value.Should().Be(await BatchQueries.FindSummary(session, Run, "a", Ct)).And.NotBeNull();
+        names.Value.Should().Equal(await session.RunAsync(BatchQueries.Names(Run), Ct)).And.Equal("a", "b", "c");
+        bigNames.Value.Should().Equal(await session.RunAsync(BatchQueries.BigNames(Run), Ct)).And.Equal(null, "b", "c");
+        summaries.Value.Should().Equal(await session.RunAsync(BatchQueries.Summaries(Run), Ct)).And.HaveCount(3);
+        summary.Value.Should().Be(await session.RunAsync(BatchQueries.FindSummary(Run, "a"), Ct)).And.NotBeNull();
         noSummary.Value.Should().BeNull();
         oneSummary.Value.Should().Be(new BatchSummary("a", 1));
-        total.Value.Should().Be(await BatchQueries.Total(session, Run, Ct)).And.Be(new BatchTotal(Run, 6));
+        total.Value.Should().Be(await session.RunAsync(BatchQueries.Total(Run), Ct)).And.Be(new BatchTotal(Run, 6));
         noTotal.Value.Should().BeNull();
     }
 
@@ -62,12 +62,12 @@ public abstract partial class SqlBatchTests {
         await using var session = NewSession();
 
         var batch = session.CreateBatch();
-        var changed = BatchQueries.Add(batch, Run, 10);
-        var returned = BatchQueries.AddReturning(batch, Run, "a", 1);
-        var missed = BatchQueries.AddReturning(batch, Run, "z", 1);
+        var changed = batch.Add(BatchQueries.Add(Run, 10));
+        var returned = batch.Add(BatchQueries.AddReturning(Run, "a", 1));
+        var missed = batch.Add(BatchQueries.AddReturning(Run, "z", 1));
         var amounts = batch.QueryValues<int>($"SELECT amount FROM batch_rows WHERE run = {Run} ORDER BY name");
-        var deleted = batch.Delete(Run, "a");
-        var left = BatchQueries.Names(batch, Run);
+        var deleted = batch.Add(BatchQueries.Delete(Run, "a"));
+        var left = batch.Add(BatchQueries.Names(Run));
         await batch.RunAsync(Ct);
 
         changed.Value.Should().Be(2);
@@ -86,12 +86,12 @@ public abstract partial class SqlBatchTests {
         (string? Name, int? AtLeast)[] searches = [(null, null), ("b", null), (null, 2), ("a", 2), ("c", 3)];
 
         var batch = session.CreateBatch();
-        var results = searches.Select(s => BatchQueries.Search(batch, Run, s.Name, s.AtLeast)).ToList();
+        var results = searches.Select(s => batch.Add(BatchQueries.Search(Run, s.Name, s.AtLeast))).ToList();
         await batch.RunAsync(Ct);
 
         for (var i = 0; i < searches.Length; i++)
             results[i].Value.Should().Equal(
-                await BatchQueries.Search(session, Run, searches[i].Name, searches[i].AtLeast, Ct));
+                await session.RunAsync(BatchQueries.Search(Run, searches[i].Name, searches[i].AtLeast), Ct));
         results.Select(r => r.Value.Count).Should().Equal(3, 1, 2, 0, 1);
     }
 
@@ -100,8 +100,8 @@ public abstract partial class SqlBatchTests {
         SkipUnlessAvailable();
         await using var session = NewSession();
         var batch = session.CreateBatch();
-        BatchQueries.Count(batch, Run);
-        var missing = BatchQueries.Get(batch, Run, "secret");
+        batch.Add(BatchQueries.Count(Run));
+        var missing = batch.Add(BatchQueries.Get(Run, "secret"));
 
         var run = () => batch.RunAsync(Ct);
 
@@ -122,7 +122,7 @@ public abstract partial class SqlBatchTests {
         var batch = session.CreateBatch();
         var results = new List<SqlBatchResult>();
         for (var i = 0; i < 3; i++)
-            results.Add(BatchQueries.Insert(batch, Guid.CreateVersion7(), Run, i == position ? "taken" : "n" + i));
+            results.Add(batch.Add(BatchQueries.Insert(Guid.CreateVersion7(), Run, i == position ? "taken" : "n" + i)));
 
         var run = () => batch.RunAsync(Ct);
 
@@ -138,7 +138,7 @@ public abstract partial class SqlBatchTests {
         var batch = session.CreateBatch();
         await batch.RunAsync(Ct);
 
-        var add = () => BatchQueries.Count(batch, Run);
+        var add = () => batch.Add(BatchQueries.Count(Run));
 
         add.Should().Throw<InvalidOperationException>().WithMessage("*runs once*");
     }
@@ -150,8 +150,8 @@ public abstract partial class SqlBatchTests {
         var connection = await session.GetConnectionAsync(Ct);
         var seen = new BatchListener(connection);
         var batch = session.CreateBatch();
-        BatchQueries.Count(batch, Run);
-        BatchQueries.Search(batch, Run, null, 2);
+        batch.Add(BatchQueries.Count(Run));
+        batch.Add(BatchQueries.Search(Run, null, 2));
 
         using (SqlCommandListeners.Add(seen)) await batch.RunAsync(Ct);
 

@@ -41,21 +41,22 @@ public sealed partial class ListOpenOrders(ISqlSession db) : IHandler<ListOpenOr
         WHERE customer_id = @customerId AND status = @status
         ORDER BY created_at DESC
         """)]
-    private static partial Task<List<OrderRow>> OpenOrdersAsync(
-        ISqlStatementSession db, CustomerId customerId, OrderStatus status, CancellationToken ct);
+    private static partial SqlQuery<List<OrderRow>> OpenOrders(CustomerId customerId, OrderStatus status);
 
     public async ValueTask<Result<List<OrderRow>>> HandleAsync(Query query, CancellationToken ct) =>
-        await OpenOrdersAsync(db, query.CustomerId, OrderStatus.Open, ct);
+        await db.RunAsync(OpenOrders(query.CustomerId, OrderStatus.Open), ct);
 }
 ```
 
 - Given rows of two customers, when the handler runs the declared query for one customer, then it answers that
   customer's open orders in the order the SQL names, each read into an `OrderRow`.
-- Given a declared query whose method answers `Task<OrderRow?>` and SQL that selects by key, when a row has the key,
+- Given a declared query whose method answers `SqlQuery<OrderRow?>` and SQL that selects by key, when a row has the key,
   then the row is answered; when none has it, then `null`; when the SQL selects two rows, then
   `InvalidOperationException` is thrown.
-- Given a declared query whose method answers `Task<int>` and SQL that updates rows, when it runs, then it answers
+- Given a declared query whose method answers `SqlQuery<int>` and SQL that updates rows, when it runs, then it answers
   the number of rows changed.
+- Given a declared query, when its method is called and what it answers is not run, then nothing is sent to the
+  database; when what it answers is run twice, then the statement runs twice with the same values.
 - Given a parameter of a converted type (a strongly typed id), an enum, a nullable value or an instant, when the
   declared query runs, then each value is bound as the same value interpolated into a statement would be.
 - Given a declared query run inside a unit of work, when the unit of work rolls back, then what the query changed is
@@ -70,15 +71,17 @@ public sealed partial class ListOpenOrders(ISqlSession db) : IHandler<ListOpenOr
 - Given a placeholder `@customer` and no parameter of that name, when the project builds, then it fails with
   `ELSQL069` at the attribute, naming the placeholder.
 - Given a parameter the SQL never names, when the project builds, then it fails with `ELSQL069`, naming the parameter.
-- Given a `[SqlQuery]` method that is not `static partial`, or in a type that is not `partial`, or whose first
-  parameter is not a SQL session, or that answers a type other than the supported ones, or that takes a parameter of
+- Given a `[SqlQuery]` method that is not `static partial`, or in a type that is not `partial`, or that takes a SQL
+  session, a statement batch or a `CancellationToken`, or that answers a type other than the supported ones, or that takes a parameter of
   a type the tier does not bind as one value, when the project builds, then it fails with `ELSQL070`, naming what is
   wrong.
+- Given a member that calls a declared query's method and does nothing with what it answers, when the project builds,
+  then it reports `ELSQL079`: the statement never reaches the database.
 - Given SQL with a positional placeholder (`$1`) or with two statements, when the project builds, then it fails with
   `ELSQL071`.
 - Given a row type that is neither a SQL record, a single value nor a plain row type, when the project builds, then it
   fails with `ELSQL070` or `ELSQL076` (spec 0047).
-- Given a declared query whose method answers `Task<int>` and whose SQL is a `SELECT` (or `VALUES`, or `WITH …
+- Given a declared query whose method answers `SqlQuery<int>` and whose SQL is a `SELECT` (or `VALUES`, or `WITH …
   SELECT`), when the project builds, then it builds and answers the value selected (spec 0047); an `UPDATE`,
   `DELETE`, `INSERT` or `MERGE` without `RETURNING` answers the rows changed.
 
@@ -111,17 +114,17 @@ A record `ProjectRow` marked `[SqlTenantScoped]` over the table `projects`.
 - **FR-001**: `Elarion.Sql` MUST offer `[SqlQuery(string sql)]`, valid on a method only.
 - **FR-002**: The generator MUST write the body of a `[SqlQuery]` method that is `static partial`, declared in a type
   that is `partial` with every type around it, with any accessibility.
-- **FR-003**: The first parameter of a `[SqlQuery]` method MUST be of type `ISqlStatementSession` or a type that
-  implements it; a last parameter of type `CancellationToken` MAY follow the others and MUST NOT be a placeholder. Spec
-  0103 adds a second form, whose method takes a `SqlBatch` first and no `CancellationToken` (FR-028 to FR-031 there).
-- **FR-004**: Every other parameter MUST be of a type a SQL record column binds as one value: a scalar the tier maps,
+- **FR-003**: A `[SqlQuery]` method MUST take the query's values and nothing else: no session, no `SqlBatch` and no
+  `CancellationToken`. Calling it MUST NOT use a connection. What it answers MUST run with
+  `RunAsync(query, cancellationToken)` on any session a statement of the SQL tier runs on, or be added to a statement
+  batch (spec 0103), and MUST be runnable more than once.
+- **FR-004**: Every parameter MUST be of a type a SQL record column binds as one value: a scalar the tier maps,
   an enum, a type with a SQL converter, or a nullable one of these.
 - **FR-005**: The SQL MUST be the attribute's constant string, sent as written apart from its placeholders, each
   placeholder `@name` naming a parameter of the method by its exact spelling; a name MAY appear more than once.
-- **FR-006**: A `[SqlQuery]` method MUST answer `Task<List<T>>`, `ValueTask<List<T>>`, `Task<T?>`, `ValueTask<T?>`,
-  `Task<int>` or `ValueTask<int>`, where `T` is a SQL record of the compilation or of a referenced assembly. Spec 0047
-  widens the answers (FR-002 to FR-005 there): `T`, a single value, a plain row type, and no result. In a batch the
-  method answers a `SqlBatchResult` instead of a task (spec 0103, FR-029).
+- **FR-006**: A `[SqlQuery]` method MUST answer `SqlQuery<List<T>>`, `SqlQuery<T?>` or `SqlQuery<int>`, where `T` is a
+  SQL record of the compilation or of a referenced assembly. Spec 0047 widens the answers (FR-002 to FR-005 there): `T`,
+  a single value, a plain row type, and `SqlQuery` without a type argument for no result.
 - **FR-007**: A method answering a list MUST answer every row the statement reads, in its order, each read by `T`'s
   mapping.
 - **FR-008**: A method answering `T?` MUST answer the one row the statement reads, `null` when it reads none, and MUST
@@ -135,7 +138,7 @@ A record `ProjectRow` marked `[SqlTenantScoped]` over the table `projects`.
 - **FR-013**: A declared query MUST run on PostgreSQL and on SQLite, decided by the session's connection when it runs,
   with no declaration of the provider.
 - **FR-014**: The build MUST report `ELSQL069` as an error for a placeholder that names no parameter and for a
-  parameter, other than the session and the cancellation token, that no placeholder names.
+  parameter that no placeholder names.
 - **FR-015**: The build MUST report `ELSQL070` as an error for a `[SqlQuery]` method that breaks FR-002, FR-003,
   FR-004 or FR-006, naming the rule it breaks.
 - **FR-016**: The build MUST report `ELSQL071` as an error for SQL that holds a positional placeholder (`$n`)
@@ -146,6 +149,10 @@ A record `ProjectRow` marked `[SqlTenantScoped]` over the table `projects`.
 - **FR-018**: A declared query over the table of a `[SqlTenantScoped]` record that never names its tenant column MUST
   be reported with `ELSQL068`, and `[SuppressMessage("Elarion.Sql", "ELSQL068")]` on the method MUST suppress it.
 - **FR-019**: A declared query MUST work in an application published with NativeAOT, without trim or AOT warnings.
+- **FR-022**: The values, and with them the query variant (spec 0044), MUST be taken when the method is called: changing
+  a collection other than an array afterwards MUST NOT change what is bound.
+- **FR-023**: The build MUST report `ELSQL079` as a warning where a member calls a `[SqlQuery]` method and neither runs
+  what it answers, adds it to a batch, returns it nor passes it on.
 - **FR-020**: Declared queries SHOULD be documented as kept in the handler that runs them, or in its module when
   several handlers run them, and not behind an interface.
 - **FR-021**: The build MUST report `ELSQL074` as an error for a method whose answer does not fit what its main
@@ -163,6 +170,7 @@ A record `ProjectRow` marked `[SqlTenantScoped]` over the table `projects`.
   that declaration, without the application being run.
 - **SC-004**: The text the database receives for a declared query, apart from its placeholders, is the text of its
   attribute, character for character.
+- **SC-005**: Running a declared query on the session or in a batch differs in the call alone; the query is declared once.
 
 ## Out of scope
 

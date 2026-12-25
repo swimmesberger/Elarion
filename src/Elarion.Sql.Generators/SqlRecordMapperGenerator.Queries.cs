@@ -12,8 +12,8 @@ namespace Elarion.Sql.Generators;
 /// <summary>
 /// Declared queries (ADR-0194, spec 0043): plain SQL with <c>@name</c> placeholders in <c>[SqlQuery]</c> on a
 /// <c>static partial</c> method, whose body this writes. The SQL is lexed here, once, into the text as written and the
-/// text with <c>$n</c> numbered by first appearance; the body binds each placeholder's parameter once, in that order,
-/// with the conversion an interpolated statement applies, and reads the rows by the record's mapping. A parameter is one
+/// text with <c>$n</c> numbered by first appearance. Each value is converted as an interpolated statement converts it, and
+/// the rows are read by the record's mapping. A parameter is one
 /// value, or a collection bound as one array value (spec 0102). A declared query
 /// is a fixed-text statement for the descriptions and their checks (ADR-0159) and for the tenant check (ADR-0190).
 /// <para>
@@ -21,15 +21,19 @@ namespace Elarion.Sql.Generators;
 /// plain row type; the rows changed as <c>int</c>; or nothing.
 /// </para>
 /// <para>
-/// A method that takes a <c>SqlBatch</c> instead of the session adds the statement to it and answers a
-/// <c>SqlBatchResult</c> (ADR-0263, spec 0103): <c>SqlRecordMapperGenerator.BatchQueries.cs</c> writes its body.
+/// The method takes the values alone and answers a <c>SqlQuery&lt;T&gt;</c>, which its caller runs on a session or adds to
+/// a batch. What is written here is the query's definition, as data, and a body that pairs it with the values; choosing
+/// the query variant, binding and running are the library's (<c>SqlQueryDefinition</c>).
 /// </para>
 /// </summary>
 public sealed partial class SqlRecordMapperGenerator {
     private const string SqlQueryAttributeName = "Elarion.Sql.SqlQueryAttribute";
     private const string StatementSessionName = "Elarion.Sql.ISqlStatementSession";
     private const string BatchName = "Elarion.Sql.SqlBatch";
-    private const string BatchResultName = "Elarion.Sql.SqlBatchResult";
+    private const string QueryName = "Elarion.Sql.SqlQuery";
+
+    // How a method that answers nothing is written, for the diagnostics that tell to.
+    private const string AnswerNothing = "SqlQuery without a type argument";
 
     private static readonly DiagnosticDescriptor QueryPlaceholderMismatch = new(
         "ELSQL069",
@@ -135,13 +139,8 @@ public sealed partial class SqlRecordMapperGenerator {
 
         public PlainRowModel? Row { get; init; }
 
-        // Whether the query is added to a batch, and the type a SqlBatchResult<T> of it holds.
-        public bool InBatch { get; init; }
-
+        // The type argument of the SqlQuery<T> the method answers; empty when it answers nothing.
         public string ResultFqn { get; init; } = "";
-
-        // How a method that answers nothing is written, for the diagnostics that tell to.
-        public string WithoutResult => InBatch ? "SqlBatchResult without a type argument" : "Task without a result";
     }
 
     /// <summary>A plain row type: whether it is built through its constructor, and its members in ordinal order.</summary>
@@ -150,18 +149,11 @@ public sealed partial class SqlRecordMapperGenerator {
     /// <summary>A member of a plain row type: a constructor parameter or an assigned property, and its column.</summary>
     private sealed record PlainMemberModel(string Name, string Column, string TypeFqn, bool IsParameter, bool Nullable, ColumnModel Value);
 
-    private enum QueryParameterRole {
-        // The first parameter: the session, or the batch the query is added to.
-        Session,
-        Value,
-        Cancellation
-    }
-
     /// <summary>A type around the method, as its partial declaration is written: <c>partial class Name&lt;T&gt;</c>.</summary>
     private sealed record QueryTypeModel(string Keyword, string Name);
 
     /// <summary>A parameter of the method, and what a value parameter binds as.</summary>
-    private sealed record QueryParameterModel(string Name, string TypeFqn, QueryParameterRole Role, bool IsThis) {
+    private sealed record QueryParameterModel(string Name, string TypeFqn, bool IsThis) {
         // A parameter that binds one value, mapped as a column of its type is: what it binds as, and the type it is sent
         // with. Null for an array parameter.
         public ColumnModel? Column { get; init; }
@@ -305,32 +297,17 @@ public sealed partial class SqlRecordMapperGenerator {
 
         // The answer: nothing, the rows changed, or the rows read into a record, a single value or a plain row type.
         var rules = TypeRules.Read(ctx.SemanticModel.Compilation);
-        var inBatch = method.Parameters.Length > 0 && method.Parameters[0].Type.ToDisplayString() == BatchName;
-        var answer = ReadQueryAnswer(method, inBatch, rules, label, location, diagnostics, out var answerProblem);
+        var answer = ReadQueryAnswer(method, rules, label, location, diagnostics, out var answerProblem);
         if (answerProblem is not null) Unsupported(answerProblem);
 
-        // The parameters: the session or the batch first, the cancellation token last, one value each in between.
-        const string firstParameter = "must take the session (ISqlStatementSession), or a SqlBatch, as its first parameter";
-        if (method.Parameters.Length == 0) Unsupported(firstParameter);
-
+        // The parameters: the query's values. How it runs is the caller's to say, so what running takes is refused.
         var parameters = new List<QueryParameterModel>();
-        for (var i = 0; i < method.Parameters.Length; i++) {
-            var parameter = method.Parameters[i];
+        foreach (var parameter in method.Parameters) {
             var typeFqn = parameter.Type.ToDisplayString(PropertyTypeFormat);
             if (parameter.RefKind != RefKind.None) Unsupported($"takes '{parameter.Name}' by reference");
-
-            if (i == 0) {
-                if (!inBatch && !IsStatementSession(parameter.Type))
-                    Unsupported(firstParameter);
-                parameters.Add(new QueryParameterModel(parameter.Name, typeFqn,
-                    QueryParameterRole.Session, method.IsExtensionMethod));
-                continue;
-            }
-
-            if (i == method.Parameters.Length - 1 && parameter.Type.ToDisplayString() == "System.Threading.CancellationToken") {
-                if (inBatch)
-                    Unsupported($"takes the CancellationToken '{parameter.Name}', but only adds its statement; pass the token to the batch's RunAsync");
-                parameters.Add(new QueryParameterModel(parameter.Name, typeFqn, QueryParameterRole.Cancellation, false));
+            if (RunsAQuery(parameter.Type) is { } instead) {
+                Unsupported($"takes '{parameter.Name}' of type '{parameter.Type.ToDisplayString()}', but takes only the values "
+                            + "of its SQL; " + instead);
                 continue;
             }
 
@@ -342,7 +319,7 @@ public sealed partial class SqlRecordMapperGenerator {
                             + (refusal ?? "which is neither one value a column binds (a scalar, an enum or a type with a "
                                 + "SQL converter) nor an array of them (T[], List<T>, IReadOnlyList<T> or "
                                 + "IReadOnlyCollection<T>)"));
-            parameters.Add(new QueryParameterModel(parameter.Name, typeFqn, QueryParameterRole.Value, false) {
+            parameters.Add(new QueryParameterModel(parameter.Name, typeFqn, method.IsExtensionMethod && parameter.Ordinal == 0) {
                 Column = column,
                 Array = array,
                 IsParams = parameter.IsParams
@@ -359,7 +336,7 @@ public sealed partial class SqlRecordMapperGenerator {
         }
         else if (diagnostics.Count == 0) {
             // A method of the wrong shape says so first; its parameters are not matched against a text it cannot run.
-            var values = parameters.Where(static p => p.Role == QueryParameterRole.Value).Select(static p => p.Name).ToList();
+            var values = parameters.Select(static p => p.Name).ToList();
             foreach (var placeholder in lexed.Placeholders)
                 if (!values.Contains(placeholder))
                     diagnostics.Add(DiagnosticInfo.Create(QueryPlaceholderMismatch, location,
@@ -422,10 +399,18 @@ public sealed partial class SqlRecordMapperGenerator {
         };
     }
 
-    private static bool IsStatementSession(ITypeSymbol type) {
-        if (type.ToDisplayString() == StatementSessionName) return true;
+    /// <summary>
+    /// What to write instead of a parameter that belongs to running a query, or null for any other type: the session, a
+    /// batch and the cancellation token go to the call that runs it.
+    /// </summary>
+    private static string? RunsAQuery(ITypeSymbol type) {
+        var name = type.ToDisplayString();
+        if (name == "System.Threading.CancellationToken") return "pass the token to RunAsync";
+        if (name == BatchName) return "add what it answers to the batch with batch.Add(…)";
 
-        return type.AllInterfaces.Any(static i => i.ToDisplayString() == StatementSessionName);
+        return name == StatementSessionName || type.AllInterfaces.Any(static i => i.ToDisplayString() == StatementSessionName)
+            ? "run what it answers with db.RunAsync(…, cancellationToken)"
+            : null;
     }
 
     private static string AccessibilityText(MethodDeclarationSyntax syntax) {
@@ -438,54 +423,28 @@ public sealed partial class SqlRecordMapperGenerator {
     }
 
     /// <summary>
-    /// What the method answers (spec 0047): <c>Task</c> or <c>ValueTask</c>, or in a batch <c>SqlBatchResult</c> (spec
-    /// 0103), without a result, or of <c>List&lt;T&gt;</c>, <c>T</c> or <c>T?</c>, where <c>T</c> is a SQL record, a single value (FR-008) or a plain row type (FR-009); an
-    /// <c>int</c> is a single value until the statement's kind makes it the rows changed. Null with
-    /// <paramref name="problem"/> for an answer of another shape (ELSQL070); a plain row type that cannot be read is
-    /// reported as ELSQL076.
+    /// What the method answers (spec 0047): <c>SqlQuery</c>, without a result, or of <c>List&lt;T&gt;</c>, <c>T</c> or
+    /// <c>T?</c>, where <c>T</c> is a SQL record, a single value (FR-008) or a plain row type (FR-009); an <c>int</c> is a
+    /// single value until the statement's kind makes it the rows changed. Null with <paramref name="problem"/> for an answer
+    /// of another shape (ELSQL070); a plain row type that cannot be read is reported as ELSQL076.
     /// </summary>
-    private static QueryAnswerModel? ReadQueryAnswer(IMethodSymbol method, bool inBatch, TypeRules rules, string label,
+    private static QueryAnswerModel? ReadQueryAnswer(IMethodSymbol method, TypeRules rules, string label,
         LocationInfo location, ImmutableArray<DiagnosticInfo>.Builder diagnostics, out string? problem) {
         problem = null;
-        if (!IsAnswer(method.ReturnType, inBatch, out var answered)) {
-            const string rows = "List<T>, T or T?, where T is a [SqlRecord], a single value or a plain row type";
-            problem = inBatch
-                ? "takes a SqlBatch, so it must answer SqlBatchResult, or SqlBatchResult<T> of " + rows
-                : IsAnswer(method.ReturnType, true, out _)
-                    ? "answers a SqlBatchResult, so it must take a SqlBatch as its first parameter"
-                    : "must answer Task or ValueTask, without a result or of " + rows;
+        var type = method.ReturnType as INamedTypeSymbol;
+        var name = type?.ConstructedFrom.ToDisplayString();
+        if (name == QueryName) return new QueryAnswerModel(QueryAnswerShape.None, QueryCardinality.All, "", "no result");
+
+        if (name != QueryName + "<T>") {
+            problem = "must answer SqlQuery, or SqlQuery<T> of List<T>, T or T?, where T is a [SqlRecord], a single value or a "
+                      + "plain row type";
             return null;
         }
 
-        if (answered is null)
-            return new QueryAnswerModel(QueryAnswerShape.None, QueryCardinality.All, "", "no result") { InBatch = inBatch };
-
+        var answered = type!.TypeArguments[0];
         return ReadQueryAnswerType(answered, method, rules, label, location, diagnostics, out problem) is { } model
-            ? model with { InBatch = inBatch, ResultFqn = answered.ToDisplayString(PropertyTypeFormat) }
+            ? model with { ResultFqn = answered.ToDisplayString(PropertyTypeFormat) }
             : null;
-    }
-
-    /// <summary>
-    /// Whether <paramref name="type"/> is what a declared query's method answers, on the session or in a batch, and what it
-    /// answers in it; null when it has no result.
-    /// </summary>
-    private static bool IsAnswer(ITypeSymbol type, bool inBatch, out ITypeSymbol? answered) {
-        answered = null;
-        if (type is not INamedTypeSymbol named) return false;
-
-        var name = named.ConstructedFrom.ToDisplayString();
-        if (!named.IsGenericType)
-            return inBatch
-                ? name == BatchResultName
-                : name is "System.Threading.Tasks.Task" or "System.Threading.Tasks.ValueTask";
-
-        if (inBatch
-                ? name != BatchResultName + "<T>"
-                : name is not ("System.Threading.Tasks.Task<TResult>" or "System.Threading.Tasks.ValueTask<TResult>"))
-            return false;
-
-        answered = named.TypeArguments[0];
-        return true;
     }
 
     private static QueryAnswerModel? ReadQueryAnswerType(ITypeSymbol answer, IMethodSymbol method, TypeRules rules,
@@ -695,9 +654,9 @@ public sealed partial class SqlRecordMapperGenerator {
             QueryStatementKind.ChangesRows when answer is { Shape: QueryAnswerShape.Value, Cardinality: QueryCardinality.ExactlyOne, ElementFqn: "int" } => null,
             QueryStatementKind.ChangesRows =>
                 "its SQL is " + Article(verb) + " " + verb + " without RETURNING, which changes rows and returns none; answer int, "
-                + "the rows changed, or " + answer.WithoutResult + ", or return the rows with RETURNING",
+                + "the rows changed, or " + AnswerNothing + ", or return the rows with RETURNING",
             _ => "its SQL is " + Article(verb) + " " + verb + ", which neither returns rows nor changes them; answer "
-                 + answer.WithoutResult
+                 + AnswerNothing
         };
 
         static string Article(string word) {
@@ -1012,9 +971,6 @@ public sealed partial class SqlRecordMapperGenerator {
     }
 
     private static void EmitDeclaredQuery(SourceProductionContext context, DeclaredQueryModel query) {
-        var session = query.Parameters.First(static p => p.Role == QueryParameterRole.Session).Name;
-        var cancellation = query.Parameters.FirstOrDefault(static p => p.Role == QueryParameterRole.Cancellation)?.Name
-                           ?? "default";
         var builder = new StringBuilder();
         builder.AppendLine("""
                            // <auto-generated/>
@@ -1030,118 +986,118 @@ public sealed partial class SqlRecordMapperGenerator {
             indent += "    ";
         }
 
-        var signature = string.Join(", ", query.Parameters.Select(static p => (p.IsThis ? "this " : p.IsParams ? "params " : "") + p.TypeFqn + " " + Escape(p.Name)));
-        var accessibility = query.Accessibility.Length > 0 ? query.Accessibility + " " : "";
-        var body = query.Answer.InBatch
-            ? BatchQueryBody(query, accessibility, signature, session)
-            : query.Variants.Count > 0
-                ? VariantQueryBody(query, accessibility, signature, session, cancellation)
-                : QueryBody(query, accessibility, signature, session, cancellation);
-        AppendRowNames(body, query);
-
-        foreach (var line in body.ToString().TrimEnd().Split('\n'))
+        foreach (var line in QueryBody(query).ToString().TrimEnd().Split('\n'))
             builder.Append(line.Length > 0 ? indent : "").AppendLine(line.TrimEnd('\r'));
 
         for (var depth = query.Types.Count - 1; depth >= 0; depth--)
             builder.AppendLine(new string(' ', depth * 4) + "}");
 
         var hint = (query.Namespace.Length > 0 ? query.Namespace + "." : "")
-                   + string.Join(".", query.Types.Select(static t => t.Name)) + "." + query.Name;
+                   + string.Join(".", query.Types.Select(static t => t.Name)) + ".";
         // A file per method, its parameter types in the name: overloads of one name are separate declared queries.
-        context.AddSource(Sanitize(hint) + "_" + ParameterTypesName(query) + ".SqlQuery.g.cs",
+        context.AddSource(Sanitize(hint) + QualifiedName(query) + ".SqlQuery.g.cs",
             SourceText.From(builder.ToString(), Encoding.UTF8));
     }
 
-    /// <summary>The body of a declared query that runs as one text.</summary>
-    private static StringBuilder QueryBody(DeclaredQueryModel query, string accessibility, string signature,
-        string session, string cancellation) {
+    /// <summary>
+    /// The method, which pairs the definition with its values, and a class that holds the definition: a class of its own, so
+    /// a query's definition is created when the query is first called and trimmed with it when it never is.
+    /// </summary>
+    private static StringBuilder QueryBody(DeclaredQueryModel query) {
+        const string library = "global::Elarion.Sql.";
+        var answer = query.Answer;
+        var typeArgument = answer.ResultFqn.Length > 0 ? "<" + answer.ResultFqn + ">" : "";
+        var holder = "__" + QualifiedName(query);
+        var signature = string.Join(", ", query.Parameters.Select(static p =>
+            (p.IsThis ? "this " : p.IsParams ? "params " : "") + p.TypeFqn + " " + Escape(p.Name)));
+        var values = string.Join(", ", query.Parameters.Select(QueryValue));
+        var accessibility = query.Accessibility.Length > 0 ? query.Accessibility + " " : "";
+
         var body = new StringBuilder();
         body.AppendLine($$"""
-                          /// <summary>The declared query (ADR-0194), as its attribute writes it.</summary>
-                          {{accessibility}}static async partial {{query.ReturnTypeFqn}} {{query.Name}}({{signature}}) {
-                              const string __named = {{SourceLiterals.String(query.NamedText)}};
-                              const string __positional = {{SourceLiterals.String(query.PositionalText)}};
-                              var __connection = await {{Escape(session)}}.GetConnectionAsync({{cancellation}}).ConfigureAwait(false);{{RequireArrays(query)}}
-                              var __wasClosed = await global::Elarion.Sql.SqlDeclaredQueries.OpenAsync(__connection, {{cancellation}}).ConfigureAwait(false);
-                              try {
-                                  var __command = global::Elarion.Sql.SqlDeclaredQueries.CreateCommand(
-                                      __connection, {{Escape(session)}}, __named, __positional, out var __isPositional);
-                                  await using (global::System.Threading.Tasks.TaskAsyncEnumerableExtensions.ConfigureAwait(__command, false)) {
+                          /// <summary>The declared query (ADR-0194) with these values. Nothing is sent until it runs.</summary>
+                          {{accessibility}}static partial {{query.ReturnTypeFqn}} {{query.Name}}({{signature}}) {
+                              return new {{library}}SqlQuery{{typeArgument}}({{holder}}.Definition, [{{values}}]);
+                          }
+
+                          private static class {{holder}} {
                           """);
-        if (query.Placeholders.Count > 0)
-            body.AppendLine("            global::System.Data.Common.DbParameter __parameter;");
-
-        // One parameter per placeholder name, in the order of first appearance: the order $n numbers them. Each binds
-        // as a generated binder binds a column of its type; a text enum through the assembly's registered conversion,
-        // since the generated text of an enum exists only for the enums a record maps.
-        var index = 0;
-        foreach (var placeholder in query.Placeholders) {
-            var parameter = query.Parameters.First(p => p.Role == QueryParameterRole.Value && p.Name == placeholder);
-            var value = QueryValue(query, parameter);
-            body.AppendLine($$"""
-
-                                      __parameter = __command.CreateParameter();
-                                      if (!__isPositional) __parameter.ParameterName = {{SourceLiterals.String("@" + placeholder)}};
-                              """);
-            if (QueryParameterType(query, parameter, Escape(placeholder), "__npgsql" + index) is { } type)
-                body.AppendLine("                " + type);
-            body.AppendLine($"                __parameter.Value = {value};");
-            body.AppendLine("                __command.Parameters.Add(__parameter);");
-            index++;
+        if (answer.Row is { } row) {
+            // The names a plain row type is read by.
+            body.AppendLine($"    private static readonly string[] Members = [{Names(row.Members.Select(static m => m.Name))}];");
+            body.AppendLine($"    private static readonly string[] Columns = [{Names(row.Members.Select(static m => m.Column))}];");
+            body.AppendLine();
         }
 
-        var names = string.Join(", ", query.Placeholders.Select(static name => SourceLiterals.String(name)));
-        body.AppendLine();
-        body.AppendLine($"                global::Elarion.Sql.SqlDeclaredQueries.Notify(__command, __named, __isPositional, [{names}]);");
-        body.AppendLine($$"""
+        body.AppendLine($"    internal static readonly {library}SqlQueryDefinition{typeArgument} Definition = new(");
+        body.AppendLine($"        {SourceLiterals.String(query.Label)},");
 
-                                      {{QueryReturn(query, cancellation)}}
-                                  }
-                              }
-                              finally {
-                                  if (__wasClosed) await __connection.CloseAsync().ConfigureAwait(false);
-                              }
-                          }
-                          """);
+        body.AppendLine("        [");
+        foreach (var parameter in query.Parameters) {
+            var setType = QueryParameterType(query, parameter) is { } statement
+                ? ", static (__parameter, __value) => { " + statement + " }"
+                : "";
+            body.AppendLine($"            new {library}SqlQueryParameter({SourceLiterals.String(parameter.Name)}{setType}),");
+        }
+
+        body.AppendLine("        ],");
+        body.AppendLine("        [");
+        if (query.Variants.Count == 0) AppendText(query.NamedText, query.PositionalText, query.Placeholders);
+        else
+            // The definition finds a variant by its mask, which is their place here: they are written in its order, none missing.
+            foreach (var variant in query.Variants)
+                AppendText(variant.NamedText, variant.PositionalText, variant.Placeholders);
+
+        body.AppendLine("        ],");
+        body.AppendLine($"        [{Indexes(query.Guards)}],");
+        var array = query.Parameters.FirstOrDefault(static p => p.Array is not null);
+        body.Append("        ").Append(array is null ? "null" : SourceLiterals.String(array.Name));
+        if (typeArgument.Length > 0) {
+            // A value or a row answered as T is never null once read: the reader throws for no row and for NULL. One answered
+            // as T? may be; so may one whose type has no nullable annotations, which the method declares without '?'.
+            body.AppendLine(",").Append("        ").Append(answer.Shape == QueryAnswerShape.RowsChanged
+                ? "null"
+                : $"static (__reader, __cancellation) => {QueryRead(query)}!");
+        }
+
+        body.AppendLine(");");
+        body.AppendLine("}");
         return body;
+
+        void AppendText(string named, string positional, EquatableArray<string> placeholders) {
+            body.AppendLine($"            new {library}SqlQueryText(");
+            body.AppendLine($"                {SourceLiterals.String(named)},");
+            body.AppendLine($"                {SourceLiterals.String(positional)},");
+            body.AppendLine($"                [{Indexes(placeholders)}]),");
+        }
+
+        static string Names(IEnumerable<string> names) {
+            return string.Join(", ", names.Select(SourceLiterals.String));
+        }
+
+        string Indexes(EquatableArray<string> names) {
+            return string.Join(", ", names.Select(name =>
+                query.Parameters.Select(static p => p.Name).ToList().IndexOf(name).ToString(CultureInfo.InvariantCulture)));
+        }
     }
 
-    /// <summary>The statement that runs the command and answers what the method answers (spec 0047).</summary>
-    private static string QueryReturn(DeclaredQueryModel query, string cancellation) {
-        var answer = query.Answer;
-        var call = answer.Shape is QueryAnswerShape.None or QueryAnswerShape.RowsChanged
-            ? $"global::Elarion.Sql.SqlDeclaredQueries.ExecuteAsync(__command, {cancellation})"
-            : QueryRead(query, "__command", cancellation);
-
-        if (answer.Shape == QueryAnswerShape.None) return $"await {call}.ConfigureAwait(false);";
-
-        // A value or a row answered as T is never null once read: the reader throws for no row and for NULL. One answered
-        // as T? may be; so may one whose type has no nullable annotations, which the method declares without '?'.
-        return answer.Cardinality != QueryCardinality.All && answer.Shape is not QueryAnswerShape.RowsChanged
-            ? $"return (await {call}.ConfigureAwait(false))!;"
-            : $"return await {call}.ConfigureAwait(false);";
-    }
-
-    /// <summary>
-    /// The call that reads the answer (spec 0047) from <paramref name="source"/>: the command of a query on the session, or
-    /// the reader of a batch.
-    /// </summary>
-    private static string QueryRead(DeclaredQueryModel query, string source, string cancellation) {
+    /// <summary>The call that reads the answer (spec 0047) from the reader.</summary>
+    private static string QueryRead(DeclaredQueryModel query) {
         const string queries = "global::Elarion.Sql.SqlDeclaredQueries.";
         var answer = query.Answer;
         var element = answer.ElementFqn;
         var orDefault = answer.Cardinality == QueryCardinality.OneOrNone ? "true" : "false";
         return answer.Shape switch {
             QueryAnswerShape.Record => answer.Cardinality switch {
-                QueryCardinality.All => $"{queries}ReadAllAsync<{element}>({source}, {cancellation})",
-                QueryCardinality.ExactlyOne => $"{queries}ReadOneAsync<{element}>({source}, {cancellation})",
-                _ when answer.Nullable => $"{queries}ReadOneOrNullAsync<{element}>({source}, {cancellation})",
-                _ => $"{queries}ReadSingleOrDefaultAsync<{element}>({source}, {cancellation})"
+                QueryCardinality.All => $"{queries}ReadAllAsync<{element}>(__reader, __cancellation)",
+                QueryCardinality.ExactlyOne => $"{queries}ReadOneAsync<{element}>(__reader, __cancellation)",
+                _ when answer.Nullable => $"{queries}ReadOneOrNullAsync<{element}>(__reader, __cancellation)",
+                _ => $"{queries}ReadSingleOrDefaultAsync<{element}>(__reader, __cancellation)"
             },
             QueryAnswerShape.Value => answer.Cardinality == QueryCardinality.All
-                ? $"{queries}ReadValuesAsync<{element}>({source}, {(answer.Nullable ? "true" : "false")}, {cancellation})"
-                : $"{queries}ReadValueAsync<{element}>({source}, {orDefault}, {cancellation})",
-            _ => PlainRowCall(query, source, cancellation)
+                ? $"{queries}ReadValuesAsync<{element}>(__reader, {(answer.Nullable ? "true" : "false")}, __cancellation)"
+                : $"{queries}ReadValueAsync<{element}>(__reader, {orDefault}, __cancellation)",
+            _ => PlainRowCall(answer)
         };
     }
 
@@ -1149,14 +1105,13 @@ public sealed partial class SqlRecordMapperGenerator {
     /// The call that reads a plain row type (FR-010 to FR-012): a static reader that builds one row from the ordinals of its
     /// members' columns, which the helper resolves by name once per result.
     /// </summary>
-    private static string PlainRowCall(DeclaredQueryModel query, string source, string cancellation) {
-        var answer = query.Answer;
+    private static string PlainRowCall(QueryAnswerModel answer) {
         var members = answer.Row!.Members;
         var read = new List<string>();
         var initialized = new List<string>();
         for (var i = 0; i < members.Count; i++) {
             var member = members[i];
-            var value = $"global::Elarion.Sql.SqlDeclaredQueries.ReadColumn<{member.TypeFqn}>(__reader, __ordinals[{i}], "
+            var value = $"global::Elarion.Sql.SqlDeclaredQueries.ReadColumn<{member.TypeFqn}>(__row, __ordinals[{i}], "
                         + (member.Nullable ? "true" : "false") + ")";
             if (member.IsParameter) read.Add(value);
             else initialized.Add(Escape(member.Name) + " = " + value);
@@ -1167,38 +1122,23 @@ public sealed partial class SqlRecordMapperGenerator {
 
         // A struct answered as T? is read as Nullable<T>, whose default is null.
         var row = answer.Nullable ? answer.ElementFqn + "?" : answer.ElementFqn;
-        var reader = $"static (__reader, __ordinals) => ({row}){construct}";
-        var names = RowNamesField(query);
+        var reader = $"static (__row, __ordinals) => ({row}){construct}";
         return answer.Cardinality == QueryCardinality.All
-            ? $"global::Elarion.Sql.SqlDeclaredQueries.ReadRowsAsync<{row}>({source}, {reader}, {names}Members, {names}Columns, {cancellation})"
-            : $"global::Elarion.Sql.SqlDeclaredQueries.ReadRowAsync<{row}>({source}, {reader}, {names}Members, {names}Columns, "
-              + $"{(answer.Cardinality == QueryCardinality.OneOrNone ? "true" : "false")}, {cancellation})";
+            ? $"global::Elarion.Sql.SqlDeclaredQueries.ReadRowsAsync<{row}>(__reader, {reader}, Members, Columns, __cancellation)"
+            : $"global::Elarion.Sql.SqlDeclaredQueries.ReadRowAsync<{row}>(__reader, {reader}, Members, Columns, "
+              + $"{(answer.Cardinality == QueryCardinality.OneOrNone ? "true" : "false")}, __cancellation)";
     }
 
-    // The fields holding a plain row type's member names and their snake_case: one pair per declared query, named after
-    // the method and its parameter types, since its type may declare several and overload one name.
-    private static string RowNamesField(DeclaredQueryModel query) {
-        return "__" + query.Name + "_" + ParameterTypesName(query);
-    }
+    // The method and its parameter types as one identifier, which tells overloads of one name apart.
+    private static string QualifiedName(DeclaredQueryModel query) {
+        if (query.Parameters.Count == 0) return query.Name;
 
-    // The parameter types as one identifier, which tells overloads of one name apart.
-    private static string ParameterTypesName(DeclaredQueryModel query) {
-        return Sanitize(string.Join("_", query.Parameters.Select(static p =>
+        return query.Name + "_" + Sanitize(string.Join("_", query.Parameters.Select(static p =>
             p.TypeFqn.Replace("global::", "").Replace("?", "Nullable").Replace("[]", "Array"))));
     }
 
-    /// <summary>The fields <see cref="PlainRowCall"/> names, beside the method.</summary>
-    private static void AppendRowNames(StringBuilder body, DeclaredQueryModel query) {
-        if (query.Answer.Row is not { } row) return;
-
-        var names = RowNamesField(query);
-        body.AppendLine();
-        body.AppendLine($"private static readonly string[] {names}Members = [{string.Join(", ", row.Members.Select(static m => SourceLiterals.String(m.Name)))}];");
-        body.AppendLine($"private static readonly string[] {names}Columns = [{string.Join(", ", row.Members.Select(static m => SourceLiterals.String(m.Column)))}];");
-    }
-
     /// <summary>The value a parameter binds, as an interpolated statement binds it.</summary>
-    private static string QueryValue(DeclaredQueryModel query, QueryParameterModel parameter) {
+    private static string QueryValue(QueryParameterModel parameter) {
         if (parameter.Array is { } array) return ArrayParameterValue(array, parameter.Name);
 
         return parameter.Column!.Kind == ColumnKind.EnumText
@@ -1224,14 +1164,16 @@ public sealed partial class SqlRecordMapperGenerator {
         return $"{queries}ArrayValue<{array.ElementFqn}, {provider}>({value}, static __element => {convert})";
     }
 
-    /// <summary>The statement that sets the type a parameter needs beyond its value, or null when it needs none.</summary>
-    private static string? QueryParameterType(DeclaredQueryModel query, QueryParameterModel parameter, string value, string npgsql) {
+    /// <summary>The statement that sets the type a parameter needs beyond its value, <c>__value</c>, or null when it needs none.</summary>
+    private static string? QueryParameterType(DeclaredQueryModel query, QueryParameterModel parameter) {
+        const string npgsql = "__npgsql";
+        const string isNull = "__value is null or global::System.DBNull";
         if (parameter.Array is { } array) {
             // A null collection is sent as a null of its array type, so that one prepared statement serves both. Only
             // Npgsql's own parameter names an array type; an assembly that does not know Npgsql sends it untyped, and a
             // statement that tests it before any use that gives it a type casts it ('@ids::uuid[] IS NULL').
             return array.IsNullable && query.Provider == SqlProviderKind.Npgsql && NullNpgsqlDbType(array.Element) is { } elementType
-                ? $"if ({value} is null && __parameter is global::Npgsql.NpgsqlParameter {npgsql}) {npgsql}.NpgsqlDbType = "
+                ? $"if ({isNull} && __parameter is global::Npgsql.NpgsqlParameter {npgsql}) {npgsql}.NpgsqlDbType = "
                   + $"global::NpgsqlTypes.NpgsqlDbType.Array | global::NpgsqlTypes.NpgsqlDbType.{elementType};"
                 : null;
         }
@@ -1241,7 +1183,7 @@ public sealed partial class SqlRecordMapperGenerator {
             return $"if (__parameter is global::Npgsql.NpgsqlParameter {npgsql}) {assignment}";
 
         return NullDbType(column) is { } dbType
-            ? $"if ({value} is null) __parameter.DbType = global::System.Data.DbType.{dbType};"
+            ? $"if ({isNull}) __parameter.DbType = global::System.Data.DbType.{dbType};"
             : null;
     }
 
@@ -1267,153 +1209,6 @@ public sealed partial class SqlRecordMapperGenerator {
             "byte[]" => "Bytea",
             _ => null
         };
-    }
-
-    /// <summary>
-    /// The line that refuses a provider without array parameters, before the connection is opened; empty when the query
-    /// has none. It stands at the end of the line that gets the connection.
-    /// </summary>
-    private static string RequireArrays(DeclaredQueryModel query) {
-        return ArrayRequirement(query) is { } requirement ? "\n    " + requirement : "";
-    }
-
-    private static string? ArrayRequirement(DeclaredQueryModel query) {
-        var array = query.Parameters.FirstOrDefault(static p => p.Array is not null);
-        return array is null
-            ? null
-            : "global::Elarion.Sql.SqlDeclaredQueries.RequireArrayParameters(__connection, "
-              + $"{SourceLiterals.String(query.Label)}, {SourceLiterals.String(array.Name)});";
-    }
-
-    /// <summary>
-    /// The body of a declared query with optional filters (spec 0044). Each value is computed once, as it is bound; the
-    /// mask of those that are not null picks the variant's texts from constants, and the variant binds its own
-    /// placeholders in its own order through a static binder per parameter. Nothing is built or parsed per call.
-    /// </summary>
-    private static StringBuilder VariantQueryBody(DeclaredQueryModel query, string accessibility, string signature,
-        string session, string cancellation) {
-        var values = query.Parameters.Where(static p => p.Role == QueryParameterRole.Value).ToList();
-        var body = new StringBuilder();
-        var arguments = string.Join("", values.Select(static p => ", " + Escape(p.Name)));
-        var parameters = string.Join("", values.Select(static p => ", " + p.TypeFqn + " " + Escape(p.Name)));
-
-        // The async method holds only what the one-text body holds across its awaits; choosing the variant and binding
-        // run in a synchronous local function, so the values, the mask and the texts are not stored in its state machine.
-        body.AppendLine($$"""
-                          /// <summary>The declared query (ADR-0194), run as the query variant its values choose (spec 0044).</summary>
-                          {{accessibility}}static async partial {{query.ReturnTypeFqn}} {{query.Name}}({{signature}}) {
-                              var __connection = await {{Escape(session)}}.GetConnectionAsync({{cancellation}}).ConfigureAwait(false);{{RequireArrays(query)}}
-                              var __wasClosed = await global::Elarion.Sql.SqlDeclaredQueries.OpenAsync(__connection, {{cancellation}}).ConfigureAwait(false);
-                              try {
-                                  var __command = __Command(__connection, {{Escape(session)}}{{arguments}});
-                                  await using (global::System.Threading.Tasks.TaskAsyncEnumerableExtensions.ConfigureAwait(__command, false)) {
-                                      {{QueryReturn(query, cancellation)}}
-                                  }
-                              }
-                              finally {
-                                  if (__wasClosed) await __connection.CloseAsync().ConfigureAwait(false);
-                              }
-
-                              static global::System.Data.Common.DbCommand __Command(global::System.Data.Common.DbConnection __connection, global::Elarion.Sql.ISqlStatementSession __session{{parameters}}) {
-                          """);
-        AppendQueryValues(body, query, values, "        ");
-        AppendVariantTexts(body, query, values, "        ");
-        AppendCommand(body, query, values, "__session, ", "        ");
-        body.AppendLine("    }");
-
-        AppendBinders(body, query, values);
-        body.AppendLine("}");
-        return body;
-    }
-
-    /// <summary>The value of each parameter, computed once.</summary>
-    private static void AppendQueryValues(StringBuilder body, DeclaredQueryModel query, List<QueryParameterModel> values,
-        string indent) {
-        for (var i = 0; i < values.Count; i++)
-            body.AppendLine($"{indent}object? __value{i} = {QueryValue(query, values[i])};");
-    }
-
-    /// <summary>The variant the values choose, and its text in both forms.</summary>
-    private static void AppendVariantTexts(StringBuilder body, DeclaredQueryModel query, List<QueryParameterModel> values,
-        string indent) {
-        var bits = query.Guards.Select((guard, bit) =>
-            $"(__value{values.FindIndex(v => v.Name == guard)} is null or global::System.DBNull ? 0 : {1 << bit})");
-        body.AppendLine($"{indent}var __variant = {string.Join(" | ", bits)};");
-        foreach (var (local, text) in new[] { ("__named", 0), ("__positional", 1) }) {
-            body.AppendLine($"{indent}var {local} = __variant switch {{");
-            for (var v = 0; v < query.Variants.Count; v++) {
-                var variant = query.Variants[v];
-                var literal = SourceLiterals.String(text == 0 ? variant.NamedText : variant.PositionalText);
-                var label = v == query.Variants.Count - 1 ? "_" : variant.Mask.ToString(CultureInfo.InvariantCulture);
-                body.AppendLine($"{indent}    {label} => {literal},");
-            }
-
-            body.AppendLine($"{indent}}};");
-        }
-    }
-
-    /// <summary>
-    /// Creates the command, binds the values its text names and returns it. The command is disposed when binding, or a
-    /// listener, throws. <paramref name="session"/> is the argument that sets the session's transaction, empty in a batch.
-    /// </summary>
-    private static void AppendCommand(StringBuilder body, DeclaredQueryModel query, List<QueryParameterModel> values,
-        string session, string indent) {
-        body.AppendLine($"{indent}var __command = global::Elarion.Sql.SqlDeclaredQueries.CreateCommand(");
-        body.AppendLine($"{indent}    __connection, {session}__named, __positional, out var __isPositional);");
-        body.AppendLine($"{indent}try {{");
-        if (query.Variants.Count == 0) {
-            AppendBindings(body, query.Placeholders, values, indent + "    ");
-        }
-        else {
-            body.AppendLine($"{indent}    switch (__variant) {{");
-            foreach (var variant in query.Variants) {
-                body.AppendLine($"{indent}        case {variant.Mask.ToString(CultureInfo.InvariantCulture)}:");
-                AppendBindings(body, variant.Placeholders, values, indent + "            ");
-                body.AppendLine($"{indent}            break;");
-            }
-
-            body.AppendLine($"{indent}    }}");
-        }
-
-        body.AppendLine();
-        body.AppendLine($"{indent}    return __command;");
-        body.AppendLine($"{indent}}}");
-        body.AppendLine($"{indent}catch {{");
-        body.AppendLine($"{indent}    __command.Dispose();");
-        body.AppendLine($"{indent}    throw;");
-        body.AppendLine($"{indent}}}");
-    }
-
-    /// <summary>Binds the placeholders of one text in its order, and shows the command to the listeners.</summary>
-    private static void AppendBindings(StringBuilder body, EquatableArray<string> placeholders,
-        List<QueryParameterModel> values, string indent) {
-        foreach (var placeholder in placeholders) {
-            var i = values.FindIndex(v => v.Name == placeholder);
-            body.AppendLine($"{indent}__command.Parameters.Add(__Bind{i}(__command, __isPositional, {Escape(placeholder)}, __value{i}));");
-        }
-
-        var names = string.Join(", ", placeholders.Select(static name => SourceLiterals.String(name)));
-        body.AppendLine($"{indent}global::Elarion.Sql.SqlDeclaredQueries.Notify(__command, __named, __isPositional, [{names}]);");
-    }
-
-    /// <summary>A binder per parameter, as the one-text body binds each placeholder.</summary>
-    private static void AppendBinders(StringBuilder body, DeclaredQueryModel query, List<QueryParameterModel> values) {
-        for (var i = 0; i < values.Count; i++) {
-            var parameter = values[i];
-            body.AppendLine();
-            body.AppendLine($$"""
-                                  static global::System.Data.Common.DbParameter __Bind{{i}}(global::System.Data.Common.DbCommand __into, bool __byPosition, {{parameter.TypeFqn}} __typed, object? __value) {
-                                      var __parameter = __into.CreateParameter();
-                                      if (!__byPosition) __parameter.ParameterName = {{SourceLiterals.String("@" + parameter.Name)}};
-                              """);
-            if (QueryParameterType(query, parameter, "__typed", "__npgsql") is { } type)
-                body.AppendLine("        " + type);
-            body.AppendLine("""
-                                    __parameter.Value = __value;
-                                    return __parameter;
-                                }
-                            """);
-        }
     }
 
     private static string Escape(string identifier) {

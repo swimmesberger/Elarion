@@ -460,10 +460,10 @@ public sealed class PostgreSqlBatchTests(PostgreSqlBatchFixture fixture)
         await using var session = NewSession();
         var batch = session.CreateBatch();
         List<int> amounts = [1];
-        var first = BatchQueries.WithAmounts(batch, Run, amounts);
+        var first = batch.Add(BatchQueries.WithAmounts(Run, amounts));
         amounts.Clear();
         amounts.AddRange([2, 3]);
-        var second = BatchQueries.WithAmounts(batch, Run, amounts);
+        var second = batch.Add(BatchQueries.WithAmounts(Run, amounts));
         amounts.Clear();
 
         await batch.RunAsync(Ct);
@@ -478,7 +478,7 @@ public sealed class PostgreSqlBatchTests(PostgreSqlBatchFixture fixture)
         await using var session = NewSession();
         var batch = session.CreateBatch();
 
-        var add = () => BatchQueries.WithAmounts(batch, Run, null!);
+        var add = () => batch.Add(BatchQueries.WithAmounts(Run, null!));
 
         add.Should().Throw<ArgumentNullException>().WithParameterName("amounts");
         await batch.RunAsync(Ct);

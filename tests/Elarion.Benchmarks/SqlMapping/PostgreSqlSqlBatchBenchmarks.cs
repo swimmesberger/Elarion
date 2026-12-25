@@ -62,21 +62,21 @@ public partial class PostgreSqlSqlBatchBenchmarks {
     [Benchmark, BenchmarkCategory("Reads")]
     public async Task<int> ThreeReads_BatchOfDeclaredQueries() {
         var batch = _db.CreateBatch();
-        var first = Quantity(batch, _id);
-        var second = Id(batch, _id);
-        var third = QuantityPlusOne(batch, _id);
+        var first = batch.Add(Quantity(_id));
+        var second = batch.Add(Id(_id));
+        var third = batch.Add(QuantityPlusOne(_id));
         await batch.RunAsync();
         return first.Value + second.Value + third.Value;
     }
 
     [SqlQuery("SELECT quantity FROM batch_rows WHERE id = @id")]
-    private static partial SqlBatchResult<int> Quantity(SqlBatch batch, int id);
+    private static partial SqlQuery<int> Quantity(int id);
 
     [SqlQuery("SELECT id FROM batch_rows WHERE id = @id")]
-    private static partial SqlBatchResult<int> Id(SqlBatch batch, int id);
+    private static partial SqlQuery<int> Id(int id);
 
     [SqlQuery("SELECT quantity + 1 FROM batch_rows WHERE id = @id")]
-    private static partial SqlBatchResult<int> QuantityPlusOne(SqlBatch batch, int id);
+    private static partial SqlQuery<int> QuantityPlusOne(int id);
 
     [Benchmark, BenchmarkCategory("Reads")]
     public async Task<int> ThreeReads_NpgsqlBatchByHand() {

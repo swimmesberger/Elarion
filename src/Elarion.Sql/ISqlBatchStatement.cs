@@ -32,22 +32,19 @@ internal interface ISqlBatchStatement {
     }
 }
 
-/// <summary>
-/// A <see cref="SqlQueryAttribute">declared query</see> added to a batch: its values are taken when it is added, its
-/// command is created when the batch runs, because the form of both depends on the provider.
-/// </summary>
-/// <param name="text">The query as written, or the query variant its values chose.</param>
-/// <param name="createCommand">Creates the bound command, shown to the listeners.</param>
-internal sealed class SqlDeclaredStatement(string text, Func<DbConnection, DbCommand> createCommand) : ISqlBatchStatement {
-    public string Text { get; } = text;
+/// <summary>A declared query as a statement of a batch: its definition and the values it was called with.</summary>
+internal sealed class SqlDeclaredStatement(SqlQueryDefinition definition, SqlQueryValues values) : ISqlBatchStatement {
+    public string Text => definition.TextOf(in values);
 
+    // The batch sets the transaction.
     public DbCommand CreateCommandToRun(DbConnection connection) {
-        return createCommand(connection);
+        definition.ThrowUnlessBindable(connection);
+        return definition.CreateCommand(connection, transaction: null, in values);
     }
 
     public DbBatchCommand AddToRun(DbBatch batch, DbConnection connection) {
         // Npgsql hands a disposed command out again, so this one costs no object per statement.
-        using var command = createCommand(connection);
+        using var command = CreateCommandToRun(connection);
         return ISqlBatchStatement.Move(command, batch);
     }
 }

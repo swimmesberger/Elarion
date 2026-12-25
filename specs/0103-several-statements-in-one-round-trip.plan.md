@@ -31,7 +31,7 @@ against PostgreSQL 18.7 and Npgsql 10.0.3, and is now held by `PostgreSqlBatchTe
     and keeps today's two statements otherwise.
 - **`src/Elarion.Sql.Generators`**: `ExecuteMethodNames` and `ExecuteTypeNames` in
   `SqlRecordMapperGenerator.Statements.cs` gain the batch's methods and type; `RecordOf` works by the prefix `Query` as it
-  is. An analyzer for a batch that is never run (`ELSQL079`, `SqlBatchNotRunAnalyzer`): a local initialized by `CreateBatch()`, used
+  is. An analyzer for a batch that is never run (`ELSQL079`, `SqlNotRunAnalyzer`): a local initialized by `CreateBatch()`, used
   in the member only as the receiver of the adding methods or as the argument of a declared query.
 - **`src/Elarion.Generators`**: no change. `EntityWriterAnalyzer` looks at session methods that take a row, and the batch
   has none. It changes when `Insert` joins.
@@ -114,21 +114,21 @@ Each is a change of its own, measured, and none is needed for the spec:
 
 ## Declared queries in a batch
 
-- **The method** (`SqlRecordMapperGenerator.Queries.cs`): the first parameter decides the form. A `SqlBatch` gives the role
-  `Batch`, and the answer is read from `SqlBatchResult<T>` as it is from `Task<T>`; everything after that, the lexer, the
-  fit of answer and statement, the variants and the sites the descriptions see, is shared. A wrong pairing, or a
-  `CancellationToken`, is `ELSQL070`.
-- **The body** is not async. It computes the values, which throws a missing array where the method is called, chooses the
-  variant and hands `SqlDeclaredQueries.AddToBatch` the named text, a function that creates the bound command on a
-  connection, and a static reader. The command is created when the batch runs, because the form of its text and its
-  parameters depend on the provider. The body on the session does what it did.
-- **The runtime**: what a `SqlBatchResult` holds becomes `ISqlBatchStatement`, implemented by `SqlStatement` and by
-  `SqlDeclaredStatement`: a text, a command to run, and the entry it adds to a `DbBatch`. A declared query's entry takes
-  the parameters over from its command, as a statement with a listener does; Npgsql reuses that command, and the
-  measurement below shows less memory than an interpolated statement. The reading part of each helper in
-  `SqlDeclaredQueries` gets an overload over a reader, which the one over a command calls. A find by key on the session
-  still takes the time and memory of the command written by hand (185 µs and 1.4 KB, against 184 µs and 1.6 KB).
-- **The analyzer** (`ELSQL079`) treats an argument of a method with `[SqlQuery]` as a statement that was added.
+A declared query's method answers a value, `SqlQuery<T>`, that knows neither the session nor the batch; the call decides
+(ADR-0194, point 8). The first build of this step gave the method a `SqlBatch` as its first parameter; it was replaced
+before it was on `main`.
+
+- **`SqlQuery<T>`** (`src/Elarion.Sql/SqlQuery.cs`) is a `readonly struct`: the query's definition, one object per declared
+  query, and its values as ADO.NET takes them, four in fields and the rest in an array. ADO.NET boxes each value for
+  `DbParameter.Value` anyway, so taking the box at the call moves an allocation and adds none.
+- **`SqlQueryDefinition<T>`** is data the generator writes: the text of each query variant in both forms with the order of
+  its parameters, each parameter's name and what types it, and the function that reads the answer. Choosing the variant,
+  creating and binding the command, and running it are library code, once.
+- **On the session**, `RunAsync` is an extension of `ISqlStatementSession`, one async method for every declared query.
+- **In a batch**, `SqlBatch.Add` keeps the definition and the values in one object, `ISqlBatchStatement`, that creates the
+  command when the batch runs. A declared query's entry takes the parameters over from its command, as a statement with a
+  listener does; Npgsql reuses that command.
+- **The analyzer** (`ELSQL079`) reports a query whose value goes nowhere as it reports a batch that is never run.
 
 ## What the generated statements would need
 

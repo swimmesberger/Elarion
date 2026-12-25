@@ -41,7 +41,7 @@ public sealed class SqliteDeclaredQueryTests : SqlDeclaredQueryTests, IDisposabl
         var listener = new TextListener();
         await using (var session = NewSession())
         using (SqlCommandListeners.Add(listener))
-            await KeyOrderSearches.FlatAsync(session, "someone", null, Ct);
+            await session.RunAsync(KeyOrderSearches.Flat("someone", null), Ct);
 
         await using var connection = new SqliteConnection(ConnectionString);
         await connection.OpenAsync(Ct);
@@ -63,11 +63,11 @@ public sealed class SqliteDeclaredQueryTests : SqlDeclaredQueryTests, IDisposabl
         var listener = new TextListener();
         await using var session = NewSession();
         using (SqlCommandListeners.Add(listener)) {
-            var some = () => KeyOrderArrayQueries.InArrayAsync(session, [Guid.CreateVersion7()], Ct);
-            var none = () => KeyOrderArrayQueries.SearchAsync(session, "someone", null, Ct);
+            var some = () => session.RunAsync(KeyOrderArrayQueries.InArray([Guid.CreateVersion7()]), Ct);
+            var none = () => session.RunAsync(KeyOrderArrayQueries.Search("someone", null), Ct);
 
             await some.Should().ThrowAsync<NotSupportedException>()
-                .WithMessage("*'KeyOrderArrayQueries.InArrayAsync'*'ids'*Microsoft.Data.Sqlite*IN {ids}*");
+                .WithMessage("*'KeyOrderArrayQueries.InArray'*'ids'*Microsoft.Data.Sqlite*IN {ids}*");
             await none.Should().ThrowAsync<NotSupportedException>().WithMessage("*'statuses'*");
         }
 

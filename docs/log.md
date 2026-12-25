@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-25
+
+* **Update**: [ADR-0194](decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md) gains point 8, with [spec 0043](../specs/0043-sql-declared-queries.md), [spec 0047](../specs/0047-sql-declared-query-answers.md), [spec 0103](../specs/0103-several-statements-in-one-round-trip.md) and [ADR-0263](decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md): a declared query's method takes the values and answers a `SqlQuery<T>` that its caller runs on a session or adds to a batch, because a query should not say how it runs; it replaces the methods that took the session or the batch
+
 ## 2026-12-24
 
 * **Update**: [spec 0103](../specs/0103-several-statements-in-one-round-trip.md) with its plan and [ADR-0263](decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md) let a declared query join a statement batch: its method takes the `SqlBatch` and answers a `SqlBatchResult<T>`, because fixed texts are declared and a batch must not force them off that form

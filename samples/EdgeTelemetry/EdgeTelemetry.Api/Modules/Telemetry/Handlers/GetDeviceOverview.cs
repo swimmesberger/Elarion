@@ -21,7 +21,7 @@ public sealed partial class GetDeviceOverview(ISqlSession db)
         var device = batch.QuerySingleOrDefault<DeviceRow>($"{DeviceRow.Select} WHERE device_id = {query.DeviceId}");
         var readings = batch.QueryValue<long>(
             $"SELECT count(*) FROM {ReadingRow.Table} WHERE device_id = {query.DeviceId}");
-        var latest = LatestOfEachMetric(batch, query.DeviceId);
+        var latest = batch.Add(LatestOfEachMetric(query.DeviceId));
         await batch.RunAsync(ct);
 
         return device.Value is { } row
@@ -35,5 +35,5 @@ public sealed partial class GetDeviceOverview(ISqlSession db)
         WHERE device_id = @deviceId
         ORDER BY metric, recorded_at DESC
         """)]
-    private static partial SqlBatchResult<List<ReadingRow>> LatestOfEachMetric(SqlBatch batch, string deviceId);
+    private static partial SqlQuery<List<ReadingRow>> LatestOfEachMetric(string deviceId);
 }

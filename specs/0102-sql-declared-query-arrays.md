@@ -31,8 +31,7 @@ A handler on PostgreSQL declaring:
 
 ```csharp
 [SqlQuery("SELECT id, customer, status FROM orders WHERE id = ANY(@ids) ORDER BY id")]
-private static partial Task<List<OrderRow>> OfIdsAsync(
-    ISqlStatementSession db, IReadOnlyList<OrderId> ids, CancellationToken ct);
+private static partial SqlQuery<List<OrderRow>> OfIds(IReadOnlyList<OrderId> ids);
 ```
 
 - Given orders in the table, when the query runs with the ids of some of them, then it answers those orders, whether the
@@ -77,8 +76,8 @@ private static partial Task<List<OrderRow>> OfIdsAsync(
     INSERT INTO orders (id, status, shipped_at)
     SELECT id, status, shipped_at FROM unnest(@ids, @statuses, @shippedAt) AS given (id, status, shipped_at)
     """)]
-private static partial Task<int> InsertAllAsync(ISqlStatementSession db, IReadOnlyList<OrderId> ids,
-    OrderStatus[] statuses, DateTimeOffset?[] shippedAt, CancellationToken ct);
+private static partial SqlQuery<int> InsertAll(
+    IReadOnlyList<OrderId> ids, OrderStatus[] statuses, DateTimeOffset?[] shippedAt);
 ```
 
 - Given arrays of one length, when the query runs, then it writes one row per position.
@@ -122,8 +121,8 @@ An application on PostgreSQL with a schema snapshot that describes statements.
   parameter holds: a record, a collection, `byte` outside `byte[]`, `char`, `uint` and the types only PostgreSQL has.
 - **FR-010**: A `byte[]` MUST stay one binary value, and `byte[][]` MUST be an array of binary values.
 - **FR-011**: On a provider without array parameters, a declared query with one MUST throw `NotSupportedException`
-  before the connection is opened, naming the query, the parameter and the provider. In a batch (spec 0103) the run
-  throws it, before any statement runs.
+  when it runs, before the session's connection is opened, naming the query, the parameter and the provider; in a batch
+  (spec 0103), before any statement runs.
 - **FR-012**: A declared query with an array parameter MUST be a fixed-text statement for `db snapshot`, `db status` and
   the build checks, as every declared query is.
 - **FR-013**: Array parameters MUST work in a project that does not reference Npgsql, and in an application published

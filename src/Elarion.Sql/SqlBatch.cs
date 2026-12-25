@@ -7,8 +7,8 @@ namespace Elarion.Sql;
 /// Several different statements that do not need each other's answers, sent to the database in one round trip (spec 0103,
 /// ADR-0263). Created by <see cref="SqlBatchExtensions.CreateBatch"/>; each method adds one statement and answers a
 /// <see cref="SqlBatchResult{T}"/>, whose <see cref="SqlBatchResult{T}.Value"/> is there once <see cref="RunAsync"/> has
-/// run them all. The methods take and answer what the session's methods of the same name do. A
-/// <see cref="SqlQueryAttribute">declared query</see> whose method takes the batch adds its statement the same way.
+/// run them all. The methods take and answer what the session's methods of the same name do. <see cref="Add{T}"/>
+/// takes a <see cref="SqlQueryAttribute">declared query</see>.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -60,7 +60,7 @@ public sealed class SqlBatch {
     /// <summary>Adds a query whose every row is read through the row type's generated mapper.</summary>
     /// <exception cref="InvalidOperationException">The batch has run, or the statement cannot be built.</exception>
     public SqlBatchResult<List<T>> Query<T>(SqlStatement sql) where T : ISqlRecord<T> {
-        return Add(sql, static (reader, ct) => new ValueTask<List<T>>(T.SqlMapper.ReadAllAsync(reader, ct)));
+        return AddStatement(sql, static (reader, ct) => new ValueTask<List<T>>(T.SqlMapper.ReadAllAsync(reader, ct)));
     }
 
     /// <inheritdoc cref="Query{T}(SqlStatement)"/>
@@ -72,7 +72,7 @@ public sealed class SqlBatch {
     /// <exception cref="InvalidOperationException">The batch has run, or the statement cannot be built.</exception>
     public SqlBatchResult<List<T>> Query<T>(ISqlRowMapper<T> mapper, SqlStatement sql) {
         ArgumentNullException.ThrowIfNull(mapper);
-        return Add(sql, (reader, ct) => new ValueTask<List<T>>(mapper.ReadAllAsync(reader, ct)));
+        return AddStatement(sql, (reader, ct) => new ValueTask<List<T>>(mapper.ReadAllAsync(reader, ct)));
     }
 
     /// <inheritdoc cref="Query{T}(ISqlRowMapper{T}, SqlStatement)"/>
@@ -83,7 +83,7 @@ public sealed class SqlBatch {
     /// <summary>Adds a query whose first row is read, or <see langword="default"/> when it returns none.</summary>
     /// <exception cref="InvalidOperationException">The batch has run, or the statement cannot be built.</exception>
     public SqlBatchResult<T?> QueryFirstOrDefault<T>(SqlStatement sql) where T : ISqlRecord<T> {
-        return Add(sql, static (reader, ct) => SqlRowReader.ReadFirstOrDefaultAsync(reader, T.SqlMapper, ct));
+        return AddStatement(sql, static (reader, ct) => SqlRowReader.ReadFirstOrDefaultAsync(reader, T.SqlMapper, ct));
     }
 
     /// <inheritdoc cref="QueryFirstOrDefault{T}(SqlStatement)"/>
@@ -98,7 +98,7 @@ public sealed class SqlBatch {
     /// <exception cref="InvalidOperationException">The batch has run, or the statement cannot be built.</exception>
     public SqlBatchResult<T?> QueryFirstOrDefault<T>(ISqlRowMapper<T> mapper, SqlStatement sql) {
         ArgumentNullException.ThrowIfNull(mapper);
-        return Add(sql, (reader, ct) => SqlRowReader.ReadFirstOrDefaultAsync(reader, mapper, ct));
+        return AddStatement(sql, (reader, ct) => SqlRowReader.ReadFirstOrDefaultAsync(reader, mapper, ct));
     }
 
     /// <inheritdoc cref="QueryFirstOrDefault{T}(ISqlRowMapper{T}, SqlStatement)"/>
@@ -112,7 +112,7 @@ public sealed class SqlBatch {
     /// </summary>
     /// <exception cref="InvalidOperationException">The batch has run, or the statement cannot be built.</exception>
     public SqlBatchResult<T?> QuerySingleOrDefault<T>(SqlStatement sql) where T : ISqlRecord<T> {
-        return Add(sql, static (reader, ct) => SqlRowReader.ReadSingleOrDefaultAsync(reader, T.SqlMapper, ct));
+        return AddStatement(sql, static (reader, ct) => SqlRowReader.ReadSingleOrDefaultAsync(reader, T.SqlMapper, ct));
     }
 
     /// <inheritdoc cref="QuerySingleOrDefault{T}(SqlStatement)"/>
@@ -129,7 +129,7 @@ public sealed class SqlBatch {
     /// <exception cref="NotSupportedException"><typeparamref name="T"/> is <see cref="object"/>, or an enum without a storage.</exception>
     public SqlBatchResult<T> QueryValue<T>(SqlStatement sql) {
         SqlValueReader.EnsureReadable<T>();
-        return Add(sql,
+        return AddStatement(sql,
             static (reader, ct) => new ValueTask<T>(SqlValueReader.ReadOneAsync<T>(reader, orDefault: false, ct)!));
     }
 
@@ -146,7 +146,7 @@ public sealed class SqlBatch {
     /// <exception cref="NotSupportedException"><typeparamref name="T"/> is <see cref="object"/>, or an enum without a storage.</exception>
     public SqlBatchResult<T?> QueryValueOrDefault<T>(SqlStatement sql) {
         SqlValueReader.EnsureReadable<T>();
-        return Add(sql,
+        return AddStatement(sql,
             static (reader, ct) => new ValueTask<T?>(SqlValueReader.ReadOneAsync<T>(reader, orDefault: true, ct)));
     }
 
@@ -163,7 +163,7 @@ public sealed class SqlBatch {
     /// <exception cref="NotSupportedException"><typeparamref name="T"/> is <see cref="object"/>, or an enum without a storage.</exception>
     public SqlBatchResult<List<T>> QueryValues<T>(SqlStatement sql) {
         SqlValueReader.EnsureReadable<T>();
-        return Add(sql,
+        return AddStatement(sql,
             static (reader, ct) => new ValueTask<List<T>>(SqlValueReader.ReadAllAsync<T>(reader, nullable: false, ct)));
     }
 
@@ -175,7 +175,7 @@ public sealed class SqlBatch {
     /// <summary>Adds a statement whose answer is the number of rows it changed; rows it returns are ignored.</summary>
     /// <exception cref="InvalidOperationException">The batch has run, or the statement cannot be built.</exception>
     public SqlBatchResult<int> Execute(SqlStatement sql) {
-        return Add<int>(sql, read: null);
+        return AddStatement<int>(sql, read: null);
     }
 
     /// <inheritdoc cref="Execute(SqlStatement)"/>
@@ -183,7 +183,24 @@ public sealed class SqlBatch {
         return Execute(new SqlStatement(sql));
     }
 
-    private SqlBatchResult<T> Add<T>(SqlStatement sql, Func<DbDataReader, CancellationToken, ValueTask<T>>? read) {
+    /// <summary>Adds a <see cref="SqlQueryAttribute">declared query</see>, which answers what its declaration says.</summary>
+    /// <param name="query">What the declared query's method answered.</param>
+    /// <exception cref="InvalidOperationException">The batch has run, or the query is empty.</exception>
+    public SqlBatchResult<T> Add<T>(SqlQuery<T> query) {
+        return AddBuilt(new SqlDeclaredStatement(query.Definition, query.Values), query.Definition.Read);
+    }
+
+    /// <summary>
+    /// Adds a <see cref="SqlQueryAttribute">declared query</see> that answers nothing; the result compares with
+    /// <see cref="Failed"/>.
+    /// </summary>
+    /// <param name="query">What the declared query's method answered.</param>
+    /// <exception cref="InvalidOperationException">The batch has run, or the query is empty.</exception>
+    public SqlBatchResult Add(SqlQuery query) {
+        return AddBuilt<int>(new SqlDeclaredStatement(query.Definition, query.Values), read: null);
+    }
+
+    private SqlBatchResult<T> AddStatement<T>(SqlStatement sql, Func<DbDataReader, CancellationToken, ValueTask<T>>? read) {
         ArgumentNullException.ThrowIfNull(sql);
         ThrowUnlessCollecting();
         sql.EnsureBuilt();
@@ -191,7 +208,7 @@ public sealed class SqlBatch {
     }
 
     /// <summary>Adds a statement that is built; without <paramref name="read"/> its answer is the rows it changed.</summary>
-    internal SqlBatchResult<T> AddBuilt<T>(
+    private SqlBatchResult<T> AddBuilt<T>(
         ISqlBatchStatement statement, Func<DbDataReader, CancellationToken, ValueTask<T>>? read) {
         ThrowUnlessCollecting();
         var result = new SqlBatchResult<T>(this, statement, _results.Count + 1, read);

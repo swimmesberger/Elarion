@@ -112,7 +112,7 @@ public sealed class SqliteBatchTests : SqlBatchTests, IDisposable {
         await using var session = NewSession();
         var batch = session.CreateBatch();
         batch.Execute(InsertRow("a", 1));
-        var refused = BatchQueries.WithAmounts(batch, Run, [1]);
+        var refused = batch.Add(BatchQueries.WithAmounts(Run, [1]));
 
         var run = () => batch.RunAsync(Ct);
 

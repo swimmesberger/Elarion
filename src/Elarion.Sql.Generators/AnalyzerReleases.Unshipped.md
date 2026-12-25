@@ -64,4 +64,4 @@
  ELSQL076 | Elarion.Sql | Error    | A declared query's answer cannot be read as a plain row type
  ELSQL077 | Elarion.Sql | Error    | A result column of a declared query is read into no member of its plain row type
  ELSQL078 | Elarion.Sql | Error    | A declared query's array parameter stands in an IN list, which takes one value per item
- ELSQL079 | Elarion.Sql | Warning  | A statement batch is created and neither run, returned nor passed on
+ ELSQL079 | Elarion.Sql | Warning  | A statement batch is created, or a declared query called, and neither run, returned nor passed on

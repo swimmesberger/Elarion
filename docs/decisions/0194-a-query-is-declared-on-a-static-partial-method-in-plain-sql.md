@@ -1,14 +1,14 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0194: A query is declared on a static partial method in plain SQL"
-description: "Besides the interpolated statement, a hand-written query can be declared: plain SQL with @name placeholders in [SqlQuery] on a static partial method, kept in the handler that runs it, whose body the generator writes with the text fixed at build time in its provider's forms, parameters bound by type and rows read into an existing SQL record; it is described and checked like a fixed-text statement. An optional filter written (@p IS NULL OR …) is folded at build time into one query variant per combination of nulls. A collection binds as one array value (= ANY(@ids)), without a wrapper. Call-site interception, interpolation holes in the attribute, repository interfaces with derived queries, .sql files, directives in comments, one text for every filter combination and an IN list expanded at run time are rejected."
+description: "Besides the interpolated statement, a hand-written query can be declared: plain SQL with @name placeholders in [SqlQuery] on a static partial method, kept in the handler that runs it, whose body the generator writes with the text fixed at build time in its provider's forms, parameters bound by type and rows read into an existing SQL record. The method takes the values and answers a SqlQuery<T>, which the caller runs on a session or adds to a statement batch. It is described and checked like a fixed-text statement. An optional filter written (@p IS NULL OR …) is folded at build time into one query variant per combination of nulls. A collection binds as one array value (= ANY(@ids)), without a wrapper. A method that runs itself, call-site interception, interpolation holes in the attribute, repository interfaces with derived queries, .sql files, directives in comments, one text for every filter combination and an IN list expanded at run time are rejected."
 status: draft
 ---
 # ADR-0194: A query is declared on a static partial method in plain SQL
 
 - Status: Proposed
-- Date: 2026-12-11, amended 2026-12-12 (optional filters, point 6; table and column names) and 2026-12-23 (array
-  parameters, point 7)
+- Date: 2026-12-11, amended 2026-12-12 (optional filters, point 6; table and column names) 2026-12-23 (array
+  parameters, point 7) and 2026-12-25 (the query is a value, point 8)
 - Related: [ADR-0193](0193-the-sql-tier-runs-each-statement-in-its-providers-fastest-form.md) (the provider forms a
   declared query is generated in), [ADR-0159](0159-fixed-text-statements-are-described-in-the-schema-snapshot.md)
   (the descriptions it is checked against), [ADR-0058](0058-aot-sql-row-mapping.md) (no query DSL, SQL stays
@@ -38,8 +38,8 @@ call-site interception (Dapper.AOT): a call the interceptor cannot see compiles 
 A query can be declared as well as interpolated.
 
 1. **The declaration.** `[SqlQuery("…")]` on a `static partial` method of a `partial` type; the generator writes the
-   body. The first parameter is the SQL session (or a statement batch, ADR-0263), the last may be a `CancellationToken`,
-   the others are the query's values. The method answers a list of a SQL record, one record or `null`, or the number of rows changed.
+   body. Its parameters are the query's values, and it answers a `SqlQuery<T>`, where `T` is a list of a SQL record, one
+   record or `null`, or the number of rows changed. How the query runs is not part of it (point 8).
 2. **Plain SQL with `@name` placeholders.** The attribute holds the SQL as the database takes it, a placeholder naming
    a parameter by its exact spelling. It reads, highlights and runs in a SQL console as written, and the text the
    database receives is that text with the placeholders numbered, or a query variant of it (point 6). No interpolation holes and no generated fragments:
@@ -69,6 +69,12 @@ A query can be declared as well as interpolated.
    optional filter that is left out, and a null passed for a non-nullable one throws. `IN (@ids)` is the error
    `ELSQL078`, which names `= ANY(@ids)`. A provider without array parameters refuses the query by name before the
    connection is opened, whatever the values.
+8. **The query is a value; the caller runs it.** Calling the method sends nothing. `db.RunAsync(OpenOrders(id), ct)` runs
+   it on a session, `batch.Add(OpenOrders(id))` adds it to a statement batch (ADR-0263). The declaration says what is asked
+   and what comes back, and neither where it runs nor with what it shares a round trip, so one declaration serves both.
+   `SqlQuery<T>` is a struct that holds the query's definition, one object per declaration, and the values as ADO.NET takes
+   them. ADO.NET boxes each value anyway, so the value costs no allocation over a method that runs itself. The
+   definition is data; the code that binds and runs it is the library's, not written again for every query.
 
 The first step covers one value per parameter and existing records as row types (spec 0043); the second, optional
 filters (spec 0044); a later one, array parameters (spec 0102). Sorting, paging and row types written from the
@@ -100,6 +106,12 @@ way to compose a statement at run time.
 
 ## Rejected alternatives
 
+- **A method that runs itself**, `Task<List<OrderRow>> OpenOrdersAsync(ISqlStatementSession db, …, CancellationToken ct)`,
+  the first form of this decision. It reads like any async method and the compiler warns about a missing `await`, but the
+  declaration then says how the query runs. A statement batch needed a second signature, and a query used both ways a
+  second declaration. The warning about a query that goes nowhere is `ELSQL079` instead.
+- **A second method per query, written by the generator**, that takes the batch. One declaration would serve both, but the
+  method appears in no source, and every query would carry one that most never use.
 - **Intercepting the tier's query calls.** It gives the same generated code without a declaration, but a call the
   interceptor cannot see runs the slow path silently, a reviewer cannot tell from a diff which calls were
   specialised, and every consuming project must opt into the interceptor namespaces. It also needs source locations in
