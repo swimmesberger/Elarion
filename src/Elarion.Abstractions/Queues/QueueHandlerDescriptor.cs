@@ -19,6 +19,21 @@ public sealed record QueueHandlerDescriptor {
     /// <summary>How often a message is tried before it is dead.</summary>
     public int MaxAttempts { get; init; } = ConsumeQueueAttribute.DefaultMaxAttempts;
 
+    /// <summary>Whether its messages have a key without an order, so the claim looks at what runs.</summary>
+    public bool ExclusiveKeys { get; init; }
+
+    /// <summary>The key of a message of <see cref="MessageType"/>, or <see langword="null"/> for a queue without one.</summary>
+    public Func<object, string>? KeyOf { get; init; }
+
+    /// <summary>Whether the messages of a key run in order.</summary>
+    public bool InOrder { get; init; }
+
+    /// <summary>Whether the later messages of a key in order go on after a dead one.</summary>
+    public bool ContinueAfterFailure { get; init; }
+
+    /// <summary>Whether one message of a key waits at most.</summary>
+    public OneWaiting OneWaiting { get; init; }
+
     /// <summary>The type <see cref="IQueue{T}"/> sends under the name; <see langword="null"/> for a layer's.</summary>
     public Type? MessageType { get; init; }
 

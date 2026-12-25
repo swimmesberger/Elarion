@@ -6,7 +6,7 @@ namespace Elarion.Abstractions.Queues;
 /// </summary>
 public interface IQueueStore {
     /// <summary>Writes a message under an id of the caller.</summary>
-    ValueTask EnqueueAsync(StoredMessage message, CancellationToken ct = default);
+    ValueTask<EnqueuedMessage> EnqueueAsync(StoredMessage message, CancellationToken ct = default);
 
     /// <summary>What the queue knows of the messages; one that is done or was never there is left out.</summary>
     ValueTask<IReadOnlyList<MessageInfo>> FindAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct = default);
@@ -14,7 +14,14 @@ public interface IQueueStore {
     /// <summary>Changes when a waiting message is due.</summary>
     ValueTask<MessageChange> MoveAsync(Guid id, DateTimeOffset dueAt, CancellationToken ct = default);
 
-    /// <summary>Takes a waiting or dead message out of the queue.</summary>
+    /// <summary>
+    /// Makes the waiting messages of <paramref name="name"/> with <paramref name="key"/> due at <paramref name="dueAt"/>; one
+    /// that is due earlier stays as it is.
+    /// </summary>
+    /// <returns>Whether one waits.</returns>
+    ValueTask<bool> BringForwardAsync(string name, string key, DateTimeOffset dueAt, CancellationToken ct = default);
+
+    /// <summary>Takes a waiting or dead message out of the queue; the next one of its key in order goes on.</summary>
     ValueTask<MessageChange> CancelAsync(Guid id, CancellationToken ct = default);
 
     /// <summary>Sends a dead message again, with all its attempts.</summary>
@@ -34,6 +41,18 @@ public sealed record StoredMessage {
 
     /// <summary>When it is due; now when it is <see langword="null"/>.</summary>
     public DateTimeOffset? DueAt { get; init; }
+
+    /// <summary>Its key across all queues, or <see langword="null"/>: two messages of one key never run at the same time.</summary>
+    public string? Key { get; init; }
+
+    /// <summary>Whether the messages of its key run in the order of their commits.</summary>
+    public bool InOrder { get; init; }
+
+    /// <summary>Whether the later messages of its key go on when it is dead.</summary>
+    public bool ContinueAfterFailure { get; init; }
+
+    /// <summary>Whether it is the only one of its name and key that waits, and what the send does with another.</summary>
+    public OneWaiting OneWaiting { get; init; }
 }
 
 /// <summary>What the queue knows of a message.</summary>
@@ -48,6 +67,9 @@ public sealed record MessageInfo(Guid Id, MessageState State, DateTimeOffset Due
 public enum MessageState {
     /// <summary>It waits until it is due and a worker is free.</summary>
     Waiting,
+
+    /// <summary>It waits behind another message of its key in order.</summary>
+    Blocked,
 
     /// <summary>A worker handles it.</summary>
     Running,
@@ -65,7 +87,10 @@ public enum MessageChange {
     Running,
 
     /// <summary>The message is in no state the change applies to: done, never there, or waiting where a dead one was meant.</summary>
-    NotApplicable
+    NotApplicable,
+
+    /// <summary>A newer message of its key waits, and only one may (<see cref="OneWaiting"/>).</summary>
+    AnotherWaits
 }
 
 /// <summary>The end of a message, as <see cref="QueueHandlerDescriptor.EndedAsync"/> gets it.</summary>
@@ -88,5 +113,8 @@ public enum MessageOutcome {
     WorkerLost,
 
     /// <summary>Someone took it out of the queue.</summary>
-    Cancelled
+    Cancelled,
+
+    /// <summary>It would have waited again while a newer one of its key waited, and only one may (<see cref="OneWaiting"/>).</summary>
+    Superseded
 }

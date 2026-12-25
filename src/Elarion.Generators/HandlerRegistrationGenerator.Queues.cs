@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Elarion.Generators;
 
@@ -15,14 +16,53 @@ public sealed partial class HandlerRegistrationGenerator {
     private const int DefaultBatchSize = 100;
 
     // The handler of a queue as the generator emits it: the name and former names, the message type, whether the handler
-    // takes a batch, and its tuning.
+    // takes a batch, its tuning, and the message's key: the expression that makes its text from `request`, whether its
+    // messages run in order and go on after a dead one, and what a send does while one waits.
     internal sealed record QueueInfo(
         string Name,
         EquatableArray<string> Aliases,
         string MessageFqn,
         bool IsBatch,
         int BatchSize,
-        int MaxAttempts);
+        int MaxAttempts,
+        string? KeyExpression,
+        bool InOrder,
+        bool ContinueAfterFailure,
+        int OneWaitingValue,
+        LocationInfo Location);
+
+    private static readonly DiagnosticDescriptor QueueNameDescriptor = new(
+        "ELQUE001",
+        "Queue name cannot be used",
+        "The message '{0}' declares the queue {1} '{2}', which cannot be used: {3}",
+        "Elarion.Generators",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor DuplicateQueueDescriptor = new(
+        "ELQUE002",
+        "Two handlers take the messages of one queue",
+        "The messages of the queue '{0}' are handled by more than one handler of this compilation ({1}), and a message is "
+        + "handled once. Keep one handler, or publish an event, which every consumer gets.",
+        "Elarion.Generators",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor QueueKeyDescriptor = new(
+        "ELQUE003",
+        "The key or order of a queue cannot be used",
+        "The message '{0}' declares [Queue(\"{1}\")]: {2}",
+        "Elarion.Generators",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor ConsumeQueueDescriptor = new(
+        "ELQUE004",
+        "[ConsumeQueue] cannot be used",
+        "'{0}' declares [ConsumeQueue], but {1}",
+        "Elarion.Generators",
+        DiagnosticSeverity.Error,
+        true);
 
     /// <summary>The message a request carries: the <c>T</c> of a <c>Batch&lt;T&gt;</c>, or the request itself.</summary>
     internal static ITypeSymbol MessageOf(ITypeSymbol requestType) {
@@ -32,35 +72,149 @@ public sealed partial class HandlerRegistrationGenerator {
             : requestType;
     }
 
-    private static QueueInfo? ParseQueue(INamedTypeSymbol classSymbol, ITypeSymbol requestType) {
+    /// <summary>
+    /// Reads <c>[Queue]</c> of the message a handler takes and <c>[ConsumeQueue]</c> of the handler. Returns
+    /// <see langword="null"/> for a handler of no queue, or when a declaration is unusable (<c>ELQUE001</c>, <c>ELQUE003</c>,
+    /// <c>ELQUE004</c>), so nothing the queue could not honour is registered.
+    /// </summary>
+    private static QueueInfo? ParseQueue(
+        ClassDeclarationSyntax classDecl,
+        INamedTypeSymbol classSymbol,
+        ITypeSymbol requestType,
+        string handlerFqn,
+        ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
+        var tuning = FindAttribute(classSymbol, ConsumeQueueAttributeMetadataName);
         var message = MessageOf(requestType);
         if (message is not INamedTypeSymbol messageType
             || FindAttribute(messageType, QueueAttributeMetadataName) is not { } queue
             || queue.ConstructorArguments.Length == 0
-            || queue.ConstructorArguments[0].Value is not string name)
+            || queue.ConstructorArguments[0].Value is not string name) {
+            if (tuning is not null)
+                diagnostics.Add(DiagnosticInfo.Create(ConsumeQueueDescriptor, AttributeLocation(tuning, classDecl), handlerFqn,
+                    $"its request '{Short(requestType)}' is no message of a queue; mark the message with [Queue(\"name\")], or "
+                    + "remove [ConsumeQueue]"));
             return null;
+        }
 
+        // The message may lie in another compilation, where its attribute has no place to point at.
+        var location = queue.ApplicationSyntaxReference?.SyntaxTree is { } tree && classDecl.SyntaxTree is { } own && tree == own
+            ? AttributeLocation(queue, classDecl)
+            : classDecl.Identifier.GetLocation();
         var aliases = ImmutableArray<string>.Empty;
+        string? keyMember = null;
+        var inOrder = false;
+        var continues = false;
+        var oneWaiting = 0;
         foreach (var named in queue.NamedArguments)
-            if (named.Key == "Aliases" && named.Value.Kind == TypedConstantKind.Array)
-                aliases = named.Value.Values.Select(static alias => alias.Value as string ?? "").ToImmutableArray();
+            switch (named.Key) {
+                case "Aliases" when named.Value.Kind == TypedConstantKind.Array:
+                    aliases = named.Value.Values.Select(static alias => alias.Value as string ?? "").ToImmutableArray();
+                    break;
+                case "Key":
+                    keyMember = named.Value.Value as string;
+                    break;
+                case "InOrder":
+                    inOrder = named.Value.Value is true;
+                    break;
+                case "ContinueAfterFailure":
+                    continues = named.Value.Value is true;
+                    break;
+                case "OneWaiting" when named.Value.Value is int value:
+                    oneWaiting = value;
+                    break;
+            }
+
+        var usable = CheckQueueName(name, "name");
+        foreach (var alias in aliases) usable &= CheckQueueName(alias, "alias");
+
+        string? key = null;
+        if (keyMember is not null) {
+            key = FindKeyMember(messageType, keyMember) switch {
+                IPropertySymbol property => KeyExpression(property.Type, property.Name),
+                IFieldSymbol field => KeyExpression(field.Type, field.Name),
+                _ => null
+            };
+            if (key is null)
+                usable = KeyProblem(
+                    $"'{keyMember}' is no readable member of a type a key can have; a key is a non-nullable string, Guid, integral "
+                    + "type or enum, named with nameof (a key of several values is a computed property)");
+            else
+                key = "string.Concat(" + FormatStringLiteral(name + ":") + ", " + key + ")";
+        }
+
+        if (inOrder && keyMember is null)
+            usable = KeyProblem("InOrder orders the messages of a key, and the queue has none; add Key, or remove InOrder");
+        else if (continues && !inOrder)
+            usable = KeyProblem("ContinueAfterFailure says what the messages behind a dead one do, and without InOrder none is behind "
+                                + "another; add InOrder = true, or remove it");
+        else if (inOrder && oneWaiting != 0)
+            usable = KeyProblem("InOrder handles every message of the key, and OneWaiting keeps one in place of several; remove one of them");
 
         var batchSize = DefaultBatchSize;
         var maxAttempts = DefaultMaxAttempts;
-        if (FindAttribute(classSymbol, ConsumeQueueAttributeMetadataName) is { } tuning)
-            foreach (var named in tuning.NamedArguments)
-                switch (named.Key) {
-                    case "BatchSize" when named.Value.Value is int value:
-                        batchSize = value;
-                        break;
-                    case "MaxAttempts" when named.Value.Value is int value:
-                        maxAttempts = value;
-                        break;
+        var isBatch = !SymbolEqualityComparer.Default.Equals(message, requestType);
+        if (tuning is not null)
+            foreach (var named in tuning.NamedArguments) {
+                var problem = named.Key switch {
+                    "BatchSize" when !isBatch => "its handler takes one message at a time, so BatchSize has no effect; take a "
+                                                 + $"Batch<{messageType.Name}>, or remove BatchSize",
+                    "BatchSize" or "MaxAttempts" when named.Value.Value is not (int and > 0) => $"{named.Key} is not above zero",
+                    _ => null
+                };
+                if (problem is not null) {
+                    diagnostics.Add(DiagnosticInfo.Create(ConsumeQueueDescriptor, AttributeLocation(tuning, classDecl), handlerFqn, problem));
+                    usable = false;
+                    continue;
                 }
 
-        var isBatch = !SymbolEqualityComparer.Default.Equals(message, requestType);
-        return new QueueInfo(name, aliases, message.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), isBatch,
-            isBatch ? batchSize : 1, maxAttempts);
+                if (named.Key == "BatchSize") batchSize = (int)named.Value.Value!;
+                if (named.Key == "MaxAttempts") maxAttempts = (int)named.Value.Value!;
+            }
+
+        return usable
+            ? new QueueInfo(name, aliases, message.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), isBatch,
+                isBatch ? batchSize : 1, maxAttempts, key, inOrder, continues, oneWaiting, LocationInfo.From(location))
+            : null;
+
+        bool CheckQueueName(string value, string what) {
+            if (JobNameProblem(value) is not { } problem) return true;
+
+            diagnostics.Add(DiagnosticInfo.Create(QueueNameDescriptor, location, Short(messageType), what, value, problem));
+            return false;
+        }
+
+        bool KeyProblem(string problem) {
+            diagnostics.Add(DiagnosticInfo.Create(QueueKeyDescriptor, location, Short(messageType), name, problem));
+            return false;
+        }
+
+        static string Short(ITypeSymbol type) {
+            return type.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
+        }
+    }
+
+    // ELQUE002: a name or former name whose messages more than one handler of the compilation takes, reported at each but
+    // the first.
+    private static void ReportDuplicateQueues(SourceProductionContext spc, EquatableArray<HandlerInfo> handlers) {
+        var owners = new Dictionary<string, List<HandlerInfo>>(StringComparer.Ordinal);
+        foreach (var handler in handlers.OrderBy(static h => h.HandlerFqn, StringComparer.Ordinal)) {
+            if (handler.Queue is not { } queue)
+                continue;
+
+            foreach (var name in queue.Aliases.AsImmutableArray.Insert(0, queue.Name).Distinct()) {
+                if (!owners.TryGetValue(name, out var list))
+                    owners[name] = list = [];
+
+                list.Add(handler);
+            }
+        }
+
+        foreach (var entry in owners.OrderBy(static e => e.Key, StringComparer.Ordinal))
+        foreach (var handler in entry.Value.Skip(1))
+            spc.ReportDiagnostic(DiagnosticInfo
+                .Create(DuplicateQueueDescriptor, handler.Queue!.Location, entry.Key,
+                    string.Join(", ", entry.Value.Select(static h => h.HandlerName)))
+                .ToDiagnostic());
     }
 
     // The stage that ends a queue's messages in the handler's transaction. A job is a message of a queue below it, so its
@@ -94,11 +248,32 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine($"        Aliases = {FormatStringArray(queue.Aliases.AsImmutableArray)},");
         sb.AppendLine($"        BatchSize = {queue.BatchSize.ToString(CultureInfo.InvariantCulture)},");
         sb.AppendLine($"        MaxAttempts = {queue.MaxAttempts.ToString(CultureInfo.InvariantCulture)},");
+        if (queue.KeyExpression is not null) {
+            sb.AppendLine("        KeyOf = __QueueKey,");
+            if (!queue.InOrder)
+                sb.AppendLine("        ExclusiveKeys = true,");
+        }
+
+        if (queue.InOrder)
+            sb.AppendLine("        InOrder = true,");
+        if (queue.ContinueAfterFailure)
+            sb.AppendLine("        ContinueAfterFailure = true,");
+        if (queue.OneWaitingValue != 0)
+            sb.AppendLine($"        OneWaiting = ({queues}.OneWaiting){queue.OneWaitingValue.ToString(CultureInfo.InvariantCulture)},");
         sb.AppendLine($"        MessageType = typeof({message}),");
         sb.AppendLine($"        Serialize = static (message, options) => {json}.JsonSerializer.Serialize(({message})message, {typeInfo}),");
         sb.AppendLine("        OpenAsync = __QueueOpenAsync,");
         sb.AppendLine("        DispatchAsync = __QueueDispatchAsync,");
         sb.AppendLine("    };");
+        if (queue.KeyExpression is not null) {
+            sb.AppendLine();
+            sb.AppendLine("    private static string __QueueKey(object message)");
+            sb.AppendLine("    {");
+            sb.AppendLine($"        var request = ({message})message;");
+            sb.AppendLine($"        return {queue.KeyExpression};");
+            sb.AppendLine("    }");
+        }
+
         sb.AppendLine();
         sb.AppendLine("    private static global::System.Threading.Tasks.ValueTask<object> __QueueOpenAsync(");
         sb.AppendLine(

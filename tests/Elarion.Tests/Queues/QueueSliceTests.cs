@@ -10,19 +10,6 @@ using Xunit;
 
 namespace Elarion.Tests.Queues;
 
-public sealed class QueueFixture : PostgreSqlStoreFixture {
-    protected override void AddStore(IServiceCollection services) {
-        services.AddSingleton<QueueScript>();
-        QueueTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
-        MiniJobs.Add(services);
-        services.AddElarionQueues(options => {
-            options.PollingInterval = TimeSpan.FromMilliseconds(50);
-            options.LeaseDuration = TimeSpan.FromSeconds(10);
-            options.RetryDelay = static _ => TimeSpan.Zero;
-        });
-    }
-}
-
 /// <summary>The slice of the queue (ADR-0268) with generated handlers, real workers and a real PostgreSQL.</summary>
 [Trait("Category", "Integration")]
 public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueFixture> {
@@ -34,7 +21,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
     [InlineData(StoreHost.Sql)]
     [InlineData(StoreHost.EntityFrameworkCore)]
     public async Task AMessage_IsSentWithTheCallersTransaction_OrNotAtAll(StoreHost kind) {
-        await using var test = await StartAsync(kind);
+        await using var test = await fixture.StartAsync(kind);
 
         foreach (var commit in new[] { false, true }) {
             await using var scope = test.Host.CreateScope();
@@ -50,7 +37,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
     [Fact]
     public async Task AMessageOfAFormerName_ReachesTheHandler() {
-        await using var test = await StartAsync();
+        await using var test = await fixture.StartAsync();
         await using (var scope = test.Host.CreateScope())
             await scope.Get<IQueueStore>().EnqueueAsync(new StoredMessage {
                 Id = Guid.CreateVersion7(), Name = "tests.single-before", Body = """{"Tag":"alias","Number":4}"""
@@ -66,13 +53,13 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
     [InlineData(StoreHost.Sql)]
     [InlineData(StoreHost.EntityFrameworkCore)]
     public async Task ABatch_RunsInOneTransaction_WhichEndsItsMessages(StoreHost kind) {
-        await using var test = await StartAsync(kind, start: false);
+        await using var test = await fixture.StartAsync(kind, start: false);
         var transactions = new ConcurrentBag<string?>();
         var openInside = new ConcurrentBag<long>();
         test.Script.Behavior = async call => {
             var session = call.Services.GetRequiredService<ISqlSession>();
             transactions.Add(await session.QueryValueAsync<string>($"SELECT pg_current_xact_id()::text", call.Token));
-            await WriteAsync(call);
+            await QueueTestHost.WriteAsync(call);
             openInside.Add(await test.Host.ScalarAsync<long>("SELECT count(*) FROM elarion_queue_messages"));
             return Result.Success();
         };
@@ -90,9 +77,9 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
     [Fact]
     public async Task ABatchWithABadMessage_IsHalvedUntilTheBadOneStandsAlone() {
-        await using var test = await StartAsync(start: false);
+        await using var test = await fixture.StartAsync(start: false);
         test.Script.Behavior = async call => {
-            await WriteAsync(call);
+            await QueueTestHost.WriteAsync(call);
             return call.Numbers.Contains(37) ? AppError.BusinessRule("37 is bad") : Result.Success();
         };
         await test.SendBatchAsync("halved", 64);
@@ -108,9 +95,9 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
     [Fact]
     public async Task AMessageTheHandlerFailedAlone_IsDead_AndTheOthersAreDone() {
-        await using var test = await StartAsync(start: false);
+        await using var test = await fixture.StartAsync(start: false);
         test.Script.Behavior = async call => {
-            await WriteAsync(call);
+            await QueueTestHost.WriteAsync(call);
             call.Fail!(3, AppError.Validation("no address"));
             return Result.Success();
         };
@@ -125,9 +112,9 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
     [Fact]
     public async Task ARepeatedTransaction_EndsTheMessagesOnce_AndForgetsWhatTheFirstRunFailed() {
-        await using var test = await StartAsync(start: false);
+        await using var test = await fixture.StartAsync(start: false);
         test.Script.Behavior = async call => {
-            await WriteAsync(call);
+            await QueueTestHost.WriteAsync(call);
             if (test.Script.Calls.Count > 1) return Result.Success();
 
             call.Fail!(0, AppError.Validation("said by the run that was rolled back"));
@@ -146,7 +133,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
     [Fact]
     public async Task WhenEverythingFails_TheRestOfABatchWaits_WithItsAttemptsKept() {
-        await using var test = await StartAsync(start: false, configure: options => options.RetryDelay = static _ => TimeSpan.FromHours(1));
+        await using var test = await fixture.StartAsync(start: false, configure: options => options.RetryDelay = static _ => TimeSpan.FromHours(1));
         test.Script.Behavior = static _ => throw new TimeoutException("the other system is down");
         await test.SendBatchAsync("down", 64);
         await test.StartWorkerAsync();
@@ -160,7 +147,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
     [Fact]
     public async Task AHandlerWithoutATransaction_EndsItsMessageAfterwards() {
-        await using var test = await StartAsync();
+        await using var test = await fixture.StartAsync();
         await using (var scope = test.Host.CreateScope())
             await scope.Get<IQueue<OutsideMessage>>().EnqueueAsync(new OutsideMessage("outside", 1), Ct);
 
@@ -172,11 +159,11 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
     [Fact]
     public async Task AFailingMessage_KeepsItsIdOverItsAttempts_IsDead_AndRunsAgainWhenAsked() {
-        await using var test = await StartAsync();
+        await using var test = await fixture.StartAsync();
         test.Script.Behavior = static _ => throw new InvalidOperationException("broken");
         Guid id;
         await using (var scope = test.Host.CreateScope())
-            id = await scope.Get<IQueue<SingleMessage>>().EnqueueAsync(new SingleMessage("dies", 1), Ct);
+            id = (await scope.Get<IQueue<SingleMessage>>().EnqueueAsync(new SingleMessage("dies", 1), Ct)).Id;
         await test.WaitAsync(async () => await test.CountAsync("dead") == 1);
 
         Assert.Equal([1, 2, 3], test.Script.Calls.Select(static call => call.Attempt));
@@ -191,7 +178,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
     [Fact]
     public async Task RetryAfter_UsesNoAttempt() {
-        await using var test = await StartAsync();
+        await using var test = await fixture.StartAsync();
         test.Script.Behavior = call => Task.FromResult<Result>(
             test.Script.Calls.Count <= 5 ? JobError.RetryAfter(TimeSpan.FromMilliseconds(10)) : Result.Success());
         await using (var scope = test.Host.CreateScope())
@@ -206,13 +193,13 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
     [Fact]
     public async Task ARunThatLostItsMessages_WritesNothing_AndTheOtherNodeRunsThemOneByOne() {
-        await using var test = await StartAsync(start: false);
+        await using var test = await fixture.StartAsync(start: false);
         var hanging = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         test.Script.Behavior = async call => {
             started.TrySetResult();
             await hanging.Task.WaitAsync(TimeSpan.FromSeconds(40));
-            await WriteAsync(call, "old");
+            await QueueTestHost.WriteAsync(call, "old");
             return Result.Success();
         };
         await test.SendBatchAsync("lost", 5);
@@ -222,7 +209,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
         await using var peer = fixture.CreatePeer(test.Host);
         var peerScript = peer.Services.GetRequiredService<QueueScript>();
         peerScript.Behavior = async call => {
-            await WriteAsync(call, "new");
+            await QueueTestHost.WriteAsync(call, "new");
             return Result.Success();
         };
         await test.Host.ScalarAsync<int>("UPDATE elarion_queue_workers SET lease_until = now() - interval '1 second' RETURNING 1");
@@ -242,7 +229,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
     [Fact]
     public async Task AMessageThatDiedWithThreeWorkers_IsDead_ThoughItHasAttemptsLeft() {
-        await using var test = await StartAsync(start: false);
+        await using var test = await fixture.StartAsync(start: false);
         await using (var scope = test.Host.CreateScope())
             await scope.Get<IQueue<OutsideMessage>>().EnqueueAsync(new OutsideMessage("kills", 1), Ct);
         foreach (var state in new[] { "waiting", "waiting", "dead" }) {
@@ -258,7 +245,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
     [Fact]
     public async Task ANodeThatWasTakenOver_ClaimsNothing_UntilItRegistersAnew() {
-        await using var test = await StartAsync();
+        await using var test = await fixture.StartAsync();
         await test.WaitAsync(async () => await test.Host.ScalarAsync<long>("SELECT count(*) FROM elarion_queue_workers") == 1);
         await test.Host.ScalarAsync<int>("UPDATE elarion_queue_workers SET lease_until = now() - interval '1 second' RETURNING 1");
         await using var peer = fixture.CreatePeer(test.Host);
@@ -273,7 +260,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
     [Fact]
     public async Task AStoppingNode_GivesItsMessagesBack_WithTheirAttempts() {
-        await using var test = await StartAsync(start: false);
+        await using var test = await fixture.StartAsync(start: false);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         test.Script.Behavior = async call => {
             started.TrySetResult();
@@ -296,7 +283,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
     [InlineData(true)]
     [InlineData(false)]
     public async Task AJob_KeepsItsRecord_WhenItsMessageIsGone(bool transactional) {
-        await using var test = await StartAsync();
+        await using var test = await fixture.StartAsync();
         var id = await test.JobAsync(transactional ? new SettleInvoice.Command("job", 7) : new NotifyClient.Command("job", 7));
         await test.EmptyAsync();
 
@@ -306,9 +293,9 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
     [Fact]
     public async Task AJob_FailsWithItsReason_AndIsRetried() {
-        await using var test = await StartAsync();
+        await using var test = await fixture.StartAsync();
         test.Script.Behavior = async call => {
-            await WriteAsync(call);
+            await QueueTestHost.WriteAsync(call);
             return AppError.BusinessRule("no money");
         };
         var id = await test.JobAsync(new SettleInvoice.Command("fails", 1));
@@ -324,7 +311,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
     [Fact]
     public async Task AMessageWhoseEndCouldNotBeWritten_IsNotStuck_WhileItsNodeLives() {
-        await using var test = await StartAsync();
+        await using var test = await fixture.StartAsync();
         var id = await test.JobAsync(new SettleInvoice.Command("unwritten", 1), DateTimeOffset.UtcNow.AddHours(1));
         test.Script.Behavior = static _ => Task.FromResult<Result>(AppError.BusinessRule("no money"));
         await using (var scope = test.Host.CreateScope()) {
@@ -341,7 +328,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
     [Fact]
     public async Task AWaitingJob_IsCancelled_InItsRecordToo() {
-        await using var test = await StartAsync();
+        await using var test = await fixture.StartAsync();
         var id = await test.JobAsync(new SettleInvoice.Command("cancelled", 1), DateTimeOffset.UtcNow.AddHours(1));
         Assert.Equal("waiting", await test.JobStateAsync(id));
         await using (var scope = test.Host.CreateScope())
@@ -353,7 +340,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
     [Fact]
     public async Task AJobWhoseLastAttemptDiedWithItsNode_HasFailedInItsRecord() {
-        await using var test = await StartAsync(start: false);
+        await using var test = await fixture.StartAsync(start: false);
         var id = await test.JobAsync(new SettleInvoice.Command("gone", 1));
         await test.Host.ScalarAsync<int>(
             """
@@ -364,80 +351,5 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
 
         Assert.Equal("failed", await test.JobStateAsync(id));
         Assert.Contains("worker.lost", await test.Host.ScalarAsync<string>("SELECT error FROM mini_jobs"));
-    }
-
-    // ---- The host of a test -----------------------------------------------------------------------
-
-    private static async Task WriteAsync(QueueCall call, string? tag = null) {
-        var session = call.Services.GetRequiredService<ISqlSession>();
-        foreach (var _ in call.Numbers)
-            await session.ExecuteAsync(
-                $"INSERT INTO store_demo_rows (id, tag) VALUES ({Guid.NewGuid().ToString("N")}, {tag ?? call.Tag})", CancellationToken.None);
-    }
-
-    private async Task<Running> StartAsync(StoreHost kind = StoreHost.Sql, bool start = true, Action<QueuesOptions>? configure = null) {
-        var host = await fixture.CreateHostAsync(kind);
-        configure?.Invoke(host.Services.GetRequiredService<QueuesOptions>());
-        await using (var scope = host.CreateScope()) await scope.Session.ExecuteAsync(SqlStatement.Verbatim(MiniJobs.CreateTable), Ct);
-        var running = new Running(host);
-        if (start) await running.StartWorkerAsync();
-        return running;
-    }
-
-    private sealed class Running(StoreTestHost host) : IAsyncDisposable {
-        private bool _started;
-
-        public StoreTestHost Host => host;
-        public QueueScript Script => host.Services.GetRequiredService<QueueScript>();
-        private QueueWorker Worker => host.Services.GetRequiredService<QueueWorker>();
-
-        public async Task StartWorkerAsync() {
-            await Worker.StartAsync(Ct);
-            _started = true;
-        }
-
-        public async Task StopWorkerAsync() {
-            if (_started) await Worker.StopAsync(CancellationToken.None);
-            _started = false;
-        }
-
-        public IEnumerable<int> Numbers(string tag) {
-            return Script.Calls.Where(call => call.Tag == tag).SelectMany(static call => call.Numbers);
-        }
-
-        public async Task SendBatchAsync(string tag, int count) {
-            await using var scope = host.CreateScope();
-            await scope.Get<IQueue<BatchMessage>>().EnqueueManyAsync(
-                [.. Enumerable.Range(0, count).Select(number => new BatchMessage(tag, number))], Ct);
-        }
-
-        public async Task<Guid> JobAsync(object command, DateTimeOffset? dueAt = null) {
-            await using var scope = host.CreateScope();
-            return await scope.Get<MiniJobs>().EnqueueAsync(command, dueAt, Ct);
-        }
-
-        public async Task<string?> JobStateAsync(Guid id) {
-            await using var scope = host.CreateScope();
-            return await scope.Get<MiniJobs>().StateAsync(id, Ct);
-        }
-
-        public Task<long> CountAsync(params string[] states) {
-            return host.ScalarAsync<long>("SELECT count(*) FROM elarion_queue_messages WHERE state = ANY($1)", (object)states);
-        }
-
-        public Task EmptyAsync() {
-            return WaitAsync(async () => await CountAsync("waiting", "running", "dead") == 0);
-        }
-
-        public async Task WaitAsync(Func<Task<bool>> condition) {
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-            limit.CancelAfter(TimeSpan.FromSeconds(30));
-            while (!await condition()) await Task.Delay(20, limit.Token);
-        }
-
-        public async ValueTask DisposeAsync() {
-            await StopWorkerAsync();
-            await host.DisposeAsync();
-        }
     }
 }

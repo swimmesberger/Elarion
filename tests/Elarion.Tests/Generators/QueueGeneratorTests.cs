@@ -49,7 +49,60 @@ public sealed class QueueGeneratorTests {
         Assert.DoesNotContain(Transaction, generated);
     }
 
-    private static string Generate(string request, string attributes) {
+    [Fact]
+    public void AKeyInOrder_IsInTheDescriptor() {
+        var generated = Generate("Mail", "", ", Key = nameof(Mail.To), InOrder = true, ContinueAfterFailure = true");
+
+        Assert.Contains("string.Concat(\"app.mail:\", global::Elarion.Pipeline.ExclusiveLocks.Key(request.@To, \"To\"))", generated);
+        Assert.Contains("InOrder = true,", generated);
+        Assert.Contains("ContinueAfterFailure = true,", generated);
+        Assert.DoesNotContain("ExclusiveKeys", generated);
+    }
+
+    [Fact]
+    public void AKeyWithoutAnOrder_IsExclusive_AndOneMayWait() {
+        var generated = Generate("Mail", "", ", Key = nameof(Mail.To), OneWaiting = OneWaiting.Replace");
+
+        Assert.Contains("ExclusiveKeys = true,", generated);
+        Assert.Contains("OneWaiting = (global::Elarion.Abstractions.Queues.OneWaiting)2,", generated);
+    }
+
+    [Theory]
+    [InlineData("ELQUE001", "Mail", "", ", Aliases = [\"not a name\"]")]
+    [InlineData("ELQUE003", "Mail", "", ", Key = \"Nobody\"")]
+    [InlineData("ELQUE003", "Mail", "", ", Key = nameof(Mail.Weight)")]
+    [InlineData("ELQUE003", "Mail", "", ", InOrder = true")]
+    [InlineData("ELQUE003", "Mail", "", ", Key = nameof(Mail.To), ContinueAfterFailure = true")]
+    [InlineData("ELQUE003", "Mail", "", ", Key = nameof(Mail.To), InOrder = true, OneWaiting = OneWaiting.Keep")]
+    [InlineData("ELQUE004", "Mail", "[ConsumeQueue(BatchSize = 5)]", "")]
+    [InlineData("ELQUE004", "Batch<Mail>", "[ConsumeQueue(BatchSize = 0)]", "")]
+    [InlineData("ELQUE004", "Mail", "[ConsumeQueue(MaxAttempts = -1)]", "")]
+    [InlineData("ELQUE004", "Plain", "[ConsumeQueue]", "")]
+    public void Spec0112_FR003_ADeclarationTheQueueCannotHonour_FailsTheBuild(string id, string request, string attributes, string queue) {
+        Assert.Equal([id], Run(request, attributes, queue).Diagnostics.Select(static d => d.Id));
+    }
+
+    [Fact]
+    public void Spec0112_FR003_TwoHandlersOfOneQueue_FailTheBuild() {
+        var result = Run("Mail", "", "", """
+            public sealed class SecondHandler : IHandler<Batch<Mail>> {
+                public ValueTask<Result> HandleAsync(Batch<Mail> request, CancellationToken ct) => new(Result.Success());
+            }
+            """);
+
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal("ELQUE002", diagnostic.Id);
+        Assert.Contains("SecondHandler, SubjectHandler", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private static string Generate(string request, string attributes, string queue = "") {
+        var result = Run(request, attributes, queue);
+        Assert.Empty(result.Diagnostics);
+        return result.GeneratedTrees.Single(static tree => tree.FilePath.EndsWith("Sample_App_SubjectHandler.g.cs", StringComparison.Ordinal))
+            .GetText(TestContext.Current.CancellationToken).ToString();
+    }
+
+    private static GeneratorDriverRunResult Run(string request, string attributes, string queue, string more = "") {
         var ct = TestContext.Current.CancellationToken;
         var source =
             $$"""
@@ -63,8 +116,8 @@ public sealed class QueueGeneratorTests {
                   [AppModule("App")]
                   public static partial class AppModule { }
 
-                  [Queue("app.mail")]
-                  public sealed record Mail(string To);
+                  [Queue("app.mail"{{queue}})]
+                  public sealed record Mail(string To, double Weight);
 
                   public sealed record Plain(string To);
 
@@ -72,6 +125,8 @@ public sealed class QueueGeneratorTests {
                   public sealed class SubjectHandler : IHandler<{{request}}> {
                       public ValueTask<Result> HandleAsync({{request}} request, CancellationToken ct) => new(Result.Success());
                   }
+
+                  {{more}}
               }
               """;
         var parse = new CSharpParseOptions(LanguageVersion.Preview);
@@ -85,7 +140,6 @@ public sealed class QueueGeneratorTests {
                 parseOptions: parse)
             .RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, ct);
         Assert.Empty(output.GetDiagnostics(ct).Where(static d => d.Severity == DiagnosticSeverity.Error));
-        return driver.GetRunResult().GeneratedTrees.Single(static tree => tree.FilePath.EndsWith("Sample_App_SubjectHandler.g.cs", StringComparison.Ordinal))
-            .GetText(ct).ToString();
+        return driver.GetRunResult();
     }
 }

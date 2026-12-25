@@ -245,7 +245,7 @@ public sealed partial class HandlerRegistrationGenerator {
         // [AllowDuplicates], gets a unit of work of its own unless it declared [NoTransaction] or the idempotency stage
         // owns it ([Idempotent], the inbox). Queries and domain-event consumers run in the caller's transaction or none.
         // The handler of a queue's message (ADR-0268) has one as well: its effect and the end of its messages commit together.
-        var queue = ParseQueue(classSymbol, requestType);
+        var queue = ParseQueue(classDecl, classSymbol, requestType, handlerFqn, diagnostics);
         var hasTransaction = idempotent is null
                              && !HasNoTransaction(classSymbol)
                              && (RequestImplementsMarker(requestType, compilation, CommandMarkerMetadataName)

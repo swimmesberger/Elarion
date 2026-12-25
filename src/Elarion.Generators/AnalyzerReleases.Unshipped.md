@@ -245,3 +245,7 @@ ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a
  ELDUR003   | Elarion.Generators                 | Warning  | A durable object keeps nothing in its fields
  ELDUR004   | Elarion.Generators                 | Error    | A [ReadsOnly] method of a durable object changes it
  ELDUR005   | Elarion.Generators                 | Error    | A durable object sets an alarm without IDurableAlarm
+ ELQUE001   | Elarion.Generators                 | Error    | Queue name cannot be used
+ ELQUE002   | Elarion.Generators                 | Error    | Two handlers take the messages of one queue
+ ELQUE003   | Elarion.Generators                 | Error    | The key or order of a queue cannot be used
+ ELQUE004   | Elarion.Generators                 | Error    | [ConsumeQueue] cannot be used
