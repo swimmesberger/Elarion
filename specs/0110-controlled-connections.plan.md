@@ -25,8 +25,8 @@ package reference.
 **`Elarion.Connections`**
 
 - `IClientConnectionProtocol.OnClosedAsync(connection, end, ct)` in place of `Exception? reason`.
-- The registry gains `RegisterAsync(connection, ClientConnectionRegistration options, ct)`, where the options carry an
-  endpoint key when the endpoint keeps one connection per principal. Under an async gate per endpoint and principal it
+- The registry gains `RegisterAsync(connection, ClientConnectionRegistration registration, ct)`, where the registration
+  carries an object that stands for the endpoint when the endpoint keeps one connection per principal. Under an async gate per endpoint and principal it
   closes the current holder as `Replaced`, waits for its unregistration for at most the close timeout, unregisters it itself
   when that passes (`UnregisterAsync` is idempotent), and then adds the new one. The gate is entered in the same way by
   `PromoteAsync`, whose registration kept the options.

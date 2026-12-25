@@ -18,6 +18,10 @@ minor releases may include breaking changes.
   and the observers learn how a connection ended from a `ClientConnectionEnd`, and the metric `connection.closed` carries
   it as `elarion.connection.end`. A stopping host closes its connections as soon as it begins to stop, instead of waiting
   its whole shutdown timeout for WebSocket clients, and refuses new WebSockets with `503` and `Retry-After`.
+- **One connection per principal** (`Elarion.Connections`, `Elarion.Connections.AspNetCore`, `Elarion.Connections.Tcp`,
+  spec 0110, ADR-0268): with `SingleConnectionPerPrincipal` on a WebSocket or TCP endpoint, off by default, a device that
+  connects again replaces its older connection on that endpoint of the node. The older one ends as `Replaced` and is
+  unregistered before the new one is registered, so observers never see a device go offline after it came back.
 - **A new app password secret ends in a checksum** (`Elarion.AppPasswords`, ADR-0267, spec 0108): the prefix, 43 random
   characters as before, and six characters computed from both, so a scanner for leaked secrets tells a real one from text
   that looks like one without a request. `AppPasswordSecrets.HasValidChecksum(text)` checks it; the published page gives the
@@ -1667,7 +1671,8 @@ minor releases may include breaking changes.
   `IClientConnectionProtocol.OnClosedAsync(connection, ClientConnectionEnd end, ct)` for `(connection, Exception? reason, ct)`,
   where `end.Failure` is the former `reason`; `IClientConnectionObserver.OnDisconnectedAsync(connection, end, ct)`;
   `IClientConnectionRegistry.UnregisterAsync(id, end, ct)`. A sink of your own implements `CloseAsync`.
-  `WebSocketClientConnection.CloseAsync(ct)` and `TcpClientConnection.CloseAsync()` are now `CloseAsync(reason, ct)`. In
+  `WebSocketClientConnection.CloseAsync(ct)` and `TcpClientConnection.CloseAsync()` are now `CloseAsync(reason, ct)`.
+  An `IClientConnectionRegistry` of your own implements `RegisterAsync(connection, ClientConnectionRegistration, ct)`. In
   tests, `SimulatedClientConnection.Close()` is `CloseAsync()`, and `AwaitableConnectionObserver.Disconnected` completes with
   the connection and its end. The token a codec receives is no longer cancelled when a close begins but when the link is
   lost or the close timeout has passed. A TCP codec that throws an `OperationCanceledException` of its own now counts, and is

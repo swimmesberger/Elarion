@@ -82,8 +82,10 @@ public static class InMemoryTcpLink {
         public TaskCompletionSource<IClientConnectionSink> Registered { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public async ValueTask RegisterAsync(IClientConnectionSink connection, CancellationToken ct = default) {
-            await inner.RegisterAsync(connection, ct);
+        public async ValueTask RegisterAsync(
+            IClientConnectionSink connection, ClientConnectionRegistration registration,
+            CancellationToken ct = default) {
+            await inner.RegisterAsync(connection, registration, ct);
             Registered.TrySetResult(connection);
         }
 

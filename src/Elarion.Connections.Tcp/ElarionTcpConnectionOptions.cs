@@ -64,6 +64,13 @@ public class ElarionTcpConnectionOptions {
     public TimeSpan ShutdownGracePeriod { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
+    /// Whether a principal has at most one connection on this endpoint of this node (default <see langword="false"/>): a
+    /// new one ends the older one as <c>Replaced</c> before it is registered. The older connection of a device is nearly
+    /// always a dead one the server has not noticed.
+    /// </summary>
+    public bool SingleConnectionPerPrincipal { get; set; }
+
+    /// <summary>
     /// Optional TLS upgrade policy. Listener endpoints require <see cref="TcpServerTlsOptions"/>; dialers
     /// require <see cref="TcpClientTlsOptions"/>. TLS completes before framing and framed authentication, and
     /// a configured endpoint never falls back to plaintext after TLS failure.

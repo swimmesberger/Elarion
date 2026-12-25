@@ -80,8 +80,13 @@ internal static class WebSocketConnectionRunner {
         var connection = new WebSocketClientConnection(identity, lifetime, connectionDefaults.DefaultInvokeTimeout);
         connection.AttachProtocol(session.CreateProtocol(connection));
 
+        var registration = new ClientConnectionRegistration {
+            // The options object stands for the endpoint: each mapping has its own.
+            SinglePerPrincipalScope = options.SingleConnectionPerPrincipal ? options : null,
+            CloseTimeout = closeTimeout
+        };
         await ServeAsync(
-            connection, socket, reader, lifetime, registry, overrides?.IdleTimeout ?? options.IdleTimeout, logger, ct);
+            connection, registration, socket, reader, lifetime, registry, overrides?.IdleTimeout ?? options.IdleTimeout, logger, ct);
         return Results.Empty;
     }
 
@@ -117,15 +122,15 @@ internal static class WebSocketConnectionRunner {
     }
 
     private static async Task ServeAsync(
-        WebSocketClientConnection connection, WebSocket socket, WebSocketMessageReader reader,
-        WebSocketConnectionLifetime lifetime, IClientConnectionRegistry registry, TimeSpan? idleTimeout,
+        WebSocketClientConnection connection, ClientConnectionRegistration registration, WebSocket socket,
+        WebSocketMessageReader reader, WebSocketConnectionLifetime lifetime, IClientConnectionRegistry registry, TimeSpan? idleTimeout,
         ILogger logger, CancellationToken ct) {
         var connectionId = connection.Connection.ConnectionId;
         var receiving = Task.CompletedTask;
         var ownsRegistration = false;
         try {
             try {
-                await registry.RegisterAsync(connection, lifetime.ConnectionToken);
+                await registry.RegisterAsync(connection, registration, lifetime.ConnectionToken);
                 ownsRegistration = true;
             }
             catch {

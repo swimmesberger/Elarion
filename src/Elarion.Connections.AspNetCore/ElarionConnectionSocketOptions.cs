@@ -46,6 +46,13 @@ public sealed class ElarionConnectionSocketOptions {
     /// </summary>
     public TimeSpan CloseTimeout { get; set; } = TimeSpan.FromSeconds(3);
 
+    /// <summary>
+    /// Whether a principal has at most one connection on this endpoint of this node (default <see langword="false"/>): a
+    /// new one ends the older one as <c>Replaced</c>, status <c>4001</c>, before it is registered. For devices, whose
+    /// older connection is nearly always a dead one the server has not noticed; a person has several tabs.
+    /// </summary>
+    public bool SingleConnectionPerPrincipal { get; set; }
+
     internal static void ValidateCloseTimeout(TimeSpan closeTimeout) {
         // Infinite is refused as well: the timeout is what makes the end certain.
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(closeTimeout, TimeSpan.Zero, nameof(CloseTimeout));

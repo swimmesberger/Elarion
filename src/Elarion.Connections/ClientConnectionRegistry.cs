@@ -19,7 +19,8 @@ namespace Elarion.Connections;
 internal sealed class ClientConnectionRegistry(
     IEnumerable<IClientConnectionObserver> observers,
     ElarionConnectionsOptions options,
-    ILogger<ClientConnectionRegistry>? logger = null) : IClientConnectionRegistry {
+    ILogger<ClientConnectionRegistry>? logger = null,
+    TimeProvider? timeProvider = null) : IClientConnectionRegistry {
     private readonly IClientConnectionObserver[] _observers = [.. observers];
 
     private readonly ILogger<ClientConnectionRegistry> _logger =
@@ -31,32 +32,86 @@ internal sealed class ClientConnectionRegistry(
     // started cannot trip it.
     private static readonly AsyncLocal<NotificationScope?> CurrentNotification = new();
     private readonly ConcurrentDictionary<string, Registration> _connections = new(StringComparer.Ordinal);
+    private readonly SingleConnectionSlots<Registration> _slots = new();
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
-    public async ValueTask RegisterAsync(IClientConnectionSink connection, CancellationToken ct = default) {
+    public async ValueTask RegisterAsync(
+        IClientConnectionSink connection, ClientConnectionRegistration registration, CancellationToken ct = default) {
         ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(registration);
 
-        var state = connection.ConnectionState;
-        var initial = state.Current;
+        var initial = connection.ConnectionState.Current;
         var normalized = NormalizeInitial(initial);
-        var registration = new Registration(connection, state);
+        var added = new Registration(connection, connection.ConnectionState, registration);
+        Task notification;
+        if (registration.SinglePerPrincipalScope is { } scope && !string.IsNullOrEmpty(normalized.PrincipalId)) {
+            // The turn ends before the observers are told: a successor that waits for this connection to go waits for
+            // its connect notification anyway, because a connection's edges are told in order.
+            using var turn = await _slots.EnterAsync(scope, normalized.PrincipalId, ct);
+            await ReplaceHolderAsync(turn.Holder, ct);
+            added.GiveUpSlot = turn.Take(added);
+            try {
+                notification = Add(added, initial, normalized, ct);
+            }
+            catch {
+                added.GiveUpSlot();
+                throw;
+            }
+        }
+        else {
+            notification = Add(added, initial, normalized, ct);
+        }
+
+        await notification;
+    }
+
+    private Task Add(
+        Registration registration, ClientConnection initial, ClientConnection normalized, CancellationToken ct) {
+        var connection = registration.Connection;
         if (!_connections.TryAdd(normalized.ConnectionId, registration))
             throw new InvalidOperationException(
                 $"A connection with id '{normalized.ConnectionId}' is already registered. Connection ids are unique per node by contract — a duplicate registration is an adapter bug, not a race to tolerate.");
 
-        if (!state.TryRegister(initial, normalized)) {
+        if (!registration.State.TryRegister(initial, normalized)) {
             _connections.TryRemove(new KeyValuePair<string, Registration>(normalized.ConnectionId, registration));
             throw new InvalidOperationException(
                 $"Connection adapter '{connection.GetType().FullName}' changed its identity snapshot before registration could normalize it.");
         }
 
         ConnectionTelemetry.RecordOpened(normalized.Transport);
-        Task notification;
         lock (registration.Gate) {
-            notification = registration.EnqueueNotification(() =>
+            return registration.EnqueueNotification(() =>
                 NotifyConnectedAsync(connection, normalized.ConnectionId, ct).AsTask());
         }
+    }
 
-        await notification;
+    // Returns when the older connection is unregistered and its observers have been told. It ends by itself within its
+    // close timeout; a codec that ignores its cancelled token does not hold up the principal's new connection.
+    private async ValueTask ReplaceHolderAsync(Registration? holder, CancellationToken ct) {
+        if (holder is null) return;
+
+        try {
+            await holder.Connection.CloseAsync(ClientConnectionCloseReason.Replaced, CancellationToken.None);
+        }
+        catch (Exception failure) {
+            // A sink that cannot close must not lock its principal out for ever; the timeout below unregisters it.
+            _logger.LogWarning(failure, "Closing the replaced connection {ConnectionId} failed.",
+                holder.Connection.Connection.ConnectionId);
+        }
+
+        try {
+            await holder.Unregistered.WaitAsync(holder.Options.CloseTimeout, _timeProvider, ct);
+        }
+        catch (TimeoutException) {
+            var connectionId = holder.Connection.Connection.ConnectionId;
+            _logger.LogWarning(
+                "Connection {ConnectionId} was replaced and is still busy after its close timeout; it is unregistered now.",
+                connectionId);
+            await UnregisterAsync(connectionId, ClientConnectionEnd.ByServer(ClientConnectionCloseReason.Replaced),
+                CancellationToken.None);
+            // Somebody else may have unregistered it first and still be telling the observers.
+            await holder.Unregistered.WaitAsync(ct);
+        }
     }
 
     public async ValueTask UnregisterAsync(string connectionId, ClientConnectionEnd end,
@@ -74,13 +129,19 @@ internal sealed class ClientConnectionRegistry(
                     new KeyValuePair<string, Registration>(connectionId, registration)))
                 return;
 
+            registration.GiveUpSlot?.Invoke();
             final = registration.Connection.Connection;
             notification =
                 registration.EnqueueNotification(() => NotifyDisconnectedAsync(final, end, connectionId, ct).AsTask());
         }
 
         ConnectionTelemetry.RecordClosed(final.Transport, end);
-        await notification;
+        try {
+            await notification;
+        }
+        finally {
+            registration.MarkUnregistered();
+        }
     }
 
     public async ValueTask<ClientConnectionPromotionStatus> PromoteAsync(
@@ -107,29 +168,52 @@ internal sealed class ClientConnectionRegistry(
         ClientConnectionIdentity identity,
         CancellationToken ct) {
         ThrowIfReentrantLifecycleMutation(registration);
-        ClientConnection previous;
-        ClientConnection current;
+        ClientConnectionPromotionStatus status;
         Task notification;
-        lock (registration.Gate) {
-            if (!_connections.TryGetValue(connectionId, out var live)
-                || !ReferenceEquals(live, registration))
-                return ClientConnectionPromotionStatus.ConnectionNotFound;
+        if (registration.Options.SinglePerPrincipalScope is { } scope) {
+            // Whoever cannot be promoted must not end the connection of somebody else first.
+            var anonymous = registration.Connection.Connection;
+            if (!CanPromote(anonymous)) return ClientConnectionPromotionStatus.AlreadyAuthenticated;
 
-            previous = registration.Connection.Connection;
-            if (!CanPromote(previous)) return ClientConnectionPromotionStatus.AlreadyAuthenticated;
-
-            current = CreatePromotedSnapshot(previous, identity);
-            if (!registration.State.TryPromote(previous, current))
-                return _connections.TryGetValue(connectionId, out live) && ReferenceEquals(live, registration)
-                    ? ClientConnectionPromotionStatus.AlreadyAuthenticated
-                    : ClientConnectionPromotionStatus.ConnectionNotFound;
-
-            notification = registration.EnqueueNotification(() =>
-                NotifyIdentityPromotedAsync(previous, current, connectionId, ct).AsTask());
+            _ = CreatePromotedSnapshot(anonymous, identity);
+            using var turn = await _slots.EnterAsync(scope, identity.PrincipalId, ct);
+            await ReplaceHolderAsync(turn.Holder, ct);
+            (status, notification) = Promote(registration, connectionId, identity, turn, ct);
+        }
+        else {
+            (status, notification) = Promote(registration, connectionId, identity, null, ct);
         }
 
         await notification;
-        return ClientConnectionPromotionStatus.Promoted;
+        return status;
+    }
+
+    private (ClientConnectionPromotionStatus Status, Task Notification) Promote(
+        Registration registration,
+        string connectionId,
+        ClientConnectionIdentity identity,
+        SingleConnectionSlots<Registration>.Turn? turn,
+        CancellationToken ct) {
+        lock (registration.Gate) {
+            if (!_connections.TryGetValue(connectionId, out var live)
+                || !ReferenceEquals(live, registration))
+                return (ClientConnectionPromotionStatus.ConnectionNotFound, Task.CompletedTask);
+
+            var previous = registration.Connection.Connection;
+            if (!CanPromote(previous))
+                return (ClientConnectionPromotionStatus.AlreadyAuthenticated, Task.CompletedTask);
+
+            var current = CreatePromotedSnapshot(previous, identity);
+            if (!registration.State.TryPromote(previous, current))
+                return (_connections.TryGetValue(connectionId, out live) && ReferenceEquals(live, registration)
+                    ? ClientConnectionPromotionStatus.AlreadyAuthenticated
+                    : ClientConnectionPromotionStatus.ConnectionNotFound, Task.CompletedTask);
+
+            if (turn is { } taken) registration.GiveUpSlot = taken.Take(registration);
+
+            return (ClientConnectionPromotionStatus.Promoted, registration.EnqueueNotification(() =>
+                NotifyIdentityPromotedAsync(previous, current, connectionId, ct).AsTask()));
+        }
     }
 
     public bool TryGet(string connectionId, [NotNullWhen(true)] out IClientConnectionSink? connection) {
@@ -386,10 +470,24 @@ internal sealed class ClientConnectionRegistry(
 
     private sealed class Registration(
         IClientConnectionSink connection,
-        ClientConnectionState state) {
+        ClientConnectionState state,
+        ClientConnectionRegistration options) {
+        private readonly TaskCompletionSource _unregistered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private Task _notificationTail = Task.CompletedTask;
 
         public IClientConnectionSink Connection { get; } = connection;
+        public ClientConnectionRegistration Options { get; } = options;
+
+        /// <summary>Completes when the connection is out of the index and the observers have been told.</summary>
+        public Task Unregistered => _unregistered.Task;
+
+        /// <summary>Set while the connection is the one its principal may have.</summary>
+        public Action? GiveUpSlot { get; set; }
+
+        public void MarkUnregistered() {
+            _unregistered.TrySetResult();
+        }
+
         public ClientConnectionState State { get; } = state;
         public Lock Gate { get; } = new();
 

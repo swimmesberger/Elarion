@@ -139,10 +139,15 @@ internal static class TcpConnectionRunner {
             var connection = new TcpClientConnection(identity, writer, lifetime, defaultInvokeTimeout);
             connection.AttachProtocol(session.CreateProtocol(connection));
 
+            var registration = new ClientConnectionRegistration {
+                // The options object stands for the endpoint: each one has its own.
+                SinglePerPrincipalScope = options.SingleConnectionPerPrincipal ? options : null,
+                CloseTimeout = options.ShutdownGracePeriod
+            };
             var ownsRegistration = false;
             try {
                 try {
-                    await registry.RegisterAsync(connection, lifetime.ConnectionToken);
+                    await registry.RegisterAsync(connection, registration, lifetime.ConnectionToken);
                     ownsRegistration = true;
                 }
                 catch (Exception failure) {

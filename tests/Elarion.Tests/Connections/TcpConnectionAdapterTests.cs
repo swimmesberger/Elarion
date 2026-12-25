@@ -1469,7 +1469,9 @@ public sealed class TcpConnectionAdapterTests {
         public int UnregisterCalls { get; private set; }
         public IReadOnlyCollection<IClientConnectionSink> Connections => [Existing];
 
-        public ValueTask RegisterAsync(IClientConnectionSink connection, CancellationToken ct = default) {
+        public ValueTask RegisterAsync(
+            IClientConnectionSink connection, ClientConnectionRegistration registration,
+            CancellationToken ct = default) {
             throw new InvalidOperationException("duplicate connection id");
         }
 

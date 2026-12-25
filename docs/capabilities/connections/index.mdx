@@ -166,6 +166,25 @@ public ValueTask OnDisconnectedAsync(
 When the host begins to stop, every WebSocket and TCP connection ends as `ServerStopping` at once, and the host waits
 for them no longer than the close timeout.
 
+## One connection per principal
+
+A device that lost its network connects again while the server still takes the old connection for alive, and then has
+two. An endpoint for devices keeps one:
+
+```csharp
+app.MapElarionConnectionSocket<GatewaySocketHandler>("/gateway/ws", o => o.SingleConnectionPerPrincipal = true);
+```
+
+The newest connection wins. The older one ends as `Replaced`, and it is unregistered and its observers have been told
+before the new one is registered, so a presence projection never takes a device offline after it came back. When a codec
+of the old connection is still busy, the new one waits for it at most the close timeout. Promoting an anonymous
+connection replaces in the same way.
+
+The option exists on WebSocket and TCP endpoints and is off by default, because a person has several tabs. It counts per
+endpoint and per node: a device may have one connection on each of two endpoints, and one on each node. Anonymous
+connections are never replaced. A client that receives `4001` must not reconnect by itself, or two devices with one
+identity throw each other out for ever.
+
 ## Client events over a connection
 
 A connection can serve the same topics the SSE endpoint serves — same catalog, same fail-closed

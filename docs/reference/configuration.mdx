@@ -607,6 +607,7 @@ overrides come from the session's `Settings` returning `WebSocketConnectionSetti
 | `ReceiveBufferBytes` | `8 KiB` |
 | `HandshakeTimeout` | `10 seconds` |
 | `CloseTimeout` | `3 seconds` (how long a closing connection may take before the socket is aborted; must be positive and finite) |
+| `SingleConnectionPerPrincipal` | `false` (a new connection of a principal ends its older one on this endpoint of this node) |
 | `KeepAliveInterval` | `null` (the server's default ping interval) |
 | `IdleTimeout` | `null` (arms the codec's `OnIdleAsync`) |
 
@@ -624,6 +625,7 @@ come from the session's `Settings` returning `TcpConnectionSettings`:
 | `InitialReadBufferBytes` / `InitialSendBufferBytes` | `8 KiB` / `4 KiB` (send buffer is pooled and trimmed after oversized frames) |
 | `MaxPendingSends` | `256` (bounded outbound admission — queued plus in-progress; at capacity a send throws `TcpSendQueueFullException`) |
 | `ShutdownGracePeriod` | `5 seconds` (how long a closing connection may take, a message being handled included, before it is force-aborted; shutdown then awaits every connection task) |
+| `SingleConnectionPerPrincipal` | `false` (a new connection of a principal ends its older one on this endpoint of this node) |
 | `HandshakeTimeout` | `10 seconds` (framed application authentication deadline) |
 | `Tls` | `null` (`TcpServerTlsOptions` on listeners / `TcpClientTlsOptions` on dialers; own `HandshakeTimeout` default 10 s; TLS always completes before framing) |
 | `IdleTimeout` | `null` (arms the codec's `OnIdleAsync`) |
