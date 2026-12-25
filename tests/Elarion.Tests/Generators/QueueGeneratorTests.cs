@@ -68,6 +68,24 @@ public sealed class QueueGeneratorTests {
     }
 
     [Theory]
+    [InlineData("DeadMessage<Mail>", 1)]
+    [InlineData("Batch<DeadMessage<Mail>>", 100)]
+    public void Spec0112_FR023_TheHandlerOfDeadMessages_HasAQueueOfItsOwn(string request, int batchSize) {
+        var generated = Generate(request, "", ", Aliases = [\"app.post\"], Key = nameof(Mail.To), InOrder = true");
+
+        Assert.Contains(Transaction, generated);
+        Assert.Contains(Completion, generated);
+        Assert.Contains("Name = \"app.mail.dead\",", generated);
+        Assert.Contains("\"app.post.dead\"", generated);
+        Assert.Contains("DeadOf = \"app.mail\",", generated);
+        Assert.Contains($"BatchSize = {batchSize},", generated);
+        Assert.Contains("global::Elarion.Abstractions.Queues.DeadMessageBody.Read(stored, typeInfo)", generated);
+        Assert.DoesNotContain("InOrder", generated);
+        Assert.DoesNotContain("KeyOf", generated);
+        Assert.DoesNotContain("MessageType", generated);
+    }
+
+    [Theory]
     [InlineData("ELQUE001", "Mail", "", ", Aliases = [\"not a name\"]")]
     [InlineData("ELQUE003", "Mail", "", ", Key = \"Nobody\"")]
     [InlineData("ELQUE003", "Mail", "", ", Key = nameof(Mail.Weight)")]
@@ -78,6 +96,8 @@ public sealed class QueueGeneratorTests {
     [InlineData("ELQUE004", "Batch<Mail>", "[ConsumeQueue(BatchSize = 0)]", "")]
     [InlineData("ELQUE004", "Mail", "[ConsumeQueue(MaxAttempts = -1)]", "")]
     [InlineData("ELQUE004", "Plain", "[ConsumeQueue]", "")]
+    [InlineData("ELQUE005", "Batch<Plain>", "", "")]
+    [InlineData("ELQUE005", "DeadMessage<Plain>", "", "")]
     public void Spec0112_FR003_ADeclarationTheQueueCannotHonour_FailsTheBuild(string id, string request, string attributes, string queue) {
         Assert.Equal([id], Run(request, attributes, queue).Diagnostics.Select(static d => d.Id));
     }

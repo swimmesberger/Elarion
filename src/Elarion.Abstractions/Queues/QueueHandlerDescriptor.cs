@@ -46,6 +46,12 @@ public sealed record QueueHandlerDescriptor {
     /// <summary>Whether one message of a key waits at most.</summary>
     public OneWaiting OneWaiting { get; init; }
 
+    /// <summary>
+    /// The name whose dead messages it handles, each as a message of its own (<see cref="DeadMessage{T}"/>), or
+    /// <see langword="null"/>. A layer learns of a death by <see cref="EndedAsync"/>.
+    /// </summary>
+    public string? DeadOf { get; init; }
+
     /// <summary>The type <see cref="IQueue{T}"/> sends under the name; <see langword="null"/> for a layer's.</summary>
     public Type? MessageType { get; init; }
 

@@ -182,7 +182,8 @@ internal sealed class QueueWorker : BackgroundService {
     private async Task StartDueAsync(QueueStoreWorker store, CancellationToken ct) {
         var options = _options.CurrentValue;
         var roles = _roles.Held();
-        var due = await DueAsync(store, options, roles, ct).ConfigureAwait(false);
+        if (await DueAsync(store, options, roles, ct).ConfigureAwait(false) is not { } due) return;
+
         while (due.Count > 0) {
             var rooms = _catalog.Queues.Select(queue => RankOf(queue, options)).ToArray();
             var shared = rooms.Where(room => _catalog.Queue(room.Queue)!.OwnPlaces is null).ToArray();
@@ -206,10 +207,11 @@ internal sealed class QueueWorker : BackgroundService {
     }
 
     // What a full node left due is taken as due for a moment, unless a queue of a higher priority could have got something.
-    private async Task<Dictionary<string, DueQueue>> DueAsync(QueueStoreWorker store, QueuesOptions options, IReadOnlyCollection<string> roles,
+    // Null when no queue has room: what it left due still is.
+    private async Task<Dictionary<string, DueQueue>?> DueAsync(QueueStoreWorker store, QueuesOptions options, IReadOnlyCollection<string> roles,
         CancellationToken ct) {
         var open = _catalog.Queues.Where(queue => RoomOf(queue, options) > 0).Select(static queue => queue.Name).ToArray();
-        if (open.Length == 0) return [];
+        if (open.Length == 0) return null;
 
         var (left, askedAt) = store.Left;
         if (left.Count > 0 && Stopwatch.GetElapsedTime(askedAt) < DueIsFresh) {
@@ -335,7 +337,7 @@ internal sealed class QueueWorker : BackgroundService {
         return new QueueRoom(queue.Name, RoomOf(queue, options), set?.Priority ?? 0, set?.Weight ?? QueueOptions.DefaultWeight);
     }
 
-    private static int PriorityOf(string queue, QueuesOptions options) {
+    internal static int PriorityOf(string queue, QueuesOptions options) {
         return options.ByName.TryGetValue(queue, out var set) ? set.Priority : 0;
     }
 

@@ -7,6 +7,7 @@ internal sealed class QueueCatalog {
     private readonly Dictionary<string, QueueHandlerDescriptor> _byName = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Consumed> _byQueue = new(StringComparer.Ordinal);
     private readonly Dictionary<Type, QueueHandlerDescriptor> _byType = [];
+    private readonly Dictionary<string, QueueHandlerDescriptor> _byDead = new(StringComparer.Ordinal);
 
     /// <summary>What the consumers of one queue say about it.</summary>
     /// <param name="Name">Its name.</param>
@@ -24,6 +25,9 @@ internal sealed class QueueCatalog {
 
             foreach (var queue in QueuesOf(descriptor)) Add(descriptor, queue);
 
+            if (descriptor.DeadOf is { } dead && !_byDead.TryAdd(dead, descriptor))
+                throw new InvalidOperationException($"Two consumers take the dead messages of '{dead}'. Keep one.");
+
             if (descriptor.MessageType is { } type) _byType.Add(type, descriptor);
         }
 
@@ -39,6 +43,11 @@ internal sealed class QueueCatalog {
 
     public QueueHandlerDescriptor? Find(string name) {
         return _byName.GetValueOrDefault(name);
+    }
+
+    /// <summary>The consumer of the dead messages of <paramref name="consumer"/>, or <see langword="null"/>.</summary>
+    public QueueHandlerDescriptor? DeadConsumerOf(QueueHandlerDescriptor consumer) {
+        return _byDead.GetValueOrDefault(consumer.Name);
     }
 
     public Consumed? Queue(string queue) {

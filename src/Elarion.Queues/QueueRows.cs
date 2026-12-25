@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Queues;
 using Elarion.Sql;
 
 namespace Elarion.Queues;
@@ -32,6 +33,20 @@ internal sealed partial record MessageRow {
     public string? Role { get; init; }
     public string? TenantId { get; init; }
     public string? TraceParent { get; init; }
+
+    /// <summary>The message as its consumer opens it.</summary>
+    public StoredMessage ToStored() {
+        return new StoredMessage { Id = Id, Name = Name, Queue = Queue, Body = Body, DueAt = DueOnUtc, Key = Key, Role = Role };
+    }
+
+    public MessageInfo ToInfo() {
+        return new MessageInfo(Id, State switch {
+            MessageStates.Waiting => MessageState.Waiting,
+            MessageStates.Blocked => MessageState.Blocked,
+            MessageStates.Running => MessageState.Running,
+            _ => MessageState.Dead
+        }, DueOnUtc, Attempt, Error);
+    }
 }
 
 /// <summary>A due message whose key no other claim looks at now.</summary>
@@ -74,4 +89,13 @@ internal static class MessageStates {
     public const string Blocked = "blocked";
     public const string Running = "running";
     public const string Dead = "dead";
+}
+
+/// <summary>A transaction of the database that has been open for long.</summary>
+[SqlRecord]
+internal sealed partial record OpenTransaction {
+    public required int Pid { get; init; }
+    public string? ApplicationName { get; init; }
+    public string? State { get; init; }
+    public required DateTimeOffset StartedOnUtc { get; init; }
 }

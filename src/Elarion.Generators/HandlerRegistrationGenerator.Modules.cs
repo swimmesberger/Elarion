@@ -41,6 +41,7 @@ public sealed partial class HandlerRegistrationGenerator {
         if (handler.HasFeatureGates) yield return "FeatureFlags";
         if (handler.HasTransaction) yield return "Transactions";
         if (handler.Job is not null) yield return "Jobs";
+        if (handler.Queue is not null) yield return "Queues";
     }
 
     // Whether the handler works without the capability's provider: only an audit that does not require a trail.

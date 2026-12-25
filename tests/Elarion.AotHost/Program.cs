@@ -1,12 +1,13 @@
 using System.Security.Claims;
 using Elarion;
 using Elarion.AotHost;
+using Elarion.AotHost.Notes;
 using Elarion.AppPasswords;
 using Elarion.AppPasswords.AspNetCore;
 using Elarion.AspNetCore.ProxyIdentity;
 
 // The host the Native AOT check publishes and aot-smoke.sh calls: people sign in at a reverse proxy, which forwards a JWT;
-// scripts and machines sign in with an API token over Bearer, HTTP Basic or X-Api-Key; blobs live in PostgreSQL. The script
+// scripts and machines sign in with an API token over Bearer, HTTP Basic or X-Api-Key; blobs live in PostgreSQL, and so do the messages of a queue. The script
 // sets everything it configures (the ConnectionStrings, ProxyIdentity and AppPasswords sections) through the environment.
 
 var builder = WebApplication.CreateSlimBuilder(args);
@@ -35,6 +36,7 @@ builder.Services.AddAuthentication(ApiTokenAuthenticationDefaults.Authentication
                 "roles")));
     });
 
+builder.Services.AddSingleton<PrintedNotes>();
 builder.Services.AddAuthorization();
 
 builder.Services.AddElarionPostgreSqlStagedUploads();

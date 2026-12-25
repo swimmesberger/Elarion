@@ -51,6 +51,7 @@ public static class QueuesServiceCollectionExtensions {
         services.AddScoped<IQueueStore>(static sp => sp.GetRequiredService<SqlQueueStore>());
         services.AddScoped<IQueueControl, SqlQueueControl>();
         services.AddScoped(typeof(IQueue<>), typeof(SqlQueue<>));
+        services.AddSingleton<IQueueTestSupport, QueueTestSupport>();
         StoreDatabase.AddStream(services, QueuesMigrations.Stream);
         services.AddCodeMigration<QueueTablesMigration>();
         if (services.Any(static d => d.ServiceType == typeof(IStoreLoop))) {

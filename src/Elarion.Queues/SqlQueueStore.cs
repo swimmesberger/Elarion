@@ -180,7 +180,7 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
         var rows = await store.Session.QueryAsync<MessageRow>(
                 $"SELECT * FROM {store.Tables.M} WHERE id {sql.In(ids)}{TenantLabel.Matches(store.Tenant)}", ct)
             .ConfigureAwait(false);
-        return [.. rows.Select(static row => new MessageInfo(row.Id, StateOf(row.State), row.DueOnUtc, row.Attempt, row.Error))];
+        return [.. rows.Select(static row => row.ToInfo())];
     }
 
     /// <inheritdoc />
@@ -268,15 +268,6 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
         var state = await store.Session.QueryValueOrDefaultAsync<string?>(
             $"SELECT state FROM {store.Tables.M} WHERE id = {id}{TenantLabel.Matches(store.Tenant)}", ct).ConfigureAwait(false);
         return state == MessageStates.Running ? MessageChange.Running : MessageChange.NotApplicable;
-    }
-
-    private static MessageState StateOf(string state) {
-        return state switch {
-            MessageStates.Waiting => MessageState.Waiting,
-            MessageStates.Blocked => MessageState.Blocked,
-            MessageStates.Running => MessageState.Running,
-            _ => MessageState.Dead
-        };
     }
 }
 

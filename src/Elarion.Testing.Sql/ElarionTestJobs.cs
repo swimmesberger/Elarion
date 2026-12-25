@@ -1,6 +1,5 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Workflows;
 using Elarion.Jobs;
@@ -196,35 +195,6 @@ public sealed class ElarionTestJobs {
                    "The host under test composes no job store, so it has no jobs to list or run. Reference the package "
                    + "Elarion.Jobs in the application (a host with a SQL database then registers it), or call "
                    + "AddElarionJobs in the host.");
-    }
-
-    // The scopes of one tenant's store, as the job worker gets them from the loop across stores.
-    private sealed class TenantScopes(IServiceProvider root, string tenantId) : IServiceScopeFactory {
-        public IServiceScope CreateScope() {
-            var scope = root.CreateAsyncScope();
-            try {
-                var entered = scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(tenantId);
-                return new TenantScope(scope, entered);
-            }
-            catch {
-                scope.Dispose();
-                throw;
-            }
-        }
-
-        private sealed class TenantScope(AsyncServiceScope scope, IDisposable entered) : IServiceScope, IAsyncDisposable {
-            public IServiceProvider ServiceProvider => scope.ServiceProvider;
-
-            public void Dispose() {
-                entered.Dispose();
-                scope.Dispose();
-            }
-
-            public ValueTask DisposeAsync() {
-                entered.Dispose();
-                return scope.DisposeAsync();
-            }
-        }
     }
 }
 

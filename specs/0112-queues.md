@@ -85,8 +85,8 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
 - **FR-002**: `IHandler<T>` MUST get one message and `IHandler<Batch<T>>` up to `BatchSize` messages, through the pipeline
   every handler has, in a transaction of their own unless the handler says `[NoTransaction]`.
 - **FR-003**: The build MUST reject an unusable or shared queue name, a key that names no usable member, an order without a
-  key, two handlers of one queue, and a tuning attribute on a handler of no queue. A host MUST refuse to start when two
-  consumers take one name.
+  key, two handlers of one queue, a tuning attribute on a handler of no queue, and a handler of a batch or of dead messages
+  of a type that is no queue's. A host MUST refuse to start when two consumers take one name.
 - **FR-004**: Former names MUST be readable.
 
 ### Sending
@@ -124,7 +124,8 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
 ### Dead messages
 
 - **FR-022**: A dead message MUST be kept with its error until someone sends it again or takes it out.
-- **FR-023**: A handler of `DeadMessage<T>` MUST get each message that dies once, with the guarantees of any message.
+- **FR-023**: A handler of `DeadMessage<T>` MUST get each message that dies, once per death, with the guarantees of any
+  message. A message sent again that dies again is another death. One that is taken out is none.
 
 ### Layers
 

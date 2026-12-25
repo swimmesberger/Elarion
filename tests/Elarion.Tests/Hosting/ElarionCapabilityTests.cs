@@ -27,7 +27,8 @@ public sealed class ElarionCapabilityTests {
                 [ElarionCapability.Jobs] = 10,
                 [ElarionCapability.Workflows] = 11,
                 [ElarionCapability.DurableObjects] = 12,
-                [ElarionCapability.EventConsumers] = 13
+                [ElarionCapability.EventConsumers] = 13,
+                [ElarionCapability.Queues] = 14
             });
     }
 }

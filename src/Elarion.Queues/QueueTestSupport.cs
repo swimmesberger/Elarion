@@ -1,0 +1,103 @@
+using System.Collections;
+using Elarion.Abstractions.Coordination;
+using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Queues;
+using Elarion.AmbientTenant;
+using Elarion.Sql;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace Elarion.Queues;
+
+/// <summary>The queue's side of the test support (FR-029): the worker's own claim and runner, without its loop.</summary>
+internal sealed class QueueTestSupport(IServiceProvider services, QueueCatalog catalog) : IQueueTestSupport {
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<QueueListing>> ListAsync(IServiceProvider scope, Type messageType, CancellationToken ct) {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(messageType);
+        var consumer = catalog.For(messageType);
+        await using var store = QueueStoreCall.Open(scope);
+        var sql = await services.GetRequiredService<QueueDatabase>().DialectAsync(store.Session, ct).ConfigureAwait(false);
+        IReadOnlyCollection<string> names = [consumer.Name, .. consumer.Aliases];
+        var rows = await store.Session.QueryAsync<MessageRow>(
+                $"SELECT * FROM {store.Tables.M} WHERE name {sql.In(names)}{TenantLabel.Matches(store.Tenant)} ORDER BY enqueued_on_utc, id", ct)
+            .ConfigureAwait(false);
+        var listings = new List<QueueListing>(rows.Count);
+        foreach (var row in rows) {
+            var request = await consumer.OpenAsync(scope, [row.ToStored()], ct).ConfigureAwait(false);
+            listings.Add(new QueueListing(row.ToInfo(), request is IMessageBatch ? ((IEnumerable)request).Cast<object>().Single() : request));
+        }
+
+        return listings;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<QueueCallReport>> RunDueAsync(IServiceScopeFactory scopes, int maxCalls, CancellationToken ct) {
+        ArgumentNullException.ThrowIfNull(scopes);
+        if (services.GetService<QueueWorker>() is not null)
+            throw new InvalidOperationException(
+                "The due messages cannot run on the test: the host runs its own queue worker, which would race the test for them. Set "
+                + "Elarion:Queues:RunWorker to false in the host under test (QueuesOptions.RunWorker).");
+
+        var options = services.GetRequiredService<IOptionsMonitor<QueuesOptions>>();
+        var logger = services.GetService<ILogger<QueueWorker>>() ?? NullLogger<QueueWorker>.Instance;
+        var store = await StoreAsync(scopes, options, logger, ct).ConfigureAwait(false);
+        var roles = new QueueRoles(services.GetService<IRoleLeaseRegistry>());
+        List<QueueCallReport> reports = [];
+        var runner = new QueueRunner(roles, options, logger, ct, reports.Add);
+        await store.RegisterAsync(ct).ConfigureAwait(false);
+        try {
+            while (true) {
+                ct.ThrowIfCancellationRequested();
+                if (await NextAsync(store, options.CurrentValue, roles.Held(), ct).ConfigureAwait(false) is not { } messages) {
+                    if (await store.FreeBlockedAsync().ConfigureAwait(false) > 0) continue;
+                    return reports;
+                }
+
+                if (reports.Count >= maxCalls) {
+                    await store.GiveBackAsync(store.Lease, messages, TimeSpan.Zero, null).ConfigureAwait(false);
+                    throw new InvalidOperationException(
+                        $"After {maxCalls} calls a message of the queue '{messages[0].Queue}' is still due. Does its handler send the same message again?");
+                }
+
+                await runner.RunAsync(store, store.Lease, catalog.Find(messages[0].Name)!, messages).ConfigureAwait(false);
+            }
+        }
+        finally {
+            await store.UnregisterAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task<IReadOnlyList<MessageRow>?> NextAsync(QueueStoreWorker store, QueuesOptions options, IReadOnlyCollection<string> roles,
+        CancellationToken ct) {
+        var due = await store.DueAsync([.. catalog.Queues.Select(static queue => queue.Name)], roles, ct).ConfigureAwait(false);
+        foreach (var priority in due.GroupBy(queue => QueueWorker.PriorityOf(queue.Queue, options)).OrderByDescending(static group => group.Key)) {
+            var names = priority.Select(static queue => queue.Queue).ToList();
+            while (names.Count > 0 && await store.FirstDueAsync(names, roles, ct).ConfigureAwait(false) is { } name) {
+                var queue = catalog.Queue(name)!;
+                foreach (var losses in new[] { Losses.None, Losses.One, Losses.More }) {
+                    var batch = losses == Losses.None ? queue.BatchSize : 1;
+                    var (messages, _) = await store.ClaimAsync(queue, losses, 1, batch, roles, ct).ConfigureAwait(false);
+                    if (messages.Count > 0) return messages;
+                }
+
+                names.Remove(name); // At a limit across nodes, or with another message of the key that runs.
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<QueueStoreWorker> StoreAsync(IServiceScopeFactory scopes, IOptionsMonitor<QueuesOptions> options, ILogger logger,
+        CancellationToken ct) {
+        await using var scope = scopes.CreateAsyncScope();
+        var tenant = scope.ServiceProvider.GetService<ITenantContext>()?.TenantId;
+        var own = services.GetService<IStoreLoop>() is { } loop && tenant is null ? loop.OwnStore : null;
+        var dialect = await services.GetRequiredService<QueueDatabase>()
+            .DialectAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), ct).ConfigureAwait(false);
+        return new QueueStoreWorker(tenant ?? "", own ?? scopes, dialect, own is null ? QueueTables.Default : QueueTables.Own, catalog, options,
+            services.GetRequiredService<TimeProvider>(), services.GetRequiredService<QueueHints>(), logger);
+    }
+}

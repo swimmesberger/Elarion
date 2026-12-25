@@ -12,16 +12,19 @@ public sealed partial class HandlerRegistrationGenerator {
     internal const string QueueAttributeMetadataName = "Elarion.Abstractions.Queues.QueueAttribute";
     private const string ConsumeQueueAttributeMetadataName = "Elarion.Abstractions.Queues.ConsumeQueueAttribute";
     private const string BatchDisplay = "Elarion.Abstractions.Queues.Batch<T>";
+    private const string DeadMessageDisplay = "Elarion.Abstractions.Queues.DeadMessage<T>";
+    private const string DeadSuffix = ".dead"; // DeadMessageBody.Suffix
     private const int DefaultMaxAttempts = 10;
     private const int DefaultBatchSize = 100;
 
-    // The handler of a queue as the generator emits it: the name and former names, the message type, whether the handler
-    // takes a batch, its tuning, and the message's key: the expression that makes its text from `request`, whether its
+    // The handler of a queue as the generator emits it: the name and former names, the message type, the queue whose dead
+    // messages it takes when it takes those, whether the handler takes a batch, its tuning, and the message's key: the expression that makes its text from `request`, whether its
     // messages run in order and go on after a dead one, and what a send does while one waits.
     internal sealed record QueueInfo(
         string Name,
         EquatableArray<string> Aliases,
         string MessageFqn,
+        string? DeadOf,
         bool IsBatch,
         int BatchSize,
         int MaxAttempts,
@@ -64,12 +67,27 @@ public sealed partial class HandlerRegistrationGenerator {
         DiagnosticSeverity.Error,
         true);
 
-    /// <summary>The message a request carries: the <c>T</c> of a <c>Batch&lt;T&gt;</c>, or the request itself.</summary>
+    private static readonly DiagnosticDescriptor NoQueueDescriptor = new(
+        "ELQUE005",
+        "A handler takes messages of no queue",
+        "'{0}' takes '{1}', but '{2}' is no message of a queue, so nothing would ever call it. Mark the message with "
+        + "[Queue(\"name\")].",
+        "Elarion.Generators",
+        DiagnosticSeverity.Error,
+        true);
+
+    /// <summary>
+    /// The message a request carries: the <c>T</c> of a <c>Batch&lt;T&gt;</c>, of a <c>DeadMessage&lt;T&gt;</c> or of a batch of
+    /// those, or the request itself.
+    /// </summary>
     internal static ITypeSymbol MessageOf(ITypeSymbol requestType) {
-        return requestType is INamedTypeSymbol { IsGenericType: true } batch
-               && batch.OriginalDefinition.ToDisplayString() == BatchDisplay
-            ? batch.TypeArguments[0]
-            : requestType;
+        return Unwrap(Unwrap(requestType, BatchDisplay), DeadMessageDisplay);
+    }
+
+    private static ITypeSymbol Unwrap(ITypeSymbol type, string wrapper) {
+        return type is INamedTypeSymbol { IsGenericType: true } wrapped && wrapped.OriginalDefinition.ToDisplayString() == wrapper
+            ? wrapped.TypeArguments[0]
+            : type;
     }
 
     /// <summary>
@@ -93,6 +111,9 @@ public sealed partial class HandlerRegistrationGenerator {
                 diagnostics.Add(DiagnosticInfo.Create(ConsumeQueueDescriptor, AttributeLocation(tuning, classDecl), handlerFqn,
                     $"its request '{Short(requestType)}' is no message of a queue; mark the message with [Queue(\"name\")], or "
                     + "remove [ConsumeQueue]"));
+            else if (!SymbolEqualityComparer.Default.Equals(message, requestType))
+                diagnostics.Add(DiagnosticInfo.Create(NoQueueDescriptor, classDecl.Identifier.GetLocation(), handlerFqn, Short(requestType),
+                    Short(message)));
             return null;
         }
 
@@ -152,7 +173,10 @@ public sealed partial class HandlerRegistrationGenerator {
 
         var batchSize = DefaultBatchSize;
         var maxAttempts = DefaultMaxAttempts;
-        var isBatch = !SymbolEqualityComparer.Default.Equals(message, requestType);
+        var element = Unwrap(requestType, BatchDisplay);
+        var isBatch = !SymbolEqualityComparer.Default.Equals(element, requestType);
+        var isDead = !SymbolEqualityComparer.Default.Equals(message, element);
+        if (isDead) usable &= CheckQueueName(name + DeadSuffix, "name of the dead messages of");
         if (tuning is not null)
             foreach (var named in tuning.NamedArguments) {
                 var problem = named.Key switch {
@@ -171,10 +195,16 @@ public sealed partial class HandlerRegistrationGenerator {
                 if (named.Key == "MaxAttempts") maxAttempts = (int)named.Value.Value!;
             }
 
-        return usable
-            ? new QueueInfo(name, aliases, message.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), isBatch,
-                isBatch ? batchSize : 1, maxAttempts, key, inOrder, continues, oneWaiting, LocationInfo.From(location))
-            : null;
+        if (!usable) return null;
+
+        var messageFqn = message.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        if (!isBatch) batchSize = 1;
+        // Its dead messages are messages of a queue of their own, with nothing of the key.
+        return isDead
+            ? new QueueInfo(name + DeadSuffix, aliases.Select(static alias => alias + DeadSuffix).ToImmutableArray(), messageFqn, name, isBatch,
+                batchSize, maxAttempts, null, false, false, 0, LocationInfo.From(classDecl.Identifier.GetLocation()))
+            : new QueueInfo(name, aliases, messageFqn, null, isBatch, batchSize, maxAttempts, key, inOrder, continues, oneWaiting,
+                LocationInfo.From(location));
 
         bool CheckQueueName(string value, string what) {
             if (JobNameProblem(value) is not { } problem) return true;
@@ -239,6 +269,8 @@ public sealed partial class HandlerRegistrationGenerator {
         const string queues = "global::Elarion.Abstractions.Queues";
         const string json = "global::System.Text.Json";
         var message = queue.MessageFqn;
+        // What the handler gets one of: the message, or the dead message around it.
+        var item = queue.DeadOf is null ? message : $"{queues}.DeadMessage<{message}>";
         var typeInfo = $"({json}.Serialization.Metadata.JsonTypeInfo<{message}>)options.GetTypeInfo(typeof({message}))";
 
         sb.AppendLine();
@@ -260,8 +292,14 @@ public sealed partial class HandlerRegistrationGenerator {
             sb.AppendLine("        ContinueAfterFailure = true,");
         if (queue.OneWaitingValue != 0)
             sb.AppendLine($"        OneWaiting = ({queues}.OneWaiting){queue.OneWaitingValue.ToString(CultureInfo.InvariantCulture)},");
-        sb.AppendLine($"        MessageType = typeof({message}),");
-        sb.AppendLine($"        Serialize = static (message, options) => {json}.JsonSerializer.Serialize(({message})message, {typeInfo}),");
+        if (queue.DeadOf is not null) {
+            sb.AppendLine($"        DeadOf = {FormatStringLiteral(queue.DeadOf)},");
+        }
+        else {
+            sb.AppendLine($"        MessageType = typeof({message}),");
+            sb.AppendLine($"        Serialize = static (message, options) => {json}.JsonSerializer.Serialize(({message})message, {typeInfo}),");
+        }
+
         sb.AppendLine("        OpenAsync = __QueueOpenAsync,");
         sb.AppendLine("        DispatchAsync = __QueueDispatchAsync,");
         sb.AppendLine("    };");
@@ -283,7 +321,7 @@ public sealed partial class HandlerRegistrationGenerator {
             "        var options = services.GetRequiredService<global::Elarion.Abstractions.Serialization.IElarionJsonSerialization>().Options;");
         sb.AppendLine($"        var typeInfo = {typeInfo};");
         if (queue.IsBatch) {
-            sb.AppendLine($"        var messages = new {message}[stored.Count];");
+            sb.AppendLine($"        var messages = new {item}[stored.Count];");
             sb.AppendLine("        var ids = new global::System.Guid[stored.Count];");
             sb.AppendLine("        for (var i = 0; i < messages.Length; i++)");
             sb.AppendLine("        {");
@@ -299,9 +337,15 @@ public sealed partial class HandlerRegistrationGenerator {
 
         sb.AppendLine("    }");
         sb.AppendLine();
-        sb.AppendLine($"    private static {message} __ReadMessage(string stored, {json}.Serialization.Metadata.JsonTypeInfo<{message}> typeInfo) =>");
-        sb.AppendLine($"        {json}.JsonSerializer.Deserialize(stored, typeInfo)");
-        sb.AppendLine($"        ?? throw new {json}.JsonException({FormatStringLiteral($"A stored message of the queue '{queue.Name}' is null.")});");
+        sb.AppendLine($"    private static {item} __ReadMessage(string stored, {json}.Serialization.Metadata.JsonTypeInfo<{message}> typeInfo) =>");
+        if (queue.DeadOf is not null) {
+            sb.AppendLine($"        {queues}.DeadMessageBody.Read(stored, typeInfo);");
+        }
+        else {
+            sb.AppendLine($"        {json}.JsonSerializer.Deserialize(stored, typeInfo)");
+            sb.AppendLine($"        ?? throw new {json}.JsonException({FormatStringLiteral($"A stored message of the queue '{queue.Name}' is null.")});");
+        }
+
         sb.AppendLine();
         sb.AppendLine(
             "    private static async global::System.Threading.Tasks.ValueTask<global::Elarion.Abstractions.AppError?> __QueueDispatchAsync(");

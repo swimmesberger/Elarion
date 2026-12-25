@@ -34,3 +34,21 @@ public sealed class LimitedBatchConsumer(QueueScript script, IServiceProvider se
         return script.RunAsync(new QueueCall("limited-batch", batch[0].Tag, [.. batch.Select(m => m.Number)], [], 0, services, batch.Fail, ct));
     }
 }
+
+/// <summary>A queue whose dead messages the application handles.</summary>
+[Queue("tests.fragile", Aliases = ["tests.fragile-before"])]
+public sealed record FragileMessage(string Tag, int Number);
+
+[ConsumeQueue(MaxAttempts = 2)]
+public sealed class FragileConsumer(QueueScript script, IMessageContext message, IServiceProvider services) : IHandler<FragileMessage> {
+    public ValueTask<Result> HandleAsync(FragileMessage m, CancellationToken ct) {
+        return script.RunAsync(new QueueCall("fragile", m.Tag, [m.Number], [message.Id], message.Attempt, services, null, ct));
+    }
+}
+
+public sealed class FragileFailed(QueueScript script, IMessageContext message, IServiceProvider services) : IHandler<DeadMessage<FragileMessage>> {
+    public ValueTask<Result> HandleAsync(DeadMessage<FragileMessage> dead, CancellationToken ct) {
+        return script.RunAsync(new QueueCall("failed", $"{dead.Message.Tag}|{dead.Attempts}|{dead.Error}", [dead.Message.Number], [dead.Id],
+            message.Attempt, services, null, ct));
+    }
+}

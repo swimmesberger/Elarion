@@ -44,12 +44,14 @@ internal sealed class QueueStoreWorker(
     IOptionsMonitor<QueuesOptions> options, TimeProvider time, QueueHints hints, ILogger logger) {
     // A message whose worker died so often is dead, however many attempts it has left: each one cost a process.
     internal const int LossesBeforeDead = 3;
+    private static readonly TimeSpan OldTransaction = TimeSpan.FromMinutes(5);
 
     private readonly CancellationTokenSource _ended = new();
     private volatile WorkerLease? _lease;
     private Task _renewing = Task.CompletedTask;
     private int _calls;
     private int _orderMissed;
+    private OpenTransaction? _oldTransaction;
 
     /// <summary>The tenant whose store it is; empty on one database and in the application's own store.</summary>
     public string Key => key;
@@ -74,14 +76,16 @@ internal sealed class QueueStoreWorker(
         var now = time.GetUtcNow();
         var due = new SqlStatement(
             $"m.queue = n.queue AND m.state = 'waiting' AND m.due_on_utc <= {now} AND m.name {sql.In(catalog.Names)}{RoleIsHeld(roles)}");
+        // The first one by the index's order and not EXISTS, for which PostgreSQL reads the whole table wherever a queue is empty.
+        var first = SqlStatement.Verbatim("ORDER BY m.due_on_utc, m.id LIMIT 1");
         await using var scope = scopes.CreateAsyncScope();
         return await SessionOf(scope).QueryAsync<DueQueue>(
                 $"""
                  SELECT queue, fresh, suspect, alone FROM (
                      SELECT n.queue,
-                            EXISTS (SELECT 1 FROM {tables.M} m WHERE {due} AND m.losses = 0) AS fresh,
-                            EXISTS (SELECT 1 FROM {tables.M} m WHERE {due} AND m.losses = 1) AS suspect,
-                            EXISTS (SELECT 1 FROM {tables.M} m WHERE {due} AND m.losses > 1) AS alone
+                            (SELECT m.id FROM {tables.M} m WHERE {due} AND m.losses = 0 {first}) IS NOT NULL AS fresh,
+                            (SELECT m.id FROM {tables.M} m WHERE {due} AND m.losses = 1 {first}) IS NOT NULL AS suspect,
+                            (SELECT m.id FROM {tables.M} m WHERE {due} AND m.losses > 1 {first}) IS NOT NULL AS alone
                      FROM {sql.Rows(queues)}
                      WHERE {IsOpen(SqlStatement.Verbatim("n.queue"), now)}) due
                  WHERE fresh OR suspect OR alone
@@ -357,10 +361,18 @@ internal sealed class QueueStoreWorker(
     private async ValueTask EndedAsync(IServiceProvider services, MessageRow row, MessageOutcome outcome, string? error, MessageCount count,
         CancellationToken ct) {
         count.Ended(row, outcome);
-        if (catalog.Find(row.Name)?.EndedAsync is not { } ended) return;
+        if (catalog.Find(row.Name) is not { } consumer) return;
+
+        var dead = outcome is MessageOutcome.Dead or MessageOutcome.WorkerLost ? catalog.DeadConsumerOf(consumer) : null;
+        if (consumer.EndedAsync is null && dead is null) return;
 
         using var tenant = TenantLabel.Enter(services, row.TenantId);
-        await ended(services, new MessageEnd(row.Id, row.Name, outcome, row.Attempt, error), ct).ConfigureAwait(false);
+        var end = new MessageEnd(row.Id, row.Name, outcome, row.Attempt, error);
+        if (consumer.EndedAsync is { } ended) await ended(services, end, ct).ConfigureAwait(false);
+        if (dead is not null)
+            await services.GetRequiredService<IQueueStore>()
+                .EnqueueAsync(new StoredMessage { Id = Guid.CreateVersion7(), Name = dead.Name, Body = DeadMessageBody.Write(end, row.Body) }, ct)
+                .ConfigureAwait(false);
     }
 
     internal static Task HoldAsync(ISqlStatementSession session, QueueTables tables, string queue, DateTimeOffset until, string? reason,
@@ -457,6 +469,7 @@ internal sealed class QueueStoreWorker(
                 await TakeOverAsync().ConfigureAwait(false);
                 if (Stopwatch.GetElapsedTime(repaired) >= MessageOrder.RepairInterval) {
                     await FreeBlockedAsync().ConfigureAwait(false);
+                    await WarnOfOldTransactionAsync(OldTransaction).ConfigureAwait(false);
                     repaired = Stopwatch.GetTimestamp();
                 }
             }
@@ -515,9 +528,49 @@ internal sealed class QueueStoreWorker(
         if (Interlocked.Exchange(ref _orderMissed, 0) == 1) await FreeBlockedAsync().ConfigureAwait(false);
     }
 
-    private async Task FreeBlockedAsync() {
+    /// <summary>
+    /// Logs the oldest transaction that has been open for longer than <paramref name="age"/>, once: while it is, no message
+    /// that ended is cleaned up, and every claim reads past all of them.
+    /// </summary>
+    internal async Task WarnOfOldTransactionAsync(TimeSpan age) {
+        if (!sql.IsPostgreSql) return;
+
         await using var scope = scopes.CreateAsyncScope();
-        await MessageOrder.FreeBlockedAsync(SessionOf(scope), sql, tables, CancellationToken.None).ConfigureAwait(false);
+        // Another user's sessions show no start unless this one may read all statistics; those are left out.
+        var oldest = await SessionOf(scope).QueryFirstOrDefaultAsync<OpenTransaction>(
+                $"""
+                 SELECT pid, application_name, state, xact_start AS started_on_utc FROM pg_stat_activity
+                 WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid()
+                   AND (backend_xmin IS NOT NULL OR backend_xid IS NOT NULL) AND xact_start < clock_timestamp() - {age}
+                 ORDER BY xact_start LIMIT 1
+                 """, CancellationToken.None)
+            .ConfigureAwait(false);
+        if (oldest is null || oldest == _oldTransaction) return;
+
+        _oldTransaction = oldest;
+        logger.LogWarning(
+            "A transaction of the database session {Pid} ('{Application}', {State}) is open since {StartedAt}. While it is, PostgreSQL cannot "
+            + "remove the messages that ended, and the queues get slower. End it, or keep long reads off this database.",
+            oldest.Pid, oldest.ApplicationName, oldest.State, oldest.StartedOnUtc);
+    }
+
+    /// <summary>Lets messages wait that are blocked although none is before them, and counts them.</summary>
+    public async Task<int> FreeBlockedAsync() {
+        await using var scope = scopes.CreateAsyncScope();
+        return await MessageOrder.FreeBlockedAsync(SessionOf(scope), sql, tables, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>The one of <paramref name="queues"/> whose message is due first, or <see langword="null"/>.</summary>
+    public async Task<string?> FirstDueAsync(IReadOnlyList<string> queues, IReadOnlyCollection<string> roles, CancellationToken ct) {
+        var now = time.GetUtcNow();
+        await using var scope = scopes.CreateAsyncScope();
+        return await SessionOf(scope).QueryValueOrDefaultAsync<string?>(
+                $"""
+                 SELECT m.queue FROM {tables.M} m
+                 WHERE m.queue {sql.In(queues)} AND m.state = 'waiting' AND m.due_on_utc <= {now} AND m.name {sql.In(catalog.Names)}{RoleIsHeld(roles)}
+                 ORDER BY m.due_on_utc, m.id LIMIT 1
+                 """, ct)
+            .ConfigureAwait(false);
     }
 
     /// <summary>The waiting messages by queue, for the metrics.</summary>

@@ -1,10 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>A queue on the application's own PostgreSQL (ADR-0268): messages sent in the caller's transaction, handled one by one or in batches, ended with the handler's writes, retried, and kept when they are dead.</Description>
-    <PackageTags>elarion;queue;durable;retry;outbox;postgresql;dotnet</PackageTags>
+    <Description>A queue on the application's own database (ADR-0268): messages sent in the caller's transaction, handled one by one or in batches, ended with the handler's writes, retried, and kept when they are dead.</Description>
+    <PackageTags>elarion;queue;durable;retry;outbox;postgresql;sqlite;dotnet</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
-    <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>

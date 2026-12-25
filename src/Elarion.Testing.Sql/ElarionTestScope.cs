@@ -40,6 +40,12 @@ public sealed class ElarionTestScope : IAsyncDisposable {
     /// </summary>
     public ElarionTestScopeJobs Jobs => new(Services);
 
+    /// <summary>
+    /// The messages of queues the scope's session sees: those its transaction sent, which roll back with it, and those that
+    /// committed (spec 0112, FR-029). Running them is <see cref="ElarionTestFixture.Queues"/>'s, after the test committed.
+    /// </summary>
+    public ElarionTestScopeQueues Queues => new(Services);
+
     /// <summary>Resolves a required service from <see cref="Services"/>.</summary>
     /// <typeparam name="T">The service type.</typeparam>
     public T GetRequiredService<T>() where T : notnull {

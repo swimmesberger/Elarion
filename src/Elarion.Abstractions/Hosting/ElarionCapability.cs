@@ -66,7 +66,13 @@ public enum ElarionCapability {
     /// A handler consumes an integration event (<c>[ConsumeEvent]</c>, spec 0104) and is to take effect once per message:
     /// the job store delivers it, or the host's other bus delivers it and an <c>IIdempotencyStore</c> keeps the inbox.
     /// </summary>
-    EventConsumers = 13
+    EventConsumers = 13,
+
+    /// <summary>
+    /// A handler takes the messages of a queue (<c>[Queue]</c>, ADR-0268): the queue and its worker, which
+    /// <c>Elarion.Queues</c> registers on a SQL database.
+    /// </summary>
+    Queues = 14
 }
 
 /// <summary>

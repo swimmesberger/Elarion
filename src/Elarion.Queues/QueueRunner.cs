@@ -14,7 +14,9 @@ namespace Elarion.Queues;
 /// <param name="options">The options of the queues.</param>
 /// <param name="logger">The worker's logger.</param>
 /// <param name="stopping">Cancelled when a stopping host does not wait for its handlers any longer.</param>
-internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOptions> options, ILogger logger, CancellationToken stopping) {
+/// <param name="report">Told of every call once its messages ended or wait again, for the test support.</param>
+internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOptions> options, ILogger logger, CancellationToken stopping,
+    Action<QueueCallReport>? report = null) {
     // After so many messages that failed alone, with no success between them, the rest of a batch waits instead of being
     // tried: the cause is not in the messages.
     internal const int LoneFailuresBeforeWaiting = 3;
@@ -93,13 +95,15 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
         QueueStoreWorker store, WorkerLease lease, QueueHandlerDescriptor queue, ArraySegment<MessageRow> messages) {
         var started = Stopwatch.GetTimestamp();
         using var activity = QueueTelemetry.StartCall(messages);
-        var error = await TryAsync(store, lease, queue, messages).ConfigureAwait(false);
+        var (request, error) = await TryAsync(store, lease, queue, messages).ConfigureAwait(false);
+        report?.Invoke(new QueueCallReport(queue.Name, messages[0].Queue, [.. messages.Select(static row => row.Id)], request,
+            messages.Max(static row => row.Attempt), error));
         QueueTelemetry.EndCall(activity, messages[0].Queue, Stopwatch.GetElapsedTime(started), error?.Message);
         return error;
     }
 
-    // Null when the messages ended: done, or failed one by one as the batch said.
-    private async Task<AppError?> TryAsync(
+    // No error when the messages ended: done, or failed one by one as the batch said.
+    private async Task<(object? Request, AppError? Error)> TryAsync(
         QueueStoreWorker store, WorkerLease lease, QueueHandlerDescriptor queue, ArraySegment<MessageRow> messages) {
         object? request = null;
         try {
@@ -107,31 +111,27 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
             var services = scope.ServiceProvider;
             using var tenant = TenantLabel.Enter(services, messages[0].TenantId);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(lease.Lost, stopping);
-            request = await queue.OpenAsync(services, [
-                .. messages.Select(static row => new StoredMessage {
-                    Id = row.Id, Name = row.Name, Queue = row.Queue, Body = row.Body, DueAt = row.DueOnUtc, Key = row.Key, Role = row.Role
-                })
-            ], stop.Token).ConfigureAwait(false);
+            request = await queue.OpenAsync(services, [.. messages.Select(static row => row.ToStored())], stop.Token).ConfigureAwait(false);
             var opened = request;
             var count = new MessageCount();
             var run = services.GetRequiredService<MessageRun>();
             run.Begin(request, messages.Count == 1 && queue.BatchSize == 1 ? messages[0].Id : null,
                 messages.Max(static row => row.Attempt), token => store.EndAsync(services, lease, queue, messages, opened, count, token));
-            if (await queue.DispatchAsync(services, request, stop.Token).ConfigureAwait(false) is { } error) return error;
+            if (await queue.DispatchAsync(services, request, stop.Token).ConfigureAwait(false) is { } error) return (request, error);
             if (run.CompletedInTransaction) {
                 count.Record();
-                return null;
+                return (request, null);
             }
         }
         catch (MessagesTakenOverException) {
             logger.LogWarning("The messages of a run of the queue '{Queue}' belong to another node now; its writes were rolled back.",
                 messages[0].Queue);
-            return null;
+            return (request, null);
         }
         catch (Exception ex) {
             if (!lease.Lost.IsCancellationRequested && !stopping.IsCancellationRequested)
                 logger.LogWarning(ex, "A run of the queue '{Queue}' with {Count} message(s) failed.", messages[0].Queue, messages.Count);
-            return AppError.Internal($"{ex.GetType().Name}: {ex.Message}");
+            return (request, AppError.Internal($"{ex.GetType().Name}: {ex.Message}"));
         }
 
         // No transaction of the handler's own ended them, as with [NoTransaction].
@@ -142,6 +142,6 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
             logger.LogWarning("The messages of a run of the queue '{Queue}' belong to another node now.", messages[0].Queue);
         }
 
-        return null;
+        return (request, null);
     }
 }
