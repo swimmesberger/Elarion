@@ -256,6 +256,18 @@ a schedule and a node timer report `ELJOB008` to `ELJOB011`.
 | ELSG019 | Error | A `[GenerateContractSetRegistration]` attribute sits on a method that is not a valid contract-set declaration. The generator fills in a partial method body, so the shape is fixed: `static partial IServiceCollection Name(this IServiceCollection services)` on a non-generic static partial class, with no hand-written implementation part. | Match the required signature — static, partial without an implementation, an extension method taking and returning `IServiceCollection`, non-generic. |
 | ELSG020 | Warning | A class the container creates (a `[Service]` or a handler) has a constructor parameter whose type is a `[Service]` class registered only under its interfaces, so resolving the constructor fails at run time. | Inject one of the interfaces, or set `[Service(AsSelf = true)]` on the injected class. Suppress it where the class is registered as itself by hand. |
 
+## ELQUE — Queues
+
+The declaration of a [queue](/docs/capabilities/queues) and its handlers.
+
+| Id | Severity | Meaning | Fix |
+| --- | --- | --- | --- |
+| ELQUE001 | Error | A `[Queue]` declares a name or a former name (`Aliases`) that cannot be used: empty, too long, or not made of segments of letters, digits, `_` and `-` that each start with a letter and are separated by dots. | Give the queue a name such as `"media.make-thumbnail"`. |
+| ELQUE002 | Error | Two handlers of one compilation take the messages of one queue, and a message is handled once. | Keep one handler, or publish an [event](/docs/capabilities/events), which every consumer gets. |
+| ELQUE003 | Error | The `Key` names no member that can be a key (a non-nullable `string`, `Guid`, integral type or enum), or an order or another setting is declared that needs a key or does not fit beside another one. | Name a member with `nameof`, or remove the setting. |
+| ELQUE004 | Error | `[ConsumeQueue]` is on a class that handles no message of a queue, or has a value out of range. | Put it on the handler of the message, with values from 1. |
+| ELQUE005 | Error | A handler takes a `Batch<T>` or a `DeadMessage<T>` of a type that is no message of a queue, so nothing would ever call it. | Mark the message with `[Queue("name")]`. |
+
 ## ELJOB — Durable jobs
 
 The declaration of a [durable job](/docs/capabilities/jobs) and its enqueues.

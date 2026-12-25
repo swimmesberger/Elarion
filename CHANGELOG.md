@@ -9,6 +9,17 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Queues** (`Elarion.Queues`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0268, spec
+  0112). `[Queue("media.make-thumbnail")]` on a record makes it a message: `IQueue<T>.EnqueueAsync` sends it in the
+  caller's transaction, and its one handler, an `IHandler<T>` or an `IHandler<Batch<T>>`, takes it in a transaction that
+  also ends it. A failed batch is tried again in halves until the failing message stands alone. `Key` keeps two messages
+  of one key from running at once, `InOrder` runs them in the order of their commits, `OneWaiting` keeps one waiting per
+  key. A handler of `DeadMessage<T>` learns of each message that failed for good. Limits per node and across nodes,
+  priorities, weights and `IQueueControl` (pause, resume, list) work per queue; settings are in `Elarion:Queues`. A
+  message that is done is deleted. On PostgreSQL and SQLite, with and without EF Core, with a store per tenant and with
+  Native AOT. `host.Queues` lists and runs messages in tests. A package builds a layer of its own on `IQueueStore` and
+  `QueueHandlerDescriptor`. The build reports `ELQUE001` to `ELQUE005`. See
+  [Queues](https://elarion.wimmesberger.dev/docs/capabilities/queues).
 - **Jobs of a key in order** (`Elarion.Jobs`, `Elarion.Abstractions`, `Elarion.Generators`, spec 0104, ADR-0260).
   `[JobKey("order", nameof(Command.OrderId), InOrder = true)]` runs the jobs of one key one after another, in the order in
   which their enqueues committed; jobs of other keys run beside them. A job keeps its place through its retries. One that

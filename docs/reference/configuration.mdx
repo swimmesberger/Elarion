@@ -56,6 +56,28 @@ Generation needs no assembly attribute: it runs in every assembly that reference
 A repository that references the generator as a project, not through the package, imports
 `src/Elarion/buildTransitive/Elarion.targets` itself. See [Source generation](/docs/concepts/source-generation).
 
+## Queues
+
+Read by the queues and their worker (`Elarion.Queues`), which `builder.AddElarion(…)` registers for a host with a SQL
+database. The worker reads the section again at every claim, so a changed value applies without a restart; `RunWorker`
+is read once, when the host starts.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Elarion:Queues:RunWorker` | `true` | Whether this node runs messages. A node with `false` still sends them. |
+| `Elarion:Queues:MaxConcurrency` | `10` | How many calls of handlers run at once on this node, across its queues. A batch is one call. |
+| `Elarion:Queues:PollingInterval` | `00:00:01` | How often an idle node looks for due messages nobody told it of. |
+| `Elarion:Queues:WakeOtherNodes` | `true` | PostgreSQL only. Whether a node that cannot start a message at once wakes the workers of the others. |
+| `Elarion:Queues:LeaseDuration` | `00:00:30` | How long the messages of a node that stopped renewing its lease stay with it. |
+| `Elarion:Queues:ShutdownGrace` | `00:00:10` | How long a stopping node lets its running handlers go on before it cancels them. |
+| `Elarion:Queues:ByName:{queue}:PerNode` | none | How many calls of the queue one node runs at once. `0` keeps the node out of the queue. |
+| `Elarion:Queues:ByName:{queue}:AcrossNodes` | none | How many calls of the queue run at once across all nodes. |
+| `Elarion:Queues:ByName:{queue}:Priority` | `0` | A whole number that may be negative: free places go to the highest first. |
+| `Elarion:Queues:ByName:{queue}:Weight` | `1` | A whole number from 1 to 1000: the queues of one priority share the starts of a node in proportion. |
+
+A value that cannot be read stops the host and names the key. `QueuesOptions` sets the same in code, and also the delay
+before a retry (`RetryDelay`). See [Queues](/docs/capabilities/queues).
+
 ## Durable jobs
 
 Read by the job store and its worker (`Elarion.Jobs`), which `builder.AddElarion(…)` registers for a host with a SQL

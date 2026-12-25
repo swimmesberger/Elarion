@@ -599,13 +599,13 @@ they are in none; the server takes the tenant from the request, and a publish th
 _Avoid_: tenant channel, tenant-scoped event
 
 **Message**:
-One piece of work in a queue: claimed by one worker, tried again when it fails, and deleted when it is done (ADR-0268,
-decided and not built yet).
+One piece of work in a queue: claimed by one worker, tried again when it fails, and deleted when it is done
+(ADR-0268). It is sent under a **name**, which its one handler is found by.
 _Avoid_: task, item, envelope
 
 **Dead message**:
 A message that is not tried again, because its attempts are used up or its error allows no retry. It is kept with its
-error until an operator sends it again or skips it (ADR-0268, not built yet).
+error until an operator sends it again or takes it out (ADR-0268).
 _Avoid_: poison message, dead letter
 
 **Journal**:
@@ -673,10 +673,11 @@ retry or history.
 _Avoid_: background job, scheduled job, local schedule
 
 **Queue**:
-The name a job waits under: the `Queue` of its `[Job]` (`"default"` otherwise), or one of its `OtherQueues` that the
-enqueue names in `JobOptions.Queue`. A queue has limits per node and across nodes, a priority and a weight, and an
-operator can pause it: no node starts a job of a paused queue until it is resumed, while enqueues are accepted.
-_Avoid_: message queue, topic, channel, lane
+Where messages wait (ADR-0268): each name has one of its own unless its handler shares one. A job waits in a queue as
+well: the `Queue` of its `[Job]` (`"default"` otherwise), or one of its `OtherQueues` that the enqueue names in
+`JobOptions.Queue`. A queue has limits per node and across nodes, a priority and a weight, and an operator can pause it:
+no node starts anything of a paused queue until it is resumed, while sends are accepted.
+_Avoid_: topic, channel, lane
 
 **Shared claim**:
 A worker's claim of due jobs that runs beside the claims of other nodes, used where the jobs due first have no key and

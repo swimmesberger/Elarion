@@ -357,6 +357,27 @@ request) and call `RunDueAsync`, which commits too, so reset before the next tes
 Under a [store per tenant](#a-store-per-tenant), `JobsIn(tenant)` of the tenant-store fixture gives the same two
 calls for one tenant's store.
 
+## The messages of a queue
+
+`host.Queues` does the same for the [queues](/docs/capabilities/queues) of the host, the alarms of
+[durable objects](/docs/capabilities/durable-objects#testing) included. Turn the host's worker off
+(`Elarion:Queues:RunWorker` set to `false`).
+
+```csharp
+(await host.Queues.MessagesAsync<MakeThumbnail>()).Should().ContainSingle();
+
+var calls = await host.Queues.RunDueAsync();
+calls.Should().OnlyContain(call => call.Error == null);
+```
+
+- `MessagesAsync<T>()` lists the committed messages that wait, run or are dead, oldest first. One that is done is gone.
+  `scope.Queues.MessagesAsync<T>()` lists what an open test scope sent.
+- `RunDueAsync()` makes one call at a time until nothing is due by the host's `TimeProvider`, and returns every call with
+  the message, the batch or the dead message its handler got. A failure is a call with an `Error`, and its messages wait
+  for their retry or are dead.
+- After 1,000 calls with a message still due it throws and names the queue; `RunDueAsync(maxCalls)` sets another limit.
+- Under a [store per tenant](#a-store-per-tenant), `QueuesIn(tenant)` gives the same calls for one tenant's store.
+
 ## Concurrent commands
 
 `ConcurrentCalls` (`Elarion.Testing`) sends a command many times at once and returns every result, so "one succeeds,

@@ -763,6 +763,16 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   lets callers run it now (checked as at any operation) while the worker runs it later (not asked who may call). Send a job's handler in a test with `scope.SendAsApplicationAsync`. One piece of work with one handler → job; a fact several modules react
   to → integration event. In tests: `host.Jobs.EnqueuedAsync<TCommand>()` and
   `host.Jobs.RunDueAsync()`, with `Elarion:Jobs:RunWorker` off.
+- **A lot of small work nobody follows one by one is a queue.** `[Queue("media.make-thumbnail")]` on a record, then
+  `await queue.EnqueueAsync(new MakeThumbnail(id, 320), ct)` (`IQueue<MakeThumbnail>`) in the command's transaction. Its
+  one handler is an `IHandler<MakeThumbnail>`, or an `IHandler<Batch<MakeThumbnail>>` for many in one call and one
+  transaction; nothing to register (`Elarion.Queues`, on the host's SQL database). The message ends with the handler's
+  transaction and is deleted. `Key = nameof(…)` runs one message per key at a time, `InOrder = true` in the order of the
+  commits, `OneWaiting = OneWaiting.Replace` keeps one waiting per key. An error that is no internal one makes the message
+  dead at once; a handler of `DeadMessage<T>` learns of it. A `[NoTransaction]` handler calls the other system with
+  `IMessageContext.Id` as idempotency key. Work with a state, progress, history or schedule somebody looks at is a job
+  instead. In tests: `host.Queues.MessagesAsync<T>()` and `host.Queues.RunDueAsync()`, with `Elarion:Queues:RunWorker`
+  off, which also runs the alarms of durable objects. See <https://elarion.wimmesberger.dev/docs/capabilities/queues>.
 - **Work on a clock is a schedule or a node timer, never `[ScheduledJob]`** (removed; a use fails the build). Work
   the application does once, whatever the number of nodes: `[Schedule(Cron = "0 8 * * *", TimeZone = "Europe/Vienna")]`
   or `[Schedule(Every = "15m")]` beside `[Job]`, on a handler whose command has no required member. It enqueues the

@@ -1,0 +1,227 @@
+---
+title: Queues
+description: Send a message in your transaction and have a handler take it once, one by one or in batches, with keys, order, limits and dead messages, on the PostgreSQL the application already has.
+icon: Inbox
+---
+
+A queue holds messages until a handler has done them. Sending one is a write in the caller's transaction, so a message
+exists exactly when the caller's other changes do. A worker in every process of the application takes the messages, runs
+the handler, and deletes each message in the handler's own transaction. No broker runs beside the database.
+
+```csharp
+[Queue("media.make-thumbnail")]
+public sealed record MakeThumbnail(Guid ImageId, int Width);
+
+public sealed class SaveImage(ISqlSession db, IQueue<MakeThumbnail> thumbnails) : IHandler<SaveImage.Command> {
+    // … writes the image, and in the same transaction:
+    //     await thumbnails.EnqueueAsync(new MakeThumbnail(image.Id, 320), ct);
+}
+
+public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> {
+    public async ValueTask<Result> HandleAsync(MakeThumbnail message, CancellationToken ct) {
+        // … what it writes on db and the end of the message commit together
+        return Result.Success();
+    }
+}
+```
+
+There is nothing to register: the build finds the handler and writes its registration with the module's others.
+
+## A queue, a job or an event
+
+| | Use it when |
+| --- | --- |
+| **Queue** | A module has a lot of small work of its own, wants many messages in one call, or needs its own order and limits. A message that is done leaves nothing behind. |
+| [Durable job](/docs/capabilities/jobs) | Somebody wants to follow the work: its state, its progress, its answer, its history on the operator page, a schedule. |
+| [Integration event](/docs/capabilities/events) | Something happened, and other modules may react without the sender knowing them. |
+
+A message has one handler. Two handlers of one message are a build error, because a message is handled once.
+
+## Setting it up
+
+The host references `Elarion.Queues` and names a SQL database. The package adds its tables as a migration stream of its
+own, and its worker, on PostgreSQL and on SQLite, with and without Entity Framework Core, and under Native AOT.
+
+```csharp
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
+builder.Services.AddElarionMigrations();        // creates the tables of the queues
+```
+
+A module needs only `Elarion.Abstractions`. A host whose modules have a handler of a queue, but that has no queues,
+refuses to start and names the handler.
+
+## Sending
+
+```csharp
+await queue.EnqueueAsync(new MakeThumbnail(id, 320), ct);
+await queue.EnqueueAsync(new MakeThumbnail(id, 320), new EnqueueOptions { DueAt = tomorrow }, ct);
+await queue.EnqueueManyAsync(images.Select(image => new MakeThumbnail(image.Id, 320)).ToList(), ct);
+```
+
+Outside a transaction a message is there at once. `EnqueueManyAsync` writes any number of messages in one statement.
+`EnqueueOptions.Role` keeps a message for the process that holds a [role](/docs/capabilities/coordination).
+
+A message runs in the tenant and under the trace it was sent in. Where the host keeps a
+[store per tenant](/docs/capabilities/tenant-stores), it is in that tenant's store.
+
+## Handling
+
+A handler of the plain message gets one. A handler of `Batch<T>` gets up to `BatchSize` messages, 100 unless it says
+otherwise, in one call and one transaction:
+
+```csharp
+[ConsumeQueue(BatchSize = 500, MaxAttempts = 5)]
+public sealed class ReadingWriter(ISqlSession db) : IHandler<Batch<Reading>> {
+    public async ValueTask<Result> HandleAsync(Batch<Reading> readings, CancellationToken ct) {
+        await db.ExecuteAsync(
+            $"INSERT INTO readings (id, value) SELECT * FROM unnest({SqlArray.Of(readings.Select(r => r.Id))}, {SqlArray.Of(readings.Select(r => r.Value))})", ct);
+        return Result.Success();
+    }
+}
+```
+
+What the handler answers decides what becomes of the message:
+
+| The handler | The message |
+| --- | --- |
+| answers a success | is done, and deleted |
+| throws, or answers an internal error or a `concurrency.*` conflict | is tried again after a delay that grows from two seconds to ten minutes, up to `MaxAttempts` (10) |
+| answers `AppError.RetryAfter(delay, reason)` | waits that long, and no attempt is used up. With `holdQueue: true` the whole queue waits, for a service that is busy for all its messages |
+| answers any other error | is dead at once, because trying again would not change the answer |
+
+A batch that fails is rolled back and tried again in halves, until the message that fails stands alone. The others are
+handled without it. A handler whose effect cannot be rolled back, such as a call of another system, says
+`batch.Fail(index, error)` for the one message and answers a success for the rest.
+
+**What a handler writes in its transaction exists once**, also when its process dies at any moment. A message whose
+process died runs again, alone in its call; after three processes it is dead, so one message cannot take the application
+down again and again.
+
+### Calling another system
+
+A long call does not belong in a transaction. The handler says `[NoTransaction]`, and gives the other system the id of
+the message, which is the same in every attempt, so a second call has no second effect:
+
+```csharp
+[NoTransaction]
+public sealed class MailSender(IMail mail, IMessageContext message) : IHandler<SendMail> {
+    public async ValueTask<Result> HandleAsync(SendMail m, CancellationToken ct) {
+        await mail.SendAsync(m.To, m.Text, idempotencyKey: message.Id.ToString("N"), ct);
+        return Result.Success();
+    }
+}
+```
+
+When it also has something to save, it opens a transaction after the call and ends the message in it:
+
+```csharp
+var answer = await provider.ChargeAsync(m.Amount, message.Id, ct);
+await using var transaction = await unitOfWork.BeginAsync(new UnitOfWorkOptions(), ct);
+await SaveAsync(answer, ct);
+await message.CompleteAsync(ct);                 // the answer and the end of the message commit together
+await transaction.CommitAsync(ct);
+return Result.Success();
+```
+
+## One at a time per key, and order
+
+```csharp
+[Queue("stock.recount", Key = nameof(ArticleId), InOrder = true)]
+public sealed record Recount(Guid ArticleId, int Delta);
+```
+
+- **`Key`** names a member. Two messages of one key never run at the same time, on any node. Messages of other keys run
+  beside them.
+- **`InOrder`** makes the messages of a key run in the order in which their transactions committed. One that waits for
+  its retry, or is dead, holds the later ones of its key back until it is done, sent again or taken out.
+  `ContinueAfterFailure` lets the later ones go on after a dead one. Two transactions that send to one key in order wait
+  for each other's commit, so keep them short.
+- **`OneWaiting`** keeps at most one waiting message per key, or one of the queue without a key. `Keep` leaves the
+  waiting one, due at the earlier of the two times; `Replace` puts the new one in its place. A message that already runs
+  is no waiting one: the new one runs after it. It suits "recalculate this, whatever happened to it".
+
+`queue.BringForwardAsync(key, dueAt)` makes the waiting messages of a key due earlier. It never puts one off.
+
+## Limits, priority and pause
+
+```json
+"Elarion": {
+  "Queues": {
+    "MaxConcurrency": 20,
+    "ByName": {
+      "mail.send": { "AcrossNodes": 5, "Priority": 10 },
+      "media.make-thumbnail": { "PerNode": 2, "Weight": 3 }
+    }
+  }
+}
+```
+
+A node runs `MaxConcurrency` calls at once; a batch is one call. `PerNode` and `AcrossNodes` limit one queue. A queue
+with a higher `Priority` is served first, and `Weight` shares the starts among queues of one priority.
+[Configuration](/docs/reference/configuration#queues) lists every setting. All but `RunWorker` apply without a restart.
+
+`IQueueControl` is what an operator's tool calls:
+
+```csharp
+await control.ListAsync(ct);                               // waiting, blocked, running and dead messages of each queue
+await control.PauseAsync("mail.send", "Provider is down", ct);
+await control.ResumeAsync("mail.send", ct);
+await control.ListDeadAsync("mail.send", ct: ct);
+```
+
+A paused queue still takes messages; no node starts one until it is resumed.
+
+## Dead messages
+
+A dead message stays with its error until somebody sends it again (`IQueueStore.RetryAsync`) or takes it out
+(`IQueueStore.CancelAsync`). An application that has to do something about it has a handler of `DeadMessage<T>`:
+
+```csharp
+public sealed class ThumbnailFailed(ISqlSession db) : IHandler<DeadMessage<MakeThumbnail>> {
+    public async ValueTask<Result> HandleAsync(DeadMessage<MakeThumbnail> dead, CancellationToken ct) {
+        await db.ExecuteAsync($"UPDATE images SET failed = {dead.Error} WHERE id = {dead.Message.ImageId}", ct);
+        return Result.Success();
+    }
+}
+```
+
+It gets each death once, as a message of its own in the queue `media.make-thumbnail.dead`, also when the process died in
+the last attempt. A message that is sent again and dies again is another death.
+
+## Building a layer on the queue
+
+`IQueueStore` and `QueueHandlerDescriptor` are for a package that builds something of its own on the queue, as
+[durable objects](/docs/capabilities/durable-objects) do for their alarms. It registers a handler by name, sends messages
+under ids of its own, and finds, moves, cancels and retries them by id, or finds them by name and key.
+`QueueHandlerDescriptor.EndedAsync` is called in the transaction of every end, whoever caused it. An application uses
+`IQueue<T>`.
+
+## Testing
+
+Turn the worker off in the test host (`Elarion:Queues:RunWorker` set to `false`) and run what is due when the test says
+so:
+
+```csharp
+(await host.Queues.MessagesAsync<MakeThumbnail>()).Should().ContainSingle();
+
+var calls = await host.Queues.RunDueAsync();                // the worker's own claim, pipeline and end, on the test's clock
+calls.Should().OnlyContain(call => call.Error == null);
+```
+
+See [Testing](/docs/capabilities/testing#the-messages-of-a-queue).
+
+## Operating it
+
+- **Telemetry:** each call is a span `queue {name}`, under the trace that sent its message or linked to those that sent
+  its batch. `elarion.queues.started`, `.ended`, `.retried`, `.start_delay`, `.call.duration` and `.waiting` are metrics by
+  queue. Add `QueueTelemetry.ActivitySourceName` and `.MeterName` to the host's
+  [telemetry](/docs/capabilities/telemetry).
+- **An old transaction:** PostgreSQL cannot remove deleted rows while a transaction that began before their end is open,
+  and a queue deletes a row per message. The worker logs a warning that names a transaction that has been open for more
+  than five minutes.
+- **A message nobody handles:** a message of a name this application has no handler of waits untouched. Once it is ten
+  minutes overdue, the worker logs a warning with the name. After a rename, list the old name in `Aliases`.
+- **Scale:** a queue is for one to ten nodes on one PostgreSQL. Beyond that tier use a broker beside Elarion.
+
+The design and its rejected alternatives are in
+[ADR-0268](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md).

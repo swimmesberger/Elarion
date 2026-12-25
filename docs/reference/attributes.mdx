@@ -410,6 +410,36 @@ See [HTTP endpoints](/docs/capabilities/transports/http-endpoints).
 
 See [Modules](/docs/concepts/modules#declaring-the-hooks-outside-the-module-moduleendpoints) and [ADR-0040](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0040-host-declared-module-endpoints.md).
 
+## Queues
+
+### `[Queue]`
+
+- **Package:** `Elarion.Abstractions` (Queues) · **Applies to:** class (single, not inherited)
+- **Triggers:** makes the type the message of a queue: `IQueue<T>` sends it in the caller's unit of work, and its one
+  handler, an `IHandler<T>` or an `IHandler<Batch<T>>`, takes it. Running it needs the package `Elarion.Queues` and a SQL
+  database in the host.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | `string` (ctor) → `Name` | required | The name its messages are stored under. It outlives the type's name. |
+| `Aliases` | `string[]` (init) | none | The names the queue had before. Messages stored under them are still read. |
+| `Key` | `string?` (init) | `null` | The member whose value is the message's key, written with `nameof`. Two messages of one key never run at the same time. |
+| `InOrder` | `bool` (init) | `false` | Whether the messages of a key run in the order in which their transactions committed. |
+| `ContinueAfterFailure` | `bool` (init) | `false` | Whether the later messages of a key in order go on after one that is dead. |
+| `OneWaiting` | `OneWaiting` (init) | `No` | Whether at most one message of a key waits: `Keep` the waiting one, or `Replace` it. |
+
+- Diagnostics: `ELQUE001` to `ELQUE003`, `ELQUE005`.
+
+### `[ConsumeQueue]`
+
+- **Package:** `Elarion.Abstractions` (Queues) · **Applies to:** class (single, not inherited)
+- **Triggers:** tunes the handler of a queue's messages; a handler without it uses the defaults.
+  - **`BatchSize`** (`int`, `100`): the most messages one call of a `Batch<T>`'s handler gets.
+  - **`MaxAttempts`** (`int`, `10`): how often a message is tried before it is dead.
+- Only on a handler of a queue's messages; anything else is `ELQUE004`.
+
+See [Queues](/docs/capabilities/queues).
+
 ## Durable jobs
 
 [Work that runs later](/docs/concepts/background-work) says when to use a job, a schedule, a node timer, after-commit
