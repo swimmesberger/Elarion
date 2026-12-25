@@ -598,6 +598,31 @@ A client-event topic whose subscribers receive only what was published for their
 they are in none; the server takes the tenant from the request, and a publish that names no tenant is refused.
 _Avoid_: tenant channel, tenant-scoped event
 
+**Message**:
+One piece of work in a queue: claimed by one worker, tried again when it fails, and deleted when it is done (ADR-0268,
+decided and not built yet).
+_Avoid_: task, item, envelope
+
+**Dead message**:
+A message that is not tried again, because its attempts are used up or its error allows no retry. It is kept with its
+error until an operator sends it again or skips it (ADR-0268, not built yet).
+_Avoid_: poison message, dead letter
+
+**Journal**:
+Entries of one kind in the order of their commits, kept for a time and read by any number of consumers, each with a
+position of its own. Reading takes nothing out (ADR-0268, not built yet). The change journal of a calendar collection is
+not one.
+_Avoid_: log, topic, event store, stream
+
+**Entry**:
+One fact in a journal. It gets its number after its commit and is never changed (ADR-0268, not built yet).
+_Avoid_: record, event (an integration event becomes an entry)
+
+**Position**:
+The number of the last entry a consumer of a journal is done with. It moves in the transaction of the consumer's writes
+(ADR-0268, not built yet).
+_Avoid_: offset, cursor, checkpoint
+
 **Ordered stream**:
 A sequenced stream for a key that has one live sequencer, used only when a lost message makes the consumer
 wrong and not merely stale.

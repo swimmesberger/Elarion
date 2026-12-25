@@ -15,6 +15,7 @@ status: stable
   [ADR-0226](0226-postgresql-first-sqlite-second.md) (PostgreSQL first),
   [ADR-0232](0232-an-integration-event-is-delivered-as-one-job-per-consumer.md) (events as jobs),
   [ADR-0253](0253-queues-of-one-priority-share-a-node-s-starts-by-their-weights.md) (queue weights)
+- Amended by: [ADR-0268](0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) (points 1, 2, 5, 9 and 10: a public queue below the job store)
 - Amends: [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md), point 12 ("one claim runs
   at a time per database"), and ADR-0232, open question 2 (a claim without the store-wide lock)
 

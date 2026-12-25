@@ -15,7 +15,8 @@ status: stable
   [ADR-0225](0225-the-job-row-is-the-one-durable-wake-up.md) (the job row is the one durable wake-up),
   [ADR-0231](0231-a-durable-object-is-a-class-whose-calls-are-transactions.md) (durable objects)
 - Amended by: [ADR-0260](0260-the-job-store-is-the-queue-and-its-claim-stops-waiting-for-the-store.md)
-  (open question 2: claims share the store's lock)
+  (open question 2: claims share the store's lock) and
+  [ADR-0268](0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) (point 2: an event becomes one journal entry)
 - Amends: ADR-0022 (a consumer on the job store needs no inbox), ADR-0145 (the outbox store is gone) and
   [ADR-0062](0062-role-affine-routing-and-outbox-delivery.md) (a delivery is bound to a role as a job, one per consumer
   instead of one per target role)
