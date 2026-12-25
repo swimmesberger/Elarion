@@ -755,7 +755,7 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   transaction that enqueues for such a key short. `new JobOptions { Role = "gateway" }` lets only the holder of that role
   lease run the job. A transactional job's database work takes effect once; a `[NoTransaction]` job runs at least once, so
   pass `IJobContext.Id` to the other system as the idempotency key. When that system answers "busy, come back
-  later", answer `JobError.RetryAfter(delay, reason)`: the job waits and uses up no attempt, for
+  later", answer `AppError.RetryAfter(delay, reason)`: the job waits and uses up no attempt, for
   `[Job(MaxPostponed = "3d")]` in all (one day by default). With `holdQueue: true` its whole queue waits, so give the
   jobs that call the system a queue of their own. A job has no user: no `[RequireResource]`, no
   `[Idempotent]` on its handler (`ELJOB005`). Without `[Operation]` its handler is no way in, and a `[Require*]` on it is

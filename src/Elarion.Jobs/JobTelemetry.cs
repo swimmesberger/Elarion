@@ -40,7 +40,7 @@ public static class JobTelemetry {
     /// The tag of an outcome. On <see cref="Ended"/> one of <c>succeeded</c>, <c>failed</c>, <c>cancelled</c>,
     /// <c>superseded</c> and <c>interrupted</c>; on <see cref="AttemptDuration"/> and the attempt's span also
     /// <c>retry</c> (the attempt failed and the job waits for its next one), <c>postponed</c> (the handler answered
-    /// <c>JobError.RetryAfter</c>, and the job waits without using up an attempt), <c>requeued</c> (the run was cut off and the
+    /// <c>AppError.RetryAfter</c>, and the job waits without using up an attempt), <c>requeued</c> (the run was cut off and the
     /// job waits again without using up an attempt) and <c>taken_over</c> (another worker took the job over, and the
     /// attempt changed nothing).
     /// </summary>
@@ -90,7 +90,7 @@ public static class JobTelemetry {
             "Job attempts that failed and whose job waits for a retry");
 
     /// <summary>
-    /// Counts the attempts that postponed their job because its handler answered <c>JobError.RetryAfter</c> (spec 0092), by
+    /// Counts the attempts that postponed their job because its handler answered <c>AppError.RetryAfter</c> (spec 0092), by
     /// job name and queue; none of them is a failed attempt that <see cref="Retried"/> counts.
     /// </summary>
     public static readonly Counter<long> PostponedAttempts =

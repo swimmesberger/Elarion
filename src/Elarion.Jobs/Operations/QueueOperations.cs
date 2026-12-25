@@ -65,7 +65,7 @@ public sealed record QueueInfo {
     public string? PauseNote { get; init; }
 
     /// <summary>
-    /// Until when a job holds the queue because the service it calls is busy (<see cref="JobError.RetryAfter"/>, spec
+    /// Until when a job holds the queue because the service it calls is busy (<see cref="AppError.RetryAfter"/>, spec
     /// 0092): no node starts a job of the queue before. <see langword="null"/> when the queue is not held.
     /// </summary>
     public DateTimeOffset? HeldUntil { get; init; }

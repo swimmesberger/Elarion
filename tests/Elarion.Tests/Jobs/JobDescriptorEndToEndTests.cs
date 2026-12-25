@@ -57,7 +57,7 @@ public sealed class JobDescriptorEndToEndTests {
                     LastAttempt = job.Attempt;
                     return ValueTask.FromResult(request.Mode switch {
                         1 => Result<string>.Failure(AppError.Conflict("Already paid.", "invoices.paid")),
-                        2 => Result<string>.Failure(JobError.RetryAfter(TimeSpan.FromMinutes(10))),
+                        2 => Result<string>.Failure(AppError.RetryAfter(TimeSpan.FromMinutes(10))),
                         _ => Result<string>.Success("sent")
                     });
                 }
@@ -149,7 +149,7 @@ public sealed class JobDescriptorEndToEndTests {
 
     [Theory]
     [InlineData(1, "invoices.paid")]
-    [InlineData(2, JobError.RetryAfterCode)]
+    [InlineData(2, ErrorCodes.RetryAfter)]
     public async Task Spec0068_FR001_AFailedRun_AnswersItsError_AndIsNotMarkedDone(int mode, string code) {
         var (assembly, provider) = Compose();
         await using var _ = provider;
@@ -165,7 +165,7 @@ public sealed class JobDescriptorEndToEndTests {
         error!.Code.Should().Be(code);
         completion.Calls.Should().Be(0);
         if (mode == 2) {
-            JobError.TryGetRetryAfter(error, out var delay).Should().BeTrue();
+            AppError.TryGetRetryAfter(error, out var delay).Should().BeTrue();
             delay.Should().Be(TimeSpan.FromMinutes(10));
         }
     }

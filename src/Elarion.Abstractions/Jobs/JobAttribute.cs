@@ -103,7 +103,7 @@ public sealed class JobAttribute : Attribute {
     public string? Retry { get; init; }
 
     /// <summary>
-    /// How long the job may be postponed in all by <see cref="JobError.RetryAfter"/>, such as <c>"36h"</c> or <c>"3d"</c>:
+    /// How long the job may be postponed in all by <see cref="AppError.RetryAfter"/>, such as <c>"36h"</c> or <c>"3d"</c>:
     /// a number with <c>ms</c>, <c>s</c>, <c>m</c>, <c>h</c> or <c>d</c>, or invariant <see cref="TimeSpan"/> text. One day
     /// when omitted.
     /// </summary>

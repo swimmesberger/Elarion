@@ -191,6 +191,75 @@ public sealed record AppError {
     public static AppError Internal(string message, string? code = null, object? data = null) {
         return Create(ErrorKind.Internal, message, code, data);
     }
+
+    /// <summary>
+    /// Makes the work a handler runs for wait and run again: a job (ADR-0252) or a message of a queue (ADR-0268). The attempt
+    /// does not count as failed, so a service that is busy for hours does not use up the attempts.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Use it when the handler knows when trying again makes sense: another system answered that it is busy and said for
+    /// how long, a file is not there yet. An error or an exception of any other kind is a failed attempt, or the end, by the
+    /// rules of the job or the queue. A job may be postponed for <see cref="Jobs.JobAttribute.MaxPostponed"/> in all, one day
+    /// unless declared: the delays add up, and the one that would pass the limit ends the job as failed at once
+    /// (<see cref="Jobs.JobError.PostponedTooLongCode"/>). A job's delay below one second waits one second.
+    /// </para>
+    /// <para>
+    /// Work that waits occupies no worker, no place in its queue's limits and no running key. With
+    /// <paramref name="holdQueue"/> the rest of its queue waits too: no node starts anything of it until the delay passed, so
+    /// not each one finds out that the service is busy. Give the work that calls the service a queue of its own for it. The
+    /// longer of two holds counts, what runs goes on, and an operator ends a hold by resuming the queue.
+    /// </para>
+    /// <para>
+    /// It is an <see cref="ErrorKind.Internal"/> error whose <see cref="Data"/> carries the delay, so a direct caller of the
+    /// handler (a user over a transport) sees an internal error, not a new kind every transport would have to map.
+    /// </para>
+    /// </remarks>
+    /// <param name="delay">How long to wait before the next attempt; not negative.</param>
+    /// <param name="message">
+    /// What the work waits for, shown as the reason of its postponement and of the hold; a default sentence when omitted.
+    /// </param>
+    /// <param name="holdQueue">Whether nothing else of its queue starts either until the delay passed.</param>
+    /// <returns>The error to return from the handler.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="delay"/> is negative.</exception>
+    /// <example>
+    /// <code>
+    /// if (response.StatusCode == HttpStatusCode.TooManyRequests)
+    ///     return AppError.RetryAfter(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(5),
+    ///         "The mail service is busy.", holdQueue: true);
+    /// </code>
+    /// </example>
+    public static AppError RetryAfter(TimeSpan delay, string? message = null, bool holdQueue = false) {
+        ArgumentOutOfRangeException.ThrowIfLessThan(delay, TimeSpan.Zero);
+        return Create(ErrorKind.Internal, message ?? "The handler asked to run again later.", ErrorCodes.RetryAfter,
+            new RetryAfterData { Delay = delay, HoldQueue = holdQueue });
+    }
+
+    /// <summary>
+    /// Reads the delay of an error <see cref="RetryAfter"/> made: <see langword="true"/> with the delay for one, otherwise
+    /// <see langword="false"/>.
+    /// </summary>
+    /// <param name="error">The error a handler answered.</param>
+    /// <param name="delay">The delay the handler asked for.</param>
+    public static bool TryGetRetryAfter(AppError error, out TimeSpan delay) {
+        ArgumentNullException.ThrowIfNull(error);
+        if (error is { Kind: ErrorKind.Internal, Code: ErrorCodes.RetryAfter, Data: RetryAfterData data }) {
+            delay = data.Delay;
+            return true;
+        }
+
+        delay = TimeSpan.Zero;
+        return false;
+    }
+}
+
+/// <summary>The data of <see cref="AppError.RetryAfter"/>: how long the work waits before its next attempt.</summary>
+public sealed record RetryAfterData {
+    /// <summary>How long it waits before its next attempt.</summary>
+    public required TimeSpan Delay { get; init; }
+
+    /// <summary>Whether nothing else of its queue starts either until the delay passed.</summary>
+    public bool HoldQueue { get; init; }
 }
 
 /// <summary>Structured data payload for validation errors.</summary>

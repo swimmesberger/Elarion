@@ -188,7 +188,7 @@ minor releases may include breaking changes.
     `WhenWaiting.Keep`, `Replace` and `Merge` (with `IMergeableJob<TSelf>`) leave one waiting job per tenant, name and
     key.
   - **Failures:** ten attempts with growing delays, or the attempts, delays and timeout of the resilience policy that
-    `[Job(Retry = …)]` names; `JobError.RetryAfter(delay)` lets the handler set the next attempt. A job of a dead
+    `[Job(Retry = …)]` names; `AppError.RetryAfter(delay)` lets the handler set the next attempt. A job of a dead
     process is taken over within two minutes; `OnInterrupted.Fail` ends such a job as interrupted instead.
   - **Following:** `IJobs.GetAsync`, `CancelAsync` and `RetryAsync`. Called in a tenant, they find only that tenant's
     jobs.
@@ -308,7 +308,7 @@ minor releases may include breaking changes.
   See
   [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs).
 - **A job postponed by a busy service** (`Elarion.Jobs`, `Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
-  `Elarion.Testing.Sql`, ADR-0252, spec 0092). `JobError.RetryAfter(delay, message)` makes the job wait without using up
+  `Elarion.Testing.Sql`, ADR-0252, spec 0092). `AppError.RetryAfter(delay, message)` makes the job wait without using up
   one of its attempts. `[Job(MaxPostponed = "3d")]` limits how long a job may wait this way in all, one day by default;
   past it the job ends as failed with `job.postponed_too_long` (new diagnostic `ELJOB015` for a value that cannot be
   used). With `holdQueue: true` no node starts a job of the queue until the delay has passed; the hold ends by itself,

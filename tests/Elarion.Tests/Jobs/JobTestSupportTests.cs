@@ -171,7 +171,7 @@ public abstract class JobTestSupportScenarios {
         await using var host = await StartAsync(new JobsHost(this));
         var tag = Tag();
         _script.On(tag, static call => Task.FromResult(call.Attempt == 1
-            ? Result.Failure(JobError.RetryAfter(TimeSpan.FromMinutes(5), "Busy."))
+            ? Result.Failure(AppError.RetryAfter(TimeSpan.FromMinutes(5), "Busy."))
             : Result.Success()));
         await EnqueueAsync(host, new PlainJob(tag));
 

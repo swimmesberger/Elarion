@@ -306,12 +306,12 @@ call.
 ### A service that says it is busy
 
 A provider answers "too many requests, come back in ten minutes", or is overloaded for hours. That is no failure of the
-job, and ten attempts would be used up long before the provider recovers. Answer `JobError.RetryAfter` with the time the
+job, and ten attempts would be used up long before the provider recovers. Answer `AppError.RetryAfter` with the time the
 provider named: the job is [postponed](/docs/capabilities/jobs#when-another-system-is-busy) and keeps its attempts.
 
 ```csharp
 if (response.StatusCode == HttpStatusCode.TooManyRequests)
-    return JobError.RetryAfter(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(10),
+    return AppError.RetryAfter(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(10),
         "The provider is busy.", holdQueue: true);
 ```
 

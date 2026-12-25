@@ -985,7 +985,7 @@ internal sealed class JobWorker : BackgroundService {
     // Spec 0092, FR-029: an attempt that asked to run later did not fail, also when a newer job then took the job's place.
     private static bool IsPostponement(string outcome, AppError? error) {
         return outcome is JobTelemetry.Postponed or JobTelemetry.Superseded && error is not null
-                                                                            && JobError.TryGetRetryAfter(error, out _);
+                                                                            && AppError.TryGetRetryAfter(error, out _);
     }
 
     // Runs the attempt and writes its end: the attempt's outcome, or null when no end committed.
@@ -1117,7 +1117,7 @@ internal sealed class JobWorker : BackgroundService {
                 StopReason.LeaseLost => RunEnd.Lost,
                 // Spec 0092: the handler answered, so its answer counts also when a shutdown or a timeout came meanwhile. A
                 // workflow run that answers an error ends by its own rule (spec 0083, FR-024).
-                _ when !failsForGood && error is not null && JobError.TryGetRetryAfter(error, out _) => RunEnd.Postponed,
+                _ when !failsForGood && error is not null && AppError.TryGetRetryAfter(error, out _) => RunEnd.Postponed,
                 StopReason.ShutDown => RunEnd.ShutDown,
                 _ => RunEnd.Failed
             };

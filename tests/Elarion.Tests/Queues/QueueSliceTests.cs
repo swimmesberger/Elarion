@@ -216,7 +216,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
     public async Task RetryAfter_UsesNoAttempt() {
         await using var test = await fixture.StartAsync();
         test.Script.Behavior = call => Task.FromResult<Result>(
-            test.Script.Calls.Count <= 5 ? JobError.RetryAfter(TimeSpan.FromMilliseconds(10)) : Result.Success());
+            test.Script.Calls.Count <= 5 ? AppError.RetryAfter(TimeSpan.FromMilliseconds(10)) : Result.Success());
         await using (var scope = test.Host.CreateScope())
             await scope.Get<IQueue<SingleMessage>>().EnqueueAsync(new SingleMessage("later", 1), Ct);
 

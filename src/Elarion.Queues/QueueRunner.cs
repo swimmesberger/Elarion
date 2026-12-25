@@ -63,8 +63,8 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
                 break;
             }
 
-            if (JobError.TryGetRetryAfter(error, out var delay)) {
-                await store.GiveBackAsync(lease, messages, delay, error, error.Data is JobRetryAfterData { HoldQueue: true })
+            if (AppError.TryGetRetryAfter(error, out var delay)) {
+                await store.GiveBackAsync(lease, messages, delay, error, error.Data is RetryAfterData { HoldQueue: true })
                     .ConfigureAwait(false);
                 continue;
             }

@@ -53,7 +53,7 @@ public sealed record JobDescriptor {
     public string? RetryPolicy { get; init; }
 
     /// <summary>
-    /// How long the job may be postponed in all by <see cref="JobError.RetryAfter"/>
+    /// How long the job may be postponed in all by <see cref="AppError.RetryAfter"/>
     /// (<see cref="JobAttribute.MaxPostponed"/>), one day unless declared.
     /// </summary>
     public TimeSpan MaxPostponed { get; init; } = TimeSpan.FromDays(1);

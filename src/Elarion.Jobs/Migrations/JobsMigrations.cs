@@ -511,7 +511,7 @@ internal sealed class JobParentMigration : ICodeMigration {
 
 /// <summary>
 /// Version 8 of the job stream (spec 0092): on <c>elarion_jobs</c> how often and for how long a job was postponed because
-/// its handler answered <c>JobError.RetryAfter</c>, and <c>elarion_job_queue_holds</c>, a row per queue such an answer
+/// its handler answered <c>AppError.RetryAfter</c>, and <c>elarion_job_queue_holds</c>, a row per queue such an answer
 /// holds, with the end of the hold and its reason.
 /// </summary>
 /// <remarks>

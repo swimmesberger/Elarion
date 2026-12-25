@@ -105,7 +105,7 @@ public sealed class ElarionTestJobs {
     /// handler's failure does not throw: it is an attempt with an <see cref="TestJobRun.Error"/>, and its job waits for a
     /// retry or ended as failed by its retry rules. Due is by the host's <see cref="TimeProvider"/>: a test that moves
     /// that clock makes a delayed job or a retry due, and a retry ten seconds away is not due before. So it is with a job
-    /// that <see cref="JobError.RetryAfter"/> postponed and with the queue it holds.
+    /// that <see cref="AppError.RetryAfter"/> postponed and with the queue it holds.
     /// <para>
     /// A workflow run is a job: each run is an advance of it (spec 0083, FR-040). After each advance the run's method is
     /// replayed from its start against the run's record, and a method that asks for steps that differ from the record
@@ -270,7 +270,7 @@ public sealed record TestJobRun {
     public AppError? Error { get; init; }
 
     /// <summary>
-    /// Whether the attempt postponed its job: its handler answered <see cref="JobError.RetryAfter"/>, which is the
+    /// Whether the attempt postponed its job: its handler answered <see cref="AppError.RetryAfter"/>, which is the
     /// <see cref="Error"/>, and the job waits for the delay without having used up an attempt
     /// (<see cref="JobInfo.Postponement"/>). An attempt that would have postponed the job past its
     /// <see cref="JobAttribute.MaxPostponed"/> is not: its job ended as failed.

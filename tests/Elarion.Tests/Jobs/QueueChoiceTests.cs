@@ -472,7 +472,7 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
         var host = await TierHostAsync(configure: Weighted(places: 1));
         var busy = Tag();
         Script.On(busy, static _ => Task.FromResult(
-            Result.Failure(JobError.RetryAfter(TimeSpan.FromHours(1), "Busy.", holdQueue: true))));
+            Result.Failure(AppError.RetryAfter(TimeSpan.FromHours(1), "Busy.", holdQueue: true))));
         await host.EnqueueAsync(new TierJob(busy), new JobOptions { Queue = Premium });
         await host.Worker.PollOnceAsync(Ct);
         await Wait.UntilAsync(() => Script.Calls.Count == 1 && host.Worker.RunningCount == 0, describe: Diagnostics);

@@ -670,7 +670,7 @@ read it, so do not put anything secret into a queue's name or a tenant's id.
 | --- | --- |
 | The handler threw, answered an internal error, or answered a `concurrency.*` conflict | The job waits for its next attempt. After the last attempt it ends as `Failed`. |
 | The handler answered any other failed result (validation, not found, a declared error) | The job ends as `Failed` at once: trying again cannot change the answer. |
-| The handler answered `JobError.RetryAfter(delay)` | The job is postponed: it waits for that delay, and the attempt does not count as failed. See [When another system is busy](#when-another-system-is-busy). |
+| The handler answered `AppError.RetryAfter(delay)` | The job is postponed: it waits for that delay, and the attempt does not count as failed. See [When another system is busy](#when-another-system-is-busy). |
 
 Without a policy a job gets ten attempts, with delays that start at ten seconds, double up to one hour and are
 randomized. `Retry` applies the attempts, delays and timeout of a named resilience policy instead:
@@ -692,7 +692,7 @@ When a job would wait again while a newer one waits under `Keep`, `Replace` or `
 ## When another system is busy
 
 A service that answers "busy, come back in ten minutes" has not failed, and neither has the job. The handler passes the
-answer on with `JobError.RetryAfter`, and the job is **postponed**: it waits for that time and uses up none of its
+answer on with `AppError.RetryAfter`, and the job is **postponed**: it waits for that time and uses up none of its
 attempts.
 
 A thousand documents wait for a text recognition service that serves two callers at once and refuses everybody for
@@ -706,7 +706,7 @@ public sealed class RecognizeDocument(IOcrClient ocr, /* … */) : IHandler<Reco
     public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
         using var response = await ocr.RecognizeAsync(command.DocumentId, ct);
         if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
-            return JobError.RetryAfter(
+            return AppError.RetryAfter(
                 response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(10),
                 "The text recognition service is busy.",
                 holdQueue: true);

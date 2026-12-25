@@ -248,7 +248,7 @@ public abstract class ScheduleStoreTests(IJobStoreFixture fixture) : JobStoreTes
             shape: static d => d with { RetryPolicy = JobStoreRegistration.SlowRetry });
         Script.On(ScheduledJob.Scheduled, static call => Task.FromResult(call.Attempt switch {
             1 => Result.Failure(AppError.Internal("Down.", "test.down")),
-            2 => Result.Failure(JobError.RetryAfter(TimeSpan.FromMinutes(30), "Busy.")),
+            2 => Result.Failure(AppError.RetryAfter(TimeSpan.FromMinutes(30), "Busy.")),
             _ => Result.Success()
         }));
         await StepAsync(host);

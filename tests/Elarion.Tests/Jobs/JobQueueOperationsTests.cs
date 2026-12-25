@@ -434,7 +434,7 @@ public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) 
     public async Task Spec0092_FR020_UnderAStorePerTenant_AHoldHoldsTheQueueOfItsOwnStoreOnly_AndTheTenantEndsIt() {
         var script = new JobScript { Default = static _ => Task.FromResult(Result.Success()) };
         script.On("busy", static call => Task.FromResult(call.Attempt == 1
-            ? Result.Failure(JobError.RetryAfter(TimeSpan.FromHours(1), "busy", holdQueue: true))
+            ? Result.Failure(AppError.RetryAfter(TimeSpan.FromHours(1), "busy", holdQueue: true))
             : Result.Success()));
         await using var host = TenantHost.Create(services => {
             services.AddElarionSqliteTenantStores(_catalog, _directory);

@@ -12,7 +12,7 @@ internal enum RunEnd {
     /// <summary>The handler answered an error or threw.</summary>
     Failed,
 
-    /// <summary>The handler answered <see cref="JobError.RetryAfter"/>: the job is postponed, no failure (spec 0092).</summary>
+    /// <summary>The handler answered <see cref="AppError.RetryAfter"/>: the job is postponed, no failure (spec 0092).</summary>
     Postponed,
 
     /// <summary>Someone asked the job to stop, and the handler stopped without success.</summary>
@@ -47,7 +47,7 @@ internal sealed record JobNext {
 
     /// <summary>
     /// How the job is postponed after this run (spec 0092), for a job that waits because its handler answered
-    /// <see cref="JobError.RetryAfter"/>; <see langword="null"/> for any other end, which leaves what the row has.
+    /// <see cref="AppError.RetryAfter"/>; <see langword="null"/> for any other end, which leaves what the row has.
     /// </summary>
     public JobPostponed? Postponed { get; init; }
 
@@ -202,17 +202,17 @@ internal static class JobOutcomes {
     }
 
     /// <summary>
-    /// What the row of <paramref name="job"/> becomes when its handler answered <see cref="JobError.RetryAfter"/> (spec
+    /// What the row of <paramref name="job"/> becomes when its handler answered <see cref="AppError.RetryAfter"/> (spec
     /// 0092): it waits for the delay with the failures and losses it had, until the delays would add up to more than
     /// <paramref name="limit"/>; then it ends as failed at once, with an error that names the limit and the handler's reason.
     /// A hold of the queue applies in both cases, for no longer than the limit.
     /// </summary>
     /// <param name="job">The job that ran.</param>
-    /// <param name="error">The handler's error, one <see cref="JobError.TryGetRetryAfter"/> reads.</param>
+    /// <param name="error">The handler's error, one <see cref="AppError.TryGetRetryAfter"/> reads.</param>
     /// <param name="limit">The job's <c>MaxPostponed</c>.</param>
     /// <param name="now">The application's clock.</param>
     public static JobNext Postpone(JobRow job, AppError error, TimeSpan limit, DateTimeOffset now) {
-        if (error.Data is not JobRetryAfterData asked)
+        if (error.Data is not RetryAfterData asked)
             throw new ArgumentException("The error asks for no delay.", nameof(error));
 
         // A second at least, so a service that says "now" is not asked in a loop; the sum counts what is waited.

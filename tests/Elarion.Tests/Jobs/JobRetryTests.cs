@@ -148,7 +148,7 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
         var host = await RunningHostAsync(configure: services =>
             services.Configure<JobsOptions>(o => o.Queues["reports"] = new JobQueueOptions { PerNode = 1 }));
         var retrying = Tag();
-        Script.On(retrying, _ => Task.FromResult(Result.Failure(JobError.RetryAfter(TimeSpan.FromHours(1)))));
+        Script.On(retrying, _ => Task.FromResult(Result.Failure(AppError.RetryAfter(TimeSpan.FromHours(1)))));
         var keyed = await host.EnqueueAsync(new KeyedJob(retrying, "k"));
         var report = await host.EnqueueAsync(new ReportJob(retrying));
         await host.WaitForAsync(keyed.Id, static info => info.State == JobState.Waiting && info.Attempts == 1);

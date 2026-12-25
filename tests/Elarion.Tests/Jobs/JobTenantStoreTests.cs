@@ -173,7 +173,7 @@ public sealed class JobTenantStoreTests(SqliteMigrationsFixture fixture) : IClas
         await host.MigrateAsync(Ct);
         await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
         script.On("busy", static _ => Task.FromResult(
-            Result.Failure(JobError.RetryAfter(TimeSpan.FromHours(1), "Busy.", holdQueue: true))));
+            Result.Failure(AppError.RetryAfter(TimeSpan.FromHours(1), "Busy.", holdQueue: true))));
         var worker = host.Services.GetRequiredService<JobWorker>();
         await worker.StartAsync(Ct);
         try {

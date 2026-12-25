@@ -1,3 +1,4 @@
+using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.AmbientTenant;
@@ -22,7 +23,7 @@ namespace Elarion.Jobs;
 /// what it had already found. On SQLite the claim holds the write lock, which the pause's write waits for alike.
 /// </para>
 /// <para>
-/// A hold (spec 0092) is what a job puts on its own queue with <see cref="JobError.RetryAfter"/>: a row of
+/// A hold (spec 0092) is what a job puts on its own queue with <see cref="AppError.RetryAfter"/>: a row of
 /// <see cref="JobTables.QueueHolds"/>, written with the end of the job's attempt under the same lock and read by the claim
 /// in the same statement. It ends by its time, or by a resume, which ends a pause and a hold alike.
 /// </para>

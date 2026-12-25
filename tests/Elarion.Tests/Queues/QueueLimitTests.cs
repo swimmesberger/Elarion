@@ -149,7 +149,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
     [Fact]
     public async Task Spec0112_FR019_ABusySystem_HoldsTheWholeQueue_WhenItsHandlerSaysSo() {
         await using var test = await fixture.StartAsync(start: false, configure: static options => options.ByName[First] = new QueueOptions { PerNode = 1 });
-        test.Script.Behavior = static _ => Task.FromResult<Result>(JobError.RetryAfter(TimeSpan.FromHours(1), "Too many requests.", holdQueue: true));
+        test.Script.Behavior = static _ => Task.FromResult<Result>(AppError.RetryAfter(TimeSpan.FromHours(1), "Too many requests.", holdQueue: true));
         await SendAsync(test, 3);
         await test.StartWorkerAsync();
         await test.WaitAsync(() => Task.FromResult(test.Script.Calls.Count >= 1));

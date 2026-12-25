@@ -387,12 +387,12 @@ public sealed record JobInfo {
     /// <summary>
     /// The error of the last attempt that failed: the error its handler answered, or an internal error that names the
     /// exception it threw. <see langword="null"/> while no attempt failed. A postponement
-    /// (<see cref="JobError.RetryAfter"/>) is no failure and does not change it; <see cref="Postponement"/> tells of it.
+    /// (<see cref="AppError.RetryAfter"/>) is no failure and does not change it; <see cref="Postponement"/> tells of it.
     /// </summary>
     public AppError? LastError { get; init; }
 
     /// <summary>
-    /// How the job's handler postponed it (<see cref="JobError.RetryAfter"/>); <see langword="null"/> while it did not
+    /// How the job's handler postponed it (<see cref="AppError.RetryAfter"/>); <see langword="null"/> while it did not
     /// since the job was enqueued, retried by an operator, or given a new command.
     /// </summary>
     public JobPostponement? Postponement { get; init; }
@@ -411,7 +411,7 @@ public sealed record JobInfo {
     public Guid? ParentId { get; init; }
 }
 
-/// <summary>How a job was postponed because its handler answered <see cref="JobError.RetryAfter"/> (spec 0092).</summary>
+/// <summary>How a job was postponed because its handler answered <see cref="AppError.RetryAfter"/> (spec 0092).</summary>
 public sealed record JobPostponement {
     /// <summary>
     /// Whether the job waits now because of its last postponement; <see langword="false"/> once it started again, whatever

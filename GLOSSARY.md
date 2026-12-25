@@ -707,7 +707,7 @@ a paused queue.
 _Avoid_: late job, stuck job
 
 **Postponed job**:
-A waiting job whose handler answered `JobError.RetryAfter(delay)`: nothing failed, so it waits for the delay and uses up
+A waiting job whose handler answered `AppError.RetryAfter(delay)`: nothing failed, so it waits for the delay and uses up
 none of its attempts. The delays add up to its postponed time, and a postponement past the bound `[Job(MaxPostponed)]`
 (a day by default) ends the job as failed (ADR-0252).
 _Avoid_: snoozed job, busy wait (which spins), rescheduled job, deferred job

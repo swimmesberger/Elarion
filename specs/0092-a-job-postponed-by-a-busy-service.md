@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: "Spec 0092: a job postponed by a busy service"
-description: "A job whose handler answers JobError.RetryAfter is postponed: it waits for the delay without using up one of its attempts, for at most a time it declares in all (a day by default), and it may hold its queue for that delay so that the queue's other jobs do not call the busy service meanwhile; operators see it as postponed, not as failed, on PostgreSQL and SQLite alike."
+description: "A job whose handler answers AppError.RetryAfter is postponed: it waits for the delay without using up one of its attempts, for at most a time it declares in all (a day by default), and it may hold its queue for that delay so that the queue's other jobs do not call the busy service meanwhile; operators see it as postponed, not as failed, on PostgreSQL and SQLite alike."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-21T20:00:00Z }
 status: stable
 ---
@@ -10,7 +10,7 @@ status: stable
 ## Intent
 
 [Spec 0068](0068-durable-jobs.md) and the published page [Durable jobs](../docs/capabilities/jobs.mdx#failures-and-retries)
-are the baseline: a handler that answers `JobError.RetryAfter(delay)` makes its job wait for exactly that delay, and
+are the baseline: a handler that answers `AppError.RetryAfter(delay)` makes its job wait for exactly that delay, and
 the attempt counts as failed (FR-030 of spec 0068). That is wrong for the case the answer exists for. A service
 that says "busy, come back in thirty seconds" has not found anything wrong with the job, yet a job that calls a
 rate-limited service through a long backlog is told so again and again, and after its ten attempts it fails for
@@ -27,7 +27,7 @@ public sealed class DescribeImage(IAiGateway gateway) : IHandler<DescribeImage.C
     public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
         var response = await gateway.DescribeAsync(command.ImageId, ct);
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
-            return JobError.RetryAfter(response.RetryAfter ?? TimeSpan.FromSeconds(30),
+            return AppError.RetryAfter(response.RetryAfter ?? TimeSpan.FromSeconds(30),
                 "The AI gateway is busy.", holdQueue: true);
         // …
         return Result.Success();
@@ -43,7 +43,7 @@ public sealed class DescribeImage(IAiGateway gateway) : IHandler<DescribeImage.C
 
 ### A busy service uses up none of a job's attempts (P1)
 
-- Given a job with the default retries whose handler answers `JobError.RetryAfter(30 seconds)` twelve times and then
+- Given a job with the default retries whose handler answers `AppError.RetryAfter(30 seconds)` twelve times and then
   succeeds, then the job succeeds, and it waited thirty seconds after each of the twelve answers.
 - Given a job that was postponed twenty times, when its handler then throws, then that is its first failed attempt
   and the job waits for its retry by its policy.
@@ -123,7 +123,7 @@ public sealed class DescribeImage(IAiGateway gateway) : IHandler<DescribeImage.C
 
 ### Postponing
 
-- **FR-001**: A job whose handler answers `JobError.RetryAfter(delay)` MUST wait until the delay has passed, and the
+- **FR-001**: A job whose handler answers `AppError.RetryAfter(delay)` MUST wait until the delay has passed, and the
   attempt MUST NOT count as a failed attempt: neither against the job's retries nor in what the job store, the
   operations or the telemetry report as failed.
 - **FR-002**: A delay below one second MUST make the job wait one second.
@@ -136,7 +136,7 @@ public sealed class DescribeImage(IAiGateway gateway) : IHandler<DescribeImage.C
   interrupted run.
 - **FR-005**: The error a handler answers with `RetryAfter` MUST stay an internal error for a caller that sends the
   command directly, not as a job.
-- **FR-006**: The documentation of `JobError.RetryAfter` MUST say that it postpones the job and uses up no attempt,
+- **FR-006**: The documentation of `AppError.RetryAfter` MUST say that it postpones the job and uses up no attempt,
   and name the limit of FR-007.
 
 ### The limit
@@ -155,7 +155,7 @@ public sealed class DescribeImage(IAiGateway gateway) : IHandler<DescribeImage.C
 
 ### Holding the queue
 
-- **FR-013**: `JobError.RetryAfter(delay, message, holdQueue: true)` MUST postpone the job as FR-001 says and, once
+- **FR-013**: `AppError.RetryAfter(delay, message, holdQueue: true)` MUST postpone the job as FR-001 says and, once
   the end of the attempt commits, MUST stop every node from starting a job of the queue the job waits in, in the job's
   store, until the delay has passed.
 - **FR-014**: A hold MUST last no longer than the holding job's `MaxPostponed`, and MUST apply also when the same
