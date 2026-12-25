@@ -48,7 +48,8 @@ package reference.
 - The send lock becomes a bounded admission count in front of the semaphore. Each physical send gets the send timeout; a
   timed-out send aborts the socket, since a partial frame may be on the wire.
 - `WebSocketConnectionAdmission`: a struct made by an implicit conversion from a session or by
-  `Refuse(int status, TimeSpan? retryAfter = null)`. A handler that returned `null` no longer compiles.
+  `Refuse(int status, TimeSpan? retryAfter = null)`. The return type changes, so every handler is visited; a
+  `null` or an empty answer that slips through lets nobody in and fails the request with `500`.
 - Each connection registers its lifetime with `IHostApplicationLifetime.ApplicationStopping`, from before its handshake; the
   TCP endpoints link their tokens to it. `Subprotocols`, `CloseTimeout`, `MaxPendingSends`, `SendTimeout`, `KeepAliveTimeout` and
   `SingleConnectionPerPrincipal` join the options; all but the first and the last join `WebSocketConnectionSettings`.

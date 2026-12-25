@@ -249,9 +249,9 @@ public sealed class ConnectionSocketEndpointTests {
 
     /// <summary>The device-gateway shape: an in-socket challenge/response handshake and an echo codec.</summary>
     private sealed class ChallengeHandler : WebSocketConnectionHandler {
-        public override ValueTask<WebSocketConnectionSession?> CreateSessionAsync(
+        public override ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(
             Microsoft.AspNetCore.Http.HttpContext context, CancellationToken ct) {
-            return ValueTask.FromResult<WebSocketConnectionSession?>(new ChallengeSession());
+            return ValueTask.FromResult<WebSocketConnectionAdmission>(new ChallengeSession());
         }
     }
 
@@ -290,9 +290,9 @@ public sealed class ConnectionSocketEndpointTests {
     private sealed class ClosureRecordingHandler : WebSocketConnectionHandler {
         public ClosureRecordingProtocol? Protocol { get; set; }
 
-        public override ValueTask<WebSocketConnectionSession?> CreateSessionAsync(
+        public override ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(
             Microsoft.AspNetCore.Http.HttpContext context, CancellationToken ct) {
-            return ValueTask.FromResult<WebSocketConnectionSession?>(new ClosureRecordingSession(this));
+            return ValueTask.FromResult<WebSocketConnectionAdmission>(new ClosureRecordingSession(this));
         }
     }
 
@@ -328,9 +328,9 @@ public sealed class ConnectionSocketEndpointTests {
     private sealed class OpeningFailureHandler : WebSocketConnectionHandler {
         public OpeningFailureProtocol? Protocol { get; set; }
 
-        public override ValueTask<WebSocketConnectionSession?> CreateSessionAsync(
+        public override ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(
             Microsoft.AspNetCore.Http.HttpContext context, CancellationToken ct) {
-            return ValueTask.FromResult<WebSocketConnectionSession?>(new OpeningFailureSession(this));
+            return ValueTask.FromResult<WebSocketConnectionAdmission>(new OpeningFailureSession(this));
         }
     }
 
@@ -376,10 +376,10 @@ public sealed class ConnectionSocketEndpointTests {
     /// <summary>One route, two tiers: per-connection settings picked from the upgrade request's query —
     /// the constrained tier gets a tiny size cap, and both get tier-tagged transports.</summary>
     private sealed class TieredHandler : WebSocketConnectionHandler {
-        public override ValueTask<WebSocketConnectionSession?> CreateSessionAsync(
+        public override ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(
             Microsoft.AspNetCore.Http.HttpContext context, CancellationToken ct) {
             var tier = context.Request.Query["tier"].ToString();
-            return ValueTask.FromResult<WebSocketConnectionSession?>(new TieredSession(new WebSocketConnectionSettings {
+            return ValueTask.FromResult<WebSocketConnectionAdmission>(new TieredSession(new WebSocketConnectionSettings {
                 Transport = "websocket-" + tier,
                 MaxMessageBytes = tier == "constrained" ? 64 : null
             }));

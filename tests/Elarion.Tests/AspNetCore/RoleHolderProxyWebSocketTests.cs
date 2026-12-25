@@ -305,9 +305,9 @@ public sealed class RoleHolderProxyWebSocketTests {
     }
 
     public sealed class DeviceHandler : WebSocketConnectionHandler {
-        public override ValueTask<WebSocketConnectionSession?> CreateSessionAsync(
+        public override ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(
             HttpContext context, CancellationToken ct) {
-            return ValueTask.FromResult<WebSocketConnectionSession?>(new DeviceSession());
+            return ValueTask.FromResult<WebSocketConnectionAdmission>(new DeviceSession());
         }
     }
 

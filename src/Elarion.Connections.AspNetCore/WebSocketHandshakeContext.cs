@@ -23,6 +23,10 @@ public sealed class WebSocketHandshakeContext {
     /// <summary>The upgrade request — authenticate from it directly when the credential rides HTTP.</summary>
     public HttpContext HttpContext { get; }
 
+    /// <summary>The subprotocol the client and <see cref="ElarionConnectionSocketOptions.Subprotocols"/> agreed on;
+    /// <see langword="null"/> on an endpoint that names none.</summary>
+    public string? Subprotocol => _socket.SubProtocol;
+
     /// <summary>Sends one text frame to the client (e.g. the challenge nonce).</summary>
     public async ValueTask SendTextAsync(string message, CancellationToken ct = default) {
         ArgumentNullException.ThrowIfNull(message);

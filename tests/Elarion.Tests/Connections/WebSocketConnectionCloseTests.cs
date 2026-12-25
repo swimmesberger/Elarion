@@ -371,9 +371,9 @@ public sealed class WebSocketConnectionCloseTests {
         public WebSocketConnectionSettings? Settings { get; set; }
         public ScriptedProtocol? Protocol { get; set; }
 
-        public override ValueTask<WebSocketConnectionSession?> CreateSessionAsync(
+        public override ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(
             HttpContext context, CancellationToken ct) {
-            return ValueTask.FromResult<WebSocketConnectionSession?>(new ScriptedSession(this));
+            return ValueTask.FromResult<WebSocketConnectionAdmission>(new ScriptedSession(this));
         }
     }
 

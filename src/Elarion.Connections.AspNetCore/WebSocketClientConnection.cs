@@ -16,11 +16,17 @@ public sealed class WebSocketClientConnection : IClientConnectionSink {
     private IClientConnectionProtocol? _protocol;
 
     internal WebSocketClientConnection(
-        ClientConnection connection, WebSocketConnectionLifetime lifetime, TimeSpan? defaultInvokeTimeout) {
+        ClientConnection connection, WebSocketConnectionLifetime lifetime, TimeSpan? defaultInvokeTimeout,
+        string? subprotocol) {
         ConnectionState = new ClientConnectionState(connection);
         _lifetime = lifetime;
         _defaultInvokeTimeout = defaultInvokeTimeout;
+        Subprotocol = subprotocol;
     }
+
+    /// <summary>The subprotocol the client and <see cref="ElarionConnectionSocketOptions.Subprotocols"/> agreed on;
+    /// <see langword="null"/> on an endpoint that names none.</summary>
+    public string? Subprotocol { get; }
 
     /// <inheritdoc />
     public ClientConnectionState ConnectionState { get; }

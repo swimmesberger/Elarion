@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace Elarion.Connections.AspNetCore;
 
 /// <summary>Per-endpoint tuning for <c>MapElarionConnectionSocket</c>.</summary>
@@ -47,11 +49,32 @@ public sealed class ElarionConnectionSocketOptions {
     public TimeSpan CloseTimeout { get; set; } = TimeSpan.FromSeconds(3);
 
     /// <summary>
+    /// The subprotocols this endpoint speaks (<c>Sec-WebSocket-Protocol</c>), the preferred one first; empty (the
+    /// default) negotiates none. The first one the client offers is selected, and a client that offers none of them is
+    /// refused with <c>400</c> before <see cref="WebSocketConnectionHandler.CreateSessionAsync"/> runs. Names are
+    /// compared case-sensitively. The session and the codec read the result from <c>Subprotocol</c>.
+    /// </summary>
+    public IList<string> Subprotocols { get; } = [];
+
+    /// <summary>
     /// Whether a principal has at most one connection on this endpoint of this node (default <see langword="false"/>): a
     /// new one ends the older one as <c>Replaced</c>, status <c>4001</c>, before it is registered. For devices, whose
     /// older connection is nearly always a dead one the server has not noticed; a person has several tabs.
     /// </summary>
     public bool SingleConnectionPerPrincipal { get; set; }
+
+    internal void Validate() {
+        ValidateCloseTimeout(CloseTimeout);
+        foreach (var protocol in Subprotocols)
+            // A name with a comma or a space would never match what a client can offer.
+            if (string.IsNullOrEmpty(protocol) || protocol.AsSpan().ContainsAnyExcept(HttpTokenCharacters))
+                throw new ArgumentException(
+                    $"'{protocol}' is no WebSocket subprotocol name: letters, digits and !#$%&'*+-.^_`|~ are allowed.",
+                    nameof(Subprotocols));
+    }
+
+    private static readonly SearchValues<char> HttpTokenCharacters = SearchValues.Create(
+        "!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
 
     internal static void ValidateCloseTimeout(TimeSpan closeTimeout) {
         // Infinite is refused as well: the timeout is what makes the end certain.

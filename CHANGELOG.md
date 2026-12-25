@@ -18,6 +18,11 @@ minor releases may include breaking changes.
   and the observers learn how a connection ended from a `ClientConnectionEnd`, and the metric `connection.closed` carries
   it as `elarion.connection.end`. A stopping host closes its connections as soon as it begins to stop, instead of waiting
   its whole shutdown timeout for WebSocket clients, and refuses new WebSockets with `503` and `Retry-After`.
+- **A refused WebSocket learns why, and subprotocols are negotiated** (`Elarion.Connections.AspNetCore`, spec 0110):
+  `WebSocketConnectionAdmission.Refuse(status, retryAfter)` answers the upgrade request with a status from 400 to 599 and
+  `Retry-After`, together with the headers the handler set. `ElarionConnectionSocketOptions.Subprotocols` lists what an
+  endpoint speaks, in its order of preference; the handshake context and the connection show the selected one as
+  `Subprotocol`, and a client that offers none of them gets `400`.
 - **One connection per principal** (`Elarion.Connections`, `Elarion.Connections.AspNetCore`, `Elarion.Connections.Tcp`,
   spec 0110, ADR-0268): with `SingleConnectionPerPrincipal` on a WebSocket or TCP endpoint, off by default, a device that
   connects again replaces its older connection on that endpoint of the node. The older one ends as `Replaced` and is
@@ -1667,6 +1672,9 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **`WebSocketConnectionHandler.CreateSessionAsync` returns a `WebSocketConnectionAdmission`** (spec 0110) **[BREAKING]**.
+  Change the return type to `ValueTask<WebSocketConnectionAdmission>` and return the session as before; write
+  `WebSocketConnectionAdmission.Refuse(StatusCodes.Status403Forbidden)` where the handler returned `null`.
 - **The connection contracts say how a connection ended** (spec 0110, ADR-0268) **[BREAKING]**. Write instead:
   `IClientConnectionProtocol.OnClosedAsync(connection, ClientConnectionEnd end, ct)` for `(connection, Exception? reason, ct)`,
   where `end.Failure` is the former `reason`; `IClientConnectionObserver.OnDisconnectedAsync(connection, end, ct)`;

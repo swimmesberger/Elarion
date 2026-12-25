@@ -605,6 +605,7 @@ overrides come from the session's `Settings` returning `WebSocketConnectionSetti
 | --- | --- |
 | `MaxMessageBytes` | `1 MiB` (reassembled inbound message; an oversized one closes the connection) |
 | `ReceiveBufferBytes` | `8 KiB` |
+| `Subprotocols` | empty (the ones the endpoint speaks, preferred first; a client that offers none of them gets `400`) |
 | `HandshakeTimeout` | `10 seconds` |
 | `CloseTimeout` | `3 seconds` (how long a closing connection may take before the socket is aborted; must be positive and finite) |
 | `SingleConnectionPerPrincipal` | `false` (a new connection of a principal ends its older one on this endpoint of this node) |

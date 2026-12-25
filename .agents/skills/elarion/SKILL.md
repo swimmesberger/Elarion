@@ -354,8 +354,11 @@ The WebSocket endpoint means you write two things — an authenticator and a cod
 
 ```csharp
 public sealed class GatewayHandler(...) : WebSocketConnectionHandler {      // factory: one session per link
-    public override ValueTask<WebSocketConnectionSession?> CreateSessionAsync(
-        HttpContext context, CancellationToken ct) => ...new GatewaySession(...);  // null = reject (403)
+    public override async ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(
+        HttpContext context, CancellationToken ct) {
+        if (...) return WebSocketConnectionAdmission.Refuse(StatusCodes.Status403Forbidden);  // or 401, 429 + a wait
+        return new GatewaySession(...);
+    }
 }
 public sealed class GatewaySession(...) : WebSocketConnectionSession {      // per-connection state lives here
     public override async ValueTask<ClientConnectionTicket?> AuthenticateAsync(

@@ -15,9 +15,9 @@ challenge/response — is [device identity](/docs/capabilities/devices) (`Elario
 // factory: it creates one session per upgrade request; per-connection state lives on the session.
 public sealed class GatewaySocketHandler(IActorSystem actors, HmacChallengeVerifier verifier)
     : WebSocketConnectionHandler {
-    public override ValueTask<WebSocketConnectionSession?> CreateSessionAsync(
+    public override ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(
         HttpContext context, CancellationToken ct) {
-        return ValueTask.FromResult<WebSocketConnectionSession?>(new GatewaySession(actors, verifier));
+        return ValueTask.FromResult<WebSocketConnectionAdmission>(new GatewaySession(actors, verifier));
     }
 }
 
@@ -80,6 +80,50 @@ Everything after the handshake is framework: the connection is minted (v7 id, `T
 "websocket"`), registered, observed, pumped, and unregistered on every exit path — client close,
 abrupt death, oversized message (`MessageTooBig`), codec exception (logged, closed), host shutdown.
 
+## Refusing a client
+
+`CreateSessionAsync` runs before the socket is accepted, the last moment at which a client can be told in HTTP why it is
+not let in. It returns the session, or a refusal with a status from 400 to 599 and an optional waiting time:
+
+```csharp
+public override async ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(
+    HttpContext context, CancellationToken ct) {
+    if (context.User.Identity is not { IsAuthenticated: true }) {
+        context.Response.Headers.WWWAuthenticate = "Bearer";       // headers you set are sent with the refusal
+        return WebSocketConnectionAdmission.Refuse(StatusCodes.Status401Unauthorized);
+    }
+
+    if (await bindings.FindAsync(context.GetRouteValue("binding"), ct) is not { } binding)
+        return WebSocketConnectionAdmission.Refuse(StatusCodes.Status403Forbidden);
+
+    return quota.IsUsedUp(binding)
+        ? WebSocketConnectionAdmission.Refuse(StatusCodes.Status429TooManyRequests, TimeSpan.FromSeconds(30))
+        : new GatewaySession(binding);
+}
+```
+
+The waiting time is sent as `Retry-After`. A client can then tell whether to sign in again (`401`), to give up (`403`) or
+to come back later (`429`, `503`). Once the socket is accepted there is no status any more: a session whose
+`AuthenticateAsync` returns `null` ends with the close status `1008`.
+
+A browser's `WebSocket` does not show the status to a script. A browser client that has to react to it asks an ordinary
+endpoint first.
+
+## Subprotocols
+
+An endpoint that names its subprotocols agrees on one with each client (`Sec-WebSocket-Protocol`):
+
+```csharp
+app.MapElarionConnectionSocket<ScaleHandler>("/scales/ws", o => {
+    o.Subprotocols.Add("scale.v2");                 // preferred
+    o.Subprotocols.Add("scale.v1");
+});
+```
+
+The first name of the endpoint's own list that the client offers is selected, and both `WebSocketHandshakeContext` and
+`WebSocketClientConnection` show it as `Subprotocol`, so a session can create the codec of that version. A client that
+offers none of them is refused with `400` before the handler runs. An endpoint without the list selects none.
+
 ## Closing and shutdown
 
 `CloseAsync(reason)` on the connection sends a close frame whose status says why, stops the dispatch of messages, and
@@ -113,6 +157,6 @@ keep-alive interval, close timeout, transport tag — nulls inherit the endpoint
 [TCP adapter](/docs/capabilities/connections/tcp) needs a runtime endpoint manager (ports are OS
 resources), WebSocket **bindings-as-data are just routing**: map one wildcard route
 (`/gateway/{binding}/ws`) and let `CreateSessionAsync` consult the binding row per connection — an
-unknown or disabled binding returns `null` and the request is rejected with `403` before the socket is
+unknown or disabled binding returns `WebSocketConnectionAdmission.Refuse(403)` before the socket is
 even accepted; a changed binding takes effect the next time the device connects (close its current
 connections with `CloseAsync` on the sinks of `registry.GetForPrincipal(…)` to force it).

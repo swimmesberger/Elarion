@@ -34,16 +34,23 @@ internal static class WebSocketConnectionRunner {
                          ?.CreateLogger(typeof(WebSocketConnectionRunner).Namespace + ".ConnectionSocket")
                      ?? NullLogger.Instance;
 
+        string? subprotocol = null;
+        if (options.Subprotocols.Count > 0) {
+            subprotocol = SelectSubprotocol(options.Subprotocols, context.WebSockets.WebSocketRequestedProtocols);
+            if (subprotocol is null) return Results.BadRequest();
+        }
+
         // The per-connection session (the binding-config lookup point): created from the upgrade request
-        // before the socket is accepted; a null session rejects the request pre-accept.
-        var session = await handler.CreateSessionAsync(context, ct);
-        if (session is null) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        // before the socket is accepted, which is the last moment a client can be told why it is refused.
+        var admission = await handler.CreateSessionAsync(context, ct);
+        if (admission.Session is not { } session) return Refuse(context, admission);
 
         var overrides = session.Settings;
         var closeTimeout = overrides?.CloseTimeout ?? options.CloseTimeout;
         ElarionConnectionSocketOptions.ValidateCloseTimeout(closeTimeout);
 
         using var socket = await context.WebSockets.AcceptWebSocketAsync(new WebSocketAcceptContext {
+            SubProtocol = subprotocol,
             KeepAliveInterval = overrides?.KeepAliveInterval ?? options.KeepAliveInterval
         });
         using var reader = new WebSocketMessageReader(
@@ -59,7 +66,7 @@ internal static class WebSocketConnectionRunner {
             static state => ((WebSocketConnectionLifetime)state!).OnLinkLost(), lifetime);
 
         var ticket = await AuthenticateAsync(
-            context, session, socket, reader, lifetime, overrides?.HandshakeTimeout ?? options.HandshakeTimeout);
+            new WebSocketHandshakeContext(context, socket, reader), session, lifetime, overrides?.HandshakeTimeout ?? options.HandshakeTimeout);
         if (ticket is null || lifetime.End is not null) {
             lifetime.TryClose(ClientConnectionEnd.ByServer(ClientConnectionCloseReason.Requested),
                 WebSocketCloseStatus.PolicyViolation, "unauthorized");
@@ -77,7 +84,8 @@ internal static class WebSocketConnectionRunner {
         };
         // The kernel-wide invoke default (per-call ClientInvokeOptions.Timeout still wins per call).
         var connectionDefaults = services.GetService<ElarionConnectionsOptions>() ?? new ElarionConnectionsOptions();
-        var connection = new WebSocketClientConnection(identity, lifetime, connectionDefaults.DefaultInvokeTimeout);
+        var connection = new WebSocketClientConnection(
+            identity, lifetime, connectionDefaults.DefaultInvokeTimeout, subprotocol);
         connection.AttachProtocol(session.CreateProtocol(connection));
 
         var registration = new ClientConnectionRegistration {
@@ -90,17 +98,37 @@ internal static class WebSocketConnectionRunner {
         return Results.Empty;
     }
 
+    // The server's order decides: its list says which version it prefers to speak.
+    private static string? SelectSubprotocol(IList<string> spoken, IList<string> offered) {
+        foreach (var protocol in spoken)
+            if (offered.Contains(protocol, StringComparer.Ordinal))
+                return protocol;
+
+        return null;
+    }
+
+    private static IResult Refuse(HttpContext context, WebSocketConnectionAdmission admission) {
+        if (admission.Status == 0)
+            throw new InvalidOperationException(
+                "CreateSessionAsync returned neither a session nor a refusal. Return the session, or WebSocketConnectionAdmission.Refuse(status).");
+
+        if (admission.RetryAfter is { } wait)
+            context.Response.Headers.RetryAfter =
+                ((long)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+
+        return Results.StatusCode(admission.Status);
+    }
+
     // Null when the client is not let in; the lifetime then knows the status unless the session just said no.
     private static async Task<ClientConnectionTicket?> AuthenticateAsync(
-        HttpContext context, WebSocketConnectionSession session, WebSocket socket, WebSocketMessageReader reader,
-        WebSocketConnectionLifetime lifetime, TimeSpan timeout) {
+        WebSocketHandshakeContext handshake, WebSocketConnectionSession session, WebSocketConnectionLifetime lifetime,
+        TimeSpan timeout) {
         try {
             // The handshake is deadline-bounded: an accepted client that never authenticates must not hold
             // a slot forever.
             using var handshakeCts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ConnectionToken);
             handshakeCts.CancelAfter(timeout);
-            return await session.AuthenticateAsync(
-                new WebSocketHandshakeContext(context, socket, reader), handshakeCts.Token);
+            return await session.AuthenticateAsync(handshake, handshakeCts.Token);
         }
         catch (OperationCanceledException failure) {
             // Lost link or handshake deadline — either way nothing was registered. Cancelling a pending WebSocket

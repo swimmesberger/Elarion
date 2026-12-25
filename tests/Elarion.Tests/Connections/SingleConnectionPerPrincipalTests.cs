@@ -316,9 +316,9 @@ public sealed class SingleConnectionPerPrincipalTests {
     }
 
     private sealed class DeviceHandler(IClientConnectionRegistry registry, Task block) : WebSocketConnectionHandler {
-        public override ValueTask<WebSocketConnectionSession?> CreateSessionAsync(
+        public override ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(
             HttpContext context, CancellationToken ct) {
-            return ValueTask.FromResult<WebSocketConnectionSession?>(new Session(registry, block));
+            return ValueTask.FromResult<WebSocketConnectionAdmission>(new Session(registry, block));
         }
 
         private sealed class Session(IClientConnectionRegistry registry, Task block) : WebSocketConnectionSession {
