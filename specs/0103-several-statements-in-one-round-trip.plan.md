@@ -181,15 +181,13 @@ rounds of 2,000 runs each, medians. Other sessions worked on the machine, so the
 | Count and page over 20,000 rows without an index | 705 µs | 635 µs |
 | `SET` and a read, without and with a marker | | 49 and 53 µs; again 38 and 39 µs |
 
-The prototype sends plain text through ADO.NET. `PostgreSqlSqlBatchBenchmarks` and `PostgreSqlSqlPagingBenchmarks` measure
-the tier's own code against PostgreSQL 17 in a container on the same machine, means of ten iterations (2026-12-23). Other
+The prototype sends plain text through ADO.NET. `PostgreSqlSqlBatchBenchmarks` measures the tier's own code against PostgreSQL 17 in a container on the same machine, means of ten iterations (2026-12-23). Other
 sessions worked on the machine again; the three writes one by one spread most, by ±257 µs:
 
 | | One by one | One batch | Batch by hand on `NpgsqlBatch` |
 | --- | --- | --- | --- |
 | Three reads by key | 486 µs, 5.9 KB | 182 µs, 5.3 KB | 182 µs, 2.5 KB |
 | Three writes by key, one by one in a transaction | 755 µs, 6.9 KB | 186 µs, 5.9 KB | |
-| Count and page of 20 out of 10,000 rows | 666 µs, 6.7 KB | 468 µs, 9.1 KB | |
 
 The same three reads as declared queries (2026-12-24, the machine shared again): 190 µs and 3.2 KB in one batch, against
 185 µs and 5.3 KB for the interpolated ones and 193 µs and 2.5 KB by hand. The text is not built per run, which is the
@@ -207,6 +205,17 @@ the machine too heavily:
 | Three reads in one batch | 3,398 | 3,232 | 2,710 |
 
 By hand on `NpgsqlBatch` stays the cheapest for a batch: the tier keeps one result per statement.
+
+`QueryOffsetPageAsync` before and after it sends both statements in one batch, a page of 20 out of 10,000 rows (2026-12-25;
+medians of two alternating runs each, with the page written by hand as two statements as the control):
+
+| | Two round trips | One batch | By hand, two round trips |
+| --- | --- | --- | --- |
+| Time | 667 and 683 µs | 495 and 508 µs | 680 to 709 µs |
+| Allocated | 9,440 B | 9,424 B | about 7,000 B |
+
+The batch costs the page no memory. What it allocates over the page by hand was there before: it wraps the caller's text for
+the count, composes it a second time with the order and the limit, and looks the requested sort up.
 
 SC-002 asks for less than two thirds; the writes take a quarter, since `BEGIN` and `COMMIT` are round trips as well. The
 web benchmark runs on SQLite in memory, where the page still sends two statements, so it cannot show the round trip.

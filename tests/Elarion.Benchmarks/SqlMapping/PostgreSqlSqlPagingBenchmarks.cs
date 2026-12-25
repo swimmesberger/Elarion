@@ -13,7 +13,7 @@ namespace Elarion.Benchmarks.SqlMapping;
 // offset page counts and reads with two statements one after another, where the session sends both in one round trip
 // (spec 0103); the hand-written keyset page seeks from values it already holds, so the difference is what the session
 // adds: the sort lookup, the derived table, and the cursor it decodes and encodes. The gate (plan 0031): not slower than
-// by hand, and the allocation difference is the cursors, the page envelope and the offset page's batch.
+// by hand, and the allocation difference is the cursors, the page envelope and the text composed for the count and the sort.
 //
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- --filter "*SqlPaging*"
 [MemoryDiagnoser]
