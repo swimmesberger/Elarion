@@ -31,7 +31,10 @@ public interface IQueueStore {
     /// <returns>Whether one waits.</returns>
     ValueTask<bool> BringForwardAsync(string name, string key, DateTimeOffset dueAt, CancellationToken ct = default);
 
-    /// <summary>Takes a waiting or dead message out of the queue; the next one of its key in order goes on.</summary>
+    /// <summary>
+    /// Takes a waiting or dead message out of the queue; the next one of its key in order goes on. One that runs is asked to
+    /// stop (<see cref="MessageChange.Requested"/>).
+    /// </summary>
     ValueTask<MessageChange> CancelAsync(Guid id, CancellationToken ct = default);
 
     /// <summary>Sends a dead message again, with all its attempts.</summary>
@@ -77,7 +80,8 @@ public sealed record StoredMessage {
 /// <param name="DueAt">When it is due.</param>
 /// <param name="Attempts">The attempts counted so far.</param>
 /// <param name="Error">The text of the last failure.</param>
-public sealed record MessageInfo(Guid Id, MessageState State, DateTimeOffset DueAt, int Attempts, string? Error);
+/// <param name="CancelRequested">Whether it runs and was asked to stop.</param>
+public sealed record MessageInfo(Guid Id, MessageState State, DateTimeOffset DueAt, int Attempts, string? Error, bool CancelRequested = false);
 
 /// <summary>The states of a message; one that is done is deleted and has none.</summary>
 public enum MessageState {
@@ -101,6 +105,12 @@ public enum MessageChange {
 
     /// <summary>A worker handles the message, so nothing was changed.</summary>
     Running,
+
+    /// <summary>
+    /// A worker handles the message, and was asked to stop: the handler's token is cancelled, unless a batch holds the
+    /// message. A success still ends it as done; after anything else it is cancelled and not tried again.
+    /// </summary>
+    Requested,
 
     /// <summary>The message is in no state the change applies to: done, never there, or waiting where a dead one was meant.</summary>
     NotApplicable,

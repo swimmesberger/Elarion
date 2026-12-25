@@ -65,6 +65,11 @@ internal sealed class QueueWorker : BackgroundService {
         return _roles.MayRun(role) && _catalog.Queue(queue) is { } known && RoomOf(known, _options.CurrentValue) > 0;
     }
 
+    /// <summary>Stops the message when it runs here.</summary>
+    internal bool Cancel(string store, Guid message) {
+        return _stores.TryGetValue(store, out var worker) && worker.Cancel(message);
+    }
+
     internal void OrderMissed(string store) {
         if (_stores.TryGetValue(store, out var worker)) worker.OrderMissed();
     }
@@ -92,7 +97,7 @@ internal sealed class QueueWorker : BackgroundService {
         }
         finally {
             if (ReferenceEquals(_wakeUp.Worker, this)) _wakeUp.Worker = null;
-            if (listening is not null) await listening.DisposeAsync().ConfigureAwait(false);
+            foreach (var channel in listening) await channel.DisposeAsync().ConfigureAwait(false);
         }
     }
 

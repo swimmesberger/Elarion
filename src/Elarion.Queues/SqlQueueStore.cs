@@ -263,20 +263,29 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
         await using var store = QueueStoreCall.Open(services);
         await using var unit = await store.Services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct)
             .ConfigureAwait(false);
+        var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
         var row = await store.Session.QueryFirstOrDefaultAsync<MessageRow>(
-                $"DELETE FROM {store.Tables.M} WHERE id = {id} AND state <> 'running'{TenantLabel.Matches(store.Tenant)} RETURNING *", ct)
+                $"SELECT * FROM {store.Tables.M} WHERE id = {id}{TenantLabel.Matches(store.Tenant)}{sql.ForUpdate}", ct)
             .ConfigureAwait(false);
-        if (row is not null && catalog.Find(row.Name)?.EndedAsync is { } ended) {
+        if (row is null) return MessageChange.NotApplicable;
+
+        if (row.State == MessageStates.Running) {
+            await store.Session.ExecuteAsync($"UPDATE {store.Tables.M} SET cancel_requested = true WHERE id = {id}", ct).ConfigureAwait(false);
+            store.Services.GetRequiredService<QueueCommitted>().CancelRequested(store.Key, id);
+            await unit.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+            return MessageChange.Requested;
+        }
+
+        await store.Session.ExecuteAsync($"DELETE FROM {store.Tables.M} WHERE id = {id}", ct).ConfigureAwait(false);
+        if (catalog.Find(row.Name)?.EndedAsync is { } ended) {
             using var tenant = TenantLabel.Enter(store.Services, row.TenantId);
             await ended(store.Services, new MessageEnd(row.Id, row.Name, MessageOutcome.Cancelled, row.Attempt, row.Error), ct)
                 .ConfigureAwait(false);
         }
 
         // The next one of its key may start now.
-        if (row is { OrderNo: > 0 }) store.Services.GetRequiredService<QueueCommitted>().Sent(store.Key, row.Queue, row.Role);
+        if (row.OrderNo > 0) store.Services.GetRequiredService<QueueCommitted>().Sent(store.Key, row.Queue, row.Role);
         await unit.CommitAsync(CancellationToken.None).ConfigureAwait(false);
-        if (row is null) return await WhyNotAsync(store, id, ct).ConfigureAwait(false);
-
         var count = new MessageCount();
         count.Ended(row, MessageOutcome.Cancelled);
         count.Record();

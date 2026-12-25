@@ -757,6 +757,12 @@
           "nullable": false
         },
         {
+          "name": "cancel_requested",
+          "type": "bool",
+          "nullable": false,
+          "default": "false"
+        },
+        {
           "name": "role",
           "type": "varchar",
           "nullable": true

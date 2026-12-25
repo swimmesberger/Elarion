@@ -30,6 +30,7 @@ internal sealed partial record MessageRow {
 
     public required bool OrderContinues { get; init; }
     public required bool OneWaiting { get; init; }
+    public required bool CancelRequested { get; init; }
     public string? Role { get; init; }
     public string? TenantId { get; init; }
     public string? TraceParent { get; init; }
@@ -45,7 +46,7 @@ internal sealed partial record MessageRow {
             MessageStates.Blocked => MessageState.Blocked,
             MessageStates.Running => MessageState.Running,
             _ => MessageState.Dead
-        }, DueOnUtc, Attempt, Error);
+        }, DueOnUtc, Attempt, Error, CancelRequested);
     }
 }
 

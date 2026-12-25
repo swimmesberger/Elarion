@@ -121,6 +121,8 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
 - **FR-019**: A message MUST NOT start in a queue that is paused, held or at a limit, nor for a role the process does not
   hold. None of these MUST keep other queues from being served. A limit counts calls, so a batch is one.
 - **FR-020**: A message MUST run in the tenant and under the trace it was sent in.
+- **FR-030**: Cancelling a running message MUST ask its handler to stop, on whatever node it runs. A success still ends the
+  message as done; after anything else, the loss of its worker included, it MUST end as cancelled and not be tried again.
 - **FR-021**: A due message SHOULD start without waiting for a poll when a place is free, on the node that sent it and on
   the others.
 
@@ -133,8 +135,9 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
 ### Layers
 
 - **FR-024**: A package MUST be able to register a handler by name, send under an id of its own, and find, move, cancel
-  and send again by id, and find by name and key, with public API only. Several handlers of single messages MAY share one queue, and with it its
-  limits, priority, weight and pause.
+  and send again by id, and find by name and key, with public API only. Several handlers of single messages MAY share one
+  queue, and with it its limits, priority, weight and pause. A layer that keeps a record of its own MAY have no dead
+  message kept.
 - **FR-025**: It MUST be told of every end in the transaction of that end, whoever caused it.
 
 ### Composition

@@ -31,6 +31,12 @@ public sealed record QueueHandlerDescriptor {
     /// <summary>How often a message is tried before it is dead.</summary>
     public int MaxAttempts { get; init; } = ConsumeQueueAttribute.DefaultMaxAttempts;
 
+    /// <summary>
+    /// Whether a dead message stays until someone sends it again or takes it out. A layer whose own record says how the
+    /// message ended says no; one in order then never holds its key back.
+    /// </summary>
+    public bool KeepDead { get; init; } = true;
+
     /// <summary>Whether its messages have a key without an order, so the claim looks at what runs.</summary>
     public bool ExclusiveKeys { get; init; }
 

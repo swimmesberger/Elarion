@@ -11,9 +11,11 @@ namespace Elarion.Queues;
 public sealed class MessageRun : IMessageContext {
     private object? _request;
     private Func<CancellationToken, ValueTask>? _complete;
+    private Guid? _messageId;
+    private Guid? _part;
 
     /// <inheritdoc />
-    public Guid? MessageId { get; private set; }
+    public Guid? MessageId => _part ?? _messageId;
 
     /// <inheritdoc />
     public int Attempt { get; private set; }
@@ -26,6 +28,12 @@ public sealed class MessageRun : IMessageContext {
     /// rolled back since.
     /// </summary>
     public bool CompletedByHandler { get; private set; }
+
+    /// <summary>
+    /// Whether a test runs what is due (<c>host.Queues.RunDueAsync()</c>), so a layer may check there what costs too much
+    /// in production.
+    /// </summary>
+    public bool IsTestDrain { get; set; }
 
     /// <summary>Starts the run of one message or a batch.</summary>
     /// <param name="request">The instance the queue dispatches next, which the completion stage recognises.</param>
@@ -40,8 +48,27 @@ public sealed class MessageRun : IMessageContext {
 
         _request = request;
         _complete = complete;
-        MessageId = messageId;
+        _messageId = messageId;
         Attempt = attempt;
+    }
+
+    /// <summary>
+    /// Makes <see cref="IMessageContext"/> answer <paramref name="id"/> until the answer is disposed: for a layer whose one
+    /// message runs several handlers, each with an id of its own. None of them ends the message.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">No message runs, or another part has not ended.</exception>
+    public IDisposable EnterPart(Guid id) {
+        if (_request is null) throw new InvalidOperationException("This scope handles no message.");
+        if (_part is not null) throw new InvalidOperationException("Another part of this message has not ended: they run one after the other.");
+
+        _part = id;
+        return new Part(this);
+    }
+
+    private sealed class Part(MessageRun run) : IDisposable {
+        public void Dispose() {
+            run._part = null;
+        }
     }
 
     internal bool IsDispatched(object? request) {
@@ -63,6 +90,7 @@ public sealed class MessageRun : IMessageContext {
     async ValueTask IMessageContext.CompleteAsync(CancellationToken ct) {
         if (_complete is null)
             throw new InvalidOperationException("IMessageContext.CompleteAsync was called where no queue handles a message.");
+        if (_part is not null) return; // The layer ends the message, once all of its parts ran.
 
         await _complete(ct).ConfigureAwait(false);
         CompletedByHandler = true;

@@ -111,12 +111,14 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
             var services = scope.ServiceProvider;
             using var tenant = TenantLabel.Enter(services, messages[0].TenantId);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(lease.Lost, stopping);
+            using var cancellable = messages.Count == 1 ? store.MayCancel(messages[0].Id, stop) : default;
             request = await queue.OpenAsync(services, [.. messages.Select(static row => row.ToStored())], stop.Token).ConfigureAwait(false);
             var opened = request;
             var count = new MessageCount();
             var run = services.GetRequiredService<MessageRun>();
             run.Begin(request, messages.Count == 1 && queue.BatchSize == 1 ? messages[0].Id : null,
                 messages.Max(static row => row.Attempt), token => store.EndAsync(services, lease, queue, messages, opened, count, token));
+            run.IsTestDrain = report is not null;
             if (await queue.DispatchAsync(services, request, stop.Token).ConfigureAwait(false) is { } error) return (request, error);
             if (run.CompletedInTransaction || run.CompletedByHandler && !await store.HoldsAnyAsync(lease, messages).ConfigureAwait(false)) {
                 count.Record();

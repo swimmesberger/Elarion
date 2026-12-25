@@ -140,6 +140,20 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
         Assert.Equal(2, Assert.Single(Script(host).Calls).Attempt);
     }
 
+    [Fact]
+    public async Task Spec0112_FR030_ARunningMessage_IsAskedToStop_AndIsGone() {
+        await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
+        var sent = await SendAsync(host, new OutsideMessage("stop", 1));
+        Script(host).Behavior = async call => {
+            await using (var scope = host.CreateScope())
+                Assert.Equal(MessageChange.Requested, await scope.Get<IQueueStore>().CancelAsync(sent.Id, Ct));
+            await Task.Delay(Timeout.Infinite, call.Token);
+            return Result.Success();
+        };
+        await RunAsync(host, async () => await CountAsync(host) == 0);
+        Assert.Single(Script(host).Calls);
+    }
+
     private static QueueScript Script(SqliteStoreTestHost host) {
         return host.Services.GetRequiredService<QueueScript>();
     }

@@ -193,8 +193,13 @@ the last attempt. A message that is sent again and dies again is another death.
 `IQueueStore` and `QueueHandlerDescriptor` are for a package that builds something of its own on the queue, as
 [durable objects](/docs/capabilities/durable-objects) do for their alarms. It registers a handler by name, sends messages
 under ids of its own, and finds, moves, cancels and retries them by id, or finds them by name and key.
-`QueueHandlerDescriptor.EndedAsync` is called in the transaction of every end, whoever caused it. An application uses
-`IQueue<T>`.
+`QueueHandlerDescriptor.EndedAsync` is called in the transaction of every end, whoever caused it, so a layer with a record
+of its own writes there how the message ended, and says with `KeepDead = false` that no dead message has to stay beside it.
+An application uses `IQueue<T>`.
+
+Cancelling a message that runs asks its handler to stop: its `CancellationToken` is cancelled, on whatever node it runs, and
+the answer is `MessageChange.Requested`. A handler that succeeds all the same ends its message as done; after anything else
+the message is cancelled and not tried again.
 
 ## Testing
 
