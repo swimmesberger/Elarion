@@ -6,7 +6,8 @@ namespace Elarion.Sql;
 /// <summary>
 /// What the generator knows of a <see cref="SqlQueryAttribute">declared query</see> (ADR-0194), one object per query: its
 /// text in both forms, how each value is bound, and, in <see cref="SqlQueryDefinition{T}"/>, how its answer is read.
-/// Generated code creates it; application code never does.
+/// Generated code creates it; application code never does. It is a base class for <see cref="SqlQueryDefinition{T}"/> alone
+/// and has no member to override.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public class SqlQueryDefinition {
@@ -47,7 +48,7 @@ public class SqlQueryDefinition {
     /// Refuses a provider without array parameters (spec 0102), before the query runs and whatever the values are: an
     /// allow-list of PostgreSQL through Npgsql, like <see cref="SqlArray"/>'s.
     /// </summary>
-    internal void ThrowUnlessBindable(DbConnection connection) {
+    private void ThrowUnlessBindable(DbConnection connection) {
         if (_arrayParameter is null || SqlProviderDetection.IsNpgsql(connection)) return;
 
         throw new NotSupportedException(
@@ -57,10 +58,12 @@ public class SqlQueryDefinition {
     }
 
     /// <summary>
-    /// Creates the bound command and shows it to the listeners. An Npgsql command takes the positional text, which Npgsql
-    /// sends without parsing, and its parameters unnamed in placeholder order (ADR-0193); any other takes the named text.
+    /// Creates the bound command, on a provider that can bind it, and shows it to the listeners. An Npgsql command takes the
+    /// positional text, which Npgsql sends without parsing, and its parameters unnamed in placeholder order (ADR-0193); any
+    /// other takes the named text.
     /// </summary>
     internal DbCommand CreateCommand(DbConnection connection, DbTransaction? transaction, in SqlQueryValues values) {
+        ThrowUnlessBindable(connection);
         var text = VariantOf(in values);
         var command = connection.CreateCommand();
         try {

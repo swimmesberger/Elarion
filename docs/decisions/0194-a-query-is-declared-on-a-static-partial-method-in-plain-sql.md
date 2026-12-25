@@ -7,7 +7,7 @@ status: draft
 # ADR-0194: A query is declared on a static partial method in plain SQL
 
 - Status: Proposed
-- Date: 2026-12-11, amended 2026-12-12 (optional filters, point 6; table and column names) 2026-12-23 (array
+- Date: 2026-12-11, amended 2026-12-12 (optional filters, point 6; table and column names), 2026-12-23 (array
   parameters, point 7) and 2026-12-25 (the query is a value, point 8)
 - Related: [ADR-0193](0193-the-sql-tier-runs-each-statement-in-its-providers-fastest-form.md) (the provider forms a
   declared query is generated in), [ADR-0159](0159-fixed-text-statements-are-described-in-the-schema-snapshot.md)
@@ -47,8 +47,8 @@ A query can be declared as well as interpolated.
 3. **Placed where it is used.** A declared query lives in the handler that runs it, or in its module when several
    handlers share it. There is no interface to implement and no query derived from a name.
 4. **Fixed at build time, in the provider's form.** The generator lexes the SQL once (the rules of the run-time rewrite
-   of ADR-0193) and emits the named and the positional text as constants and a binder in placeholder order with typed
-   values and typed nulls; at run time the command picks the form of its provider. Nothing is parsed, composed or
+   of ADR-0193) and emits the named and the positional text as constants, the order of the placeholders and what types
+   a null; at run time the command picks the form of its provider. Nothing is parsed, composed or
    boxed per call beyond what the provider's API requires.
 5. **Checked like a fixed-text statement.** A declared query is registered for `db snapshot`, described on PostgreSQL,
    and checked by `ELSQL037`–`ELSQL041` against the record it answers, and by `ELSQL068` for a tenant-scoped table. A
@@ -56,7 +56,7 @@ A query can be declared as well as interpolated.
 6. **Optional filters fold into query variants.** A parenthesised group `(@p IS NULL OR condition)`, `p` a nullable
    parameter, is an optional filter. For every combination of its parameters being null or not (at most five
    parameters, 32 variants), the generator writes a query variant with each filter replaced by `(TRUE)` or by its
-   condition, and the call runs the one that matches its bound values. `@p IS NULL` is never unknown, so the variant
+   condition, and the one that matches the bound values runs. `@p IS NULL` is never unknown, so the variant
    means exactly what the declared SQL means; each variant is a fixed text, described, checked and planned on its own.
    One text for every combination is planned badly: SQLite scans the table on every call, and PostgreSQL keeps a
    full-scan generic plan once unfiltered calls made it look as cheap (spec 0044). Past five parameters the query
@@ -67,13 +67,14 @@ A query can be declared as well as interpolated.
    interpolated statement because a collection hole already means an `IN` list there, and a text fixed at build time has
    no such list, so a collection has one meaning. An empty collection is an empty array, a null one is NULL and so an
    optional filter that is left out, and a null passed for a non-nullable one throws. `IN (@ids)` is the error
-   `ELSQL078`, which names `= ANY(@ids)`. A provider without array parameters refuses the query by name before the
-   connection is opened, whatever the values.
+   `ELSQL078`, which names `= ANY(@ids)`. A provider without array parameters refuses the query by name before it is
+   sent, whatever the values.
 8. **The query is a value; the caller runs it.** Calling the method sends nothing. `db.RunAsync(OpenOrders(id), ct)` runs
    it on a session, `batch.Add(OpenOrders(id))` adds it to a statement batch (ADR-0263). The declaration says what is asked
    and what comes back, and neither where it runs nor with what it shares a round trip, so one declaration serves both.
    `SqlQuery<T>` is a struct that holds the query's definition, one object per declaration, and the values as ADO.NET takes
-   them. ADO.NET boxes each value anyway, so the value costs no allocation over a method that runs itself. The
+   them. ADO.NET boxes each value anyway, so the value moves an allocation and adds none; an array for the values from the
+   fifth on is the exception, and the measured queries still allocate less than when their method ran them (plan 0103). The
    definition is data; the code that binds and runs it is the library's, not written again for every query.
 
 The first step covers one value per parameter and existing records as row types (spec 0043); the second, optional

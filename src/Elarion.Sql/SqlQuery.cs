@@ -5,7 +5,8 @@ namespace Elarion.Sql;
 /// <summary>
 /// A <see cref="SqlQueryAttribute">declared query</see> with the values it was called with, and nothing sent yet
 /// (ADR-0194). <see cref="SqlQueryExtensions.RunAsync{T}"/> runs it on a session; <see cref="SqlBatch.Add{T}"/> adds it to a
-/// statement batch. It holds values alone, so it may be run again, on any session.
+/// statement batch. It holds values alone, so it may be run again, on any session. An array may
+/// be held as it was passed, so do not change one before the query has run.
 /// </summary>
 /// <typeparam name="T">What the query answers.</typeparam>
 /// <example>

@@ -1,3 +1,4 @@
+using System.Data;
 using System.Data.Common;
 using AwesomeAssertions;
 using Elarion.Sql;
@@ -72,6 +73,34 @@ public sealed class SqliteDeclaredQueryTests : SqlDeclaredQueryTests, IDisposabl
         }
 
         listener.Text.Should().NotContain("ANY(");
+    }
+
+    [Fact]
+    public async Task AClosedConnection_IsOpenedForTheRun_AndClosedAgain() {
+        await using (var session = NewSession())
+            await session.RunAsync(KeyOrderSearches.Flat("someone", null), Ct);
+        await using var connection = new SqliteConnection(ConnectionString);
+        var db = connection.AsSqlSession();
+
+        (await db.RunAsync(KeyOrderSearches.Flat("someone", null), Ct)).Should().BeEmpty();
+        connection.State.Should().Be(ConnectionState.Closed);
+
+        var refused = () => db.RunAsync(KeyOrderArrayQueries.InArray([]), Ct);
+        await refused.Should().ThrowAsync<NotSupportedException>();
+        connection.State.Should().Be(ConnectionState.Closed);
+    }
+
+    [Fact]
+    public async Task CallingTheMethod_SendsNothing() {
+        var listener = new TextListener();
+        await using var session = NewSession();
+        using (SqlCommandListeners.Add(listener)) {
+            var query = KeyOrderSearches.Flat("someone", null);
+            listener.Text.Should().BeEmpty();
+
+            await session.RunAsync(query, Ct);
+            listener.Text.Should().NotBeEmpty();
+        }
     }
 
     private sealed class TextListener : ISqlCommandListener {

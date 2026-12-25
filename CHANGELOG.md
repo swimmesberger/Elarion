@@ -2132,7 +2132,7 @@ minor releases may include breaking changes.
   `static partial Task<List<Order>> OfCustomerAsync(ISqlStatementSession db, Guid id, CancellationToken ct)` to
   `static partial SqlQuery<List<Order>> OfCustomer(Guid id)`, `Task` without a result to `SqlQuery`, and the call
   `OfCustomerAsync(db, id, ct)` to `db.RunAsync(OfCustomer(id), ct)`. The old form is the build error `ELSQL070`, which
-  names the new one, and a call that is not run is the warning `ELSQL079`. No database change, and no allocation is added.
+  names the new one, and a call that is not run is the warning `ELSQL079`. No database change.
 - **BREAKING: what a declared query answers follows what its statement returns** (`Elarion.Sql`, ADR-0197,
   spec 0047). Three methods that built before answer differently or fail the build. An `int` over a statement with
   `RETURNING` answers the value returned, not the rows changed: count the rows in the SQL, or answer `List<T>`.

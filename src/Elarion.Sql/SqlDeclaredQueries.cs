@@ -90,7 +90,7 @@ public static class SqlDeclaredQueries {
         return result;
     }
 
-    /// <summary>The single value of the result (spec 0047), read as the overload over a command reads it.</summary>
+    /// <summary>The single value of the result (spec 0047), read as <c>QueryValueAsync</c> reads it.</summary>
     /// <param name="reader">The reader, before the first row.</param>
     /// <param name="orDefault">Whether no row and NULL answer <see langword="default"/>.</param>
     /// <param name="cancellationToken">The cancellation token.</param>

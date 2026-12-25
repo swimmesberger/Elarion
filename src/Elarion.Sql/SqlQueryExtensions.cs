@@ -17,30 +17,9 @@ public static class SqlQueryExtensions {
     /// </exception>
     /// <exception cref="NotSupportedException">The query binds an array, and the provider has none.</exception>
     /// <exception cref="DbException">The statement failed in the database.</exception>
-    public static async Task<T> RunAsync<T>(
+    public static Task<T> RunAsync<T>(
         this ISqlStatementSession session, SqlQuery<T> query, CancellationToken cancellationToken = default) {
-        ArgumentNullException.ThrowIfNull(session);
-        var definition = query.Definition;
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        definition.ThrowUnlessBindable(connection);
-        var opened = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
-        try {
-            var command = definition.CreateCommand(connection, session.CurrentTransaction, query.Values);
-            await using (command.ConfigureAwait(false)) {
-                if (definition.Read is not { } read)
-                    // The definition allows this for an int alone; the JIT drops the box of this cast.
-                    return (T)(object)await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-
-                var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
-                    .ConfigureAwait(false);
-                await using (reader.ConfigureAwait(false)) {
-                    return await read(reader, cancellationToken).ConfigureAwait(false);
-                }
-            }
-        }
-        finally {
-            if (opened) await connection.CloseAsync().ConfigureAwait(false);
-        }
+        return StartAsync(session, query.Definition, query.Definition.Read, query.Values, cancellationToken);
     }
 
     /// <summary>
@@ -53,21 +32,53 @@ public static class SqlQueryExtensions {
     /// <exception cref="InvalidOperationException">The query is empty.</exception>
     /// <exception cref="NotSupportedException">The query binds an array, and the provider has none.</exception>
     /// <exception cref="DbException">The statement failed in the database.</exception>
-    public static async Task RunAsync(
+    public static Task RunAsync(
         this ISqlStatementSession session, SqlQuery query, CancellationToken cancellationToken = default) {
+        return StartAsync<int>(session, query.Definition, read: null, query.Values, cancellationToken);
+    }
+
+    // The values are the largest part of a query, and an async method keeps what it was given while it waits. On a connection
+    // that is open, as a unit of work's is, the command takes them over before anything waits.
+    private static Task<T> StartAsync<T>(ISqlStatementSession session, SqlQueryDefinition definition,
+        Func<DbDataReader, CancellationToken, ValueTask<T>>? read, SqlQueryValues values, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(session);
-        var definition = query.Definition;
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        definition.ThrowUnlessBindable(connection);
+        var pending = session.GetConnectionAsync(cancellationToken);
+        if (!pending.IsCompletedSuccessfully)
+            return OpenAndRunAsync(session, pending, definition, read, values, cancellationToken);
+
+        var connection = pending.Result;
+        return connection.State == ConnectionState.Open
+            ? ExecuteAsync(definition.CreateCommand(connection, session.CurrentTransaction, values), read, cancellationToken)
+            : OpenAndRunAsync(session, new ValueTask<DbConnection>(connection), definition, read, values, cancellationToken);
+    }
+
+    private static async Task<T> OpenAndRunAsync<T>(ISqlStatementSession session, ValueTask<DbConnection> pending,
+        SqlQueryDefinition definition, Func<DbDataReader, CancellationToken, ValueTask<T>>? read, SqlQueryValues values,
+        CancellationToken cancellationToken) {
+        var connection = await pending.ConfigureAwait(false);
         var opened = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
-            var command = definition.CreateCommand(connection, session.CurrentTransaction, query.Values);
-            await using (command.ConfigureAwait(false)) {
-                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            }
+            var command = definition.CreateCommand(connection, session.CurrentTransaction, values);
+            return await ExecuteAsync(command, read, cancellationToken).ConfigureAwait(false);
         }
         finally {
             if (opened) await connection.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    // Disposes the command. Without a read the answer is the number of rows changed, and T is int.
+    private static async Task<T> ExecuteAsync<T>(DbCommand command,
+        Func<DbDataReader, CancellationToken, ValueTask<T>>? read, CancellationToken cancellationToken) {
+        await using (command.ConfigureAwait(false)) {
+            // The JIT drops the box of this cast.
+            if (read is null)
+                return (T)(object)await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+            var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                .ConfigureAwait(false);
+            await using (reader.ConfigureAwait(false)) {
+                return await read(reader, cancellationToken).ConfigureAwait(false);
+            }
         }
     }
 }

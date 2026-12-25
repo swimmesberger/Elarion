@@ -38,7 +38,6 @@ internal sealed class SqlDeclaredStatement(SqlQueryDefinition definition, SqlQue
 
     // The batch sets the transaction.
     public DbCommand CreateCommandToRun(DbConnection connection) {
-        definition.ThrowUnlessBindable(connection);
         return definition.CreateCommand(connection, transaction: null, in values);
     }
 

@@ -120,11 +120,14 @@ before it was on `main`.
 
 - **`SqlQuery<T>`** (`src/Elarion.Sql/SqlQuery.cs`) is a `readonly struct`: the query's definition, one object per declared
   query, and its values as ADO.NET takes them, four in fields and the rest in an array. ADO.NET boxes each value for
-  `DbParameter.Value` anyway, so taking the box at the call moves an allocation and adds none.
+  `DbParameter.Value` anyway, so taking the box at the call moves an allocation and adds none; only a query of more than four
+  values allocates the array.
 - **`SqlQueryDefinition<T>`** is data the generator writes: the text of each query variant in both forms with the order of
   its parameters, each parameter's name and what types it, and the function that reads the answer. Choosing the variant,
   creating and binding the command, and running it are library code, once.
-- **On the session**, `RunAsync` is an extension of `ISqlStatementSession`, one async method for every declared query.
+- **On the session**, `RunAsync` is an extension of `ISqlStatementSession`. On an open connection it creates the command
+  before it waits for anything: an async method keeps what it was given while it waits, and the values are the largest part
+  of a query. A connection that has to be opened takes the longer way.
 - **In a batch**, `SqlBatch.Add` keeps the definition and the values in one object, `ISqlBatchStatement`, that creates the
   command when the batch runs. A declared query's entry takes the parameters over from its command, as a statement with a
   listener does; Npgsql reuses that command.
@@ -191,6 +194,19 @@ sessions worked on the machine again; the three writes one by one spread most, b
 The same three reads as declared queries (2026-12-24, the machine shared again): 190 µs and 3.2 KB in one batch, against
 185 µs and 5.3 KB for the interpolated ones and 193 µs and 2.5 KB by hand. The text is not built per run, which is the
 memory saved.
+
+Since a declared query is a value (2026-12-25), it allocates less than when its method ran it. Bytes per run, the least of
+three rounds of 500 after a warm-up, one program on the same database before and after; no times, as other sessions loaded
+the machine too heavily:
+
+| | Method ran it | Value | By hand on the provider's command |
+| --- | --- | --- | --- |
+| One row by key | 1,552 | 1,424 | 1,768 |
+| Two optional filters, one set | 1,608 | 1,552 | |
+| Partial update | 1,488 | 1,464 | 1,824 |
+| Three reads in one batch | 3,398 | 3,232 | 2,710 |
+
+By hand on `NpgsqlBatch` stays the cheapest for a batch: the tier keeps one result per statement.
 
 SC-002 asks for less than two thirds; the writes take a quarter, since `BEGIN` and `COMMIT` are round trips as well. The
 web benchmark runs on SQLite in memory, where the page still sends two statements, so it cannot show the round trip.
