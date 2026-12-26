@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-26
+
+* **Update**: [ADR-0254](decisions/0254-postgresql-blob-content-is-stored-in-rows-of-a-fixed-size.md) says that a streaming read takes the metadata on the connection it reads the content on: taken on the scope's session, a download held one connection while it waited for another, and enough downloads at once waited for each other
+
 ## 2026-12-25
 
 * **Update**: [ADR-0263](decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md), with [spec 0103](../specs/0103-several-statements-in-one-round-trip.md) and its plan: the PostgreSQL package tells a batch which statements are complete (`ISqlBatchDriver`), because Npgsql says it publicly; it replaces the marker statements between them
