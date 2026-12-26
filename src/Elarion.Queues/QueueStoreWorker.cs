@@ -110,17 +110,12 @@ internal sealed class QueueStoreWorker(
         if (across is not null && batch > 1) calls = 1;
         var count = calls * batch;
         var now = time.GetUtcNow();
-        var due = new SqlStatement(
-            $"""
-             m.queue = {queue.Name} AND m.state = 'waiting' AND {losses} AND m.due_on_utc <= {now}
-                 AND m.name {sql.In(_names)}{RoleIsHeld(roles)} AND {IsOpen(new SqlStatement($"{queue.Name}"), now)}
-             """);
         await using var scope = scopes.CreateAsyncScope();
         (List<MessageRow> Messages, bool More) claim;
         // SQLite waits for another writer only where a transaction begins, not at a statement that answers what it changed.
         if (across is null && !queue.ExclusiveKeys && sql.IsPostgreSql) {
             // Not cancelled half-way: a claim the server made and this node never saw would wait for the lease.
-            var rows = await TakeAsync(SessionOf(scope), due, count, null, now, CancellationToken.None).ConfigureAwait(false);
+            var rows = await TakeAsync(SessionOf(scope), Due(), count, null, now, CancellationToken.None).ConfigureAwait(false);
             claim = (rows, rows.Count == count);
         }
         else {
@@ -140,10 +135,12 @@ internal sealed class QueueStoreWorker(
                 count = calls * batch;
             }
 
+            // The transaction may have waited for another writer or for the limit's lock, and a message starts after that.
+            now = time.GetUtcNow();
             int? callNo = across is not null && batch > 1 ? Interlocked.Increment(ref _calls) : null;
-            if (queue.ExclusiveKeys) claim = await TakeByKeyAsync(tx, due, count, callNo, now, ct).ConfigureAwait(false);
+            if (queue.ExclusiveKeys) claim = await TakeByKeyAsync(tx, Due(), count, callNo, now, ct).ConfigureAwait(false);
             else {
-                var rows = await TakeAsync(tx, due, count, callNo, now, ct).ConfigureAwait(false);
+                var rows = await TakeAsync(tx, Due(), count, callNo, now, ct).ConfigureAwait(false);
                 claim = (rows, rows.Count == count);
             }
 
@@ -155,6 +152,14 @@ internal sealed class QueueStoreWorker(
         claim.Messages.Sort(static (a, b) => a.DueOnUtc != b.DueOnUtc ? a.DueOnUtc.CompareTo(b.DueOnUtc) : a.Id.CompareTo(b.Id));
         QueueTelemetry.RecordStarted(claim.Messages, now);
         return claim;
+
+        SqlStatement Due() {
+            return new SqlStatement(
+                $"""
+                 m.queue = {queue.Name} AND m.state = 'waiting' AND {losses} AND m.due_on_utc <= {now}
+                     AND m.name {sql.In(_names)}{RoleIsHeld(roles)} AND {IsOpen(new SqlStatement($"{queue.Name}"), now)}
+                 """);
+        }
     }
 
     // The lock on its own row: a node that was taken over claims nothing, and one that is claiming is not taken over before

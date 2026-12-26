@@ -5,6 +5,7 @@ using Elarion.Abstractions.Queues;
 using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
+using Elarion.Tests.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -143,6 +144,43 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
         await other.StopAsync(CancellationToken.None);
         Assert.Equal(0, broken);
         Assert.Equal(60, Script(host).Calls.Count + Script(peer).Calls.Count);
+    }
+
+    [Fact]
+    public async Task AMessageThatWaitedForAnotherWriter_StartsWhenItWasClaimed_NotWhenTheClaimBeganToWait() {
+        await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Script(host).Behavior = async call => {
+            await gate.Task.WaitAsync(call.Token);
+            return Result.Success();
+        };
+        var worker = host.Services.GetRequiredService<QueueWorker>();
+        await worker.StartAsync(Ct);
+        try {
+            DateTimeOffset released;
+            Guid id;
+            await using (var scope = host.CreateScope()) {
+                id = (await scope.Get<IQueue<SingleMessage>>().EnqueueAsync(new SingleMessage("late", 1),
+                    new EnqueueOptions { DueAt = DateTimeOffset.UtcNow.AddMilliseconds(200) }, Ct)).Id;
+                // The one writer of the file is this transaction while the message becomes due.
+                await using var unit = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+                await scope.WriteBusinessRowAsync("writer", Ct);
+                await Task.Delay(600, Ct);
+                released = DateTimeOffset.UtcNow;
+                await unit.CommitAsync(Ct);
+            }
+
+            MessageInfo? running = null;
+            await Wait.UntilAsync(async () => {
+                await using var scope = host.CreateScope();
+                return (running = (await scope.Get<IQueueStore>().FindAsync([id], Ct)).SingleOrDefault())?.State == MessageState.Running;
+            });
+            Assert.True(running!.StartedAt >= released, $"It started at {running.StartedAt:O}, and the writer ended at {released:O}.");
+        }
+        finally {
+            gate.TrySetResult();
+            await worker.StopAsync(CancellationToken.None);
+        }
     }
 
     [Fact]
