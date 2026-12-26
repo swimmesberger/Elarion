@@ -47,7 +47,7 @@ apart, the same under `elarion_catalog_journal_…`.
 - New entries are read once per node and shared by all consumers (`WatchedJournal`); a consumer that is behind reads pages of its
   own.
 - The position is moved by comparing the old one, the worker and a version. That is the rule "lock the position, then ask for
-  the keys" of ADR-0268 without a transaction around the handler: whoever moved it in between makes the move fail.
+  the keys" of ADR-0275 without a transaction around the handler: whoever moved it in between makes the move fail.
 - A slice remembers whether its private queue may have something, so a consumer without failures never asks.
 - Losses: a slice that is taken over from a dead worker runs its next entries alone, and marks each one before it runs. The
   third death with the same mark makes it dead.

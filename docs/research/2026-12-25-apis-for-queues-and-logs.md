@@ -1,14 +1,14 @@
 ---
 type: Research note
 title: "Typed APIs for a durable queue and a durable log: what developers write, and what they get wrong"
-description: "How MassTransit, Wolverine, NServiceBus, Rebus, Brighter, the Service Bus, Kafka and NATS clients, Orleans, Spring, Watermill, Cloudflare Queues, Encore and Effect declare messages, consumers, batches and tests; which mistakes each shape allows; and a complete C# proposal for the queue and the journal of ADR-0268."
+description: "How MassTransit, Wolverine, NServiceBus, Rebus, Brighter, the Service Bus, Kafka and NATS clients, Orleans, Spring, Watermill, Cloudflare Queues, Encore and Effect declare messages, consumers, batches and tests; which mistakes each shape allows; and a complete C# proposal for the queue and the journal of ADR-0275."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-25T17:45:00Z }
 status: draft
 ---
 
 # Typed APIs for a durable queue and a durable log: what developers write, and what they get wrong
 
-Question: [ADR-0268](../decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)
+Question: [ADR-0275](../decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)
 sketches a public API for a queue and a journal. What does a really good typed API for the two look like, judged by how
 developers use it? How MassTransit, Wolverine and NServiceBus store and retry work is in three earlier notes
 ([MassTransit](2026-12-16-masstransit-durable-work.md), [Wolverine](2026-12-16-wolverine-durable-work.md),
@@ -72,7 +72,7 @@ is better, but only when the message is sent [nsb-router].
 - *The stored name.* By default it is the .NET type name in MassTransit [mt-messages], Wolverine [wolverine-messages],
   NServiceBus [nsb-typedetection] and Rebus [rebus-topic]. Two copies of a type in two namespaces then do not meet:
   MassTransit does not consume the message [mt-messages].
-- *The key and its order.* ADR-0268 takes the lock for the key at the send. So the sender's side has to know the key,
+- *The key and its order.* ADR-0275 takes the lock for the key at the send. So the sender's side has to know the key,
   even when the consumer's module is not in the same assembly (inferred). Encore solves it with a type of its own: an
   `OrderedTopic` takes the key as a required second argument of `publish` [encore-pubsub].
 - *Who handles it.* A command has one consumer and an event many; NServiceBus checks the rule at run time
@@ -106,7 +106,7 @@ the type it is stated once.
 the application says otherwise [brighter-failure]. Cloudflare deletes a message after three retries unless a dead letter
 queue is configured [cf-batching]. Modulith keeps a failed publication but does not try it again on its own
 [modulith-events]. For Elarion: a throw is a failed attempt, a message out of attempts is kept, and neither can be
-switched off by leaving something out, which is what ADR-0268 says (inferred).
+switched off by leaving something out, which is what ADR-0275 says (inferred).
 
 **Control by exception costs a translation.** NServiceBus was asked for a ready exception that means "do not retry". One
 objection was that business code would then have to catch its own exceptions only to rethrow that one [nsb-6421].
@@ -183,7 +183,7 @@ for a batch as well, over `Batch<T>` [mt-batch]. **Several:** Orleans has an obs
 - The test is the one developers know: create the class, call `HandleAsync`.
 - Jobs, events and a user's own layer are then built on one shape. Moving work from a job to a queue changes one
   attribute.
-- One `Batch<T>` serves queue and journal. The failing entry of a journal becomes a queue message (ADR-0268, point 12),
+- One `Batch<T>` serves queue and journal. The failing entry of a journal becomes a queue message (ADR-0275, point 12),
   and the same class handles it as a batch of one.
 
 **Answer** (inferred): handlers. Three of the four arguments against have a smaller answer than an interface:
@@ -532,7 +532,7 @@ member; an entry type without a stored name; a name used twice; a base class as 
   prevents the call, not tried against a server.
 - **MassTransit 9 in source.** Its documentation describes v9, the source read is v8.5.13.
 - **Whether the names hold with real developers.** The verdicts rest on what the words mean elsewhere. The trial in a
-  sample that ADR-0268 asks for is still needed, now for `Batch<T>` and `[ConsumeJournal]`.
+  sample that ADR-0275 asks for is still needed, now for `Batch<T>` and `[ConsumeJournal]`.
 - **Closed hierarchies in the generator.** The compiler accepts `closed record` and the full `switch`. Whether Elarion's
   generators read the modifier through the Roslyn version they build against was not checked.
 

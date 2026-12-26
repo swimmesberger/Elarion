@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion.Testing.Sql;
 
 /// <summary>
-/// The integration events of the host under test (spec 0114, FR-012): <see cref="PublishedAsync{TEvent}"/> lists what was
+/// The integration events of the host under test (spec 0127, FR-012): <see cref="PublishedAsync{TEvent}"/> lists what was
 /// published, and <see cref="DeliverAsync"/> hands it to the <c>[ConsumeEvent]</c> consumers on the calling test.
 /// <see cref="ElarionTestFixture.Events"/>, or <see cref="TenantStoreTestFixture.EventsIn"/> for one tenant's store.
 /// </summary>

@@ -171,7 +171,7 @@ internal sealed class JsonMetadataPlanner {
             var stored = onTransport || (_jobAttribute is not null && HasAttribute(type, _jobAttribute));
             foreach (var contract in type.AllInterfaces) {
                 if (Is(contract.OriginalDefinition, _handler2)) {
-                    // A queue stores its messages one by one (ADR-0268), so a batch is no root, its message is.
+                    // A queue stores its messages one by one (ADR-0275), so a batch is no root, its message is.
                     var request = HandlerRegistrationGenerator.MessageOf(contract.TypeArguments[0]);
                     // The entries of a journal are roots where they are declared, and its own type may be abstract.
                     if (JournalRegistrationGenerator.JournalOf(request) is not null) continue;
@@ -187,7 +187,7 @@ internal sealed class JsonMetadataPlanner {
                                 yield return new Root(declared, "declared error", type, onTransport);
                 } else if (Is(contract.OriginalDefinition, _streamHandler2)) {
                     yield return new Root(contract.TypeArguments[0], "request", type, onTransport);
-                    // A stream of a journal writes the value of each item (ADR-0268), and its number as the event's id.
+                    // A stream of a journal writes the value of each item (ADR-0275), and its number as the event's id.
                     var item = contract.TypeArguments[1];
                     yield return new Root(item is INamedTypeSymbol { TypeArguments.Length: 1 } numbered && Is(numbered.OriginalDefinition, _journalItem1)
                         ? numbered.TypeArguments[0]
@@ -233,7 +233,7 @@ internal sealed class JsonMetadataPlanner {
                 }
         }
 
-        // What a journal stores (ADR-0268): each of its entry types, and its own when it is an entry itself.
+        // What a journal stores (ADR-0275): each of its entry types, and its own when it is an entry itself.
         if (type is { TypeKind: TypeKind.Class, IsAbstract: false } && _journalAttribute is not null && _journalEntryAttribute is not null
             && (HasAttribute(type, _journalEntryAttribute) || HasAttribute(type, _journalAttribute)))
             yield return new Root(type, "journal entry", type, true);

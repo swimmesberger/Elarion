@@ -47,7 +47,7 @@ for the SQL tier. That is not a burden in itself. The cost is the question every
 | In-process integration events | delivered after the commit | the same since 2026-12-17; dropped before (below) |
 | Rules on rows: `[ResourceFilter]`, `WhereAuthorized`, the point check from the same rule | built, with composition, an inverse and analyzers | nothing but the grants table, or an `IResourceAuthorizer` written by hand per type |
 | One transaction per item in a background job | `RunEachInTransactionAsync` | nothing |
-| Queue and log tables of the application | nothing any more | `Elarion.Queues` and `Elarion.Journals`, on both (**done**, [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)) |
+| Queue and log tables of the application | nothing any more | `Elarion.Queues` and `Elarion.Journals`, on both (**done**, [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)) |
 | Field-level change capture | from the change tracker | `IAuditScope.AddChange` by hand; decided, stays ([The SQL tier as the main path](sql-tier.md), 5.2) |
 | ASP.NET Core Identity | the Identity model | an EF Core context beside the session; stays (1.4) |
 
@@ -255,7 +255,7 @@ because it is referenced. Some defaults also ask whether a module uses the capab
 | Role leases, resource grants, app passwords, WebDAV, Web Push, settings | the host calls `Add…` |
 
 The outbox, which stood in this table when the page was written, is gone. `Elarion.Messaging.Journals` keeps the events in a journal and delivers them through a queue
-([ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)).
+([ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)).
 
 Merged as it is, idempotency would give every application a table and a purge worker it did not ask for. So the gate comes first: **a store registers when the application uses it.** The
 idempotency capability exists and its default does not read it. The delivery of events needs a new one, recorded for a
@@ -273,11 +273,11 @@ database brings.**
 | Move | Packages | Change |
 |---|---|---|
 | Idempotency, the audit trail, role leases and resource grants move into `Elarion.Sql.PostgreSql` | 4 → 0 | −4 |
-| `Elarion.Messaging.Outbox` goes; `Elarion.Messaging.Journals` delivers the events on the journal and the queue (**done**, ADR-0268) | 1 → 1 | 0 |
+| `Elarion.Messaging.Outbox` goes; `Elarion.Messaging.Journals` delivers the events on the journal and the queue (**done**, ADR-0275) | 1 → 1 | 0 |
 | Agent sessions, app passwords, WebDAV, Web Push and the settings store move into `Elarion.Agents`, `Elarion.AppPasswords`, `Elarion.WebDav`, `Elarion.WebPush`, `Elarion.Settings` | 10 → 5 | −5 |
 | `Elarion.EntityFrameworkCore` takes in the unit of work, migrations, change capture and row rules; all need EF Core and nothing more | 5 → 1 | −4 |
 | `Elarion.BulkOperations.PostgreSql` goes into `Elarion.EntityFrameworkCore.BulkOperations` ([ADR-0249](decisions/0249-the-bulk-verbs-use-ef-core-s-words-in-a-shape-of-their-own-in-one-package-that-stands-alone.md)) | 2 → 1 | −1 |
-| `Elarion.EntityFrameworkCore.LeasedWork` goes, because queues replace it (**done**, ADR-0268) | 1 → 0 | −1 |
+| `Elarion.EntityFrameworkCore.LeasedWork` goes, because queues replace it (**done**, ADR-0275) | 1 → 0 | −1 |
 | `Elarion.Scheduling.PostgreSql` goes and `Elarion.Jobs` comes, as the jobs branch plans | 1 → 1 | 0 |
 | **Total** | 87 → 71 | **−16** |
 

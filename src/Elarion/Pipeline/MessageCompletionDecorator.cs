@@ -5,7 +5,7 @@ using Elarion.Queues;
 namespace Elarion.Pipeline;
 
 /// <summary>
-/// The completion stage of a queue (ADR-0268): after the handler a queue dispatched succeeded, it ends the messages in the
+/// The completion stage of a queue (ADR-0275): after the handler a queue dispatched succeeded, it ends the messages in the
 /// handler's own transaction, so the effect and the end commit together.
 /// </summary>
 /// <remarks>

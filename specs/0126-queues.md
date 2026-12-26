@@ -1,11 +1,11 @@
 ---
 type: Specification
-title: "Spec 0112: queues"
+title: "Spec 0126: queues"
 description: "A type marked [Queue] is a message that is sent in the caller's transaction and handled by an ordinary handler, one by one or in batches; keys, order, limits, retries, dead messages and an untyped API for layers make it the primitive durable jobs, events, workflows and durable objects are built on."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-25T18:00:00Z }
 status: draft
 ---
-# Spec 0112: queues
+# Spec 0126: queues
 
 ## Intent
 
@@ -14,7 +14,7 @@ an application that has many small messages and needs no history pays for a reco
 message and one transaction per message. After this change a developer marks a type with `[Queue]`, sends it with
 `IQueue<T>` and writes an `IHandler<T>` or an `IHandler<Batch<T>>`. Jobs keep their API and become a layer on the
 queue's public API, as any other package can be
-([ADR-0268](../docs/decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)).
+([ADR-0275](../docs/decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)).
 
 ```csharp
 [Queue("media.make-thumbnail", Key = nameof(ImageId), InOrder = true)]
@@ -176,4 +176,4 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
 
 ## Decisions
 
-- [ADR-0268](../docs/decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md).
+- [ADR-0275](../docs/decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md).

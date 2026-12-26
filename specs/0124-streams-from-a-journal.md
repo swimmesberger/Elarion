@@ -88,6 +88,6 @@ endpoints.MapGet("orders/{orderId}/stream", static (Guid orderId) =>
 
 ## Decisions
 
-- [ADR-0268](../docs/decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), "What the
+- [ADR-0275](../docs/decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), "What the
   other packages gain".
 - [ADR-0052](../docs/decisions/0052-ordered-streams.md), amended: the sequencer of a stream may be a journal.

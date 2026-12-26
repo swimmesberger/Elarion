@@ -7,7 +7,7 @@ using Elarion.StoredErrorJson;
 namespace Elarion.Jobs;
 
 /// <summary>
-/// The record of a job: what a caller enqueued and what an operator sees (ADR-0268, point 12). Its message, which has the
+/// The record of a job: what a caller enqueued and what an operator sees (ADR-0275, point 12). Its message, which has the
 /// same id, says whether it waits or runs, when it is due and which attempt it is; the record gets that when the job ends.
 /// </summary>
 [SqlRecord("elarion_jobs")]

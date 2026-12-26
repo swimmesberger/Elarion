@@ -669,7 +669,7 @@ Steps 3, 4, 5 and 6 are independent of each other. Step 7 needs step 5; step 9 n
   directory, which the host implements once. What a module needs beyond names and groups (a worker's contract, a
   picker that searches people) stays a required port of its own.
 - Whether integration events between packaged modules need target groups of their own. Answered by
-  [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md): the publisher
+  [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md): the publisher
   knows no consumer, and each consumer reads the event from a position of its own.
 - Whether a module's README is generated from its contract: its required ports, extension points, settings and
   permissions.

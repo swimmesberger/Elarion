@@ -14,7 +14,7 @@ using SentOutcome = Elarion.Abstractions.Queues.EnqueueOutcome;
 namespace Elarion.Jobs;
 
 /// <summary>
-/// The application's <see cref="IJobs"/> on the queue (ADR-0221, ADR-0268): a job is a message, which waits, runs and is
+/// The application's <see cref="IJobs"/> on the queue (ADR-0221, ADR-0275): a job is a message, which waits, runs and is
 /// retried, and a record with the same id, which holds the command and says how the job ended. An enqueue, a cancel and a
 /// retry inside a unit of work run in its transaction and take effect when it commits; outside one each is stored when the
 /// call returns.

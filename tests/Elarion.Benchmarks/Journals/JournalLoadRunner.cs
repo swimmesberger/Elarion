@@ -16,7 +16,7 @@ using Testcontainers.PostgreSql;
 namespace Elarion.Benchmarks.Journals;
 
 /// <summary>
-/// The journal (ADR-0268) with real workers on a PostgreSQL that syncs its commits: what is left after nodes die, what idle
+/// The journal (ADR-0275) with real workers on a PostgreSQL that syncs its commits: what is left after nodes die, what idle
 /// nodes ask the database, the rate, and the time from a commit to the consumer (not BenchmarkDotNet; Testcontainers).
 /// <code>
 ///   dotnet run --project tests/Elarion.Benchmarks -c Release -- journal-run crash [count] [kill every ms] [handler ms]

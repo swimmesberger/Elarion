@@ -88,7 +88,7 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
     }
 
     [Fact]
-    public void Spec0114_FR004_AConsumer_RunsInTheTransactionOfItsMessage_AndInTheInboxOtherwise() {
+    public void Spec0127_FR004_AConsumer_RunsInTheTransactionOfItsMessage_AndInTheInboxOtherwise() {
         var consumer = Generated(Run(Preamble + "namespace Sample.App {\n" + Handlers + "\n}"), "OnShipped");
 
         const string message = "if (sp.GetService<global::Elarion.Abstractions.Queues.IMessageContext>() is { MessageId: not null })";
@@ -101,7 +101,7 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
     }
 
     [Fact]
-    public void Spec0114_FR004_AConsumerWithoutATransaction_HasNoTransactionStage_AndKeepsItsInbox() {
+    public void Spec0127_FR004_AConsumerWithoutATransaction_HasNoTransactionStage_AndKeepsItsInbox() {
         var result = Run(Preamble + "namespace Sample.App {\n" + Handlers + """
 
             [NoTransaction]

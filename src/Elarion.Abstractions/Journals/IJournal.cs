@@ -1,6 +1,6 @@
 namespace Elarion.Abstractions.Journals;
 
-/// <summary>Appends the entries of one journal (ADR-0268).</summary>
+/// <summary>Appends the entries of one journal (ADR-0275).</summary>
 /// <remarks>
 /// An entry is written on the scope's SQL session, so it commits or rolls back with the caller's other writes. It gets its
 /// number after the commit.

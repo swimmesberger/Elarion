@@ -56,7 +56,7 @@ public static class JobsServiceCollectionExtensions {
         services.AddElarionJson();
         services.AddElarionJobContext();
         services.TryAddSingleton(TimeProvider.System);
-        // A job is a message (ADR-0268): a host that registered the queue itself, with its own options, keeps it.
+        // A job is a message (ADR-0275): a host that registered the queue itself, with its own options, keeps it.
         if (services.All(static d => d.ServiceType != typeof(IQueueStore))) services.AddElarionQueues(configuration);
         services.TryAddSingleton<JobRetryPolicies>();
         services.TryAddSingleton<JobEndings>();

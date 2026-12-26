@@ -151,7 +151,7 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 - **FR-001**: `[Workflow(name)]` on a class that implements `IWorkflow<TInput>` MUST declare a workflow of that name,
   and the build MUST refuse two workflows of one name and a workflow class with a constructor that takes parameters.
 - **FR-002**: A host that references `Elarion.Workflows` MUST advance runs as messages of its queues
-  ([spec 0112](0112-queues.md)) in the database of its durable jobs, never two advances of one run at a time, and a
+  ([spec 0126](0126-queues.md)) in the database of its durable jobs, never two advances of one run at a time, and a
   host without the package MUST have no table of workflows.
 - **FR-003**: Workflows MUST work on PostgreSQL and on SQLite.
 - **FR-004**: `[Workflow]` MUST take `Aliases`, and a run stored under a former name MUST go on with the class.
@@ -310,7 +310,7 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 ## Decisions
 
 - [Durable work](../docs/durable-work.md), section 5: the design, and why replay was chosen over a stored position.
-- [ADR-0268](../docs/decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md): a run
+- [ADR-0275](../docs/decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md): a run
   goes on by a message of a queue, and uses jobs through their public API.
 - An ADR for workflows is written with the first pull request: replay with handler-only steps, the stalled run, and
   the stored position as the fallback when the analyzers prove not dependable.

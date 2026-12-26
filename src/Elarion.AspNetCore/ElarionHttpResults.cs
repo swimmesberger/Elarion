@@ -134,7 +134,7 @@ public static class ElarionHttpResults {
     }
 
     /// <summary>
-    /// Returns a lazy SSE result for a stream handler that reads a journal (<see cref="IJournalReader{T}"/>, ADR-0268). Each
+    /// Returns a lazy SSE result for a stream handler that reads a journal (<see cref="IJournalReader{T}"/>, ADR-0275). Each
     /// value is an event whose <c>id:</c> is its number, so a browser that reconnects, to whatever node, goes on behind the
     /// last one it got.
     /// </summary>

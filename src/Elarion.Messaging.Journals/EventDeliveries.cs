@@ -8,7 +8,7 @@ using Elarion.Abstractions.Serialization;
 namespace Elarion.Messaging.Journals;
 
 /// <summary>
-/// The consumers of integration events as handlers of the queue <see cref="Queue"/> (spec 0114): the queue runs, retries and
+/// The consumers of integration events as handlers of the queue <see cref="Queue"/> (spec 0127): the queue runs, retries and
 /// keeps each delivery by its own rules, and a handler's transaction ends it.
 /// </summary>
 internal sealed class EventDeliveries(EventCatalog events, IElarionJsonSerialization json) : IQueueHandlerSource {

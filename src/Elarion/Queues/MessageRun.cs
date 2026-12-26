@@ -4,7 +4,7 @@ using Elarion.Abstractions.Queues;
 namespace Elarion.Queues;
 
 /// <summary>
-/// The scoped <see cref="IMessageContext"/> (ADR-0268): it answers "no message" until a queue starts a run in its scope.
+/// The scoped <see cref="IMessageContext"/> (ADR-0275): it answers "no message" until a queue starts a run in its scope.
 /// Called by a queue's worker; an application injects <see cref="IMessageContext"/>.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]

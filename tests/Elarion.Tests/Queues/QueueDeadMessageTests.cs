@@ -11,13 +11,13 @@ using Xunit;
 
 namespace Elarion.Tests.Queues;
 
-/// <summary>What happens about a message that is dead (spec 0112, FR-023), and about what keeps the table from being cleaned.</summary>
+/// <summary>What happens about a message that is dead (spec 0126, FR-023), and about what keeps the table from being cleaned.</summary>
 [Trait("Category", "Integration")]
 public sealed class QueueDeadMessageTests(QueueFixture fixture) : IClassFixture<QueueFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Spec0112_FR023_TheHandlerOfDeadMessages_GetsEachDeathOnce_AsAMessageOfItsOwn() {
+    public async Task Spec0126_FR023_TheHandlerOfDeadMessages_GetsEachDeathOnce_AsAMessageOfItsOwn() {
         await using var test = await fixture.StartAsync();
         var refused = 0;
         test.Script.Behavior = async call => {
@@ -42,7 +42,7 @@ public sealed class QueueDeadMessageTests(QueueFixture fixture) : IClassFixture<
     }
 
     [Fact]
-    public async Task Spec0112_FR023_AMessageThatDiesWithItsWorker_ReachesItsHandlerToo() {
+    public async Task Spec0126_FR023_AMessageThatDiesWithItsWorker_ReachesItsHandlerToo() {
         await using var test = await fixture.StartAsync(start: false);
         var sent = await test.SendAsync(new FragileMessage("lost", 1));
         for (var worker = 0; worker < 2; worker++) {
@@ -62,7 +62,7 @@ public sealed class QueueDeadMessageTests(QueueFixture fixture) : IClassFixture<
     }
 
     [Fact]
-    public async Task Spec0112_FR023_ACancelledMessage_IsNoDeadOne() {
+    public async Task Spec0126_FR023_ACancelledMessage_IsNoDeadOne() {
         await using var test = await fixture.StartAsync(start: false);
         var sent = await test.SendAsync(new FragileMessage("gone", 1));
         await using (var scope = test.Host.CreateScope()) Assert.Equal(MessageChange.Made, await scope.Get<IQueueStore>().CancelAsync(sent.Id, Ct));
@@ -92,7 +92,7 @@ public sealed class QueueDeadMessageTests(QueueFixture fixture) : IClassFixture<
     }
 
     [Fact]
-    public async Task Spec0112_FR004_OverdueMessagesNobodyHandles_AreLoggedOnce_ByName() {
+    public async Task Spec0126_FR004_OverdueMessagesNobodyHandles_AreLoggedOnce_ByName() {
         await using var test = await fixture.StartAsync(start: false);
         var logs = new JobLogs();
         var store = await StoreWorkerAsync(test, logs);

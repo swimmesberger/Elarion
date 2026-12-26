@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Durable integration events for Elarion (ADR-0268): a publish appends one entry to a journal in the caller's transaction, and each consumer gets the event as a message of its own, with its own retries, on the application's own database.</Description>
+    <Description>Durable integration events for Elarion (ADR-0275): a publish appends one entry to a journal in the caller's transaction, and each consumer gets the event as a message of its own, with its own retries, on the application's own database.</Description>
     <PackageTags>elarion;events;integration-events;outbox;messaging;journal;postgresql;sqlite;dotnet</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>

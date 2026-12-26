@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0132: A request brings a leased work row's next run forward in one guarded statement"
 description: "BringForwardAsync makes recurring leased work rows due at the earliest time a minimum spacing after their last attempt allows, never later than they were due and never while they back off."
 status: deprecated
-superseded_by: 0268
+superseded_by: 0275
 ---
 # ADR-0132: A request brings a leased work row's next run forward in one guarded statement
 
-- Status: Superseded by [ADR-0268](0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 14:
+- Status: Superseded by [ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 14:
   a waiting message is brought forward by its key (was Accepted, implemented 2026-12-02)
 - Date: 2026-12-02
 - Related: [ADR-0073](0073-leased-work-rows.md) (leased work rows)

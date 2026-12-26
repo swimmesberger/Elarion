@@ -6,7 +6,7 @@ using Elarion.WorkerStores;
 namespace Elarion.Journals;
 
 /// <summary>
-/// Numbers what was appended (ADR-0268, point 15), begins and drops the parts the entries are kept in, and writes the rows of
+/// Numbers what was appended (ADR-0275, point 15), begins and drops the parts the entries are kept in, and writes the rows of
 /// the journals and consumers this build knows. Every method runs in the transaction of its caller.
 /// </summary>
 /// <remarks>

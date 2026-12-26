@@ -1,7 +1,7 @@
 namespace Elarion.Abstractions.Journals;
 
 /// <summary>
-/// Reads a journal as a stream (ADR-0268): from a position on, and then what is appended. It keeps no position; the caller
+/// Reads a journal as a stream (ADR-0275): from a position on, and then what is appended. It keeps no position; the caller
 /// does. A handler that works on every entry once is a consumer (<see cref="ConsumeJournalAttribute"/>) instead.
 /// </summary>
 /// <remarks>

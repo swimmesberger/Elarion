@@ -15,7 +15,7 @@ using Microsoft.Extensions.Options;
 namespace Elarion.Queues;
 
 /// <summary>
-/// Runs the messages of every queue on this node (ADR-0268), in every store the node serves. It claims what is due for a
+/// Runs the messages of every queue on this node (ADR-0275), in every store the node serves. It claims what is due for a
 /// free place, sends it to its handler, and ends it in the handler's transaction; a lease per store tells the other nodes
 /// that it lives.
 /// </summary>

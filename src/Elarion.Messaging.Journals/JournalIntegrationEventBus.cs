@@ -5,7 +5,7 @@ using Elarion.Abstractions.Serialization;
 namespace Elarion.Messaging.Journals;
 
 /// <summary>
-/// The <see cref="IIntegrationEventBus"/> of a host with journals (spec 0114): a publish appends one entry on the scope's SQL
+/// The <see cref="IIntegrationEventBus"/> of a host with journals (spec 0127): a publish appends one entry on the scope's SQL
 /// session, whoever consumes it, so the event commits or rolls back with the publisher's work.
 /// </summary>
 internal sealed class JournalIntegrationEventBus(EventCatalog events, IJournalStore journals, IElarionJsonSerialization json, TimeProvider time)

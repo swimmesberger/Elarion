@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Elarion.Tests.Queues;
 
-/// <summary>Keys, their order, and one waiting message per key (spec 0112), on a real PostgreSQL.</summary>
+/// <summary>Keys, their order, and one waiting message per key (spec 0126), on a real PostgreSQL.</summary>
 [Trait("Category", "Integration")]
 public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -18,7 +18,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     // ---- One at a time ----------------------------------------------------------------------------
 
     [Fact]
-    public async Task Spec0112_FR017_MessagesOfOneKey_NeverRunBesideEachOther_OnTwoNodes() {
+    public async Task Spec0126_FR017_MessagesOfOneKey_NeverRunBesideEachOther_OnTwoNodes() {
         await using var test = await fixture.StartAsync(start: false);
         await using var peer = fixture.CreatePeer(test.Host);
         var running = new ConcurrentDictionary<Guid, int>();
@@ -53,7 +53,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
-    public async Task Spec0112_FR017_ABatch_HoldsOneMessageOfAKey() {
+    public async Task Spec0126_FR017_ABatch_HoldsOneMessageOfAKey() {
         await using var test = await fixture.StartAsync(start: false);
         await using (var scope = test.Host.CreateScope())
             await scope.Get<IQueue<KeyedBatchMessage>>().EnqueueManyAsync(
@@ -69,7 +69,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     // ---- In order ---------------------------------------------------------------------------------
 
     [Fact]
-    public async Task Spec0112_FR018_MessagesOfAKey_RunInTheOrderOfTheirCommits_OnTwoNodes() {
+    public async Task Spec0126_FR018_MessagesOfAKey_RunInTheOrderOfTheirCommits_OnTwoNodes() {
         await using var test = await fixture.StartAsync();
         await using var peer = fixture.CreatePeer(test.Host);
         var other = peer.Services.GetRequiredService<QueueWorker>();
@@ -95,7 +95,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
-    public async Task Spec0112_FR018_AMessageSentFirstButCommittedLast_RunsLast() {
+    public async Task Spec0126_FR018_AMessageSentFirstButCommittedLast_RunsLast() {
         await using var test = await fixture.StartAsync(start: false);
         await using (var early = test.Host.CreateScope()) {
             await using var unit = await early.UnitOfWork.BeginAsync(default, Ct);
@@ -114,7 +114,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
-    public async Task Spec0112_FR018_ADeadMessage_HoldsItsKeyBack_UntilItIsSentAgainOrSkipped() {
+    public async Task Spec0126_FR018_ADeadMessage_HoldsItsKeyBack_UntilItIsSentAgainOrSkipped() {
         await using var test = await fixture.StartAsync(start: false);
         test.Script.Behavior = static call => call.Numbers[0] is 1 or 3 && call.Attempt == 1
             ? Task.FromResult<Result>(AppError.BusinessRule("not yet"))
@@ -142,7 +142,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
-    public async Task Spec0112_FR018_AWaitingRetry_HoldsTheLaterOnesBack() {
+    public async Task Spec0126_FR018_AWaitingRetry_HoldsTheLaterOnesBack() {
         await using var test = await fixture.StartAsync(start: false);
         test.Script.Behavior = static call => call.Numbers[0] == 1 && call.Attempt == 1
             ? throw new TimeoutException("once")
@@ -155,7 +155,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
-    public async Task Spec0112_FR018_AQueueThatGoesOn_RunsTheNext_AndADeadOneSentAgainGoesBehind() {
+    public async Task Spec0126_FR018_AQueueThatGoesOn_RunsTheNext_AndADeadOneSentAgainGoesBehind() {
         await using var test = await fixture.StartAsync(start: false);
         test.Script.Behavior = static call => Task.FromResult<Result>(call.Numbers[0] == 1 ? AppError.BusinessRule("no") : Result.Success());
         var first = await test.SendAsync(new GoesOnMessage("on", 1));
@@ -178,7 +178,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     [Theory]
     [InlineData(IsolationLevel.RepeatableRead)]
     [InlineData(IsolationLevel.Serializable)]
-    public async Task Spec0112_FR018_AMessageSentAboveReadCommitted_IsNotLeftBehind(IsolationLevel isolation) {
+    public async Task Spec0126_FR018_AMessageSentAboveReadCommitted_IsNotLeftBehind(IsolationLevel isolation) {
         await using var test = await fixture.StartAsync(start: false);
         await using (var scope = test.Host.CreateScope()) {
             await using var unit = await scope.UnitOfWork.BeginAsync(new UnitOfWorkOptions { IsolationLevel = isolation }, Ct);
@@ -198,7 +198,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     // ---- One waiting message ----------------------------------------------------------------------
 
     [Fact]
-    public async Task Spec0112_FR008_Keep_LeavesTheWaitingMessage_AtTheEarlierTime() {
+    public async Task Spec0126_FR008_Keep_LeavesTheWaitingMessage_AtTheEarlierTime() {
         await using var test = await fixture.StartAsync(start: false);
         var tomorrow = DateTimeOffset.UtcNow.AddDays(1);
         var first = await test.SendAsync(new KeepMessage("a", 1), tomorrow);
@@ -216,7 +216,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
-    public async Task Spec0112_FR008_Replace_TakesTheNewMessage_AlsoUnderConcurrentSends() {
+    public async Task Spec0126_FR008_Replace_TakesTheNewMessage_AlsoUnderConcurrentSends() {
         await using var test = await fixture.StartAsync(start: false);
         var sent = await Task.WhenAll(Enumerable.Range(0, 20).Select(number => test.SendAsync(new ReplaceMessage("a", number))));
 
@@ -230,7 +230,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
-    public async Task Spec0112_FR008_AMessageSentWhileOneRuns_RunsAfterIt() {
+    public async Task Spec0126_FR008_AMessageSentWhileOneRuns_RunsAfterIt() {
         await using var test = await fixture.StartAsync();
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         test.Script.Behavior = async call => {
@@ -248,7 +248,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
-    public async Task Spec0112_FR008_AMessageThatWouldWaitAgain_EndsWhileANewerOneWaits() {
+    public async Task Spec0126_FR008_AMessageThatWouldWaitAgain_EndsWhileANewerOneWaits() {
         await using var test = await fixture.StartAsync();
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         test.Script.Behavior = async call => {
@@ -266,7 +266,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
-    public async Task Spec0112_FR008_AMessageOfAFormerNameThatWouldWaitAgain_EndsWhileANewerOneWaits() {
+    public async Task Spec0126_FR008_AMessageOfAFormerNameThatWouldWaitAgain_EndsWhileANewerOneWaits() {
         await using var test = await fixture.StartAsync();
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         test.Script.Behavior = async call => {
@@ -288,7 +288,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
-    public async Task Spec0112_FR008_ADeadMessage_IsNotSentAgain_WhileANewerOneWaits() {
+    public async Task Spec0126_FR008_ADeadMessage_IsNotSentAgain_WhileANewerOneWaits() {
         await using var test = await fixture.StartAsync();
         test.Script.Behavior = static _ => Task.FromResult<Result>(AppError.BusinessRule("no"));
         var dead = await test.SendAsync(new KeepMessage("a", 1));
@@ -305,7 +305,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
-    public async Task Spec0112_FR008_AMessageUnderAFormerName_IsTheOneThatWaits() {
+    public async Task Spec0126_FR008_AMessageUnderAFormerName_IsTheOneThatWaits() {
         await using var test = await fixture.StartAsync(start: false);
         var old = Guid.CreateVersion7();
         await using (var scope = test.Host.CreateScope())
@@ -318,7 +318,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
-    public async Task Spec0112_FR024_ALayer_FindsTheMessagesOfAKey_UnderEveryNameOfTheirConsumer() {
+    public async Task Spec0126_FR024_ALayer_FindsTheMessagesOfAKey_UnderEveryNameOfTheirConsumer() {
         await using var test = await fixture.StartAsync(start: false);
         await using var scope = test.Host.CreateScope();
         var store = scope.Get<IQueueStore>();
@@ -336,7 +336,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
-    public async Task Spec0112_FR009_AKey_IsBroughtForward_AndNeverPutOff() {
+    public async Task Spec0126_FR009_AKey_IsBroughtForward_AndNeverPutOff() {
         await using var test = await fixture.StartAsync();
         var key = Guid.CreateVersion7();
         var tomorrow = DateTimeOffset.UtcNow.AddDays(1);
@@ -357,7 +357,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
-    public async Task Spec0112_FR009_BringingForward_RollsBackWithTheCaller() {
+    public async Task Spec0126_FR009_BringingForward_RollsBackWithTheCaller() {
         await using var test = await fixture.StartAsync(start: false);
         var key = Guid.CreateVersion7();
         var tomorrow = DateTimeOffset.UtcNow.AddDays(1);
@@ -372,7 +372,7 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
-    public async Task Spec0112_FR009_AMessageThatWaitsForItsRetry_IsBroughtForward_AndKeepsItsAttempts() {
+    public async Task Spec0126_FR009_AMessageThatWaitsForItsRetry_IsBroughtForward_AndKeepsItsAttempts() {
         await using var test = await fixture.StartAsync(configure: static options => options.RetryDelay = static _ => TimeSpan.FromDays(1));
         var key = Guid.CreateVersion7();
         test.Script.Behavior = static call => Task.FromResult<Result>(

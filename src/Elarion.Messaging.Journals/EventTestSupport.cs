@@ -5,7 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Messaging.Journals;
 
-/// <summary>The bus's side of the test support (spec 0114, FR-012): the journal's and the queue's, for events alone.</summary>
+/// <summary>The bus's side of the test support (spec 0127, FR-012): the journal's and the queue's, for events alone.</summary>
 internal sealed class EventTestSupport(IServiceProvider services, EventCatalog events) : IEventTestSupport {
     /// <inheritdoc />
     public async Task<IReadOnlyList<PublishedEvent>> ListAsync(IServiceProvider scope, Type eventType, CancellationToken ct) {

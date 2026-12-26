@@ -75,6 +75,6 @@ public sealed class OrderFulfillmentActor(IActorContext<Guid> context) {
 
 ## Decisions
 
-- [ADR-0268](../docs/decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), "What the
+- [ADR-0275](../docs/decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), "What the
   other packages gain".
 - [ADR-0046](../docs/decisions/0046-actor-event-consumers.md), amended.

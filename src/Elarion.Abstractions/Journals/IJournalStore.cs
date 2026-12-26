@@ -1,7 +1,7 @@
 namespace Elarion.Abstractions.Journals;
 
 /// <summary>
-/// The untyped side of the journal (ADR-0268), for a package that builds a layer on it. A call runs on the scope's SQL
+/// The untyped side of the journal (ADR-0275), for a package that builds a layer on it. A call runs on the scope's SQL
 /// session.
 /// </summary>
 /// <remarks>

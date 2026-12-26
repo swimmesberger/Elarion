@@ -9,14 +9,14 @@ using Xunit;
 
 namespace Elarion.Tests.Queues;
 
-/// <summary>What a package that builds a layer on the queue can ask of it (spec 0112, FR-015, FR-024, FR-031 to FR-036).</summary>
+/// <summary>What a package that builds a layer on the queue can ask of it (spec 0126, FR-015, FR-024, FR-031 to FR-036).</summary>
 [Trait("Category", "Integration")]
 public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueFixture> {
     private const string Name = "layer.work";
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Spec0112_FR032_AConsumer_HasItsOwnRetryDelay_AndLearnsThatItsMessageWaitsAgain() {
+    public async Task Spec0126_FR032_AConsumer_HasItsOwnRetryDelay_AndLearnsThatItsMessageWaitsAgain() {
         var layer = new Layer(static _ => AppError.Internal("busy", "layer.busy")) { RetryDelay = static failures => TimeSpan.FromHours(failures) };
         await using var test = await StartAsync(layer);
         var id = await SendAsync(test);
@@ -33,7 +33,7 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR032_AMessagePostponedLongerThanItsConsumerAllows_IsDead_AndSaysHowLongItWaited() {
+    public async Task Spec0126_FR032_AMessagePostponedLongerThanItsConsumerAllows_IsDead_AndSaysHowLongItWaited() {
         var layer = new Layer(static _ => AppError.RetryAfter(TimeSpan.FromHours(2), "The printer is warm.")) { MaxPostponed = TimeSpan.FromHours(3) };
         await using var test = await StartAsync(layer);
         var id = await SendAsync(test);
@@ -55,7 +55,7 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Spec0112_FR015_AMessageCutOffByTheEndOfItsHost_RunsAgain_UnlessItsConsumerSaysNo(bool again) {
+    public async Task Spec0126_FR015_AMessageCutOffByTheEndOfItsHost_RunsAgain_UnlessItsConsumerSaysNo(bool again) {
         var started = new TaskCompletionSource();
         var layer = new Layer(async (_, ct) => {
             started.TrySetResult();
@@ -81,7 +81,7 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR015_ALostAttempt_DoesNotCountAsAFailedOne() {
+    public async Task Spec0126_FR015_ALostAttempt_DoesNotCountAsAFailedOne() {
         var layer = new Layer(static _ => AppError.Internal("no")) { MaxAttempts = 1 };
         await using var test = await StartAsync(layer, start: false);
         var id = await SendAsync(test);
@@ -95,7 +95,7 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR031_ARunWhoseMessageWasTakenOver_MayNotGoOnWriting() {
+    public async Task Spec0126_FR031_ARunWhoseMessageWasTakenOver_MayNotGoOnWriting() {
         var refused = new TaskCompletionSource<Exception?>();
         var layer = new Layer(async (services, ct) => {
             var message = services.GetRequiredService<IMessageContext>();
@@ -123,7 +123,7 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR033_MergesOfConcurrentSenders_AreAllInTheOneWaitingMessage() {
+    public async Task Spec0126_FR033_MergesOfConcurrentSenders_AreAllInTheOneWaitingMessage() {
         await using var test = await StartAsync(new Layer(static _ => null), start: false);
         var outcomes = await Task.WhenAll(Enumerable.Range(1, 12).Select(async number => {
             await using var scope = test.Host.CreateScope();
@@ -138,7 +138,7 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR034_Messages_AreListedNewestFirstPageByPage_AndCounted() {
+    public async Task Spec0126_FR034_Messages_AreListedNewestFirstPageByPage_AndCounted() {
         await using var test = await StartAsync(new Layer(static _ => null), start: false);
         var ids = new List<Guid>();
         for (var i = 0; i < 5; i++) ids.Add(await SendAsync(test, i % 2 == 0 ? "even" : "odd"));
@@ -162,7 +162,7 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR024_OnlyAWaitingMessage_IsCancelledAsOne() {
+    public async Task Spec0126_FR024_OnlyAWaitingMessage_IsCancelledAsOne() {
         await using var test = await StartAsync(new Layer(static _ => null), start: false);
         var id = await SendAsync(test);
         await using var scope = test.Host.CreateScope();
@@ -195,7 +195,7 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR035_AMessageThatFailedAlready_WaitsForItsNextAttempt_WithTheOnesBehindIt() {
+    public async Task Spec0126_FR035_AMessageThatFailedAlready_WaitsForItsNextAttempt_WithTheOnesBehindIt() {
         var layer = new Layer(static _ => null) { RetryDelay = static failures => TimeSpan.FromHours(failures) };
         await using var test = await StartAsync(layer);
         var (failed, later) = (InOrder("k") with { Failure = AppError.Internal("busy", "layer.busy"), FailedAttempts = 2 }, InOrder("k"));
@@ -216,7 +216,7 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
     [InlineData(false, false, false)]
     [InlineData(false, true, true)]
     [InlineData(true, false, true)]
-    public async Task Spec0112_FR035_AMessageWhoseFailureIsFinal_IsDeadAtOnce_AndItsLayerIsTold(bool lastAttempt, bool goOn, bool keepDead) {
+    public async Task Spec0126_FR035_AMessageWhoseFailureIsFinal_IsDeadAtOnce_AndItsLayerIsTold(bool lastAttempt, bool goOn, bool keepDead) {
         var layer = new Layer(static _ => null) { MaxAttempts = 3, KeepDead = keepDead };
         await using var test = await StartAsync(layer);
         var failed = InOrder("k") with {
@@ -238,7 +238,7 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR036_TheKeysOfAName_AreFound_WhateverTheStateOfTheirMessages() {
+    public async Task Spec0126_FR036_TheKeysOfAName_AreFound_WhateverTheStateOfTheirMessages() {
         await using var test = await StartAsync(new Layer(static _ => null), start: false);
         await SendAsync(test, "waits");
         await SendAsync(test, "former");
@@ -253,7 +253,7 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR036_EveryMessageOfAName_IsRemoved_AndItsLayerIsTold() {
+    public async Task Spec0126_FR036_EveryMessageOfAName_IsRemoved_AndItsLayerIsTold() {
         var layer = new Layer(static _ => null) { KeepDead = true };
         await using var test = await StartAsync(layer, start: false);
         await SendAsync(test);
@@ -266,7 +266,7 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR036_ARunningMessageThatIsRemoved_DoesNotCommit() {
+    public async Task Spec0126_FR036_ARunningMessageThatIsRemoved_DoesNotCommit() {
         var started = new TaskCompletionSource();
         var goOn = new TaskCompletionSource();
         await using var test = await fixture.StartAsync();

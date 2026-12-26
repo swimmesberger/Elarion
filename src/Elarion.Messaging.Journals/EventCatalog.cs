@@ -7,7 +7,7 @@ using Elarion.Abstractions.Messaging;
 namespace Elarion.Messaging.Journals;
 
 /// <summary>
-/// How event types are stored, and the composed consumers of integration events (spec 0114). An event type is an entry of the
+/// How event types are stored, and the composed consumers of integration events (spec 0127). An event type is an entry of the
 /// journal it is declared in, or of <see cref="Journal"/>.
 /// </summary>
 internal sealed class EventCatalog {

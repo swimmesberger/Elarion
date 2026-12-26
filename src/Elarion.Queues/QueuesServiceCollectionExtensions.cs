@@ -13,7 +13,7 @@ using Microsoft.Extensions.Options;
 // ReSharper disable once CheckNamespace
 namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>DI registration for the queues (ADR-0268).</summary>
+/// <summary>DI registration for the queues (ADR-0275).</summary>
 public static class QueuesServiceCollectionExtensions {
     /// <summary>
     /// Registers <see cref="IQueue{T}"/>, <see cref="IQueueStore"/>, <see cref="IQueueControl"/>, the queue's tables as a

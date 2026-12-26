@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Elarion.Tests.Queues;
 
-/// <summary>Stopping a message that runs, and a layer that keeps no dead ones (spec 0112, FR-024, FR-025, FR-030).</summary>
+/// <summary>Stopping a message that runs, and a layer that keeps no dead ones (spec 0126, FR-024, FR-025, FR-030).</summary>
 [Trait("Category", "Integration")]
 public sealed class QueueCancelTests(QueueFixture fixture) : IClassFixture<QueueFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -16,7 +16,7 @@ public sealed class QueueCancelTests(QueueFixture fixture) : IClassFixture<Queue
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Spec0112_FR030_ARunningMessage_IsAskedToStop_AndEndsAsCancelled(bool fromAnotherNode) {
+    public async Task Spec0126_FR030_ARunningMessage_IsAskedToStop_AndEndsAsCancelled(bool fromAnotherNode) {
         await using var test = await fixture.StartAsync();
         await using var peer = fixture.CreatePeer(test.Host);
         var started = new TaskCompletionSource();
@@ -43,7 +43,7 @@ public sealed class QueueCancelTests(QueueFixture fixture) : IClassFixture<Queue
     [Theory]
     [InlineData(true, "succeeded")]
     [InlineData(false, "cancelled")]
-    public async Task Spec0112_FR030_AHandlerThatDoesNotStop_DecidesTheEndByASuccessOnly(bool succeeds, string state) {
+    public async Task Spec0126_FR030_AHandlerThatDoesNotStop_DecidesTheEndByASuccessOnly(bool succeeds, string state) {
         await using var test = await fixture.StartAsync();
         var started = new TaskCompletionSource();
         var goOn = new TaskCompletionSource();
@@ -66,7 +66,7 @@ public sealed class QueueCancelTests(QueueFixture fixture) : IClassFixture<Queue
     }
 
     [Fact]
-    public async Task Spec0112_FR030_AMessageOfABatch_IsNotTriedAgain_AndTheOthersAre() {
+    public async Task Spec0126_FR030_AMessageOfABatch_IsNotTriedAgain_AndTheOthersAre() {
         await using var test = await fixture.StartAsync(start: false);
         var asked = Guid.Empty;
         test.Script.Behavior = async call => {
@@ -87,7 +87,7 @@ public sealed class QueueCancelTests(QueueFixture fixture) : IClassFixture<Queue
     }
 
     [Fact]
-    public async Task Spec0112_FR030_AMessageAskedToStop_WhoseWorkerDied_EndsAsCancelled() {
+    public async Task Spec0126_FR030_AMessageAskedToStop_WhoseWorkerDied_EndsAsCancelled() {
         await using var test = await fixture.StartAsync(start: false);
         var id = await test.JobAsync(new SettleInvoice.Command("lost", 1));
         await LoseAsync(test.Host, id, 1, true);
@@ -101,7 +101,7 @@ public sealed class QueueCancelTests(QueueFixture fixture) : IClassFixture<Queue
     [Theory]
     [InlineData(false, MessageOutcome.Dead)]
     [InlineData(true, MessageOutcome.WorkerLost)]
-    public async Task Spec0112_FR024_ALayerThatKeepsNoDeadMessage_IsToldOfTheEnd_AndNothingStays(bool lost, MessageOutcome outcome) {
+    public async Task Spec0126_FR024_ALayerThatKeepsNoDeadMessage_IsToldOfTheEnd_AndNothingStays(bool lost, MessageOutcome outcome) {
         var ends = new List<MessageEnd>();
         await using var test = await fixture.StartAsync(start: false, services: services => services.AddSingleton(new QueueHandlerDescriptor {
             Name = "layer.unkept",

@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion.Tests.Queues;
 
 /// <summary>
-/// A job layer on the queue (ADR-0268, point 12), as small as it can be: a record that outlives the message, and a message
+/// A job layer on the queue (ADR-0275, point 12), as small as it can be: a record that outlives the message, and a message
 /// with the record's id. It runs the generated <c>[Job]</c> handlers and uses nothing of the queue but its public contracts.
 /// </summary>
 public sealed class MiniJobs(

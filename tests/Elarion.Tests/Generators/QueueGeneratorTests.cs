@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Elarion.Tests.Generators;
 
-/// <summary>The handler of a queue's message (ADR-0268): its transaction, its completion stage and its descriptor.</summary>
+/// <summary>The handler of a queue's message (ADR-0275): its transaction, its completion stage and its descriptor.</summary>
 public sealed class QueueGeneratorTests {
     private const string Transaction = "new global::Elarion.Pipeline.TransactionDecorator<";
     private const string Completion = "new global::Elarion.Pipeline.MessageCompletionDecorator<";
@@ -70,7 +70,7 @@ public sealed class QueueGeneratorTests {
     [Theory]
     [InlineData("DeadMessage<Mail>", 1)]
     [InlineData("Batch<DeadMessage<Mail>>", 100)]
-    public void Spec0112_FR023_TheHandlerOfDeadMessages_HasAQueueOfItsOwn(string request, int batchSize) {
+    public void Spec0126_FR023_TheHandlerOfDeadMessages_HasAQueueOfItsOwn(string request, int batchSize) {
         var generated = Generate(request, "", ", Aliases = [\"app.post\"], Key = nameof(Mail.To), InOrder = true");
 
         Assert.Contains(Transaction, generated);
@@ -98,12 +98,12 @@ public sealed class QueueGeneratorTests {
     [InlineData("ELQUE004", "Plain", "[ConsumeQueue]", "")]
     [InlineData("ELQUE005", "Batch<Plain>", "", "")]
     [InlineData("ELQUE005", "DeadMessage<Plain>", "", "")]
-    public void Spec0112_FR003_ADeclarationTheQueueCannotHonour_FailsTheBuild(string id, string request, string attributes, string queue) {
+    public void Spec0126_FR003_ADeclarationTheQueueCannotHonour_FailsTheBuild(string id, string request, string attributes, string queue) {
         Assert.Equal([id], Run(request, attributes, queue).Diagnostics.Select(static d => d.Id));
     }
 
     [Fact]
-    public void Spec0112_FR003_TwoHandlersOfOneQueue_FailTheBuild() {
+    public void Spec0126_FR003_TwoHandlersOfOneQueue_FailTheBuild() {
         var result = Run("Mail", "", "", """
             public sealed class SecondHandler : IHandler<Batch<Mail>> {
                 public ValueTask<Result> HandleAsync(Batch<Mail> request, CancellationToken ct) => new(Result.Success());

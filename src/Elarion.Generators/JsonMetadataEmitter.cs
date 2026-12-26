@@ -77,7 +77,7 @@ internal static class JsonMetadataEmitter {
                 Describe(module.Name, root.Type);
         }
 
-        // Spec 0114, FR-014: what the module declares in its contract assembly, which has no generator that writes metadata.
+        // Spec 0127, FR-014: what the module declares in its contract assembly, which has no generator that writes metadata.
         foreach (var module in moduleList)
         foreach (var type in ModuleMembership.ContractTypesOf(module.Name, compilation))
         foreach (var root in planner.RootsOf(type))

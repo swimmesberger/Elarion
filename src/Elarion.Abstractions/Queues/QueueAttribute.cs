@@ -1,7 +1,7 @@
 namespace Elarion.Abstractions.Queues;
 
 /// <summary>
-/// Makes a type the message of a queue (ADR-0268): <see cref="IQueue{T}"/> sends it, and the one handler of it, an
+/// Makes a type the message of a queue (ADR-0275): <see cref="IQueue{T}"/> sends it, and the one handler of it, an
 /// <c>IHandler&lt;T&gt;</c> or an <c>IHandler&lt;Batch&lt;T&gt;&gt;</c>, consumes it.
 /// </summary>
 /// <example>
@@ -44,7 +44,7 @@ public sealed class QueueAttribute(string name) : Attribute {
     public OneWaiting OneWaiting { get; init; }
 }
 
-/// <summary>Whether at most one message of a key waits, and which one (ADR-0268, point 9).</summary>
+/// <summary>Whether at most one message of a key waits, and which one (ADR-0275, point 9).</summary>
 public enum OneWaiting {
     /// <summary>Any number of messages of a key wait.</summary>
     No,

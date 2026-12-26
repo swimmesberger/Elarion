@@ -18,12 +18,12 @@ public sealed class QueueSqliteFixture : SqliteStoreFixture {
     }
 }
 
-/// <summary>The queue's guarantees on SQLite (spec 0112, FR-015 to FR-019), whose statements and triggers are its own.</summary>
+/// <summary>The queue's guarantees on SQLite (spec 0126, FR-015 to FR-019), whose statements and triggers are its own.</summary>
 public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture<QueueSqliteFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Spec0112_FR016_MessagesAndBatches_RunOnce_WithTheirEffect() {
+    public async Task Spec0126_FR016_MessagesAndBatches_RunOnce_WithTheirEffect() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
         Script(host).Behavior = static async call => {
             await QueueTestHost.WriteAsync(call);
@@ -43,7 +43,7 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
     }
 
     [Fact]
-    public async Task Spec0112_FR018_TheMessagesOfAKey_RunInOrder_AndADeadOneHoldsThem_UntilItIsRetriedOrCancelled() {
+    public async Task Spec0126_FR018_TheMessagesOfAKey_RunInOrder_AndADeadOneHoldsThem_UntilItIsRetriedOrCancelled() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
         var script = Script(host);
         script.Behavior = static call => Task.FromResult<Result>(call.Numbers[0] == 1 ? AppError.BusinessRule("no") : Result.Success());
@@ -65,7 +65,7 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
     }
 
     [Fact]
-    public async Task Spec0112_FR035_FR036_AMessageThatFailedAlready_HoldsItsKey_WhichIsFound_UntilTheNameIsEmptied() {
+    public async Task Spec0126_FR035_FR036_AMessageThatFailedAlready_HoldsItsKey_WhichIsFound_UntilTheNameIsEmptied() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
         await using var scope = host.CreateScope();
         var store = scope.Get<IQueueStore>();
@@ -86,7 +86,7 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
     }
 
     [Fact]
-    public async Task Spec0112_FR018_AQueueThatGoesOn_LetsTheNextRun_AndADeadOneSentAgainGoesBehind() {
+    public async Task Spec0126_FR018_AQueueThatGoesOn_LetsTheNextRun_AndADeadOneSentAgainGoesBehind() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
         var script = Script(host);
         script.Behavior = static call => Task.FromResult<Result>(call.Numbers[0] == 1 ? AppError.BusinessRule("no") : Result.Success());
@@ -103,7 +103,7 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
     }
 
     [Fact]
-    public async Task Spec0112_FR017_OneWaitingMessageOfAKey_IsKeptOrReplaced() {
+    public async Task Spec0126_FR017_OneWaitingMessageOfAKey_IsKeptOrReplaced() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
         var kept = await SendAsync(host, new KeepMessage("a", 1));
         var again = await SendAsync(host, new KeepMessage("a", 2));
@@ -116,7 +116,7 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
     }
 
     [Fact]
-    public async Task Spec0112_FR019_TwoNodesOnOneFile_KeepKeysAndLimitsAcrossNodes() {
+    public async Task Spec0126_FR019_TwoNodesOnOneFile_KeepKeysAndLimitsAcrossNodes() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
         await using var peer = fixture.CreatePeer(host);
         var keys = Enumerable.Range(0, 3).Select(static _ => Guid.CreateVersion7()).ToArray();
@@ -184,7 +184,7 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
     }
 
     [Fact]
-    public async Task Spec0112_FR016_TheMessagesOfALostWorker_RunElsewhere() {
+    public async Task Spec0126_FR016_TheMessagesOfALostWorker_RunElsewhere() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
         var sent = await SendAsync(host, new SingleMessage("lost", 1));
         await using (var scope = host.CreateScope()) {
@@ -200,7 +200,7 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
     }
 
     [Fact]
-    public async Task Spec0112_FR030_ARunningMessage_IsAskedToStop_AndIsGone() {
+    public async Task Spec0126_FR030_ARunningMessage_IsAskedToStop_AndIsGone() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
         var sent = await SendAsync(host, new OutsideMessage("stop", 1));
         Script(host).Behavior = async call => {

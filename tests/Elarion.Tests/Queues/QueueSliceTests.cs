@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Elarion.Tests.Queues;
 
-/// <summary>The slice of the queue (ADR-0268) with generated handlers, real workers and a real PostgreSQL.</summary>
+/// <summary>The slice of the queue (ADR-0275) with generated handlers, real workers and a real PostgreSQL.</summary>
 [Trait("Category", "Integration")]
 public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -54,7 +54,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
     [InlineData("commits")]
     [InlineData("rolls back")]
     [InlineData("rolls back and fails")]
-    public async Task Spec0112_FR011_AHandlerWithoutATransaction_EndsItsMessageInOneItOpens(string ending) {
+    public async Task Spec0126_FR011_AHandlerWithoutATransaction_EndsItsMessageInOneItOpens(string ending) {
         await using var test = await fixture.StartAsync(start: false);
         List<long> left = [];
         test.Script.Behavior = async call => {
@@ -79,7 +79,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR011_OutsideAMessage_NothingCanBeEnded() {
+    public async Task Spec0126_FR011_OutsideAMessage_NothingCanBeEnded() {
         await using var test = await fixture.StartAsync(start: false);
         await using var scope = test.Host.CreateScope();
         await Assert.ThrowsAsync<InvalidOperationException>(() => scope.Get<IMessageContext>().CompleteAsync(Ct).AsTask());
@@ -280,7 +280,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR015_AnOpenCommandThatHoldsALostMessage_HoldsBackNoOther_AndTheNodeKeepsItsLease() {
+    public async Task Spec0126_FR015_AnOpenCommandThatHoldsALostMessage_HoldsBackNoOther_AndTheNodeKeepsItsLease() {
         await using var test = await fixture.StartAsync(start: false, configure: static options => options.LeaseDuration = TimeSpan.FromSeconds(1));
         var held = await test.SendAsync(new SingleMessage("lost", 1));
         await test.SendAsync(new SingleMessage("lost", 2));
@@ -306,7 +306,7 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR015_AMessageItsNodeNeverGotToKnow_WaitsAgain_WithoutALoss() {
+    public async Task Spec0126_FR015_AMessageItsNodeNeverGotToKnow_WaitsAgain_WithoutALoss() {
         await using var test = await fixture.StartAsync(configure: static options => options.LeaseDuration = TimeSpan.FromSeconds(1));
         await test.WaitAsync(() => Task.FromResult(test.WorkerIds.Count == 1));
         var sent = await test.SendAsync(new SingleMessage("unknown", 1), DateTimeOffset.UtcNow.AddHours(1));

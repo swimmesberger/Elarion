@@ -9,8 +9,8 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
-- **Queues** (`Elarion.Queues`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0268, spec
-  0112). `[Queue("media.make-thumbnail")]` on a record makes it a message: `IQueue<T>.EnqueueAsync` sends it in the
+- **Queues** (`Elarion.Queues`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0275, spec
+  0126). `[Queue("media.make-thumbnail")]` on a record makes it a message: `IQueue<T>.EnqueueAsync` sends it in the
   caller's transaction, and its one handler, an `IHandler<T>` or an `IHandler<Batch<T>>`, takes it in a transaction that
   also ends it. A failed batch is tried again in halves until the failing message stands alone. `Key` keeps two messages
   of one key from running at once, `InOrder` runs them in the order of their commits, `OneWaiting` keeps one waiting per
@@ -21,7 +21,7 @@ minor releases may include breaking changes.
   `QueueHandlerDescriptor`, with its own retry delay, lists, merges and a record it writes in the transaction of each end;
   jobs, workflows and durable objects are such layers. The build reports `ELQUE001` to `ELQUE005`. See
   [Queues](https://elarion.wimmesberger.dev/docs/capabilities/queues).
-- **Journals** (`Elarion.Journals`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0268, spec
+- **Journals** (`Elarion.Journals`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0275, spec
   0113). `[Journal("orders", Key = nameof(OrderId))]` on an abstract record and `[JournalEntry("paid")]` on the types that
   derive from it make a journal: `IJournal<T>.AppendAsync` writes an entry in the caller's transaction, and every handler
   with `[ConsumeJournal("name")]`, of an entry or of a `Batch<T>`, reads them from a position of its own that moves in its
@@ -59,7 +59,7 @@ minor releases may include breaking changes.
   `IQueueControl.FindDeadAsync`, `IQueueStore.CancelDeadAsync`, and in `MessageFilter` a cursor (`After`) and
   `ExceptNamePrefix`. See
   [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs#dead-messages).
-- **A package builds on jobs without their tables** (`Elarion.Abstractions`, `Elarion.Jobs`, ADR-0268).
+- **A package builds on jobs without their tables** (`Elarion.Abstractions`, `Elarion.Jobs`, ADR-0275).
   `IJobStore.EnqueueAsync(command, id, parentId, ct)` enqueues a job under an id and for a parent of the caller's,
   `IJobEndObserver.EndedAsync` is told of its end once, in the transaction that ends it, and `IJobStore.DeleteEndedAsync`
   deletes ended jobs. Workflows run their steps through it.
@@ -195,7 +195,7 @@ minor releases may include breaking changes.
   `run.StepAsync(name, request)`, and each step's answer is recorded once, so a run goes on after a crash from what it
   has done. `IWorkflows.StartAsync<TWorkflow, TInput>(input, key)` starts a run in the caller's unit of work, and a
   second start with the same key answers the open run. A run is a row of its own that goes on by a message of
-  `Elarion.Queues` (ADR-0268), tried ten times; an ended one is deleted after `Elarion:Workflows:SucceededRetention`
+  `Elarion.Queues` (ADR-0275), tried ten times; an ended one is deleted after `Elarion:Workflows:SucceededRetention`
   (7 days) or `FailedRetention` (90 days). A transactional step commits its record with its writes.
   `host.Workflows.RunDueAsync()` and `AdvanceAsync(time)` advance runs in a test and fail it when the method no longer
   replays its record. A step whose handler is a `[Job]` runs as that job, with its queue, key and retries, and the run
@@ -233,7 +233,7 @@ minor releases may include breaking changes.
   PostgreSQL or SQLite database, in the caller's transaction, so the job exists exactly when the caller's data does; a
   worker in every process runs it through the handler's whole pipeline, in the tenant and under the trace that
   enqueued it. A job is a message of a [queue](https://elarion.wimmesberger.dev/docs/capabilities/queues) and a record
-  that keeps what people see of it (ADR-0268). A host with a SQL database that references `Elarion.Jobs` gets the store,
+  that keeps what people see of it (ADR-0275). A host with a SQL database that references `Elarion.Jobs` gets the store,
   the queues and the worker from `builder.AddElarion(…)`; the tables are the migration streams `Elarion.Jobs` and
   `Elarion.Queues`.
   - **Once or at least once:** a job that runs in the command transaction is marked done in that transaction, so its
@@ -1716,7 +1716,7 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
-- **Jobs run on the queues** (`Elarion.Jobs`, `Elarion.Queues`, `Elarion.Abstractions`, ADR-0268) **[BREAKING]** for an
+- **Jobs run on the queues** (`Elarion.Jobs`, `Elarion.Queues`, `Elarion.Abstractions`, ADR-0275) **[BREAKING]** for an
   application that runs a build of `main` from before this change; no release had jobs. Handlers, `[Job]`, `IJobs`,
   `ISchedules`, the operations and the page stay as they are.
   - **Settings:** how jobs run is configured on the queues: `Elarion:Jobs:RunWorker`, `PollingInterval`, `WakeOtherNodes`
@@ -1734,8 +1734,8 @@ minor releases may include breaking changes.
   - **Attempts:** a postponed start does not count in `JobInfo.Attempts` and `IJobContext.Attempt`, and
     `IJobContext.Attempt` starts at 1 again after an operator's retry.
 - **Integration events are kept in a journal and delivered to each consumer on its own** (`Elarion.Messaging.Journals`,
-  new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Messaging.InMemory`, `Elarion.Testing.Sql`, spec 0114,
-  ADR-0268) **[BREAKING]**. A host that references the package and has a SQL database has a durable `IIntegrationEventBus`
+  new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Messaging.InMemory`, `Elarion.Testing.Sql`, spec 0127,
+  ADR-0275) **[BREAKING]**. A host that references the package and has a SQL database has a durable `IIntegrationEventBus`
   without registering one. A publish appends one entry in the caller's transaction, whoever listens; each `[ConsumeEvent]`
   consumer reads it from a position of its own and gets it as a message of the queue `events`. No publisher and no consumer
   changes its code.
@@ -2758,7 +2758,7 @@ minor releases may include breaking changes.
   [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
 
 ### Removed
-- **BREAKING: leased work rows** (`Elarion.EntityFrameworkCore.LeasedWork`, ADR-0268). A queue of `Elarion.Queues` claims,
+- **BREAKING: leased work rows** (`Elarion.EntityFrameworkCore.LeasedWork`, ADR-0275). A queue of `Elarion.Queues` claims,
   leases, retries and gives up, on every database and without EF Core. Write instead:
   - The table's row to work on: a `[Queue("…")]` record with its id, sent in the transaction that stores the row; the worker's
     body: an `IHandler<T>`, with `[NoTransaction]` where it calls another system.
@@ -2767,7 +2767,7 @@ minor releases may include breaking changes.
     run in the transaction of this one. See [Queues](docs/capabilities/queues.mdx).
 
   Let the old worker empty the table first, or send a message for each row that is left.
-- **BREAKING: the transactional outbox** (`Elarion.Messaging.Outbox`, specs 0104 and 0114, ADR-0268).
+- **BREAKING: the transactional outbox** (`Elarion.Messaging.Outbox`, specs 0104 and 0127, ADR-0275).
   `Elarion.Messaging.Journals` keeps and delivers integration events now (see Changed). Before the upgrade, stop what publishes, keep the delivery running and wait until
   `SELECT count(*) FROM elarion_outbox_messages WHERE processed_on_utc IS NULL` answers `0`: a row that is left is
   delivered by nothing afterwards. Then reference `Elarion.Messaging.Journals` in place of `Elarion.Messaging.Outbox` and remove

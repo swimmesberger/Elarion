@@ -198,7 +198,7 @@ on a workflow as well: a job of the schedule starts the run.
 
 **The job row is the only thing in Elarion that wakes up later.** A delay, a retry and a schedule are the
 same due time, found by the same worker. (A durable object's alarm and a workflow's sleep were jobs too; they are messages
-of a queue since [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md).) Two small calls come with it
+of a queue since [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md).) Two small calls come with it
 ([spec 0073](../specs/0073-durable-primitives.md)):
 
 | Call | For |
@@ -441,8 +441,8 @@ commits the rest.*
 
 Slices 1 and 2 supersede ADR-0025 and amend ADR-0123 (which names the outbox and leased work as the durable ways).
 The outbox itself is gone since [ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md). Integration events are kept in a journal and delivered through a queue
-([ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 20).
-[Leased work rows](decisions/0073-leased-work-rows.md) are gone: a queue of [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) does their work.
+([ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 20).
+[Leased work rows](decisions/0073-leased-work-rows.md) are gone: a queue of [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) does their work.
 
 ## 9. Rejected
 

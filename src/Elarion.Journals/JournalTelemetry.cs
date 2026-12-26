@@ -5,7 +5,7 @@ using System.Diagnostics.Metrics;
 namespace Elarion.Journals;
 
 /// <summary>
-/// The OpenTelemetry instrumentation of the journals (ADR-0268): a span per call of a consumer, under the trace that appended
+/// The OpenTelemetry instrumentation of the journals (ADR-0275): a span per call of a consumer, under the trace that appended
 /// its entry or linked to those that appended its batch, and metrics by journal and consumer. Register
 /// <see cref="ActivitySourceName"/> and <see cref="MeterName"/> with the host's providers. What a consumer failed for is a
 /// message of its private queue and counted there.

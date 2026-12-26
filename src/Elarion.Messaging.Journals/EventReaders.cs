@@ -8,7 +8,7 @@ namespace Elarion.Messaging.Journals;
 
 /// <summary>
 /// Each consumer of an integration event as a consumer of the event's journal, which sends every event on as a message of its
-/// own in the transaction that moves its position (ADR-0268, point 20).
+/// own in the transaction that moves its position (ADR-0275, point 20).
 /// </summary>
 /// <remarks>
 /// One reader for all consumers would write the same messages with fewer positions. But in a rolling deployment a node of the

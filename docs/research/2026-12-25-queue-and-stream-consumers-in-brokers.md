@@ -1,14 +1,14 @@
 ---
 type: Research note
 title: "Queue and stream consumers in brokers: one log for both, or two primitives"
-description: "How NATS JetStream, Pulsar, Kafka, Redis Streams, Google Pub/Sub, Amazon SQS FIFO and Azure Service Bus serve consumers that finish single messages and consumers that keep a position: the state each keeps, order per key under retries, the words that end a message, fan-out, retention, known traps, and what follows for ADR-0268."
+description: "How NATS JetStream, Pulsar, Kafka, Redis Streams, Google Pub/Sub, Amazon SQS FIFO and Azure Service Bus serve consumers that finish single messages and consumers that keep a position: the state each keeps, order per key under retries, the words that end a message, fan-out, retention, known traps, and what follows for ADR-0275."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-25T16:25:00Z }
 status: draft
 ---
 
 # Queue and stream consumers in brokers: one log for both, or two primitives
 
-Question: [ADR-0268](../decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)
+Question: [ADR-0275](../decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)
 proposes two separate primitives on PostgreSQL, a queue and a journal. Does that split hold against systems that serve
 both kinds of consumer from one log, and which semantics does a serious design have to settle? RabbitMQ and the
 projects inside PostgreSQL are in the note on [streams inside PostgreSQL](2026-12-25-streams-inside-postgresql.md),
@@ -33,10 +33,10 @@ Nothing was built, run or measured.
 - **Order per key survives a failure only where the key is held until the message ends** (SQS FIFO, Service Bus, Pub/Sub),
   and all three lose it at the dead letter. Kafka's share groups and Pulsar's `Key_Shared` give it up.
 - **The best counterexample to the split is Google Pub/Sub.** One topic there has fan-out, single acknowledgements, order
-  per key with a backoff, and replay. So sharing does not have to cost order, as ADR-0268 says of Kafka.
+  per key with a backoff, and replay. So sharing does not have to cost order, as ADR-0275 says of Kafka.
 - **The nearest thing to one primitive builds the second one anyway.** The elastic consumer groups of NATS copy the
   stream into a hidden work-queue stream.
-- The split of ADR-0268 holds. Five of the six points examined need a change or an addition, most of all the page that
+- The split of ADR-0275 holds. Five of the six points examined need a change or an addition, most of all the page that
   fails (points 5 and 12) and the reader that never comes back (point 14).
 
 ## 1. One primitive or two
@@ -135,7 +135,7 @@ The differences that matter:
   can still believe it is pinned [nats-42].
 
 Two families follow (inferred). A lock per key needs no rebalance and lets a key move after each message; it is what the
-queue of ADR-0268 does. An assignment of ranges is cheap per message but needs a handover protocol; that is the journal's
+queue of ADR-0275 does. An assignment of ranges is cheap per message but needs a handover protocol; that is the journal's
 slices.
 
 ## 3. The words that end a message
@@ -222,13 +222,13 @@ offer a limit as well (inferred).
    log dropped the original [kip-1191].
 6. **An open transaction stops readers.** A share group that reads committed data cannot pass one [kip-932].
 7. **Deduplication by a window** covers the producer's retry only: 2 minutes in NATS, 5 in SQS, 10 in Service Bus, all by
-   default or fixed [nats-deep] [sqs-once] [sb-dup]. ADR-0268 needs none inside the database, because a send commits with
+   default or fixed [nats-deep] [sqs-once] [sb-dup]. ADR-0275 needs none inside the database, because a send commits with
    its data (inferred).
 8. **Exactly once ends at the log.** Kafka's loop of consume, process and produce puts the position and the output into
    one transaction, but only for data in Kafka; other targets need cooperation [kafka-design]. Points 3 and 4 of
-   ADR-0268 have that cooperation by design, since effect and position share a database (inferred).
+   ADR-0275 have that cooperation by design, since effect and position share a database (inferred).
 
-## 7. Verdict on ADR-0268
+## 7. Verdict on ADR-0275
 
 ### Point 1, two primitives: keep
 
@@ -255,12 +255,12 @@ It is a good argument for events and does not win as the base for everything (in
   by copying the stream into a work queue. Pub/Sub has one topic, but it advises against its backoff as a way to delay
   messages on purpose, repeats acknowledged ones and forwards dead letters by best effort [gcp-retry] [gcp-order].
 
-The reason ADR-0268 gives has to be corrected, though. That a queue on a log gives up order is true of Kafka's share
+The reason ADR-0275 gives has to be corrected, though. That a queue on a log gives up order is true of Kafka's share
 groups and not of the idea. The better reasons are the ones above: a second table with the queue's columns anyway,
 coupled lifetimes, and little to gain in PostgreSQL.
 
 What would change the verdict: large payloads, ten or more consumers per event, or replay as the normal need of every
-consumer. ADR-0268 has no measurement of a position with exceptions against a queue. One run would settle how
+consumer. ADR-0275 has no measurement of a position with exceptions against a queue. One run would settle how
 much the argument is worth.
 
 ### Point 5, four receipts: change

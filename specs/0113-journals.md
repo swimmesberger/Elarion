@@ -14,7 +14,7 @@ Nothing keeps facts in order for several consumers, lets one read them again, or
 the past. After this change a developer marks a type with `[Journal]`, appends entries with `IJournal<T>` in the
 transaction of the data they belong to, and writes an `IHandler<T>` or an `IHandler<Batch<T>>` with `[ConsumeJournal]`
 that reads them from a position of its own
-([ADR-0268](../docs/decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)).
+([ADR-0275](../docs/decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)).
 
 ```csharp
 [Journal("orders", Key = nameof(OrderId), KeepDays = 90)]
@@ -174,4 +174,4 @@ public sealed class OrderState(ISqlSession db) : IHandler<Batch<OrderEntry>> { â
 
 ## Decisions
 
-- [ADR-0268](../docs/decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md).
+- [ADR-0275](../docs/decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md).

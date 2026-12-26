@@ -1,7 +1,7 @@
 ---
 type: Research note
 title: "A snapshot as a reader's position: where it breaks, and a sequencer as the rival"
-description: "An attempt to break the journal of ADR-0268 on PostgreSQL 18: windows between two snapshots with a lock per key, tried with savepoints, prepared transactions, crashes, a standby, a restored dump, an upgrade and logical replication; its cost against a sequencer that numbers entries after the commit; partitions, the lock table's limit, and the rule for handing a failing key to a queue."
+description: "An attempt to break the journal of ADR-0275 on PostgreSQL 18: windows between two snapshots with a lock per key, tried with savepoints, prepared transactions, crashes, a standby, a restored dump, an upgrade and logical replication; its cost against a sequencer that numbers entries after the commit; partitions, the lock table's limit, and the rule for handing a failing key to a queue."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-25T17:00:00Z }
 status: draft
 ---
@@ -9,7 +9,7 @@ status: draft
 # A snapshot as a reader's position: where it breaks, and a sequencer as the rival
 
 Question: does the journal of
-[ADR-0268](../decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), points 9 to
+[ADR-0275](../decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), points 9 to
 14, keep its promises? Its reader stores a PostgreSQL snapshot as its position, and an append holds a lock on its key
 until the commit. This note is input for that decision. The
 [note on streams inside PostgreSQL](2026-12-25-streams-inside-postgresql.md) explains the commit order problem.
@@ -22,7 +22,7 @@ sentence marked "[test]" was tried here, "(inferred)" is a conclusion, and other
 
 - **The core idea is right.** With a lock per key taken before the number, windows between two snapshots lost, repeated
   and reordered nothing in nine runs with 625,430 entries [test].
-- **It is right only under six rules that ADR-0268 does not state.** Each broken rule loses, repeats or reorders entries
+- **It is right only under six rules that ADR-0275 does not state.** Each broken rule loses, repeats or reorders entries
   without an error. Two of them were broken by accident while writing this test.
 - **A dump restored into a new server breaks it.** New entries were lost for good, others came late or twice [test]. A
   repair exists and lost nothing [test], but it must run before the first append.
@@ -222,7 +222,7 @@ The delay rows had 430, 536 and 948 appends a second to each table, on a loaded 
 **Recommendation: the sequencer in the move form.** The snapshot is faster and more elegant, but its speed is not needed
 at one to ten nodes: both designs were above 9,000 appends a second on two CPUs. What it costs instead is hard to see:
 six rules that fail silently, and a restore that loses entries when one step is forgotten. A position an operator can
-read, a backup that simply works and partitions by number (below) are worth the extra log. If ADR-0268 keeps the
+read, a backup that simply works and partitions by number (below) are worth the extra log. If ADR-0275 keeps the
 snapshot, it should state the six rules, build the epochs from the first version and refuse a standby.
 
 ## Partitions
@@ -286,7 +286,7 @@ So: create a table and attach it, detach concurrently and drop. The concurrent f
 
 ## Handing a failing key to a queue
 
-Point 12 of ADR-0268 moves the failing entry and the later ones of its key to a queue. A later entry can overtake as
+Point 12 of ADR-0275 moves the failing entry and the later ones of its key to a queue. A later entry can overtake as
 soon as a second page or node is involved. Two reader nodes, two slices and three queue workers, with crashes, three
 runs of 4,000 to 9,320 entries per rule [test]:
 

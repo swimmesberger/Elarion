@@ -1,7 +1,7 @@
 ---
 type: Research note
 title: "How the mature PostgreSQL queues are built, and whether they separate the queue from the job"
-description: "What Solid Queue, GoodJob, Que, Graphile Worker, pg-boss, Procrastinate, River, Oban, Hatchet, Trigger.dev, Inngest and pgmq learned about tables, claim, bloat, finishing, leases, wake-up, batches and upgrades, with the incidents behind it, and a verdict on the queue half of ADR-0268."
+description: "What Solid Queue, GoodJob, Que, Graphile Worker, pg-boss, Procrastinate, River, Oban, Hatchet, Trigger.dev, Inngest and pgmq learned about tables, claim, bloat, finishing, leases, wake-up, batches and upgrades, with the incidents behind it, and a verdict on the queue half of ADR-0275."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-25T20:00:00Z }
 status: draft
 ---
@@ -10,7 +10,7 @@ status: draft
 
 Question: what have the PostgreSQL queues of other ecosystems learned about building the queue itself, and does any of
 them separate the queue from the job, as
-[ADR-0268](../decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) proposes?
+[ADR-0275](../decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) proposes?
 The notes of 2026-12-16 on [Oban](2026-12-16-oban-durable-work.md), [River](2026-12-16-river-durable-work.md) and
 [Rails](2026-12-16-rails-durable-work.md), and the one of 2026-12-23 on [queues inside
 PostgreSQL](2026-12-23-queues-inside-postgresql.md), describe the features. This one is about the implementation and
@@ -80,7 +80,7 @@ Row writes of one successful job without limits, counted from the source (inferr
 |---|---|---|---|---|
 | One row, kept | insert | update | update | 3, and the delete of the pruner |
 | One row, deleted | insert | update | delete | 3 |
-| Message and record (ADR-0268) | 2 inserts | update | update, delete | 5, and the pruner |
+| Message and record (ADR-0275) | 2 inserts | update | update, delete | 5, and the pruner |
 | Solid Queue | 2 inserts | insert, delete | update, delete | 6, and the pruner |
 
 - Solid Queue's own worst case is **11 writes**, for a scheduled job with a concurrency limit [sq-talk].
@@ -304,7 +304,7 @@ What decides is whether old and new take **the same lock and the same condition*
 harmless until the claim depends on it (inferred). For the step from the job store to the queue it means: two claims
 on two tables, and the old one drains (inferred).
 
-## 9. Verdict on ADR-0268
+## 9. Verdict on ADR-0275
 
 | Point | Verdict | In one line |
 |---|---|---|

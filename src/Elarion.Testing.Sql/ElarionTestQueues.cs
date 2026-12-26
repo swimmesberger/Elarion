@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion.Testing.Sql;
 
 /// <summary>
-/// The queues of the host under test (spec 0112, FR-029): <see cref="MessagesAsync{T}"/> lists what waits or is dead, and
+/// The queues of the host under test (spec 0126, FR-029): <see cref="MessagesAsync{T}"/> lists what waits or is dead, and
 /// <see cref="RunDueAsync"/> runs what is due on the calling test. <see cref="ElarionTestFixture.Queues"/>, or
 /// <see cref="TenantStoreTestFixture.QueuesIn"/> for one tenant's store.
 /// </summary>

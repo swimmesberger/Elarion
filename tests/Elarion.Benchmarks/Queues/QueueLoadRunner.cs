@@ -15,7 +15,7 @@ using Testcontainers.PostgreSql;
 namespace Elarion.Benchmarks.Queues;
 
 /// <summary>
-/// The queue (ADR-0268) with real workers on a PostgreSQL that syncs its commits: its rate beside that of jobs, which are a
+/// The queue (ADR-0275) with real workers on a PostgreSQL that syncs its commits: its rate beside that of jobs, which are a
 /// layer on it, with the same work, and what is left after nodes die (not BenchmarkDotNet; Testcontainers).
 /// <code>
 ///   dotnet run --project tests/Elarion.Benchmarks -c Release -- queue-run load [count] [repeats] [nodes]

@@ -3,7 +3,7 @@ using Elarion.WorkerStores;
 
 namespace Elarion.Queues.Migrations;
 
-/// <summary>The queue's migration stream (ADR-0268, point 1).</summary>
+/// <summary>The queue's migration stream (ADR-0275, point 1).</summary>
 internal static class QueuesMigrations {
     public static readonly MigrationStream Stream = new() {
         Name = "Elarion.Queues",

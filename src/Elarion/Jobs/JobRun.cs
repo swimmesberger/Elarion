@@ -5,7 +5,7 @@ namespace Elarion.Jobs;
 
 /// <summary>
 /// The scoped <see cref="IJobContext"/> (ADR-0221): it answers "no job" until the job store starts a job's run in its
-/// scope. A job is a message of a queue (ADR-0268), so the attempt and the end of the run are the message's
+/// scope. A job is a message of a queue (ADR-0275), so the attempt and the end of the run are the message's
 /// (<see cref="MessageRun"/>); this adds what only a job has.
 /// </summary>
 /// <remarks>

@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Elarion.Generators;
 
-// [Queue] (ADR-0268): the handler of a queue's message, alone or as a Batch<T>, gets a unit of work of its own as a command
+// [Queue] (ADR-0275): the handler of a queue's message, alone or as a Batch<T>, gets a unit of work of its own as a command
 // does, the completion stage directly inside it, and a QueueHandlerDescriptor in its module's registration.
 public sealed partial class HandlerRegistrationGenerator {
     internal const string QueueAttributeMetadataName = "Elarion.Abstractions.Queues.QueueAttribute";

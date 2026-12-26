@@ -6,7 +6,7 @@ using System.Text.Json.Serialization.Metadata;
 namespace Elarion.Abstractions.Queues;
 
 /// <summary>
-/// A message its queue gave up on (ADR-0268, point 13). A handler of it gets each message that dies, for an application that
+/// A message its queue gave up on (ADR-0275, point 13). A handler of it gets each message that dies, for an application that
 /// has to do something about it, such as marking a row of its own as failed.
 /// </summary>
 /// <remarks>

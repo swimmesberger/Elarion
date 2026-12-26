@@ -19,7 +19,7 @@ public sealed class PostgreSqlJobEndObserverTests(PostgreSqlJobStoreFixture fixt
     : JobEndObserverTests(fixture), IClassFixture<PostgreSqlJobStoreFixture>;
 
 /// <summary>
-/// What a package built on jobs gets from the job store (ADR-0268): it enqueues a job with an id and a parent of its own
+/// What a package built on jobs gets from the job store (ADR-0275): it enqueues a job with an id and a parent of its own
 /// (<see cref="IJobStore"/>), and is told of the end once, in the transaction that ends the job
 /// (<see cref="IJobEndObserver"/>), whichever way the job ended.
 /// </summary>
@@ -27,7 +27,7 @@ public abstract class JobEndObserverTests(IJobStoreFixture fixture) : JobStoreTe
     private readonly Observer _observer = new();
 
     [Fact]
-    public async Task Adr0268_AnEnqueueWithAnId_StoresTheJobUnderIt_WithItsParent() {
+    public async Task Adr0275_AnEnqueueWithAnId_StoresTheJobUnderIt_WithItsParent() {
         var host = await ObservedHostAsync();
         var (id, parent) = (Guid.CreateVersion7(), Guid.CreateVersion7());
 
@@ -45,7 +45,7 @@ public abstract class JobEndObserverTests(IJobStoreFixture fixture) : JobStoreTe
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Adr0268_AJobThatSucceeds_IsToldOnce_WithItsAnswer(bool transactional) {
+    public async Task Adr0275_AJobThatSucceeds_IsToldOnce_WithItsAnswer(bool transactional) {
         var host = await ObservedHostAsync();
         var parent = Guid.CreateVersion7();
         var id = Guid.CreateVersion7();
@@ -62,7 +62,7 @@ public abstract class JobEndObserverTests(IJobStoreFixture fixture) : JobStoreTe
     }
 
     [Fact]
-    public async Task Adr0268_AJobThatIsTriedAgain_IsToldOnlyWhenItFailedForGood() {
+    public async Task Adr0275_AJobThatIsTriedAgain_IsToldOnlyWhenItFailedForGood() {
         var host = await ObservedHostAsync();
         var tag = Tag();
         Script.On(tag, static _ => Task.FromResult<Result>(AppError.Internal("The index is busy.")));
@@ -79,7 +79,7 @@ public abstract class JobEndObserverTests(IJobStoreFixture fixture) : JobStoreTe
     }
 
     [Fact]
-    public async Task Adr0268_ALostJobThatIsNotRunAgain_IsToldAsInterrupted() {
+    public async Task Adr0275_ALostJobThatIsNotRunAgain_IsToldAsInterrupted() {
         var host = await ObservedHostAsync();
         var (id, parent) = (Guid.CreateVersion7(), Guid.CreateVersion7());
         await EnqueueAsync(host, new FailOnInterruptJob(Tag()), id, parent);
@@ -96,7 +96,7 @@ public abstract class JobEndObserverTests(IJobStoreFixture fixture) : JobStoreTe
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Adr0268_ACancelledJob_IsTold_ByItsIdAndByItsKey(bool byKey) {
+    public async Task Adr0275_ACancelledJob_IsTold_ByItsIdAndByItsKey(bool byKey) {
         var host = await ObservedHostAsync();
         var (id, parent) = (Guid.CreateVersion7(), Guid.CreateVersion7());
         var tag = Tag();
@@ -114,7 +114,7 @@ public abstract class JobEndObserverTests(IJobStoreFixture fixture) : JobStoreTe
     }
 
     [Fact]
-    public async Task Adr0268_WhenTheObserverThrows_TheJobsEndRollsBackWithItsWrites_AndIsTriedAgain() {
+    public async Task Adr0275_WhenTheObserverThrows_TheJobsEndRollsBackWithItsWrites_AndIsTriedAgain() {
         var host = await ObservedHostAsync();
         var tag = Tag();
         Script.On(tag, static async call => {
@@ -136,7 +136,7 @@ public abstract class JobEndObserverTests(IJobStoreFixture fixture) : JobStoreTe
     }
 
     [Fact]
-    public async Task Adr0268_AJobWithoutAParent_IsNotTold() {
+    public async Task Adr0275_AJobWithoutAParent_IsNotTold() {
         var host = await ObservedHostAsync();
         var job = await host.EnqueueAsync(new PlainJob(Tag()));
 
@@ -147,7 +147,7 @@ public abstract class JobEndObserverTests(IJobStoreFixture fixture) : JobStoreTe
     }
 
     [Fact]
-    public async Task Adr0268_DeleteEnded_LeavesTheOpenJobs() {
+    public async Task Adr0275_DeleteEnded_LeavesTheOpenJobs() {
         var host = await ObservedHostAsync();
         var (ended, open, parent) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
         await EnqueueAsync(host, new PlainJob(Tag()), ended, parent);

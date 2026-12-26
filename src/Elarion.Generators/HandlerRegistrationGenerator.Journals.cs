@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Elarion.Generators;
 
-// [ConsumeJournal] (ADR-0268, spec 0113): the handler of a journal's entries, alone or as a Batch<T>, gets a unit of work and
+// [ConsumeJournal] (ADR-0275, spec 0113): the handler of a journal's entries, alone or as a Batch<T>, gets a unit of work and
 // the completion stage as a queue's does, and a JournalConsumerDescriptor in its module's registration.
 public sealed partial class HandlerRegistrationGenerator {
     internal const string ConsumeJournalAttributeMetadataName = "Elarion.Abstractions.Journals.ConsumeJournalAttribute";
@@ -58,7 +58,7 @@ public sealed partial class HandlerRegistrationGenerator {
         var consume = FindAttribute(classSymbol, ConsumeJournalAttributeMetadataName);
         var entry = Unwrap(requestType, BatchDisplay);
         var journal = JournalRegistrationGenerator.JournalOf(entry);
-        // An entry may be an integration event too, which the event bus hands to its consumers (spec 0114).
+        // An entry may be an integration event too, which the event bus hands to its consumers (spec 0127).
         var consumesEvent = FindAttribute(classSymbol, ConsumeEventAttributeMetadataName) is not null;
         if (consume is null && (journal is null || consumesEvent)) return null;
 

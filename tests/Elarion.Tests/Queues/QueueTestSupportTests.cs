@@ -43,7 +43,7 @@ public sealed class PostgreSqlQueueTestSupportTests : QueueTestSupportScenarios 
 }
 
 /// <summary>
-/// The test support of queues (spec 0112, FR-029), in hosts composed as an application's is, so the package's own
+/// The test support of queues (spec 0126, FR-029), in hosts composed as an application's is, so the package's own
 /// registration is under test too (ADR-0152).
 /// </summary>
 public abstract class QueueTestSupportScenarios {
@@ -58,7 +58,7 @@ public abstract class QueueTestSupportScenarios {
     protected abstract void AddTenantStores(IServiceCollection services, ElarionTestDatabase database);
 
     [Fact]
-    public async Task Spec0112_FR029_ATest_ListsWhatWaits_AndRunsWhatIsDueByItsClock() {
+    public async Task Spec0126_FR029_ATest_ListsWhatWaits_AndRunsWhatIsDueByItsClock() {
         await using var host = await StartAsync(new ComposedHost(this));
         await SendAsync(host, new SingleMessage("now", 1));
         await SendAsync(host, new SingleMessage("later", 2), TimeSpan.FromMinutes(10));
@@ -80,7 +80,7 @@ public abstract class QueueTestSupportScenarios {
     }
 
     [Fact]
-    public async Task Spec0112_FR029_AFailure_IsInTheCall_AndTheNextAttemptAndTheDeadMessageRunByTheClock() {
+    public async Task Spec0126_FR029_AFailure_IsInTheCall_AndTheNextAttemptAndTheDeadMessageRunByTheClock() {
         await using var host = await StartAsync(new ComposedHost(this));
         _script.Behavior = static call => call.Consumer == "fragile" ? throw new TimeoutException("busy") : Task.FromResult(Result.Success());
         await SendAsync(host, new FragileMessage("f", 1));
@@ -96,7 +96,7 @@ public abstract class QueueTestSupportScenarios {
     }
 
     [Fact]
-    public async Task Spec0112_FR029_MessagesOfAKeyInOrder_AllRun_AndPrioritiesDecideWhatIsFirst() {
+    public async Task Spec0126_FR029_MessagesOfAKeyInOrder_AllRun_AndPrioritiesDecideWhatIsFirst() {
         await using var host = await StartAsync(new ComposedHost(this));
         await SendAsync(host, new FirstMessage("low", 0));
         for (var number = 1; number <= 3; number++) await SendAsync(host, new OrderedMessage("a", number));
@@ -109,7 +109,7 @@ public abstract class QueueTestSupportScenarios {
     }
 
     [Fact]
-    public async Task Spec0112_FR029_AMessageThatSendsItself_EndsTheRun_AndAScopeListsItsOwn() {
+    public async Task Spec0126_FR029_AMessageThatSendsItself_EndsTheRun_AndAScopeListsItsOwn() {
         await using var host = await StartAsync(new ComposedHost(this));
         _script.Behavior = static async call => {
             await call.Services.GetRequiredService<IQueue<SingleMessage>>().EnqueueAsync(new SingleMessage("again", 1), call.Token);
@@ -126,14 +126,14 @@ public abstract class QueueTestSupportScenarios {
     }
 
     [Fact]
-    public async Task Spec0112_FR029_AHostThatRunsItsOwnWorker_IsRefused() {
+    public async Task Spec0126_FR029_AHostThatRunsItsOwnWorker_IsRefused() {
         await using var host = await StartAsync(new ComposedHost(this, true));
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => host.Queues.RunDueAsync(cancellationToken: Ct));
         Assert.Contains("Elarion:Queues:RunWorker", error.Message);
     }
 
     [Fact]
-    public async Task Spec0112_FR029_UnderAStorePerTenant_OneTenantsMessagesRun() {
+    public async Task Spec0126_FR029_UnderAStorePerTenant_OneTenantsMessagesRun() {
         await using var host = await StartAsync(new TenantQueuesHost(this));
         await host.RunInScopeAsync("acme", async (services, ct) =>
             await services.GetRequiredService<IQueue<SingleMessage>>().EnqueueAsync(new SingleMessage("acme", 1), ct), cancellationToken: Ct);

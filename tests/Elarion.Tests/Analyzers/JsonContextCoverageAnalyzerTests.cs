@@ -319,7 +319,7 @@ public sealed class JsonContextCoverageAnalyzerTests {
     }
 
     [Fact]
-    public async Task Spec0114_FR014_AnEventOfTheContractAssembly_IsReportedAtItsModule_WhenTheGeneratorCannotDescribeIt() {
+    public async Task Spec0127_FR014_AnEventOfTheContractAssembly_IsReportedAtItsModule_WhenTheGeneratorCannotDescribeIt() {
         var contract = CompileToImage(
             """
             [assembly: Elarion.Abstractions.Modules.ModuleContracts("Clients")]

@@ -10,7 +10,7 @@ namespace Elarion.Jobs;
 
 /// <summary>
 /// Writes to the record of a job what became of its message, in the transaction that ends the message or lets it wait again
-/// (ADR-0268, point 12), and tells who wants to know: the package that enqueued it for a parent, the client events and the
+/// (ADR-0275, point 12), and tells who wants to know: the package that enqueued it for a parent, the client events and the
 /// metrics.
 /// </summary>
 internal sealed class JobEndings(JobCatalog catalog, JobEnds ends, JobChangeFeed changes, IElarionJsonSerialization json, TimeProvider time) {

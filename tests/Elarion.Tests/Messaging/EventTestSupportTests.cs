@@ -16,7 +16,7 @@ using Xunit;
 namespace Elarion.Tests.Messaging;
 
 /// <summary>
-/// The test support of integration events (spec 0114, FR-012), in a host composed as an application's is, so the package's own
+/// The test support of integration events (spec 0127, FR-012), in a host composed as an application's is, so the package's own
 /// registration is under test too (ADR-0152). What the journal and the queue do below it, their tests cover on PostgreSQL.
 /// </summary>
 public sealed class EventTestSupportTests {
@@ -26,7 +26,7 @@ public sealed class EventTestSupportTests {
     private readonly EventScript _script = new();
 
     [Fact]
-    public async Task Spec0114_FR012_ATest_ListsWhatWasPublished_AndDeliversIt_AlsoWhatAConsumerPublishes() {
+    public async Task Spec0127_FR012_ATest_ListsWhatWasPublished_AndDeliversIt_AlsoWhatAConsumerPublishes() {
         await using var host = await StartAsync(new ComposedHost(this));
         _script.Behavior = static async call => {
             if (call.Consumer == nameof(ProjectOrder))
@@ -54,7 +54,7 @@ public sealed class EventTestSupportTests {
     }
 
     [Fact]
-    public async Task Spec0114_FR012_AFailure_IsInTheDelivery_AndItsRetryRunsByTheClock() {
+    public async Task Spec0127_FR012_AFailure_IsInTheDelivery_AndItsRetryRunsByTheClock() {
         await using var host = await StartAsync(new ComposedHost(this));
         _script.Behavior = static _ => Task.FromResult(Result.Failure(AppError.Internal("busy", "test.busy")));
         await PublishAsync(host, new OrderPaid("a"));
@@ -67,7 +67,7 @@ public sealed class EventTestSupportTests {
     }
 
     [Fact]
-    public async Task Spec0114_FR012_AnEndlessChain_IsToldApart_AndAScopeSeesWhatItPublished() {
+    public async Task Spec0127_FR012_AnEndlessChain_IsToldApart_AndAScopeSeesWhatItPublished() {
         await using var host = await StartAsync(new ComposedHost(this));
         _script.Behavior = static async call => {
             await call.Services.GetRequiredService<IIntegrationEventBus>().PublishAsync(new OrderPaid("again"), call.Token);
@@ -84,7 +84,7 @@ public sealed class EventTestSupportTests {
     }
 
     [Fact]
-    public async Task Spec0114_FR012_UnderAStorePerTenant_OneTenantsEventsAreDelivered() {
+    public async Task Spec0127_FR012_UnderAStorePerTenant_OneTenantsEventsAreDelivered() {
         await using var host = await StartAsync(new TenantEventsHost(this));
         await host.RunInScopeAsync("acme", async (services, ct) =>
             await services.GetRequiredService<IIntegrationEventBus>().PublishAsync(new OrderPaid("a"), ct), cancellationToken: Ct);

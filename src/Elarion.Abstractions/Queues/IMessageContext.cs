@@ -1,6 +1,6 @@
 namespace Elarion.Abstractions.Queues;
 
-/// <summary>Tells a handler which message its scope handles (ADR-0268), as <c>IJobContext</c> does for a job.</summary>
+/// <summary>Tells a handler which message its scope handles (ADR-0275), as <c>IJobContext</c> does for a job.</summary>
 /// <example>
 /// <code>
 /// [NoTransaction]

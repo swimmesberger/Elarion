@@ -23,7 +23,7 @@
     <ProjectReference Include="..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
   </ItemGroup>
 
-  <!-- Integration events on the SQL session (ADR-0268): a publish appends to a journal, and each consumer gets the event
+  <!-- Integration events on the SQL session (ADR-0275): a publish appends to a journal, and each consumer gets the event
        through a queue. Jobs for what must run later. Neither needs EF Core, and their tables are migration streams. -->
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Elarion.Jobs\Elarion.Jobs.csproj"/>

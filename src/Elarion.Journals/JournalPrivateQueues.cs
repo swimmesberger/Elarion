@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 namespace Elarion.Journals;
 
 /// <summary>
-/// The private queue of each consumer (ADR-0268, point 17): an entry it failed for waits there with the later ones of its
+/// The private queue of each consumer (ADR-0275, point 17): an entry it failed for waits there with the later ones of its
 /// key, and the queue tries it again, in order, and keeps the dead ones. An entry for a role that another node holds goes the
 /// same way, and that node takes it from there.
 /// </summary>

@@ -11,7 +11,7 @@ using Microsoft.Extensions.Options;
 
 namespace Elarion.Journals;
 
-/// <summary>Takes a slice of a consumer through its entries, call by call (ADR-0268, points 6, 7 and 17).</summary>
+/// <summary>Takes a slice of a consumer through its entries, call by call (ADR-0275, points 6, 7 and 17).</summary>
 /// <param name="roles">The roles this process holds.</param>
 /// <param name="options">The options of the journals.</param>
 /// <param name="time">The host's clock.</param>

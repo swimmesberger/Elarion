@@ -10,7 +10,7 @@ using Elarion.Abstractions.Queues;
 namespace Elarion.Tests.Events;
 
 /// <summary>
-/// The module of the integration events and consumers the tests of spec 0114 publish and deliver. Its generated
+/// The module of the integration events and consumers the tests of spec 0127 publish and deliver. Its generated
 /// registration (<c>ConfigureDefaultServices</c>) adds the consumers' pipelines and subscriptions and the JSON metadata of
 /// the events, as a host's bootstrapper does for an application's module.
 /// </summary>

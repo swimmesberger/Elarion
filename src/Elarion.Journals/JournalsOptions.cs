@@ -6,7 +6,7 @@ using Microsoft.Extensions.Primitives;
 namespace Elarion.Journals;
 
 /// <summary>
-/// How a node runs the consumers of the journals (ADR-0268). The worker reads everything but <see cref="RunWorker"/> at every
+/// How a node runs the consumers of the journals (ADR-0275). The worker reads everything but <see cref="RunWorker"/> at every
 /// look, so a change of the configuration applies without a restart.
 /// </summary>
 /// <example>

@@ -2,7 +2,7 @@ using System.Collections;
 
 namespace Elarion.Abstractions.Queues;
 
-/// <summary>Messages of one queue that a handler takes in one call and, by default, in one transaction (ADR-0268).</summary>
+/// <summary>Messages of one queue that a handler takes in one call and, by default, in one transaction (ADR-0275).</summary>
 /// <remarks>
 /// When the call fails, its transaction rolls back and the messages run again in halves, until the message that fails
 /// stands alone. <see cref="Fail"/> is for a handler whose effect lies in another system, which cannot be rolled back.

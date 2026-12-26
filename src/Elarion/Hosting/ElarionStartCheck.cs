@@ -104,7 +104,7 @@ internal sealed class ElarionStartCheck(
             .Distinct()
             .ToList();
         gaps.AddRange(WorkflowConflicts(jobs, workflows));
-        // The durable bus stores a consumer's position and deliveries under its name (spec 0114, FR-003).
+        // The durable bus stores a consumer's position and deliveries under its name (spec 0127, FR-003).
         if (ElarionHostRequirements.TransactionalEventBus(services) is not null)
             gaps.AddRange(ConsumerConflicts(services
                 .Where(static descriptor => !descriptor.IsKeyedService)

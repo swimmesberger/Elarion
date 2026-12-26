@@ -15,7 +15,7 @@ using Xunit;
 
 namespace Elarion.Tests.Queues;
 
-/// <summary>What keeps a due message from starting, and what starts first (spec 0112, FR-019 to FR-021), on PostgreSQL.</summary>
+/// <summary>What keeps a due message from starting, and what starts first (spec 0126, FR-019 to FR-021), on PostgreSQL.</summary>
 [Trait("Category", "Integration")]
 public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueFixture> {
     private const string First = "limits.first";
@@ -54,7 +54,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
     // ---- Limits -----------------------------------------------------------------------------------
 
     [Fact]
-    public async Task Spec0112_FR019_ALimitPerNode_HoldsForTheQueue_AndTheOthersGoOn() {
+    public async Task Spec0126_FR019_ALimitPerNode_HoldsForTheQueue_AndTheOthersGoOn() {
         await using var test = await fixture.StartAsync(start: false, configure: static options => options.ByName[First] = new QueueOptions { PerNode = 2 });
         var gauge = new Gauge();
         test.Script.Behavior = call => call.Consumer == "first" ? gauge.RunAsync(call) : Task.FromResult(Result.Success());
@@ -70,7 +70,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Spec0112_FR019_ALimitAcrossNodes_CountsTheCallsOfAllNodes(bool batches) {
+    public async Task Spec0126_FR019_ALimitAcrossNodes_CountsTheCallsOfAllNodes(bool batches) {
         var queue = batches ? "limits.batch" : First;
         await using var test = await fixture.StartAsync(start: false);
         await using var peer = fixture.CreatePeer(test.Host);
@@ -97,7 +97,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR019_AFullQueueOfLongWork_LeavesTheOwnPlacesOfAnother() {
+    public async Task Spec0126_FR019_AFullQueueOfLongWork_LeavesTheOwnPlacesOfAnother() {
         await using var test = await fixture.StartAsync(start: false, configure: static options => options.MaxConcurrency = 1);
         await using var peer = fixture.CreatePeer(test.Host, static services => {
             foreach (var descriptor in services.Where(static d => d.ImplementationInstance is QueueHandlerDescriptor { Name: Second }).ToArray()) {
@@ -123,7 +123,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
     // ---- Pause and hold ---------------------------------------------------------------------------
 
     [Fact]
-    public async Task Spec0112_FR019_APausedQueue_StartsNothing_UntilItIsResumed_AndTheOthersGoOn() {
+    public async Task Spec0126_FR019_APausedQueue_StartsNothing_UntilItIsResumed_AndTheOthersGoOn() {
         await using var test = await fixture.StartAsync();
         await using (var scope = test.Host.CreateScope()) await scope.Get<IQueueControl>().PauseAsync(First, "the printer burns", Ct);
         await SendAsync(test, 2, 2);
@@ -147,7 +147,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR019_ABusySystem_HoldsTheWholeQueue_WhenItsHandlerSaysSo() {
+    public async Task Spec0126_FR019_ABusySystem_HoldsTheWholeQueue_WhenItsHandlerSaysSo() {
         await using var test = await fixture.StartAsync(start: false, configure: static options => options.ByName[First] = new QueueOptions { PerNode = 1 });
         test.Script.Behavior = static _ => Task.FromResult<Result>(AppError.RetryAfter(TimeSpan.FromHours(1), "Too many requests.", holdQueue: true));
         await SendAsync(test, 3);
@@ -166,7 +166,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR022_TheDeadMessages_AreListedWithTheirError_AndWhatWaitsBehindThem() {
+    public async Task Spec0126_FR022_TheDeadMessages_AreListedWithTheirError_AndWhatWaitsBehindThem() {
         await using var test = await fixture.StartAsync();
         test.Script.Behavior = static call => Task.FromResult<Result>(call.Numbers[0] == 1 ? AppError.BusinessRule("no paper") : Result.Success());
         var dead = await test.SendAsync(new OrderedMessage("dead", 1));
@@ -188,7 +188,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
     // ---- What starts first ------------------------------------------------------------------------
 
     [Fact]
-    public async Task Spec0112_FR019_AHigherPriority_IsServedFirst() {
+    public async Task Spec0126_FR019_AHigherPriority_IsServedFirst() {
         await using var test = await fixture.StartAsync(start: false, configure: static options => {
             options.MaxConcurrency = 1;
             options.ByName[Second] = new QueueOptions { Priority = 1 };
@@ -200,7 +200,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR019_QueuesOfOnePriority_ShareTheStartsByWeight() {
+    public async Task Spec0126_FR019_QueuesOfOnePriority_ShareTheStartsByWeight() {
         await using var test = await fixture.StartAsync(start: false, configure: static options => {
             options.MaxConcurrency = 1;
             options.ByName[Second] = new QueueOptions { Weight = 3 };
@@ -215,7 +215,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
     // ---- Role, trace, wake-up ---------------------------------------------------------------------
 
     [Fact]
-    public async Task Spec0112_FR019_AMessageForARole_IsHandledByItsHolderAlone_AndKeepsNoOtherBack() {
+    public async Task Spec0126_FR019_AMessageForARole_IsHandledByItsHolderAlone_AndKeepsNoOtherBack() {
         await using var test = await fixture.StartAsync();
         var lease = new MutableRoleLease { Role = "printer" };
         await using var peer = fixture.CreatePeer(test.Host,
@@ -236,7 +236,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public async Task Spec0112_FR020_AMessage_RunsUnderTheTraceItWasSentIn() {
+    public async Task Spec0126_FR020_AMessage_RunsUnderTheTraceItWasSentIn() {
         await using var test = await fixture.StartAsync();
         var traces = new ConcurrentBag<string?>();
         test.Script.Behavior = _ => {
@@ -252,7 +252,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Spec0112_FR021_ADueMessage_StartsWithoutAPoll_OnItsNodeAndOnAnother(bool onAnother) {
+    public async Task Spec0126_FR021_ADueMessage_StartsWithoutAPoll_OnItsNodeAndOnAnother(bool onAnother) {
         await using var test = await fixture.StartAsync(start: false, configure: static options => options.PollingInterval = TimeSpan.FromMinutes(5));
         await using var peer = fixture.CreatePeer(test.Host);
         peer.Services.GetRequiredService<IOptionsMonitor<QueuesOptions>>().CurrentValue.PollingInterval = TimeSpan.FromMinutes(5);
@@ -274,7 +274,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
 
     // No other test class uses this queue, and the tests of one class run one after the other.
     [Fact]
-    public async Task Spec0112_FR028_CallsAreSpansUnderTheSendersTrace_AndMessagesAreCountedByQueue() {
+    public async Task Spec0126_FR028_CallsAreSpansUnderTheSendersTrace_AndMessagesAreCountedByQueue() {
         await using var test = await fixture.StartAsync(start: false);
         using var spans = new ActivityCollector(QueueTelemetry.ActivitySourceName);
         using var metrics = new MeterCollector(QueueTelemetry.MeterName);
@@ -309,7 +309,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
     // ---- The lease --------------------------------------------------------------------------------
 
     [Fact]
-    public async Task Spec0112_FR016_ANodeThatCouldNotRenewInTime_StartsAnew_AndHandlesMessagesAgain() {
+    public async Task Spec0126_FR016_ANodeThatCouldNotRenewInTime_StartsAnew_AndHandlesMessagesAgain() {
         await using var test = await fixture.StartAsync(start: false, configure: static options => options.LeaseDuration = TimeSpan.FromSeconds(1));
         await test.StartWorkerAsync();
         await test.WaitAsync(async () => await test.Host.ScalarAsync<long>("SELECT count(*) FROM elarion_queue_workers") == 1);
@@ -329,7 +329,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
     // ---- Configuration ----------------------------------------------------------------------------
 
     [Fact]
-    public void Spec0112_FR019_TheConfiguration_SetsTheLimits_AndRefusesWhatIsNone() {
+    public void Spec0126_FR019_TheConfiguration_SetsTheLimits_AndRefusesWhatIsNone() {
         var options = new QueuesOptions();
         options.ReadFrom(Section(("ByName:mail.send:PerNode", "0"), ("ByName:mail.send:AcrossNodes", "5"), ("ByName:mail.send:Weight", "8"),
             ("ByName:mail.send:Priority", "-2"), ("MaxConcurrency", "20"), ("WakeOtherNodes", "false")));
@@ -349,7 +349,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
-    public void Spec0112_FR003_AQueueOfBatches_HasOneConsumer() {
+    public void Spec0126_FR003_AQueueOfBatches_HasOneConsumer() {
         var single = new QueueHandlerDescriptor {
             Name = "a", Queues = ["shared"], OpenAsync = static (_, _, _) => default, DispatchAsync = static (_, _, _) => default
         };

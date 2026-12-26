@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 namespace Elarion.Jobs;
 
 /// <summary>
-/// The composed jobs as consumers of the queue (ADR-0268, point 12): a job is a message named after it, in one of the queues
+/// The composed jobs as consumers of the queue (ADR-0275, point 12): a job is a message named after it, in one of the queues
 /// it declares, and the queue claims, retries, orders and limits it by the job's own rules. Each end is written to the job's
 /// record by <see cref="JobEndings"/>.
 /// </summary>

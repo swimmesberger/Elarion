@@ -38,7 +38,7 @@ if (args is ["web-load", .. var loadArgs])
 // SC-002 of spec 0073, the delay from an enqueue's commit to the job's start on another node: see Jobs/JobWakeUpLatencyRunner.cs.
 if (args is ["jobs-wake-up", .. var wakeUpArgs]) return await Elarion.Benchmarks.Jobs.JobWakeUpLatencyRunner.RunAsync(wakeUpArgs);
 
-// The queue beside the jobs on it, and after crashes (ADR-0268): queue-run load, queue-run crash; see
+// The queue beside the jobs on it, and after crashes (ADR-0275): queue-run load, queue-run crash; see
 // Queues/QueueLoadRunner.cs.
 if (args is ["queue-run", .. var queueArgs]) return await Elarion.Benchmarks.Queues.QueueLoadRunner.RunAsync(queueArgs);
 

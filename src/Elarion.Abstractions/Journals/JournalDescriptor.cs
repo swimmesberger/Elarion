@@ -4,7 +4,7 @@ using Elarion.Abstractions.Queues;
 namespace Elarion.Abstractions.Journals;
 
 /// <summary>
-/// A journal (ADR-0268): the generator registers one for each type with <see cref="JournalAttribute"/>, and a layer registers
+/// A journal (ADR-0275): the generator registers one for each type with <see cref="JournalAttribute"/>, and a layer registers
 /// its own.
 /// </summary>
 public sealed record JournalDescriptor {
@@ -43,7 +43,7 @@ public sealed record JournalEntryType {
 }
 
 /// <summary>
-/// A consumer of a journal (ADR-0268): the generator registers one for each handler with
+/// A consumer of a journal (ADR-0275): the generator registers one for each handler with
 /// <see cref="ConsumeJournalAttribute"/>, and a layer registers its own.
 /// </summary>
 public sealed record JournalConsumerDescriptor {

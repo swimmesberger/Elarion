@@ -12,7 +12,7 @@ status: draft
 [Web Push](../docs/capabilities/web-push.mdx) is the baseline: `IWebPushSender.SendToUsersAsync` sends to every device of its
 recipients at once and tries nothing again. An application that must not lose a notification calls it from a job or a
 consumer, whose retry sends to all devices again, also to those that got the notification. After this change a handler
-enqueues a notification with its other writes. Each device gets it as a message of a [queue](0112-queues.md) of its own, so
+enqueues a notification with its other writes. Each device gets it as a message of a [queue](0126-queues.md) of its own, so
 only the device that failed is tried again, and nothing is sent for a change that was rolled back.
 
 ```csharp
@@ -79,6 +79,6 @@ public sealed class FailDeploy(ISqlSession db, IWebPushQueue push) : IHandler<Fa
 
 ## Decisions
 
-- [ADR-0268](../docs/decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), "What the
+- [ADR-0275](../docs/decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), "What the
   other packages gain".
 - [ADR-0076](../docs/decisions/0076-web-push.md), amended: the retry it left to the caller is a message per device.

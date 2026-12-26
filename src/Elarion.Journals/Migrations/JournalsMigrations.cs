@@ -3,7 +3,7 @@ using Elarion.WorkerStores;
 
 namespace Elarion.Journals.Migrations;
 
-/// <summary>The journals' migration stream (ADR-0268, point 1).</summary>
+/// <summary>The journals' migration stream (ADR-0275, point 1).</summary>
 internal static class JournalsMigrations {
     public static readonly MigrationStream Stream = new() {
         Name = "Elarion.Journals",

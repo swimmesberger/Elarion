@@ -14,7 +14,7 @@ using Microsoft.Extensions.Options;
 // ReSharper disable once CheckNamespace
 namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>DI registration for the journals (ADR-0268).</summary>
+/// <summary>DI registration for the journals (ADR-0275).</summary>
 public static class JournalsServiceCollectionExtensions {
     /// <summary>
     /// Registers <see cref="IJournal{T}"/>, <see cref="IJournalReader{T}"/>, <see cref="IJournalStore"/>, <see cref="IJournalControl"/>, the journals' tables as

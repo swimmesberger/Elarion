@@ -492,7 +492,7 @@ public sealed partial class HandlerRegistrationGenerator {
         var isInbox = handler.Idempotent.Owner is not null;
         var indent = "                ";
         if (isInbox) {
-            // Spec 0114, FR-004: where the delivery is a message of a queue, its own row says what was done. The consumer runs in
+            // Spec 0127, FR-004: where the delivery is a message of a queue, its own row says what was done. The consumer runs in
             // the transaction that ends its message, or, with [NoTransaction], in none, and the worker writes the end after it.
             sb.AppendLine(
                 $"{indent}if (sp.GetService<global::Elarion.Abstractions.Queues.IMessageContext>() is {{ MessageId: not null }})");

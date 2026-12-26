@@ -112,7 +112,7 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     public ElarionTestJobs Jobs => _jobs ??= new ElarionTestJobs(this, null);
 
     /// <summary>
-    /// The queues of the host (spec 0112, FR-029): the committed messages of a type, and a run of the due ones on the test,
+    /// The queues of the host (spec 0126, FR-029): the committed messages of a type, and a run of the due ones on the test,
     /// without a worker. Running them commits, so the next test scope starts from a reset. Under a store per tenant,
     /// <see cref="TenantStoreTestFixture.QueuesIn"/> gives them for one tenant.
     /// </summary>
@@ -126,7 +126,7 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     public ElarionTestJournals Journals => _journals ??= new ElarionTestJournals(this, null);
 
     /// <summary>
-    /// The integration events of the host (spec 0114, FR-012): the committed ones of a type, and a run of their deliveries on
+    /// The integration events of the host (spec 0127, FR-012): the committed ones of a type, and a run of their deliveries on
     /// the test, without a worker. Running them commits, so the next test scope starts from a reset. Under a store per tenant,
     /// <see cref="TenantStoreTestFixture.EventsIn"/> gives them for one tenant.
     /// </summary>

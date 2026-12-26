@@ -42,7 +42,7 @@ public sealed class ElarionTestScope : IAsyncDisposable {
 
     /// <summary>
     /// The messages of queues the scope's session sees: those its transaction sent, which roll back with it, and those that
-    /// committed (spec 0112, FR-029). Running them is <see cref="ElarionTestFixture.Queues"/>'s, after the test committed.
+    /// committed (spec 0126, FR-029). Running them is <see cref="ElarionTestFixture.Queues"/>'s, after the test committed.
     /// </summary>
     public ElarionTestScopeQueues Queues => new(Services);
 
@@ -55,7 +55,7 @@ public sealed class ElarionTestScope : IAsyncDisposable {
 
     /// <summary>
     /// The integration events the scope's session sees: those its transaction published, which roll back with it, and those
-    /// that committed (spec 0114, FR-012). Delivering them is <see cref="ElarionTestFixture.Events"/>'s, after the test committed.
+    /// that committed (spec 0127, FR-012). Delivering them is <see cref="ElarionTestFixture.Events"/>'s, after the test committed.
     /// </summary>
     public ElarionTestScopeEvents Events => new(Services);
 

@@ -1,7 +1,7 @@
 namespace Elarion.Abstractions.Journals;
 
 /// <summary>
-/// Makes a type the base of a journal's entries (ADR-0268): <see cref="IJournal{T}"/> appends them, and every handler with
+/// Makes a type the base of a journal's entries (ADR-0275): <see cref="IJournal{T}"/> appends them, and every handler with
 /// <see cref="ConsumeJournalAttribute"/> reads them in the order of their key, from a position of its own.
 /// </summary>
 /// <remarks>
@@ -57,7 +57,7 @@ public sealed class JournalEntryAttribute(string name) : Attribute {
 
 /// <summary>
 /// Makes a handler of a journal's entries, an <c>IHandler&lt;T&gt;</c> or an <c>IHandler&lt;Batch&lt;T&gt;&gt;</c>, a consumer
-/// with a position of its own (ADR-0268). <c>T</c> is the journal's type, or one of its entry types to get only those.
+/// with a position of its own (ADR-0275). <c>T</c> is the journal's type, or one of its entry types to get only those.
 /// </summary>
 /// <remarks>
 /// The position moves in the handler's transaction, so an entry takes effect once. One that fails holds up its key and no

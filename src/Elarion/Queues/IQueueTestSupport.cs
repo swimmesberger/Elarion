@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion.Queues;
 
 /// <summary>
-/// What the package <c>Elarion.Testing.Sql</c> asks a queue for (spec 0112, FR-029), so it references no queue. Not for an
+/// What the package <c>Elarion.Testing.Sql</c> asks a queue for (spec 0126, FR-029), so it references no queue. Not for an
 /// application, whose tests use <c>ElarionTestFixture.Queues</c>.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]

@@ -146,7 +146,7 @@ public sealed class ElarionHostRequirementsTests {
     }
 
     [Fact]
-    public void Spec0114_FR011_AConsumerNeedsNoInbox_WithTheDurableBus_AndOneWithAnother() {
+    public void Spec0127_FR011_AConsumerNeedsNoInbox_WithTheDurableBus_AndOneWithAnother() {
         // The host names a SQL database, so no in-memory store stands in.
         var consumes = (IElarionBuilder elarion) => Use(elarion, ElarionCapability.EventConsumers, "ProjectInvoice");
         var durable = Compose(elarion => {
@@ -183,7 +183,7 @@ public sealed class ElarionHostRequirementsTests {
     [Theory]
     [InlineData("stacks.watch", "*event consumer 'stacks.watch' (Second of module Backups) and the event consumer 'stacks.watch' (First of module Stacks) share the name*")]
     [InlineData("", "*The consumer Second of the integration event StackDeployed has no name its deliveries could be stored under*")]
-    public void Spec0114_FR003_AConsumerWithoutANameOfItsOwn_StopsTheHostFromStarting(string name, string message) {
+    public void Spec0127_FR003_AConsumerWithoutANameOfItsOwn_StopsTheHostFromStarting(string name, string message) {
         var builder = Compose(elarion => {
             elarion.Services.AddSingleton(Consumer<First>("stacks.watch", "Stacks"));
             elarion.Services.AddSingleton(Consumer<Second>(name, "Backups"));

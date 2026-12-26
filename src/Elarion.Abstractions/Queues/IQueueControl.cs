@@ -1,6 +1,6 @@
 namespace Elarion.Abstractions.Queues;
 
-/// <summary>What an operator sees of the queues, and does to them (ADR-0268, point 9).</summary>
+/// <summary>What an operator sees of the queues, and does to them (ADR-0275, point 9).</summary>
 /// <remarks>
 /// A queue is the store's: on one database it holds the messages of every tenant, so a pause or a hold stops them all. Where
 /// the host keeps a store per tenant, a call works on the store of the scope's tenant, and one in no tenant on the

@@ -54,7 +54,7 @@ A conflict of a root turn runs again, as ADR-0147 has it for a command.
 
 ## The alarm
 
-Since [ADR-0268](../docs/decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) an
+Since [ADR-0275](../docs/decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) an
 alarm is a message of a queue and not a job; the sections below that speak of its job tell how it was built first.
 
 `DurableObjectCatalog` hands the queue one consumer per class with `IDurableAlarm`, named `<object>.alarm`; all of them take

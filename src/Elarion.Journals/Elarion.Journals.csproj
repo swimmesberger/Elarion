@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>A journal on the application's own database (ADR-0268): entries appended in the caller's transaction, numbered after the commit and read in the order of their key by consumers with a position of their own, with what fails in a queue.</Description>
+    <Description>A journal on the application's own database (ADR-0275): entries appended in the caller's transaction, numbered after the commit and read in the order of their key by consumers with a position of their own, with what fails in a queue.</Description>
     <PackageTags>elarion;journal;log;stream;events;outbox;replay;postgresql;sqlite;dotnet</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>

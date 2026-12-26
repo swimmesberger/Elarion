@@ -14,14 +14,14 @@ using Xunit;
 
 namespace Elarion.Tests.Queues;
 
-/// <summary>Messages and tenants (spec 0112, FR-020): on one database, and with a store per tenant.</summary>
+/// <summary>Messages and tenants (spec 0126, FR-020): on one database, and with a store per tenant.</summary>
 public sealed class QueueTenantTests(QueueFixture fixture, SqliteMigrationsFixture sqlite)
     : IClassFixture<QueueFixture>, IClassFixture<SqliteMigrationsFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
     [Trait("Category", "Integration")]
-    public async Task Spec0112_FR020_AMessage_RunsInTheTenantItWasSentIn_AndABatchHoldsOneTenant() {
+    public async Task Spec0126_FR020_AMessage_RunsInTheTenantItWasSentIn_AndABatchHoldsOneTenant() {
         await using var test = await fixture.StartAsync(start: false, services: AddTenants);
         ConcurrentBag<(string? Tenant, string Numbers)> seen = [];
         test.Script.Behavior = call => {
@@ -41,7 +41,7 @@ public sealed class QueueTenantTests(QueueFixture fixture, SqliteMigrationsFixtu
 
     [Fact]
     [Trait("Category", "Integration")]
-    public async Task Spec0112_FR020_ATenant_SeesAndChangesItsOwnMessagesOnly_AndAKeyIsPerTenant() {
+    public async Task Spec0126_FR020_ATenant_SeesAndChangesItsOwnMessagesOnly_AndAKeyIsPerTenant() {
         await using var test = await fixture.StartAsync(start: false, services: AddTenants);
         var acme = await SendAsync("acme", 1);
         var globex = await SendAsync("globex", 2);
@@ -67,7 +67,7 @@ public sealed class QueueTenantTests(QueueFixture fixture, SqliteMigrationsFixtu
     }
 
     [Fact]
-    public async Task Spec0112_FR020_UnderAStorePerTenant_AMessageWaitsAndRunsInTheStoreItWasSentIn() {
+    public async Task Spec0126_FR020_UnderAStorePerTenant_AMessageWaitsAndRunsInTheStoreItWasSentIn() {
         await using var host = await CreateAsync();
         var script = host.Services.GetRequiredService<QueueScript>();
         ConcurrentBag<(string Tag, string? Tenant)> seen = [];
@@ -97,7 +97,7 @@ public sealed class QueueTenantTests(QueueFixture fixture, SqliteMigrationsFixtu
     }
 
     [Fact]
-    public async Task Spec0112_FR020_AMessageSentInNoTenant_CommitsWithTheTransactionOfTheApplicationsOwnStore() {
+    public async Task Spec0126_FR020_AMessageSentInNoTenant_CommitsWithTheTransactionOfTheApplicationsOwnStore() {
         await using var host = await CreateAsync();
         await using (var scope = host.Services.GetRequiredService<IStoreLoop>().OwnStore.CreateAsyncScope()) {
             var services = scope.ServiceProvider;

@@ -566,7 +566,7 @@ _Avoid_: internal event, in-process event, notification
 **Integration event**:
 An event recorded with the caller's unit of work and delivered after commit in an independent scope; the only
 broker-portable plane. The durable bus keeps it as an entry of a journal and
-delivers it to each consumer (ADR-0268).
+delivers it to each consumer (ADR-0275).
 _Avoid_: external event, message (alone), domain event (a different plane)
 
 **Event plane**:
@@ -602,32 +602,32 @@ _Avoid_: tenant channel, tenant-scoped event
 
 **Message**:
 One piece of work in a queue: claimed by one worker, tried again when it fails, and deleted when it is done
-(ADR-0268). It is sent under a **name**, which its one handler is found by.
+(ADR-0275). It is sent under a **name**, which its one handler is found by.
 _Avoid_: task, item, envelope
 
 **Dead message**:
 A message that is not tried again, because its attempts are used up or its error allows no retry. It is kept with its
-error until an operator sends it again or takes it out (ADR-0268).
+error until an operator sends it again or takes it out (ADR-0275).
 _Avoid_: poison message, dead letter
 
 **Journal**:
 Entries of one kind in the order of their commits, kept for a time and read by any number of consumers, each with a
-position of its own. Reading takes nothing out (ADR-0268). The change journal of a calendar collection is
+position of its own. Reading takes nothing out (ADR-0275). The change journal of a calendar collection is
 not one.
 _Avoid_: log, topic, event store, stream
 
 **Entry**:
-One fact in a journal. It gets its number after its commit and is never changed (ADR-0268).
+One fact in a journal. It gets its number after its commit and is never changed (ADR-0275).
 _Avoid_: record, event (an integration event becomes an entry)
 
 **Position**:
 The number of the last entry a consumer of a journal is done with. It moves in the transaction of the consumer's writes
-(ADR-0268).
+(ADR-0275).
 _Avoid_: offset, cursor, checkpoint
 
 **Private queue**:
 The queue of one consumer of a journal, `journal:{consumer}`: an entry it failed for waits there, and the later ones of its
-key behind it, while the consumer goes on with the others (ADR-0268).
+key behind it, while the consumer goes on with the others (ADR-0275).
 _Avoid_: retry queue, dead letter queue, error topic
 
 **Ordered stream**:
@@ -652,7 +652,7 @@ _Avoid_: single-homed flag, clustering, distribution mode
 **Job**:
 A command whose handler declares `[Job("name")]`, stored in the caller's unit of work and run later by a worker of any
 node, whoever enqueued it: a command, a schedule or an operator (ADR-0221). It is a message of a queue and a record with
-the same id, which keeps what people see of it (ADR-0268). Its handler is no operation unless it also
+the same id, which keeps what people see of it (ADR-0275). Its handler is no operation unless it also
 carries `[Operation]`, which lets callers run it now (ADR-0245).
 _Avoid_: task, background job, message, ticker
 
@@ -682,7 +682,7 @@ retry or history.
 _Avoid_: background job, scheduled job, local schedule
 
 **Queue**:
-Where messages wait (ADR-0268): each name has one of its own unless its handler shares one. A job waits in a queue as
+Where messages wait (ADR-0275): each name has one of its own unless its handler shares one. A job waits in a queue as
 well: the `Queue` of its `[Job]` (`"default"` otherwise), or one of its `OtherQueues` that the enqueue names in
 `JobOptions.Queue`. A queue has limits per node and across nodes, a priority and a weight, and an operator can pause it:
 no node starts anything of a paused queue until it is resumed, while sends are accepted.

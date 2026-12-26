@@ -262,7 +262,7 @@ unique index for one open run per key, suspension by abandoning the method. Besi
 
 ## Moved onto the queue and the public API of jobs
 
-[ADR-0268](../docs/decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 2:
+[ADR-0275](../docs/decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 2:
 a layer uses only the public API of the layer below. Where the sections above speak of the run's job, this holds now.
 
 - **A run is a row of its own.** `elarion_workflow_runs` holds its state, input, error, times and tenant. What makes it go

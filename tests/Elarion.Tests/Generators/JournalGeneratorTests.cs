@@ -129,7 +129,7 @@ public sealed class JournalGeneratorTests {
     }
 
     [Fact]
-    public void Spec0114_FR010_AnEntryThatIsAnEvent_HasConsumersOfBothKinds_ButOneHandlerIsOfOne() {
+    public void Spec0127_FR010_AnEntryThatIsAnEvent_HasConsumersOfBothKinds_ButOneHandlerIsOfOne() {
         const string events = """
                               [Journal("orders")] public abstract record OrderEvent : Elarion.Abstractions.Messaging.IIntegrationEvent;
                               [JournalEntry("paid")] public sealed record OrderPaid : OrderEvent;
@@ -140,7 +140,7 @@ public sealed class JournalGeneratorTests {
     }
 
     [Fact]
-    public void Spec0114_FR002_AnEventWithoutAJournal_MayHaveAStoredName_ItsFullTypeNameToo() {
+    public void Spec0127_FR002_AnEventWithoutAJournal_MayHaveAStoredName_ItsFullTypeNameToo() {
         Assert.Empty(Run("[JournalEntry(\"Billing.Contracts.OrderPaid\", Aliases = [\"paid\"])] public sealed record OrderPaid : "
                          + "Elarion.Abstractions.Messaging.IIntegrationEvent;").Diagnostics);
     }

@@ -9,7 +9,7 @@ namespace Elarion.Abstractions.Messaging;
 /// <remarks>
 /// <para>
 /// With the durable bus (<c>Elarion.Messaging.Journals</c>) the attribute changes nothing: the consumer runs in the
-/// transaction that ends its delivery, so its database work happens once and there is no inbox (ADR-0268).
+/// transaction that ends its delivery, so its database work happens once and there is no inbox (ADR-0275).
 /// </para>
 /// <para>
 /// On another bus, in memory or a broker's, a message can arrive twice, so every handler-form consumer whose request is

@@ -18,7 +18,7 @@ status: stable
   contract in Abstractions, actor-key vocabulary lives in `Elarion.Actors`),
   [ADR-0006](0006-incremental-source-generator-conventions.md) (generator conventions).
 
-*Amended 2026-12-26 ([ADR-0268](0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md),
+*Amended 2026-12-26 ([ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md),
 [spec 0125](../../specs/0125-actors-in-order.md)):* a method of an actor may also have `[ConsumeJournal]`, and then gets the entries
 of its key in order. Three things were decided for it:
 

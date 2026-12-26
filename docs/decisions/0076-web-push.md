@@ -53,7 +53,7 @@ must not lose a notification drives it from its own durable record (outbox consu
 retry semantics — building a second retry queue into the sender would duplicate them. `WebPushMessage.Tag` is
 the notification tag, so "replace, don't stack" holds on the device.
 
-*Amended 2026-12-26 ([ADR-0268](0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md),
+*Amended 2026-12-26 ([ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md),
 [spec 0123](../../specs/0123-web-push-per-device.md)):* the retry left to the caller was wrong for more than one device. A
 job that sent again sent to all of them, and the caller learned only a count of failures. With a queue below, the second
 retry queue this section avoids is a consumer of 40 lines: `IWebPushQueue` writes a message per device in the caller's

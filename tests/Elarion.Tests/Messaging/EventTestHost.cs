@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Elarion.Tests.Messaging;
 
-/// <summary>The durable events of the module <c>EventTests</c> on whatever database the host has (spec 0114).</summary>
+/// <summary>The durable events of the module <c>EventTests</c> on whatever database the host has (spec 0127).</summary>
 public static class EventSetup {
     public static void Add(IServiceCollection services) {
         services.AddSingleton<EventScript>();

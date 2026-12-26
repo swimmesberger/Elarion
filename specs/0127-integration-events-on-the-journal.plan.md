@@ -1,13 +1,13 @@
 ---
 type: Plan
-title: "Plan for spec 0114: integration events on the journal"
+title: "Plan for spec 0127: integration events on the journal"
 description: "The package Elarion.Messaging.Journals: a bus that appends, a journal consumer per event consumer that enqueues, and the queue events that delivers."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-26T12:00:00Z }
 status: draft
 ---
-# Plan for spec 0114: integration events on the journal
+# Plan for spec 0127: integration events on the journal
 
-- `Elarion.Messaging.Journals`, new, on `Elarion.Journals` and `Elarion.Queues`. Queue and journal know no events (ADR-0268,
+- `Elarion.Messaging.Journals`, new, on `Elarion.Journals` and `Elarion.Queues`. Queue and journal know no events (ADR-0275,
   point 1), so it is a package of its own. `Elarion.Jobs` loses its bus, its descriptor source and the places it gave the
   queue `events`.
 - The bus appends with `IJournalStore`. An event type of a registered `JournalDescriptor` goes to that journal under its key.

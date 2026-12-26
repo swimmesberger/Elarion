@@ -14,7 +14,7 @@ using Microsoft.Extensions.Options;
 namespace Elarion.Journals;
 
 /// <summary>
-/// Runs the consumers of every journal on this node (ADR-0268), in every store the node serves. It numbers what was
+/// Runs the consumers of every journal on this node (ADR-0275), in every store the node serves. It numbers what was
 /// appended, takes the slices that fall to it, and leads each through its entries; a lease per store tells the other nodes
 /// that it lives.
 /// </summary>

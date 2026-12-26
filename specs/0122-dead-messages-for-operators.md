@@ -10,8 +10,8 @@ status: draft
 ## Intent
 
 The operations of the Jobs module ([spec 0082](0082-operating-jobs.md)) are the baseline: an operator lists the failed jobs and
-retries them. Since [queues](0112-queues.md), [journals](0113-journals.md) and
-[integration events](0114-integration-events-on-the-journal.md) keep their failures as dead messages, a failed delivery of an
+retries them. Since [queues](0126-queues.md), [journals](0113-journals.md) and
+[integration events](0127-integration-events-on-the-journal.md) keep their failures as dead messages, a failed delivery of an
 event or a failed message of the application is found by code only (`IQueueStore`, `IQueueControl`). After this change the
 Jobs module has operations on dead messages, with the permissions, the tenant rules and the audit of its other operations,
 and its page has a section for them. A job stays a job: its message is not in the list, and `jobs.list` shows it.
@@ -88,5 +88,5 @@ jobs.deadMessages.retryMany  {"filter": {"name": "event:orders.mail"}}   every o
 
 ## Decisions
 
-- [ADR-0268](../docs/decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 12:
+- [ADR-0275](../docs/decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 12:
   a job is a message and a record; its record is what an operator sees.

@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Elarion.Abstractions.Queues;
 
 /// <summary>
-/// The consumer of a message name (ADR-0268, point 11): the generator registers one per handler of a queue, and a layer
+/// The consumer of a message name (ADR-0275, point 11): the generator registers one per handler of a queue, and a layer
 /// registers its own.
 /// </summary>
 public sealed record QueueHandlerDescriptor {

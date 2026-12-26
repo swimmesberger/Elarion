@@ -1,17 +1,17 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0232: An integration event is delivered as one job per consumer"
-description: "On a host with the job store, publishing an integration event writes one job per consumer in the publisher's unit of work and the job store delivers it; the outbox table and its worker go, and these consumers need no inbox. Built on 2026-12-23 and replaced by ADR-0268: it records what was read, measured and counted, and how the open questions were answered."
+description: "On a host with the job store, publishing an integration event writes one job per consumer in the publisher's unit of work and the job store delivers it; the outbox table and its worker go, and these consumers need no inbox. Built on 2026-12-23 and replaced by ADR-0275: it records what was read, measured and counted, and how the open questions were answered."
 status: deprecated
-superseded_by: 0268
+superseded_by: 0275
 ---
 # ADR-0232: An integration event is delivered as one job per consumer
 
 > Superseded: an event is one entry of a journal, whoever listens, and each consumer gets a message of a queue for it
-> ([ADR-0268](0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 20). What stays is
+> ([ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 20). What stays is
 > that consumers fail and retry alone, that a delivery ends in the consumer's transaction, and that the outbox is gone.
 
-- Status: Superseded by [ADR-0268](0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md);
+- Status: Superseded by [ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md);
   accepted on 2026-12-19 and built on 2026-12-23
   ([spec 0104](../../specs/0104-events-roles-and-order-in-the-job-store.md))
 - Date: 2026-12-17

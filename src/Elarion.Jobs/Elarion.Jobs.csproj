@@ -18,7 +18,7 @@
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
     <!-- The job context, the catalog and the run of a job live in core. -->
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
-    <!-- A job is a message and a record (ADR-0268, point 12): the queue claims, retries, orders and limits it. -->
+    <!-- A job is a message and a record (ADR-0275, point 12): the queue claims, retries, orders and limits it. -->
     <ProjectReference Include="..\Elarion.Queues\Elarion.Queues.csproj"/>
     <!-- The store is written once against the SQL session (ADR-0145); its row is a generated [SqlRecord] mapper. -->
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>

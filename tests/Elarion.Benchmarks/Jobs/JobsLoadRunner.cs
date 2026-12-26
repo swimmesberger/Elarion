@@ -37,7 +37,7 @@ namespace Elarion.Benchmarks.Jobs;
 /// <para>
 /// The transactional job runs through the transaction and message-completion stages as a generated pipeline composes them,
 /// and so does the consumer of the arm <c>Events</c>. What the outbox reached before it was removed is in ADR-0260, and what
-/// the job store reached before it moved onto the queue in ADR-0268.
+/// the job store reached before it moved onto the queue in ADR-0275.
 /// </para>
 /// <para>
 /// The nodes share one process, its thread pool and its cores, and the database runs in the container runtime's
@@ -59,7 +59,7 @@ namespace Elarion.Benchmarks.Jobs;
 /// run prints how the first quarter of the starts, in which every queue has work, was shared.
 /// </para>
 /// <para>
-/// The arm <c>Events</c> publishes an event with one consumer, whose transaction ends its delivery (spec 0114): an entry of a
+/// The arm <c>Events</c> publishes an event with one consumer, whose transaction ends its delivery (spec 0127): an entry of a
 /// journal, whose reader makes the message the consumer gets. It is no job and measured beside the jobs, as a comparison;
 /// <c>--events-per-node</c> sets how many a node delivers at once.
 /// </para>

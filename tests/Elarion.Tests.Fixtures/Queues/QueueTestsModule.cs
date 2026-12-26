@@ -7,7 +7,7 @@ using Elarion.Abstractions.Queues;
 
 namespace Elarion.Tests.Queues;
 
-/// <summary>The queues of the slice's tests (ADR-0268), registered as an application's module is.</summary>
+/// <summary>The queues of the slice's tests (ADR-0275), registered as an application's module is.</summary>
 [AppModule("QueueTests")]
 public static partial class QueueTestsModule;
 

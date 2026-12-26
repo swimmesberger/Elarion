@@ -10,7 +10,7 @@ using Microsoft.Extensions.Options;
 
 namespace Elarion.Queues;
 
-/// <summary>Sends claimed messages to their consumer and ends them by its answer (ADR-0268, points 6 and 7).</summary>
+/// <summary>Sends claimed messages to their consumer and ends them by its answer (ADR-0275, points 6 and 7).</summary>
 /// <param name="roles">The roles this process holds.</param>
 /// <param name="options">The options of the queues.</param>
 /// <param name="logger">The worker's logger.</param>

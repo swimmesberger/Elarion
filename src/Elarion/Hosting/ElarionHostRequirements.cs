@@ -197,7 +197,7 @@ public static class ElarionHostRequirements {
                 .Where(descriptor => !descriptor.IsKeyedService && Provides(descriptor, provider.Service))
                 .Select(DescribeImplementation)
                 .ToList();
-            // A delivery that ends in its consumer's transaction needs no inbox (spec 0114).
+            // A delivery that ends in its consumer's transaction needs no inbox (spec 0127).
             if (group.Key.Capability == ElarionCapability.EventConsumers && TransactionalEventBus(services) is { } bus)
                 implementations = [bus];
             requirements.Add(new ElarionHostRequirement {

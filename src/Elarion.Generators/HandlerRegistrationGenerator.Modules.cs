@@ -106,7 +106,7 @@ public sealed partial class HandlerRegistrationGenerator {
             sb.AppendLine(
                 $"        services.AddSingleton({handler.Namespace}.{handler.HandlerName}Registration.__JobDescriptor({SymbolDisplay.FormatLiteral(module.Name, true)}));");
 
-        // The consumers of the module's queues (ADR-0268), registered with the module like its jobs.
+        // The consumers of the module's queues (ADR-0275), registered with the module like its jobs.
         foreach (var handler in handlers.Where(static h => h.Queue is not null).OrderBy(x => x.HandlerName, StringComparer.Ordinal))
             sb.AppendLine(
                 $"        services.AddSingleton({handler.Namespace}.{handler.HandlerName}Registration.__QueueDescriptor());");

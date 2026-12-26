@@ -5,7 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion.Messaging;
 
 /// <summary>
-/// What the package <c>Elarion.Testing.Sql</c> asks the durable bus of integration events for (spec 0114, FR-012), so it
+/// What the package <c>Elarion.Testing.Sql</c> asks the durable bus of integration events for (spec 0127, FR-012), so it
 /// references no bus. Not for an application, whose tests use <c>ElarionTestFixture.Events</c>.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]

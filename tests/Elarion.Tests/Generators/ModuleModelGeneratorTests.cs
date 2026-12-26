@@ -131,7 +131,7 @@ public sealed class ModuleModelGeneratorTests {
 
     // An event nobody consumes is stored too, so the module describes the events of its contract assembly, and only its own.
     [Fact]
-    public void Spec0114_FR014_TheEventsOfItsContractAssembly_AreInTheModulesJsonMetadata() {
+    public void Spec0127_FR014_TheEventsOfItsContractAssembly_AreInTheModulesJsonMetadata() {
         var contract = Image(
             PricingContract + """
 

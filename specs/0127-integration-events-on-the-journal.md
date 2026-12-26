@@ -1,11 +1,11 @@
 ---
 type: Specification
-title: "Spec 0114: integration events on the journal"
+title: "Spec 0127: integration events on the journal"
 description: "A publish appends one entry to a journal, whoever listens; each [ConsumeEvent] consumer reads it from a position of its own and gets every event as a message with its own retries, so a consumer an old node does not know misses nothing, and an event can be read again."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-26T12:00:00Z }
 status: draft
 ---
-# Spec 0114: integration events on the journal
+# Spec 0127: integration events on the journal
 
 ## Intent
 
@@ -95,4 +95,4 @@ public sealed class OrderView : IHandler<Batch<OrderEvent>> { … }            /
 
 ## Decisions
 
-- [ADR-0268](../docs/decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 20.
+- [ADR-0275](../docs/decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 20.

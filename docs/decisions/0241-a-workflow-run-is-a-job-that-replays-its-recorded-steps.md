@@ -12,7 +12,7 @@ status: stable
 - Related: [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md) (durable jobs), [ADR-0225](0225-the-job-row-is-the-one-durable-wake-up.md)
   (the job row as the one durable wake-up), [spec 0083](../../specs/0083-workflows.md) (what it must do),
   [Durable work](../durable-work.md), section 5 (the design, and why replay)
-- Amended by: [ADR-0268](0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) (point 2: a run is
+- Amended by: [ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) (point 2: a run is
   a row of its own that goes on by a message of a queue, and no job; replay, the records and the derived step ids stay)
 
 ## Context

@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 // ReSharper disable once CheckNamespace
 namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>DI registration for the durable integration events (ADR-0268).</summary>
+/// <summary>DI registration for the durable integration events (ADR-0275).</summary>
 public static class MessagingJournalsServiceCollectionExtensions {
     /// <summary>
     /// Registers the <see cref="IIntegrationEventBus"/> that appends an event to its journal, and every

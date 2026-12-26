@@ -15,7 +15,7 @@ status: stable
   node can reach the producer without a distributed protocol), [ADR-0025](0025-distributed-scheduler-coordination.md)
   (single-node semantics, seam-replacement beyond).
 
-*Amended 2026-12-26 ([ADR-0268](0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md),
+*Amended 2026-12-26 ([ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md),
 [spec 0124](../../specs/0124-streams-from-a-journal.md)):* a live producer is no longer the only sequencer. A journal numbers what
 committed, so a stream handler that reads it (`IJournalReader<T>`) serves facts in order on every node, and a reader resumes by
 the number after a restart. `StreamHub` stays for values that come too often for a write each, and for a stream that has an

@@ -79,7 +79,7 @@ internal static class JobRecords {
     }
 }
 
-/// <summary>How a job is written as a message of the queue (ADR-0268, point 12).</summary>
+/// <summary>How a job is written as a message of the queue (ADR-0275, point 12).</summary>
 internal static class JobMessages {
     /// <summary>What the names and keys of jobs begin with, so they meet no other consumer's.</summary>
     public const string Prefix = "job:";

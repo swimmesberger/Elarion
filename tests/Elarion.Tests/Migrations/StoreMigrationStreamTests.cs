@@ -280,7 +280,7 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
                     found.Add(reader.GetString(0));
 
             found.Should().Contain(["progress_percent", "progress_text", "progress_on_utc", "saved_state"], table);
-            // ADR-0268: what a package built on jobs enqueued a job for.
+            // ADR-0275: what a package built on jobs enqueued a job for.
             found.Should().Contain("parent_id", table);
         }
     }

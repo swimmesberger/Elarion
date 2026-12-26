@@ -32,7 +32,7 @@ public sealed class PostgreSqlEventDeliveryTests(PostgreSqlEventFixture fixture)
 public sealed class SqliteEventDeliveryTests(SqliteEventFixture fixture) : EventDeliveryTests(fixture), IClassFixture<SqliteEventFixture>;
 
 /// <summary>
-/// The durable integration events (spec 0114), with the consumers and pipelines the build writes for a module.
+/// The durable integration events (spec 0127), with the consumers and pipelines the build writes for a module.
 /// </summary>
 public abstract class EventDeliveryTests(IEventFixture fixture) {
     private const string ProjectOrderName = "events.Elarion.Tests.Events.ProjectOrder";
@@ -46,7 +46,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     [Theory]
     [InlineData(StoreHost.Sql)]
     [InlineData(StoreHost.EntityFrameworkCore)]
-    public async Task Spec0114_FR001_APublish_WritesOneEntryWithItsTransaction_AndEveryConsumerGetsIt(StoreHost kind) {
+    public async Task Spec0127_FR001_APublish_WritesOneEntryWithItsTransaction_AndEveryConsumerGetsIt(StoreHost kind) {
         await using var node = await fixture.StartAsync(kind, false);
         foreach (var (tag, commit) in new[] { ("undone", false), ("done", true) }) {
             await using var scope = node.Host.CreateScope();
@@ -68,7 +68,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     }
 
     [Fact]
-    public async Task Spec0114_FR001_ATransactionThatRunsAgain_PublishesOnce_AndNoEventIsRefused() {
+    public async Task Spec0127_FR001_ATransactionThatRunsAgain_PublishesOnce_AndNoEventIsRefused() {
         await using var node = await fixture.StartAsync();
         await using (var scope = node.Host.CreateScope()) {
             var handler = new PublishingHandler(scope);
@@ -87,7 +87,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     }
 
     [Fact]
-    public async Task Spec0114_FR002_AnEvent_IsStoredUnderItsDeclaredName_AndReadUnderAFormerOne() {
+    public async Task Spec0127_FR002_AnEvent_IsStoredUnderItsDeclaredName_AndReadUnderAFormerOne() {
         await using var node = await fixture.StartAsync(start: false);
         await node.PublishAsync(new OrderPaid("a"));
         await using (var scope = node.Host.CreateScope())
@@ -98,7 +98,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     }
 
     [Fact]
-    public async Task Spec0114_FR002_TwoConsumedEventsOfOneName_RefuseTheStart() {
+    public async Task Spec0127_FR002_TwoConsumedEventsOfOneName_RefuseTheStart() {
         var paid = Consumer<OrderPaid>("one");
         var error = Assert.Throws<InvalidOperationException>(() => new EventCatalog([paid, Consumer<AlsoPaid>("two")], []));
         Assert.Contains("'order-paid'", error.Message);
@@ -112,7 +112,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     // ---- Consumers ----
 
     [Fact]
-    public async Task Spec0114_FR003_AConsumerAnOldBuildDoesNotKnow_GetsWhatThatBuildPublishes() {
+    public async Task Spec0127_FR003_AConsumerAnOldBuildDoesNotKnow_GetsWhatThatBuildPublishes() {
         await using var old = await fixture.StartAsync(services: static services => EventSetup.Change(services, BookPaymentName, static _ => null));
         await old.PublishAsync(new OrderPaid("before"));
         await old.DoneAsync();
@@ -133,7 +133,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     }
 
     [Fact]
-    public async Task Spec0114_FR004_AConsumerThatFails_WaitsAlone_AndItsErrorSaysWhetherItIsTriedAgain() {
+    public async Task Spec0127_FR004_AConsumerThatFails_WaitsAlone_AndItsErrorSaysWhetherItIsTriedAgain() {
         await using var node = await fixture.StartAsync();
         node.Script.Behavior = call => Task.FromResult(call.Consumer switch {
             nameof(ProjectOrder) when node.Script.CallsOf(nameof(ProjectOrder), "a").Count < 3 => Result.Failure(AppError.Internal("busy", "test.busy")),
@@ -157,7 +157,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     [Theory]
     [InlineData(StoreHost.Sql)]
     [InlineData(StoreHost.EntityFrameworkCore)]
-    public async Task Spec0114_FR004_AHandlersTransaction_EndsItsDelivery_SoACrashAfterItRunsNothingAgain(StoreHost kind) {
+    public async Task Spec0127_FR004_AHandlersTransaction_EndsItsDelivery_SoACrashAfterItRunsNothingAgain(StoreHost kind) {
         await using var node = await fixture.StartAsync(kind);
         // The process dies while the consumer runs: what its own transaction commits still counts, and no worker writes an end.
         node.Script.Behavior = async call => {
@@ -172,7 +172,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     }
 
     [Fact]
-    public async Task Spec0114_FR004_AFailedHandler_RollsBackWhatItWrote() {
+    public async Task Spec0127_FR004_AFailedHandler_RollsBackWhatItWrote() {
         await using var node = await fixture.StartAsync();
         node.Script.Behavior = static async call => {
             await WriteRowAsync(StoreHost.Sql, call);
@@ -186,7 +186,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     [Theory]
     [InlineData(nameof(ShipOrder))]
     [InlineData(nameof(OrderMails))]
-    public async Task Spec0114_FR004_AConsumerWithoutATransaction_RunsAgain_WhenItsEndWasNotWritten(string consumer) {
+    public async Task Spec0127_FR004_AConsumerWithoutATransaction_RunsAgain_WhenItsEndWasNotWritten(string consumer) {
         await using var node = await fixture.StartAsync(services: static services => services.Configure<QueuesOptions>(static options =>
             options.LeaseDuration = TimeSpan.FromSeconds(5)));
         node.Script.Behavior = call => {
@@ -202,7 +202,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     }
 
     [Fact]
-    public async Task Spec0114_FR005_TheEventsId_IsTheSameForAllConsumers_AndTheMessagesId_TheConsumersOwn() {
+    public async Task Spec0127_FR005_TheEventsId_IsTheSameForAllConsumers_AndTheMessagesId_TheConsumersOwn() {
         await using var node = await fixture.StartAsync(services: static services => services.AddElarionIdempotency());
         ConcurrentBag<(string Consumer, Guid Id, string? Key)> seen = [];
         node.Script.Behavior = call => {
@@ -226,7 +226,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     }
 
     [Fact]
-    public async Task Spec0114_FR006_TheQueueOfEvents_HasPlacesOfItsOwn_AndALimit() {
+    public async Task Spec0127_FR006_TheQueueOfEvents_HasPlacesOfItsOwn_AndALimit() {
         await using var node = await fixture.StartAsync(start: false, services: static services => services.Configure<QueuesOptions>(static options => {
             options.MaxConcurrency = 1;
             options.ByName["events"] = new QueueOptions { PerNode = 2 };
@@ -252,7 +252,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     }
 
     [Fact]
-    public async Task Spec0114_FR007_ADeliveryToARole_RunsWhereTheRoleIsHeld_TheOthersAnywhere() {
+    public async Task Spec0127_FR007_ADeliveryToARole_RunsWhereTheRoleIsHeld_TheOthersAnywhere() {
         var lease = new MutableRoleLease { Role = "gateway" };
         await using var node = await fixture.StartAsync(services: services => {
             services.AddSingleton<IRoleLeaseRegistry>(new FakeRoleLeaseRegistry(lease));
@@ -273,7 +273,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     }
 
     [Fact]
-    public async Task Spec0114_FR008_ADelivery_RunsInTheTenantOfThePublish_AndContinuesItsTrace() {
+    public async Task Spec0127_FR008_ADelivery_RunsInTheTenantOfThePublish_AndContinuesItsTrace() {
         using var listener = new ActivityListener {
             ShouldListenTo = static _ => true, Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData
         };
@@ -303,7 +303,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     }
 
     [Fact]
-    public async Task Spec0114_FR009_ARenamedConsumer_GoesOnWhereItWas_WithTheDeliveriesThatWait() {
+    public async Task Spec0127_FR009_ARenamedConsumer_GoesOnWhereItWas_WithTheDeliveriesThatWait() {
         await using var old = await fixture.StartAsync(services: static services =>
             EventSetup.Change(services, BookPaymentName, static subscription => subscription with { Name = subscription.Aliases[0], Aliases = [] }));
         // Runs until its node stops, so it waits again.
@@ -326,7 +326,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     }
 
     [Fact]
-    public async Task Spec0114_FR010_AnEventOfAJournal_ReachesConsumersOfEvents_AndReadersInOrder() {
+    public async Task Spec0127_FR010_AnEventOfAJournal_ReachesConsumersOfEvents_AndReadersInOrder() {
         await using var node = await fixture.StartAsync(start: false);
         await node.PublishAsync(new ParcelPacked("a", 1));
         // As the type of the journal, and by the journal itself: it is the same entry.
@@ -345,7 +345,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     }
 
     [Fact]
-    public async Task Spec0114_FR003_AConsumerThatReadsAgain_GetsEachEventAgain_ButNotOneThatIsStillThere() {
+    public async Task Spec0127_FR003_AConsumerThatReadsAgain_GetsEachEventAgain_ButNotOneThatIsStillThere() {
         await using var node = await fixture.StartAsync();
         node.Script.Behavior = static call => Task.FromResult(call.Event.Tag == "bad" ? Result.Failure(AppError.NotFound("gone")) : Result.Success());
         await node.PublishAsync(new OrderPaid("good"));
@@ -366,7 +366,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Spec0114_FR011_ItIsTheBusOfTheHost_UnlessTheHostNamesAnother(bool before) {
+    public async Task Spec0127_FR011_ItIsTheBusOfTheHost_UnlessTheHostNamesAnother(bool before) {
         await using var node = await fixture.StartAsync(start: false);
         await using (var scope = node.Host.CreateScope()) Assert.IsAssignableFrom<ITransactionalEventBus>(scope.Get<IIntegrationEventBus>());
 
@@ -425,12 +425,12 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     }
 }
 
-/// <summary>The events of a host that keeps a store per tenant (spec 0114, FR-013).</summary>
+/// <summary>The events of a host that keeps a store per tenant (spec 0127, FR-013).</summary>
 public sealed class EventTenantStoreTests(SqliteMigrationsFixture sqlite) : IClassFixture<SqliteMigrationsFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Spec0114_FR013_UnderAStorePerTenant_AnEventIsDeliveredInTheStoreAndTheTenantOfItsPublish_WhateverAnotherStoreDoes() {
+    public async Task Spec0127_FR013_UnderAStorePerTenant_AnEventIsDeliveredInTheStoreAndTheTenantOfItsPublish_WhateverAnotherStoreDoes() {
         var catalog = sqlite.CreateConnectionString();
         var directory = Path.Combine(Path.GetTempPath(), "elarion_tenant_events_" + Guid.CreateVersion7().ToString("N"));
         await using var host = TenantHost.Create(services => {

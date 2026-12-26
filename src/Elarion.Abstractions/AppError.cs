@@ -193,7 +193,7 @@ public sealed record AppError {
     }
 
     /// <summary>
-    /// Makes the work a handler runs for wait and run again: a job (ADR-0252) or a message of a queue (ADR-0268). The attempt
+    /// Makes the work a handler runs for wait and run again: a job (ADR-0252) or a message of a queue (ADR-0275). The attempt
     /// does not count as failed, so a service that is busy for hours does not use up the attempts.
     /// </summary>
     /// <remarks>

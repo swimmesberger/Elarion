@@ -8,7 +8,7 @@ using Microsoft.CodeAnalysis.Text;
 namespace Elarion.Generators;
 
 /// <summary>
-/// Registers the types with <c>[Journal]</c> and their entries with <c>[JournalEntry]</c> (ADR-0268, spec 0113, FR-001,
+/// Registers the types with <c>[Journal]</c> and their entries with <c>[JournalEntry]</c> (ADR-0275, spec 0113, FR-001,
 /// FR-003, FR-004): per journal a <c>JournalDescriptor</c> with the key of an entry and how each entry type is written and
 /// read, as content of the journal's module. Its consumers are handlers, and <see cref="HandlerRegistrationGenerator"/>'s.
 /// </summary>

@@ -1,10 +1,10 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0268: A queue and a journal are the primitives everything durable is composed of"
+title: "ADR-0275: A queue and a journal are the primitives everything durable is composed of"
 description: "Elarion gets two public primitives on its database: a queue, whose messages are claimed, retried and finished one by one, and a journal, whose entries are numbered after their commit and read in order by consumers with a position of their own. Handlers consume both; jobs, integration events, workflows and durable objects are built on their public API alone."
 status: stable
 ---
-# ADR-0268: A queue and a journal are the primitives everything durable is composed of
+# ADR-0275: A queue and a journal are the primitives everything durable is composed of
 
 - Status: Accepted (2026-12-25), and built. Jobs, durable objects and workflows stand on the queue, and integration events are
   kept in a journal; Web Push, streams and actors use them since the last step of the migration
@@ -408,7 +408,7 @@ The journal was built on 2026-12-26 ([spec 0113](../../specs/0113-journals.md)).
 
 ## What moving the events answered
 
-Integration events moved on 2026-12-26 ([spec 0114](../../specs/0114-integration-events-on-the-journal.md)).
+Integration events moved on 2026-12-26 ([spec 0127](../../specs/0127-integration-events-on-the-journal.md)).
 
 - **Latency and rate.** From the commit of a publish to the start of a `[ConsumeEvent]` consumer it took 5 to 6 ms in the
   median on one node and 7 to 9 ms on three, with 100 events a second. The bar was 10 ms. A job of the same handler took

@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace Elarion.Abstractions.Queues;
 
-/// <summary>Sends the messages of one queue (ADR-0268).</summary>
+/// <summary>Sends the messages of one queue (ADR-0275).</summary>
 /// <remarks>
 /// A message is written on the scope's SQL session, so it commits or rolls back with the caller's other writes.
 /// </remarks>

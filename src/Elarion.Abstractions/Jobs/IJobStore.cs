@@ -1,7 +1,7 @@
 namespace Elarion.Abstractions.Jobs;
 
 /// <summary>
-/// The side of the job store for a package that builds a layer on jobs (ADR-0268, point 2), such as the workflows, whose
+/// The side of the job store for a package that builds a layer on jobs (ADR-0275, point 2), such as the workflows, whose
 /// steps may run as jobs. An application uses <see cref="IJobs"/>.
 /// </summary>
 /// <remarks>
