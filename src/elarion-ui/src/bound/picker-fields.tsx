@@ -79,7 +79,7 @@ function ListCombobox<Row>({list, search, option, delayMs, selected, placeholder
   const items = useMemo(() => list.page.rows.map(option), [list.page.rows, option])
   const loading = items.length === 0 && (list.isPending || searchHandle.isSearching)
   const footer = list.error !== undefined
-    ? <ErrorState error={list.error} onRetry={list.refetch} className="m-1 gap-2 border-0 p-4"/>
+    ? <ErrorState compact error={list.error} onRetry={list.refetch} className="m-1 w-auto"/>
     : loading
       ? <ComboboxMessage>{labels.t("elarion.list.loading")}</ComboboxMessage>
       : items.length === 0

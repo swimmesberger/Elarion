@@ -223,9 +223,7 @@ export function DataTable<Row>({
           </TableBody>
         </Table>
       )}
-      {list.error !== undefined && list.page.rows.length > 0 && (
-        <ErrorState error={list.error} onRetry={list.refetch} className="p-4"/>
-      )}
+      {list.page.rows.length > 0 && <ErrorState compact error={list.error} onRetry={list.refetch}/>}
       <Pager list={list} selectable={selectable}/>
     </div>
   )

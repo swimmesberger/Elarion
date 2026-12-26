@@ -3,8 +3,11 @@
 export {cn} from "./lib/cn.js"
 export {copyText} from "./lib/clipboard.js"
 export {Button, buttonVariants} from "./primitives/button.js"
+export {Alert, type AlertProps} from "./primitives/alert.js"
 export {CopyButton, type CopyButtonProps} from "./primitives/copy-button.js"
 export {SegmentedControl, type SegmentedControlProps, type SegmentedOption} from "./primitives/segmented-control.js"
+export {Fact, Facts, type FactProps} from "./primitives/facts.js"
+export {Progress, type ProgressProps} from "./primitives/progress.js"
 export {
   Checkbox,
   Input,
@@ -148,4 +151,5 @@ export {
   type ConfirmDialogRequest,
   type DecisionItem,
 } from "./bound/dialogs.js"
-export {EmptyState, ErrorState, PageHeader, type PageHeaderProps} from "./bound/states.js"
+export {RelativeTime, type RelativeTimeProps} from "./bound/relative-time.js"
+export {EmptyState, ErrorState, PageHeader, type ErrorStateProps, type PageHeaderProps} from "./bound/states.js"

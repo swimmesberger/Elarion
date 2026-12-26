@@ -49,7 +49,7 @@ export {
   type PreviewState,
 } from "./command.js"
 export {createForm, visibleClientError, type Form, type FormOptions, type FormSnapshot} from "./form.js"
-export {classifyError, isPreviewChanged, type ErrorKind, type ErrorView} from "./errors.js"
+export {classifyError, isErrorView, isPreviewChanged, type ErrorKind, type ErrorView} from "./errors.js"
 export {
   formatPath,
   getPath,

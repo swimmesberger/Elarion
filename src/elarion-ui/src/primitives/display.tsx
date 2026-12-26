@@ -12,6 +12,8 @@ export const badgeVariants = cva(
         default: "border-transparent bg-primary text-primary-foreground [a&]:hover:bg-primary/90",
         secondary: "border-transparent bg-secondary text-secondary-foreground [a&]:hover:bg-secondary/90",
         destructive: "border-transparent bg-destructive text-white [a&]:hover:bg-destructive/90",
+        success: "border-success/30 bg-success/10 text-success [a&]:hover:bg-success/20",
+        warning: "border-warning/30 bg-warning/10 text-warning [a&]:hover:bg-warning/20",
         outline: "text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
       },
     },

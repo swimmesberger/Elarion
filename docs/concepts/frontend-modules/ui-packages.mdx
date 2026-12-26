@@ -12,7 +12,7 @@ Elarion's schema already describes all of it, so two npm packages bind it once
 | Package | What it holds |
 | --- | --- |
 | `@swimmesberger/elarion-ui-headless` | The state of lists, commands and forms, without markup. `/react`: the hooks on TanStack Query and the **shell contract**. `/tanstack-router`: the shell's navigation over a TanStack router. |
-| `@swimmesberger/elarion-ui` | Primitives with shadcn/ui's APIs on Radix, a copy button and a segmented control, the **bound components** (data table, command form, confirmation, decision and preview dialogs, page header, error states), and `theme.css`. |
+| `@swimmesberger/elarion-ui` | Primitives with shadcn/ui's APIs on Radix, a copy button, a segmented control, alerts, facts and progress, the **bound components** (data table, command form, confirmation, decision and preview dialogs, page header, error states), and `theme.css`. |
 
 Elarion owns the behaviour and the structure; the application owns the look. The application sets the token
 values, lays out its shell, and keeps its brand and its own components for its own pages.
@@ -47,6 +47,10 @@ the package's components so their classes are generated.
   --primary: oklch(0.7 0.15 250);
 }
 ```
+
+Two tokens are Elarion's own, because shadcn/ui names no tone but `--destructive`: `--success` and `--warning`. Each is
+one colour, for text and icons on the page, on a card and on a light tint of itself, so pick values that can be read
+there. `Badge` has a variant for each, and `text-success` or `bg-warning/10` are Tailwind utilities for your own parts.
 
 An application already themed for shadcn/ui keeps its stylesheet: the names are the same. Dark mode is the
 `.dark` class on an ancestor, as in shadcn/ui.
@@ -117,7 +121,7 @@ there; `createRouterNavigation(router)` reads them from the router
 | `capabilities` | The [capability reader](/docs/concepts/client-capabilities); `canCall` decides an action from it. |
 | `notify` | A notification: `success`, `error`, `info` or `warning`, a title and a description. |
 | `confirm` | A question; resolves `true` when the person confirms. |
-| `labels` | `t(key, params)`, the locale, the time zone, `formatNumber`, `formatDate`, `formatDateTime`, `formatMoney`. |
+| `labels` | `t(key, params)`, the locale, the time zone, `formatNumber`, `formatDate`, `formatDateTime`, `formatRelativeTime`, `formatMoney`. |
 | `transport` | The RPC URL, headers and `fetch`, for a module's own generated client. |
 | `events` | Optional [client events](/docs/capabilities/events/client-events): the application's `createElarionEvents(…)`, as it is or its `$client`. One stream serves the modules' subscriptions and the application's own; a list queries again on the topics it names, and a module page such as the Jobs page follows its changes. Without it, pages read again after their own changes. |
 | `ErrorBoundary` | The boundary a module wraps its page in. |
@@ -159,6 +163,7 @@ const columns = defineColumns<Invoice>((c) => [
   c.text("number", { label: "Number", className: "font-mono" }),
   c.money("totalCents", { label: "Total", currency: (row) => row.currency, minorUnits: true }),
   c.date("dueDate", { label: "Due", sortKey: "due" }),
+  c.relativeTime("sentAt", { label: "Sent" }),
   c.custom("status", { label: "Status", cell: (row) => <Badge>{row.status}</Badge> }),
 ])
 
@@ -340,6 +345,57 @@ state itself. `onConfirm` is the action, and `confirmDisabled` holds the confirm
 found, conflict, forbidden, signed out, business rule, decision required, internal (with its support reference),
 unavailable, timeout, no connection. A business rule's own message is shown as it is; retry is offered only where
 trying again can help, and the support reference can be copied. `classifyError(error)` gives the same view to a page that renders errors itself.
+
+The error state stands in the place of what could not be loaded. `compact` makes it a line or two beside other content:
+the failure of an action above a table, in a dialog, below a button. Without an error it shows nothing, so a page renders
+it unconditionally.
+
+```tsx
+const remove = useCommand(api, "packages.remove", { notifyErrors: false, onError: setError })
+
+<ErrorState compact error={error} />
+<DataTable … />
+```
+
+`message` replaces the text of the error's kind, for a code the page can say more about.
+
+## Messages in the page
+
+`Alert` says something in its place in the page. The variant (`default`, `success`, `warning`, `destructive`) brings the
+colour and an icon; `icon` replaces it, and `null` leaves it out.
+
+```tsx
+<Alert
+  variant="warning"
+  title="The certificate ends soon"
+  action={<Button size="sm" variant="outline" onClick={renew}>Renew</Button>}
+  onDismiss={() => setDismissed(true)}
+>
+  It ends on Friday. Clients can no longer connect after that.
+</Alert>
+```
+
+An alert is not announced: one that was there when the page opened is read in its place. Give one that appears because
+of what the person did a `role`: `alert` is heard at once, `status` at the next pause.
+
+## Times, facts and progress
+
+`RelativeTime` shows how long ago something was, or how long it is until then, in the shell's locale, and stays right
+while the page is open. The exact time stands beside it, because a tooltip cannot be reached with a finger or a keyboard;
+`exact={false}` leaves it out where the page shows it elsewhere. For a text of your own, `useNow()` gives the current time
+to `labels.formatRelativeTime(value, now)`.
+
+`Facts` lists labelled values, one `Fact` each: the labels in one column, the values in the next, and on a phone each value
+below its label. `Progress` is a named bar; `value={null}` says that something runs and nobody knows how far it is.
+
+```tsx
+<Facts>
+  <Fact label="Queue">{job.queue}</Fact>
+  <Fact label="Enqueued"><RelativeTime value={job.enqueuedAt} /></Fact>
+  <Fact label="Owner" action={<Button size="sm" variant="ghost">Change</Button>}>{job.owner}</Fact>
+  <Fact label="Progress"><Progress value={job.percent} aria-label="Progress of the job" /></Fact>
+</Facts>
+```
 
 ## Page headers
 

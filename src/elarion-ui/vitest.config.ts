@@ -8,6 +8,8 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // Vitest reads a stylesheet as empty unless it is named: the contrast test computes from the theme.
+    css: {include: [/theme\.css/]},
     setupFiles: ["./tests/setup.ts"],
   },
 })

@@ -2,6 +2,7 @@
 
 ## 2026-12-26
 
+* **Creation**: the draft [spec 0114](../specs/0114-tones-messages-times-and-facts.md) with its plan and the proposed [ADR-0271](decisions/0271-what-two-consumers-build-enters-the-styled-ui-package.md): two tones, alerts, relative times, facts and progress join the styled UI package. The rule of ADR-0112 kept generic parts out that applications and the Jobs pages wrote again, so what two consumers build may enter; built, waiting for approval. The published page [UI packages](concepts/frontend-modules/ui-packages.mdx) describes them
 * **Creation**: the draft [spec 0112](../specs/0112-shared-ui-components.md) and its plan: a copy button, a segmented control, a confirmation that runs its action, places in the page header and a labelled field without a form join the styled UI package, because applications wrote them again; built, waiting for approval. The published page [UI packages](concepts/frontend-modules/ui-packages.mdx) describes them
 * **Update**: [ADR-0254](decisions/0254-postgresql-blob-content-is-stored-in-rows-of-a-fixed-size.md) says that a streaming read takes the metadata on the connection it reads the content on: taken on the scope's session, a download held one connection while it waited for another, and enough downloads at once waited for each other
 

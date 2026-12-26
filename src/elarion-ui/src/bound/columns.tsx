@@ -2,6 +2,7 @@
 // column never offers a sort the server refuses.
 import type {ReactNode} from "react"
 import type {Labels} from "@swimmesberger/elarion-ui-headless"
+import {RelativeTime} from "./relative-time.js"
 
 /** What a cell renders with. */
 export interface CellContext {
@@ -48,6 +49,8 @@ export interface ColumnBuilder<Row> {
   date(key: KeyOf<Row>, options: ColumnOptions): Column<Row>
   /** The member as a date and time. */
   dateTime(key: KeyOf<Row>, options: ColumnOptions): Column<Row>
+  /** The member as the time since or until then, with the exact time beside it unless `exact` is false. */
+  relativeTime(key: KeyOf<Row>, options: ColumnOptions & { readonly exact?: boolean }): Column<Row>
   /** Anything else. */
   custom(id: string, options: ColumnOptions & { readonly cell: (row: Row, context: CellContext) => ReactNode }): Column<Row>
 }
@@ -89,6 +92,10 @@ const builder: ColumnBuilder<never> = {
   dateTime: (key, options) => base(key, options, (row, {labels}) => {
     const value = read(row, key)
     return typeof value === "string" || typeof value === "number" ? labels.formatDateTime(value) : ""
+  }),
+  relativeTime: (key, options) => base(key, options, (row) => {
+    const value = read(row, key)
+    return typeof value === "string" || typeof value === "number" ? <RelativeTime value={value} exact={options.exact}/> : ""
   }),
   custom: (id, options) => base(id, options, options.cell),
 }

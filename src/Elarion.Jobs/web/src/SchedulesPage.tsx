@@ -3,10 +3,12 @@
 // said as what it is.
 import {useState} from "react"
 import {Button, DataTable, PageHeader, defineColumns} from "@swimmesberger/elarion-ui"
+import type {ErrorView} from "@swimmesberger/elarion-ui-headless"
 import {ShellLink, useCanCall, useCommand, useLabels, useList} from "@swimmesberger/elarion-ui-headless/react"
 import {useJobsClient, type ScheduleRow} from "./client.js"
-import {errorText} from "./errors.js"
 import {Modules} from "./generated/vocabulary.js"
+import {JobsError} from "./JobsError.js"
+import {JobTime} from "./JobTime.js"
 import {PauseDialog} from "./PauseDialog.js"
 import {Forbidden, Refresh} from "./QueuesPage.js"
 import {Sections} from "./sections.js"
@@ -26,28 +28,27 @@ function Schedules() {
   const mayResume = useCanCall(client, "jobs.schedules.resume").allowed
   const mayRun = useCanCall(client, "jobs.schedules.runNow").allowed
   const [pausing, setPausing] = useState<string | undefined>(undefined)
-  const [error, setError] = useState<string | undefined>(undefined)
-  const onError = (failure: unknown) => setError(errorText(labels, failure))
+  const [error, setError] = useState<ErrorView | undefined>(undefined)
   const pause = useCommand(client, "jobs.schedules.pause", {
     notifyErrors: false,
     successMessage: (schedule) => labels.t("jobs.schedules.paused", {name: schedule.name}),
     onSuccess: () => setPausing(undefined),
     onError: (failure) => {
       setPausing(undefined)
-      onError(failure)
+      setError(failure)
     },
   })
   const resume = useCommand(client, "jobs.schedules.resume", {
     notifyErrors: false,
     successMessage: (schedule) => labels.t("jobs.schedules.resumed", {name: schedule.name}),
-    onError,
+    onError: setError,
   })
   // A run is a new job: the job list is stale too.
   const runNow = useCommand(client, "jobs.schedules.runNow", {
     notifyErrors: false,
     invalidate: {also: [["jobs.list"]]},
     successMessage: (_, params) => labels.t("jobs.schedules.ran", {name: params.name}),
-    onError,
+    onError: setError,
   })
   const act = (run: () => void) => () => {
     setError(undefined)
@@ -67,7 +68,7 @@ function Schedules() {
     }),
     c.custom("nextAt", {
       label: "jobs.schedules.column.nextAt",
-      cell: (schedule) => schedule.nextAt === null || schedule.nextAt === undefined ? labels.t("jobs.none") : labels.formatDateTime(schedule.nextAt),
+      cell: (schedule) => <JobTime value={schedule.nextAt}/>,
     }),
     c.custom("lastJob", {
       label: "jobs.schedules.column.lastJob",
@@ -121,7 +122,7 @@ function Schedules() {
         actions={<Refresh fetching={list.isFetching} onClick={list.refetch}/>}
       />
       <Sections current="schedules"/>
-      {error !== undefined && <p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}
+      <JobsError compact error={error} className="mb-3"/>
       <DataTable list={list} columns={columns} label={labels.t("jobs.schedules.table.label")} empty={labels.t("jobs.schedules.table.empty")}/>
       <PauseDialog
         title={labels.t("jobs.schedules.pause.title", {name: pausing ?? ""})}
