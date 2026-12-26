@@ -341,6 +341,16 @@ jobs:
             exit 1
           fi
 
+      - name: Run the EdgeTelemetry binary
+        # An operator registers a device, which pairs and sends its readings (spec 0132). The hypertable needs the server
+        # with TimescaleDB, so it has one of its own beside the job's.
+        env:
+          ConnectionStrings__Telemetry: Host=localhost;Port=5433;Username=postgres;Password=postgres
+        run: |
+          docker run -d --name timescale -e POSTGRES_PASSWORD=postgres -p 5433:5432 timescale/timescaledb:latest-pg17
+          timeout 60 bash -c 'until docker exec timescale pg_isready -h localhost -U postgres; do sleep 1; done'
+          samples/EdgeTelemetry/aot-smoke.sh artifacts/edge-telemetry/EdgeTelemetry.Api
+
       - name: Setup Node
         uses: actions/setup-node@v7.2.0
         with:
@@ -376,7 +386,7 @@ jobs:
 
       - name: Publish Elarion.AotHost with NativeAOT
         # A test host, not a sample: the packages no sample uses (the PostgreSQL blob store and its endpoints, app
-        # passwords with service accounts and their schemes, proxy identity) in one application.
+        # passwords with service accounts and their schemes, proxy identity, a durable object) in one application.
         run: |
           dotnet publish tests/Elarion.AotHost --configuration Release --runtime linux-x64 \
             --output artifacts/aot-host 2>&1 | tee publish-aot-host.log

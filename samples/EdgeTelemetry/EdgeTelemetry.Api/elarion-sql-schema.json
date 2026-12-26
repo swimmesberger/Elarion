@@ -4,6 +4,48 @@
   "defaultSchema": "public",
   "streams": [
     {
+      "name": "Elarion.Devices",
+      "history": "elarion_devices_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "DeviceIdentityTablesMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "DeviceKeyProtectionMigration"
+        },
+        {
+          "kind": "code",
+          "version": "3",
+          "name": "DevicesTableMigration"
+        },
+        {
+          "kind": "code",
+          "version": "4",
+          "name": "DeviceStatusTablesMigration"
+        },
+        {
+          "kind": "code",
+          "version": "5",
+          "name": "DeviceLinkNumberMigration"
+        }
+      ]
+    },
+    {
+      "name": "Elarion.Devices.Work",
+      "history": "elarion_device_work_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "DeviceWorkTablesMigration"
+        }
+      ]
+    },
+    {
       "name": "Elarion.Idempotency",
       "history": "elarion_idempotency_schema_history",
       "steps": [
@@ -11,63 +53,6 @@
           "kind": "code",
           "version": "1",
           "name": "IdempotencyKeysTableMigration"
-        }
-      ]
-    },
-    {
-      "name": "Elarion.Jobs",
-      "history": "elarion_jobs_schema_history",
-      "steps": [
-        {
-          "kind": "code",
-          "version": "1",
-          "name": "JobsTableMigration"
-        },
-        {
-          "kind": "code",
-          "version": "2",
-          "name": "JobSchedulesMigration"
-        },
-        {
-          "kind": "code",
-          "version": "3",
-          "name": "JobOnceMigration"
-        },
-        {
-          "kind": "code",
-          "version": "4",
-          "name": "JobStateIndexMigration"
-        },
-        {
-          "kind": "code",
-          "version": "5",
-          "name": "JobQueuePausesMigration"
-        },
-        {
-          "kind": "code",
-          "version": "6",
-          "name": "JobProgressMigration"
-        },
-        {
-          "kind": "code",
-          "version": "7",
-          "name": "JobParentMigration"
-        },
-        {
-          "kind": "code",
-          "version": "8",
-          "name": "JobPostponementMigration"
-        }
-      ]
-    },
-    {
-      "name": "Elarion.DurableObjects",
-      "history": "elarion_durable_objects_schema_history",
-      "steps": [
-        {
-          "kind": "code",
-          "version": "1",
-          "name": "DurableObjectsTableMigration"
         }
       ]
     },
@@ -119,6 +104,12 @@
           "version": "20261206110000",
           "name": "V20261206110000__add_device_kind.sql",
           "checksum": "15dcb26e587e6d0b08b15856d1213a7a3029a3fe9151ae590d568d6bcd558bed"
+        },
+        {
+          "kind": "sql",
+          "version": "20261227090000",
+          "name": "V20261227090000__devices_have_a_credential_each.sql",
+          "checksum": "eddef486e841fc1377849c7431020984b5d3116eb78241cb1c3e1fb5bab0c4ee"
         }
       ]
     }
@@ -159,28 +150,145 @@
     },
     {
       "schema": "public",
-      "name": "devices",
+      "name": "elarion_device_commands",
+      "stream": "Elarion.Devices.Work",
       "columns": [
         {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "seq",
+          "type": "int8",
+          "nullable": false,
+          "identity": true
+        },
+        {
           "name": "device_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
           "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "kind",
+          "type": "varchar",
           "nullable": false
         },
         {
           "name": "name",
-          "type": "text",
+          "type": "varchar",
           "nullable": false
         },
         {
-          "name": "version",
-          "type": "int4",
+          "name": "arguments",
+          "type": "json",
           "nullable": false
         },
         {
-          "name": "kind",
-          "type": "text",
-          "nullable": false,
-          "default": "'Sensor'::text"
+          "name": "state",
+          "type": "int2",
+          "nullable": false
+        },
+        {
+          "name": "runs_for",
+          "type": "interval",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "expires_at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "sent_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "ended_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "result",
+          "type": "json",
+          "nullable": true
+        },
+        {
+          "name": "error",
+          "type": "varchar",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "PK_elarion_device_commands",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        },
+        {
+          "name": "UX_elarion_device_commands_sent",
+          "columns": [
+            "device_id"
+          ],
+          "partial": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_device_configurations",
+      "stream": "Elarion.Devices.Work",
+      "columns": [
+        {
+          "name": "device_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "wanted",
+          "type": "int8",
+          "nullable": false
+        },
+        {
+          "name": "applied",
+          "type": "int8",
+          "nullable": true
+        },
+        {
+          "name": "applied_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "failed",
+          "type": "int8",
+          "nullable": true
+        },
+        {
+          "name": "failed_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "error",
+          "type": "varchar",
+          "nullable": true
         }
       ],
       "primaryKey": [
@@ -188,7 +296,7 @@
       ],
       "uniqueConstraints": [
         {
-          "name": "devices_pkey",
+          "name": "PK_elarion_device_configurations",
           "columns": [
             "device_id"
           ],
@@ -198,14 +306,280 @@
     },
     {
       "schema": "public",
-      "name": "elarion_durable_objects",
-      "stream": "Elarion.DurableObjects",
+      "name": "elarion_device_history",
+      "stream": "Elarion.Devices",
       "columns": [
+        {
+          "name": "id",
+          "type": "int8",
+          "nullable": false,
+          "identity": true
+        },
+        {
+          "name": "device_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "source",
+          "type": "int2",
+          "nullable": false
+        },
+        {
+          "name": "kind",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "device_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "message",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "data",
+          "type": "json",
+          "nullable": true
+        },
+        {
+          "name": "entry_key",
+          "type": "varchar",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "PK_elarion_device_history",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        },
+        {
+          "name": "UX_elarion_device_history_entry_key",
+          "columns": [
+            "device_id",
+            "entry_key"
+          ],
+          "partial": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_device_keys",
+      "stream": "Elarion.Devices",
+      "columns": [
+        {
+          "name": "device_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "key",
+          "type": "bytea",
+          "nullable": true
+        },
+        {
+          "name": "created_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "protected_key",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "device_id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "PK_elarion_device_keys",
+          "columns": [
+            "device_id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_device_pairing_codes",
+      "stream": "Elarion.Devices",
+      "columns": [
+        {
+          "name": "code_hash",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "device_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "expires_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "created_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "adopt",
+          "type": "bool",
+          "nullable": false,
+          "default": "false"
+        },
+        {
+          "name": "used_token_hash",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "paired_device_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "repeat_until",
+          "type": "timestamptz",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "code_hash"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "PK_elarion_device_pairing_codes",
+          "columns": [
+            "code_hash"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_device_status",
+      "stream": "Elarion.Devices",
+      "columns": [
+        {
+          "name": "device_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "last_seen_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "watched_from",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "offline_since",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "software_version",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "hardware_model",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "protocol_version",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "started_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "restart_reason",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "uptime_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "status",
+          "type": "json",
+          "nullable": true
+        },
+        {
+          "name": "status_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "link",
+          "type": "int8",
+          "nullable": false,
+          "default": "0"
+        }
+      ],
+      "primaryKey": [
+        "device_id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "PK_elarion_device_status",
+          "columns": [
+            "device_id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_devices",
+      "stream": "Elarion.Devices",
+      "columns": [
+        {
+          "name": "device_id",
+          "type": "varchar",
+          "nullable": false
+        },
         {
           "name": "tenant_id",
           "type": "text",
-          "nullable": false,
-          "default": "''::text"
+          "nullable": true
+        },
+        {
+          "name": "kind",
+          "type": "varchar",
+          "nullable": false
         },
         {
           "name": "name",
@@ -213,45 +587,70 @@
           "nullable": false
         },
         {
-          "name": "key",
-          "type": "text",
-          "nullable": false
-        },
-        {
           "name": "state",
-          "type": "json",
-          "nullable": true
-        },
-        {
-          "name": "version",
-          "type": "int8",
+          "type": "int2",
           "nullable": false
         },
         {
-          "name": "alarm_on_utc",
+          "name": "hardware_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "token_hash",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "next_token_hash",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "kind_assigned",
+          "type": "bool",
+          "nullable": false
+        },
+        {
+          "name": "credential_generation",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "refused_at",
           "type": "timestamptz",
           "nullable": true
         },
         {
-          "name": "updated_on_utc",
+          "name": "refused_for",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
           "type": "timestamptz",
           "nullable": false
+        },
+        {
+          "name": "paired_at",
+          "type": "timestamptz",
+          "nullable": true
         }
       ],
       "primaryKey": [
-        "tenant_id",
-        "name",
-        "key"
+        "device_id"
       ],
       "uniqueConstraints": [
         {
-          "name": "pk_elarion_durable_objects",
+          "name": "PK_elarion_devices",
           "columns": [
-            "tenant_id",
-            "name",
-            "key"
+            "device_id"
           ],
           "primary": true
+        },
+        {
+          "name": "UX_elarion_devices_hardware_id",
+          "partial": true
         }
       ]
     },
@@ -337,404 +736,6 @@
             "key"
           ],
           "primary": true
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "name": "elarion_job_once",
-      "stream": "Elarion.Jobs",
-      "columns": [
-        {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": false,
-          "default": "''::text"
-        },
-        {
-          "name": "name",
-          "type": "varchar",
-          "nullable": false
-        },
-        {
-          "name": "once_key",
-          "type": "text",
-          "nullable": false
-        },
-        {
-          "name": "job_id",
-          "type": "uuid",
-          "nullable": false
-        }
-      ],
-      "primaryKey": [
-        "tenant_id",
-        "name",
-        "once_key"
-      ],
-      "uniqueConstraints": [
-        {
-          "name": "pk_elarion_job_once",
-          "columns": [
-            "tenant_id",
-            "name",
-            "once_key"
-          ],
-          "primary": true
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "name": "elarion_job_queue_holds",
-      "stream": "Elarion.Jobs",
-      "columns": [
-        {
-          "name": "queue",
-          "type": "varchar",
-          "nullable": false
-        },
-        {
-          "name": "held_until",
-          "type": "timestamptz",
-          "nullable": false
-        },
-        {
-          "name": "reason",
-          "type": "text",
-          "nullable": true
-        }
-      ],
-      "primaryKey": [
-        "queue"
-      ],
-      "uniqueConstraints": [
-        {
-          "name": "pk_elarion_job_queue_holds",
-          "columns": [
-            "queue"
-          ],
-          "primary": true
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "name": "elarion_job_queue_pauses",
-      "stream": "Elarion.Jobs",
-      "columns": [
-        {
-          "name": "queue",
-          "type": "varchar",
-          "nullable": false
-        },
-        {
-          "name": "paused_on_utc",
-          "type": "timestamptz",
-          "nullable": false
-        },
-        {
-          "name": "pause_note",
-          "type": "text",
-          "nullable": true
-        }
-      ],
-      "primaryKey": [
-        "queue"
-      ],
-      "uniqueConstraints": [
-        {
-          "name": "pk_elarion_job_queue_pauses",
-          "columns": [
-            "queue"
-          ],
-          "primary": true
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "name": "elarion_job_schedules",
-      "stream": "Elarion.Jobs",
-      "columns": [
-        {
-          "name": "name",
-          "type": "varchar",
-          "nullable": false
-        },
-        {
-          "name": "handled_until",
-          "type": "timestamptz",
-          "nullable": false
-        },
-        {
-          "name": "last_job_id",
-          "type": "uuid",
-          "nullable": true
-        },
-        {
-          "name": "paused_on_utc",
-          "type": "timestamptz",
-          "nullable": true
-        },
-        {
-          "name": "pause_note",
-          "type": "text",
-          "nullable": true
-        },
-        {
-          "name": "renamed_to",
-          "type": "varchar",
-          "nullable": true
-        }
-      ],
-      "primaryKey": [
-        "name"
-      ],
-      "uniqueConstraints": [
-        {
-          "name": "pk_elarion_job_schedules",
-          "columns": [
-            "name"
-          ],
-          "primary": true
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "name": "elarion_job_workers",
-      "stream": "Elarion.Jobs",
-      "columns": [
-        {
-          "name": "id",
-          "type": "uuid",
-          "nullable": false
-        },
-        {
-          "name": "node",
-          "type": "text",
-          "nullable": false
-        },
-        {
-          "name": "started_on_utc",
-          "type": "timestamptz",
-          "nullable": false
-        },
-        {
-          "name": "lease_until",
-          "type": "timestamptz",
-          "nullable": false
-        },
-        {
-          "name": "suspected_on",
-          "type": "timestamptz",
-          "nullable": true
-        }
-      ],
-      "primaryKey": [
-        "id"
-      ],
-      "uniqueConstraints": [
-        {
-          "name": "pk_elarion_job_workers",
-          "columns": [
-            "id"
-          ],
-          "primary": true
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "name": "elarion_jobs",
-      "stream": "Elarion.Jobs",
-      "columns": [
-        {
-          "name": "id",
-          "type": "uuid",
-          "nullable": false
-        },
-        {
-          "name": "name",
-          "type": "varchar",
-          "nullable": false
-        },
-        {
-          "name": "job_key",
-          "type": "text",
-          "nullable": true
-        },
-        {
-          "name": "queue",
-          "type": "varchar",
-          "nullable": false
-        },
-        {
-          "name": "command",
-          "type": "text",
-          "nullable": false
-        },
-        {
-          "name": "state",
-          "type": "varchar",
-          "nullable": false
-        },
-        {
-          "name": "single_waiting",
-          "type": "bool",
-          "nullable": false
-        },
-        {
-          "name": "due_on_utc",
-          "type": "timestamptz",
-          "nullable": false
-        },
-        {
-          "name": "attempt",
-          "type": "int4",
-          "nullable": false
-        },
-        {
-          "name": "failures",
-          "type": "int4",
-          "nullable": false
-        },
-        {
-          "name": "losses",
-          "type": "int4",
-          "nullable": false
-        },
-        {
-          "name": "worker_id",
-          "type": "uuid",
-          "nullable": true
-        },
-        {
-          "name": "cancel_requested",
-          "type": "bool",
-          "nullable": false
-        },
-        {
-          "name": "enqueued_on_utc",
-          "type": "timestamptz",
-          "nullable": false
-        },
-        {
-          "name": "started_on_utc",
-          "type": "timestamptz",
-          "nullable": true
-        },
-        {
-          "name": "ended_on_utc",
-          "type": "timestamptz",
-          "nullable": true
-        },
-        {
-          "name": "error",
-          "type": "text",
-          "nullable": true
-        },
-        {
-          "name": "trace_parent",
-          "type": "varchar",
-          "nullable": true
-        },
-        {
-          "name": "enqueued_by",
-          "type": "text",
-          "nullable": true
-        },
-        {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": true
-        },
-        {
-          "name": "planned_for",
-          "type": "timestamptz",
-          "nullable": true
-        },
-        {
-          "name": "schedule_name",
-          "type": "varchar",
-          "nullable": true
-        },
-        {
-          "name": "progress_percent",
-          "type": "int4",
-          "nullable": true
-        },
-        {
-          "name": "progress_text",
-          "type": "text",
-          "nullable": true
-        },
-        {
-          "name": "progress_on_utc",
-          "type": "timestamptz",
-          "nullable": true
-        },
-        {
-          "name": "saved_state",
-          "type": "text",
-          "nullable": true
-        },
-        {
-          "name": "parent_id",
-          "type": "uuid",
-          "nullable": true
-        },
-        {
-          "name": "answer",
-          "type": "text",
-          "nullable": true
-        },
-        {
-          "name": "postponed",
-          "type": "bool",
-          "nullable": false,
-          "default": "false"
-        },
-        {
-          "name": "postponed_count",
-          "type": "int4",
-          "nullable": false,
-          "default": "0"
-        },
-        {
-          "name": "postponed_ms",
-          "type": "int8",
-          "nullable": false,
-          "default": "0"
-        },
-        {
-          "name": "postponed_reason",
-          "type": "text",
-          "nullable": true
-        }
-      ],
-      "primaryKey": [
-        "id"
-      ],
-      "uniqueConstraints": [
-        {
-          "name": "pk_elarion_jobs",
-          "columns": [
-            "id"
-          ],
-          "primary": true
-        },
-        {
-          "name": "ux_elarion_jobs_running_key",
-          "columns": [
-            "job_key"
-          ],
-          "partial": true
-        },
-        {
-          "name": "ux_elarion_jobs_single_waiting",
-          "partial": true
         }
       ]
     },
@@ -834,6 +835,49 @@
     },
     {
       "schema": "public",
+      "name": "installations",
+      "columns": [
+        {
+          "name": "device_id",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "place",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "mount",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "interval_seconds",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "version",
+          "type": "int4",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "device_id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "installations_pkey",
+          "columns": [
+            "device_id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
       "name": "readings",
       "columns": [
         {
@@ -926,40 +970,47 @@
       ]
     },
     {
-      "text": "SELECT * FROM (\nSELECT device_id, name, kind, version FROM devices\n) AS elarion_page",
+      "text": "SELECT * FROM (\nSELECT device_id, place, mount, interval_seconds, version FROM installations\n) AS elarion_page",
       "columns": [
         {
           "name": "device_id",
           "type": "text",
           "nullable": false,
-          "table": "public.devices",
+          "table": "public.installations",
           "column": "device_id"
         },
         {
-          "name": "name",
+          "name": "place",
           "type": "text",
           "nullable": false,
-          "table": "public.devices",
-          "column": "name"
+          "table": "public.installations",
+          "column": "place"
         },
         {
-          "name": "kind",
+          "name": "mount",
           "type": "text",
           "nullable": false,
-          "table": "public.devices",
-          "column": "kind"
+          "table": "public.installations",
+          "column": "mount"
+        },
+        {
+          "name": "interval_seconds",
+          "type": "int4",
+          "nullable": false,
+          "table": "public.installations",
+          "column": "interval_seconds"
         },
         {
           "name": "version",
           "type": "int4",
           "nullable": false,
-          "table": "public.devices",
+          "table": "public.installations",
           "column": "version"
         }
       ]
     },
     {
-      "text": "SELECT * FROM (\nSELECT device_id, name, kind, version FROM devices WHERE kind = @p0\n) AS elarion_page",
+      "text": "SELECT * FROM (\nSELECT device_id, place, mount, interval_seconds, version FROM installations WHERE mount = @p0\n) AS elarion_page",
       "parameters": [
         "text"
       ],
@@ -968,28 +1019,35 @@
           "name": "device_id",
           "type": "text",
           "nullable": false,
-          "table": "public.devices",
+          "table": "public.installations",
           "column": "device_id"
         },
         {
-          "name": "name",
+          "name": "place",
           "type": "text",
           "nullable": false,
-          "table": "public.devices",
-          "column": "name"
+          "table": "public.installations",
+          "column": "place"
         },
         {
-          "name": "kind",
+          "name": "mount",
           "type": "text",
           "nullable": false,
-          "table": "public.devices",
-          "column": "kind"
+          "table": "public.installations",
+          "column": "mount"
+        },
+        {
+          "name": "interval_seconds",
+          "type": "int4",
+          "nullable": false,
+          "table": "public.installations",
+          "column": "interval_seconds"
         },
         {
           "name": "version",
           "type": "int4",
           "nullable": false,
-          "table": "public.devices",
+          "table": "public.installations",
           "column": "version"
         }
       ]
@@ -1227,7 +1285,7 @@
       ]
     },
     {
-      "text": "SELECT device_id, name, kind, version FROM devices WHERE device_id = @p0",
+      "text": "SELECT device_id, place, mount, interval_seconds, version FROM installations WHERE device_id = @p0",
       "parameters": [
         "text"
       ],
@@ -1236,28 +1294,35 @@
           "name": "device_id",
           "type": "text",
           "nullable": false,
-          "table": "public.devices",
+          "table": "public.installations",
           "column": "device_id"
         },
         {
-          "name": "name",
+          "name": "place",
           "type": "text",
           "nullable": false,
-          "table": "public.devices",
-          "column": "name"
+          "table": "public.installations",
+          "column": "place"
         },
         {
-          "name": "kind",
+          "name": "mount",
           "type": "text",
           "nullable": false,
-          "table": "public.devices",
-          "column": "kind"
+          "table": "public.installations",
+          "column": "mount"
+        },
+        {
+          "name": "interval_seconds",
+          "type": "int4",
+          "nullable": false,
+          "table": "public.installations",
+          "column": "interval_seconds"
         },
         {
           "name": "version",
           "type": "int4",
           "nullable": false,
-          "table": "public.devices",
+          "table": "public.installations",
           "column": "version"
         }
       ]

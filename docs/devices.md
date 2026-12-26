@@ -1,7 +1,7 @@
 ---
 type: Concept
 title: "Devices: a fleet of an application's own hardware, managed on its database"
-description: "Direction, with its first five slices built: a device becomes a thing Elarion knows (a row with a kind, a credential, a state, a configuration, commands and a history), reachable over a link or by polling, with an operator's page and firmware updates; the decisions, the packages, what stays the application's, what was rejected, and the order to build it in."
+description: "Direction, with all but the firmware example built: a device becomes a thing Elarion knows (a row with a kind, a credential, a state, a configuration, commands and a history), reachable over a link or by polling, with an operator's page and firmware updates; the decisions, the packages, what stays the application's, what was rejected, and the order to build it in."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-25T12:00:00Z }
 status: draft
 stale_after: 2027-06-30
@@ -28,7 +28,8 @@ slice of section 9 a spec before code is written. Slices 1 to 6 are built:
 [ADR-0280](decisions/0280-a-device-is-told-by-rows-over-one-address.md). Slice 5 is
 [spec 0130](../specs/0130-devices-page.md). Slice 6 is [spec 0131](../specs/0131-device-updates.md) with
 [ADR-0281](decisions/0281-the-build-signs-a-release-and-a-device-is-offered-it-when-it-reports.md), which decides against the blob
-store for images, and [its page](capabilities/device-updates.mdx).
+store for images, and [its page](capabilities/device-updates.mdx). Slice 7 is
+[spec 0132](../specs/0132-device-example.md): the EdgeTelemetry sample has moved, and the firmware follows.
 
 **In one paragraph.** A **device** is a row in the application's PostgreSQL with a kind, a credential and a state. The
 application declares the **device kind** in C#: the type of its configuration, of the status it reports, and of its

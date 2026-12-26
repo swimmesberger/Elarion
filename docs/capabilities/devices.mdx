@@ -16,6 +16,10 @@ Devices speak a published [device protocol](/docs/reference/device-protocol) to 
 ([below](#serve-the-device-protocol)), or whatever protocol you have: everything here is also a C# call. Operators get
 [a page](#the-page), and [new software](/docs/capabilities/device-updates) for the devices is a package of its own.
 
+A complete application with devices is the
+[EdgeTelemetry sample](https://github.com/swimmesberger/Elarion/tree/main/samples/EdgeTelemetry): it registers them, takes their
+readings and sets how often they measure.
+
 ## Wiring
 
 ```csharp

@@ -203,9 +203,6 @@ One object handles hundreds of calls a second, not thousands, because each call 
 Give each thing its own key: one object per device, per code or per customer scales with them. One object for the
 whole application is a queue that every request waits in.
 
-The EdgeTelemetry sample has one object per device: each ingested batch tells the device's object of its latest
-reading, and the alarm marks the device silent when no newer reading comes within fifteen minutes.
-
 ## What the build checks
 
 | Id | What it refuses |
