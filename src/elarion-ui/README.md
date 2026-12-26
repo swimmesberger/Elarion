@@ -6,20 +6,27 @@ Elarion owns the behaviour and the structure, the application owns the look.
 
 - **`theme.css`**: shadcn/ui's token names (`--background`, `--primary`, `--muted`, `--destructive`, `--border`,
   `--ring`, `--radius`, `--chart-*`, `--sidebar-*`, …) with neutral light and dark values, mapped to Tailwind CSS
-  v4 utilities. It also points Tailwind at this package's components. Density follows Tailwind's `--spacing`.
+  v4 utilities, and two tones of Elarion's own, `--success` and `--warning`. It also points Tailwind at this package's components. Density follows Tailwind's `--spacing`.
 - **Primitives** with shadcn/ui's component APIs, on Radix: button, input, textarea, select, checkbox, switch,
   label, dialog, alert dialog, popover, dropdown menu, tabs, tooltip, badge, card, skeleton, table.
 - **`CopyButton`** (and `copyText`), which also copies under plain `http` and in a dialog, and **`SegmentedControl`**, one
   of a few choices side by side as radio buttons.
+- **`Alert`** (a message in the page), **`Facts`** and **`Fact`** (labelled values), **`Progress`**, and **`RelativeTime`**,
+  which stays right while the page is open and shows the exact time too.
+- **`SecretInput`**, hidden until the person asks to see it, and copied without being shown.
 - **Bound components**, rendering the state of
   [`@swimmesberger/elarion-ui-headless`](https://github.com/swimmesberger/Elarion/tree/main/src/elarion-ui-headless):
   - `DataTable`, `PresetChips`, `Pager` over a `useList` handle: server paging, sorting from the method's sort keys,
-    presets, row actions gated by the method's requirements, selection, loading, empty and error states;
+    presets, row actions gated by the method's requirements, bulk actions on the selection, loading, empty and error
+    states;
+  - `GatedButton`, which stays in its place when the caller may not use it and says what is missing;
   - `CommandForm` and its fields over a `useCommandForm` handle: client validation against the request schema,
-    required marks, server field errors; `Field` is the same labelled field without a form;
+    required marks, server field errors, `SecretField` among them; `Field` is the same labelled field without a form;
   - `ConfirmDialog` and `useConfirmDialog`, which stay open while the action runs and show its error; `DecisionDialog`,
     `PreviewDialog`;
-  - `ErrorState` (by the error's kind), `EmptyState`, `PageHeader`.
+  - `useToaster`, the shell's `notify` and the notifications it shows;
+  - `QueryState` (loading, failed, loaded), `ErrorState` (by the error's kind; `compact` beside other content),
+    `EmptyState`, `PageHeader`.
 
 Peers: `react`, `react-dom`, `@tanstack/react-query`, `lucide-react`, `@swimmesberger/elarion-ui-headless`,
 `@swimmesberger/elarion-contributions`, and `tailwindcss` 4.

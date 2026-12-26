@@ -3,8 +3,12 @@
 export {cn} from "./lib/cn.js"
 export {copyText} from "./lib/clipboard.js"
 export {Button, buttonVariants} from "./primitives/button.js"
+export {Alert, type AlertProps} from "./primitives/alert.js"
 export {CopyButton, type CopyButtonProps} from "./primitives/copy-button.js"
+export {SecretInput, type SecretInputProps} from "./primitives/secret-input.js"
 export {SegmentedControl, type SegmentedControlProps, type SegmentedOption} from "./primitives/segmented-control.js"
+export {Fact, Facts, type FactProps} from "./primitives/facts.js"
+export {Progress, type ProgressProps} from "./primitives/progress.js"
 export {
   Checkbox,
   Input,
@@ -114,12 +118,17 @@ export {
 } from "./primitives/combobox.js"
 export {defineColumns, type CellContext, type Column, type ColumnBuilder, type ColumnOptions} from "./bound/columns.js"
 export {DataTable, Pager, PresetChips, type DataTableProps, type RowAction} from "./bound/data-table.js"
+export type {BulkAction} from "./bound/bulk-actions.js"
+export {GatedButton, type GatedButtonProps} from "./bound/gated-button.js"
+export {QueryState, type QueryStateProps} from "./bound/query-state.js"
+export {useToaster, type ToasterOptions} from "./bound/toaster.js"
 export {Field, type FieldControlProps, type FieldProps} from "./bound/field.js"
 export {
   CommandForm,
   FormErrors,
   FormField,
   NumberField,
+  SecretField,
   SelectField,
   SubmitButton,
   TextareaField,
@@ -148,4 +157,5 @@ export {
   type ConfirmDialogRequest,
   type DecisionItem,
 } from "./bound/dialogs.js"
-export {EmptyState, ErrorState, PageHeader, type PageHeaderProps} from "./bound/states.js"
+export {RelativeTime, type RelativeTimeProps} from "./bound/relative-time.js"
+export {EmptyState, ErrorState, PageHeader, type ErrorStateProps, type PageHeaderProps} from "./bound/states.js"

@@ -22,6 +22,27 @@ minor releases may include breaking changes.
   the button back. The focus returns to where it was when the dialog closes.
 - **`PageHeader` has places for `back`, `icon`, `status` and `meta`** (`@swimmesberger/elarion-ui`, spec 0112). Its actions wrap
   on a phone, and a long title breaks instead of widening the page.
+- **Success and warning have a tone** (`@swimmesberger/elarion-ui`, spec 0114, ADR-0271). `theme.css` defines `--success` and
+  `--warning` for light and dark, and `Badge` has a variant for each. An application with tokens of these names keeps its
+  values.
+- **Alerts, relative times, facts and progress** (`@swimmesberger/elarion-ui`, `@swimmesberger/elarion-ui-headless`, spec
+  0114). `Alert` is a message in the page, with an icon per variant, an action and a close button. `RelativeTime`, and the
+  column `c.relativeTime(…)`, say "5 minutes ago" with the exact time beside it and stay right while the page is open;
+  `labels.formatRelativeTime` and `useNow` do it for a text of your own. `Facts` and `Fact` list labelled values, and
+  `Progress` is a bar that needs a name.
+- **`ErrorState` has a compact form and a `message`** (`@swimmesberger/elarion-ui`, spec 0114): a line or two beside other
+  content, for the failure of an action outside a form, and a text of the page's own instead of the one for the error's
+  kind. `classifyError` answers a classified error with itself.
+- **A closed action says why** (`@swimmesberger/elarion-ui`, `@swimmesberger/elarion-ui-headless`, spec 0115). `GatedButton`
+  stays in its place when the caller may not call its method and names the missing permission, also by touch and keyboard.
+  `DataTable` still hides such row actions; `refusedActions="explain"` shows them closed, and an action's `refusal` closes it
+  on the rows that refuse it. Label a permission with `permission.<name>`. `refusalText` gives the text to other controls.
+- **Bulk actions on a table's selection** (`@swimmesberger/elarion-ui`, spec 0115). `bulkActions` on `DataTable` make the rows
+  selectable and show a bar with the count and the actions. It waits for a promise and clears the selection when it succeeded.
+- **Notifications, query states and secrets** (`@swimmesberger/elarion-ui`, spec 0115). `useToaster` gives the shell its
+  `notify` and shows the notifications, so an application needs no toast library for them. `QueryState` shows a query that
+  loads, failed or has data, and keeps the data when a later query fails. `SecretInput` and `SecretField` hide a value until
+  the person asks to see it, and copy it without showing it.
 - **A device is a row Elarion knows** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`, spec 0111, ADR-0269). `IDevices`
   creates, lists, renames, blocks, unblocks and retires devices, each with an id, a kind and a name, in the caller's unit
   of work. A code pairs a device in one transaction with the application's own rows, and a device that made its own token
@@ -1720,6 +1741,9 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **`Labels` has `formatRelativeTime`** (`@swimmesberger/elarion-ui-headless`, spec 0114) **[BREAKING]**. What users must do:
+  nothing with `createLabels`; an application that implements the interface itself adds the method. `ErrorState` now shows
+  nothing for `undefined` and `null`, and the messages of a `CommandForm` that belong to no field show in an `Alert`.
 - **`ConfirmDialog` waits for a promise, and a per-item decision is answered with radio buttons**
   (`@swimmesberger/elarion-ui`, spec 0112) **[BREAKING]**. An `onConfirm` that returns a promise used to close the dialog at once;
   it now closes when the promise succeeds. What users must do: return nothing from `onConfirm` where the dialog should not

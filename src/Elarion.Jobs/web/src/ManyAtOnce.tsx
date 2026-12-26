@@ -4,10 +4,11 @@
 // outcome and, when more match, offers to go on after the jobs the call looked at.
 import {useState} from "react"
 import {Button} from "@swimmesberger/elarion-ui"
+import {classifyError, type ErrorView} from "@swimmesberger/elarion-ui-headless"
 import {useCanCall, useCommand, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {useJobsClient, type JobFilter, type JobsMethods} from "./client.js"
-import {errorText} from "./errors.js"
 import {isEmptyFilter} from "./filter.js"
+import {JobsError} from "./JobsError.js"
 
 type Kind = "retryMany" | "cancelMany"
 type Answer = JobsMethods["jobs.retryMany"]["result"] | JobsMethods["jobs.cancelMany"]["result"]
@@ -53,7 +54,7 @@ export function ManyAtOnce({filter}: { readonly filter: JobFilter | undefined })
       </div>
       {change.counting && <p role="status" className="text-sm text-muted-foreground">{labels.t("jobs.many.counting")}</p>}
       {change.message !== undefined && <p role="status" className="text-sm">{change.message}</p>}
-      {change.error !== undefined && <p role="alert" className="text-sm text-destructive">{change.error}</p>}
+      <JobsError compact error={change.error}/>
       {change.done !== undefined && (
         <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
           <span>{resultText(labels, change.done)}</span>
@@ -86,7 +87,7 @@ function useChangeMany() {
   const shell = useShell()
   const [counting, setCounting] = useState(false)
   const [message, setMessage] = useState<string | undefined>(undefined)
-  const [error, setError] = useState<string | undefined>(undefined)
+  const [error, setError] = useState<ErrorView | undefined>(undefined)
   const [done, setDone] = useState<Done | undefined>(undefined)
   const retryMany = useCommand(client, "jobs.retryMany", {notifyErrors: false})
   const cancelMany = useCommand(client, "jobs.cancelMany", {notifyErrors: false})
@@ -103,7 +104,7 @@ function useChangeMany() {
       matched = counted.matched
       more = counted.more
     } catch (failure) {
-      setError(errorText(labels, failure))
+      setError(classifyError(failure))
       return
     } finally {
       setCounting(false)
@@ -123,7 +124,7 @@ function useChangeMany() {
     const command = kind === "retryMany" ? retryMany : cancelMany
     const outcome = await command.submit({filter, after})
     if (outcome.status === "succeeded") setDone({kind, answer: outcome.result, filter})
-    else if (outcome.status === "failed") setError(errorText(labels, outcome.error))
+    else if (outcome.status === "failed") setError(outcome.error)
   }
 
   return {

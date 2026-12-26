@@ -37,11 +37,6 @@ export function isPostponed(job: JobRow): boolean {
   return job.postponement?.waits === true
 }
 
-/** A time, or the page's sign for none. */
-export function timeText(labels: Labels, value: string | null | undefined): string {
-  return value === null || value === undefined ? labels.t("jobs.none") : labels.formatDateTime(value)
-}
-
 /** A JSON value as indented text. */
 export function formatJson(value: unknown): string {
   return JSON.stringify(value, null, 2)

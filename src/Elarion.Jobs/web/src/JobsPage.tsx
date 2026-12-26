@@ -8,8 +8,9 @@ import {ManyAtOnce} from "./ManyAtOnce.js"
 import {useJobsClient, type JobFilter, type JobRow} from "./client.js"
 import {emptyFilterForm, jobStates, toJobFilter, type JobFilterForm} from "./filter.js"
 import {useFollowJobList} from "./follow.js"
-import {isPostponed, progressText, shorten, timeText} from "./format.js"
+import {isPostponed, progressText, shorten} from "./format.js"
 import {Modules} from "./generated/vocabulary.js"
+import {JobTime} from "./JobTime.js"
 import {Sections} from "./sections.js"
 import {StateBadge} from "./StateBadge.js"
 
@@ -46,8 +47,8 @@ export function JobsPage() {
       },
     }),
     c.number("attempts", {label: "jobs.column.attempts", align: "right", className: "tabular-nums"}),
-    c.dateTime("enqueuedAt", {label: "jobs.column.enqueuedAt"}),
-    c.custom("endedAt", {label: "jobs.column.endedAt", cell: (job) => timeText(labels, job.endedAt)}),
+    c.relativeTime("enqueuedAt", {label: "jobs.column.enqueuedAt"}),
+    c.custom("endedAt", {label: "jobs.column.endedAt", cell: (job) => <JobTime value={job.endedAt}/>}),
     c.custom("lastError", {
       label: "jobs.column.lastError",
       className: "max-w-xs text-muted-foreground",

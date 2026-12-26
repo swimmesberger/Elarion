@@ -21,6 +21,11 @@ export interface Labels {
   formatDate(value: string | number | Date, options?: Intl.DateTimeFormatOptions): string
   /** A timestamp as date and time. */
   formatDateTime(value: string | number | Date, options?: Intl.DateTimeFormatOptions): string
+  /**
+   * How long before or after `now` a time is, in its largest whole unit: "5 minutes ago", "in 3 days"; "now" within a
+   * minute. `now` is the current time when omitted; `useNow` of `/react` keeps it current on a page.
+   */
+  formatRelativeTime(value: string | number | Date, now?: number): string
   /** An amount of money; `minorUnits` divides an integer amount in cents (2 by default for `fromMinorUnits`). */
   formatMoney(amount: number, currency: string, options?: { readonly fromMinorUnits?: boolean; readonly minorUnits?: number }): string
 }
@@ -30,6 +35,7 @@ export const defaultLabels: Readonly<Record<string, string>> = {
   "elarion.action.cancel": "Cancel",
   "elarion.action.close": "Close",
   "elarion.action.confirm": "Confirm",
+  "elarion.action.dismiss": "Dismiss",
   "elarion.action.retry": "Try again",
   "elarion.action.submit": "Save",
   "elarion.action.submitting": "Saving…",
@@ -52,6 +58,9 @@ export const defaultLabels: Readonly<Record<string, string>> = {
   "elarion.list.select-row": "Select row",
   "elarion.list.select-all": "Select all rows",
   "elarion.list.selected": "{count} selected",
+  "elarion.list.select-hint": "Select rows to act on several at once.",
+  "elarion.list.selection": "Selected rows",
+  "elarion.list.clear-selection": "Clear selection",
   "elarion.list.sort-ascending": "Sorted ascending",
   "elarion.list.sort-descending": "Sorted descending",
   "elarion.list.sort-by": "Sort by {column}",
@@ -78,6 +87,12 @@ export const defaultLabels: Readonly<Record<string, string>> = {
   "elarion.duration.invalid": "Enter a duration like 1:30 or 1.5 h.",
   "elarion.duration.below-min": "Enter at least {min}.",
   "elarion.duration.above-max": "Enter at most {max}.",
+  "elarion.refusal.unauthenticated": "Sign in to do this.",
+  "elarion.refusal.permission": "You lack the permission {name}.",
+  "elarion.refusal.role": "You lack the role {name}.",
+  "elarion.secret.show": "Show the value",
+  "elarion.toast.region": "Notifications ({hotkey})",
+  "elarion.toast.label": "Notification",
   "elarion.error.validation.title": "Some values are not valid",
   "elarion.error.not_found.title": "Not found",
   "elarion.error.not_found.description": "It may have been removed, or the link is wrong.",
@@ -146,12 +161,38 @@ export function createLabels(options: LabelOptions = {}): Labels {
     },
     formatDateTime: (value, formatOptions) =>
       new Intl.DateTimeFormat(locale, {dateStyle: "medium", timeStyle: "short", timeZone, ...formatOptions}).format(toDate(value)),
+    formatRelativeTime: (value, now) => relativeTime(locale, toDate(value).getTime() - (now ?? Date.now())),
     formatMoney(amount, currency, moneyOptions) {
       const minorUnits = moneyOptions?.minorUnits ?? 2
       const value = moneyOptions?.fromMinorUnits === true ? amount / 10 ** minorUnits : amount
       return new Intl.NumberFormat(locale, {style: "currency", currency}).format(value)
     },
   }
+}
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+const YEAR = 365 * DAY
+
+const RELATIVE_UNITS: readonly (readonly [Intl.RelativeTimeFormatUnit, number])[] = [
+  ["year", YEAR],
+  ["month", YEAR / 12],
+  ["day", DAY],
+  ["hour", HOUR],
+  ["minute", MINUTE],
+]
+
+function relativeTime(locale: string, difference: number): string {
+  const distance = Math.abs(difference)
+  // Two clocks are seldom equal to the second: a time just ahead of this one is not in the future.
+  if (distance < MINUTE) return new Intl.RelativeTimeFormat(locale, {numeric: "auto"}).format(0, "second")
+  // What is over has lasted so many whole units. What is to come counts the minute that began, or "in 90 days" would
+  // read "in 89 days" a second after it was set.
+  const counted = difference < 0 ? distance : Math.ceil(distance / MINUTE) * MINUTE
+  const [unit, length] = RELATIVE_UNITS.find(([, unitLength]) => counted >= unitLength) ?? ["minute", MINUTE]
+  // Always a number: 30 hours ago may be "yesterday" or the day before, which only a calendar knows.
+  return new Intl.RelativeTimeFormat(locale, {numeric: "always"}).format(Math.sign(difference) * Math.floor(counted / length), unit)
 }
 
 function own(record: Readonly<Record<string, string>>, key: string): string | undefined {
