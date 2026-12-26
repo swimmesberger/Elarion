@@ -345,12 +345,17 @@ export function generateRpcClientFiles(
   const sessionOperationName = options.sessionOperationName ?? DEFAULT_SESSION_OPERATION
   const sessionClientFileName = options.sessionClientFileName ?? DEFAULT_SESSION_CLIENT_FILE
   const hasSession = Object.prototype.hasOwnProperty.call(schema.methods, sessionOperationName)
+  const sectionTypes = Object.entries(schema.capabilities?.sections ?? {}).map(([name, section]) => [
+    name,
+    jsonSchemaToTypeScript(stripNullable(section), createContext(section, `capabilities.sections.${name}`), 1),
+  ] as const)
   const sessionClientSource = hasSession
     ? generateSessionClientSource({
       generatedBy,
       sourceLabel,
       operationName: sessionOperationName,
       capabilities: schema.capabilities,
+      sectionTypes,
     })
     : undefined
 

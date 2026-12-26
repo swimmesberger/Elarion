@@ -19,6 +19,7 @@ public static class ProxyIdentitySessionServiceCollectionExtensions {
         ArgumentNullException.ThrowIfNull(services);
         // The section reads the identity captured on the request, also from a JSON-RPC or MCP call's dispatch scope.
         services.AddHttpContextAccessor();
-        return services.AddElarionClientSnapshotContributor<ProxyIdentitySessionContributor>(ProxyIdentitySessionJsonContext.Default);
+        return services.AddElarionClientSnapshotContributor<ProxyIdentitySessionContributor, ProxyIdentitySection>(
+            ProxyIdentitySessionJsonContext.Default);
     }
 }

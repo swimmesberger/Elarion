@@ -551,7 +551,10 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   `[RequirePermissionFor(nameof(Query.Kind), Verbs.Read, AnyOf = [...])]` with `[PermissionResource("…")]` on each enum
   member — never an unguarded handler that checks inside. A `[FeatureGate]` name must be a declared flag: `[FeatureFlag]` on an `IFeatureFlagResolver`
   class (code-defined) or `[BackendFeatureFlag]` (owned by the host's backend), with `ExposeToClient` for the
-  session snapshot — there is no `[ClientFeatures]`. ASP.NET `[Authorize]`/policies are host-level extras (middleware or
+  session snapshot — there is no `[ClientFeatures]`. Application data in the snapshot is a section: an
+  `IClientSnapshotContributor<TSection>` with a static `SectionName`, registered with
+  `AddElarionClientSnapshotContributor<TContributor, TSection>(resolver)` and read with the typed
+  `capabilities.getSection('name')` of the generated client. ASP.NET `[Authorize]`/policies are host-level extras (middleware or
   `ConfigureEndpointGroup`), never the business gate. A cross-cutting rule that keys off a handler marker is an
   `IGlobalAuthorizationRule` reading `context.GetHandlerAttribute<T>()`, not an app decorator.
 - **Who may call is checked at the entry only** (ADR-0245). The operation permission, every `[Require*]` but
@@ -797,7 +800,8 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   hand-write fetch wrappers for operations, nor for `[HttpEndpoint]` operations off the operation wire
   (`[Operation(Transports = OperationTransports.None)]`, file downloads):
   the same run writes `http-client.ts` for them (`createHttpApi()`, ADR-0219). The old names (`JsonRpcSchemaExporter`, `ElarionJsonRpcGenerateSchema`,
-  `@swimmesberger/elarion-jsonrpc-client-generator`) are gone (ADR-0169).
+  `@swimmesberger/elarion-jsonrpc-client-generator`) are gone (ADR-0169). A module's UI package generates with
+  `--framework elarion-ui` and imports `use{Module}Client()` from `generated/module-client.js`; never bind the client by hand.
 - **The operation wire is plain HTTP, not JSON-RPC** (ADR-0161). Each operation (`OperationTransports.Rpc`) has its own
   URL, `{prefix}/{operation}` with the name verbatim (`POST /rpc/invoices.create`); a query (`IQuery` request) is served
   under `QUERY` as well as `POST`, never `GET`. The body is the request DTO with `Content-Type: application/json` (else

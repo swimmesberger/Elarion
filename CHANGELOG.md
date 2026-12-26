@@ -1758,6 +1758,14 @@ minor releases may include breaking changes.
   it now closes when the promise succeeds. What users must do: return nothing from `onConfirm` where the dialog should not
   wait. Tests that press an option of a per-item `DecisionDialog` find it as a `radio` in the group named by its item, not as
   a `button`.
+- **A session section has its type in the client** (`Elarion`, `Elarion.Schema`, `elarion-client-generator`, spec 0119,
+  ADR-0274) **[BREAKING]**. The exported schema lists each section of the capability snapshot with the JSON schema of its
+  payload, `proxyIdentity` included, and the generated client types `getSection` with it. The wire does not change.
+  - A contributor implements `IClientSnapshotContributor<TSection>`: `SectionName` is `static`, and `GetSectionAsync`
+    answers `ValueTask<TSection?>`. Register it with `AddElarionClientSnapshotContributor<TContributor, TSection>(resolver)`,
+    which throws for a second contributor of a section name.
+  - `getSection('tenant')` replaces `getSection<Tenant>('tenant')` and takes only the names the schema lists. Export the
+    schema again, regenerate the client and delete the types you kept for the sections; `ClientSnapshotSections` has them.
 - **Devices take the place of the device pairing services** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`,
   spec 0111, ADR-0269) **[BREAKING]**. The migration makes a device of every stored key and every outstanding
   code; no device is paired again.

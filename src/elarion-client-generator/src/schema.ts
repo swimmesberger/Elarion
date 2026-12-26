@@ -226,6 +226,11 @@ export interface RpcSchemaCapabilities {
    * them, since code checks permissions, never sets; they are listed so a module version that widens a set is a diff.
    */
   permissionSets?: RpcCapabilityPermissionSet[]
+  /**
+   * The sections the host's contributors add to the capability snapshot, by name, with the JSON schema of each payload
+   * (ADR-0274). The generated session client types `getSection` with them.
+   */
+  sections?: Record<string, JsonSchema>
 }
 
 /** One permission set of the schema's `capabilities.permissionSets`: its id, label and the permissions it holds. */
