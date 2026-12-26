@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0112: Copying, choosing, confirming, page headers and fields without a form"
 description: "Two components join @swimmesberger/elarion-ui, a copy button and a segmented control, and three grow: the confirmation dialog runs its action and shows its error, the page header has places for the way back, a state and a line of facts, and a labelled field works without a command form."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-26T12:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0112: Copying, choosing, confirming, page headers and fields without a form
 

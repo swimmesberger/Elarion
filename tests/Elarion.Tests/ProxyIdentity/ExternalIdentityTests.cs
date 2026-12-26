@@ -112,11 +112,11 @@ public sealed class ExternalIdentityTests {
             IsAuthenticated = true,
             Claims = [("iss", ProxyIdentityDefaults.DevelopmentIssuer), ("sub", "developer"), ("email", "dev@example.com"), ("name", "Dev")],
         };
-        Elarion.Session.IClientSnapshotContributor contributor = Contributor(user);
+        var contributor = Contributor(user);
 
         var section = await contributor.GetSectionAsync(TestContext.Current.CancellationToken);
 
-        contributor.SectionName.Should().Be("proxyIdentity");
+        ProxyIdentitySessionContributor.SectionName.Should().Be("proxyIdentity");
         section.Should().BeEquivalentTo(new ProxyIdentitySection {
             Email = "dev@example.com",
             Name = "Dev",
@@ -136,7 +136,7 @@ public sealed class ExternalIdentityTests {
             Claims = [("iss", ProxyIdentityDefaults.DevelopmentIssuer), ("sub", "developer")],
         };
 
-        var section = (ProxyIdentitySection)(await Contributor(user).GetSectionAsync(TestContext.Current.CancellationToken))!;
+        var section = (await Contributor(user).GetSectionAsync(TestContext.Current.CancellationToken))!;
 
         section.IsDevelopmentIdentity.Should().BeTrue();
         section.LogoutUrl.Should().BeNull();
@@ -155,7 +155,7 @@ public sealed class ExternalIdentityTests {
             Claims = [("iss", "https://issuer.example"), ("sub", "user-1")],
         };
 
-        var section = (ProxyIdentitySection)(await Contributor(user).GetSectionAsync(TestContext.Current.CancellationToken))!;
+        var section = (await Contributor(user).GetSectionAsync(TestContext.Current.CancellationToken))!;
 
         section.IsDevelopmentIdentity.Should().BeFalse();
         section.LogoutUrl.Should().Be("/logout");
@@ -172,7 +172,7 @@ public sealed class ExternalIdentityTests {
         };
         var contributor = Contributor(user);
 
-        var section = (ProxyIdentitySection)(await contributor.GetSectionAsync(TestContext.Current.CancellationToken))!;
+        var section = (await contributor.GetSectionAsync(TestContext.Current.CancellationToken))!;
 
         section.DevelopmentUserCookie.Should().BeNull();
         section.DevelopmentRolesCookie.Should().BeNull();
@@ -190,7 +190,7 @@ public sealed class ExternalIdentityTests {
         };
         var contributor = Contributor(user);
 
-        var section = (ProxyIdentitySection)(await contributor.GetSectionAsync(TestContext.Current.CancellationToken))!;
+        var section = (await contributor.GetSectionAsync(TestContext.Current.CancellationToken))!;
 
         section.IsDevelopmentIdentity.Should().BeFalse();
         section.DevelopmentUserCookie.Should().BeNull();
@@ -233,7 +233,7 @@ public sealed class ExternalIdentityTests {
             Options.Create(_options),
             new HttpContextAccessor { HttpContext = context });
 
-        var section = (ProxyIdentitySection)(await contributor.GetSectionAsync(TestContext.Current.CancellationToken))!;
+        var section = (await contributor.GetSectionAsync(TestContext.Current.CancellationToken))!;
 
         section.Email.Should().Be("user@example.com");
         section.IsDevelopmentIdentity.Should().BeFalse();

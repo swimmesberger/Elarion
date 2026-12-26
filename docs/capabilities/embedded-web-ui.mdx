@@ -103,6 +103,39 @@ callers themselves:
 app.MapElarionWebUi().AllowAnonymous();
 ```
 
+## What a page may do
+
+Every HTML page carries a `Content-Security-Policy`, which tells the browser to run and load only what this application
+serves. Text that somebody smuggled into a page does not run as a script, and no other site can show the page in a frame:
+
+```text
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:;
+font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'
+```
+
+An application built with Vite's defaults and the `@swimmesberger/elarion-ui` components work under it. Allow more, one
+directive at a time, for example for uploads that go straight to a storage service:
+
+```csharp
+app.MapElarionWebUi(options =>
+    options.ContentSecurityPolicy["connect-src"] = "'self' https://storage.example.com");
+```
+
+What usually needs a line:
+
+| The page | Directive |
+| --- | --- |
+| calls another origin, for example the operations of a host elsewhere | `connect-src` |
+| shows images, or uses fonts, of another origin | `img-src`, `font-src` |
+| is shown inside another site on purpose | `frame-ancestors` |
+| submits a form whose answer redirects to another site, as a sign-in may | `form-action` |
+| has an inline script in `index.html` | move it into a file, or name its hash in `script-src` |
+
+`options.ContentSecurityPolicy.Remove("…")` takes a directive away and `Clear()` sends no policy. A policy that the
+application's own middleware put on the response stays as it is. The browser reports what it refused in its console; a
+validation library may try once whether it can compile code, and works without. The policy applies to the pages of the web
+UI only: not to the operations, and not to the dev server. Every file keeps `X-Content-Type-Options: nosniff`.
+
 ## Below a prefix
 
 Map the web UI into a route group, or run the application below a path base, and build the web application for the same
@@ -176,6 +209,8 @@ app.MapElarionWebUi(options => {
   `ElarionWebUiDirectory`; name its assembly in `options.Assembly`.
 - The host serves static files only; it renders nothing.
 
+The pages' policy is
+[ADR-0273](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0273-the-pages-of-the-web-ui-come-with-a-content-security-policy.md).
 The sample [`samples/Notebook`](https://github.com/swimmesberger/Elarion/tree/main/samples/Notebook) publishes a React
 application inside a Native AOT executable, and its CI job runs that executable from an empty folder. Why it is built
 this way, with the measurements:

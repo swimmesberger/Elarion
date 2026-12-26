@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
@@ -106,6 +107,8 @@ public static class SqlServiceCollectionExtensions {
     /// one registered after it with <c>TryAdd</c> does not replace it.
     /// </summary>
     private static IServiceCollection AddSession(this IServiceCollection services) {
+        // Whether the database answers, for the host's health and its wait at the start (ADR-0272).
+        services.TryAddSingleton<IDatabaseProbe, SqlDatabaseProbe>();
         // The session scopes tenant rows to the scope's ITenantContext, and sets the tenant for row-level security with
         // SqlTenantRowsSetting (ADR-0190).
         services.TryAddScoped(sp => new SqlSession(sp.GetRequiredService<ISqlDatabase>(), sp.GetService<ITenantContext>(),

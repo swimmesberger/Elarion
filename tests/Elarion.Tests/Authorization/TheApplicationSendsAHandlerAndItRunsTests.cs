@@ -173,7 +173,7 @@ public sealed partial class TheApplicationSendsAHandlerAndItRunsTests {
         await using var host = ApplicationSends.Host(_runs, _notes, services => services
             .AddSingleton(_answers)
             .AddElarionSession(ClientCapabilityManifest.Empty)
-            .AddElarionClientSnapshotContributor<SendingContributor>());
+            .AddElarionClientSnapshotContributor<SendingContributor, SentSection>());
         await using var scope = host.CreateDispatchScope(OperationEntryHost.Caller(Ed));
 
         var session = await scope.ServiceProvider
@@ -323,10 +323,13 @@ public sealed partial class TheApplicationSendsAHandlerAndItRunsTests {
         }
     }
 
-    private sealed class SendingContributor(IServiceProvider services, Answers answers) : IClientSnapshotContributor {
-        public string SectionName => "sends";
+    private sealed record SentSection;
 
-        public async ValueTask<object?> GetSectionAsync(CancellationToken ct) {
+    private sealed class SendingContributor(IServiceProvider services, Answers answers)
+        : IClientSnapshotContributor<SentSection> {
+        public static string SectionName => "sends";
+
+        public async ValueTask<SentSection?> GetSectionAsync(CancellationToken ct) {
             answers.Add(await ApplicationSends.SendAsync(services, ct));
             return null;
         }
