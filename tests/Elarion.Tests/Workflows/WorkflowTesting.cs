@@ -441,12 +441,13 @@ internal static class WorkflowDrain {
     }
 
     /// <summary>Makes the waiting run go on now: a failed advance's retry, a timeout or a delay.</summary>
-    public static Task<int> MakeDueAsync(this JobTestHost host, Guid runId) {
-        return host.ExecuteAsync(
+    public static async Task MakeDueAsync(this JobTestHost host, Guid runId) {
+        // The records of an advance are visible a moment before its message waits again.
+        await Wait.UntilAsync(async () => await host.ExecuteAsync(
             $"""
              UPDATE elarion_queue_messages SET due_on_utc = {DateTimeOffset.UtcNow.AddMinutes(-1)}
              WHERE key = {runId.ToString("D")} AND state = {"waiting"}
-             """);
+             """) > 0, describe: () => $"no message of the run {runId} waits");
     }
 }
 

@@ -423,7 +423,7 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         await host.DrainDueAsync();
     }
 
-    private static Task<int> DueNowAsync(JobTestHost host, Guid runId) => host.MakeDueAsync(runId);
+    private static Task DueNowAsync(JobTestHost host, Guid runId) => host.MakeDueAsync(runId);
 
     // A run of a workflow name no composed workflow has, as a former version of the application left it.
     private static async Task StoreUnknownRunAsync(JobTestHost host, string workflow, string state = "running") {

@@ -580,7 +580,7 @@ public abstract class WorkflowRunTests(IJobStoreFixture fixture) : JobStoreTestB
         return await host.DrainDueAsync();
     }
 
-    private static Task<int> DueNowAsync(JobTestHost host, Guid runId) => host.MakeDueAsync(runId);
+    private static Task DueNowAsync(JobTestHost host, Guid runId) => host.MakeDueAsync(runId);
 
     private static Task<long> RunsOfKeyAsync(JobTestHost host, string key) {
         return host.ValueAsync<long>($"SELECT count(*) FROM elarion_workflow_runs WHERE run_key = {key}");

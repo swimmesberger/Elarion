@@ -309,5 +309,5 @@ public abstract class WorkflowUndoTests(IJobStoreFixture fixture) : JobStoreTest
         return await host.DrainDueAsync();
     }
 
-    private static Task<int> DueNowAsync(JobTestHost host, Guid runId) => host.MakeDueAsync(runId);
+    private static Task DueNowAsync(JobTestHost host, Guid runId) => host.MakeDueAsync(runId);
 }

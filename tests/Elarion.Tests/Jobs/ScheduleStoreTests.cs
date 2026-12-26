@@ -524,13 +524,13 @@ public abstract class ScheduleStoreTests(IJobStoreFixture fixture) : JobStoreTes
         };
         var former = await HostAsync(configure: AddClockAnd(services => AddScheduled<ScheduledJob>(services, FormerName, Every("10m"))));
         await StepAsync(former);
-        // The only node from now on knows the new name: its first claim moves the row and runs the former name's job.
+        // The only node from now on knows the new name: its upkeep moves the row, and its worker runs the former name's job.
         var renamed = Peer(former, AddClockAnd(services => AddScheduled<ScheduledJob>(services, Name, Every("10m"),
             static d => d with { Aliases = [FormerName] })));
         await renamed.StartWorkerAsync();
         await Wait.UntilAsync(async () => await renamed.ValueAsync<long>(
             $"SELECT count(*) FROM elarion_queue_messages WHERE state = {"running"} AND key = {"job:" + FormerName}") == 1);
-        (await RowAsync(renamed, FormerName)).RenamedTo.Should().Be(Name);
+        await Wait.UntilAsync(async () => (await RowAsync(renamed, FormerName)).RenamedTo == Name);
 
         _clock.Advance(TimeSpan.FromMinutes(10));
         var polls = renamed.Worker.Polls;
