@@ -2821,6 +2821,12 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **Many downloads at once no longer block each other on the connection pool** (`Elarion.Blobs.PostgreSql`). Outside a unit
+  of work, `OpenReadAsync` read the metadata on the scope's SQL session, which kept that connection, and then waited for a
+  second one for the content. As many downloads at once as the pool has connections waited for each other until Npgsql
+  timed out. The metadata and the content are now read on the one connection the download owns, and `GetMetadataAsync`
+  returns the connection it takes unless the session has one open already. Reads inside a unit of work are unchanged. A
+  scope whose own statements opened the session's connection still holds that one too.
 - **A declared query without parameters no longer stops the SQL generator** (`Elarion.Sql`). A `[SqlQuery]` method without
   any parameter made the generator fail with `CS8785`, and with it every record's mapper. It is a valid declaration now.
 - **Enums and SQL records whose names read alike no longer break the build** (`Elarion.Sql`): two enums stored as text

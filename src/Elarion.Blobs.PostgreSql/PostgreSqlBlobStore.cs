@@ -30,16 +30,20 @@ namespace Elarion.Blobs.PostgreSql;
 /// <para>
 /// Reads <b>stream</b>. Outside a transaction, <see cref="OpenReadAsync"/> opens a
 /// connection of its own from the data source the scope's <see cref="ISqlDatabase"/> hands out (the session's own, so
-/// the same database, pool and type mapping) and reads the rows of one statement through
+/// the same database, pool and type mapping), reads the metadata on it and then the rows of one statement through
 /// <see cref="CommandBehavior.SequentialAccess"/>, with the reader, command and connection owned by the returned
-/// <see cref="BlobDownload"/>. Inside a transaction the read must see the transaction's own writes, so it runs on the
-/// session's connection, one statement per row, which leaves the connection free between rows and lets the read go on
-/// after the transaction ends. Either way, about one row is in memory at a time, in this process and in the database
-/// server.
+/// <see cref="BlobDownload"/>. The session stays out of it, because it keeps its connection until the scope ends:
+/// downloads that each held that one while they wait for their own would wait for each other once the pool is empty.
+/// </para>
+/// <para>
+/// Inside a transaction the read must see the transaction's own writes, so it runs on the session's connection, one
+/// statement per row, which leaves the connection free between rows and lets the read go on after the transaction ends.
+/// Either way, about one row is in memory at a time, in this process and in the database server.
 /// </para>
 /// </remarks>
 internal sealed class PostgreSqlBlobStore(
     ISqlSession session,
+    ISqlSessionEnlistment enlistment,
     IUnitOfWork unitOfWork,
     ISqlDatabase database,
     IOptions<PostgreSqlBlobStoreOptions> storeOptions,
@@ -299,55 +303,80 @@ internal sealed class PostgreSqlBlobStore(
         ValidateBlobRef(blobRef);
         ArgumentNullException.ThrowIfNull(options);
 
-        for (var attempt = 1; ; attempt++) {
-            var metadata = await FindAsync(blobRef.Value, cancellationToken).ConfigureAwait(false);
-            if (metadata is null) return null;
+        return session.CurrentTransaction is not null
+            ? await OpenSessionReadAsync(blobRef, options, cancellationToken).ConfigureAwait(false)
+            : await OpenStreamingReadAsync(blobRef, options, cancellationToken).ConfigureAwait(false);
+    }
 
-            var range = options.Within(metadata.Size);
+    // A read inside an open transaction must see the transaction's own writes, and only the session's connection does; a
+    // reader left open on it would block every other statement of the scope, so the read fetches one row per statement.
+    private async Task<BlobDownload?> OpenSessionReadAsync(
+        BlobRef blobRef,
+        BlobReadOptions options,
+        CancellationToken cancellationToken) {
+        var metadata = await FindAsync(session, blobRef.Value, cancellationToken).ConfigureAwait(false);
+        if (metadata is null) return null;
 
-            // A read inside an open transaction must see the transaction's own writes, and only the session's
-            // connection does; a reader left open on it would block every other statement of the scope, so the read
-            // fetches one row per statement.
-            if (session.CurrentTransaction is not null)
-                return new BlobDownload(
-                    ToMetadata(metadata),
-                    new SessionContentStream(
-                        session,
-                        BlobContentRows.BlobPieceAt(
-                            metadata, storeOptions.Value.ContentRowSize, range.Offset + range.Length),
-                        $"blob {metadata.Id}",
-                        range.Offset,
-                        range.Offset + range.Length),
-                    range);
+        var range = options.Within(metadata.Size);
+        return new BlobDownload(
+            ToMetadata(metadata),
+            new SessionContentStream(
+                session,
+                BlobContentRows.BlobPieceAt(metadata, storeOptions.Value.ContentRowSize, range.Offset + range.Length),
+                $"blob {metadata.Id}",
+                range.Offset,
+                range.Offset + range.Length),
+            range);
+    }
 
-            // Nothing to read (an empty blob, or a part without bytes): no statement, no connection.
-            if (range.Length == 0) return new BlobDownload(ToMetadata(metadata), new MemoryStream([], false), range);
+    // Streaming path: metadata and content on one connection whose lifetime the returned BlobDownload owns, so the
+    // content flows straight from the wire without materializing the blob in memory.
+    private async Task<BlobDownload?> OpenStreamingReadAsync(
+        BlobRef blobRef,
+        BlobReadOptions options,
+        CancellationToken cancellationToken) {
+        var own = await OpenOwnSessionAsync(cancellationToken).ConfigureAwait(false);
+        var transferred = false;
+        try {
+            for (var attempt = 1; ; attempt++) {
+                var metadata = await FindAsync(own, blobRef.Value, cancellationToken).ConfigureAwait(false);
+                if (metadata is null) return null;
 
-            var download = await OpenStreamingReadAsync(metadata, range, cancellationToken).ConfigureAwait(false);
-            if (download is not null) return download;
+                var range = options.Within(metadata.Size);
+                // Nothing to read (an empty blob, or a part without bytes): no statement, and the connection goes back.
+                if (range.Length == 0)
+                    return new BlobDownload(ToMetadata(metadata), new MemoryStream([], false), range);
 
-            // The blob was saved again or deleted between its metadata and its content: read both again.
-            if (attempt == OpenAttempts) throw BlobContentRows.Changed($"blob {blobRef.Value}", range.Offset);
+                var download = await OpenContentAsync(own, metadata, range, cancellationToken).ConfigureAwait(false);
+                if (download is not null) {
+                    transferred = true;
+                    return download;
+                }
+
+                // The blob was saved again or deleted between its metadata and its content: read both again.
+                if (attempt == OpenAttempts) throw BlobContentRows.Changed($"blob {blobRef.Value}", range.Offset);
+            }
+        }
+        finally {
+            if (!transferred) await own.DisposeAsync().ConfigureAwait(false);
         }
     }
 
-    // Streaming path: a connection of its own whose lifetime the returned BlobDownload owns, so the content flows
-    // straight from the wire without materializing the blob in memory. Null when the statement's guard finds the blob
-    // changed since its metadata was read.
-    private async Task<BlobDownload?> OpenStreamingReadAsync(
+    // The download owns `own` from here on. Null when the statement's guard finds the blob changed since its metadata was
+    // read; `own` is then free for another attempt.
+    private async Task<BlobDownload?> OpenContentAsync(
+        ISqlOwnedSession own,
         StoredBlob metadata,
         ByteRange range,
         CancellationToken cancellationToken) {
         var start = range.Offset;
         var end = range.Offset + range.Length;
-        var connection = (NpgsqlConnection)await database.GetDataSource().OpenConnectionAsync(cancellationToken)
-            .ConfigureAwait(false);
-        NpgsqlCommand? command = null;
+        var connection = await own.GetNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = BlobContentRows.CreateRangeCommand(
+            connection, metadata, storeOptions.Value.ContentRowSize, start, end);
         NpgsqlDataReader? reader = null;
         var transferred = false;
         try {
-            command = BlobContentRows.CreateRangeCommand(
-                connection, metadata, storeOptions.Value.ContentRowSize, start, end);
             reader = await command
                 .ExecuteReaderAsync(CommandBehavior.SequentialAccess, cancellationToken)
                 .ConfigureAwait(false);
@@ -358,7 +387,7 @@ internal sealed class PostgreSqlBlobStore(
                 ToMetadata(metadata),
                 new RowReaderContentStream(command, reader, metadata.Id, start, end),
                 range,
-                new StreamingReadResources(connection, command, reader));
+                new StreamingReadResources(own, command, reader));
             transferred = true;
 
             return download;
@@ -366,10 +395,17 @@ internal sealed class PostgreSqlBlobStore(
         finally {
             if (!transferred) {
                 if (reader is not null) await reader.DisposeAsync().ConfigureAwait(false);
-                if (command is not null) await command.DisposeAsync().ConfigureAwait(false);
-                await connection.DisposeAsync().ConfigureAwait(false);
+                await command.DisposeAsync().ConfigureAwait(false);
             }
         }
+    }
+
+    // A connection beside the scope's session, from the same database.
+    private ValueTask<ISqlOwnedSession> OpenOwnSessionAsync(CancellationToken cancellationToken) {
+        // Asking the session for its connection opens none, and refuses a scope whose database changed after its first
+        // statement, as every statement on the session does.
+        _ = enlistment.Connection;
+        return database.OpenSessionAsync(cancellationToken);
     }
 
     /// <summary>
@@ -377,7 +413,7 @@ internal sealed class PostgreSqlBlobStore(
     /// Idempotent, so a double-disposed download stays safe.
     /// </summary>
     private sealed class StreamingReadResources(
-        DbConnection connection,
+        ISqlOwnedSession own,
         DbCommand command,
         DbDataReader reader) : IAsyncDisposable {
         private int _disposed;
@@ -387,7 +423,7 @@ internal sealed class PostgreSqlBlobStore(
 
             await reader.DisposeAsync().ConfigureAwait(false);
             await command.DisposeAsync().ConfigureAwait(false);
-            await connection.DisposeAsync().ConfigureAwait(false);
+            await own.DisposeAsync().ConfigureAwait(false);
         }
     }
 
@@ -395,8 +431,18 @@ internal sealed class PostgreSqlBlobStore(
     public async Task<BlobMetadata?> GetMetadataAsync(BlobRef blobRef, CancellationToken cancellationToken) {
         ValidateBlobRef(blobRef);
 
-        var blob = await FindAsync(blobRef.Value, cancellationToken).ConfigureAwait(false);
-        return blob is null ? null : ToMetadata(blob);
+        // The metadata of a streamed file is read before its content is opened, in the same scope: a session opened for it
+        // would hold its connection for as long as the download runs. An open one is used, so no second one is needed.
+        if (session.CurrentTransaction is not null || enlistment.Connection.State is ConnectionState.Open) {
+            var blob = await FindAsync(session, blobRef.Value, cancellationToken).ConfigureAwait(false);
+            return blob is null ? null : ToMetadata(blob);
+        }
+
+        var own = await OpenOwnSessionAsync(cancellationToken).ConfigureAwait(false);
+        await using (own.ConfigureAwait(false)) {
+            var blob = await FindAsync(own, blobRef.Value, cancellationToken).ConfigureAwait(false);
+            return blob is null ? null : ToMetadata(blob);
+        }
     }
 
     /// <inheritdoc />
@@ -630,8 +676,11 @@ internal sealed class PostgreSqlBlobStore(
         return (id, id != newId);
     }
 
-    private Task<StoredBlob?> FindAsync(string id, CancellationToken cancellationToken) {
-        return session.QueryFirstOrDefaultAsync<StoredBlob>($"{StoredBlob.Select} WHERE id = {id}", cancellationToken);
+    private static Task<StoredBlob?> FindAsync(
+        ISqlStatementSession on,
+        string id,
+        CancellationToken cancellationToken) {
+        return on.QueryFirstOrDefaultAsync<StoredBlob>($"{StoredBlob.Select} WHERE id = {id}", cancellationToken);
     }
 
     private static BlobMetadata ToMetadata(StoredBlob blob) {

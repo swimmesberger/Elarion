@@ -1,3 +1,4 @@
+using System.Data.Common;
 using AwesomeAssertions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Blobs;
@@ -5,6 +6,8 @@ using Elarion.Blobs.PostgreSql;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
 using Xunit;
 using static Elarion.Tests.Blobs.BlobTestContent;
 
@@ -275,6 +278,126 @@ public sealed class PostgreSqlBlobStoreIntegrationTests(PostgreSqlBlobStoreFixtu
 
         await using var second = await store.OpenReadAsync(blobRef, Ct);
         (await ReadAllAsync(second!, Ct)).Should().Equal(content);
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore, false)]
+    [InlineData(StoreHost.EntityFrameworkCore, true)]
+    [InlineData(StoreHost.Sql, false)]
+    [InlineData(StoreHost.Sql, true)]
+    public async Task OpenReadAsync_MoreParallelDownloadsThanConnections_AllFinish(StoreHost kind, bool metadataFirst) {
+        // A download that waited for a second connection while it held one would wait for the others, and they for it.
+        await using var host = await CreateBoundedHostAsync(kind, 3);
+        var content = Bytes(64 * 1024);
+        var blobRef = await SaveAsync(host, content);
+
+        async Task<byte[]> DownloadAsync() {
+            await using var scope = host.CreateScope();
+            var store = scope.Get<IBlobStore>();
+            // As a streamed file does: the metadata for the headers, then the content.
+            if (metadataFirst) (await store.GetMetadataAsync(blobRef, Ct)).Should().NotBeNull();
+            await using var download = await store.OpenReadAsync(blobRef, Ct);
+            await Task.Delay(100, Ct);
+            return await ReadAllAsync(download!, Ct);
+        }
+
+        var downloads = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => DownloadAsync()));
+
+        downloads.Should().AllSatisfy(downloaded => downloaded.Should().Equal(content));
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task OpenReadAsync_ARunningDownload_HoldsOneConnection(StoreHost kind) {
+        await using var host = await CreateBoundedHostAsync(kind, 2);
+        var content = Bytes(64 * 1024);
+        var blobRef = await SaveAsync(host, content);
+        await using var firstScope = host.CreateScope();
+        await using var secondScope = host.CreateScope();
+        await firstScope.Get<IBlobStore>().GetMetadataAsync(blobRef, Ct);
+        await secondScope.Get<IBlobStore>().GetMetadataAsync(blobRef, Ct);
+
+        // Both are open at once on a pool of two.
+        await using var first = await firstScope.Get<IBlobStore>().OpenReadAsync(blobRef, Ct);
+        await using var second = await secondScope.Get<IBlobStore>().OpenReadAsync(blobRef, Ct);
+
+        (await ReadAllAsync(first!, Ct)).Should().Equal(content);
+        (await ReadAllAsync(second!, Ct)).Should().Equal(content);
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task OpenReadAsync_WithoutContentToSend_ReturnsItsConnectionBeforeTheDownloadIsDisposed(StoreHost kind) {
+        await using var host = await CreateBoundedHostAsync(kind, 1);
+        var blobRef = await SaveAsync(host, []);
+        await using var scope = host.CreateScope();
+        var store = scope.Get<IBlobStore>();
+
+        await using var empty = await store.OpenReadAsync(blobRef, Ct);
+        (await store.OpenReadAsync(new BlobRef { Value = "no-such-blob" }, Ct)).Should().BeNull();
+
+        (await store.ExistsAsync(blobRef, Ct)).Should().BeTrue();
+        empty!.Metadata.Size.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task GetMetadataAsync_ASessionWithAnOpenConnection_TakesNoSecondOne(StoreHost kind) {
+        await using var host = await CreateBoundedHostAsync(kind, 1);
+        var blobRef = await SaveAsync(host, Bytes(16));
+        await using var scope = host.CreateScope();
+        await scope.Session.QueryValueAsync<int>($"SELECT 1", Ct);
+
+        (await scope.Get<IBlobStore>().GetMetadataAsync(blobRef, Ct))!.Size.Should().Be(16);
+    }
+
+    [Fact]
+    public async Task OpenReadAsync_TheScopesDatabaseChangedAfterItsFirstStatement_IsRefused() {
+        var shared = await fixture.GetHostAsync(StoreHost.Sql);
+        var blobRef = await SaveAsync(shared, Bytes(16));
+        await using var one = NpgsqlDataSource.Create(shared.ConnectionString);
+        await using var other = NpgsqlDataSource.Create(shared.ConnectionString);
+        var database = new RoutedDatabase { DataSource = one };
+        await using var host = new StoreTestHost(StoreHost.Sql, shared.ConnectionString, services => {
+            services.AddElarionPostgreSqlBlobStore();
+            services.RemoveAll<ISqlDatabase>();
+            services.AddSingleton<ISqlDatabase>(database);
+        });
+        await using var scope = host.CreateScope();
+        var store = scope.Get<IBlobStore>();
+        await using (await store.OpenReadAsync(blobRef, Ct)) {
+        }
+
+        // As a scope that changes its tenant after its first statement: the next read would run on another store.
+        database.DataSource = other;
+
+        await store.Awaiting(s => s.OpenReadAsync(blobRef, Ct)).Should().ThrowAsync<InvalidOperationException>();
+        await store.Awaiting(s => s.GetMetadataAsync(blobRef, Ct)).Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    /// <summary>A host on the shared database whose pool holds <paramref name="connections"/> connections.</summary>
+    private async Task<StoreTestHost> CreateBoundedHostAsync(StoreHost kind, int connections) {
+        var shared = await fixture.GetHostAsync(kind);
+        return new StoreTestHost(
+            kind,
+            $"{shared.ConnectionString};Maximum Pool Size={connections};Timeout=10",
+            services => services.AddElarionPostgreSqlBlobStore());
+    }
+
+    private static async Task<BlobRef> SaveAsync(StoreTestHost host, byte[] content) {
+        await using var scope = host.CreateScope();
+        return await scope.Get<IBlobStore>().SaveAsync(NewRequest(), new MemoryStream(content), Ct);
+    }
+
+    private sealed class RoutedDatabase : ISqlDatabase {
+        public required DbDataSource DataSource { get; set; }
+
+        public DbDataSource GetDataSource() {
+            return DataSource;
+        }
     }
 
     [Theory]

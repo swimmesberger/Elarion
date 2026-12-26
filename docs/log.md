@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-26
+
+* **Update**: [ADR-0254](decisions/0254-postgresql-blob-content-is-stored-in-rows-of-a-fixed-size.md) says that a streaming read takes the metadata on the connection it reads the content on: taken on the scope's session, a download held one connection while it waited for another, and enough downloads at once waited for each other
+
 ## 2026-12-25
 
 * **Update**: [Devices](devices.md) says that its first two slices are built, controlled connections and device identity, and the plan of [spec 0111](../specs/0111-device-identity.md) describes how a changed device's connections end as built
