@@ -1783,6 +1783,11 @@ minor releases may include breaking changes.
   pass; a wrong password ends the start at once. `elarion.WaitForDatabase(limit)` sets another limit. A host that started
   and served without its database now fails its start after a minute: call `elarion.WaitForDatabase(TimeSpan.Zero)`. An
   application's own wait can go.
+- **The pages of the web UI carry a content security policy** (`Elarion.AspNetCore.WebUi`, spec 0117, ADR-0273)
+  **[BREAKING]**. A page runs and loads only what the application serves, and no other site can frame it. A page that calls
+  another origin, loads images or fonts from one, or is framed on purpose needs that source in
+  `options.ContentSecurityPolicy`, for example `["connect-src"] = "'self' https://storage.example.com"`; an inline script
+  in `index.html` moves into a file. A policy the application's own middleware sets stays, and `Clear()` sends none.
 - **Devices take the place of the device pairing services** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`,
   spec 0111, ADR-0269) **[BREAKING]**. The migration makes a device of every stored key and every outstanding
   code; no device is paired again.

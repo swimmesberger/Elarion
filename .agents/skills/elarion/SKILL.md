@@ -511,7 +511,9 @@ To ship the built web application inside the host, also as one Native AOT execut
 and build the web application before the host. It compresses at build time and answers entity tags, caching headers and
 the `index.html` fallback, so write no `UseStaticFiles`, `MapFallbackToFile` or compression plugin beside it. Add the
 paths of your own non-Elarion endpoints to `options.ApiPaths`, and `.AllowAnonymous()` when a fallback policy asks for a
-signed-in user. While you develop, keep the Vite dev server and proxy the operations to the host.
+signed-in user. Its pages carry a content security policy (ADR-0273): a page that calls another origin needs
+`options.ContentSecurityPolicy["connect-src"] = "'self' https://…"`, and inline scripts do not run. While you develop, keep
+the Vite dev server and proxy the operations to the host.
 
 ## Rules that don't change
 
