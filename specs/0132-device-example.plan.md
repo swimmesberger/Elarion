@@ -40,6 +40,9 @@ An ESP-IDF project in `samples/EdgeTelemetry/firmware`:
   (whether to install), `pairing.c`, `returning.c` (when to come back).
 - `main`: WLAN, console, link, readings, flash, light.
 - `test`: the component on ESP-IDF's `linux` target, against `tests/device-protocol`.
+- `emulator`: the whole firmware in Espressif's QEMU against the sample's native binary. The emulator has an Ethernet chip and no radio, so
+  `emulated.c` stands in for `wlan.c`, and the server is reached without TLS. Everything else is the code of a device: flash, the two
+  places for the firmware, the bootloader's way back.
 
 ## Rejected
 
@@ -57,4 +60,11 @@ An ESP-IDF project in `samples/EdgeTelemetry/firmware`:
 | FR-007 | `tests/Elarion.AotHost/aot-smoke.sh`, reminders |
 | FR-008 | `TelemetryDeviceTests.ADevice_InstallsWhatTheBuildSigned`, `ARelease_AnotherBuildSigned_IsRefused`; without a key `samples/EdgeTelemetry/aot-smoke.sh` |
 | FR-009 | the job `NativeAOT sample` in `ci.yml` |
-| FR-010 to FR-019 | with the second pull request |
+| FR-010 | the job `Firmware` in `ci.yml`, "Build for the ESP32 and the ESP32-C3" |
+| FR-011 | the same job builds `components/device` for the `linux` target, where the network and the flash of a chip are missing |
+| FR-012 | `firmware/test`: `test_vectors.c`, `test_releases.c` |
+| FR-013 | `firmware/emulator/run.sh`, "The first setup, on the console" |
+| FR-014, FR-015, FR-017 | `firmware/test/main/test_device.c`; the link, a lost server and a blocked device in `emulator/run.sh` |
+| FR-016 | `emulator/run.sh`, "The server goes away and comes back" |
+| FR-018 | `test_releases.c`; `emulator/run.sh`, "A release that works" and "A release that crashes". Not tested: continuing a cut download |
+| FR-019 | no test: the README says it |

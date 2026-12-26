@@ -1,0 +1,10 @@
+build*/
+managed_components/
+# Differs per chip; the versions are in the idf_component.yml files.
+dependencies.lock
+# What idf.py writes; what this project sets is in sdkconfig.defaults and emulator/.
+/sdkconfig
+/test/sdkconfig
+sdkconfig.old
+release-*.json
+*.pem

@@ -402,6 +402,62 @@ jobs:
           ConnectionStrings__Default: Host=localhost;Username=postgres;Password=postgres
         run: tests/Elarion.AotHost/aot-smoke.sh artifacts/aot-host/Elarion.AotHost
 
+  firmware:
+    name: Firmware
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    # The example of a device in C (spec 0132): its protocol part against the vectors the server is tested with, its builds for
+    # two chips, and all of it in Espressif's emulator against the sample's server. The image has ESP-IDF, the compilers and
+    # the emulator.
+    env:
+      IDF_IMAGE: espressif/idf:v6.1
+      FIRMWARE: samples/EdgeTelemetry/firmware
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Play the test vectors
+        run: |
+          docker run --rm -v "$PWD:$PWD" -w "$PWD/$FIRMWARE/test" "$IDF_IMAGE" \
+            bash -ec 'idf.py --preview set-target linux; idf.py build; ./build/device_test.elf'
+
+      - name: Build for the ESP32 and the ESP32-C3
+        run: |
+          for target in esp32 esp32c3; do
+            docker run --rm -v "$PWD:$PWD" -w "$PWD/$FIRMWARE" "$IDF_IMAGE" \
+              idf.py -B "build-$target" -D "SDKCONFIG=build-$target/sdkconfig" -D "IDF_TARGET=$target" build
+          done
+
+      - name: Build for the emulator
+        run: |
+          docker run --rm -v "$PWD:$PWD" -w "$PWD" "$IDF_IMAGE" "$FIRMWARE/emulator/build.sh" artifacts/firmware
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 11.0.x
+          dotnet-quality: ga
+
+      - name: Publish the server
+        run: |
+          dotnet publish samples/EdgeTelemetry/EdgeTelemetry.Api --configuration Release --runtime linux-x64 \
+            --output artifacts/edge-telemetry
+
+      - name: Run the firmware in the emulator
+        env:
+          ConnectionStrings__Telemetry: Host=localhost;Port=5433;Username=postgres;Password=postgres
+        run: |
+          docker run -d --name timescale -e POSTGRES_PASSWORD=postgres -p 5433:5432 timescale/timescaledb:latest-pg17
+          timeout 60 bash -c 'until docker exec timescale pg_isready -h localhost -U postgres; do sleep 1; done'
+          # The emulator runs in the image and works on a copy of the flash in this folder.
+          export TMPDIR="$PWD/artifacts/emulator"
+          mkdir -p "$TMPDIR"
+          export QEMU="docker run --rm -i --network host -v $TMPDIR:$TMPDIR $IDF_IMAGE qemu-system-xtensa"
+          "$FIRMWARE/emulator/run.sh" artifacts/edge-telemetry/EdgeTelemetry.Api artifacts/firmware
+
   npm:
     name: npm
     runs-on: ubuntu-latest

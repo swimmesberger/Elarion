@@ -6,7 +6,8 @@ using Elarion.Sql;
 namespace EdgeTelemetry.Api.Modules.Telemetry;
 
 /// <summary>
-/// The devices of this node: what one reports, what it is set to and how long it may be silent before it is offline.
+/// The devices of this node: what one reports, what it is set to and how long it may be silent before it is offline. The
+/// folder <c>firmware</c> of the sample is one of them.
 /// </summary>
 [DeviceKind(Name, OfflineAfter = "15m")]
 public sealed class EdgeSensor : IDeviceKind<SensorStatus>, IConfiguredBy<SensorSettingsSource> {
