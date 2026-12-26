@@ -2694,6 +2694,15 @@ minor releases may include breaking changes.
   [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
 
 ### Removed
+- **BREAKING: leased work rows** (`Elarion.EntityFrameworkCore.LeasedWork`, ADR-0268). A queue of `Elarion.Queues` claims,
+  leases, retries and gives up, on every database and without EF Core. Write instead:
+  - The table's row to work on: a `[Queue("…")]` record with its id, sent in the transaction that stores the row; the worker's
+    body: an `IHandler<T>`, with `[NoTransaction]` where it calls another system.
+  - `Exhausted` with `GiveUp`: `[ConsumeQueue(MaxAttempts = …)]` and an `IHandler<DeadMessage<T>>`.
+  - `BringForwardAsync`: `Key` with `OneWaiting.Keep`, and `IQueue<T>.BringForwardAsync(key)`; a recurring row sends its next
+    run in the transaction of this one. See [Queues](docs/capabilities/queues.mdx).
+
+  Let the old worker empty the table first, or send a message for each row that is left.
 - **BREAKING: the transactional outbox** (`Elarion.Messaging.Outbox`, spec 0104, ADR-0232). The job store delivers
   integration events now (see Changed). Before the upgrade, stop what publishes, keep the delivery running and wait until
   `SELECT count(*) FROM elarion_outbox_messages WHERE processed_on_utc IS NULL` answers `0`: a row that is left is

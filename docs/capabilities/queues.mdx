@@ -140,7 +140,30 @@ public sealed record Recount(Guid ArticleId, int Delta);
   waiting one, due at the earlier of the two times; `Replace` puts the new one in its place. A message that already runs
   is no waiting one: the new one runs after it. It suits "recalculate this, whatever happened to it".
 
-`queue.BringForwardAsync(key, dueAt)` makes the waiting messages of a key due earlier. It never puts one off.
+`queue.BringForwardAsync(key, dueAt)` makes the waiting messages of a key due earlier. It never puts one off. It is written
+in the caller's transaction, and one that waits for its retry is tried sooner too, with the attempts it has left.
+
+### A row that is worked again and again
+
+A mailbox fetched every ten minutes, or a feed polled every hour, is a row of the application with one waiting message:
+
+```csharp
+[Queue("mail.fetch", Key = nameof(MailboxId), OneWaiting = OneWaiting.Keep)]
+public sealed record FetchMailbox(Guid MailboxId);
+
+public sealed class MailboxFetcher(IQueue<FetchMailbox> queue, TimeProvider time) : IHandler<FetchMailbox> {
+    public async ValueTask<Result> HandleAsync(FetchMailbox m, CancellationToken ct) {
+        …
+        await queue.EnqueueAsync(m, new EnqueueOptions { DueAt = time.GetUtcNow().AddMinutes(10) }, ct);   // the next run
+        return Result.Success();
+    }
+}
+```
+
+A command that wants it sooner sends the message again, or brings it forward: the waiting one keeps the earlier time, so a
+burst of requests starts one run. The next run commits with the work of this one, so the chain does not break when a
+process dies. A run that failed for good breaks it; its [dead message](#dead-messages) has a handler that marks the
+mailbox, or an operator sends it again.
 
 ## Limits, priority and pause
 

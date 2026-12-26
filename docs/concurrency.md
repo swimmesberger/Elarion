@@ -131,7 +131,7 @@ Which tool fits which write is the first thing the documentation has to say:
 | Must be unique | A unique constraint, and its violation as a result |
 | Adds to or subtracts from a column | One statement (`SET stock = stock - @n`), hand-written |
 | Keeps a rule over several rows | A lock on what the rows share (their parent row, or a key), or `Serializable` |
-| Takes one item from a queue | Leased work rows, which exist |
+| Takes one item from a queue | A [queue](capabilities/queues.mdx), which exists |
 | Must not run twice | `[Idempotent]`, which exists |
 
 ## 4. The proposal
@@ -268,7 +268,7 @@ be stale. The form that takes the row (`UpdateAsync(row, assignments)`) checks i
   a lock outside a transaction is still refused. The same handler runs on both providers, with less throughput on
   SQLite, which is the nature of that database.
 - `NOWAIT` and `SKIP LOCKED` are not offered on a find by key. The lock timeout bounds a wait, the try-form of
-  the advisory lock answers at once, and taking items from a queue is what leased work rows are for.
+  the advisory lock answers at once, and taking items from a queue is what a queue is for.
 
 This step is built (2026-12-07): [spec 0024](../specs/0024-session-locks.md) and
 [ADR-0151](decisions/0151-locks-on-the-sql-session-and-on-sqlite.md); the published page is

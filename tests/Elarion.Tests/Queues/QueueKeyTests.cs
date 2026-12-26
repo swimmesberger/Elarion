@@ -333,4 +333,38 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
             await Assert.ThrowsAsync<InvalidOperationException>(async () =>
                 await scope.Get<IQueue<SingleMessage>>().BringForwardAsync("a", ct: Ct));
     }
+
+    [Fact]
+    public async Task Spec0112_FR009_BringingForward_RollsBackWithTheCaller() {
+        await using var test = await fixture.StartAsync(start: false);
+        var key = Guid.CreateVersion7();
+        var tomorrow = DateTimeOffset.UtcNow.AddDays(1);
+        var sent = await test.SendAsync(new KeyedMessage("rolled-back", 1, key), tomorrow);
+        await using (var scope = test.Host.CreateScope()) {
+            await using var unit = await scope.Get<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, Ct);
+            Assert.True(await scope.Get<IQueue<KeyedMessage>>().BringForwardAsync(key, ct: Ct));
+        }
+
+        await using var after = test.Host.CreateScope();
+        Assert.Equal(tomorrow, Assert.Single(await after.Get<IQueueStore>().FindAsync([sent.Id], Ct)).DueAt, TimeSpan.FromMilliseconds(1));
+    }
+
+    [Fact]
+    public async Task Spec0112_FR009_AMessageThatWaitsForItsRetry_IsBroughtForward_AndKeepsItsAttempts() {
+        await using var test = await fixture.StartAsync(configure: static options => options.RetryDelay = static _ => TimeSpan.FromDays(1));
+        var key = Guid.CreateVersion7();
+        test.Script.Behavior = static call => Task.FromResult<Result>(
+            call.Attempt == 1 ? AppError.Internal("busy") : Result.Success());
+        var sent = await test.SendAsync(new KeyedMessage("retry", 1, key));
+        await test.WaitAsync(async () => {
+            await using var scope = test.Host.CreateScope();
+            return (await scope.Get<IQueueStore>().FindAsync([sent.Id], Ct)).SingleOrDefault() is { State: MessageState.Waiting, Attempts: 1 };
+        });
+
+        await using (var scope = test.Host.CreateScope())
+            Assert.True(await scope.Get<IQueue<KeyedMessage>>().BringForwardAsync(key, ct: Ct));
+
+        await test.EmptyAsync();
+        Assert.Equal([1, 2], test.Script.Calls.Select(static call => call.Attempt));
+    }
 }

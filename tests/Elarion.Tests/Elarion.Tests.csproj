@@ -146,7 +146,6 @@
     <ProjectReference Include="../../src/Elarion.Generators.CodeFixes/Elarion.Generators.CodeFixes.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore/Elarion.EntityFrameworkCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.UnitOfWork/Elarion.EntityFrameworkCore.UnitOfWork.csproj"/>
-    <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.LeasedWork/Elarion.EntityFrameworkCore.LeasedWork.csproj"/>
     <ProjectReference Include="../../src/Elarion.Idempotency.PostgreSql/Elarion.Idempotency.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Auditing.EntityFrameworkCore/Elarion.Auditing.EntityFrameworkCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Auditing.PostgreSql/Elarion.Auditing.PostgreSql.csproj"/>

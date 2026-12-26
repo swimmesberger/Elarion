@@ -976,12 +976,12 @@ _Avoid_: attach, register (a context with the session), subscribe
 **After-commit work**:
 Best-effort, in-process work a handler enqueues on `IAfterCommit`; it runs once the outermost handler of the scope
 succeeded, so after every unit of work inside it committed, and never on a failure, a preview or an idempotent replay.
-Work that must survive a crash is durable work instead (a job, an integration event, leased work).
+Work that must survive a crash is durable work instead (a job, an integration event, a message of a queue).
 _Avoid_: post-commit hook, on-committed callback, transactional listener
 
 **Bring forward**:
-To make a leased work row that recurs due sooner on request (`BringForwardAsync`): at the earliest time a minimum
-spacing after its last attempt allows, never later than it was due, and never while it backs off.
+To make the waiting messages of a key due earlier on request (`BringForwardAsync`), in the caller's transaction and never
+later than they were.
 _Avoid_: reschedule, trigger now, wake, kick, poke
 
 **Key statement**:

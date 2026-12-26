@@ -47,7 +47,7 @@ for the SQL tier. That is not a burden in itself. The cost is the question every
 | In-process integration events | delivered after the commit | the same since 2026-12-17; dropped before (below) |
 | Rules on rows: `[ResourceFilter]`, `WhereAuthorized`, the point check from the same rule | built, with composition, an inverse and analyzers | nothing but the grants table, or an `IResourceAuthorizer` written by hand per type |
 | One transaction per item in a background job | `RunEachInTransactionAsync` | nothing |
-| Queue tables of the application | `Elarion.EntityFrameworkCore.LeasedWork` | nothing; durable jobs, in progress on a branch, cover most of the need |
+| Queue tables of the application | nothing any more | `Elarion.Queues`, on both (**done**, [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)) |
 | Field-level change capture | from the change tracker | `IAuditScope.AddChange` by hand; decided, stays ([The SQL tier as the main path](sql-tier.md), 5.2) |
 | ASP.NET Core Identity | the Identity model | an EF Core context beside the session; stays (1.4) |
 
@@ -123,7 +123,7 @@ await db.QueryAsync<Contact>($"{Contact.Select} WHERE {access.Read(user)} ORDER 
   LINQ provider that the tier excludes on purpose.
 
 **One transaction per item** becomes a method of the session with the semantics `RunEachInTransactionAsync` has.
-**Leased work** gets no SQL version: durable jobs replace it, and the EF Core package is deprecated with them.
+**Leased work** gets no SQL version: queues replace it, and the EF Core package is removed.
 
 **Identity** stays on EF Core. A host that uses it has one small context beside the session. Stores of our own for
 ASP.NET Core Identity would be a large surface where a mistake is a security fault, for a gain only NativeAOT hosts
@@ -277,7 +277,7 @@ database brings.**
 | Agent sessions, app passwords, WebDAV, Web Push and the settings store move into `Elarion.Agents`, `Elarion.AppPasswords`, `Elarion.WebDav`, `Elarion.WebPush`, `Elarion.Settings` | 10 → 5 | −5 |
 | `Elarion.EntityFrameworkCore` takes in the unit of work, migrations, change capture and row rules; all need EF Core and nothing more | 5 → 1 | −4 |
 | `Elarion.BulkOperations.PostgreSql` goes into `Elarion.EntityFrameworkCore.BulkOperations` ([ADR-0249](decisions/0249-the-bulk-verbs-use-ef-core-s-words-in-a-shape-of-their-own-in-one-package-that-stands-alone.md)) | 2 → 1 | −1 |
-| `Elarion.EntityFrameworkCore.LeasedWork` goes when jobs replace it | 1 → 0 | −1 |
+| `Elarion.EntityFrameworkCore.LeasedWork` goes, because queues replace it (**done**, ADR-0268) | 1 → 0 | −1 |
 | `Elarion.Scheduling.PostgreSql` goes and `Elarion.Jobs` comes, as the jobs branch plans | 1 → 1 | 0 |
 | **Total** | 87 → 71 | **−16** |
 
