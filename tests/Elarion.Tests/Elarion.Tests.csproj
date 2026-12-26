@@ -45,6 +45,7 @@
     <!-- Workbooks saved by other applications, which the spreadsheet reader tests read from the output directory. -->
     <None Include="Spreadsheets/Fixtures/**" CopyToOutputDirectory="PreserveNewest"/>
     <None Include="../device-protocol/vectors.json" Link="device-protocol/vectors.json" CopyToOutputDirectory="PreserveNewest"/>
+    <None Include="../device-protocol/releases.json" Link="device-protocol/releases.json" CopyToOutputDirectory="PreserveNewest"/>
     <!-- The timeout-tag cases the generated TypeScript client is tested with; ClientTagAnalyzerTests reads the same. -->
     <None Include="../../src/elarion-client-generator/tests/timeout-tag-cases.json"
           Link="Analyzers/Fixtures/timeout-tag-cases.json" CopyToOutputDirectory="PreserveNewest"/>
@@ -86,6 +87,7 @@
     <ProjectReference Include="../../src/Elarion.Devices/Elarion.Devices.csproj"/>
     <ProjectReference Include="../../src/Elarion.Devices.AspNetCore/Elarion.Devices.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Devices.Client/Elarion.Devices.Client.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Devices.Updates/Elarion.Devices.Updates.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords/Elarion.AppPasswords.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords.AspNetCore/Elarion.AppPasswords.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords.PostgreSql/Elarion.AppPasswords.PostgreSql.csproj"/>

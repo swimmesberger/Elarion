@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using AwesomeAssertions;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Devices;
+using Elarion.Devices.Updates;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,7 +27,8 @@ public sealed class DeviceProtocolTests {
     [MemberData(nameof(Vectors))]
     public async Task TheServer_AnswersEveryVector(string name) {
         var vector = DeviceVectors.Load().Single(vector => vector.Name == name);
-        await using var host = await DeviceProtocolHost.StartAsync();
+        var release = new OneRelease();
+        await using var host = await DeviceProtocolHost.StartAsync(services => services.AddSingleton<IDeviceUpdates>(release));
         var (device, bearer) = await host.PairAsync();
         await using var caller = new DeviceCaller(host.Services);
         var known = new Dictionary<string, string> { ["<token>"] = DeviceToken.Create() };
@@ -48,6 +50,13 @@ public sealed class DeviceProtocolTests {
                 case { When: "configuration" }:
                     caller.Contents.Set(device.Id, step.Text!);
                     (await caller.Configurations.ChangedAsync(device.Id, Ct)).IsSuccess.Should().BeTrue();
+                    break;
+                case { When: "update" }:
+                    release.Offer(new DeviceReleaseUpload {
+                        Manifest = step.Arguments!["manifest"]!.GetValue<string>(), Image = new byte[1],
+                        Signature = Convert.FromBase64String(step.Arguments["signature"]!.GetValue<string>())
+                    });
+                    known["<release>"] = release.Id.ToString();
                     break;
                 case { From: "device" } when socket is not null:
                     await socket.SendAsync(DeviceVectors.Fill(step.Message!, known));

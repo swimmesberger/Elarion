@@ -108,6 +108,9 @@ export const labels = {
   "devices.history.online": "Came back",
   "devices.history.restarted": "Restarted",
   "devices.history.configuration.failed": "Could not apply a configuration",
+  "devices.history.update.offered": "Was offered new software",
+  "devices.history.update.succeeded": "Runs the new software",
+  "devices.history.update.failed": "Did not install the new software",
   "devices.history.entries.dropped": "Reported more than is kept",
 
   "devices.pairing.open": "Pair",

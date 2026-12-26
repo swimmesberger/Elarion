@@ -1,6 +1,7 @@
 using System.Net.WebSockets;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Elarion.DeviceReleases;
 
 namespace Elarion.Devices.Client;
 
@@ -45,6 +46,10 @@ public sealed class DeviceClientOptions {
 
     internal Func<JsonElement>? Status { get; private set; }
 
+    internal DeviceClientSoftware? Software { get; private set; }
+
+    internal Func<DeviceClientUpdate, CancellationToken, ValueTask>? Install { get; private set; }
+
     /// <summary>
     /// Sets how a configuration is applied. Store it as well: after a restart the server sends only a newer one. What
     /// <paramref name="apply"/> throws is reported as the reason why it could not be applied.
@@ -73,6 +78,22 @@ public sealed class DeviceClientOptions {
             await run(Read(json, arguments), cancellationToken).ConfigureAwait(false);
             return null;
         };
+        return this;
+    }
+
+    /// <summary>
+    /// Sets how a release is installed. It is checked before <paramref name="install"/> gets it. Store the image and restart with
+    /// it; keep the software before until a hello of the new one was answered, and go back to it when none is. What
+    /// <paramref name="install"/> throws is reported as the reason why the update failed. Without this call the device ignores
+    /// releases.
+    /// </summary>
+    public DeviceClientOptions OnUpdate(DeviceClientSoftware software, Func<DeviceClientUpdate, CancellationToken, ValueTask> install) {
+        ArgumentNullException.ThrowIfNull(software);
+        ArgumentNullException.ThrowIfNull(install);
+        if (software.PublicKeys.Count == 0) throw new ArgumentException("A release is checked with a public key.", nameof(software));
+        if (software.PublicKeys.Select(DeviceReleaseKeys.ProblemOf).FirstOrDefault(static problem => problem is not null) is { } problem)
+            throw new ArgumentException($"A public key cannot be used: {problem}.", nameof(software));
+        (Software, Install) = (software, install);
         return this;
     }
 

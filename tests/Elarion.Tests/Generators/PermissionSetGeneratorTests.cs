@@ -227,7 +227,7 @@ public sealed class PermissionSetGeneratorTests {
         return trustedPlatformAssemblies!
             .Split(Path.PathSeparator)
             .Where(static path =>
-                Path.GetFileName(path) is not ("Elarion.Jobs.dll" or "Elarion.Workflows.dll" or "Elarion.Devices.dll"
+                Path.GetFileName(path) is not ("Elarion.Jobs.dll" or "Elarion.Workflows.dll" or "Elarion.Devices.dll" or "Elarion.Devices.Updates.dll"
                     or "Elarion.Tests.Fixtures.dll"))
             .Select(path => SharedMetadataReferences.FromFile(path))
             .ToArray();

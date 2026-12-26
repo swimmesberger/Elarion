@@ -74,6 +74,15 @@ public static class DeviceHistoryKinds {
     /// </summary>
     public const string ConfigurationFailed = "configuration.failed";
 
+    /// <summary>The device was offered a release of its software; the message is the version (spec 0131).</summary>
+    public const string UpdateOffered = "update.offered";
+
+    /// <summary>The device returned with the release it was offered; the message is the version.</summary>
+    public const string UpdateSucceeded = "update.succeeded";
+
+    /// <summary>The device did not install the release; the message is the version and what went wrong.</summary>
+    public const string UpdateFailed = "update.failed";
+
     /// <summary>The device sent more entries than are kept; at most once an hour.</summary>
     public const string EntriesDropped = "entries.dropped";
 }

@@ -12,6 +12,8 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\DeviceProtocol\**\*.cs" LinkBase="DeviceProtocol"/>
+    <!-- What a build signs; the server reads it with the same code. -->
+    <Compile Include="..\Shared\DeviceReleases\**\*.cs" LinkBase="DeviceReleases"/>
   </ItemGroup>
 
   <ItemGroup>

@@ -63,6 +63,10 @@ jwt() { # jwt SUBJECT AUDIENCE SECONDS-UNTIL-EXPIRY [KEY]
   printf '%s.%s' "$signed" "$(printf '%s' "$signed" | openssl dgst -sha256 -sign "${4:-$work/key.pem}" | base64url)"
 }
 
+# The build of the devices' software, whose public half the host and the device know.
+openssl ecparam -name prime256v1 -genkey -noout -out "$work/release-key.pem"
+DeviceUpdates__PublicKey=$(openssl pkey -in "$work/release-key.pem" -pubout)
+export DeviceUpdates__PublicKey
 export ASPNETCORE_URLS=$base ASPNETCORE_ENVIRONMENT=Production AppPasswords__SecretPrefix=aot_
 export ProxyIdentity__Enabled=true ProxyIdentity__Issuer=$issuer ProxyIdentity__Audiences__0=aot-host
 export ProxyIdentity__JwksUrl="http://127.0.0.1:$keys_port/jwks.json" ProxyIdentity__RequireHttpsMetadata=false
@@ -259,6 +263,38 @@ equal "the watering over the link" 4.5 "$(json .litres)"
 call 200 POST /rpc/devices.block "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$linked_id" '{id: $id}')"
 for _ in $(seq 1 100); do kill -0 "$device_pid" 2>/dev/null || break; sleep 0.1; done
 equal "the end of the blocked device" Blocked "$(tail -1 "$work/device.log")"
+
+# New software for the devices (spec 0131): a build signs it with openssl, an operator rolls it out, and the device checks it, installs
+# it and returns with it.
+openssl rand -out "$work/valve.bin" 1500000
+jq -cn --arg sha256 "$(sha256 "$work/valve.bin")" \
+  '{format: "elarion.device.release.v1", kind: "greenhouse.valve", version: "3.1.0", number: 31, size: 1500000, sha256: $sha256}' \
+  | tr -d '\n' >"$work/valve.json"
+openssl dgst -sha256 -sign "$work/release-key.pem" -out "$work/valve.sig" "$work/valve.json"
+openssl base64 -A -in "$work/valve.bin" -out "$work/valve.b64"
+jq -cn --rawfile manifest "$work/valve.json" --arg signature "$(openssl base64 -A -in "$work/valve.sig")" --rawfile image "$work/valve.b64" \
+  '{manifest: $manifest, signature: $signature, image: {data: $image, contentType: "application/octet-stream"}}' >"$work/release.json"
+call 200 POST /rpc/deviceUpdates.releases.add "${person[@]}" "${as_json[@]}" --data "@$work/release.json"
+release=$(json .id)
+call 409 POST /rpc/deviceUpdates.releases.add "${person[@]}" "${as_json[@]}" --data "@$work/release.json"
+call 200 POST /rpc/deviceUpdates.rollouts.start "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$release" '{releaseId: $id}')"
+equal "the rollout" '["Running",1,10,3]' "$(jq -c '[.state, .options.first, .options.atOnce, .options.stopAfter]' "$work/body")"
+call 200 POST /devices "${person[@]}" "${as_json[@]}" --data '{"name":"East 2"}'
+code=$(json .code)
+VALVE_KEY=$DeviceUpdates__PublicKey "$binary" device "$base/device" "$code" "$work/east.json" >"$work/east.log" 2>&1 &
+device_pid=$!
+pids+=("$device_pid")
+for _ in $(seq 1 100); do kill -0 "$device_pid" 2>/dev/null || break; sleep 0.1; done
+grep -q "installs 3.1.0" "$work/east.log" || fail "the update: $(cat "$work/east.log")"
+cmp "$work/valve.bin" "$work/east.json.image" || fail "the installed image is another one"
+VALVE_VERSION=3.1.0 "$binary" device "$base/device" "$code" "$work/east.json" >"$work/east.log" 2>&1 &
+pids+=($!)
+for _ in $(seq 1 100); do
+  call 200 POST /rpc/deviceUpdates.rollouts.list "${person[@]}" "${as_json[@]}" --data '{}'
+  [[ $(json '.items[0].progress.updated') == 1 ]] && break
+  sleep 0.1
+done
+equal "the updated devices" '[0,1,0]' "$(jq -c '.items[0].progress | [.updating, .updated, .failed]' "$work/body")"
 
 # A staged upload in three parts, 5 MiB in all and so several content rows, completed with the SHA-256 of the whole; then
 # the package's download endpoint, whole, in part and with HEAD.

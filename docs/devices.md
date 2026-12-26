@@ -16,7 +16,7 @@ sources:
 Elarion can pair a device and keep a connection open. Everything between the two is left to the application: which
 devices exist, whether one is alive, what it should be configured to, whether it did what it was told, how it gets new
 firmware. This page is the plan for closing that gap. Each decision becomes an ADR and each
-slice of section 9 a spec before code is written. Slices 1 to 5 are built:
+slice of section 9 a spec before code is written. Slices 1 to 6 are built:
 [spec 0110](../specs/0110-controlled-connections.md) with
 [ADR-0268](decisions/0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md), and
 [spec 0111](../specs/0111-device-identity.md) with
@@ -26,7 +26,9 @@ slice of section 9 a spec before code is written. Slices 1 to 5 are built:
 [ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md). Slice 4 is
 [spec 0121](../specs/0121-device-protocol.md) with
 [ADR-0280](decisions/0280-a-device-is-told-by-rows-over-one-address.md). Slice 5 is
-[spec 0130](../specs/0130-devices-page.md).
+[spec 0130](../specs/0130-devices-page.md). Slice 6 is [spec 0131](../specs/0131-device-updates.md) with
+[ADR-0281](decisions/0281-the-build-signs-a-release-and-a-device-is-offered-it-when-it-reports.md), which decides against the blob
+store for images, and [its page](capabilities/device-updates.mdx).
 
 **In one paragraph.** A **device** is a row in the application's PostgreSQL with a kind, a credential and a state. The
 application declares the **device kind** in C#: the type of its configuration, of the status it reports, and of its

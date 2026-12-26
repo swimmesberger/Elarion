@@ -129,6 +129,54 @@ There is one command at a time; the next arrives after the outcome of this one.
 memory that survives a restart when the command restarts the device. When the id is the one you know, do not run it again: report
 its outcome again. A device that restarted in the middle and does not know what became of it reports `failed`.
 
+## Install new software
+
+The answer to a hello or a report can hold an `update`: a release of the device's software, when the application rolls one out
+([Device updates](/docs/capabilities/device-updates)). A device that cannot update itself ignores it.
+
+```json
+{"jsonrpc":"2.0","id":2,"result":{"time":1785000000100,"droppedEntries":0,"update":{
+  "id":"0198c7e3-…",
+  "manifest":"{\"format\":\"elarion.device.release.v1\",\"kind\":\"greenhouse.valve\",\"version\":\"1.5.0\",\"number\":15,\"models\":[\"valve-r3\"],\"size\":1048576,\"sha256\":\"785b…\"}",
+  "signature":"MEUCIQ…"}}}
+```
+
+`manifest` is a text, and the text is what was signed: check it as it came, byte by byte in UTF-8, before you read it as JSON.
+`signature` is ECDSA over P-256 with SHA-256, in DER, as base64. **The device decides, and trusts only the public key that is built
+into its software.** Install the release when all of this holds, in this order:
+
+1. The signature fits the manifest and one of the device's public keys.
+2. `format` is `elarion.device.release.v1`, and no member comes twice. Ignore members you do not know.
+3. `kind` is the kind of this device, and `models` is missing, empty or names its hardware model.
+4. `number` is higher than the number of the software that runs. An older release is signed as well as a new one, so this is what
+   keeps somebody from bringing an old fault back.
+5. The image has `size` bytes and the SHA-256 `sha256`, 64 lowercase hexadecimal digits.
+
+The image is at `updates/{id}` under the address of the protocol:
+
+```http
+GET /device/updates/0198c7e3-… HTTP/1.1
+Authorization: Bearer {deviceId}.{token}
+Range: bytes=262144-
+```
+
+`Range` continues a download that was cut and is answered `206`. `404` means that the release is not offered to this device any
+longer: ask again with the next report.
+
+**Then restart, and keep the way back open.** Say the new version as `softwareVersion` in the next hello: that is how the server knows
+that the update succeeded. Make the new software permanent only after a hello was answered, and start the old one again when none
+is, so that software that cannot reach the server undoes itself. On an ESP32 that is
+`esp_ota_mark_app_valid_cancel_rollback()`.
+
+A device that cannot install the release says why, in at most 500 characters, and is not offered it again:
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"devices.report","params":{"update":{"id":"0198c7e3-…","error":"no room for the image"}}}
+```
+
+The offer comes with every answer until the device runs the version. Do not begin twice with one `id`. Three starts with the old
+version, or an hour without the new one, count as a failure too.
+
 ## Replace the token
 
 ```json
@@ -173,3 +221,6 @@ After each attempt that fails wait twice as long, up to five minutes, and always
 [`tests/device-protocol/vectors.json`](https://github.com/swimmesberger/Elarion/blob/main/tests/device-protocol/vectors.json)
 holds whole exchanges, one per situation on this page. The tests of the server and of the .NET client play them, and firmware
 can: let it speak to a fake that answers from the file.
+
+[`tests/device-protocol/releases.json`](https://github.com/swimmesberger/Elarion/blob/main/tests/device-protocol/releases.json)
+holds releases that `openssl` signed, a public key and an image, and says of each whether a device installs it.

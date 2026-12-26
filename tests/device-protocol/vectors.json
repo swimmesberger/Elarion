@@ -1,6 +1,6 @@
 {
   "protocol": "elarion.device.v1",
-  "about": "What a device and a server say to each other, message by message. An implementation of either side plays the other one from this file. In a text, <code>, <token>, <device>, <command> and <time> stand for a pairing code, a token, a device id, a command id and a number of Unix milliseconds; <text> is a sentence for people. A step with \"when\" is something that happens on the server. Fields may come in any order, and a message may hold fields that are not named here.",
+  "about": "What a device and a server say to each other, message by message. An implementation of either side plays the other one from this file. In a text, <code>, <token>, <device>, <command>, <release> and <time> stand for a pairing code, a token, a device id, a command id, the id of a release and a number of Unix milliseconds; <text> is a sentence for people. A step with \"when\" is something that happens on the server. Fields may come in any order, and a message may hold fields that are not named here.",
   "vectors": [
     {
       "name": "pair, with a token the device made",
@@ -77,6 +77,17 @@
         { "from": "device", "message": { "jsonrpc": "2.0", "id": 1, "method": "devices.hello", "params": { "softwareVersion": "1.4.2", "uptimeSeconds": 1, "restartReason": "deep-sleep", "status": { "level": 81 } } } },
         { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": { "time": "<time>", "reportSeconds": 300, "reconnectSeconds": 30, "maxMessageBytes": 65536, "configuration": { "version": 1, "content": { "text": "on" } }, "command": { "id": "<command>", "name": "blink", "arguments": {}, "expiresInSeconds": 120, "runsForSeconds": 600 } } } },
         { "from": "device", "message": { "jsonrpc": "2.0", "id": 2, "method": "devices.report", "params": { "configuration": { "version": 1 }, "command": { "id": "<command>", "state": "succeeded" } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "result": { "time": "<time>", "droppedEntries": 0 } } }
+      ]
+    },
+    {
+      "name": "a release that is signed with a key the device does not have",
+      "way": "post",
+      "steps": [
+        { "when": "update", "arguments": { "manifest": "{\"format\":\"elarion.device.release.v1\",\"kind\":\"greenhouse.valve\",\"version\":\"1.5.0\",\"number\":15,\"models\":[\"valve-r3\"],\"size\":1024,\"sha256\":\"785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9\"}", "signature": "MEYCIQC2lTm+/5FrHkr2R4zl4z9D65QSlOANGkg0pgs0veE/LQIhAORP0euIDrZ4r0Y9byaqatGZjW5kRYIpwAk2FmM0fVfW" } },
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 1, "method": "devices.hello", "params": { "softwareVersion": "1.4.2", "hardwareModel": "valve-r3", "configuration": { "version": 1 } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": { "time": "<time>", "reportSeconds": 300, "reconnectSeconds": 30, "maxMessageBytes": 65536, "update": { "id": "<release>", "manifest": "{\"format\":\"elarion.device.release.v1\",\"kind\":\"greenhouse.valve\",\"version\":\"1.5.0\",\"number\":15,\"models\":[\"valve-r3\"],\"size\":1024,\"sha256\":\"785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9\"}", "signature": "MEYCIQC2lTm+/5FrHkr2R4zl4z9D65QSlOANGkg0pgs0veE/LQIhAORP0euIDrZ4r0Y9byaqatGZjW5kRYIpwAk2FmM0fVfW" } } } },
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 2, "method": "devices.report", "params": { "update": { "id": "<release>", "error": "<text>" } } } },
         { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "result": { "time": "<time>", "droppedEntries": 0 } } }
       ]
     },

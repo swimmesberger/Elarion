@@ -49,6 +49,7 @@
     <Project Path="src/Elarion.Devices/Elarion.Devices.csproj"/>
     <Project Path="src/Elarion.Devices.AspNetCore/Elarion.Devices.AspNetCore.csproj"/>
     <Project Path="src/Elarion.Devices.Client/Elarion.Devices.Client.csproj"/>
+    <Project Path="src/Elarion.Devices.Updates/Elarion.Devices.Updates.csproj"/>
     <Project Path="src/Elarion.EntityFrameworkCore.Generators/Elarion.EntityFrameworkCore.Generators.csproj"/>
     <Project Path="src/Elarion.Messaging.InMemory/Elarion.Messaging.InMemory.csproj"/>
     <Project Path="src/Elarion.Migrations/Elarion.Migrations.csproj"/>
