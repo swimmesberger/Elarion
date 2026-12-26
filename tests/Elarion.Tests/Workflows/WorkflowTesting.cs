@@ -183,7 +183,8 @@ internal static class WorkflowTestRegistration {
         if (version is not null) services.AddSingleton(new WorkflowBuild(version));
         // Short, so a node takes a crashed one's messages over within the test.
         services.AddElarionQueues(configure: options => {
-            options.LeaseDuration = TimeSpan.FromSeconds(2);
+            // Short for the tests that crash a worker; a drain holds its lease beside a loop of writes on SQLite.
+            if (!drain) options.LeaseDuration = TimeSpan.FromSeconds(2);
             options.PollingInterval = TimeSpan.FromMilliseconds(50);
             options.RetryDelay = static _ => RetryDelay;
         });
