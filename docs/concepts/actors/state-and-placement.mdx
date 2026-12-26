@@ -134,8 +134,9 @@ The PostgreSQL recipe creates `actors:partition-0` through `actors:partition-15`
 process may own multiple shards, and a new process can acquire unowned shards after failover. The shard
 is selected by a stable hash of the actor name and canonical key text; the process count is irrelevant.
 There is no rebalancing, activation draining, or transparent actor-call forwarding. Generated
-`[ConsumeEvent]` relays resolve the event's actor key when it is published and bind that consumer's
-delivery to the partition's role. HTTP can use `UseElarionPartitionHolderProxy` with the same affinity key.
+`[ConsumeEvent]` relays resolve the event's actor key when its deliveries are written, after the publisher's commit, and
+bind that consumer's delivery to the partition's role. A method with
+[`[ConsumeJournal]`](/docs/concepts/actors/integrations#events-in-order) gets its entries on the partition's holder too. HTTP can use `UseElarionPartitionHolderProxy` with the same affinity key.
 
 If calls must be transparently routed to arbitrary actor homes, keys need partitioned placement, or the
 deployment exceeds roughly ten nodes, replace this runtime with Orleans, Akka.NET, or Proto.Actor rather

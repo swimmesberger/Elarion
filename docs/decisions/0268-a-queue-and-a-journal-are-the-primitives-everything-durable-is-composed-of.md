@@ -6,8 +6,8 @@ status: stable
 ---
 # ADR-0268: A queue and a journal are the primitives everything durable is composed of
 
-- Status: Accepted (2026-12-25). The queue is built, and jobs, durable objects and workflows stand on it; the journal is
-  built, and integration events are kept in it
+- Status: Accepted (2026-12-25), and built. Jobs, durable objects and workflows stand on the queue, and integration events are
+  kept in a journal; Web Push, streams and actors use them since the last step of the migration
 - Date: 2026-12-25
 - Related: [ADR-0147](0147-transaction-declaration-and-repeated-runs.md),
   [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md) (durable jobs),
@@ -209,7 +209,7 @@ needs. None is measured.
 | Web Push | One send goes to all devices of a user, a failed device is not retried, and a retry by the caller reaches the others twice | **Built** ([spec 0123](../../specs/0123-web-push-per-device.md)). A message per device: only the failed one is retried, at the time the push service names | Queue |
 | Ordered streams over HTTP | The past is a ring in the memory of one node. Browsers must reach that node, and a restart begins a new sequence | **Built** ([spec 0124](../../specs/0124-streams-from-a-journal.md)). A journal as the source: any node serves it, and a browser resumes from its position after a restart, as far as retention reaches | Journal |
 | Actors that consume events | Each event is delivered alone, so two events of one actor can arrive in the wrong order | **Built** ([spec 0125](../../specs/0125-actors-in-order.md)). The actor's key is the entry's key, and they arrive in order, on the node where the actor lives | Journal |
-| Work after the commit | Lost when the process stops; the durable way is a job with its record | The same contract, and a queue message as the cheap durable way | Queue |
+| Work after the commit | Lost when the process stops; the durable way is a job with its record | **Documented** ([background work](../concepts/background-work.mdx)). The same contract, and a queue message as the cheap durable way | Queue |
 
 **What stays as it is,** though it looks like one of the two:
 
@@ -278,6 +278,8 @@ two rules:
 through .NET.
 
 ## Migration
+
+Every step is done (2026-12-26).
 
 1. **The queue is cut out of the job store,** and jobs move onto it. Bar: the tests of specs 0068 and 0104 for order, retry,
    crash and limits pass, and the load mode loses no more than a tenth of its rate.

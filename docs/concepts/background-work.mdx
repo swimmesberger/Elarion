@@ -38,9 +38,9 @@ it survives a crash, and how often it happens when several nodes run.
   code that expires or a device that falls silent: a [**durable object**](/docs/capabilities/durable-objects) with an
   alarm.
 
-**2. Must it happen even when the process dies?** Then it is a job, a message of a queue, a schedule or an event. A node timer and
-after-commit work are lost with the process, which is right for what the process holds in memory and wrong for
-anything the application owes somebody.
+**2. Must it happen even when the process dies?** Then it is a job, a message of a queue, an entry of a journal, a schedule or
+an event. A node timer and after-commit work are lost with the process, which is right for what the process holds in
+memory and wrong for anything the application owes somebody.
 
 **3. With three nodes, should it happen once or three times?** Work of the application, such as flagging overdue
 invoices, happens once: a schedule. Work of a process, such as refreshing its cached price list, happens in each: a
@@ -472,6 +472,7 @@ runs at least once, so its one write must replace the result of an earlier attem
 | --- | --- |
 | change several rows together | one command |
 | let other modules react to a fact | an integration event |
+| have an actor hear of its events in order | a journal, and [`[ConsumeJournal]` on its method](/docs/concepts/actors/integrations#events-in-order) |
 | list, join or report on it, also when it has a status | a table and commands |
 | keep live state in memory per key, which may be lost | an [actor](/docs/concepts/actors) |
 
