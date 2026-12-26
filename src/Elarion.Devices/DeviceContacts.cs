@@ -21,9 +21,14 @@ internal sealed class DeviceContacts(TimeProvider time) {
 
     /// <summary>Notes a contact at <paramref name="at"/>, unless a later one is known.</summary>
     public void Heard(string deviceId, DateTimeOffset at) {
-        var times = _devices.GetOrAdd(deviceId, static _ => new Times());
-        lock (times) {
-            if (at > times.Heard) times.Heard = at;
+        while (true) {
+            var times = _devices.GetOrAdd(deviceId, static _ => new Times());
+            lock (times) {
+                // It was removed since it was read, and nobody would look at what is noted there.
+                if (times.IsRemoved) continue;
+                if (at > times.Heard) times.Heard = at;
+                return;
+            }
         }
     }
 
@@ -41,6 +46,7 @@ internal sealed class DeviceContacts(TimeProvider time) {
                 }
                 else if (all && now - times.Heard > Forgotten) {
                     // One entry per device that is around, not per device there ever was.
+                    times.IsRemoved = true;
                     _devices.TryRemove(deviceId, out _);
                 }
             }
@@ -59,6 +65,7 @@ internal sealed class DeviceContacts(TimeProvider time) {
     private sealed class Times {
         public DateTimeOffset Heard;
         public DateTimeOffset Written;
+        public bool IsRemoved;
     }
 }
 

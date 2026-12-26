@@ -510,6 +510,34 @@ application's locale and texts, and overrides any default. A label key with no t
 or field label may be the text itself. Money and dates are formatted with the shell's locale and time zone; a
 calendar date (`2026-12-31`) is never shifted by the time zone.
 
+### Validation messages
+
+A command form words what its request schema refuses with the labels under `elarion.validation.`, so no text of the
+validation library reaches a person. A placeholder holds the limit, formatted for the locale:
+
+| Key under `elarion.validation.` | English default |
+| --- | --- |
+| `required` | Fill this in. |
+| `too-short`, `too-long` | Use at least {'{min}'} characters. / Use at most {'{max}'} characters. |
+| `too-small`, `too-large` | Enter {'{min}'} or more. / Enter {'{max}'} or less. |
+| `not-above`, `not-below` | Enter more than {'{min}'}. / Enter less than {'{max}'}. |
+| `too-few`, `too-many` | Choose at least {'{min}'}. / Choose at most {'{max}'}. |
+| `whole-number`, `step` | Enter a whole number. / Enter a multiple of {'{step}'}. |
+| `email`, `url` | Enter an e-mail address like name@example.com. / Enter a web address like https://example.com. |
+| `format`, `choice` | This does not have the expected format. / Choose one of the options. |
+| `file-size`, `file-type` | The file is larger than {'{max}'}. / Files of this type are not accepted. Accepted: {'{types}'}. |
+| `invalid` | This value is not valid. |
+
+Override one like any other label:
+
+```ts
+createLabels({ locale: "de-AT", messages: { "elarion.validation.too-long": "Höchstens {max} Zeichen." } })
+```
+
+A message the request declares itself (`[MaxLength(3, ErrorMessage = "Codes have three letters.")]`) wins over the label,
+and a schema of another library than Zod keeps its messages. Outside a command form, pass the labels to `createForm`
+(`labels: () => labels`) or `validateWithSchema(schema, value, labels)`.
+
 ## Vite
 
 The hooks must share the application's one React, one QueryClient context and one contributions package. With

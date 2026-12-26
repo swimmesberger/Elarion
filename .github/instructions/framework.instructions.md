@@ -287,7 +287,8 @@ design language, so an application learns it once. `Elarion.Spreadsheets` (ADR-0
   through a route factory generic in the parent and the path, registered by the application with one typed line
   (ADR-0165). Do not add a runtime module loader or a route factory typed `AnyRoute`.
 - A module's UI package (`web/` in its module folder, ADR-0214) calls only its own module's operations, through its own
-  client generated from its module's `rpc-schema.json` over the shell's transport. Never import another module's
+  client generated from its module's `rpc-schema.json` with `--framework elarion-ui`, which writes the hook over the
+  shell's transport (`generated/module-client.ts`); never bind it by hand. Never import another module's
   client or files, and never spell another module's URL: render the owner's UI entry, meet at an extension point, or
   call an operation of the module's own; link through the owner's link component (`ShellLink` with `module`, a
   module-relative `to` and `params`). A public entry never exports its client, a data hook or a page path. A route

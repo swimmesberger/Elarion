@@ -45,6 +45,12 @@ public static class DeviceConfigurationLimits {
 
     /// <summary>The longest <see cref="DeviceConfigurationReport.Error"/>.</summary>
     public const int MaxErrorLength = 500;
+
+    /// <summary>
+    /// The highest version a device can say it has, the largest whole number every JSON reader keeps exactly. The version wanted
+    /// follows what a device says, so without a limit one device could leave no higher number.
+    /// </summary>
+    public const long MaxVersion = (1L << 53) - 1;
 }
 
 /// <summary>
@@ -63,6 +69,10 @@ public interface IDeviceConfigurations {
     /// Says that the configuration of a device changed. A connected device gets the new content at once, any other when it
     /// says hello.
     /// </summary>
+    /// <remarks>
+    /// In one unit of work, call this after what else you do with the device (<see cref="IDevices"/>). A report of the device
+    /// takes the locks in this order, and the other order can end one of the two in a deadlock.
+    /// </remarks>
     /// <returns><c>device.not_found</c>, or <c>device.not_configured</c> for a kind without <see cref="IConfiguredBy{TSource}"/>.</returns>
     ValueTask<Result> ChangedAsync(string deviceId, CancellationToken cancellationToken = default);
 

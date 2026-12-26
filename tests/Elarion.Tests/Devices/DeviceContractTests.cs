@@ -65,6 +65,7 @@ public abstract class DeviceContractTests {
         Code(await CreateAsync(name: new string('n', 200))).Should().BeNull();
         Code(await CreateAsync(name: new string('n', 201))).Should().Be(DeviceErrorCodes.NameInvalid);
         Code(await CreateAsync(name: " ")).Should().Be(DeviceErrorCodes.NameInvalid);
+        Code(await CreateAsync(name: "a\0b")).Should().Be(DeviceErrorCodes.NameInvalid);
         Code(await CreateAsync(id: prefix.PadRight(128, '_'))).Should().BeNull();
         Code(await CreateAsync(id: prefix.PadRight(129, '_'))).Should().Be(DeviceErrorCodes.IdInvalid);
         Code(await CreateAsync(id: "")).Should().Be(DeviceErrorCodes.IdInvalid);
@@ -113,6 +114,17 @@ public abstract class DeviceContractTests {
         var active = await caller.Devices.ListAsync(new DeviceQuery { Kind = kind, State = DeviceState.Active }, Ct);
         active.Items.Select(static device => device.Id).Should().BeEquivalentTo(devices[1].Id, devices[3].Id);
         active.Next.Should().BeNull();
+    }
+
+    // What an operator's client sends is no error of the server.
+    [Fact]
+    public async Task List_FindsNothingForATextNoDeviceCanHave() {
+        await using var caller = await CallerAsync();
+        await caller.CreateAsync();
+        foreach (var query in new DeviceQuery[] {
+                     new() { Kind = "a\0" }, new() { SoftwareVersion = "a\0" }, new() { Search = "\0" }, new() { After = "\0" }
+                 })
+            (await caller.Devices.ListAsync(query, Ct)).Items.Should().BeEmpty();
     }
 
     [Fact]

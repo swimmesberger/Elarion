@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0271: What two consumers build enters the styled UI package"
 description: "A generic component enters @swimmesberger/elarion-ui when two consumers of the package need it, beside the ones a bound component uses or a contract asks for; and the theme gains the tones success and warning, which shadcn/ui does not name."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-26T18:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0271: What two consumers build enters the styled UI package
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-26
 - Amends: [ADR-0112](0112-elarion-ships-ui-components.md) (sections 3 and 7)
 

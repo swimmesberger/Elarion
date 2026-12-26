@@ -11,7 +11,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "gen:rpc": "elarion-client-generator --schema rpc-schema.json --out src/generated --source-label \"Invoicing module (rpc-schema.json)\"",
+    "gen:rpc": "elarion-client-generator --schema rpc-schema.json --out src/generated --framework elarion-ui --source-label \"Invoicing module (rpc-schema.json)\"",
     "typecheck": "tsc -b",
     "build": "npm run gen:rpc && tsc -b",
     "test": "npm run typecheck"
