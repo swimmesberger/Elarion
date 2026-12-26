@@ -77,6 +77,10 @@ for _ in $(seq 1 100); do
 done
 curl -fsS "$base/healthz" >/dev/null || fail "the binary did not answer /healthz"
 
+# The executable asks the running one for its health, as a container without a shell does, and nobody at another port.
+equal "the health" Healthy "$("$binary" health 2>&1)"
+if "$binary" health --address "http://127.0.0.1:1/healthz" >/dev/null 2>&1; then fail "health without a server succeeded"; fi
+
 # call STATUS METHOD PATH [curl arguments]: sends the request, checks the status, leaves the body in $work/body and the
 # headers in $work/headers, and prints the body when it is text.
 call() {

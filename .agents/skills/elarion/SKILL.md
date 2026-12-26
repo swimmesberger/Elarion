@@ -164,7 +164,13 @@ app.UseAuthentication();
 app.UseElarion();                                   // the current user, after authentication
 app.UseAuthorization();
 app.MapElarion().RequireAuthorization();            // every Elarion route: [HttpEndpoint], /rpc/{operation}, /session, MCP, OpenAPI
+app.MapElarionHealth();                             // GET /healthz, open to everyone: asks the database and every AddHealthChecks() check
 ```
+
+Write no health endpoint, no `health` command and no wait for the database (ADR-0272): `MapElarionHealth()` is the first,
+`RunElarionCommandAsync(args)` brings the second (`HEALTHCHECK CMD ["/app/MyApp", "health"]`), and a host on PostgreSQL
+waits at its start up to a minute by itself (`elarion.WaitForDatabase(limit)`, `TimeSpan.Zero` for a host that serves
+without its database).
 
 Do not add `AddElarionValidation`, `AddElarionHandlerCaching`, `AddElarionResilience`, `AddElarionOutbox`, the
 PostgreSQL idempotency/auditing/actor-snapshot stores, operation-wire or MCP registrations: referencing the package is
