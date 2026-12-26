@@ -12,7 +12,7 @@ Elarion's schema already describes all of it, so two npm packages bind it once
 | Package | What it holds |
 | --- | --- |
 | `@swimmesberger/elarion-ui-headless` | The state of lists, commands and forms, without markup. `/react`: the hooks on TanStack Query and the **shell contract**. `/tanstack-router`: the shell's navigation over a TanStack router. |
-| `@swimmesberger/elarion-ui` | Primitives with shadcn/ui's APIs on Radix, the **bound components** (data table, command form, confirmation, decision and preview dialogs, error states), and `theme.css`. |
+| `@swimmesberger/elarion-ui` | Primitives with shadcn/ui's APIs on Radix, a copy button and a segmented control, the **bound components** (data table, command form, confirmation, decision and preview dialogs, page header, error states), and `theme.css`. |
 
 Elarion owns the behaviour and the structure; the application owns the look. The application sets the token
 values, lays out its shell, and keeps its brand and its own components for its own pages.
@@ -226,6 +226,21 @@ function CreateClient({ onCreated }) {
   `DateField` and `DurationField` the pickers below; `FormField` renders any other control with the field's label,
   message and ARIA wiring.
 
+### Fields without a form
+
+`Field` is the same layout for a value that belongs to no command: a filter, a setting, a text to type in a dialog. The
+page holds the value and says what is wrong with it. The child gets the props that wire the control to the label, the
+description and the error; spread them on an `Input`, a `SelectTrigger`, a `SegmentedControl` or a control of your own.
+
+```tsx
+<Field label="Scope" description="Starts with an @." error={problem} required>
+  {(control) => <Input {...control} value={scope} onChange={(event) => setScope(event.target.value)} />}
+</Field>
+```
+
+A screen reader hears the error when it appears, and the description stays beside it. `required` marks the field; the
+page checks it.
+
 ### Pickers
 
 `ComboboxField` picks one record among many. Over a list method it sends the typed text in the params member that
@@ -279,14 +294,101 @@ the call again with the answer; a per-item decision asks for each item. With `pr
 `<PreviewDialog>` shows the outcome; Apply commits with the preview's fingerprint. When the outcome changed in the
 meantime, the dialog shows the new outcome and says so.
 
-`useConfirmDialog()` returns a `confirm` for the shell and the dialog that asks it.
+A per-item decision shows each item with a `SegmentedControl` of the options.
+
+### Confirmations
+
+`useConfirmDialog()` returns a `confirm` and the dialog that asks it: the shell's `confirm`, and a page's own when the
+dialog should do more than ask. With an action as its second argument, the dialog stays open while the action runs.
+
+```tsx
+const { confirm, dialog } = useConfirmDialog()
+const remove = useCommand(api, "packages.remove", { notifyErrors: false }) // the dialog shows the error
+
+<Button
+  variant="destructive"
+  onClick={() => confirm({
+    title: `Remove ${name}?`,
+    description: <><p>All versions go.</p><p>Projects that use one can no longer install it.</p></>,
+    confirmLabel: "Remove",
+    destructive: true,
+    requiredText: name, // has to be typed first
+  }, () => remove.submit({ name }))}
+>
+  Remove
+</Button>
+{dialog}
+```
+
+- **While the action's promise is pending**, both buttons and Escape do nothing. The dialog closes when it succeeds and
+  `confirm` resolves `true`.
+- **When it fails**, by a rejection or by the outcome of a command's `submit`, the dialog stays open with the error by
+  its kind. The person can confirm again, or cancel, and `confirm` resolves `false`.
+- **An action that returns no promise** closes the dialog at once: return the promise of a mutation (`mutateAsync`), not
+  the result of `mutate`.
+
+The request takes what the shell's does, and a `description` of any nodes, `content` between the description and the
+buttons, and `requiredText`. A module that asks through `useShell().confirm` can count only on the shell's request.
+
+`<ConfirmDialog open onOpenChange request onConfirm>` is the same dialog as an element, for a page that keeps the open
+state itself. `onConfirm` is the action, and `confirmDisabled` holds the confirm button back until the controls in
+`request.content` are filled in.
 
 ## Errors
 
 `<ErrorState error={…} onRetry={…}>` shows an error by its kind (the error's `kind`, else its HTTP status): validation, not
 found, conflict, forbidden, signed out, business rule, decision required, internal (with its support reference),
 unavailable, timeout, no connection. A business rule's own message is shown as it is; retry is offered only where
-trying again can help. `classifyError(error)` gives the same view to a page that renders errors itself.
+trying again can help, and the support reference can be copied. `classifyError(error)` gives the same view to a page that renders errors itself.
+
+## Page headers
+
+`<PageHeader>` has a place for each thing a page says about itself. Only `title` is required; the actions and the facts
+wrap on a phone, and a title without a place to break breaks anywhere.
+
+```tsx
+<PageHeader
+  back={<ShellLink to="/packages">Packages</ShellLink>}   // above the title
+  icon={<PackageIcon aria-hidden />}                       // before it
+  title="left-pad"
+  status={<Badge variant="secondary">Deprecated</Badge>}   // beside it
+  description="Pads a text on the left."
+  meta={<><span>1.3.0</span><span>Published today</span></>}
+  actions={<Button>Publish</Button>}
+/>
+```
+
+It does not name the browser's tab: the title there belongs to the application, whose router sets it per route.
+
+## Copying and choosing
+
+`CopyButton` copies a text, shows for a moment whether it worked, and tells a screen reader. `what` names what is
+copied ("Copy the digest"); with a `label`, the button shows it and is named by it.
+
+```tsx
+<CopyButton text={digest} what="the digest" />
+<CopyButton text={token} what="the token" label="Copy token" variant="secondary" />
+```
+
+It also works on a page under plain `http`, where browsers give scripts no clipboard, and there in a dialog as well.
+`onCopied(copied)` is the place for a notification, and `data-state` (`idle`, `copied`, `failed`) for a colour of the
+application's own. `copyText(text, near)` does the same for a menu item: pass the item's parent as `near`, because an open
+menu or dialog takes the focus back from anything outside it.
+
+`SegmentedControl` picks one of a few choices that are all visible. It is a group of radio buttons: one tab stop, and the
+arrow keys pick. `value` has the type of the options' values, or is `null` when nothing is chosen yet; a label is any
+node. The choices wrap when the row is too narrow.
+
+```tsx
+<SegmentedControl
+  aria-label="Format"
+  options={[{ value: "npm", label: "npm" }, { value: "oci", label: <><BoxIcon aria-hidden />Images</> }]}
+  value={format}
+  onValueChange={setFormat}
+/>
+```
+
+For many choices use a `Select`; for the parts of a page, `Tabs`.
 
 ## Labels
 

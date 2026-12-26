@@ -9,13 +9,16 @@ Elarion owns the behaviour and the structure, the application owns the look.
   v4 utilities. It also points Tailwind at this package's components. Density follows Tailwind's `--spacing`.
 - **Primitives** with shadcn/ui's component APIs, on Radix: button, input, textarea, select, checkbox, switch,
   label, dialog, alert dialog, popover, dropdown menu, tabs, tooltip, badge, card, skeleton, table.
+- **`CopyButton`** (and `copyText`), which also copies under plain `http` and in a dialog, and **`SegmentedControl`**, one
+  of a few choices side by side as radio buttons.
 - **Bound components**, rendering the state of
   [`@swimmesberger/elarion-ui-headless`](https://github.com/swimmesberger/Elarion/tree/main/src/elarion-ui-headless):
   - `DataTable`, `PresetChips`, `Pager` over a `useList` handle: server paging, sorting from the method's sort keys,
     presets, row actions gated by the method's requirements, selection, loading, empty and error states;
   - `CommandForm` and its fields over a `useCommandForm` handle: client validation against the request schema,
-    required marks, server field errors;
-  - `ConfirmDialog` and `useConfirmDialog`, `DecisionDialog`, `PreviewDialog`;
+    required marks, server field errors; `Field` is the same labelled field without a form;
+  - `ConfirmDialog` and `useConfirmDialog`, which stay open while the action runs and show its error; `DecisionDialog`,
+    `PreviewDialog`;
   - `ErrorState` (by the error's kind), `EmptyState`, `PageHeader`.
 
 Peers: `react`, `react-dom`, `@tanstack/react-query`, `lucide-react`, `@swimmesberger/elarion-ui-headless`,
