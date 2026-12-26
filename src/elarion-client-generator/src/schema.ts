@@ -289,11 +289,13 @@ export interface GenerateRpcClientOptions {
   vocabularyFileName?: string
   /**
    * Emit an opt-in framework adapter alongside the neutral core client. `tanstack-start` produces
-   * `start-adapter.ts` (request-scoped cookie forwarding via `@tanstack/react-start`). Omitted → no adapter,
+   * `start-adapter.ts` (request-scoped cookie forwarding via `@tanstack/react-start`); `elarion-ui`, for a module's
+   * schema, produces `module-client.ts` (the module's client hook over the shell's transport, via
+   * `@swimmesberger/elarion-ui-headless`) and throws for a schema that names no module. Omitted → no adapter,
    * so output stays byte-identical for consumers that do not opt in.
    */
-  framework?: 'tanstack-start'
-  /** Output filename for the framework adapter (default `start-adapter.ts`). */
+  framework?: 'tanstack-start' | 'elarion-ui'
+  /** Output filename for the framework adapter (default `start-adapter.ts`, or `module-client.ts` for `elarion-ui`). */
   frameworkAdapterFileName?: string
   /**
    * The extension of the relative imports between the generated files. `js` (the default) is what a bundler and

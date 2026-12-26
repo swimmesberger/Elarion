@@ -1,7 +1,7 @@
 import {useState} from "react"
 import {useCanCall} from "@swimmesberger/elarion-ui-headless/react"
 import {Button, Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger} from "@swimmesberger/elarion-ui"
-import {useInvoicingClient} from "../client.js"
+import {useInvoicingClient} from "../generated/module-client.js"
 import {useSendStatus} from "../hooks/useSendStatus.js"
 import {InvoiceForm} from "./InvoiceForm.js"
 

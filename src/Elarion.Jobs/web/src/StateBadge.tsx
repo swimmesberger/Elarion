@@ -3,7 +3,7 @@
 // FR-027).
 import {Badge} from "@swimmesberger/elarion-ui"
 import {useLabels} from "@swimmesberger/elarion-ui-headless/react"
-import type {JobRow, JobState} from "./client.js"
+import type {JobRow, JobState} from "./types.js"
 import {isPostponed} from "./format.js"
 
 const VARIANTS: Readonly<Record<JobState, "default" | "secondary" | "success" | "destructive" | "outline">> = {

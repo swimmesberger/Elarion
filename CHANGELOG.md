@@ -47,6 +47,11 @@ minor releases may include breaking changes.
   module now covers closed generic classes and records, `OffsetPage<T>`, `Page<T>` and your own such as `Batch<Item>`,
   read and written under Native AOT too. Delete the context a module held for its pages alone; one that stays keeps working.
   `ELRPC016` still names a page whose item the generator does not describe, with the item's reason.
+- **The client hook of a module's UI package is generated** (`elarion-client-generator`, spec 0119): `--framework elarion-ui`
+  with a module's schema writes `module-client.ts`, whose `use{Module}Client()` binds the module's client to the shell's
+  transport for `@swimmesberger/elarion-ui-headless`, with the limits, sort keys, presets and decisions the schema has. Add the
+  option to the package's `gen:rpc` script, import the hook from `./generated/module-client.js` and delete `src/client.ts`. The
+  `elarion-ui-package` template does so from the start.
 - **A device is a row Elarion knows** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`, spec 0111, ADR-0269). `IDevices`
   creates, lists, renames, blocks, unblocks and retires devices, each with an id, a kind and a name, in the caller's unit
   of work. A code pairs a device in one transaction with the application's own rows, and a device that made its own token
