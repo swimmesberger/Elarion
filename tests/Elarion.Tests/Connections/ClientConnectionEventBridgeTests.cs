@@ -132,7 +132,7 @@ public sealed partial class ClientConnectionEventBridgeTests {
             (envelope, deliveryCt) => delivered.Writer.WriteAsync(envelope, deliveryCt), ct);
         (await delivered.Reader.ReadAsync(ct)).Topic.Should().Be(ClientEventControlEvents.Connected);
 
-        await registry.UnregisterAsync("conn-1", ct);
+        await registry.UnregisterAsync("conn-1", ClientConnectionEnd.ByClient, ct);
         await result.Subscription!.Completion.WaitAsync(ct);
 
         await provider.GetRequiredService<IClientEventPublisher>()

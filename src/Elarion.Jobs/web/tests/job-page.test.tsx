@@ -2,7 +2,7 @@ import {describe, expect, it} from "vitest"
 import {screen, waitFor} from "@testing-library/react"
 import {userEvent} from "@testing-library/user-event"
 import {JobPage} from "../src/JobPage.js"
-import {fakeServer, job, READ, renderPage} from "./harness.js"
+import {fakeServer, job, problem, READ, renderPage} from "./harness.js"
 
 function details(overrides: Parameters<typeof job>[0] = {}, savedState: unknown = null) {
   const shown = job({
@@ -24,7 +24,8 @@ describe("a job's detail", () => {
     expect(server.of("jobs.get")[0].params).toEqual({id: answer.job.id})
     expect(screen.getByText("invoice:7")).toBeTruthy()
     expect(screen.getByText("mail server down")).toBeTruthy()
-    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("40")
+    expect(screen.getAllByRole("term")[0]!.textContent).toBe("Name")
+    expect(screen.getByRole("progressbar", {name: "Progress"}).getAttribute("aria-valuenow")).toBe("40")
     expect(screen.getByText("40 % · page 4 of 10")).toBeTruthy()
     expect(screen.getByText(/^Reported /)).toBeTruthy()
     expect(screen.getByRole("region", {name: "Command"}).querySelector("pre")!.textContent)
@@ -71,6 +72,12 @@ describe("a job's detail", () => {
 
     expect(await screen.findByText("Running")).toBeTruthy()
     expect(screen.getByText("20 secs in all, 2 times")).toBeTruthy()
+  })
+
+  it("says that there is no such job, in the module's words", async () => {
+    const server = fakeServer({"jobs.get": () => problem(404, "jobs.not_found", "Not found")})
+    renderPage(<JobPage jobId="0190f3a2-0000-7000-8000-000000000000"/>, {fetch: server.fetch})
+    expect((await screen.findByRole("alert")).textContent).toBe("No such job, or not one of yours.")
   })
 
   it("shows the outcome of a retry in words", async () => {

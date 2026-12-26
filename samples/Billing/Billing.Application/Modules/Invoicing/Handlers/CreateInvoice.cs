@@ -92,7 +92,7 @@ public sealed class CreateInvoice(
 
         // The client's unbilled time is billed by this invoice, in the same unit of work: a second invoice does not bill
         // it again, and a failed one bills nothing.
-        await BookedTime.BillAsync(db, invoice.Id, command.ClientId, ct);
+        await db.RunAsync(BookedTime.Bill(invoice.Id, command.ClientId), ct);
 
         // The event and the email job are written in the same unit of work: they commit with the invoice, or not at all.
         await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id), ct);

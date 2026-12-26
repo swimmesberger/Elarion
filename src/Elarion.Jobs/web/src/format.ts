@@ -1,6 +1,6 @@
 // Small texts the lists and the detail share.
 import type {Labels} from "@swimmesberger/elarion-ui-headless"
-import type {JobRow} from "./client.js"
+import type {JobRow} from "./types.js"
 
 /** A text cut at `max` characters, with an ellipsis. */
 export function shorten(text: string, max = 80): string {
@@ -35,11 +35,6 @@ export function durationText(labels: Labels, value: string): string {
 /** Whether the job waits because a busy service postponed it, not because it failed. */
 export function isPostponed(job: JobRow): boolean {
   return job.postponement?.waits === true
-}
-
-/** A time, or the page's sign for none. */
-export function timeText(labels: Labels, value: string | null | undefined): string {
-  return value === null || value === undefined ? labels.t("jobs.none") : labels.formatDateTime(value)
 }
 
 /** A JSON value as indented text. */

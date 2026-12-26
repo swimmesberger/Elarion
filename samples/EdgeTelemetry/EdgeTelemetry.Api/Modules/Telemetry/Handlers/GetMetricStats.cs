@@ -16,7 +16,7 @@ public sealed partial class GetMetricStats(ISqlSession db, TimeProvider time)
     public sealed record Query(string DeviceId, string Metric, int Hours) : IQuery;
 
     public async ValueTask<Result<List<MetricBucket>>> HandleAsync(Query query, CancellationToken ct) {
-        return await HourlyAsync(db, query.DeviceId, query.Metric, time.GetUtcNow().AddHours(-query.Hours), ct);
+        return await db.RunAsync(Hourly(query.DeviceId, query.Metric, time.GetUtcNow().AddHours(-query.Hours)), ct);
     }
 
     [SqlQuery("""
@@ -30,6 +30,5 @@ public sealed partial class GetMetricStats(ISqlSession db, TimeProvider time)
         GROUP BY 1
         ORDER BY 1
         """)]
-    private static partial Task<List<MetricBucket>> HourlyAsync(
-        ISqlStatementSession db, string deviceId, string metric, DateTimeOffset since, CancellationToken ct);
+    private static partial SqlQuery<List<MetricBucket>> Hourly(string deviceId, string metric, DateTimeOffset since);
 }

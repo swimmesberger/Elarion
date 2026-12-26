@@ -201,8 +201,8 @@ the [WebDAV collection store](/docs/capabilities/caldav#the-published-collection
 [PostgreSQL blob store](/docs/capabilities/blob-storage#postgresql-setup) and its
 [resumable-upload staging](/docs/capabilities/blob-uploads). Those that work outside a request open sessions of their
 own: the [job worker](/docs/capabilities/jobs), the [role leases](/docs/capabilities/coordination),
-[app passwords](/docs/capabilities/app-passwords), [device identity](/docs/capabilities/devices) and the
-[actor snapshots](/docs/concepts/actors/state-and-placement#durable-state-with-snapshots).
+[app passwords](/docs/capabilities/app-passwords), the check of a [device's credential](/docs/capabilities/devices) and
+the [actor snapshots](/docs/concepts/actors/state-and-placement#durable-state-with-snapshots).
 
 If your EF migrations created one of those tables, delete its `DropTable` from the next migration EF scaffolds after
 you remove the attribute or the call that mapped it; the store's stream takes the table and its rows over at the next

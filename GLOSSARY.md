@@ -226,6 +226,16 @@ defaults of the packages it references, and the checks that refuse a host that l
 the application, `app.UseElarion()` and `app.MapElarion()` complete it (ADR-0152).
 _Avoid_: bootstrapper (the generated code underneath), startup, registration call
 
+**Health**:
+A host's answer to whether it can do its work, its database included, given at `/healthz` and to the command `health`
+(ADR-0272). It decides whether a host gets requests, not whether it is started again.
+_Avoid_: liveness (whether the process runs at all), readiness probe, status page
+
+**Database probe**:
+The one question whether the host's database answers (`IDatabaseProbe`), behind the health and the wait at the start. Its
+answer says whether a failure may pass.
+_Avoid_: ping, connection test, health check (ASP.NET Core's, of which it is one)
+
 **Consuming application**:
 An application built on Elarion. The framework never names one and never optimizes for one.
 _Avoid_: the app, customer project, downstream (as a noun for a specific application)
@@ -804,6 +814,11 @@ A bidirectional client link managed by the connection seam. It is justified only
 rates, a link that is itself state (a device link), or server-to-client calls.
 _Avoid_: socket, session (a per-connection state object), channel
 
+**Close reason**:
+Why the server ended a connection: `Requested`, `Replaced`, `Revoked` or `ServerStopping`. A connection the client left or
+that failed has none (ADR-0268).
+_Avoid_: close code (the status of a WebSocket, which an adapter derives from it), disconnect reason
+
 **Adapter**:
 The part of a connection that owns framing and the transport lifecycle (WebSocket, TCP, simulated).
 _Avoid_: transport (which names a handler projection), driver
@@ -819,6 +834,18 @@ The scoped `ISqlSession` of a request scope: it owns the scope's one connection 
 tiers, and it is the scope's unit of work (`IUnitOfWork`). Registering the database registers it. Statements on it
 join its transaction; an EF Core context enlists in it (ADR-0142).
 _Avoid_: SQL unit of work, EF unit of work, DbSession, connection (the session owns one)
+
+**Statement batch** (SQL tier):
+Several different statements, written by hand or declared, that are sent to the database in one round trip and answer one
+typed result each, `db.CreateBatch()` on a session. It runs in the session's transaction, or is all or nothing on its own (ADR-0263).
+Not for many rows of one record, which is an insert of many rows or a copy-in.
+_Avoid_: multi-query, query futures, pipeline, bulk operation
+
+**Batch driver** (SQL tier):
+What a provider's package tells a statement batch: which of its statements the database has completed
+(`ISqlBatchDriver`, on PostgreSQL `PostgreSqlBatchDriver`). A session has the one of its database; without one a batch
+runs its statements one after another (ADR-0263).
+_Avoid_: batch service, batch provider, batch strategy
 
 **Protected column**:
 A column that only ever holds a payload encrypted at rest, never a plaintext: on both tiers a property of type
@@ -853,10 +880,29 @@ The name of a master key, derived from it one way. It stands beside each entry o
 says nothing about the key (ADR-0261, proposed).
 _Avoid_: fingerprint, key hash
 
+**Device**:
+A piece of an application's own hardware that Elarion knows as a row: with an id, a kind, a name and a state (`Pending`,
+`Active`, `Blocked`, `Retired`). It exists before it is paired (ADR-0269).
+_Avoid_: thing, node, client, terminal
+
+**Device kind**:
+What sort of device a device is, a name in the application's words such as `greenhouse.valve`. It decides the device's role
+(ADR-0269).
+_Avoid_: device type, model (which is a version of its hardware), class
+
+**Hardware id**:
+What a device says identifies its chip, such as a MAC address. It is a claim and never signs anybody in (ADR-0269).
+_Avoid_: serial number, device id (which Elarion or the application assigns)
+
 **Device key**:
 The symmetric key a paired device proves itself with: made when the device redeems its pairing code, held by the device
 and by the server, and replaced by pairing again. It signs a challenge and never travels after pairing (ADR-0054).
-_Avoid_: device secret, device token, API key
+_Avoid_: device secret, device token (which is sent, and stored as a hash), API key
+
+**Device token**:
+The bearer credential of a paired device, `{deviceId}.{secret}`, made by the device or by Elarion when it pairs and stored
+as a hash. It signs the device in on every endpoint and needs TLS (ADR-0269).
+_Avoid_: device key (which signs a challenge), API token (an app password's), access token
 
 **SQL record**:
 A `partial` type marked `[SqlRecord]`, one row of a table or view: the SQL tier's generator writes its mapper and,
@@ -1522,9 +1568,10 @@ _Avoid_: list parameter, table-valued parameter, collection binding, bulk parame
 **Declared query**:
 A hand-written SQL statement declared as plain SQL with `@name` placeholders in `[SqlQuery]` on a `static partial`
 method, kept in the handler that runs it, whose body the generator writes: its text fixed at build time, its
-parameters bound by type, a collection as an array parameter, and what it answers following what its statement returns: rows read into a SQL record, a
-single value or a plain row type, the rows changed as `int`, or nothing. It is a fixed-text statement for the
-descriptions and their checks (ADR-0194, ADR-0197, spec 0043, spec 0047). Not a repository method: no interface, no query derived from a
+parameters bound by type, a collection as an array parameter. The method takes the values and answers a `SqlQuery<T>`,
+which the caller runs on a session or adds to a statement batch; `T` follows what the statement returns: rows read into a
+SQL record, a single value or a plain row type, the rows changed as `int`, or nothing. It is a fixed-text statement for
+the descriptions and their checks (ADR-0194, ADR-0197, spec 0043, spec 0047). Not a repository method: no interface, no query derived from a
 name.
 _Avoid_: repository method, named query, compiled query, query method, generated query
 
@@ -1549,7 +1596,7 @@ _Avoid_: catch-all predicate, conditional SQL, dynamic filter, optional paramete
 **Query variant**:
 One of the fixed texts the generator writes for a declared query with optional filters: the declared SQL with each
 optional filter replaced by `(TRUE)` or by its condition, for one combination of their parameters being null or not.
-The call runs the variant that matches its bound values; each is described and checked like a fixed-text statement
+The variant that matches the bound values runs; each is described and checked like a fixed-text statement
 (ADR-0194, spec 0044).
 _Avoid_: query permutation, SQL template, dynamic SQL, plan variant
 

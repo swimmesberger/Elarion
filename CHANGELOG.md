@@ -76,6 +76,113 @@ minor releases may include breaking changes.
 - **A job bound to a role** (`Elarion.Jobs`, `Elarion.Abstractions`, spec 0104, ADR-0232). `JobOptions.Role` names the
   role whose holder alone runs the job (`IRoleLease`). While nobody holds the role, the job waits without using up an
   attempt and without holding up another job; `JobInfo.Role` tells it.
+- **A copy button, a segmented control and a field without a form** (`@swimmesberger/elarion-ui`,
+  `@swimmesberger/elarion-ui-headless`, spec 0112). `CopyButton` copies a text, shows whether it worked and tells a screen
+  reader, also on a page under plain `http` and in a dialog there; `copyText` does it for a control of your own.
+  `SegmentedControl` picks one of a few visible choices, typed by their values, as radio buttons. `Field` gives a control
+  the label, description, error and ARIA wiring of `FormField` without a `CommandForm`. `ErrorState` offers its support
+  reference for copying.
+- **A confirmation runs its action** (`@swimmesberger/elarion-ui`, spec 0112). `useConfirmDialog`'s
+  `confirm(request, action)`, and `ConfirmDialog` with an `onConfirm` that returns a promise, stay open and blocked while the
+  action runs, close when it succeeds and show the error when it fails. The request also takes a description of any nodes,
+  `content` between the description and the buttons, and `requiredText`, which the person has to type; `confirmDisabled` holds
+  the button back. The focus returns to where it was when the dialog closes.
+- **`PageHeader` has places for `back`, `icon`, `status` and `meta`** (`@swimmesberger/elarion-ui`, spec 0112). Its actions wrap
+  on a phone, and a long title breaks instead of widening the page.
+- **Success and warning have a tone** (`@swimmesberger/elarion-ui`, spec 0114, ADR-0271). `theme.css` defines `--success` and
+  `--warning` for light and dark, and `Badge` has a variant for each. An application with tokens of these names keeps its
+  values.
+- **Alerts, relative times, facts and progress** (`@swimmesberger/elarion-ui`, `@swimmesberger/elarion-ui-headless`, spec
+  0114). `Alert` is a message in the page, with an icon per variant, an action and a close button. `RelativeTime`, and the
+  column `c.relativeTime(…)`, say "5 minutes ago" with the exact time beside it and stay right while the page is open;
+  `labels.formatRelativeTime` and `useNow` do it for a text of your own. `Facts` and `Fact` list labelled values, and
+  `Progress` is a bar that needs a name.
+- **`ErrorState` has a compact form and a `message`** (`@swimmesberger/elarion-ui`, spec 0114): a line or two beside other
+  content, for the failure of an action outside a form, and a text of the page's own instead of the one for the error's
+  kind. `classifyError` answers a classified error with itself.
+- **A closed action says why** (`@swimmesberger/elarion-ui`, `@swimmesberger/elarion-ui-headless`, spec 0115). `GatedButton`
+  stays in its place when the caller may not call its method and names the missing permission, also by touch and keyboard.
+  `DataTable` still hides such row actions; `refusedActions="explain"` shows them closed, and an action's `refusal` closes it
+  on the rows that refuse it. Label a permission with `permission.<name>`. `refusalText` gives the text to other controls.
+- **Bulk actions on a table's selection** (`@swimmesberger/elarion-ui`, spec 0115). `bulkActions` on `DataTable` make the rows
+  selectable and show a bar with the count and the actions. It waits for a promise and clears the selection when it succeeded.
+- **Notifications, query states and secrets** (`@swimmesberger/elarion-ui`, spec 0115). `useToaster` gives the shell its
+  `notify` and shows the notifications, so an application needs no toast library for them. `QueryState` shows a query that
+  loads, failed or has data, and keeps the data when a later query fails. `SecretInput` and `SecretField` hide a value until
+  the person asks to see it, and copy it without showing it.
+- **A page needs no `JsonSerializerContext`** (`Elarion.Generators`, spec 0119, ADR-0149): the generated JSON metadata of a
+  module now covers closed generic classes and records, `OffsetPage<T>`, `Page<T>` and your own such as `Batch<Item>`,
+  read and written under Native AOT too. Delete the context a module held for its pages alone; one that stays keeps working.
+  `ELRPC016` still names a page whose item the generator does not describe, with the item's reason.
+- **The client hook of a module's UI package is generated** (`elarion-client-generator`, spec 0119): `--framework elarion-ui`
+  with a module's schema writes `module-client.ts`, whose `use{Module}Client()` binds the module's client to the shell's
+  transport for `@swimmesberger/elarion-ui-headless`, with the limits, sort keys, presets and decisions the schema has. Add the
+  option to the package's `gen:rpc` script, import the hook from `./generated/module-client.js` and delete `src/client.ts`. The
+  `elarion-ui-package` template does so from the start.
+- **A host answers for its health, its database included** (`Elarion.AspNetCore`, spec 0116, ADR-0272).
+  `app.MapElarionHealth()` maps `GET /healthz`: `200` when the database answers within two seconds and every health check
+  registered with ASP.NET Core's `AddHealthChecks()` passes, else `503`. Everyone may ask, and the reason is in the log only.
+  The command `health` asks the running server and ends with 0 or 1, for a container image without a shell; it finds the
+  address in the server's settings, and `--address` names another. `IDatabaseProbe` (`Elarion.Abstractions`) is the question
+  behind it, answered by `Elarion.Sql`.
+- **A host waits for a PostgreSQL that comes up later** (`Elarion`, spec 0116, ADR-0272): see *Changed*.
+- **Tests run the published host** (`Elarion.Testing`, `Elarion.Testing.PostgreSql`, spec 0118). `ElarionHostProcess` starts
+  the executable on a port of its own, waits for its health or a line of its log, runs its commands and ends it.
+  `CallOperationAsync` calls an operation over any `HttpClient`, `TestIdentityProxy` signs people in as a reverse proxy does,
+  and `PostgreSqlTestRelay` cuts, freezes and restores an application's connection to its database.
+- **A device is a row Elarion knows** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`, spec 0111, ADR-0269). `IDevices`
+  creates, lists, renames, blocks, unblocks and retires devices, each with an id, a kind and a name, in the caller's unit
+  of work. A code pairs a device in one transaction with the application's own rows, and a device that made its own token
+  repeats the request when the answer was lost. A **device token** is stored as its SHA-256; `ReplaceTokenAsync` renews one
+  while the current one keeps working, and `ImportAsync` takes over devices whose application issued tokens itself. A chip
+  that is already a device is refused, and the operator reads which one it is, or issues a code with `AdoptKnownHardware`
+  that pairs it as that device. Handlers read the calling device with `ICurrentUser.GetDeviceId()` and `GetDeviceKind()`,
+  and permissions can be granted to its roles, `device` and `device:{kind}`.
+- **A device signs in on every endpoint** (`Elarion.Devices.AspNetCore`, new, spec 0111, ADR-0269): `AddElarionDevices()` is
+  the authentication scheme for `Authorization: Bearer {deviceId}.{token}`, on operations, uploads, downloads and WebSocket
+  upgrades. It leaves other bearer credentials to other schemes, and `ForwardWithoutCredentialTo` lets people and devices call the
+  same routes. Every refused credential gets the same `401`, and a blocked device with the right token `403`.
+  `DeviceRateLimit.PartitionKey(context)` is the key of a rate limit per device, or per network for a caller that is none.
+- **Blocking a device ends its open connections** (`Elarion.Devices.PostgreSql`, spec 0111): so does retiring it or pairing it
+  again. On a host with `AddElarionConnections()` they end as `Revoked` on every node within a second of the commit, and
+  within a minute when the notice between the nodes is lost. Connections of people are not touched, whatever their id.
+- **The server ends a connection, with a reason and a deadline** (`Elarion.Abstractions`, `Elarion.Connections`,
+  `Elarion.Connections.AspNetCore`, `Elarion.Connections.Tcp`, `Elarion.Connections.Simulation`, spec 0110, ADR-0268).
+  `IClientConnectionSink.CloseAsync(reason)` closes on every transport, with `Requested`, `Replaced`, `Revoked` or
+  `ServerStopping`, which a WebSocket client receives as `1000`, `4001`, `1008` or `1012`. No message is handled after the
+  call, one being handled may finish, and a client that does not answer is cut off after `CloseTimeout` (new on
+  `ElarionConnectionSocketOptions` and `WebSocketConnectionSettings`, 3 seconds) or TCP's `ShutdownGracePeriod`. The codec
+  and the observers learn how a connection ended from a `ClientConnectionEnd`, and the metric `connection.closed` carries
+  it as `elarion.connection.end`. A stopping host closes its connections as soon as it begins to stop, instead of waiting
+  its whole shutdown timeout for WebSocket clients, and refuses new WebSockets with `503` and `Retry-After`.
+- **A client that does not read or is gone has a limited cost** (`Elarion.Connections.AspNetCore`,
+  `Elarion.Connections.Tcp`, spec 0110): a WebSocket endpoint admits `MaxPendingSends` sends per connection, 256 by default,
+  and refuses more at once; on both adapters a send that is not taken within `SendTimeout`, 30 seconds by default, ends the
+  connection; `KeepAliveTimeout` on a WebSocket endpoint ends a connection whose client answers no ping. All of them, and
+  TCP's `ShutdownGracePeriod`, can be set per connection.
+- **A refused WebSocket learns why, and subprotocols are negotiated** (`Elarion.Connections.AspNetCore`, spec 0110):
+  `WebSocketConnectionAdmission.Refuse(status, retryAfter)` answers the upgrade request with a status from 400 to 599 and
+  `Retry-After`, together with the headers the handler set. `ElarionConnectionSocketOptions.Subprotocols` lists what an
+  endpoint speaks, in its order of preference; the handshake context and the connection show the selected one as
+  `Subprotocol`, and a client that offers none of them gets `400`.
+- **One connection per principal** (`Elarion.Connections`, `Elarion.Connections.AspNetCore`, `Elarion.Connections.Tcp`,
+  spec 0110, ADR-0268): with `SingleConnectionPerPrincipal` on a WebSocket or TCP endpoint, off by default, a device that
+  connects again replaces its older connection on that endpoint of the node. The older one ends as `Replaced` and is
+  unregistered before the new one is registered, so observers never see a device go offline after it came back.
+- **Several statements in one round trip** (`Elarion.Sql`, spec 0103, ADR-0263): `db.CreateBatch()` collects statements
+  that do not need each other's answers, and `await batch.RunAsync(ct)` sends them together. `Query`,
+  `QueryFirstOrDefault`, `QuerySingleOrDefault`, `QueryValue`, `QueryValueOrDefault`, `QueryValues` and `Execute` take what
+  the session's methods with `Async` take; each answers a `SqlBatchResult<T>` whose `Value` is there after the run. A batch
+  joins the open transaction, is all or nothing without one, throws the provider's exception unchanged and names the
+  statement that failed in `batch.Failed`. Its fixed-text statements are described and checked like the session's, so run
+  `db snapshot` after adding one. On SQLite the statements run one after another with the same results, and so they do on a
+  PostgreSQL session made without `UsePostgreSql`, until it is given `PostgreSqlBatchDriver.Instance`
+  (`Elarion.Sql.PostgreSql`), the new `ISqlBatchDriver`. `ELSQL079` warns
+  about a batch that is created and never run.
+- **Declared queries in a statement batch** (`Elarion.Sql`, spec 0103, ADR-0263): `batch.Add(CountOrders(id))` adds a
+  declared query to the batch and answers its `SqlBatchResult<T>`, or a `SqlBatchResult` for a statement run for its
+  effect. It is the declaration `db.RunAsync` runs. Optional filters, array parameters, plain row types and the checks at
+  build time work as on the session.
 - **A new app password secret ends in a checksum** (`Elarion.AppPasswords`, ADR-0267, spec 0108): the prefix, 43 random
   characters as before, and six characters computed from both, so a scanner for leaked secrets tells a real one from text
   that looks like one without a request. `AppPasswordSecrets.HasValidChecksum(text)` checks it; the published page gives the
@@ -103,6 +210,11 @@ minor releases may include breaking changes.
   own with `SET LOCAL lock_timeout = '10s'`. A long backfill in one transaction that meets a row held for more than two
   seconds now starts over: give it a longer limit. `LockTimeout` still bounds the wait for the migration lock alone. No
   effect on SQLite.
+- **The role-holder proxy forwards WebSockets** (`Elarion.AspNetCore`, spec 0109, ADR-0050): a socket opened on any node
+  below a prefix of `UseElarionRoleHolderProxy` or `UseElarionPartitionHolderProxy` reaches the node that holds the role,
+  over HTTP/1.1 and HTTP/2, so devices and browsers can connect to every node of a fleet and still meet their
+  single-homed actor. Subprotocol, compression and close status are the holder's. Such a handshake was refused before.
+  What to do: nothing. An open socket does not move when the role does.
 - **Array parameters in declared queries** (`Elarion.Sql`, spec 0102, ADR-0194): a `[SqlQuery]` method takes a `T[]`,
   `List<T>`, `IReadOnlyList<T>` or `IReadOnlyCollection<T>` and binds it as one PostgreSQL array, for `id = ANY(@ids)`,
   `status <> ALL(@statuses)`, `@>`, `<@`, `&&` and `unnest(@ids, @names)`. Elements bind as single values do (typed ids,
@@ -898,7 +1010,7 @@ minor releases may include breaking changes.
   single value (`long`, `bool`, an enum, a typed id; read exactly as `QueryValueAsync<T>` reads it, NULL `null` only
   for a nullable answer) or a plain row type (any class, record or struct, built through its constructor and settable
   properties, each member read from the column of its name or its snake_case); a statement that changes rows answers
-  `int`; and any statement may answer `Task` or `ValueTask` without a result, run for its effect. With a schema
+  `int`; and any statement may answer `SqlQuery` without a type argument, run for its effect. With a schema
   snapshot the build checks the answer against the result columns: `ELSQL075` (a single value over other than one
   column), `ELSQL076` (a type that cannot be read as a plain row type), `ELSQL077` (a column no member reads), and
   `ELSQL038`–`ELSQL040` for each value. An enum or converted type that only a declared query reads or binds is now
@@ -907,14 +1019,14 @@ minor releases may include breaking changes.
   written `WHERE (@author IS NULL OR author = @author)` ran as one text: SQLite scanned the table on every call, and
   PostgreSQL, once a few calls left the filter out, kept a plan that scanned it for calls that set it too. The
   generator now writes one text per combination of the filtered parameters being null or not, each filter replaced by
-  `(TRUE)` or by its condition, and the call runs the one its values choose; each variant is planned with its index and
+  `(TRUE)` or by its condition, and the one the values choose runs; each variant is planned with its index and
   checked against the snapshot. The fold is exact under SQL's three-valued logic, and only the exact shape is folded.
   New diagnostics: `ELSQL072` (filters over more than five parameters, run as one text), `ELSQL073` (a null test that
   is not an optional filter). `[SqlQuery(sql, FoldOptionalFilters = false)]` keeps one text.
 - **Declared queries: plain SQL on a `static partial` method** (`Elarion.Sql`, ADR-0194, spec 0043). A statement
   whose text never changes was still composed on every call, its placeholders numbered and its values boxed through
   the interpolation handler. `[SqlQuery("… WHERE customer_id = @customerId …")]` on a `static partial` method in the
-  handler now has the generator write the body: the text in both forms as constants (as written, and with `$n` for
+  handler answers a `SqlQuery<T>`, which `db.RunAsync(query, ct)` runs, and the generator writes the body: the text in both forms as constants (as written, and with `$n` for
   PostgreSQL, numbered by first appearance), each parameter bound as a column of its type binds, a `null` typed, the
   rows read by the record's mapper, in the session's transaction. A declared query is a described statement, checked
   against the schema snapshot and for the tenant column like any fixed text. New diagnostics: `ELSQL069` (a
@@ -1771,6 +1883,71 @@ minor releases may include breaking changes.
   2,662. Limits, keys, pauses and holds stay exact. A due job with a key can start one claim after jobs without one that are
   due later, and a job whose enqueue committed late can start up to a second later. SQLite is unchanged. What to do:
   nothing; give jobs with a key a queue of their own where many starts per second matter.
+- **`Labels` has `formatRelativeTime`** (`@swimmesberger/elarion-ui-headless`, spec 0114) **[BREAKING]**. What users must do:
+  nothing with `createLabels`; an application that implements the interface itself adds the method. `ErrorState` now shows
+  nothing for `undefined` and `null`, and the messages of a `CommandForm` that belong to no field show in an `Alert`.
+- **`ConfirmDialog` waits for a promise, and a per-item decision is answered with radio buttons**
+  (`@swimmesberger/elarion-ui`, spec 0112) **[BREAKING]**. An `onConfirm` that returns a promise used to close the dialog at once;
+  it now closes when the promise succeeds. What users must do: return nothing from `onConfirm` where the dialog should not
+  wait. Tests that press an option of a per-item `DecisionDialog` find it as a `radio` in the group named by its item, not as
+  a `button`.
+- **A command form's validation messages are written for people** (`elarion-ui-headless`, `elarion-ui`, spec 0119): "Fill this
+  in." and "Use at most 200 characters." instead of "Too small: expected string to have >=1 characters". The texts are labels
+  under `elarion.validation.` with the limit as a parameter in the shell's locale, so an application translates or overrides
+  them with `createLabels`. A validation attribute's own `ErrorMessage` still wins. `createForm` takes `labels` and
+  `validateWithSchema` a third argument for the same texts outside a command form.
+- **A session section has its type in the client** (`Elarion`, `Elarion.Schema`, `elarion-client-generator`, spec 0119,
+  ADR-0274) **[BREAKING]**. The exported schema lists each section of the capability snapshot with the JSON schema of its
+  payload, `proxyIdentity` included, and the generated client types `getSection` with it. The wire does not change.
+  - A contributor implements `IClientSnapshotContributor<TSection>`: `SectionName` is `static`, and `GetSectionAsync`
+    answers `ValueTask<TSection?>`. Register it with `AddElarionClientSnapshotContributor<TContributor, TSection>(resolver)`,
+    which throws for a second contributor of a section name.
+  - `getSection('tenant')` replaces `getSection<Tenant>('tenant')` and takes only the names the schema lists. Export the
+    schema again, regenerate the client and delete the types you kept for the sections; `ClientSnapshotSections` has them.
+- **A host on PostgreSQL waits at the start until its database answers** (`Elarion`, spec 0116, ADR-0272) **[BREAKING]**. It
+  asks before any other hosted service starts, once a second and for one minute at most, and only while the failure may
+  pass; a wrong password ends the start at once. `elarion.WaitForDatabase(limit)` sets another limit. A host that started
+  and served without its database now fails its start after a minute: call `elarion.WaitForDatabase(TimeSpan.Zero)`. An
+  application's own wait can go.
+- **The pages of the web UI carry a content security policy** (`Elarion.AspNetCore.WebUi`, spec 0117, ADR-0273)
+  **[BREAKING]**. A page runs and loads only what the application serves, and no other site can frame it. A page that calls
+  another origin, loads images or fonts from one, or is framed on purpose needs that source in
+  `options.ContentSecurityPolicy`, for example `["connect-src"] = "'self' https://storage.example.com"`; an inline script
+  in `index.html` moves into a file. A policy the application's own middleware sets stays, and `Clear()` sends none.
+- **Devices take the place of the device pairing services** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`,
+  spec 0111, ADR-0269) **[BREAKING]**. The migration makes a device of every stored key and every outstanding
+  code; no device is paired again.
+  - `AddElarionPostgreSqlDeviceIdentity()` is `AddElarionPostgreSqlDevices()`; `AddElarionDeviceIdentity()` with
+    `AddElarionInMemoryDeviceIdentityStores()` is `AddElarionInMemoryDevices()`; `DeviceProvisioningOptions` is
+    `DeviceOptions`.
+  - **Set `options.AllowDeviceKeys = true` when your devices have keys**, or the host does not start. Only such a host needs
+    an `IColumnProtector`.
+  - `IDevicePairingService.IssueAsync` is `IDevices.CreateAsync`, once per device, and `IssueCodeAsync`; `RedeemAsync` is
+    `PairAsync`, with `Credential = DeviceCredentialKind.Key` for a device key; `RevokeAsync` is `RevokeCodesAsync`. They
+    are scoped, return a `Result`, and write in the caller's unit of work instead of committing by themselves.
+  - `IDeviceKeyStore.RemoveAsync` is `BlockAsync` or `RetireAsync`. `IPairingCodeStore.DeleteExpiredAsync` has no
+    successor: remove the job that calls it. A store of your own implements `IDeviceCredentials`, which is what
+    `HmacChallengeVerifier` asks.
+  - `DevicePrincipal.Create` takes a `DeviceIdentity` instead of an id, and the principal has a name and roles.
+- **`WebSocketConnectionHandler.CreateSessionAsync` returns a `WebSocketConnectionAdmission`** (spec 0110) **[BREAKING]**.
+  Change the return type to `ValueTask<WebSocketConnectionAdmission>` and return the session as before; write
+  `WebSocketConnectionAdmission.Refuse(StatusCodes.Status403Forbidden)` where the handler returned `null`.
+- **`TcpSendQueueFullException` is `ClientConnectionSendQueueFullException`** (`Elarion.Abstractions.Connections`, spec 0110)
+  **[BREAKING]**, because the WebSocket adapter throws it too. A send that waits longer than 30 seconds for its client now
+  ends the connection; set `SendTimeout` to `Timeout.InfiniteTimeSpan` for the former behaviour.
+- **The connection contracts say how a connection ended** (spec 0110, ADR-0268) **[BREAKING]**. Write instead:
+  `IClientConnectionProtocol.OnClosedAsync(connection, ClientConnectionEnd end, ct)` for `(connection, Exception? reason, ct)`,
+  where `end.Failure` is the former `reason`; `IClientConnectionObserver.OnDisconnectedAsync(connection, end, ct)`;
+  `IClientConnectionRegistry.UnregisterAsync(id, end, ct)`. A sink of your own implements `CloseAsync`.
+  `WebSocketClientConnection.CloseAsync(ct)` and `TcpClientConnection.CloseAsync()` are now `CloseAsync(reason, ct)`.
+  An `IClientConnectionRegistry` of your own implements `RegisterAsync(connection, ClientConnectionRegistration, ct)`. In
+  tests, `SimulatedClientConnection.Close()` is `CloseAsync()`, and `AwaitableConnectionObserver.Disconnected` completes with
+  the connection and its end. The token a codec receives is no longer cancelled when a close begins but when the link is
+  lost or the close timeout has passed. A TCP codec that throws an `OperationCanceledException` of its own now counts, and is
+  logged, as a failure.
+- **An offset page is one round trip on PostgreSQL** (`Elarion.Sql`, spec 0103, ADR-0263): `QueryOffsetPageAsync` sends
+  its count and its rows together, with the same answer and no change to the caller. An empty list now runs the page's
+  statement too, so a command listener or an Npgsql span sees both. SQLite is unchanged.
 - **`Elarion.Blobs`, `Elarion.Blobs.AspNetCore` and `Elarion.AspNetCore.ProxyIdentity` declare that they are AOT
   compatible**: the trimming and AOT analyzers check them on every build, and CI publishes a host that uses them with the
   PostgreSQL blob store, app passwords and service accounts as a Native AOT binary and calls it against PostgreSQL.
@@ -2227,12 +2404,20 @@ minor releases may include breaking changes.
   knows one, and build it from the request as before when it does not. The cross-origin protection treats the public
   base URL's origin as the request's own, so a host behind a proxy without forwarded headers that sets `PublicBaseUrl`
   no longer needs to repeat its origin in `AllowedOrigins` for browsers without Fetch Metadata.
+- **BREAKING: a declared query answers a `SqlQuery<T>` that its caller runs** (`Elarion.Sql`, ADR-0194, spec 0043).
+  Preview versions gave the `[SqlQuery]` method the session first and a `CancellationToken` last, so the declaration said
+  how the query runs. It takes the query's values alone now, and calling it sends nothing: `db.RunAsync(query, ct)` runs
+  it, `batch.Add(query)` adds it to a statement batch. Change
+  `static partial Task<List<Order>> OfCustomerAsync(ISqlStatementSession db, Guid id, CancellationToken ct)` to
+  `static partial SqlQuery<List<Order>> OfCustomer(Guid id)`, `Task` without a result to `SqlQuery`, and the call
+  `OfCustomerAsync(db, id, ct)` to `db.RunAsync(OfCustomer(id), ct)`. The old form is the build error `ELSQL070`, which
+  names the new one, and a call that is not run is the warning `ELSQL079`. No database change.
 - **BREAKING: what a declared query answers follows what its statement returns** (`Elarion.Sql`, ADR-0197,
-  spec 0047). Three methods that built before answer differently or fail the build. `Task<int>` over a statement with
+  spec 0047). Three methods that built before answer differently or fail the build. An `int` over a statement with
   `RETURNING` answers the value returned, not the rows changed: count the rows in the SQL, or answer `List<T>`.
-  `Task<T>` of a `[SqlRecord]` without `?` throws `InvalidOperationException` when no row matches, where it answered
-  `null`: write `Task<T?>`. `ELSQL074` widens from an `int` over a `SELECT` to any answer the statement cannot give,
-  such as a `long` over an `UPDATE` without `RETURNING`: answer `int`, add `RETURNING`, or answer `Task`.
+  A `[SqlRecord]` answered without `?` throws `InvalidOperationException` when no row matches, where it answered
+  `null`: write `SqlQuery<T?>`. `ELSQL074` widens from an `int` over a `SELECT` to any answer the statement cannot give,
+  such as a `long` over an `UPDATE` without `RETURNING`: answer `int`, add `RETURNING`, or answer `SqlQuery`.
 - **BREAKING: one value is read with `QueryValueAsync<T>`, `QueryValueOrDefaultAsync<T>` and `QueryValuesAsync<T>`;
   `ExecuteScalarAsync<T>` is removed** (`Elarion.Sql`, ADR-0198, spec 0048). `ExecuteScalarAsync<T>` answered
   `default` whenever the provider's value was not already a `T`: `ExecuteScalarAsync<int>` over a PostgreSQL `count(*)`
@@ -2862,6 +3047,18 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **Many downloads at once no longer block each other on the connection pool** (`Elarion.Blobs.PostgreSql`). Outside a unit
+  of work, `OpenReadAsync` read the metadata on the scope's SQL session, which kept that connection, and then waited for a
+  second one for the content. As many downloads at once as the pool has connections waited for each other until Npgsql
+  timed out. The metadata and the content are now read on the one connection the download owns, and `GetMetadataAsync`
+  returns the connection it takes unless the session has one open already. Reads inside a unit of work are unchanged. A
+  scope whose own statements opened the session's connection still holds that one too.
+- **A declared query without parameters no longer stops the SQL generator** (`Elarion.Sql`). A `[SqlQuery]` method without
+  any parameter made the generator fail with `CS8785`, and with it every record's mapper. It is a valid declaration now.
+- **Enums and SQL records whose names read alike no longer break the build** (`Elarion.Sql`): two enums stored as text
+  such as `Unit.Kind` and `UnitKind` got one generated method for both (`CS0111`). A `[SqlRecord]` in a namespace with an
+  escaped name, such as `App.@event`, or two such as `App.A_B.Row` and `App.A.B_Row`, stopped the SQL generator, and every
+  mapper of the project with it. Nothing changes in application code.
 - **An `[HttpEndpoint]` whose response is an interface, a number or an enum answered `204` and dropped the value**
   (`Elarion.Generators`): the generator took a response type without public properties of its own for one without a value,
   which `IReadOnlyList<T>`, `IEnumerable<T>`, `int`, `bool`, an enum and a type with its own `[JsonConverter]` are not.

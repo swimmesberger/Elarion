@@ -1,113 +1,245 @@
 ---
-title: Device identity
-description: Pairing codes, per-device keys, and the connect-time HMAC handshake — the provisioning chain every device gateway needs, without hand-rolling the security-relevant parts.
+title: Devices
+description: A row for each piece of your own hardware, paired with a code in the same transaction as your data, blocked or retired by an operator, and signed in with a token or a key.
 ---
 
-Every device gateway ends up building the same identity chain: **pairing** (a short human-typeable
-code redeemed once by the device for its identity and key), **key storage** (a per-device symmetric
-key), and **connect-time authentication** (a challenge/response producing the device principal).
-Hand-rolling it is exactly where mistakes are security-relevant — nonce reuse, non-constant-time
-comparison, guessable codes, keys minted from the wrong randomness. `Elarion.Devices` owns that
-chain and nothing else (ADR-0054); it plugs into the
-[connections](/docs/capabilities/connections) handshake seam with three lines.
+A **device** is a piece of your own hardware: a valve, a scale, a reader. `Elarion.Devices` knows each one as a row with
+an id, a kind, a name and a state, pairs it with a short code a person types, and checks its credential
+([ADR-0269](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md)).
+What the device is for stays yours: its place, its schedule and its readings are rows of your own that refer to its id.
 
-Deliberate non-goals: device inventory/management UI, OTA/firmware, and certificate/mTLS enrollment
-stay app concerns.
+Configuration, commands, an operator's page and firmware updates are not part of it today.
 
 ## Wiring
 
 ```csharp
 builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // the database, for the SQL session
 builder.Services.AddElarionMigrations();                      // creates the tables (stream Elarion.Devices)
-// One call registers the whole chain: pairing service, HMAC verifier, durable stores.
-builder.Services.AddElarionPostgreSqlDeviceIdentity();
-// Device keys rest encrypted: Elarion.DataProtection protects them with the application's key ring.
+builder.Services.AddElarionPostgreSqlDevices();
+```
+
+`IDevices` is a scoped service. It works on the request's SQL session, with or without EF Core, so whatever it writes is
+part of your unit of work: the device, its code and your own row commit together or not at all. Without a unit of work each
+call commits when it returns. The tables are `elarion_devices`, `elarion_device_pairing_codes` and `elarion_device_keys`.
+SQLite is refused.
+
+Tests can use `AddElarionInMemoryDevices()`, which has the same rules and no unit of work.
+
+## Create a device and issue a code
+
+The device exists before it is paired, so your own row can refer to it from the start.
+
+```csharp
+[Operation("valves.add")]
+[RequirePermission("valves", "manage")]
+public sealed class AddValve(IDevices devices, ISqlSession db)
+    : IHandler<AddValve.Command, Result<AddValve.Response>> {
+    public sealed record Command(string Name, Guid BedId);
+    public sealed record Response(string DeviceId, string Code, DateTimeOffset ExpiresAt);
+
+    public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
+        var created = await devices.CreateAsync(
+            new DeviceCreateOptions { Kind = "greenhouse.valve", Name = command.Name }, ct);
+        if (!created.IsSuccess) return created.Error;
+
+        await db.InsertAsync(new ValveRow { DeviceId = created.Value.Id, BedId = command.BedId }, ct);
+        var code = await devices.IssueCodeAsync(created.Value.Id, cancellationToken: ct);
+        if (!code.IsSuccess) return code.Error;
+        return new Response(created.Value.Id, code.Value.Code, code.Value.ExpiresAt);
+    }
+}
+```
+
+- The **kind** says what sort of device it is, in your words: 1 to 64 lowercase letters, digits, `-` and `.`, starting with a
+  letter.
+- The **id** is made by Elarion, or yours: `Id` takes 1 to 128 letters, digits, `-`, `_` and `:`.
+- A **code** has 8 characters without `0`, `1`, `I`, `L`, `O` and `U`, so it survives being read aloud, and lasts
+  10 minutes. It is stored as a hash. A new code for a device ends the earlier one, and `RevokeCodesAsync` ends it without a new one. Expired codes
+  are removed as new ones are issued.
+
+## Pair
+
+The device sends the code to an operation of yours. It is anonymous, because the device has no credential yet, so
+[limit its rate](/docs/capabilities/transports/operations).
+
+```csharp
+[Operation("devices.pair")]
+[AllowAnonymous]
+public sealed class PairDevice(IDevices devices) : IHandler<PairDevice.Command, Result<PairDevice.Response>> {
+    public sealed record Command(string Code, string? Token, string? HardwareId);
+    public sealed record Response(string DeviceId, string? Token);
+
+    public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
+        var paired = await devices.PairAsync(new DevicePairingRequest {
+            Code = command.Code, Token = command.Token, HardwareId = command.HardwareId
+        }, ct);
+        if (!paired.IsSuccess) return paired.Error;
+        return new Response(paired.Value.Device.Id, paired.Value.Token);
+    }
+}
+```
+
+Pairing uses up the code, stores the credential and makes the device `Active`, in one transaction with whatever else the
+handler writes. When the handler fails, the code still works.
+
+**Let the device make its token.** The device draws 32 random bytes, writes them as base64url without padding (43
+characters), stores them, and only then sends them with the code. When the answer is lost it sends the same request again and gets the same
+answer, until the code would have expired. Without a `Token` in the request Elarion makes one and returns it once; a device
+that loses this answer needs a new code.
+
+An unknown, expired, replaced or used code is always the same error, `device.code_invalid`. Pairing a device again, with a
+new code for the same device, ends the credential it had.
+
+## Recognize a chip
+
+A device can send what identifies its chip, such as its MAC address, as `HardwareId`. It is a claim: it never signs
+anybody in. A chip that is already a device of the same tenant is refused with `device.hardware_known`, and the code stays
+valid. The chip learns nothing more; the operator does, from the device the code was issued for:
+
+```csharp
+var device = await devices.FindAsync(deviceId, ct);
+if (device?.Refusal is { } refusal) {
+    // The chip at refusal.At is the device refusal.KnownDeviceId.
+}
+```
+
+Issue the code with `AdoptKnownHardware = true` to pair such a chip as the device it was. The new device is then removed if it was never
+paired, and the answer names both, so that the handler can move its own rows:
+
+```csharp
+if (paired.Value.Adopted)
+    await MoveRowsAsync(from: paired.Value.IssuedForDeviceId, to: paired.Value.Device.Id, ct);
+```
+
+A blocked device, or one of another kind, is not adopted. Retiring a device frees its hardware id.
+
+## States
+
+| State | Means | Leaves it by |
+| --- | --- | --- |
+| `Pending` | Created, never paired. | pairing, `ImportAsync`, `RetireAsync` |
+| `Active` | Can sign in. | `BlockAsync`, `RetireAsync` |
+| `Blocked` | Keeps its credential and cannot use it. | `UnblockAsync`, `RetireAsync` |
+| `Retired` | Final. Its credential is deleted, the row stays. | nothing |
+
+Any other change fails with `device.state`. A change holds for the first request that begins after its commit, on every
+node, because a credential is checked against the row each time. `ListAsync` pages through the devices by kind and state, and
+`RenameAsync` renames one.
+
+### Open connections end
+
+On a host with [`AddElarionConnections()`](/docs/capabilities/connections) blocking, retiring or pairing a device again ends its open connections, whichever
+node holds them. There is nothing to call:
+
+- The connections end as `Revoked` within a second of the commit. A rollback ends nothing. If the notice between the nodes is
+  lost, they end within a minute, because every node also checks its connected devices at an interval.
+- A connection that was being opened during the change does not stay open: a device is checked again when it connects.
+- Only connections whose principal is a device are touched. A person whose user id has the same text keeps theirs.
+- Renaming a device, unblocking it or replacing its token ends nothing.
+
+The principal must be the one the device scheme, `HmacChallengeVerifier` or `DevicePrincipal.Create` made, with claims of your
+own added or not. A principal you build yourself is not recognized as a device.
+
+## Device tokens
+
+A device token is a random secret that Elarion stores as its SHA-256, so a copy of the database signs in as nobody. The
+device sends it with its id on every request:
+
+```http
+Authorization: Bearer {deviceId}.{token}
+```
+
+`Elarion.Devices.AspNetCore` is the authentication scheme for it. It signs the device in on every kind of endpoint: an
+operation, an upload, a download, and the request that opens a WebSocket.
+
+```csharp
+builder.Services.AddAuthentication(DeviceAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie()
+    .AddElarionDevices(o => o.ForwardWithoutCredentialTo = CookieAuthenticationDefaults.AuthenticationScheme);
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapElarion().RequireAuthorization();
+```
+
+The scheme takes a bearer credential only when it has this form: an id, one dot, a base64url text. A JWT and an
+[API token](/docs/capabilities/app-passwords#api-tokens) do not have it, so they belong to other schemes.
+`ForwardWithoutCredentialTo` names the scheme that gets every request without a device's credential, and people and devices then
+call the same routes. Pairing stays open, because its operation has `[AllowAnonymous]`.
+
+On a route that requires authorization the device is told only what it needs to know:
+
+| Request | Answer |
+| --- | --- |
+| No credential | `401` with `WWW-Authenticate: Bearer`, or the answer of the scheme it is forwarded to |
+| Unknown id, wrong token, a device that is `Pending` or `Retired` | `401` with `WWW-Authenticate: Bearer error="invalid_token"` |
+| The right token of a `Blocked` device | `403`, so that it keeps its token and tries again later |
+
+Set `Events.OnCreatePrincipal` to add claims to the principal, or return null from it to refuse the device.
+`IDeviceCredentials.VerifyTokenAsync(deviceId, token)` checks a token without the scheme, for example one sent over TCP;
+build the principal with `DevicePrincipal.Create(match.Device)`, and refuse the device when `match.IsBlocked`.
+
+### Limit the rate per device
+
+The devices of one site often share one address. `DeviceRateLimit.PartitionKey` returns one key per device that signed in, and one per
+address for everybody else; an IPv6 address counts by its first 64 bits.
+
+```csharp
+builder.Services.AddRateLimiter(limiter => limiter.AddPolicy("devices", context =>
+    RateLimitPartition.GetTokenBucketLimiter(DeviceRateLimit.PartitionKey(context), _ => new TokenBucketRateLimiterOptions {
+        TokenLimit = 60, TokensPerPeriod = 1, ReplenishmentPeriod = TimeSpan.FromSeconds(1)
+    })));
+
+app.UseAuthentication();
+app.UseRateLimiter();   // after it, or every request counts by its address
+```
+
+### Renew a token
+
+`ReplaceTokenAsync` stores a new token beside the current one, for a device that renews its own. Both work until the new
+one was used once, and then only the new one. The device's open connections stay.
+
+## Bring devices along
+
+An application that already issues tokens and stores their SHA-256 imports its devices, and none is paired again:
+
+```csharp
+await devices.ImportAsync(new DeviceImport {
+    Id = row.Id, Kind = "greenhouse.valve", Name = row.Name, HardwareId = row.Mac,
+    TokenHash = Convert.ToHexStringLower(row.SecretSha256)
+}, ct);
+```
+
+The secret needs 43 to 128 base64url characters. Importing a device again changes nothing, so the import can run twice.
+
+## Tenants
+
+A device belongs to the tenant it was created in. A caller in a tenant sees and changes only that tenant's devices; a caller
+without one, such as the device that is being paired, is not limited. On a host with a
+[store per tenant](/docs/capabilities/tenant-stores) the devices live in the catalog, because a device signs in before its tenant is
+known. Each call of `IDevices` is then a transaction of its own. When a pairing handler fails afterwards, the device is
+paired and your rows are not there: the device repeats its request, and the handler writes them then.
+
+## Device keys
+
+A device that must not send its secret, for example over a link without TLS, can answer a challenge with a **device key**
+instead. The host allows them, and encrypts them at rest:
+
+```csharp
+builder.Services.AddElarionPostgreSqlDevices(options => options.AllowDeviceKeys = true);
 builder.Services.AddElarionColumnProtection();
 builder.Services.AddDataProtection()
     .SetApplicationName("gateway")
     .PersistKeysToFileSystem(new DirectoryInfo("/var/lib/gateway/keys"));
 ```
 
-Without an `IColumnProtector` the host does not start, in Development either. A protector of your own (a KMS or a vault)
-works in place of `AddElarionColumnProtection()`.
+Without an `IColumnProtector` such a host does not start, in Development either. A protector of your own (a KMS or a
+vault) works in place of `AddElarionColumnProtection()`. A host that does not set `AllowDeviceKeys` and finds stored keys
+does not start either, because their devices could not sign in.
 
-The stores (`Elarion.Devices.PostgreSql`) are written once against the SQL session
-([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md)),
-so an EF Core host and an EF-free host wire them the same way, and they are no part of your `DbContext`. Each call
-runs on a session of its own, outside the request's unit of work: a key is read during a connection handshake, and
-provisioning a device commits on its own. Their tables, `elarion_device_keys` and `elarion_device_pairing_codes`, come
-from the migration stream `Elarion.Devices` (history `elarion_devices_schema_history`); a database whose EF Core model
-created them keeps them and their rows. They run on PostgreSQL only: a reissue holds a transaction-scoped
-advisory lock per device.
-
-Tests and single-node demos can use the volatile stores instead — an explicit opt-in, never a
-silent default, because device keys are durable identity:
-
-```csharp
-services.AddElarionDeviceIdentity();
-services.AddElarionInMemoryDeviceIdentityStores();
-```
-
-## Pairing
-
-An operator asks for a code (an ordinary authorized handler); the device redeems it once. The
-device id is **pre-assigned at issue**, so the issuer can attach it to its own domain state (a
-pending device row, a site assignment) before the device ever calls in.
-
-```csharp
-[Operation("devices.startPairing")]
-[RequirePermission("devices", "provision")]
-public sealed class StartDevicePairing(IDevicePairingService pairing)
-    : IHandler<StartDevicePairing.Command, Result<StartDevicePairing.Response>> {
-    public sealed record Command;
-    public sealed record Response(string Code, string DeviceId, DateTimeOffset ExpiresAt);
-
-    public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
-        var issued = await pairing.IssueAsync(cancellationToken: ct);
-        // Attach issued.DeviceId to your domain state here (pending device, site, tenant, …).
-        return new Response(issued.Code, issued.DeviceId, issued.ExpiresAt);
-    }
-}
-```
-
-Codes are CSPRNG-drawn from a Crockford-style alphabet (no `0/1/I/L/O/U`, so they survive being
-read aloud), default 8 characters and 10 minutes, and are stored **SHA-256-hashed** — the plain
-code exists only in the issue response. Redeem normalizes what a human typed (case, dashes,
-whitespace), claims the code atomically (one `DELETE … RETURNING`, so concurrent redeems have
-exactly one winner across nodes), mints the key, and returns the credentials. Unknown, expired, and
-already-used codes are deliberately indistinguishable.
-
-The redeem endpoint stays **app-owned** — it is anonymous by nature, so rate-limit it:
-
-```csharp
-app.MapPost("/devices/redeem", async (RedeemBody body, IDevicePairingService pairing, CancellationToken ct) => {
-    var credentials = await pairing.RedeemAsync(body.Code, ct);
-    return credentials is null
-        ? Results.NotFound()
-        : Results.Ok(new {
-            deviceId = credentials.DeviceId,
-            key = Convert.ToBase64String(credentials.Key.Span),
-        });
-}).RequireRateLimiting("device-pairing");
-```
-
-Redeeming a code issued for an **already-provisioned device id rotates its key** — issuing that
-code is the re-key authorization (device reset, lost key), so re-pairing is just "issue a new code
-for the same id". Reissuing for the same id atomically supersedes every earlier pending code, so a
-stale screen/photo cannot later rotate a newly established key. A pending device can also revoke its
-capability without deleting its identity: call `IDevicePairingService.RevokeAsync(deviceId)`. Revoked,
-expired, unknown, and used codes all redeem as the same `null` result.
-
-Expired codes are tiny rows swept by `IPairingCodeStore.DeleteExpiredAsync` — run it from a
-[scheduled job](/docs/capabilities/schedules-and-timers). Revoking established credentials is
-still `IDeviceKeyStore.RemoveAsync(deviceId)`: the device can no longer authenticate (to force the point immediately, look up its live connections with
-`registry.GetForPrincipal(deviceId)` and close each adapter connection).
-
-## Connect-time authentication
-
-`HmacChallengeVerifier` is shaped for a connection-handshake authenticator (a
-`WebSocketConnectionSession` / `TcpConnectionSession`, created per link by its handler): mint a nonce,
-send it, verify the device's `HMAC-SHA256(key, nonce)` in constant time, and return the ticket.
+Pair with `Credential = DeviceCredentialKind.Key`; the answer holds the key, made by Elarion, once. A device has a token or a
+key, not both. `HmacChallengeVerifier` checks it during a connection's handshake: send a nonce, get
+`HMAC-SHA256(key, nonce)` back, and compare in constant time.
 
 ```csharp
 public sealed class GatewaySession(HmacChallengeVerifier verifier)
@@ -135,13 +267,12 @@ public sealed class GatewaySession(HmacChallengeVerifier verifier)
 }
 ```
 
-The nonce is per connection attempt and lives only for that handshake — a captured response can
-never be replayed. Unknown device ids pay the same MAC computation as known ones, so timing does
-not leak which ids exist. `HmacChallengeVerifier.ComputeResponse(key, nonce)` is the device-side
-half, handy for simulators (`Elarion.Connections.Simulation`) and tests.
+The nonce is per attempt, so a captured response cannot be replayed. An unknown id costs the same work as a known one, so
+timing does not tell which ids exist. `HmacChallengeVerifier.ComputeResponse(key, nonce)` is the device's half, for
+simulators and tests. The keys are symmetric: the running server can compute what a device computes.
 
 A stored key that does not open is not an unknown device: `VerifyAsync` throws `ColumnProtectionException` and nobody is
-signed in. See [How device keys rest](#how-device-keys-rest).
+signed in.
 
 ## How device keys rest
 
@@ -158,19 +289,54 @@ key ring rests](/docs/capabilities/protected-columns#where-the-key-ring-rests) h
 - **Keys from before.** Earlier versions stored the keys in the clear. The host encrypts them when it starts, after its
   migrations, and no device is paired again. It logs how many. Backups taken before still contain those keys, and the
   keys still work: pair a device again to replace a key that may have been read.
-- **During a rolling deployment** a node of the earlier version cannot verify a device whose key is already encrypted: the
+- **During a rolling deployment** a node of a version that stored them in the clear cannot verify a device whose key is already encrypted: the
   handshake fails, and the device gets in when it reaches a new node. Open connections stay. Going back to the
   earlier version has the same effect for every device.
 - **A revoked or retired key of the key ring** still opens the device keys; they are encrypted again under the current one
   when the host starts, or when the device next connects.
 
-## The device principal
+## The device as a caller
 
-`VerifyAsync` returns a `ClaimsPrincipal` with a stable shape — authentication type
-`ElarionDevice`, the device id as both the `elarion:device` claim and the name identifier — so
-device-initiated dispatches flow through `ICurrentUser`, `[RequirePermission]`, and auditing
-unchanged. `DevicePrincipal.Create(deviceId, extraClaims)` adds permission claims for devices that
-issue commands; `DevicePrincipal.IsDevice(...)` / `GetDeviceId(...)` recognize it later.
+Either credential gives the same principal: the device's id as the user id, its name, the roles `device` and
+`device:{kind}`, and its tenant. Grant a role what the kind may do, as you do for people:
 
-One trade-off remains: the keys are symmetric, so the running server can compute what a device computes. An id is
-never the only gate — pair the device principal with the same authorization attributes any caller faces, fail-closed.
+```csharp
+// In a handler: which device calls, or null for a person.
+var deviceId = user.GetDeviceId();
+var kind = user.GetDeviceKind();
+```
+
+An id is never the only gate: put the same authorization attributes on an operation a device calls as on any other.
+
+### "Signed in" includes devices
+
+A device is a signed-in caller like a person, so a rule that asks only for a signed-in caller lets every active device in:
+
+| Rule | Does a device pass? |
+| --- | --- |
+| An operation without an authorization attribute | Only with the operation's permission, [granted](/docs/concepts/authorization#granting-permissions) to one of its roles |
+| `[RequireAuthenticated]` | Yes |
+| `GrantAllToAuthenticated()` and `GrantToAuthenticated(…)` | Yes, a device holds these permissions too |
+| `RequireAuthorization()` on an endpoint | Yes; an operation behind it still checks its own rule |
+
+Before you let the first device in, look for these in your application. Give an operation that is only for people a permission or
+a role that no device has, and grant permissions to roles instead of to every signed-in caller. An endpoint of your own can
+refuse devices with a policy:
+
+```csharp
+app.MapGet("/account", ShowAccount)
+    .RequireAuthorization(policy => policy
+        .RequireAuthenticatedUser()
+        .RequireAssertion(context => !DevicePrincipal.IsDevice(context.User)));
+```
+
+## Upgrade from pairing without devices
+
+Earlier versions had `IDevicePairingService` and stored a key per device id. The migration makes a row of each:
+
+- Every stored key becomes an `Active` device, and every outstanding code's device a `Pending` one, with the id as its name.
+  No device is paired again. Set `AllowDeviceKeys`, or the host does not start.
+- Their kind is `device`. `NeedsKind` marks them, and `AssignKindAsync` sets the kind of each once.
+- A device that a node of the earlier version pairs during the rolling deployment is added when it signs in.
+- An id with other characters than those above keeps working with its key. It cannot be paired with a token, which fails with
+  `device.id_unsupported`.

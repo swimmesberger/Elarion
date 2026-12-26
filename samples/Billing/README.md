@@ -146,10 +146,10 @@ Billing.Application/Modules/
     Handlers/ …              # the backend
     web/                     # the UI package @billing/clients (Billing.Application.csproj excludes web/)
       package.json           #   "elarion": { "module": "Clients" }, exports only ./src/index.ts
-      rpc-schema.json        #   the module's operations alone, committed; its client is generated, not committed
+      rpc-schema.json        #   the module's operations alone, committed; its client and the hook that binds
+                             #     it are generated, not committed
       src/index.ts           #   the public entry: manifest, route factory, labels, the clientRowActions extension
                              #     point, the vocabulary, and the UI entries ClientField and ClientLink
-      src/client.ts          #   the client of Clients' operations, over the shell's transport
       src/kit.ts             #   the contribution kit and route guards on the module's vocabulary
   Invoicing/web/             # @billing/invoicing: depends on @billing/clients and uses only its public entry
 Billing.Web/src/
@@ -184,7 +184,7 @@ Billing.Web/src/
 ## The web app's shell, theme and labels
 
 - **The shell** — `src/platform/ShellRoot.tsx` implements the shell contract with `ShellProvider`: navigation through
-  this app's router, notifications through its toaster (`sonner`), confirmations through the UI package's dialog, the
+  this app's router, notifications and confirmations through the UI package's toaster and dialog, the
   labels, and the transport (`rpcUrl`). Module pages, the packaged module's included, ask the shell; none imports the
   router, the toaster or the API's URL.
 - **The theme** — `src/index.css` imports `@swimmesberger/elarion-ui/theme.css` and sets this app's values for the

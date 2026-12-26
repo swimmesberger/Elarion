@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the published Elarion.AotHost binary against a PostgreSQL and calls it as its clients do: people behind a proxy that
-# forwards a JWT, scripts and machines with API tokens, uploads and downloads of blobs, messages of a queue, entries of a journal. It proves that the packages the
+# forwards a JWT, scripts and machines with API tokens, a device with its own, uploads and downloads of blobs, messages of a
+# queue, entries of a journal. It proves that the packages the
 # host combines work without a JIT compiler and without reflection:
 #
 #   dotnet publish tests/Elarion.AotHost -c Release -r linux-x64 -o artifacts/aot-host
@@ -77,6 +78,10 @@ for _ in $(seq 1 100); do
 done
 curl -fsS "$base/healthz" >/dev/null || fail "the binary did not answer /healthz"
 
+# The executable asks the running one for its health, as a container without a shell does, and nobody at another port.
+equal "the health" Healthy "$("$binary" health 2>&1)"
+if "$binary" health --address "http://127.0.0.1:1/healthz" >/dev/null 2>&1; then fail "health without a server succeeded"; fi
+
 # call STATUS METHOD PATH [curl arguments]: sends the request, checks the status, leaves the body in $work/body and the
 # headers in $work/headers, and prints the body when it is text.
 call() {
@@ -148,6 +153,23 @@ disable=$(jq -cn --arg id "$robot_id" '{id: $id}')
 curl -fsS -X POST "$base/service-accounts/disable" "${person[@]}" "${as_json[@]}" --data "$disable" >/dev/null
 call 401 GET /whoami -H "Authorization: Bearer $robot"
 
+# A device pairs with a code and a token of its own, signs in with it, and is told when it is blocked.
+call 200 POST /devices "${person[@]}" "${as_json[@]}" --data '{"name":"North 3"}'
+device_id=$(json .id)
+device_token=$(openssl rand 32 | base64url)
+pair=$(jq -c --arg token "$device_token" '{code, token: $token}' "$work/body")
+call 200 POST /devices/pair "${as_json[@]}" --data "$pair"
+call 200 POST /devices/pair "${as_json[@]}" --data "$pair" # the answer was lost
+equal "the repeated pairing" "$device_id" "$(json .id)"
+call 200 GET /whoami -H "Authorization: Bearer $device_id.$device_token"
+equal "the device" "[\"$device_id\",\"greenhouse.valve\",[\"device\",\"device:greenhouse.valve\"]]" \
+  "$(jq -c '[.userId, .deviceKind, .roles]' "$work/body")"
+call 401 GET /whoami -H "Authorization: Bearer $device_id.${device_token}x"
+[[ $(header WWW-Authenticate) == 'Bearer error="invalid_token"' ]] || fail "the challenge of a refused device token: $(header WWW-Authenticate)"
+curl -fsS -X POST "$base/devices/block" "${person[@]}" "${as_json[@]}" \
+  --data "$(jq -cn --arg id "$device_id" '{id: $id}')" >/dev/null
+call 403 GET /whoami -H "Authorization: Bearer $device_id.$device_token"
+
 # A staged upload in three parts, 5 MiB in all and so several content rows, completed with the SHA-256 of the whole; then
 # the package's download endpoint, whole, in part and with HEAD.
 openssl rand -out "$work/package" 5242880
@@ -205,6 +227,11 @@ equal "the queue's messages, by way of the journal" '[true,"one x2","two x2"]' \
 curl -sN --max-time 3 "${person[@]}" "$base/notes/two/stream?after=0" >"$work/events" || true
 grep -q '^data: {"copies":2}$' "$work/events" || fail "the stream of the journal: $(head -c 2000 "$work/events")"
 call 409 GET "/notes/two/stream?after=99" "${person[@]}"
+
+# A generic contract type: the generated metadata sets the init-only members of a page and writes them again.
+page='{"items":[{"id":"0199a1c4-0000-7000-8000-000000000001","name":"North"}],"page":2,"size":1,"total":3,"hasNext":true,"hasPrevious":true}'
+call 200 POST /pages/echo "${person[@]}" "${as_json[@]}" --data "{\"page\":$page}"
+equal "the page" "$(jq -cS . <<<"$page")" "$(jq -cS . "$work/body")"
 
 if grep -E '^(fail|crit):|Exception' "$log" >/dev/null; then fail "the binary logged an error"; fi
 echo "Elarion.AotHost smoke test passed against $binary"

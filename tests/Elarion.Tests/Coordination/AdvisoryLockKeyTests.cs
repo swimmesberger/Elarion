@@ -14,7 +14,7 @@ public sealed class AdvisoryLockKeyTests {
     [Theory]
     [InlineData("")]
     [InlineData("a:b")]
-    [InlineData("elarion.devices.pairing")]
+    [InlineData("elarion.devices.hardware")]
     [InlineData("elarion.mine")]
     public void Text_RejectsEmptyAmbiguousAndReservedScopes(string scope) {
         var act = () => AdvisoryLockKey.Text(scope, "42");
@@ -24,15 +24,17 @@ public sealed class AdvisoryLockKeyTests {
 
     [Fact]
     public void FrameworkScopes_AreReservedAndFormatLikeApplicationScopes() {
-        AdvisoryLockKey.Scopes.DevicePairing.Should().StartWith(AdvisoryLockKey.ReservedScopePrefix);
+        AdvisoryLockKey.Scopes.DeviceHardware.Should().StartWith(AdvisoryLockKey.ReservedScopePrefix);
         AdvisoryLockKey.Scopes.AuditSeal.Should().StartWith(AdvisoryLockKey.ReservedScopePrefix);
         AdvisoryLockKey.FrameworkText(AdvisoryLockKey.Scopes.AuditSeal, "chain")
             .Should().Be("elarion.auditing.seal:chain");
     }
 
     [Fact]
-    public void DevicePairingStore_LocksTheDocumentedFrameworkKey() {
-        PostgreSqlPairingCodeStore.PairingLockKey("device-7")
-            .Should().Be("elarion.devices.pairing:device-7");
+    public void DeviceStore_LocksTheDocumentedFrameworkKey() {
+        PostgreSqlDeviceStore.HardwareLockKey("acme", "7C:DF")
+            .Should().Be("elarion.devices.hardware:4:acme:7C:DF");
+        PostgreSqlDeviceStore.HardwareLockKey(null, "acme:7C:DF").Should().NotBe(
+            PostgreSqlDeviceStore.HardwareLockKey("acme", "7C:DF"));
     }
 }

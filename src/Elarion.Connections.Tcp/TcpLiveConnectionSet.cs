@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Connections;
 using System.Collections.Concurrent;
 
 namespace Elarion.Connections.Tcp;
@@ -21,11 +22,22 @@ internal sealed class TcpLiveConnectionSet {
 
     /// <summary>Requests a clean close on every live connection: sends drain, teardown runs in order.</summary>
     public void RequestGracefulCloseAll() {
-        foreach (var lifetime in _live.Keys) lifetime.RequestGracefulClose(null);
+        foreach (var lifetime in _live.Keys)
+            lifetime.RequestGracefulClose(ClientConnectionCloseReason.ServerStopping);
+    }
+
+    /// <summary>The longest time one of the live connections may take to end.</summary>
+    public TimeSpan LongestGracePeriod() {
+        var longest = TimeSpan.Zero;
+        foreach (var lifetime in _live.Keys)
+            if (lifetime.GracePeriod > longest)
+                longest = lifetime.GracePeriod;
+
+        return longest;
     }
 
     /// <summary>Force-aborts every remaining connection's raw transport so blocked I/O fails immediately.</summary>
     public void AbortAll() {
-        foreach (var lifetime in _live.Keys) lifetime.Abort(null);
+        foreach (var lifetime in _live.Keys) lifetime.ForceDown();
     }
 }

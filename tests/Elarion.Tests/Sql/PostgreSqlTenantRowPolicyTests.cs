@@ -115,6 +115,39 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
         (await CountAsync(services, TenantB)).Should().Be(1L);
     }
 
+    // Spec 0103, FR-020: a batch runs on the session's connection, under the tenant the session sets on it.
+    [Fact]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Elarion.Sql", "ELSQL068",
+        Justification = "The statements leave the tenant out so that only the policy can keep them in it.")]
+    public async Task ABatch_SeesAndWritesTheRowsOfItsTenantOnly() {
+        var services = await MigratedAsync();
+        await InsertAsync(services, TenantA, "a1");
+        await InsertAsync(services, TenantB, "b1");
+
+        foreach (var (tenant, other) in new[] { (TenantA, TenantB), (TenantB, TenantA) }) {
+            await using var scope = services.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(tenant);
+            var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+            var batch = session.CreateBatch();
+            var before = batch.QueryValue<long>($"SELECT count(*) FROM tenant_projects");
+            var changed = batch.Execute($"UPDATE tenant_projects SET name = 'changed'");
+            var tenants = batch.QueryValues<Guid>($"SELECT tenant_id FROM tenant_projects");
+            await batch.RunAsync(Ct);
+
+            before.Value.Should().Be(1);
+            changed.Value.Should().Be(1);
+            tenants.Value.Should().Equal(Guid.Parse(tenant));
+
+            var foreign = session.CreateBatch();
+            foreign.QueryValue<int>($"SELECT 1");
+            var write = foreign.Execute(
+                $"INSERT INTO tenant_projects (id, tenant_id, name) VALUES ({Guid.CreateVersion7()}, {Guid.Parse(other)}, 'b')");
+            var run = () => foreign.RunAsync(Ct);
+            (await run.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(InsufficientPrivilege);
+            foreign.Failed.Should().BeSameAs(write);
+        }
+    }
+
     [Fact]
     public async Task ARowWrittenPastTheGeneratedStatementsForAnotherTenant_IsRefused() {
         var services = await MigratedAsync();

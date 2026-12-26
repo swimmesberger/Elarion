@@ -16,10 +16,16 @@ namespace Elarion.Sql;
 public interface ISqlCatalogDatabase {
     /// <summary>Returns the data source of the catalog.</summary>
     DbDataSource GetDataSource();
+
+    /// <summary>As <see cref="ISqlDatabase.BatchDriver"/>, for the sessions on the catalog.</summary>
+    ISqlBatchDriver? BatchDriver => null;
 }
 
 /// <summary>The catalog over one data source: the database of a single-database host, or the catalog's own.</summary>
-internal sealed class DataSourceCatalogDatabase(DbDataSource dataSource) : ISqlCatalogDatabase {
+internal sealed class DataSourceCatalogDatabase(DbDataSource dataSource, ISqlBatchDriver? batchDriver = null)
+    : ISqlCatalogDatabase {
+    public ISqlBatchDriver? BatchDriver => batchDriver;
+
     public DbDataSource GetDataSource() {
         return dataSource;
     }
@@ -30,6 +36,8 @@ internal sealed class DataSourceCatalogDatabase(DbDataSource dataSource) : ISqlC
 /// (<c>AddElarionSqlDatabase&lt;TDatabase&gt;</c>): the database the scope routes to, as before the catalog existed.
 /// </summary>
 internal sealed class RoutedCatalogDatabase(ISqlDatabase database) : ISqlCatalogDatabase {
+    public ISqlBatchDriver? BatchDriver => database.BatchDriver;
+
     public DbDataSource GetDataSource() {
         return database.GetDataSource();
     }
@@ -51,7 +59,7 @@ public static class SqlCatalogDatabaseExtensions {
         this ISqlCatalogDatabase catalog, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(catalog);
         var connection = await catalog.GetDataSource().OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return new OwnedSqlSession(connection);
+        return new OwnedSqlSession(connection, catalog.BatchDriver);
     }
 
     /// <summary>
@@ -66,7 +74,8 @@ public static class SqlCatalogDatabaseExtensions {
         this ISqlCatalogDatabase catalog, System.Data.IsolationLevel? isolationLevel = null,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(catalog);
-        return SqlDatabaseExtensions.BeginTransactionAsync(catalog.GetDataSource(), isolationLevel, cancellationToken);
+        return SqlDatabaseExtensions.BeginTransactionAsync(
+            catalog.GetDataSource(), catalog.BatchDriver, isolationLevel, cancellationToken);
     }
 
     /// <summary>Opens an owning, transactional one-shot session on the catalog at the provider's default level.</summary>

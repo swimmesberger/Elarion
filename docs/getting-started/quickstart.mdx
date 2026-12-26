@@ -183,12 +183,16 @@ commits when its `Result` succeeds and rolls back otherwise, so `CreateClient` w
 gets none.
 
 A statement that is not by key is SQL you write. When its text is fixed, declare it on a `static partial` method next
-to the handler: the generator writes the body, binds each `@name` to the parameter of that name, and reads the rows
-into the record ([declared queries](/docs/capabilities/sql-mapping#declared-queries)):
+to the handler and run what it answers: the generator writes the body, binds each `@name` to the parameter of that name,
+and reads the rows into the record ([declared queries](/docs/capabilities/sql-mapping#declared-queries)):
 
 ```csharp
 [SqlQuery("SELECT id, name FROM clients WHERE name ILIKE @pattern ORDER BY name")]
-private static partial Task<List<Client>> SearchAsync(ISqlStatementSession db, string pattern, CancellationToken ct);
+private static partial SqlQuery<List<Client>> Search(string pattern);
+```
+
+```csharp
+var clients = await db.RunAsync(Search(pattern), ct);
 ```
 
 The class that holds it is `partial` too. A statement whose shape depends on the request (an optional filter, an `IN`

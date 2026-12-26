@@ -31,22 +31,39 @@ public interface IClientConnectionRegistry {
     /// </summary>
     /// <param name="connection">The adapter's sink for the newly established connection.</param>
     /// <param name="ct">A cancellation token observed while notifying observers.</param>
-    ValueTask RegisterAsync(IClientConnectionSink connection, CancellationToken ct = default);
+    ValueTask RegisterAsync(IClientConnectionSink connection, CancellationToken ct = default) {
+        return RegisterAsync(connection, ClientConnectionRegistration.Default, ct);
+    }
+
+    /// <summary>
+    /// Adds <paramref name="connection"/> as the overload without a registration does, under the rules its endpoint asks
+    /// for. With <see cref="ClientConnectionRegistration.SinglePerPrincipalScope"/> the principal's older connection is
+    /// closed and unregistered first, and its observers told, so nobody sees a principal go offline after it came back.
+    /// </summary>
+    /// <param name="connection">The adapter's sink for the newly established connection.</param>
+    /// <param name="registration">What the endpoint asks for.</param>
+    /// <param name="ct">A cancellation token observed while waiting for an older connection to end and while notifying
+    /// observers.</param>
+    ValueTask RegisterAsync(
+        IClientConnectionSink connection, ClientConnectionRegistration registration, CancellationToken ct = default);
 
     /// <summary>
     /// Removes the connection with <paramref name="connectionId"/> and notifies observers; a no-op when the
     /// id is unknown (idempotent — see remarks).
     /// </summary>
     /// <param name="connectionId">The id reported by the disconnecting transport.</param>
+    /// <param name="end">How the connection ended, passed on to the observers.</param>
     /// <param name="ct">A cancellation token observed while notifying observers.</param>
-    ValueTask UnregisterAsync(string connectionId, CancellationToken ct = default);
+    ValueTask UnregisterAsync(string connectionId, ClientConnectionEnd end, CancellationToken ct = default);
 
     /// <summary>
     /// Atomically promotes one registered anonymous connection to the authenticated
     /// <paramref name="identity"/> and then notifies promotion observers. The supported transition is exactly
     /// anonymous/no principal id at revision zero → authenticated/non-empty principal id at revision one.
     /// Concurrent attempts have one winner; validation or compare/exchange failure leaves the prior snapshot
-    /// unchanged. Observer failure after commit is isolated and does not roll the identity back.
+    /// unchanged. Observer failure after commit is isolated and does not roll the identity back. A connection registered
+    /// with <see cref="ClientConnectionRegistration.SinglePerPrincipalScope"/> replaces the principal's older one, as a
+    /// new connection does.
     /// </summary>
     /// <param name="connectionId">The live connection to promote.</param>
     /// <param name="identity">The complete authenticated replacement identity.</param>

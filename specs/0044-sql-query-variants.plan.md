@@ -7,6 +7,10 @@ status: stable
 ---
 # Plan 0044: optional filters in declared queries
 
+This plan describes the first form, whose generated method ran the query. Since 2026-12-25 the method answers a
+`SqlQuery<T>`, and choosing the variant, binding, refusing and running are in `SqlQueryDefinition`
+([plan 0043](0043-sql-declared-queries.plan.md#state)).
+
 How [spec 0044](0044-sql-query-variants.md) is built, on top of [plan 0043](0043-sql-declared-queries.plan.md). The
 decision and its rejected alternatives are in
 [ADR-0194](../docs/decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md).

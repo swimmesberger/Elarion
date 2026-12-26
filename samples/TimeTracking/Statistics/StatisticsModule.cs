@@ -36,12 +36,12 @@ public sealed partial class HoursByProject(ISqlSession db) : IHandler<HoursByPro
 
     /// <inheritdoc />
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var rows = await ByProjectAsync(db, ct);
+        var rows = await db.RunAsync(ByProject(), ct);
         return new Response(rows.ConvertAll(static row => new ProjectHours(row.Project, row.Hours)));
     }
 
     [SqlQuery("SELECT project, sum(hours) AS hours FROM time_tracking.booked_hours GROUP BY project ORDER BY project")]
-    private static partial Task<List<ProjectHoursRow>> ByProjectAsync(ISqlStatementSession db, CancellationToken ct);
+    private static partial SqlQuery<List<ProjectHoursRow>> ByProject();
 }
 
 /// <summary>
@@ -68,7 +68,7 @@ public sealed partial class Earnings(ISqlSession db) : IHandler<Earnings.Query, 
 
     /// <inheritdoc />
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var rows = await ByPersonAsync(db, ct);
+        var rows = await db.RunAsync(ByPerson(), ct);
         return new Response(rows.ConvertAll(static row =>
             new PersonEarnings(row.Person, row.Hours, row.HourlyRate, row.Amount)));
     }
@@ -80,7 +80,7 @@ public sealed partial class Earnings(ISqlSession db) : IHandler<Earnings.Query, 
         GROUP BY b.person, r.hourly_rate
         ORDER BY b.person
         """)]
-    private static partial Task<List<EarningsRow>> ByPersonAsync(ISqlStatementSession db, CancellationToken ct);
+    private static partial SqlQuery<List<EarningsRow>> ByPerson();
 }
 
 /// <summary>
@@ -101,12 +101,12 @@ public sealed partial class HoursByPerson(ISqlSession db) : IHandler<HoursByPers
 
     /// <inheritdoc />
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var rows = await ByPersonAsync(db, ct);
+        var rows = await db.RunAsync(ByPerson(), ct);
         return new Response(rows.ConvertAll(static row => new PersonHours(row.Person, row.Hours, row.Projects)));
     }
 
     [SqlQuery("SELECT person, hours, projects FROM statistics.hours_by_person ORDER BY person")]
-    private static partial Task<List<PersonHoursRow>> ByPersonAsync(ISqlStatementSession db, CancellationToken ct);
+    private static partial SqlQuery<List<PersonHoursRow>> ByPerson();
 }
 
 /// <summary>A row of the hours-by-project query.</summary>

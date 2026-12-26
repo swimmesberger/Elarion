@@ -27,7 +27,7 @@ public sealed partial class ListInvoices(ISqlSession db, ICurrentUser user)
     public sealed record Response(IReadOnlyList<Item> Invoices);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var invoices = await OfOwnerAsync(db, user.UserId, ct);
+        var invoices = await db.RunAsync(OfOwner(user.UserId), ct);
 
         return new Response(invoices.ConvertAll(i => new Item(
             i.Id, i.ClientId, i.Number, i.AmountCents, i.Currency, i.Status.ToString(), i.DueDate)));
@@ -37,5 +37,5 @@ public sealed partial class ListInvoices(ISqlSession db, ICurrentUser user)
         SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at
         FROM invoices WHERE owner_id = @ownerId ORDER BY created_at DESC
         """)]
-    private static partial Task<List<Invoice>> OfOwnerAsync(ISqlStatementSession db, string ownerId, CancellationToken ct);
+    private static partial SqlQuery<List<Invoice>> OfOwner(string ownerId);
 }

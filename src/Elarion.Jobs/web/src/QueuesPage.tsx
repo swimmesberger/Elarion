@@ -5,9 +5,12 @@
 import {useState} from "react"
 import {RefreshCw} from "lucide-react"
 import {Button, DataTable, EmptyState, PageHeader, cn, defineColumns} from "@swimmesberger/elarion-ui"
+import type {ErrorView} from "@swimmesberger/elarion-ui-headless"
 import {useCanCall, useCommand, useLabels, useList} from "@swimmesberger/elarion-ui-headless/react"
-import {useJobsClient, type QueueRow} from "./client.js"
-import {errorText} from "./errors.js"
+import {useJobsClient} from "./generated/module-client.js"
+import type {QueueRow} from "./types.js"
+import {JobsError} from "./JobsError.js"
+import {JobTime} from "./JobTime.js"
 import {PauseDialog} from "./PauseDialog.js"
 import {Sections} from "./sections.js"
 
@@ -22,21 +25,20 @@ function Queues() {
   const labels = useLabels()
   const list = useList(client, "jobs.queues.list", {paging: "none", rows: (result) => result.queues, rowKey: (queue) => queue.name})
   const [pausing, setPausing] = useState<string | undefined>(undefined)
-  const [error, setError] = useState<string | undefined>(undefined)
-  const onError = (failure: unknown) => setError(errorText(labels, failure))
+  const [error, setError] = useState<ErrorView | undefined>(undefined)
   const pause = useCommand(client, "jobs.queues.pause", {
     notifyErrors: false,
     successMessage: (_, params) => labels.t("jobs.queues.paused", {name: params.name}),
     onSuccess: () => setPausing(undefined),
     onError: (failure) => {
       setPausing(undefined)
-      onError(failure)
+      setError(failure)
     },
   })
   const resume = useCommand(client, "jobs.queues.resume", {
     notifyErrors: false,
     successMessage: (_, params) => labels.t("jobs.queues.resumed", {name: params.name}),
-    onError,
+    onError: setError,
   })
   const mayPause = useCanCall(client, "jobs.queues.pause").allowed
   const mayResume = useCanCall(client, "jobs.queues.resume").allowed
@@ -49,7 +51,7 @@ function Queues() {
     c.number("running", {label: "jobs.queues.column.running", align: "right", className: "tabular-nums"}),
     c.custom("oldestOverdueAt", {
       label: "jobs.queues.column.oldestOverdueAt",
-      cell: (queue) => queue.oldestOverdueAt === null || queue.oldestOverdueAt === undefined ? labels.t("jobs.none") : labels.formatDateTime(queue.oldestOverdueAt),
+      cell: (queue) => <JobTime value={queue.oldestOverdueAt}/>,
     }),
     c.custom("limits", {
       label: "jobs.queues.column.limits",
@@ -109,7 +111,7 @@ function Queues() {
         actions={<Refresh fetching={list.isFetching} onClick={list.refetch}/>}
       />
       <Sections current="queues"/>
-      {error !== undefined && <p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}
+      <JobsError compact error={error} className="mb-3"/>
       <DataTable
         list={list}
         columns={columns}

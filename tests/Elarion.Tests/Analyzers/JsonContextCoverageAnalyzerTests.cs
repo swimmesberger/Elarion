@@ -420,6 +420,50 @@ public sealed class JsonContextCoverageAnalyzerTests {
             .And.Contain("'Dictionary<Size, int>' has a key that is not a primitive or an enum");
     }
 
+    [Theory]
+    [InlineData("Elarion.Abstractions.Paging.OffsetPage<Item>")]
+    [InlineData("Elarion.Abstractions.Paging.Page<Item>")]
+    [InlineData("Batch<Item>")]
+    public async Task AGenericResponseTheGeneratorDescribes_NeedsNoContext(string response) {
+        var diagnostics = await AnalyzeAsync(Usings + PagedModule(response, "public sealed record Item(int Id);"));
+
+        diagnostics.Should().NotContain(d => d.Id == "ELRPC016");
+    }
+
+    [Theory]
+    [InlineData("Elarion.Abstractions.Paging.OffsetPage<Item>", "public readonly record struct Item(int Id);", "'Item' is a struct")]
+    [InlineData("Endless<Item>", "public sealed record Item(int Id);", "reaches itself with ever deeper type arguments")]
+    [InlineData("Doubling<Item>", "public sealed record Item(int Id);", "reaches itself with ever deeper type arguments")]
+    public async Task AGenericResponseThatReachesSomethingElse_IsReportedWithTheReason(
+        string response, string item, string reason) {
+        var diagnostics = await AnalyzeAsync(Usings + PagedModule(response, item));
+
+        diagnostics.Should().ContainSingle(d => d.Id == "ELRPC016").Subject.GetMessage().Should().Contain(reason);
+    }
+
+    private static string PagedModule(string response, string item) {
+        return $$"""
+            namespace Sample {
+                [AppModule("Clients")]
+                public static class ClientsModule;
+
+                {{item}}
+                public sealed record Batch<T> { public required IReadOnlyList<T> Items { get; init; } }
+                public sealed record Endless<T> { public Endless<List<T>>? Next { get; init; } }
+                public sealed record Doubling<T> {
+                    public Doubling<List<T>>? Left { get; init; }
+                    public Doubling<HashSet<T>>? Right { get; init; }
+                }
+                public sealed record Ping : IQuery;
+
+                [Operation("clients.items")]
+                public sealed class Items : IHandler<Ping, Result<{{response}}>> {
+                    public ValueTask<Result<{{response}}>> HandleAsync(Ping request, CancellationToken ct) => default;
+                }
+            }
+            """;
+    }
+
     [Fact]
     public async Task AnEventAndAnActorStateTheGeneratorCannotDescribe_AreReportedWhereTheyAreDeclared() {
         var diagnostics = await AnalyzeAsync(Usings +

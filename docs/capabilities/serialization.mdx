@@ -41,6 +41,7 @@ The generator describes the shapes System.Text.Json's generator describes:
 
 - classes and records with a public parameterless constructor, a single public constructor, or a `[JsonConstructor]`
   one (parameters bind to properties by name, defaults included); `init`, `required` and read-only properties;
+- closed generic classes and records: `OffsetPage<Item>`, `Page<Item>`, your own `Batch<Item>`;
 - enums, nullable value types, and the primitives and framework value types System.Text.Json has converters for
   (`Guid`, `DateTimeOffset`, `DateOnly`, `TimeSpan`, `Uri`, `JsonElement` and the like);
 - arrays, `List<T>`, `HashSet<T>`, `Dictionary<TKey, TValue>` with a primitive or enum key (an enum that names
@@ -50,8 +51,8 @@ The generator describes the shapes System.Text.Json's generator describes:
   `[JsonInclude]`, `[JsonConverter]` on a type or a property, `[JsonPolymorphic]` with `[JsonDerivedType]`, and
   nullable annotations.
 
-A type that reaches anything else is not described at all, and goes into a context: a struct, a generic object type,
-an interface, a union, a public field, `[JsonExtensionData]`, `[JsonUnmappedMemberHandling]`,
+A type that reaches anything else is not described at all, and goes into a context: a struct, an interface,
+a union, a public field, `[JsonExtensionData]`, `[JsonUnmappedMemberHandling]`,
 `[JsonObjectCreationHandling]`, a framework type with no built-in converter, a type the module's registration cannot
 name, or `[JsonInclude]` on a type declared in another assembly. The build says which, with the reason (see
 [what the build checks](#what-the-build-checks)).
@@ -207,7 +208,7 @@ module that reaches it describes it or reports `ELRPC016`, as before. It describ
 `[JsonInclude]` includes, which a module of another assembly cannot see.
 
 **A shared library with a hand-written context.** A library that references only `Elarion.Abstractions`, or whose types
-need a context (a struct, a generic type), announces its own context the same way:
+need a context (a struct), announces its own context the same way:
 
 ```csharp
 [assembly: SharedJsonContext(typeof(FormattingJsonContext))]

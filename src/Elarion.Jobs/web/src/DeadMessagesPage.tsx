@@ -3,12 +3,13 @@
 // of the filter again after the page said how many there are. Each is offered only to a caller who may call it.
 import {useState, type FormEvent} from "react"
 import {useQuery} from "@tanstack/react-query"
-import {Button, DataTable, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, ErrorState, Input, Label, PageHeader, Skeleton, defineColumns} from "@swimmesberger/elarion-ui"
-import {classifyError} from "@swimmesberger/elarion-ui-headless"
+import {Button, DataTable, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Field, Input, PageHeader, Skeleton, defineColumns} from "@swimmesberger/elarion-ui"
+import {classifyError, type ErrorView} from "@swimmesberger/elarion-ui-headless"
 import {useCanCall, useCommand, useLabels, useList, useShell} from "@swimmesberger/elarion-ui-headless/react"
-import {useJobsClient, type DeadMessageFilter, type DeadMessageRow, type JobsMethods} from "./client.js"
-import {errorText} from "./errors.js"
+import {useJobsClient} from "./generated/module-client.js"
+import type {DeadMessageFilter, DeadMessageRow, JobsMethods} from "./types.js"
 import {formatJson, shorten} from "./format.js"
+import {JobsError} from "./JobsError.js"
 import {Forbidden, Refresh} from "./QueuesPage.js"
 import {Sections} from "./sections.js"
 
@@ -26,8 +27,7 @@ function DeadMessages() {
   const filter = list.params.filter as DeadMessageFilter | undefined
   const [reading, setReading] = useState<DeadMessageRow | undefined>(undefined)
   const [outcome, setOutcome] = useState<string | undefined>(undefined)
-  const [error, setError] = useState<string | undefined>(undefined)
-  const onError = (failure: unknown) => setError(errorText(labels, failure))
+  const [error, setError] = useState<ErrorView | undefined>(undefined)
   const start = () => {
     setOutcome(undefined)
     setError(undefined)
@@ -35,12 +35,12 @@ function DeadMessages() {
   const retry = useCommand(client, "jobs.deadMessages.retry", {
     notifyErrors: false,
     onSuccess: (result) => setOutcome(labels.t(`jobs.deadMessages.retry.outcome.${result.outcome}`)),
-    onError,
+    onError: setError,
   })
   const remove = useCommand(client, "jobs.deadMessages.remove", {
     notifyErrors: false,
     onSuccess: (result) => setOutcome(labels.t(`jobs.deadMessages.remove.outcome.${result.outcome}`)),
-    onError,
+    onError: setError,
   })
   const mayGet = useCanCall(client, "jobs.deadMessages.get").allowed
   const mayRetry = retry.allowed.allowed
@@ -62,7 +62,7 @@ function DeadMessages() {
     c.text("queue", {label: "jobs.column.queue"}),
     c.custom("key", {label: "jobs.column.key", className: "text-muted-foreground", cell: (message) => message.key ?? labels.t("jobs.none")}),
     c.number("attempts", {label: "jobs.column.attempts", align: "right", className: "tabular-nums"}),
-    c.dateTime("enqueuedAt", {label: "jobs.deadMessages.column.enqueuedAt"}),
+    c.relativeTime("enqueuedAt", {label: "jobs.deadMessages.column.enqueuedAt"}),
     c.custom("error", {
       label: "jobs.column.lastError",
       className: "max-w-xs text-muted-foreground",
@@ -104,9 +104,9 @@ function DeadMessages() {
       />
       <Sections current="deadMessages"/>
       <FilterForm onApply={(next) => list.setFilter("filter", next)}/>
-      <RetryAll filter={filter} onStart={start} onOutcome={setOutcome} onError={onError}/>
+      <RetryAll filter={filter} onStart={start} onOutcome={setOutcome} onError={setError}/>
       {outcome !== undefined && <p role="status" className="mb-3 text-sm">{outcome}</p>}
-      {error !== undefined && <p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}
+      <JobsError compact error={error} className="mb-3"/>
       <DataTable list={list} columns={columns} label={labels.t("jobs.deadMessages.title")} empty={labels.t("jobs.deadMessages.empty")}/>
       <Dialog open={reading !== undefined} onOpenChange={(open) => !open && setReading(undefined)}>
         {reading !== undefined && <MessageBody message={reading}/>}
@@ -126,14 +126,12 @@ function FilterForm({onApply}: { readonly onApply: (filter: DeadMessageFilter | 
   }
   return (
     <form role="search" aria-label={labels.t("jobs.filter.label")} onSubmit={submit} className="mb-4 flex flex-wrap items-end gap-3 rounded-lg border p-3">
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="jobs-dead-name">{labels.t("jobs.filter.name")}</Label>
-        <Input id="jobs-dead-name" value={name} onChange={(event) => setName(event.target.value)}/>
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="jobs-dead-queue">{labels.t("jobs.filter.queue")}</Label>
-        <Input id="jobs-dead-queue" value={queue} onChange={(event) => setQueue(event.target.value)}/>
-      </div>
+      <Field label="jobs.filter.name">
+        {(control) => <Input {...control} value={name} onChange={(event) => setName(event.target.value)}/>}
+      </Field>
+      <Field label="jobs.filter.queue">
+        {(control) => <Input {...control} value={queue} onChange={(event) => setQueue(event.target.value)}/>}
+      </Field>
       <Button type="submit" size="sm">{labels.t("jobs.filter.apply")}</Button>
       <Button type="button" size="sm" variant="ghost" onClick={() => {
         setName("")
@@ -151,7 +149,7 @@ function RetryAll({filter, onStart, onOutcome, onError}: {
   readonly filter: DeadMessageFilter | undefined
   readonly onStart: () => void
   readonly onOutcome: (text: string) => void
-  readonly onError: (failure: unknown) => void
+  readonly onError: (failure: ErrorView) => void
 }) {
   const client = useJobsClient()
   const labels = useLabels()
@@ -170,7 +168,7 @@ function RetryAll({filter, onStart, onOutcome, onError}: {
     try {
       counted = await client.call("jobs.deadMessages.retryMany", {filter: chosen, after, countOnly: true})
     } catch (failure) {
-      onError(failure)
+      onError(classifyError(failure))
       return
     } finally {
       setCounting(false)
@@ -224,7 +222,7 @@ function MessageBody({message}: { readonly message: DeadMessageRow }) {
       </DialogHeader>
       {message.error !== null && message.error !== undefined && <p className="whitespace-pre-wrap text-sm">{message.error.message}</p>}
       {query.isPending && <Skeleton className="h-24 w-full"/>}
-      {query.error !== null && <ErrorState error={classifyError(query.error)} onRetry={() => void query.refetch()}/>}
+      {query.error !== null && <JobsError error={classifyError(query.error)} onRetry={() => void query.refetch()}/>}
       {query.data !== undefined && (
         <pre aria-label={labels.t("jobs.deadMessages.body")} className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">
           {formatJson(query.data.body)}

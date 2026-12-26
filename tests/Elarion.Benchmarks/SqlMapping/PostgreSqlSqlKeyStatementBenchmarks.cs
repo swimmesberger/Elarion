@@ -94,25 +94,25 @@ public class PostgreSqlSqlKeyStatementBenchmarks {
     [Benchmark]
     [BenchmarkCategory("Find")]
     public async Task<BenchKeyRow?> FindDeclared() {
-        return await BenchKeyQueries.FindAsync(_db, _id, CancellationToken.None);
+        return await _db.RunAsync(BenchKeyQueries.Find(_id), CancellationToken.None);
     }
 
     [Benchmark(Baseline = true)]
     [BenchmarkCategory("Search")]
     public async Task<List<BenchKeyRow>> SearchWithoutOptionalFilters() {
-        return await BenchKeyQueries.NamedAsync(_db, "row", CancellationToken.None);
+        return await _db.RunAsync(BenchKeyQueries.Named("row"), CancellationToken.None);
     }
 
     [Benchmark]
     [BenchmarkCategory("Search")]
     public async Task<List<BenchKeyRow>> SearchVariants() {
-        return await BenchKeyQueries.SearchAsync(_db, "row", null, CancellationToken.None);
+        return await _db.RunAsync(BenchKeyQueries.Search("row", null), CancellationToken.None);
     }
 
     [Benchmark]
     [BenchmarkCategory("Search")]
     public async Task<List<BenchKeyRow>> SearchAsOneText() {
-        return await BenchKeyQueries.SearchAsWrittenAsync(_db, "row", null, CancellationToken.None);
+        return await _db.RunAsync(BenchKeyQueries.SearchAsWritten("row", null), CancellationToken.None);
     }
 
     [Benchmark]
@@ -190,7 +190,7 @@ public class PostgreSqlSqlKeyStatementBenchmarks {
     [Benchmark]
     [BenchmarkCategory("PartialUpdate")]
     public async Task<int> PartialUpdateDeclared() {
-        return await BenchKeyQueries.SetQuantityAsync(_db, _id, ++_quantity, CancellationToken.None);
+        return await _db.RunAsync(BenchKeyQueries.SetQuantity(_id, ++_quantity), CancellationToken.None);
     }
 
     [Benchmark]
@@ -232,23 +232,23 @@ public sealed partial record BenchKeyRow {
 /// <summary>The declared queries of the key statement benchmarks (spec 0043).</summary>
 public static partial class BenchKeyQueries {
     [SqlQuery("SELECT id, name, quantity, version FROM key_rows WHERE id = @id")]
-    public static partial Task<BenchKeyRow?> FindAsync(ISqlStatementSession db, Guid id, CancellationToken ct);
+    public static partial SqlQuery<BenchKeyRow?> Find(Guid id);
 
     [SqlQuery("UPDATE key_rows SET quantity = @quantity, version = version + 1 WHERE id = @id")]
-    public static partial Task<int> SetQuantityAsync(ISqlStatementSession db, Guid id, int quantity, CancellationToken ct);
+    public static partial SqlQuery<int> SetQuantity(Guid id, int quantity);
 
     // The search of spec 0044: two optional filters, and the same query without them.
-    private const string Search = """
+    private const string SearchSql = """
         SELECT id, name, quantity, version FROM key_rows
         WHERE (@name IS NULL OR name = @name) AND (@minQuantity IS NULL OR quantity >= @minQuantity)
         """;
 
     [SqlQuery("SELECT id, name, quantity, version FROM key_rows WHERE name = @name")]
-    public static partial Task<List<BenchKeyRow>> NamedAsync(ISqlStatementSession db, string name, CancellationToken ct);
+    public static partial SqlQuery<List<BenchKeyRow>> Named(string name);
 
-    [SqlQuery(Search)]
-    public static partial Task<List<BenchKeyRow>> SearchAsync(ISqlStatementSession db, string? name, int? minQuantity, CancellationToken ct);
+    [SqlQuery(SearchSql)]
+    public static partial SqlQuery<List<BenchKeyRow>> Search(string? name, int? minQuantity);
 
-    [SqlQuery(Search, FoldOptionalFilters = false)]
-    public static partial Task<List<BenchKeyRow>> SearchAsWrittenAsync(ISqlStatementSession db, string? name, int? minQuantity, CancellationToken ct);
+    [SqlQuery(SearchSql, FoldOptionalFilters = false)]
+    public static partial SqlQuery<List<BenchKeyRow>> SearchAsWritten(string? name, int? minQuantity);
 }

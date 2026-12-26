@@ -38,8 +38,7 @@ A record `BookRow` mapping `books`, with an index on `author`, and a handler dec
       AND (@author IS NULL OR author = @author)
     ORDER BY created_at DESC, id
     """)]
-private static partial Task<List<BookRow>> SearchAsync(
-    ISqlStatementSession db, string? title, string? author, CancellationToken ct);
+private static partial SqlQuery<List<BookRow>> Search(string? title, string? author);
 ```
 
 - Given books by several authors, when the query runs with `author` set and `title` null, then it answers the books

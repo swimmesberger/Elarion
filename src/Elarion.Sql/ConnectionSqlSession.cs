@@ -11,11 +11,14 @@ namespace Elarion.Sql;
 /// session does inside a handler. (Owning sessions come from <c>OpenSessionAsync</c>/<c>BeginTransactionAsync</c>
 /// on the <see cref="ISqlDatabase"/> handle.)
 /// </summary>
-internal sealed class ConnectionSqlSession(DbConnection connection, DbTransaction? transaction, ITenantContext? tenant = null)
+internal sealed class ConnectionSqlSession(
+    DbConnection connection, DbTransaction? transaction, ITenantContext? tenant, ISqlBatchDriver? batchDriver)
     : ISqlSession {
     public DbTransaction? CurrentTransaction => transaction;
 
     public ITenantContext? TenantContext => tenant;
+
+    public ISqlBatchDriver? BatchDriver => batchDriver;
 
     public ValueTask<DbConnection> GetConnectionAsync(CancellationToken cancellationToken = default) {
         return new ValueTask<DbConnection>(connection);

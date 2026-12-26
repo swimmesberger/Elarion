@@ -177,9 +177,11 @@ When the host starts, as its first hosted service and before any other touches i
   the directory of its tenants' files on SQLite, or the migration plan (`AddElarionMigrations`), which makes and
   migrates every tenant's store;
 - a web host that serves HTTP and never called `app.MapElarion()`;
-- the durable [device identity](/docs/capabilities/devices#how-device-keys-rest) stores without an `IColumnProtector` to
-  encrypt the device keys with;
+- devices on PostgreSQL that may have [device keys](/docs/capabilities/devices#device-keys) (`AllowDeviceKeys`), without an
+  `IColumnProtector` to encrypt the keys with;
 - any other gap a package's start check finds.
+
+Only then does a host on PostgreSQL [wait for its database](#a-database-that-comes-up-later).
 
 Three rules hold for every default, and the checks enforce them:
 
@@ -224,7 +226,8 @@ into its README, and the [composition document](#the-composition-document) lists
 ## Migrations and other host calls
 
 Migrations stay a host call. Register `AddElarionMigrations()` before `AddElarion`, so the migration plan starts before
-the job worker; hosted services start in registration order. See [Migrations](/docs/capabilities/migrations).
+the job worker; hosted services start in registration order, after the host's own checks and the
+[wait for the database](#a-database-that-comes-up-later). See [Migrations](/docs/capabilities/migrations).
 
 Everything that is a choice beyond the options above stays a plain registration on `builder.Services`: an
 implementation of a required port, change capture for the audit trail, an alternative store, an options type's
@@ -455,6 +458,57 @@ with it, and the [cross-origin protection](#cross-origin-protection-middleware) 
 own. `CalDavLinks.FeedUrl(publicBaseUrl.GetRequired(), feed)` builds a calendar feed's URL with it. The decision is
 [ADR-0205](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0205-the-application-s-public-base-url.md).
 
+## Health
+
+```csharp
+app.MapElarion();
+app.MapElarionHealth();
+```
+
+`GET /healthz` answers whether the host can do its work: `200` with `Healthy` when its database answers, otherwise `503`
+with `Unhealthy`. Everyone may ask, and the answer says nothing else; the reason is in the log. The database has two
+seconds, also when it accepts the connection and then hangs. On a host with a
+[store per tenant](/docs/capabilities/tenant-stores) the question goes to the catalog.
+
+These are ASP.NET Core's health checks. What the application or another library adds with
+`builder.Services.AddHealthChecks()` counts in the same answer, and Elarion's own check is named `elarion.database`.
+
+A container image without a shell has no `curl` to ask with, so the executable asks itself. The command
+[`health`](/docs/reference/commands#health) comes with `RunElarionCommandAsync`:
+
+```dockerfile
+HEALTHCHECK CMD ["/app/MyApp", "health"]
+```
+
+- **Use it to decide whether the host gets requests, not whether it is started again.** A restart does not bring a
+  database back. For a supervisor that asks whether the process still lives, map a second answer that asks nothing:
+  `app.MapHealthChecks("/livez", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous()`.
+- **In a host that redirects HTTP to HTTPS**, add `.ShortCircuit()`: `app.MapElarionHealth().ShortCircuit()`. Otherwise
+  whoever asks over HTTP gets the redirect.
+
+## A database that comes up later
+
+After a reboot, or when everything starts at once, the application is often there before its database. A host that names
+PostgreSQL waits for it: before any other hosted service starts, migrations included, it asks the database once a second
+until it answers. The log says that it waits, why, and when the reason changes.
+
+It waits only for a failure that may pass, such as a refused connection, an unknown host name or a database that is
+starting up. A database that answers and refuses, because of a wrong password or an unknown database name, ends the
+start at once. After one minute the start fails with the last reason, and the supervisor's restart policy takes over.
+Choose another limit, or none of it:
+
+```csharp
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .WaitForDatabase(TimeSpan.FromMinutes(5)));   // TimeSpan.Zero does not ask at all
+```
+
+`TimeSpan.Zero` is for a host that starts and serves without its database. The build-time exports do not wait, and
+neither do the [commands](/docs/reference/commands): `db migrate` says at once that it cannot reach the database. A host
+that is stopped while it waits ends `app.RunAsync()` with an `OperationCanceledException`, as any .NET host does whose
+start is interrupted. The decision is
+[ADR-0272](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0272-a-host-asks-its-database-before-it-starts-and-for-its-health.md).
+
 ## What the host still owns
 
 Mapping the endpoint does not move platform concerns into the framework. The host remains responsible
@@ -467,7 +521,7 @@ for:
 - the [public base URL](#the-public-base-url), when a module builds absolute URLs,
 - concrete platform capability providers where it chooses another than the package default,
 - middleware order,
-- health checks, telemetry exporters, and deployment integration,
+- mapping [its health](#health), telemetry exporters, and deployment integration,
 - conventions on the routes `MapElarion()` returns, and transport-specific error mapping,
 - the wording of the answer to unexpected exceptions, through
   [`ConfigureElarionUnexpectedErrors`](/docs/concepts/results-and-errors#unexpected-errors) (every transport

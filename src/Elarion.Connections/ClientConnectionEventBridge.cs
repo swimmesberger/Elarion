@@ -102,7 +102,8 @@ public sealed class ClientConnectionEventBridge(
     }
 
     /// <inheritdoc />
-    public ValueTask OnDisconnectedAsync(ClientConnection connection, CancellationToken ct = default) {
+    public ValueTask OnDisconnectedAsync(ClientConnection connection, ClientConnectionEnd end,
+        CancellationToken ct = default) {
         ArgumentNullException.ThrowIfNull(connection);
         CloseSubscriptions(connection.ConnectionId);
         return ValueTask.CompletedTask;

@@ -203,17 +203,22 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   keys or of a declared `[SqlForeignKey]`'s values (rows and children by keys, ADR-0157), and an archive's own
   `archived_at` in its purge (ADR-0155); any other predicate, a join or a set-based statement stays hand-written. No
   navigation properties or lazy loading: children are a second statement and a grouping. The set-based moves into an archive table take the caller's predicate as written, and the insert from a query (ADR-0250) the caller's query, between the record's column lists. Use real bulk COPY for
-  bulk throughput rather than growing convenience batch APIs into a second bulk subsystem.
+  bulk throughput rather than growing convenience batch APIs into a second bulk subsystem. A statement batch
+  (`db.CreateBatch()`, ADR-0263) is for a handful of different statements that do not need each other's answers, never
+  for many rows of one record. `batch.Add` takes a declared query. Which statement a result or an error belongs to is the
+  provider's knowledge: `ISqlBatchDriver`, implemented in the provider's package and handed over by `ISqlDatabase`.
 - The SQL tier runs each statement in its provider's fastest form (ADR-0193), measured, never assumed. Its texts stay
   named (`@name`) where they are written; tier code executes a command it built through `SqlCommandExecution`
   (`RunReaderAsync`, `RunNonQueryAsync`, `RunScalarAsync`), which sends it to PostgreSQL with positional parameters,
   and reads the rows of its own statements by position (`ReadInColumnOrder`). A tier path that runs a `SqlStatement` as
-  it is uses `CreateCommandToRun`. A generated binder adds its parameters in the order its text names them (what the
-  tenant stamp binds comes last) and declares the type of a null, so no command is reordered and a prepared statement
+  it is uses `CreateCommandToRun`, or `AddToRun` in a batch. A generated binder adds its parameters in the order its
+  text names them (what the tenant stamp binds comes last) and declares the type of a null, so no command is reordered and a prepared statement
   serves nulls too. A new provider brings the same: what its driver does per execution, and the form that avoids it.
 - A statement whose text never changes is a declared query (ADR-0194): plain SQL with `@name` placeholders in
   `[SqlQuery]` on a `static partial` method kept in the handler (or its module), never behind an interface or a
-  repository. The generator fixes both texts at build time and binds each parameter as a binder binds a column of its
+  repository. The method takes the values and answers a `SqlQuery<T>`; the caller runs it, `db.RunAsync(query, ct)` or
+  `batch.Add(query)`, so neither a session nor a `CancellationToken` belongs in its signature. The generator writes the
+  query's definition as data; binding and running are in `SqlQueryDefinition`, once. It fixes both texts at build time and binds each parameter as a binder binds a column of its
   type; a declared query is a described statement like any fixed text. An optional filter, `(@p IS NULL OR …)` over a
   nullable parameter, folds into one query variant per combination at build time (spec 0044); keep the fold exact
   (only that shape, never inside a string or comment) and every variant described. A collection is one array value,
@@ -288,7 +293,8 @@ design language, so an application learns it once. `Elarion.Spreadsheets` (ADR-0
   through a route factory generic in the parent and the path, registered by the application with one typed line
   (ADR-0165). Do not add a runtime module loader or a route factory typed `AnyRoute`.
 - A module's UI package (`web/` in its module folder, ADR-0214) calls only its own module's operations, through its own
-  client generated from its module's `rpc-schema.json` over the shell's transport. Never import another module's
+  client generated from its module's `rpc-schema.json` with `--framework elarion-ui`, which writes the hook over the
+  shell's transport (`generated/module-client.ts`); never bind it by hand. Never import another module's
   client or files, and never spell another module's URL: render the owner's UI entry, meet at an extension point, or
   call an operation of the module's own; link through the owner's link component (`ShellLink` with `module`, a
   module-relative `to` and `params`). A public entry never exports its client, a data hook or a page path. A route
@@ -298,7 +304,8 @@ design language, so an application learns it once. `Elarion.Spreadsheets` (ADR-0
   holds the state of the framework's contracts and the shell contract, and its framework-free entry imports no UI
   framework; `@swimmesberger/elarion-ui` holds primitives and components bound to a framework contract. Elarion
   owns behaviour, structure and token names; the application owns token values, the shell's layout and its brand.
-  A component enters the styled package only when a bound component uses it or it binds a framework contract; no
+  A component enters the styled package only when a bound component uses it, when it binds a framework contract, or
+  when two consumers (applications, packaged modules) wrote it already and it needs no new dependency (ADR-0271); no
   application-domain component, no brand, no shell layout. The packages never import generated code: the
   application binds its client with `defineElarionClient`.
 - Frontend `when` axes remain strict against the application's declared vocabulary and fail closed for omitted

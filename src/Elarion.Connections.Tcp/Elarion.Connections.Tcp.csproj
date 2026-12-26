@@ -22,4 +22,9 @@
     <Compile Include="..\Shared\OwnFlow\**\*.cs" LinkBase="OwnFlow"/>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- How long one send may take, the same rule on every adapter (spec 0110, FR-024). -->
+    <Compile Include="..\Shared\SendDeadline\**\*.cs" LinkBase="SendDeadline"/>
+  </ItemGroup>
+
 </Project>

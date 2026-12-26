@@ -11,7 +11,7 @@ namespace Elarion.Connections.Simulation;
 public sealed class AwaitableConnectionObserver : IClientConnectionObserver {
     private TaskCompletionSource<IClientConnectionSink> _connected = NewSink();
     private TaskCompletionSource<ClientConnectionIdentityPromotion> _promoted = NewPromotion();
-    private TaskCompletionSource<ClientConnection> _disconnected = NewConnection();
+    private TaskCompletionSource<ClientConnectionDisconnect> _disconnected = NewDisconnect();
 
     /// <summary>Completes with the sink of the next (or already observed) connect.</summary>
     public TaskCompletionSource<IClientConnectionSink> Connected => _connected;
@@ -19,14 +19,14 @@ public sealed class AwaitableConnectionObserver : IClientConnectionObserver {
     /// <summary>Completes with the next (or already observed) identity promotion.</summary>
     public TaskCompletionSource<ClientConnectionIdentityPromotion> Promoted => _promoted;
 
-    /// <summary>Completes with the identity of the next (or already observed) disconnect.</summary>
-    public TaskCompletionSource<ClientConnection> Disconnected => _disconnected;
+    /// <summary>Completes with the next (or already observed) disconnect: whose connection, and how it ended.</summary>
+    public TaskCompletionSource<ClientConnectionDisconnect> Disconnected => _disconnected;
 
     /// <summary>Arms fresh completions for the next connect, promotion, and disconnect lifecycle edges.</summary>
     public void Reset() {
         _connected = NewSink();
         _promoted = NewPromotion();
-        _disconnected = NewConnection();
+        _disconnected = NewDisconnect();
     }
 
     /// <inheritdoc />
@@ -48,8 +48,9 @@ public sealed class AwaitableConnectionObserver : IClientConnectionObserver {
     }
 
     /// <inheritdoc />
-    public ValueTask OnDisconnectedAsync(ClientConnection connection, CancellationToken ct = default) {
-        _disconnected.TrySetResult(connection);
+    public ValueTask OnDisconnectedAsync(ClientConnection connection, ClientConnectionEnd end,
+        CancellationToken ct = default) {
+        _disconnected.TrySetResult(new ClientConnectionDisconnect { Connection = connection, End = end });
         return ValueTask.CompletedTask;
     }
 
@@ -62,8 +63,8 @@ public sealed class AwaitableConnectionObserver : IClientConnectionObserver {
             .RunContinuationsAsynchronously);
     }
 
-    private static TaskCompletionSource<ClientConnection> NewConnection() {
-        return new TaskCompletionSource<ClientConnection>(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static TaskCompletionSource<ClientConnectionDisconnect> NewDisconnect() {
+        return new TaskCompletionSource<ClientConnectionDisconnect>(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 }
 
@@ -74,4 +75,13 @@ public sealed record ClientConnectionIdentityPromotion {
 
     /// <summary>The authenticated identity snapshot committed by the registry.</summary>
     public required ClientConnection Current { get; init; }
+}
+
+/// <summary>One observed disconnect.</summary>
+public sealed record ClientConnectionDisconnect {
+    /// <summary>The identity of the connection that ended.</summary>
+    public required ClientConnection Connection { get; init; }
+
+    /// <summary>How it ended.</summary>
+    public required ClientConnectionEnd End { get; init; }
 }

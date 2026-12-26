@@ -70,6 +70,9 @@ internal sealed class SqlSession(
     /// <inheritdoc />
     public ITenantContext? TenantContext => tenant;
 
+    /// <inheritdoc />
+    public ISqlBatchDriver? BatchDriver => database.BatchDriver;
+
     /// <summary>The SQLite transaction this session began deferred, without the write lock; see <see cref="BeginAsync"/>.</summary>
     internal DbTransaction? DeferredSqliteTransaction { get; private set; }
 

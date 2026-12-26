@@ -33,7 +33,7 @@ A handler lists orders, twenty-three of them for one customer, sorted by the new
   the sort's order with the total 23, and a next and a previous page.
 - Given the last page, then it receives the rest of the rows and no next page.
 - Given a page past the end, then it receives no rows, the total, and a previous page.
-- Given no matching row, then it receives an empty page with the total 0, after one statement.
+- Given no matching row, then it receives an empty page with the total 0, after one round trip.
 - Given a size above the handler's maximum, then the page has the maximum's number of rows.
 - Given a size below 1, then the page has 20 rows, or the maximum when it is smaller.
 - Given a page number near the largest integer, then the page is empty and nothing overflows.
@@ -132,7 +132,8 @@ An application on PostgreSQL has a schema snapshot with described statements
   maximum, whichever is smaller, as on the EF tier.
 - **FR-007**: An offset page MUST be ordered by the request's sort, or by the map's default key when it names none or
   a refused one, followed by the tiebreakers of its last key.
-- **FR-008**: An offset page with no matching row MUST be read with one statement.
+- **FR-008**: An offset page with no matching row MUST be read in one round trip. On PostgreSQL that is every offset page
+  ([spec 0103](0103-several-statements-in-one-round-trip.md), FR-024).
 - **FR-009**: A keyset page MUST visit every row of a unique order once when its end cursors are followed, and MUST
   return the previous page in the sort's order when its start cursor is passed as `before`.
 - **FR-010**: A keyset page MUST fail with `MalformedCursorException` for a cursor that is malformed, truncated,

@@ -25,13 +25,12 @@ internal sealed class AddTask(ISqlSession db, IBookingTargets targets)
 [Operation("timeTracking.listTasks")]
 internal sealed partial class ListTasks(ISqlSession db) : IHandler<ListTasksQuery, Result<TaskList>> {
     public async ValueTask<Result<TaskList>> HandleAsync(ListTasksQuery query, CancellationToken ct) {
-        var tasks = await OfTargetAsync(db, query.TargetId, ct);
+        var tasks = await db.RunAsync(OfTarget(query.TargetId), ct);
         return new TaskList(tasks.ConvertAll(static task => task.ToTask()));
     }
 
     [SqlQuery("SELECT id, target_id, name FROM time_tracking.tasks WHERE target_id = @targetId ORDER BY name")]
-    private static partial Task<List<TaskRow>> OfTargetAsync(ISqlStatementSession db, string targetId,
-        CancellationToken ct);
+    private static partial SqlQuery<List<TaskRow>> OfTarget(string targetId);
 }
 
 /// <summary>

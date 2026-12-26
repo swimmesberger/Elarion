@@ -10,7 +10,7 @@ import {
   DialogTrigger,
   TextField,
 } from "@swimmesberger/elarion-ui"
-import {useClientsClient} from "../client.js"
+import {useClientsClient} from "../generated/module-client.js"
 
 export function CreateClientDialog() {
   const [open, setOpen] = useState(false)

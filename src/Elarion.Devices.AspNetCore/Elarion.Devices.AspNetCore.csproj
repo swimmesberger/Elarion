@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>The ASP.NET Core authentication scheme for Elarion devices (ADR-0269): signs in the device of Authorization: Bearer {deviceId}.{token} on every endpoint, a WebSocket's upgrade included, leaves other bearer credentials to other schemes, answers every refused credential alike and a blocked device with 403, and gives a rate limit one key per device. Hand-written, no reflection.</Description>
+    <PackageTags>elarion;devices;iot;authentication;bearer;rate-limiting;aspnetcore;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Devices\Elarion.Devices.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

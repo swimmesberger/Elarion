@@ -8,6 +8,7 @@ using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using Xunit;
 using static Elarion.Tests.Blobs.BlobTestContent;
@@ -678,13 +679,13 @@ public sealed class PostgreSqlBlobContentRowsIntegrationTests(PostgreSqlSmallRow
         await using var scope = host.CreateScope();
         var content = Random(3000, 37);
         var blobRef = await scope.Get<IBlobStore>().SaveAsync(NewRequest(), new MemoryStream(content), Ct);
-        var database = new ChangingDatabase(scope.Get<ISqlDatabase>(), host.ConnectionString, blobRef.Value, 2);
-        var store = ActivatorUtilities.CreateInstance<PostgreSqlBlobStore>(scope.Services, database);
+        var options = new ChangingOptions(host.ConnectionString, blobRef.Value, 2);
+        var store = ActivatorUtilities.CreateInstance<PostgreSqlBlobStore>(scope.Services, options);
 
         await using var download = await store.OpenReadAsync(blobRef, Ct);
 
         // The third attempt found the metadata of the second change, and the content under it.
-        database.Opened.Should().Be(3);
+        options.Asked.Should().Be(3);
         download!.Metadata.ContentSha256.Should().Be("change-2");
         (await ReadInPiecesAsync(download.Content, 1000)).Should().Equal(content);
     }
@@ -696,13 +697,13 @@ public sealed class PostgreSqlBlobContentRowsIntegrationTests(PostgreSqlSmallRow
         var host = await fixture.GetHostAsync(kind);
         await using var scope = host.CreateScope();
         var blobRef = await scope.Get<IBlobStore>().SaveAsync(NewRequest(), new MemoryStream(Random(3000, 38)), Ct);
-        var database = new ChangingDatabase(scope.Get<ISqlDatabase>(), host.ConnectionString, blobRef.Value, int.MaxValue);
-        var store = ActivatorUtilities.CreateInstance<PostgreSqlBlobStore>(scope.Services, database);
+        var options = new ChangingOptions(host.ConnectionString, blobRef.Value, int.MaxValue);
+        var store = ActivatorUtilities.CreateInstance<PostgreSqlBlobStore>(scope.Services, options);
 
         var open = () => store.OpenReadAsync(blobRef, Ct);
 
         await open.Should().ThrowAsync<IOException>();
-        database.Opened.Should().Be(3);
+        options.Asked.Should().Be(3);
     }
 
     [Theory]
@@ -831,25 +832,27 @@ public sealed class PostgreSqlBlobContentRowsIntegrationTests(PostgreSqlSmallRow
     }
 
     /// <summary>
-    /// Changes the blob the first <c>changes</c> times the store asks for the data source of a streaming read, which is
+    /// Changes the blob the first <c>changes</c> times the store asks for the row size of a streaming read, which is
     /// between the blob's metadata and its content.
     /// </summary>
-    private sealed class ChangingDatabase(ISqlDatabase inner, string connectionString, string blobId, int changes)
-        : ISqlDatabase {
-        public int Opened { get; private set; }
+    private sealed class ChangingOptions(string connectionString, string blobId, int changes)
+        : IOptions<PostgreSqlBlobStoreOptions> {
+        public int Asked { get; private set; }
 
-        public DbDataSource GetDataSource() {
-            if (++Opened <= changes) {
-                using var connection = new NpgsqlConnection(connectionString);
-                connection.Open();
-                using var command = new NpgsqlCommand(
-                    "UPDATE stored_blobs SET content_sha256 = $1 WHERE id = $2", connection);
-                command.Parameters.Add(new NpgsqlParameter { Value = $"change-{Opened}" });
-                command.Parameters.Add(new NpgsqlParameter { Value = blobId });
-                command.ExecuteNonQuery();
+        public PostgreSqlBlobStoreOptions Value {
+            get {
+                if (++Asked <= changes) {
+                    using var connection = new NpgsqlConnection(connectionString);
+                    connection.Open();
+                    using var command = new NpgsqlCommand(
+                        "UPDATE stored_blobs SET content_sha256 = $1 WHERE id = $2", connection);
+                    command.Parameters.Add(new NpgsqlParameter { Value = $"change-{Asked}" });
+                    command.Parameters.Add(new NpgsqlParameter { Value = blobId });
+                    command.ExecuteNonQuery();
+                }
+
+                return new PostgreSqlBlobStoreOptions { ContentRowSize = RowSize };
             }
-
-            return inner.GetDataSource();
         }
     }
 

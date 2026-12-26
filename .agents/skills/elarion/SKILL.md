@@ -117,8 +117,8 @@ by what they inject, and the host refuses to start when an enabled module depend
 **JSON metadata is generated per module.** Do not write a `JsonSerializerContext` for a module's contract types: the
 generators write the metadata of its handlers' requests and responses, stream items, events, actor state and
 `[SqlJson]` properties into `{ModuleClass}ElarionJsonMetadata`, and the module's registration contributes it. Records
-and classes over primitives, enums, collections and nested records are covered. Only a shape the generator does not
-describe (a struct, a generic object type, a field, extension data) needs a context under the module's namespace;
+and classes over primitives, enums, collections and nested records are covered, closed generic ones such as
+`OffsetPage<Item>` included. Only a shape the generator does not describe (a struct, a field, extension data) needs a context under the module's namespace;
 build error `ELRPC016` names such a type and why, and its code fix adds the line or creates the context. A test or
 client that wants the module's wire format uses `{ModuleClass}ElarionJsonMetadata.Default` as its resolver. Types
 many modules reach (formatted text, money) belong in a shared-kernel assembly marked `[assembly: SharedJsonMetadata]`:
@@ -164,7 +164,13 @@ app.UseAuthentication();
 app.UseElarion();                                   // the current user, after authentication
 app.UseAuthorization();
 app.MapElarion().RequireAuthorization();            // every Elarion route: [HttpEndpoint], /rpc/{operation}, /session, MCP, OpenAPI
+app.MapElarionHealth();                             // GET /healthz, open to everyone: asks the database and every AddHealthChecks() check
 ```
+
+Write no health endpoint, no `health` command and no wait for the database (ADR-0272): `MapElarionHealth()` is the first,
+`RunElarionCommandAsync(args)` brings the second (`HEALTHCHECK CMD ["/app/MyApp", "health"]`), and a host on PostgreSQL
+waits at its start up to a minute by itself (`elarion.WaitForDatabase(limit)`, `TimeSpan.Zero` for a host that serves
+without its database).
 
 Do not add `AddElarionValidation`, `AddElarionHandlerCaching`, `AddElarionResilience`, `AddElarionJobs`, the
 PostgreSQL idempotency/auditing/actor-snapshot stores, operation-wire or MCP registrations: referencing the package is
@@ -336,7 +342,7 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   lease (`AddElarionPostgreSqlActorHome()` after `AddElarionMigrations()` — the home is the `"actors"` role of the
   generic `IRoleLease` leader-election primitive in `Elarion.Coordination.PostgreSql`, written on the SQL session
   with its table in the migration stream `Elarion.Coordination`, with or without EF Core): one instance is elected home, calls elsewhere fail with
-  `ActorNotHomedException` (for HTTP endpoints, bridge with the role-holder proxy —
+  `ActorNotHomedException` (for HTTP endpoints, SSE and WebSockets, bridge with the role-holder proxy —
   `app.UseElarionRoleHolderProxy("actors", "/live-prefixes…")` before routing + `AddElarionInstanceAddress()`
   on every instance; installs nothing without a lease, and the prefix list is the future ingress rule), and
   event delivery follows the lease automatically: the delivery of an event to such an actor is a message bound to the
@@ -361,8 +367,11 @@ The WebSocket endpoint means you write two things — an authenticator and a cod
 
 ```csharp
 public sealed class GatewayHandler(...) : WebSocketConnectionHandler {      // factory: one session per link
-    public override ValueTask<WebSocketConnectionSession?> CreateSessionAsync(
-        HttpContext context, CancellationToken ct) => ...new GatewaySession(...);  // null = reject (403)
+    public override async ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(
+        HttpContext context, CancellationToken ct) {
+        if (...) return WebSocketConnectionAdmission.Refuse(StatusCodes.Status403Forbidden);  // or 401, 429 + a wait
+        return new GatewaySession(...);
+    }
 }
 public sealed class GatewaySession(...) : WebSocketConnectionSession {      // per-connection state lives here
     public override async ValueTask<ClientConnectionTicket?> AuthenticateAsync(
@@ -377,7 +386,13 @@ public sealed class GatewaySession(...) : WebSocketConnectionSession {      // p
 Set `PrincipalId` to the device id — a device's parallel channels all register under it
 (`registry.GetForPrincipal(deviceId)`), and a digital-twin **actor keyed by device id** serializes the
 shared state across channels and user-triggered commands. Facts still travel as client events, even
-over a connection; the sink (`SendAsync`/`InvokeAsync`) is for conversation traffic only.
+over a connection; the sink (`SendAsync`/`InvokeAsync`) is for conversation traffic only. End a connection with
+`sink.CloseAsync(ClientConnectionCloseReason.Revoked)` (or `Requested`, `Replaced`) on any transport: no further message
+is handled, and a client that does not answer is cut off after the close timeout. `OnClosedAsync` and
+`OnDisconnectedAsync` receive a `ClientConnectionEnd`: `CloseReason`, `Failure`, or neither when the client left. For
+devices, set `o.SingleConnectionPerPrincipal = true` on the endpoint: a device that reconnects replaces its dead connection;
+and `o.KeepAliveInterval` with `o.KeepAliveTimeout`, so that a device without power is noticed. On every adapter a send beyond
+`MaxPendingSends` throws `ClientConnectionSendQueueFullException`, and one nobody takes within `SendTimeout` ends the link.
 
 Raw TCP devices use `Elarion.Connections.Tcp` — same authenticator/codec seams over
 `AddElarionTcpConnectionListener/Dialer<THandler>` (or `TcpConnectionEndpoints.Apply*` for
@@ -387,7 +402,7 @@ so you don't: optional **TLS before framing** (`o.Tls = new TcpServerTlsOptions/
 authentication** (register the ticket anonymous, then `registry.PromoteAsync(connectionId, identity)` —
 one-way, exactly once, authenticated tickets always need a `PrincipalId`; client-event subscriptions drop
 so the peer resubscribes), **bounded backpressure** (`MaxPendingSends` admission throws
-`TcpSendQueueFullException` at capacity; a completed send means the frame was physically written; FIFO by
+`ClientConnectionSendQueueFullException` at capacity; a completed send means the frame was physically written; FIFO by
 admission order, so "reply, then follow-ups" is just admitting them in order from one codec/actor turn),
 and **deterministic shutdown** (`ShutdownGracePeriod`, then abort — no leaked connection tasks). For
 request/reply into the device, correlate with
@@ -413,17 +428,25 @@ dispatches at 0 B/op; inbound `OnBinaryAsync` memory is pooled and call-scoped o
 it if the codec defers work. Hot value-type requests use the explicit-generic `InvokeAsync` overload
 (the marker overload boxes a struct request).
 
-Don't hand-roll device provisioning — `Elarion.Devices` owns the identity chain (ADR-0054):
-`AddElarionPostgreSqlDeviceIdentity()` (`Elarion.Devices.PostgreSql`, on the SQL session; its tables come from its own
-migration stream) gives you `IDevicePairingService` (issue a single-use CSPRNG pairing code — device id
-pre-assigned at issue; redeem atomically mints the per-device key; codes stored hashed) and
-`HmacChallengeVerifier` for the in-socket handshake: `CreateNonce()` → send → device answers
-`HMAC-SHA256(key, nonce)` → `VerifyAsync(deviceId, nonce, mac)` returns the device `ClaimsPrincipal`
-(constant-time; null = reject) → build the ticket with `PrincipalId = deviceId`. The redeem endpoint is
-app-owned and must be rate-limited; sweep expired codes with a `[Job]` that has a `[Schedule]` and calls
-`IPairingCodeStore.DeleteExpiredAsync`. Device keys rest encrypted: reference `Elarion.DataProtection` and call
-`AddElarionColumnProtection()` with a persisted key ring (or register your own `IColumnProtector`), or the host does not
-start; a lost key ring means pairing every device again.
+Don't hand-roll devices, pairing codes or device credentials — `Elarion.Devices` owns them (ADR-0269):
+`AddElarionPostgreSqlDevices()` (`Elarion.Devices.PostgreSql`, on the SQL session; its tables come from its own migration
+stream) gives you `IDevices`, whose writes are part of the handler's unit of work. An operator's handler calls
+`CreateAsync(new DeviceCreateOptions { Kind = "greenhouse.valve", Name = … })`, inserts the application's own row with
+`created.Value.Id`, and `IssueCodeAsync(id)`; every call returns a `Result`. The device calls an anonymous, rate-limited
+operation of yours that calls `PairAsync(new DevicePairingRequest { Code, Token, HardwareId })`. Let the device make the
+token (32 random bytes, base64url) and store it before it sends it: the same request may then be repeated when the answer
+was lost. `device.hardware_known` means the chip is already another device; the operator reads which one from
+`Device.Refusal`, and a code with `AdoptKnownHardware` pairs it as that device. `BlockAsync`, `UnblockAsync`, `RetireAsync`,
+`ReplaceTokenAsync` and `ImportAsync` (an existing fleet, by token hash) do the rest. In a handler `user.GetDeviceId()` and
+`GetDeviceKind()` name the calling device; it has the roles `device` and `device:{kind}`. A device calls with
+`Authorization: Bearer {deviceId}.{token}`: `AddAuthentication(DeviceAuthenticationDefaults.AuthenticationScheme)` with
+`.AddElarionDevices(o => o.ForwardWithoutCredentialTo = …)` (`Elarion.Devices.AspNetCore`) signs it in on operations, uploads and
+WebSocket upgrades alike, beside cookies and API tokens; rate-limit by `DeviceRateLimit.PartitionKey(context)`.
+Blocking, retiring or pairing a device again ends its open connections on every node as `Revoked`; do not close them yourself.
+Only a device that must not send
+its secret (no TLS) gets a device key: set `AllowDeviceKeys`, reference `Elarion.DataProtection` and call
+`AddElarionColumnProtection()` with a persisted key ring, pair with `DeviceCredentialKind.Key`, and check it in the socket
+handshake with `HmacChallengeVerifier`. `AddElarionInMemoryDevices()` is for tests.
 
 Don't hand-roll Basic auth for calendar apps or feed links — `Elarion.AppPasswords` owns app passwords (ADR-0111):
 `AddElarionPostgreSqlAppPasswords(section)` (`Elarion.AppPasswords.PostgreSql`, on the SQL session; its table comes from its own migration stream), your own
@@ -497,7 +520,9 @@ To ship the built web application inside the host, also as one Native AOT execut
 and build the web application before the host. It compresses at build time and answers entity tags, caching headers and
 the `index.html` fallback, so write no `UseStaticFiles`, `MapFallbackToFile` or compression plugin beside it. Add the
 paths of your own non-Elarion endpoints to `options.ApiPaths`, and `.AllowAnonymous()` when a fallback policy asks for a
-signed-in user. While you develop, keep the Vite dev server and proxy the operations to the host.
+signed-in user. Its pages carry a content security policy (ADR-0273): a page that calls another origin needs
+`options.ContentSecurityPolicy["connect-src"] = "'self' https://…"`, and inline scripts do not run. While you develop, keep
+the Vite dev server and proxy the operations to the host.
 
 ## Rules that don't change
 
@@ -543,7 +568,10 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   `[RequirePermissionFor(nameof(Query.Kind), Verbs.Read, AnyOf = [...])]` with `[PermissionResource("…")]` on each enum
   member — never an unguarded handler that checks inside. A `[FeatureGate]` name must be a declared flag: `[FeatureFlag]` on an `IFeatureFlagResolver`
   class (code-defined) or `[BackendFeatureFlag]` (owned by the host's backend), with `ExposeToClient` for the
-  session snapshot — there is no `[ClientFeatures]`. ASP.NET `[Authorize]`/policies are host-level extras (middleware or
+  session snapshot — there is no `[ClientFeatures]`. Application data in the snapshot is a section: an
+  `IClientSnapshotContributor<TSection>` with a static `SectionName`, registered with
+  `AddElarionClientSnapshotContributor<TContributor, TSection>(resolver)` and read with the typed
+  `capabilities.getSection('name')` of the generated client. ASP.NET `[Authorize]`/policies are host-level extras (middleware or
   `ConfigureEndpointGroup`), never the business gate. A cross-cutting rule that keys off a handler marker is an
   `IGlobalAuthorizationRule` reading `context.GetHandlerAttribute<T>()`, not an app decorator.
 - **Who may call is checked at the entry only** (ADR-0245). The operation permission, every `[Require*]` but
@@ -613,7 +641,7 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   referenced), the job store, the resource grants
   (`AddElarionPostgreSqlResourceGrants()`), settings (`AddElarionSqlSettings()`), Web Push (`AddElarionSqlWebPush(…)`),
   WebDAV (`AddElarionPostgreSqlWebDav()`), the PostgreSQL blob stores (`AddElarionPostgreSqlBlobLifecycle()`,
-  `AddElarionPostgreSqlStagedUploads()`), the role leases, the actor snapshots, app passwords and device identity name
+  `AddElarionPostgreSqlStagedUploads()`), the role leases, the actor snapshots, app passwords and devices name
   no context, work with or without EF Core, and bring their tables as migration streams of their own (ADR-0145):
   register `AddElarionMigrations()` before them, and map nothing of theirs on the context. Settings and Web Push run on
   PostgreSQL or SQLite, the others on PostgreSQL. `[Audited]` entities add their changes to the audit record with
@@ -630,11 +658,12 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
 - **On the SQL tier, declare a query whose text is fixed; interpolate only a shape that varies.** Next to the handler
   that runs it (never a repository), on a `static partial` method of the `partial` class:
   `[SqlQuery("SELECT id, name FROM clients WHERE owner_id = @ownerId ORDER BY name")] private static partial
-  Task<List<Client>> OfOwnerAsync(ISqlStatementSession db, string ownerId, CancellationToken ct);`. Each `@name` binds
-  the parameter of that name. What it answers follows what the statement returns: rows as `List<T>`, `T` (exactly
-  one) or `T?` (one or none) of a SQL record, a single value (`Task<long>` over `SELECT count(*)`, `Task<OrderId>` over
+  SqlQuery<List<Client>> OfOwner(string ownerId);`, run with `await db.RunAsync(OfOwner(user.UserId), ct)`. The method
+  takes the values alone, never the session or a `CancellationToken`, and sends nothing by itself (`ELSQL079` when it is
+  called and not run). Each `@name` binds the parameter of that name. What it answers follows what the statement returns: rows as `List<T>`, `T` (exactly
+  one) or `T?` (one or none) of a SQL record, a single value (`SqlQuery<long>` over `SELECT count(*)`, `SqlQuery<OrderId>` over
   `INSERT … RETURNING id`) or the handler's own response type, read by column name; the rows changed as `int`; or no
-  result (`Task`). Don't write a SQL record only to copy it into a response. The build checks the text and the answer
+  result (`SqlQuery`). Don't write a SQL record only to copy it into a response. The build checks the text and the answer
   against the snapshot like any statement (`ELSQL069`–`ELSQL078`). An
   optional filter is declared too, as `(@author IS NULL OR author = @author)` with a nullable parameter: the generator
   writes one text per combination, each planned with its index; don't interpolate it, and don't write it another way.
@@ -654,6 +683,14 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   `COPY` on PostgreSQL inside the unit of work (the batched insert on SQLite), written by the generator under
   `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]`; keep the schema snapshot current so each value goes out
   with its column's type. A violation fails the whole copy, so copy rows that cannot conflict.
+- **On the SQL tier, send unrelated statements together with a statement batch.** Two or more statements that do not need
+  each other's answers go into `var batch = db.CreateBatch();`: `var open = batch.Query<Order>($"…");`,
+  `var total = batch.QueryValue<long>($"…");`, `batch.Execute($"…");`, then `await batch.RunAsync(ct);` and only then
+  `open.Value`, `total.Value`. The methods are the session's without `Async`; there is no generated key statement and no
+  `InsertAsync`. A declared query joins with `var latest = batch.Add(LatestOrders(id));`; an array
+  passed to it is not copied, so pass `ids.ToArray()` if it changes before the run. The batch joins the unit of work, and is all or nothing outside
+  one; `batch.Failed` names the statement that failed. Not for a statement that needs an earlier answer, nor for many
+  rows. An offset page does this by itself. A batch that is never run does nothing (`ELSQL079`).
 - **On the SQL tier, write a selection with one call, never a loop of key statements.** `db.DeleteManyAsync(keys, ct)`,
   `db.UpdateManyAsync(keys, Order.Set.Status(…))`, `db.OverwriteManyAsync(rows, ct)`, and for a versioned record
   `db.UpdateManyAsync(rows, ct)`, which writes all rows at their versions or none and answers `concurrency.conflict`
@@ -710,6 +747,11 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
 - **Test what concurrent commands get.** Reference `Elarion.Testing` in the test project and, against a real
   database, `await ConcurrentCalls.SendAsync(host.Services, command, count: 8)`; assert that one result succeeds and
   the others are `concurrency.conflict`. A test that sends one request at a time proves nothing about races.
+- **Test the published host as a process.** `ElarionHostProcess.Start(…)` (`Elarion.Testing`) starts the executable on a port
+  of its own; `WaitForHealthAsync`, `Client.CallOperationAsync(name, input)`, `RunCommandAsync(["health"])` and `Log` do the
+  rest, `TestIdentityProxy` signs people in for a host with proxy identity, and `PostgreSqlTestRelay`
+  (`Elarion.Testing.PostgreSql`) cuts or freezes its database. Keep it to what only the executable shows; handlers are
+  tested through the fixture.
 - **Test against the application's database, through the fixture.** Reference `Elarion.Testing.Sql` (and
   `Elarion.Testing.PostgreSql` for PostgreSQL) in the test project, subclass `ElarionTestFixture` once per
   application, start the real host in `StartHostAsync` with `database.ConnectionString` (or `database.Redirect(services)`
@@ -818,7 +860,8 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   hand-write fetch wrappers for operations, nor for `[HttpEndpoint]` operations off the operation wire
   (`[Operation(Transports = OperationTransports.None)]`, file downloads):
   the same run writes `http-client.ts` for them (`createHttpApi()`, ADR-0219). The old names (`JsonRpcSchemaExporter`, `ElarionJsonRpcGenerateSchema`,
-  `@swimmesberger/elarion-jsonrpc-client-generator`) are gone (ADR-0169).
+  `@swimmesberger/elarion-jsonrpc-client-generator`) are gone (ADR-0169). A module's UI package generates with
+  `--framework elarion-ui` and imports `use{Module}Client()` from `generated/module-client.js`; never bind the client by hand.
 - **The operation wire is plain HTTP, not JSON-RPC** (ADR-0161). Each operation (`OperationTransports.Rpc`) has its own
   URL, `{prefix}/{operation}` with the name verbatim (`POST /rpc/invoices.create`); a query (`IQuery` request) is served
   under `QUERY` as well as `POST`, never `GET`. The body is the request DTO with `Content-Type: application/json` (else

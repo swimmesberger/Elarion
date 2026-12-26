@@ -13,7 +13,9 @@ namespace Elarion.Connections;
 /// <remarks>
 /// A proprietary device codec implements only the inbound members and sends raw frames via its adapter's
 /// concrete connection type (e.g. the WebSocket adapter's <c>SendTextAsync</c>/<c>SendBinaryAsync</c>); the
-/// neutral legs keep their fail-loud defaults. An exception thrown from any member ends the connection (the
+/// neutral legs keep their fail-loud defaults. The lifetime token of the inbound members outlives the call that closes
+/// the connection: it is cancelled when the close timeout has passed or the link is lost, so a message being handled may
+/// finish (ADR-0268). An exception thrown from any member ends the connection (the
 /// adapter logs and closes) — a codec that cannot parse a message is a protocol violation, not something to
 /// limp past. Created once per connection; instances may hold per-connection state (parser buffers, sequence
 /// counters, the pending-request map an <see cref="InvokeAsync"/> implementation correlates on).
@@ -67,7 +69,7 @@ public interface IClientConnectionProtocol {
     }
 
     /// <summary>
-    /// Called once when the connection ends, after the receive loop has exited and before the connection is
+    /// Called once when the connection ends, after the last inbound call has returned and before the connection is
     /// unregistered — the mounting point for codec teardown: fault the pending-invoke correlation
     /// (<see cref="ConnectionPendingRequests{TKey, TResponse}.FailAll"/>), complete the conversation inbox
     /// (<see cref="ConnectionInbox{TMessage}.Complete"/>), release per-connection resources. Without it a
@@ -75,11 +77,10 @@ public interface IClientConnectionProtocol {
     /// throwing implementation is logged and never breaks teardown. The default is a no-op.
     /// </summary>
     /// <param name="connection">The identity of the connection that ended.</param>
-    /// <param name="reason">The terminating exception, or <see langword="null"/> for a clean close (the
-    /// peer ended the connection in an orderly way).</param>
+    /// <param name="end">How the connection ended: closed by this server, by a failure, or by the client.</param>
     /// <param name="ct">A teardown-scoped token — never the connection's lifetime token, which is already
     /// cancelled on shutdown paths.</param>
-    ValueTask OnClosedAsync(ClientConnection connection, Exception? reason, CancellationToken ct) {
+    ValueTask OnClosedAsync(ClientConnection connection, ClientConnectionEnd end, CancellationToken ct) {
         return ValueTask.CompletedTask;
     }
 

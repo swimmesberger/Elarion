@@ -2,6 +2,8 @@ using AwesomeAssertions;
 using Elarion.Migrations;
 using Elarion.Sql.Generators;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Xunit;
 
 namespace Elarion.Tests.Generators;
@@ -19,25 +21,21 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, generated) = Compile(Handler(
             """
             [SqlQuery("SELECT device_id, name, notes FROM devices WHERE (@name IS NULL OR name = @name) AND (@notes IS NULL OR notes ILIKE @notes) ORDER BY device_id")]
-            private static partial Task<List<Device>> SearchAsync(ISqlStatementSession db, string? name, string? notes, CancellationToken ct);
+            private static partial SqlQuery<List<Device>> Search(string? name, string? notes);
             """), Snapshot());
 
         errors.Should().BeEmpty();
-        generated.Should()
-            .Contain($"0 => \"{Select} WHERE (TRUE) AND (TRUE) ORDER BY device_id\",")
-            .And.Contain($"1 => \"{Select} WHERE (name = @name) AND (TRUE) ORDER BY device_id\",")
-            .And.Contain($"2 => \"{Select} WHERE (TRUE) AND (notes ILIKE @notes) ORDER BY device_id\",")
-            .And.Contain($"_ => \"{Select} WHERE (name = @name) AND (notes ILIKE @notes) ORDER BY device_id\",")
-            .And.Contain($"2 => \"{Select} WHERE (TRUE) AND (notes ILIKE $1) ORDER BY device_id\",")
-            .And.Contain($"_ => \"{Select} WHERE (name = $1) AND (notes ILIKE $2) ORDER BY device_id\",")
-            .And.Contain("var __variant = (__value0 is null or global::System.DBNull ? 0 : 1) | (__value1 is null or global::System.DBNull ? 0 : 2);")
-            .And.NotContain("const string __named");
-        // Each variant binds exactly the placeholders it names, in the order its positional text numbers them.
-        var flat = System.Text.RegularExpressions.Regex.Replace(generated, @"\s+", " ");
-        flat.Should()
-            .Contain("case 0: global::Elarion.Sql.SqlDeclaredQueries.Notify(__command, __named, __isPositional, []); break;")
-            .And.Contain("case 2: __command.Parameters.Add(__Bind1(__command, __isPositional, notes, __value1)); "
-                         + "global::Elarion.Sql.SqlDeclaredQueries.Notify(__command, __named, __isPositional, [\"notes\"]); break;");
+        Variants(generated).Should().Equal(
+            ($"{Select} WHERE (TRUE) AND (TRUE) ORDER BY device_id",
+                $"{Select} WHERE (TRUE) AND (TRUE) ORDER BY device_id", ""),
+            ($"{Select} WHERE (name = @name) AND (TRUE) ORDER BY device_id",
+                $"{Select} WHERE (name = $1) AND (TRUE) ORDER BY device_id", "0"),
+            // Each variant binds exactly the placeholders it names, in the order its positional text numbers them.
+            ($"{Select} WHERE (TRUE) AND (notes ILIKE @notes) ORDER BY device_id",
+                $"{Select} WHERE (TRUE) AND (notes ILIKE $1) ORDER BY device_id", "1"),
+            ($"{Select} WHERE (name = @name) AND (notes ILIKE @notes) ORDER BY device_id",
+                $"{Select} WHERE (name = $1) AND (notes ILIKE $2) ORDER BY device_id", "0, 1"));
+        generated.Should().Contain("[0, 1],\n            null,");
     }
 
     [Theory]
@@ -66,12 +64,11 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, generated) = Compile(Handler(
             $$"""
               [SqlQuery("{{Select}} {{where.Replace("\n", "\\n")}}")]
-              private static partial Task<List<Device>> SearchAsync(ISqlStatementSession db, string? name, string? notes);
+              private static partial SqlQuery<List<Device>> Search(string? name, string? notes);
               """), Snapshot());
 
         errors.Should().BeEmpty();
-        var label = mask == 3 ? "_" : mask.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        generated.Should().Contain($"{label} => {SqlLiteral($"{Select} {expected}")},");
+        Variants(generated)[mask].Named.Should().Be($"{Select} {expected}");
     }
 
     [Fact]
@@ -79,11 +76,11 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, generated) = Compile(Handler(
             """
             [SqlQuery("SELECT device_id, name, notes FROM devices WHERE (@name IS NULL OR name = @name) AND (@name IS NULL OR notes = @name)")]
-            private static partial Task<List<Device>> SearchAsync(ISqlStatementSession db, string? name);
+            private static partial SqlQuery<List<Device>> Search(string? name);
             """), Snapshot());
 
         errors.Should().BeEmpty();
-        generated.Should().Contain("case 1:").And.NotContain("case 2:");
+        Variants(generated).Should().HaveCount(2);
     }
 
     [Theory]
@@ -101,10 +98,10 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var result = Generate(Handler(
             $$"""
               [SqlQuery("{{Select}} {{where}}")]
-              private static partial Task<List<Device>> SearchAsync(ISqlStatementSession db, string? name, string? notes);
+              private static partial SqlQuery<List<Device>> Search(string? name, string? notes);
               """), null);
 
-        Emitted(result).Should().Contain($"const string __named = {SqlLiteral($"{Select} {where}")};");
+        Variants(Emitted(result)).Should().ContainSingle().Which.Named.Should().Be($"{Select} {where}");
         var notes = result.Diagnostics.Where(d => d.Id == "ELSQL073").ToList();
         if (reported is null) {
             notes.Should().BeEmpty();
@@ -121,16 +118,16 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var result = Generate(Handler(
             """
             [SqlQuery("SELECT device_id, name, notes FROM devices WHERE (@name IS NULL OR name = @name)")]
-            private static partial Task<List<Device>> ByNameAsync(ISqlStatementSession db, string name);
+            private static partial SqlQuery<List<Device>> ByName(string name);
 
             [SqlQuery("SELECT device_id, name, notes FROM devices WHERE (@notes IS NULL OR notes = @notes) AND @notes::text IS NULL", FoldOptionalFilters = false)]
-            private static partial Task<List<Device>> ByNotesAsync(ISqlStatementSession db, string? notes);
+            private static partial SqlQuery<List<Device>> ByNotes(string? notes);
             """), null);
 
         result.Diagnostics.Should().BeEmpty();
-        var emitted = Emitted(result);
-        emitted.Should().Contain($"const string __named = \"{Select} WHERE (@name IS NULL OR name = @name)\";")
-            .And.Contain($"const string __named = \"{Select} WHERE (@notes IS NULL OR notes = @notes) AND @notes::text IS NULL\";");
+        Variants(Emitted(result)).Select(v => v.Named).Should().Equal(
+            $"{Select} WHERE (@name IS NULL OR name = @name)",
+            $"{Select} WHERE (@notes IS NULL OR notes = @notes) AND @notes::text IS NULL");
     }
 
     [Fact]
@@ -138,14 +135,15 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var result = Generate(Handler(
             """
             [SqlQuery("SELECT device_id, name, notes FROM devices WHERE (@a IS NULL OR name = @a) AND (@b IS NULL OR name = @b) AND (@c IS NULL OR name = @c) AND (@d IS NULL OR name = @d) AND (@e IS NULL OR name = @e) AND (@f IS NULL OR name = @f)")]
-            private static partial Task<List<Device>> SearchAsync(ISqlStatementSession db, string? a, string? b, string? c, string? d, string? e, string? f);
+            private static partial SqlQuery<List<Device>> Search(
+                string? a, string? b, string? c, string? d, string? e, string? f);
             """), null);
 
         var warning = result.Diagnostics.Should().ContainSingle().Which;
         warning.Id.Should().Be("ELSQL072");
         warning.Severity.Should().Be(DiagnosticSeverity.Warning);
         warning.GetMessage().Should().Contain("over 6 parameters").And.Contain("at most 5");
-        Emitted(result).Should().Contain("const string __named = ");
+        Variants(Emitted(result)).Should().ContainSingle();
     }
 
     [Fact]
@@ -153,12 +151,12 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var (errors, generated) = Compile(Handler(
             """
             [SqlQuery("SELECT device_id, name, notes FROM devices WHERE (@kind IS NULL OR name = @kind) AND (@since IS NULL OR notes::date >= @since) AND (@limit IS NULL OR length(name) < @limit)")]
-            private static partial Task<List<Device>> SearchAsync(ISqlStatementSession db, DeviceKind? kind, DateOnly? since, int? limit, CancellationToken ct);
+            private static partial SqlQuery<List<Device>> Search(DeviceKind? kind, DateOnly? since, int? limit);
             """), Snapshot());
 
         errors.Should().BeEmpty();
-        generated.Should().Contain("case 7:").And.Contain("_ => ")
-            .And.Contain("(__value2 is null or global::System.DBNull ? 0 : 4)");
+        Variants(generated).Should().HaveCount(8);
+        generated.Should().Contain("[0, 1, 2],\n            null,");
     }
 
     [Fact]
@@ -166,7 +164,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var catalog = Catalog(Generate(Handler(
             """
             [SqlQuery("SELECT device_id, name, notes FROM devices WHERE (@name IS NULL OR name = @name) AND device_id <> @id")]
-            private static partial Task<List<Device>> SearchAsync(ISqlStatementSession db, string id, string? name);
+            private static partial SqlQuery<List<Device>> Search(string id, string? name);
             """), Snapshot()));
 
         catalog.Should().Contain($"{Select} WHERE (TRUE) AND device_id <> @p0")
@@ -187,7 +185,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var result = Generate(Handler(
             """
             [SqlQuery("SELECT device_id, name, notes FROM devices WHERE (@name IS NULL OR name = @name)")]
-            private static partial Task<List<Device>> SearchAsync(ISqlStatementSession db, string? name);
+            private static partial SqlQuery<List<Device>> Search(string? name);
             """), Snapshot(statements));
 
         result.Diagnostics.Select(d => d.Id).Should().Equal("ELSQL038");
@@ -200,7 +198,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
             Handler(
                 """
                 [SqlQuery("SELECT device_id, name, notes FROM devices WHERE (@name IS NULL OR name = @name)")]
-                private static partial Task<List<Device>> SearchAsync(ISqlStatementSession db, string? name);
+                private static partial SqlQuery<List<Device>> Search(string? name);
                 """),
             "SqlDeclaredQueries", "SqlDeclaredQueriesChecked");
     }
@@ -211,7 +209,18 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
             .Select(tree => tree.GetText().ToString())).Replace("\r\n", "\n");
     }
 
-    private static string SqlLiteral(string text) {
-        return Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(text, quote: true);
+    // The texts of a definition, a variant at the index its mask names.
+    private static IReadOnlyList<(string Named, string Positional, string Parameters)> Variants(string generated) {
+        return [
+            .. CSharpSyntaxTree.ParseText(generated, ParseOptions, cancellationToken: TestContext.Current.CancellationToken)
+                .GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<ObjectCreationExpressionSyntax>()
+                .Where(creation => creation.Type.ToString().EndsWith(".SqlQueryText", StringComparison.Ordinal))
+                .Select(creation => creation.ArgumentList!.Arguments)
+                .Select(arguments => (Literal(arguments[0]), Literal(arguments[1]), arguments[2].ToString().Trim('[', ']')))
+        ];
+
+        static string Literal(ArgumentSyntax argument) {
+            return ((LiteralExpressionSyntax)argument.Expression).Token.ValueText;
+        }
     }
 }

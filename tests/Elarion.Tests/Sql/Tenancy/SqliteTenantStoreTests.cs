@@ -84,6 +84,25 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
         (await host.ContactsAsync("globex", Ct)).Should().Equal("owner");
     }
 
+    // Spec 0103, FR-020: a statement batch takes its connection from the session, so it runs in the scope's store.
+    [Fact]
+    public async Task ABatchRunsInTheStoreOfTheScopesTenant() {
+        await using var host = Host();
+        await host.MigrateAsync(Ct);
+        await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
+        await host.Stores.ProvisionAsync("globex", cancellationToken: Ct);
+
+        await using (var scope = host.Enter("acme")) {
+            var batch = scope.ServiceProvider.GetRequiredService<ISqlSession>().CreateBatch();
+            batch.Execute($"INSERT INTO contacts (id, name) VALUES ('wile', 'wile')");
+            var contacts = batch.QueryValues<string>($"SELECT id FROM contacts ORDER BY id");
+            await batch.RunAsync(Ct);
+            contacts.Value.Should().Equal("owner", "wile");
+        }
+
+        (await host.ContactsAsync("globex", Ct)).Should().Equal("owner");
+    }
+
     [Fact]
     public async Task WithoutATenantTheSqlSessionHasNoDatabase() {
         await using var host = Host();

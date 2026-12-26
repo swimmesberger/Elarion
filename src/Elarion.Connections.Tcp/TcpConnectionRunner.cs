@@ -71,7 +71,8 @@ internal static class TcpConnectionRunner {
         ILogger logger,
         CancellationToken ct,
         TcpLiveConnectionSet? live = null) {
-        using var lifetime = new TcpConnectionLifetime(transport, ct);
+        using var lifetime = new TcpConnectionLifetime(
+            transport, options.ShutdownGracePeriod, timeProvider, logger, ct);
         live?.Add(lifetime);
         ClientConnection? identity = null;
         SslStream? tlsStream = null;
@@ -96,8 +97,13 @@ internal static class TcpConnectionRunner {
             var readBufferBytes = overrides?.InitialReadBufferBytes ?? options.InitialReadBufferBytes;
             var sendBufferBytes = overrides?.InitialSendBufferBytes ?? options.InitialSendBufferBytes;
             var tls = overrides?.Tls ?? options.Tls;
+            var sendTimeout = overrides?.SendTimeout ?? options.SendTimeout;
+            var gracePeriod = overrides?.ShutdownGracePeriod ?? options.ShutdownGracePeriod;
             ValidateResolvedSettings(
                 framer, maxMessageBytes, maxOutboundMessageBytes, readBufferBytes, sendBufferBytes, maxPendingSends);
+            SendDeadline.Validate(sendTimeout, nameof(sendTimeout));
+            ArgumentOutOfRangeException.ThrowIfLessThan(gracePeriod, TimeSpan.Zero);
+            lifetime.GracePeriod = gracePeriod;
             applyNoDelay?.Invoke(overrides?.NoDelay ?? options.NoDelay);
             stream = await UpgradeToTlsAsync(stream, peer, tls, options, timeProvider, lifetime.ReceiveToken);
             tlsStream = stream as SslStream;
@@ -133,15 +139,20 @@ internal static class TcpConnectionRunner {
             };
             writer = new TcpOutboundWriter(
                 stream, framer, sendBufferBytes, maxOutboundMessageBytes, maxPendingSends,
-                identity.ConnectionId, transportTag, lifetime);
+                identity.ConnectionId, transportTag, lifetime, sendTimeout, timeProvider);
             lifetime.AttachWriter(writer);
             var connection = new TcpClientConnection(identity, writer, lifetime, defaultInvokeTimeout);
             connection.AttachProtocol(session.CreateProtocol(connection));
 
+            var registration = new ClientConnectionRegistration {
+                // The options object stands for the endpoint: each one has its own.
+                SinglePerPrincipalScope = options.SingleConnectionPerPrincipal ? options : null,
+                CloseTimeout = gracePeriod
+            };
             var ownsRegistration = false;
             try {
                 try {
-                    await registry.RegisterAsync(connection, ct);
+                    await registry.RegisterAsync(connection, registration, lifetime.ConnectionToken);
                     ownsRegistration = true;
                 }
                 catch (Exception failure) {
@@ -166,18 +177,14 @@ internal static class TcpConnectionRunner {
 
                 // Required codec setup is visible to observers but runs before any framed message. A
                 // failure is handled by this connection's normal OnClosed/unregister teardown.
-                await connection.Protocol.OnOpenedAsync(connection.Connection, lifetime.ReceiveToken);
-                await ReceiveLoopAsync(connection, reader, idleTimeout, transportTag, lifetime.ReceiveToken);
-                lifetime.TryBeginClose(null);
-            }
-            catch (OperationCanceledException) {
-                // Host shutdown, endpoint stop, or an explicit close request — all clean ends; a close
-                // that carries a reason recorded it first, so this no-op keeps the first reason.
-                lifetime.TryBeginClose(null);
-                throw;
+                await connection.Protocol.OnOpenedAsync(connection.Connection, lifetime.ConnectionToken);
+                await ReceiveLoopAsync(connection, reader, idleTimeout, transportTag, lifetime);
+                lifetime.TryBeginClose(ClientConnectionEnd.ByClient);
             }
             catch (Exception failure) {
-                lifetime.TryBeginClose(failure);
+                // A close this server asked for has recorded its reason before it cancelled anything, so the
+                // cancellation it causes changes nothing here.
+                lifetime.TryBeginClose(ClientConnectionEnd.Failed(failure));
                 throw;
             }
             finally {
@@ -187,15 +194,16 @@ internal static class TcpConnectionRunner {
                     // connection ended before observers do — its pending invokes and conversation waiters
                     // must fault, not hang. Then unregister must run even when the token is already
                     // cancelled — observers tear down subscriptions and presence.
-                    await SettleOutboundAsync(writer, lifetime, options.ShutdownGracePeriod, timeProvider);
-                    await NotifyClosedSafelyAsync(connection, lifetime.CloseReason, logger);
-                    await registry.UnregisterAsync(identity.ConnectionId, CancellationToken.None);
+                    await SettleOutboundAsync(writer, lifetime, gracePeriod, timeProvider);
+                    await NotifyClosedSafelyAsync(connection, lifetime.End!, logger);
+                    await registry.UnregisterAsync(identity.ConnectionId, lifetime.End!, CancellationToken.None);
                     TcpConnectionTelemetry.RecordClosed(transportTag, lifetime.WasForced);
                 }
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested || lifetime.CloseRequested) {
-            // Host shutdown or a lifetime-initiated close — the normal end of a long-lived link.
+        catch (OperationCanceledException) when (ct.IsCancellationRequested
+                                                 || lifetime.End is { CloseReason: not null }) {
+            // Host shutdown or a close this server asked for — the normal end of a long-lived link.
         }
         catch (AuthenticationException) {
             logger.LogDebug("TCP TLS establishment failed; the connection was rejected before framing.");
@@ -249,17 +257,17 @@ internal static class TcpConnectionRunner {
     // raw transport is aborted so the in-flight write faults deterministically.
     private static async ValueTask SettleOutboundAsync(
         TcpOutboundWriter writer, TcpConnectionLifetime lifetime, TimeSpan gracePeriod, TimeProvider timeProvider) {
-        var reason = lifetime.CloseReason;
-        if (reason is null && !lifetime.WasForced)
+        var failure = lifetime.End?.Failure;
+        if (failure is null && !lifetime.WasForced)
             writer.BeginGracefulClose();
         else
-            writer.Abort(reason);
+            writer.Abort(failure);
 
         try {
             await writer.DrainCompletion.WaitAsync(gracePeriod, timeProvider);
         }
         catch (TimeoutException) {
-            lifetime.Abort(reason);
+            lifetime.ForceDown();
             await writer.DrainCompletion;
         }
     }
@@ -360,9 +368,9 @@ internal static class TcpConnectionRunner {
 
     // Failure-isolated: a throwing OnClosedAsync must never break teardown/unregistration.
     private static async ValueTask NotifyClosedSafelyAsync(
-        TcpClientConnection connection, Exception? reason, ILogger logger) {
+        TcpClientConnection connection, ClientConnectionEnd end, ILogger logger) {
         try {
-            await connection.Protocol.OnClosedAsync(connection.Connection, reason, CancellationToken.None);
+            await connection.Protocol.OnClosedAsync(connection.Connection, end, CancellationToken.None);
         }
         catch (Exception failure) {
             logger.LogWarning(failure, "Connection {ConnectionId} codec OnClosedAsync failed.",
@@ -372,16 +380,17 @@ internal static class TcpConnectionRunner {
 
     private static async Task ReceiveLoopAsync(
         TcpClientConnection connection, TcpMessageReader reader, TimeSpan? idleTimeout, string transportTag,
-        CancellationToken ct) {
+        TcpConnectionLifetime lifetime) {
         while (true) {
             var message = idleTimeout is { } window
-                ? await ReadWithIdleAsync(connection, reader, window, transportTag, ct)
-                : await reader.ReadAsync(ct);
-            if (message is null) return;
+                ? await ReadWithIdleAsync(connection, reader, window, transportTag, lifetime)
+                : await reader.ReadAsync(lifetime.ReceiveToken);
+            // A message that was already buffered when the connection began to close is dropped with the rest.
+            if (message is null || lifetime.CloseRequested) return;
 
             // Bytes are bytes on TCP: every message is a raw slice on the binary leg; a text protocol's
             // codec decodes it — the string is paid for only where it is wanted.
-            await connection.Protocol.OnBinaryAsync(message.Value, ct);
+            await connection.Protocol.OnBinaryAsync(message.Value, lifetime.ConnectionToken);
         }
     }
 
@@ -391,7 +400,8 @@ internal static class TcpConnectionRunner {
     // second concurrent read would be invalid); idle ticks fire per elapsed window until data arrives.
     private static async ValueTask<ReadOnlyMemory<byte>?> ReadWithIdleAsync(
         TcpClientConnection connection, TcpMessageReader reader, TimeSpan window, string transportTag,
-        CancellationToken ct) {
+        TcpConnectionLifetime lifetime) {
+        var ct = lifetime.ReceiveToken;
         var read = reader.ReadAsync(ct);
         if (read.IsCompletedSuccessfully) return read.Result;
 
@@ -415,7 +425,7 @@ internal static class TcpConnectionRunner {
             // A cancelled delay can win the race during shutdown — that is teardown, not an idle window.
             ct.ThrowIfCancellationRequested();
             TcpConnectionTelemetry.RecordIdle(transportTag);
-            await connection.Protocol.OnIdleAsync(ct);
+            await connection.Protocol.OnIdleAsync(lifetime.ConnectionToken);
         }
     }
 }

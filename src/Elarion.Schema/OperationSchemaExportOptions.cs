@@ -33,6 +33,13 @@ public sealed record OperationSchemaExportOptions {
     public IPermissionCatalog? PermissionCatalog { get; init; }
 
     /// <summary>
+    /// The sections the registered contributors add to the capability snapshot, exported with the JSON schema of their
+    /// payloads as the vocabulary's <c>sections</c> (ADR-0274). They belong to the host, so the schema of one module lists
+    /// none. Absent or empty, the member is omitted.
+    /// </summary>
+    public IReadOnlyList<ClientSnapshotSection>? SnapshotSections { get; init; }
+
+    /// <summary>
     /// The declared client-event topics (<c>AddElarionClientEvents</c>), exported as the schema's
     /// <c>events</c> block so the TypeScript generator can emit a typed subscription client (ADR-0043).
     /// Absent or empty, the block is omitted and the schema stays byte-identical.

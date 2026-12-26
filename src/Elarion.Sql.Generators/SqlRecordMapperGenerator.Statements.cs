@@ -12,12 +12,13 @@ namespace Elarion.Sql.Generators;
 
 /// <summary>
 /// Described statements (ADR-0159). A statement whose text the build knows is a <b>fixed-text statement</b>: an
-/// interpolated string passed straight to a query or execute method of the SQL tier, made of literal text, values bound
-/// as parameters, and the generated <c>Table</c>, <c>Select</c> and column tokens of a record. The generator registers
-/// those texts for <c>db snapshot</c>, which describes them on the throwaway database and records the descriptions in the
-/// schema snapshot; the build then checks each statement and the record it reads against its description. A statement
-/// composed at run time (a <c>SqlWhere</c>, a <c>SqlOrderBy</c>, a fragment held in a variable) is not described. A
-/// paging call's statement is described as the derived-table read the call runs it in (ADR-0168).
+/// interpolated string passed straight to a query or execute method of the SQL tier (the session's or a statement
+/// batch's), made of literal text, values bound as parameters, and the generated <c>Table</c>, <c>Select</c> and column
+/// tokens of a record. The generator registers those texts for <c>db snapshot</c>, which describes them on the throwaway
+/// database and records the descriptions in the schema snapshot; the build then checks each statement and the record it
+/// reads against its description. A statement composed at run time (a <c>SqlWhere</c>, a <c>SqlOrderBy</c>, a fragment
+/// held in a variable) is not described. A paging call's statement is described as the derived-table read the call runs
+/// it in (ADR-0168).
 /// </summary>
 public sealed partial class SqlRecordMapperGenerator {
     private const string HandlerName = "Elarion.Sql.SqlInterpolatedStringHandler";
@@ -68,12 +69,14 @@ public sealed partial class SqlRecordMapperGenerator {
     // The query and execute methods of the SQL tier whose interpolated statement is described, and their types.
     private static readonly string[] ExecuteMethodNames = [
         "QueryAsync", "QueryFirstOrDefaultAsync", "QuerySingleOrDefaultAsync", "QueryUnbufferedAsync", "ExecuteAsync",
-        "QueryValueAsync", "QueryValueOrDefaultAsync", "QueryValuesAsync", PageOffsetMethod, PageKeysetMethod, PageCountMethod
+        "QueryValueAsync", "QueryValueOrDefaultAsync", "QueryValuesAsync", PageOffsetMethod, PageKeysetMethod, PageCountMethod,
+        // A statement batch's (spec 0103): the session's names without Async.
+        "Query", "QueryFirstOrDefault", "QuerySingleOrDefault", "QueryValue", "QueryValueOrDefault", "QueryValues", "Execute"
     ];
 
     private static readonly string[] ExecuteTypeNames = [
         "Elarion.Sql.SqlSessionExtensions", "Elarion.Sql.SqlDbConnectionExtensions", "Elarion.Sql.SqlWriteExtensions",
-        "Elarion.Sql.SqlPagingExtensions"
+        "Elarion.Sql.SqlPagingExtensions", "Elarion.Sql.SqlBatch"
     ];
 
     // The paging calls of the session (ADR-0168) run their statement as a derived table; the described text is that read,
@@ -626,9 +629,9 @@ public sealed partial class SqlRecordMapperGenerator {
         if (returnsRows == description.Columns.Count > 0) return true;
 
         diagnostics.Add(DiagnosticInfo.Create(QueryAnswerMismatch, location, declared.Label, answer.Display, returnsRows
-            ? "the schema snapshot describes its statement with no result column; answer Task without a result"
+            ? "the schema snapshot describes its statement with no result column; answer " + AnswerNothing
             : "the schema snapshot describes its statement with result columns, which it reads as returning none; "
-              + "answer Task without a result, or write the SQL so it returns the rows"));
+              + "answer " + AnswerNothing + ", or write the SQL so it returns the rows"));
         return false;
     }
 

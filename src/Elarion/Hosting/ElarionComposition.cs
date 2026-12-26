@@ -23,6 +23,8 @@ using Elarion.Scheduling;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Elarion.Hosting;
 
@@ -175,6 +177,13 @@ public static class ElarionComposition {
             sp => new ElarionStartCheck(sp, services, database, checks)));
         services.AddSingleton<ElarionStartCheck>(static sp =>
             sp.GetServices<IHostedService>().OfType<ElarionStartCheck>().First());
+
+        // Second, before everything that needs the database (ADR-0272). SQLite is a file, which is there or not.
+        var limit = elarion.Options<DatabaseStartWaitOptions>().Limit;
+        if (database is { Kind: ElarionDatabaseKind.PostgreSql, ConnectionString: not null } && limit > TimeSpan.Zero)
+            services.Insert(1, ServiceDescriptor.Singleton<IHostedService, DatabaseStartWait>(
+                sp => new DatabaseStartWait(sp.GetService<IDatabaseProbe>(), limit, sp.GetRequiredService<TimeProvider>(),
+                    sp.GetService<ILogger<DatabaseStartWait>>() ?? NullLogger<DatabaseStartWait>.Instance)));
     }
 
     /// <summary>The service each capability needs, and what the host does when it is missing.</summary>

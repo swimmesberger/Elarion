@@ -52,6 +52,18 @@ internal sealed class WebSocketMessageReader : IDisposable {
         }
     }
 
+    /// <summary>The read the caller stopped waiting for, if any. It must have ended before the next read and before
+    /// <see cref="Dispose"/>, because it still writes into the buffer.</summary>
+    public Task PendingRead { get; set; } = Task.CompletedTask;
+
+    /// <summary>Reads and drops everything up to the client's close frame, without a size cap: nothing is kept.</summary>
+    public async Task DiscardToCloseAsync() {
+        ValueWebSocketReceiveResult result;
+        do {
+            result = await _socket.ReceiveAsync(_buffer.AsMemory(), CancellationToken.None);
+        } while (result.MessageType != WebSocketMessageType.Close);
+    }
+
     public void Dispose() {
         var buffer = _buffer;
         _buffer = [];

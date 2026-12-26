@@ -27,6 +27,9 @@ describe("the jobs list", () => {
     expect(error.textContent!.length).toBe(80)
     expect(error.textContent!.endsWith("…")).toBe(true)
     expect(within(rows[2]).getByText("40 % · page 4 of 10")).toBeTruthy()
+    // How long ago the job was enqueued, and when exactly.
+    expect(first.getAllByText(/ago$/).length).toBe(2)
+    expect(first.getAllByText("1 Jun 2026, 14:00").length).toBeGreaterThan(0)
     expect(server.of("jobs.list")[0].params).toEqual({size: 20})
   })
 
@@ -42,7 +45,7 @@ describe("the jobs list", () => {
     const table = await screen.findByRole("table", {name: "Jobs"})
     expect(await within(table).findByText("The mail service is busy.")).toBeTruthy()
     const [, first, second] = within(table).getAllByRole("row")
-    expect(within(first).getByText("Postponed")).toBeTruthy()
+    expect(within(first).getByText("Postponed").className).toContain("text-warning")
     expect(within(second).getByText("Waiting")).toBeTruthy()
   })
 

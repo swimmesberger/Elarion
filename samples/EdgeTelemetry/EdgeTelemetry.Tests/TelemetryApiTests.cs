@@ -36,12 +36,9 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
     private static readonly DateTimeOffset Yesterday = new(DateTimeOffset.UtcNow.Date.AddDays(-1), TimeSpan.Zero);
 
     // The client's side of the wire: the module's generated JSON metadata under the web defaults, which serves a client
-    // as well as the host, and the module's one context, for the generic page envelopes the generator does not describe.
+    // as well as the host.
     private static readonly JsonSerializerOptions Wire =
-        new(JsonSerializerDefaults.Web) {
-            TypeInfoResolver = JsonTypeInfoResolver.Combine(
-                TelemetryJsonContext.Default, TelemetryModuleElarionJsonMetadata.Default)
-        };
+        new(JsonSerializerDefaults.Web) { TypeInfoResolver = TelemetryModuleElarionJsonMetadata.Default };
 
     private static JsonTypeInfo<T> Json<T>() => (JsonTypeInfo<T>)Wire.GetTypeInfo(typeof(T));
 
@@ -192,6 +189,29 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
 
         var differences = await SchemaDrift.CheckAsync(host.Services, snapshot, Ct);
         differences.Should().BeEmpty();
+    }
+
+    // Three reads of one screen in one round trip: each result is its own statement's.
+    [Fact]
+    public async Task DeviceOverview_ReadsTheDeviceItsCountAndItsLatestReadingsTogether() {
+        using var client = await StartAsync();
+        await client.PostAsJsonAsync("/devices", new RegisterDevice.Command("edge-5", "Cellar", DeviceKind.Sensor),
+            Json<RegisterDevice.Command>(), Ct);
+        ReadingInput[] batch = [
+            new() { DeviceId = "edge-5", Metric = "temperature", Value = 11, RecordedAt = DateTimeOffset.UtcNow.AddMinutes(-2) },
+            new() { DeviceId = "edge-5", Metric = "temperature", Value = 12, RecordedAt = DateTimeOffset.UtcNow.AddMinutes(-1) },
+            new() { DeviceId = "edge-5", Metric = "humidity", Value = 70, RecordedAt = DateTimeOffset.UtcNow.AddMinutes(-3) }
+        ];
+        await client.PostAsJsonAsync("/readings", batch, Json<ReadingInput[]>(), Ct);
+
+        var overview = await client.GetFromJsonAsync(
+            "/devices/edge-5/overview", Json<GetDeviceOverview.Response>(), Ct);
+
+        overview!.Device.Name.Should().Be("Cellar");
+        overview.Readings.Should().Be(3);
+        overview.Latest.Select(reading => (reading.Metric, reading.Value)).Should()
+            .Equal(("humidity", 70), ("temperature", 12));
+        (await client.GetAsync("/devices/edge-none/overview", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     // The device registry runs on the generated key statements.

@@ -78,12 +78,15 @@ UNIQUE (upload_id, byte_offset) WHERE upload_id IS NOT NULL
   the store's own, not a nested unit of work, because committing one of those first saves the tracked changes of every
   enlisted EF Core context.
 - **A streaming read** (no transaction open) is one ordered `SELECT` in sequential mode on a connection of its own
-  (ADR-0041). Each row becomes a stream of the reader, so about one row is in memory at a time in both processes. The
-  statement joins `stored_blobs` and checks that the size and hash it read as metadata still hold. If the blob was saved
-  again in between, the read opens again, up to three times. The statement's snapshot keeps the content consistent
-  while it is read. A read closed before its end cancels the statement first: Npgsql reads a result to its end before it
-  releases the connection, so a cancelled download of a large blob would otherwise fetch all of it. In an ambient
-  `TransactionScope` the rest is read, because cancelling would abort that transaction.
+  (ADR-0041), which has read the metadata before. The scope's session is not used, because it would keep its connection
+  until the scope ends: a download would hold one connection while it waits for another, and as many downloads as the
+  pool has connections would wait for each other (corrected 2026-12-26). Each row becomes a stream of the reader, so
+  about one row is in memory at a time in both processes. The statement joins `stored_blobs` and checks that the size
+  and hash it read as metadata still hold. If the blob was saved again in between, the read opens again, up to three
+  times. The statement's snapshot keeps the content consistent while it is read. A read closed before its end cancels
+  the statement first: Npgsql reads a result to its end before it releases the connection, so a cancelled download of a
+  large blob would otherwise fetch all of it. In an ambient `TransactionScope` the rest is read, because cancelling
+  would abort that transaction.
 - **A read inside a transaction** must see the transaction's own writes, so it runs on the session's connection, one
   short statement per row. Between rows the connection is free for the scope's other statements. Each statement uses
   the transaction current when it runs, so the read goes on after a commit. That case is normal: a streamed file

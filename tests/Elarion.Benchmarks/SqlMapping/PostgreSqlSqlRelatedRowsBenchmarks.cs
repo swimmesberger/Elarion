@@ -117,7 +117,7 @@ public class PostgreSqlSqlRelatedRowsBenchmarks {
     [Benchmark]
     [BenchmarkCategory("FindMany")]
     public async Task<List<BenchParentRow>> FindManyDeclared() {
-        return await BenchParentQueries.OfIdsAsync(_db, _ids, CancellationToken.None);
+        return await _db.RunAsync(BenchParentQueries.OfIds(_ids), CancellationToken.None);
     }
 
     [Benchmark(Baseline = true)]
@@ -130,7 +130,7 @@ public class PostgreSqlSqlRelatedRowsBenchmarks {
     [Benchmark]
     [BenchmarkCategory("FindManyTyped")]
     public async Task<List<BenchParentRow>> FindManyTypedDeclared() {
-        return await BenchParentQueries.OfTypedIdsAsync(_db, _typedIds, CancellationToken.None);
+        return await _db.RunAsync(BenchParentQueries.OfTypedIds(_typedIds), CancellationToken.None);
     }
 
     [Benchmark(Baseline = true)]
@@ -196,11 +196,11 @@ public readonly record struct BenchParentId(Guid Value) : ISqlConverter<BenchPar
 
 /// <summary>The declared queries with an array parameter of the related-rows benchmarks (spec 0102).</summary>
 public static partial class BenchParentQueries {
-    private const string OfIds = "SELECT id, name FROM related_parents WHERE id = ANY(@ids) ORDER BY id";
+    private const string OfIdsSql = "SELECT id, name FROM related_parents WHERE id = ANY(@ids) ORDER BY id";
 
-    [SqlQuery(OfIds)]
-    public static partial Task<List<BenchParentRow>> OfIdsAsync(ISqlStatementSession db, Guid[] ids, CancellationToken ct);
+    [SqlQuery(OfIdsSql)]
+    public static partial SqlQuery<List<BenchParentRow>> OfIds(Guid[] ids);
 
-    [SqlQuery(OfIds)]
-    public static partial Task<List<BenchParentRow>> OfTypedIdsAsync(ISqlStatementSession db, BenchParentId[] ids, CancellationToken ct);
+    [SqlQuery(OfIdsSql)]
+    public static partial SqlQuery<List<BenchParentRow>> OfTypedIds(BenchParentId[] ids);
 }

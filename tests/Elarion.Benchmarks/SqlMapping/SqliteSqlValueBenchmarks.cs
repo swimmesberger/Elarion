@@ -40,6 +40,6 @@ public class SqliteSqlValueBenchmarks {
 
     [Benchmark]
     public async Task<long> DeclaredQuery() {
-        return await SqlValueQueries.CountAboveAsync(_db, _threshold, CancellationToken.None);
+        return await _db.RunAsync(SqlValueQueries.CountAbove(_threshold), CancellationToken.None);
     }
 }

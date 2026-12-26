@@ -1,15 +1,17 @@
 // The jobs: the filter of `jobs.list`, the matching jobs newest first a page at a time (keyset paging), and the change
 // of every job of the filter (FR-032). Styling is design tokens and Elarion's components only.
-import {useState, type FormEvent, type ReactNode} from "react"
+import {useState, type FormEvent} from "react"
 import {RefreshCw} from "lucide-react"
-import {Button, DataTable, Input, Label, PageHeader, defineColumns, cn} from "@swimmesberger/elarion-ui"
+import {Button, DataTable, Field, Input, PageHeader, defineColumns, cn} from "@swimmesberger/elarion-ui"
 import {useCanCall, useLabels, useList, ShellLink} from "@swimmesberger/elarion-ui-headless/react"
 import {ManyAtOnce} from "./ManyAtOnce.js"
-import {useJobsClient, type JobFilter, type JobRow} from "./client.js"
+import {useJobsClient} from "./generated/module-client.js"
+import type {JobFilter, JobRow} from "./types.js"
 import {emptyFilterForm, jobStates, toJobFilter, type JobFilterForm} from "./filter.js"
 import {useFollowJobList} from "./follow.js"
-import {isPostponed, progressText, shorten, timeText} from "./format.js"
+import {isPostponed, progressText, shorten} from "./format.js"
 import {Modules} from "./generated/vocabulary.js"
+import {JobTime} from "./JobTime.js"
 import {Sections} from "./sections.js"
 import {StateBadge} from "./StateBadge.js"
 
@@ -46,8 +48,8 @@ export function JobsPage() {
       },
     }),
     c.number("attempts", {label: "jobs.column.attempts", align: "right", className: "tabular-nums"}),
-    c.dateTime("enqueuedAt", {label: "jobs.column.enqueuedAt"}),
-    c.custom("endedAt", {label: "jobs.column.endedAt", cell: (job) => timeText(labels, job.endedAt)}),
+    c.relativeTime("enqueuedAt", {label: "jobs.column.enqueuedAt"}),
+    c.custom("endedAt", {label: "jobs.column.endedAt", cell: (job) => <JobTime value={job.endedAt}/>}),
     c.custom("lastError", {
       label: "jobs.column.lastError",
       className: "max-w-xs text-muted-foreground",
@@ -92,13 +94,13 @@ export function FilterForm({onApply}: { readonly onApply: (filter: JobFilter | u
     onApply(toJobFilter(form, labels.timeZone))
   }
   const text = (part: "name" | "queue" | "key") => (
-    <Field id={`jobs-filter-${part}`} label={labels.t(`jobs.filter.${part}`)}>
-      <Input id={`jobs-filter-${part}`} value={form[part]} onChange={set(part)}/>
+    <Field label={`jobs.filter.${part}`}>
+      {(control) => <Input {...control} value={form[part]} onChange={set(part)}/>}
     </Field>
   )
   const time = (part: "enqueuedFrom" | "enqueuedBefore" | "endedFrom" | "endedBefore") => (
-    <Field id={`jobs-filter-${part}`} label={labels.t(`jobs.filter.${part}`)}>
-      <Input id={`jobs-filter-${part}`} type="datetime-local" value={form[part]} onChange={set(part)}/>
+    <Field label={`jobs.filter.${part}`}>
+      {(control) => <Input {...control} type="datetime-local" value={form[part]} onChange={set(part)}/>}
     </Field>
   )
   return (
@@ -106,16 +108,18 @@ export function FilterForm({onApply}: { readonly onApply: (filter: JobFilter | u
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {text("name")}
         {text("queue")}
-        <Field id="jobs-filter-state" label={labels.t("jobs.filter.state")}>
-          <select
-            id="jobs-filter-state"
-            value={form.state}
-            onChange={set("state")}
-            className="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-          >
-            <option value="">{labels.t("jobs.filter.state.any")}</option>
-            {jobStates.map((state) => <option key={state} value={state}>{labels.t(`jobs.state.${state}`)}</option>)}
-          </select>
+        <Field label="jobs.filter.state">
+          {(control) => (
+            <select
+              {...control}
+              value={form.state}
+              onChange={set("state")}
+              className="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            >
+              <option value="">{labels.t("jobs.filter.state.any")}</option>
+              {jobStates.map((state) => <option key={state} value={state}>{labels.t(`jobs.state.${state}`)}</option>)}
+            </select>
+          )}
         </Field>
         {text("key")}
         {time("enqueuedFrom")}
@@ -140,13 +144,3 @@ export function FilterForm({onApply}: { readonly onApply: (filter: JobFilter | u
     </form>
   )
 }
-
-function Field({id, label, children}: { readonly id: string; readonly label: string; readonly children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      {children}
-    </div>
-  )
-}
-

@@ -14,6 +14,9 @@ export interface ClientSnapshotUser {
   readonly permissions: readonly string[]
 }
 
+/** The sections of the snapshot the schema lists, by name, each with the payload its contributor declares. */
+export type ClientSnapshotSections = Record<never, never>
+
 /** The client-capability snapshot returned by the "elarion.session" operation. */
 export interface ClientSnapshot {
   readonly user: ClientSnapshotUser
@@ -21,12 +24,10 @@ export interface ClientSnapshot {
   readonly flags: Readonly<Record<string, boolean>>
   readonly variants: Readonly<Record<string, string>>
   /**
-   * Application-contributed sections, keyed by section name — whatever the backend's
-   * IClientSnapshotContributor implementations returned. Absent when the host registers none, and a section
-   * whose contributor returned null is absent rather than null. Read one with
-   * `capabilities.getSection<TenantSection>('tenant')`.
+   * The sections the backend's snapshot contributors returned, by name. Absent when the host registers none, and a
+   * section whose contributor returned null is absent rather than null. Read one with `capabilities.getSection(name)`.
    */
-  readonly sections?: Readonly<Record<string, unknown>>
+  readonly sections?: Readonly<Partial<ClientSnapshotSections>>
 }
 
 /** Module names declared by the backend (enabled at schema-export time). */
@@ -157,17 +158,11 @@ export class SessionCapabilities {
   }
 
   /**
-   * Reads an application-contributed section, or `undefined` when the backend contributed none under that
-   * name. The type parameter is an assertion about the contributor's payload — the wire carries no runtime
-   * type information, so declare the section's shape in the app and keep it next to the contributor:
-   *
-   * ```ts
-   * interface TenantSection { readonly name: string; readonly theme: string }
-   * const tenant = capabilities.getSection<TenantSection>('tenant')
-   * ```
+   * Reads a section of the schema, typed as its contributor declares it, or `undefined` when the backend omitted it
+   * for this caller. A contributor that is new to the backend is here once the schema is exported again.
    */
-  getSection<T = unknown>(name: string): T | undefined {
-    return this.snapshot.sections?.[name] as T | undefined
+  getSection<K extends keyof ClientSnapshotSections>(name: K): ClientSnapshotSections[K] | undefined {
+    return this.snapshot.sections?.[name] as ClientSnapshotSections[K] | undefined
   }
 
   /** Resolves a reserved-namespace boolean key (the OpenFeature boolean read). */
@@ -214,7 +209,7 @@ export interface SessionCapabilitiesStore {
   hasRole(role: RoleName | (string & {})): boolean
   isFlagEnabled(name: FlagName | (string & {})): boolean
   getVariant(name: FlagName | (string & {})): string | undefined
-  getSection<T = unknown>(name: string): T | undefined
+  getSection<K extends keyof ClientSnapshotSections>(name: K): ClientSnapshotSections[K] | undefined
 }
 
 /**
@@ -279,8 +274,8 @@ export function createSessionCapabilitiesStore(
     getVariant(name) {
       return current?.getVariant(name)
     },
-    getSection<T = unknown>(name: string) {
-      return current?.getSection<T>(name)
+    getSection(name) {
+      return current?.getSection(name)
     },
   }
 }

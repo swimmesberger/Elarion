@@ -23,5 +23,5 @@ public sealed partial record BookedTime {
     /// command's unit of work, so the time is billed with the invoice, or not at all.
     /// </summary>
     [SqlQuery("UPDATE booked_time SET invoice_id = @invoiceId WHERE client_id = @clientId AND invoice_id IS NULL")]
-    internal static partial Task<int> BillAsync(ISqlStatementSession db, Guid invoiceId, Guid clientId, CancellationToken ct);
+    internal static partial SqlQuery<int> Bill(Guid invoiceId, Guid clientId);
 }

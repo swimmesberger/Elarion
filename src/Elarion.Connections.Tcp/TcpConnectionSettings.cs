@@ -33,6 +33,12 @@ public sealed record TcpConnectionSettings {
     /// <summary>This connection's bounded outbound send capacity (queued plus in-progress).</summary>
     public int? MaxPendingSends { get; init; }
 
+    /// <summary>This connection's limit on how long one physical write may take.</summary>
+    public TimeSpan? SendTimeout { get; init; }
+
+    /// <summary>This connection's limit on how long its end may take.</summary>
+    public TimeSpan? ShutdownGracePeriod { get; init; }
+
     /// <summary>
     /// This connection's TLS policy selected from the peer before any application byte is exchanged. The
     /// policy kind must match the endpoint direction. Set it to override or enable endpoint TLS; there is no

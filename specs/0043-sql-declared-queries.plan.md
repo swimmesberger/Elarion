@@ -12,6 +12,14 @@ How [spec 0043](0043-sql-declared-queries.md) is built. The decision and its rej
 
 ## State
 
+**2026-12-25: the method answers a value.** What a declared query's method answers is a `SqlQuery<T>` that the caller runs
+([ADR-0194](../docs/decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md), point 8). The generator
+writes no body that opens a connection any more: it writes the query's `SqlQueryDefinition<T>` as data, in a nested class
+per query so that a query never called is trimmed, and a method that pairs it with the converted values. The choice of the
+variant, the binding, the notice to listeners and the run are `SqlQueryDefinition` and `SqlQueryExtensions.RunAsync` in
+`Elarion.Sql`. Read "Emitted body" and `SqlDeclaredQueries.Notify` below as the first form. The struct is measured in
+[plan 0103](0103-several-statements-in-one-round-trip.plan.md#measured).
+
 Implemented (2026-12-11). Decisions taken in the implementation, revisable:
 
 - The build-time lexer lives in the generator alone (`LexDeclaredQuery`); the run-time rewrite

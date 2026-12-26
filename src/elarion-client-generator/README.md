@@ -202,7 +202,11 @@ The core client stays framework-neutral, but you can opt into a framework adapte
 npx elarion-client-generator --schema rpc-schema.json --out src/generated --framework tanstack-start
 ```
 
-It exports `createStartRpcApi` — a `createRpcApi` with request-scoped header forwarding pre-wired for SSR (the
+Pass `--framework elarion-ui` with a module's schema to emit `module-client.ts`: `use<Module>Client()`, the module's
+client over the transport of the shell that composes it, bound for `@swimmesberger/elarion-ui-headless` (a peer the UI
+package already has). A schema that names no module is refused.
+
+The TanStack Start adapter exports `createStartRpcApi` — a `createRpcApi` with request-scoped header forwarding pre-wired for SSR (the
 `cookie` by default) — plus the isomorphic headers functions on their own: `forwardRequestHeaders(names)` and
 `forwardRequestCookie`, and for a server entry `ssrStatusFor(error, { classify })` (`401`, `403`, `404`, `503`, with
 the application's own error types mapped by `classify` first) and `withResponseStatus(result, status, headers?)`, which

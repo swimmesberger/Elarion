@@ -5,6 +5,7 @@ using Elarion.DataProtection;
 using Elarion.Devices;
 using Elarion.Devices.PostgreSql;
 using Elarion.Hosting;
+using Elarion.Sql.PostgreSql;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Xunit;
@@ -12,7 +13,7 @@ using Xunit;
 namespace Elarion.Tests.Devices;
 
 /// <summary>
-/// Spec 0101, FR-004 and FR-005: a host that stores device keys and registered nothing to encrypt them with does not
+/// Spec 0101, FR-004 and FR-005: a host that allows device keys and registered nothing to encrypt them with does not
 /// start, in any environment, and the rules for the key ring of protected columns hold for it.
 /// </summary>
 public sealed class DeviceKeyProtectionStartTests {
@@ -27,7 +28,8 @@ public sealed class DeviceKeyProtectionStartTests {
     public async Task AComposedHost_WithoutAProtector_RefusesToStart_WithTheHostsOtherGaps(string environment) {
         var builder = Builder(environment);
         Compose(builder, PostgreSqlDevicesPackageDefaults.Register);
-        builder.Services.AddElarionPostgreSqlDeviceIdentity(); // after AddElarion, as the page shows it
+        builder.Services.AddElarionPostgreSql("Host=127.0.0.1;Port=1;Timeout=1");
+        builder.Services.AddElarionPostgreSqlDevices(static options => options.AllowDeviceKeys = true); // after AddElarion, as the page shows it
 
         using var host = builder.Build();
         var act = () => host.StartAsync(Ct);
@@ -40,7 +42,7 @@ public sealed class DeviceKeyProtectionStartTests {
     [InlineData("Development")]
     public async Task AHostWithoutAddElarion_WithoutAProtector_RefusesToStart(string environment) {
         var builder = Builder(environment);
-        builder.Services.AddElarionPostgreSqlDeviceIdentity();
+        builder.Services.AddElarionPostgreSqlDevices(static options => options.AllowDeviceKeys = true);
 
         using var host = builder.Build();
         var act = () => host.StartAsync(Ct);
@@ -49,12 +51,12 @@ public sealed class DeviceKeyProtectionStartTests {
     }
 
     [Fact]
-    public void TheStore_WithoutAProtector_CannotBeUsed() {
+    public void AKey_WithoutAProtector_CannotBeStoredOrRead() {
         var builder = Builder("Production");
-        builder.Services.AddElarionPostgreSqlDeviceIdentity();
+        builder.Services.AddElarionPostgreSqlDevices(static options => options.AllowDeviceKeys = true);
         using var host = builder.Build();
 
-        var act = () => host.Services.GetRequiredService<IDeviceKeyStore>();
+        var act = () => host.Services.GetRequiredService<DeviceKeyCiphers>().Cipher;
 
         act.Should().Throw<ColumnProtectionException>().WithMessage(Missing);
     }
@@ -63,8 +65,7 @@ public sealed class DeviceKeyProtectionStartTests {
     public async Task AHostWithAnotherKeyStore_IsNotChecked() {
         var builder = Builder("Production");
         Compose(builder, PostgreSqlDevicesPackageDefaults.Register);
-        builder.Services.AddElarionDeviceIdentity();
-        builder.Services.AddElarionInMemoryDeviceIdentityStores();
+        builder.Services.AddElarionInMemoryDevices(static options => options.AllowDeviceKeys = true);
 
         using var host = builder.Build();
         await host.StartAsync(Ct);
@@ -78,13 +79,27 @@ public sealed class DeviceKeyProtectionStartTests {
             PostgreSqlDevicesPackageDefaults.Register(elarion);
             DataProtectionPackageDefaults.Register(elarion);
         });
-        builder.Services.AddElarionPostgreSqlDeviceIdentity();
+        builder.Services.AddElarionPostgreSqlDevices(static options => options.AllowDeviceKeys = true);
         builder.Services.AddElarionColumnProtection();
 
         using var host = builder.Build();
         var act = () => host.StartAsync(Ct);
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*persisted Data Protection key ring*");
+    }
+
+    // Spec 0111, FR-034.
+    [Fact]
+    public async Task AHostWithoutDeviceKeys_NeedsNoProtector() {
+        var builder = Builder("Production");
+        Compose(builder, PostgreSqlDevicesPackageDefaults.Register);
+        // Nobody listens there: whether keys are stored is not known, which is no reason not to start.
+        builder.Services.AddElarionPostgreSql("Host=127.0.0.1;Port=1;Timeout=1");
+        builder.Services.AddElarionPostgreSqlDevices();
+
+        using var host = builder.Build();
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
     }
 
     private static HostApplicationBuilder Builder(string environment) {

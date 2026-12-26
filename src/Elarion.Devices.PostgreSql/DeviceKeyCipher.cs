@@ -11,8 +11,8 @@ namespace Elarion.Devices.PostgreSql;
 internal sealed class DeviceKeyCipher(IColumnProtector protector) {
     /// <summary>What a host without a protector is told when it starts, and when it uses the store.</summary>
     public const string MissingProtector =
-        "Device keys are stored encrypted, and no IColumnProtector is registered: reference Elarion.DataProtection and "
-        + "call AddElarionColumnProtection(), or register an IColumnProtector.";
+        "DeviceOptions.AllowDeviceKeys is set, device keys are stored encrypted, and no IColumnProtector is registered: "
+        + "reference Elarion.DataProtection and call AddElarionColumnProtection(), or register an IColumnProtector.";
 
     /// <summary>The root of the purpose a key is protected for.</summary>
     public const string PurposePrefix = "elarion.devices.key";

@@ -56,7 +56,7 @@ public class PostgreSqlSqlValueBenchmarks {
 
     [Benchmark]
     public async Task<long> DeclaredQuery() {
-        return await SqlValueQueries.CountAboveAsync(_db, _threshold, CancellationToken.None);
+        return await _db.RunAsync(SqlValueQueries.CountAbove(_threshold), CancellationToken.None);
     }
 
     [Benchmark]
@@ -69,5 +69,5 @@ public class PostgreSqlSqlValueBenchmarks {
 /// <summary>The value the benchmarks read, as a declared query answers it (spec 0047).</summary>
 public static partial class SqlValueQueries {
     [SqlQuery("SELECT count(*) FROM value_rows WHERE quantity > @threshold")]
-    public static partial Task<long> CountAboveAsync(ISqlStatementSession db, int threshold, CancellationToken ct);
+    public static partial SqlQuery<long> CountAbove(int threshold);
 }

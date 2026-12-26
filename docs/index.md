@@ -14,6 +14,7 @@ okf_version: "0.2"
 * [The SQL tier as the main path](sql-tier.md) - proposed direction: what an application loses today when it leaves EF Core for the generated SQL tier, measured against what other frameworks chose and against a survey of nine applications built on the framework; nine gaps in build order (among them a store per tenant and archive tables in place of a deleted flag), the answers that follow, and the one invariant of ADR-0058 to reword.
 * [Durable work](durable-work.md) - proposed direction: a command handler that runs later as a durable job on the application's PostgreSQL or SQLite, and workflows whose named steps are such handlers; what nineteen other projects contributed, what was rejected, and the build order.
 * [Consolidation: persistence, data ownership, packages](consolidation.md) - proposed direction: three places with more than one way to do one thing, what each costs, and a target for each: EF Core as a closed adapter on the SQL session, one writing module per table checked in SQL text and held by PostgreSQL grants, stores that register by use in about 71 packages instead of 87; with the order and what has to happen before the next release.
+* [Devices](devices.md) - direction, two of seven slices built: a device becomes a row Elarion knows, with a kind, a credential, a state, a configuration, commands and a history, reachable over a link or by polling, with an operator's page and firmware updates; the decisions, what stays the application's, what was rejected, and seven slices in build order.
 * [Decisions](decisions/index.md) - the architecture decision records and their format.
 * [Glossary](../GLOSSARY.md) - the framework's terms with the words to avoid; at the repository root, where the domain-modeling skills look.
 * [Specifications](../specs/README.md) - the spec format; one file per feature next to it.
@@ -77,6 +78,7 @@ okf_version: "0.2"
 * [How the mature PostgreSQL queues are built](research/2026-12-25-how-postgresql-queues-are-built.md) - tables, claims, dead rows, leases and incidents of Solid Queue, GoodJob, Graphile Worker, pg-boss, Hatchet and others, and whether they separate the queue from the job
 * [Typed APIs for a durable queue and a durable log](research/2026-12-25-apis-for-queues-and-logs.md) - how .NET and other frameworks declare messages, consumers, batches and tests, the mistakes each shape allows, and a proposal in C#
 * [A snapshot as a reader's position](research/2026-12-25-a-snapshot-as-a-readers-position.md) - where it loses entries, what a restored dump does to it, a sequencer as the rival, partitions, locks, and the rule for handing a failing key to a queue
+* [SocketCluster's wire protocol](research/2026-12-24-socketcluster-protocol.md) - what SocketCluster 21 offers, its WebSocket protocol message by message and where its server differs from its document, how each part maps onto connections, operations and client events, and why Elarion should not ship it; input for ADR-0053.
 
 # Published documentation
 

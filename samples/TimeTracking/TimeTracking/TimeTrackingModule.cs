@@ -50,13 +50,12 @@ internal sealed partial class Timesheet(ISqlSession db) : ITimesheet {
     }
 
     public async Task<IReadOnlyList<TimeEntry>> EntriesOfAsync(string person, CancellationToken cancellationToken) {
-        var rows = await EntriesAsync(db, person, cancellationToken);
+        var rows = await db.RunAsync(Entries(person), cancellationToken);
         return rows.ConvertAll(static row => row.ToEntry());
     }
 
     [SqlQuery("SELECT id, person, project, hours FROM time_tracking.time_entries WHERE person = @person ORDER BY id")]
-    private static partial Task<List<TimeEntryRow>> EntriesAsync(
-        ISqlStatementSession db, string person, CancellationToken ct);
+    private static partial SqlQuery<List<TimeEntryRow>> Entries(string person);
 }
 
 /// <summary>

@@ -436,9 +436,9 @@ const capabilityGroups: CapabilityGroup[] = [
         href: '/docs/capabilities/connections',
       },
       {
-        name: 'Device identity',
-        desc: 'Single-use pairing, key rotation, and constant-time HMAC handshakes for device links.',
-        tag: 'HmacChallengeVerifier',
+        name: 'Devices',
+        desc: 'Your own hardware as rows: paired with a code, blocked or retired by an operator, signed in with a token.',
+        tag: 'IDevices',
         href: '/docs/capabilities/devices',
       },
       {

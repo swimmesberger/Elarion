@@ -1,13 +1,13 @@
 ---
 title: Commands
-description: The commands an application runs with dotnet run -- (composition, db migrate, db status, db snapshot, db dump, db reset, db seed, db drop-stream, db baseline, jobs status, migration add), their options, the tenant they act on under a store per tenant, and their exit codes.
+description: The commands an application runs with dotnet run -- (composition, health, db migrate, db status, db snapshot, db dump, db reset, db seed, db drop-stream, db baseline, jobs status, migration add), their options, the tenant they act on under a store per tenant, and their exit codes.
 ---
 
 The commands run inside the application
 ([ADR-0150](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md),
 [ADR-0163](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0163-module-tooling.md)).
-Elarion core provides the entry and the `composition` command; `Elarion.Migrations` adds the database commands
-(`db …`, `migration add`) when the host calls `AddElarionMigrations`. The host enables them with one line after its
+Elarion core provides the entry and the `composition` command, `Elarion.AspNetCore` the command `health`, and
+`Elarion.Migrations` adds the database commands (`db …`, `migration add`) when the host calls `AddElarionMigrations`. The host enables them with one line after its
 registrations and before it builds:
 
 ```csharp
@@ -25,10 +25,10 @@ return 0;
 ```
 
 `RunElarionCommandAsync(this IHostApplicationBuilder, string[] args, CancellationToken)`, in the
-`Microsoft.Extensions.Hosting` namespace, runs a command when the first argument names one (`composition`, `db`,
-`migration`, `jobs`) and returns its exit code; for any other arguments it returns `null`. A database command builds its own
+`Microsoft.Extensions.Hosting` namespace, runs a command when the first argument names one (`composition`,
+`health`, `db`, `migration`, `jobs`) and returns its exit code; for any other arguments it returns `null`. A database command builds its own
 service provider from a copy of the builder's registrations and starts no hosted service, so `ApplyOnStartup` does
-not matter to it; `composition` builds none. Output goes to standard output. Run a command with
+not matter to it; `composition` and `health` build none. Output goes to standard output. Run a command with
 `dotnet run -- <command>`, or with the published executable: `./MyApp db status`.
 
 A package adds commands of its own by registering an `IElarionCommand` (`Elarion.Abstractions.Hosting`): the groups
@@ -90,6 +90,27 @@ dotnet run -- composition
 Writes the [composition document](/docs/capabilities/hosting#the-composition-document): what the host composes, for
 the tool that deploys it. It reads the host's registrations, builds no service provider and opens no database, so it
 runs in a pipeline without infrastructure. Exit code 1 when the host is not composed with `AddElarion`.
+
+## health
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--address <url>` | from the settings | The whole address of the health, its path included, in place of the one the settings name |
+
+```bash
+./MyApp health
+# Healthy
+```
+
+Asks the running server for its [health](/docs/capabilities/hosting#health) and ends with 0 when it is healthy, for a
+container image without a shell or `curl`. Exit code 1 says that the server is not healthy, answers something else, or
+does not answer within five seconds.
+
+Run it with the settings of the server, as a container's health check does. It reads the address where the server reads it:
+`Kestrel:Endpoints`, `urls` (`ASPNETCORE_URLS`, `--urls`), `http_ports` and `https_ports`, else `http://localhost:5000`. It
+asks over HTTP when the server has both, on the loopback when the server listens on every interface, and sends a host name
+that `AllowedHosts` accepts. Name the address when the server sets its own in code, serves the health below another path,
+or listens on a socket file only.
 
 ## db migrate
 

@@ -35,7 +35,7 @@ public sealed partial class ExportInvoices(IJobContext job, IHandlerSender sende
     public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
         var cursor = await job.LoadAsync<ExportCursor>(ct) ?? ExportCursor.Start; // where the last attempt stopped
         var (from, to) = WriteExportPage.YearOf(command.Year);
-        var total = await CountAsync(db, command.ClientId, from, to, ct);
+        var total = await db.RunAsync(Count(command.ClientId, from, to), ct);
         var pages = Math.Max(1, (int)((total + WriteExportPage.PageSize - 1) / WriteExportPage.PageSize));
 
         while (true) {
@@ -56,6 +56,5 @@ public sealed partial class ExportInvoices(IJobContext job, IHandlerSender sende
         SELECT count(*) FROM invoices
         WHERE client_id = @clientId AND created_at >= @from AND created_at < @to
         """)]
-    private static partial Task<long> CountAsync(
-        ISqlStatementSession db, Guid clientId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct);
+    private static partial SqlQuery<long> Count(Guid clientId, DateTimeOffset from, DateTimeOffset to);
 }

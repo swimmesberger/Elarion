@@ -28,7 +28,9 @@ public sealed class ConnectionSimulationUtilitiesTests {
 
         (await connection.InvokeAsync<string, string>("start", "now", ct: ct)).Should().Be("start:now:ack");
 
-        connection.Close();
+        await connection.CloseAsync(ClientConnectionCloseReason.Revoked, ct);
+        await connection.CloseAsync(ClientConnectionCloseReason.Replaced, ct);
+        connection.CloseReason.Should().Be(ClientConnectionCloseReason.Revoked);
         var send = async () => await connection.SendAsync("late", new object(), ct);
         await send.Should().ThrowAsync<ClientConnectionClosedException>();
     }
@@ -43,7 +45,7 @@ public sealed class ConnectionSimulationUtilitiesTests {
         await registry.RegisterAsync(connection, ct);
 
         registry.GetForPrincipal("dev-2").Should().ContainSingle().Which.Should().BeSameAs(connection);
-        await registry.UnregisterAsync(connection.Connection.ConnectionId, ct);
+        await registry.UnregisterAsync(connection.Connection.ConnectionId, ClientConnectionEnd.ByClient, ct);
         registry.Connections.Should().BeEmpty();
     }
 

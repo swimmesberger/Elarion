@@ -62,6 +62,20 @@ public sealed class SqlPostgreSqlServiceCollectionExtensionsTests {
         scope.ServiceProvider.GetRequiredService<ISqlSession>().Should().NotBeNull();
     }
 
+    // Without it a statement batch would still answer, one round trip per statement (ADR-0263).
+    [Fact]
+    public async Task AddElarionPostgreSql_GivesEverySessionTheBatchDriver() {
+        var services = new ServiceCollection();
+        services.AddElarionPostgreSql(ConnectionString);
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+
+        provider.GetRequiredService<ISqlDatabase>().BatchDriver.Should().BeSameAs(PostgreSqlBatchDriver.Instance);
+        provider.GetRequiredService<ISqlCatalogDatabase>().BatchDriver.Should().BeSameAs(PostgreSqlBatchDriver.Instance);
+        scope.ServiceProvider.GetRequiredService<ISqlSession>().BatchDriver
+            .Should().BeSameAs(PostgreSqlBatchDriver.Instance);
+    }
+
     [Fact]
     public void AddElarionPostgreSql_InstanceOverload_WrapsTheGivenSource() {
         var dataSource = NpgsqlDataSource.Create(ConnectionString);

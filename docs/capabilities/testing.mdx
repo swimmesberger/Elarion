@@ -20,9 +20,9 @@ packages give it what Rails, Laravel, Django and Ecto give theirs
 
 | Package | What it holds |
 | --- | --- |
-| `Elarion.Testing` | The concurrent test call, `ConcurrentCalls`. Depends on `Elarion.Abstractions` only. |
+| `Elarion.Testing` | The concurrent test call, `ConcurrentCalls`, and the [host as a process](#the-published-host): `ElarionHostProcess`, `CallOperationAsync` and `TestIdentityProxy`. Depends on `Elarion.Abstractions` only. |
 | `Elarion.Testing.Sql` | The fixture (`ElarionTestFixture`), the test scope, the database pool, the SQLite test server and the statement log. Provider-neutral; no container library. |
-| `Elarion.Testing.PostgreSql` | `PostgreSqlTestServer`: a PostgreSQL container through Testcontainers, or a server the run names. |
+| `Elarion.Testing.PostgreSql` | `PostgreSqlTestServer`: a PostgreSQL container through Testcontainers, or a server the run names. `PostgreSqlTestRelay`: a connection to it that a test can cut and freeze. |
 | `Elarion.Testing.AspNetCore` | The web fixture (`ElarionWebTestFixture`): a host composed on a `WebApplicationBuilder`, served in memory, with HTTP clients that call as a given user. |
 
 All four are referenced by test projects only, and none depends on a test framework: the fixture's
@@ -427,6 +427,58 @@ deliveries.Should().OnlyContain(delivery => delivery.Error == null);
 `ConcurrentCalls` (`Elarion.Testing`) sends a command many times at once and returns every result, so "one succeeds,
 the others conflict" is one assertion; see
 [Concurrent commands](/docs/concepts/persistence-and-transactions#concurrent-commands). Pass it `host.Services`.
+
+## The published host
+
+A host inside the test's process shows what handlers do. Whether the published Native AOT executable works, takes its
+settings from the environment, waits for its database and says whether it is healthy shows only the executable itself.
+`ElarionHostProcess` (`Elarion.Testing`) starts it as an operator does:
+
+```csharp
+await using var database = await PostgreSqlTestServer.Default.LeaseAsync("published", ct);
+using var proxy = new TestIdentityProxy();
+await using var host = ElarionHostProcess.Start(new ElarionHostProcessOptions {
+    Executable = Environment.GetEnvironmentVariable("PUBLISHED_HOST") ?? "Orders.Api",
+    Settings = new Dictionary<string, string?>(proxy.Settings) {
+        ["ConnectionStrings:Orders"] = database.Database.ConnectionString
+    }
+});
+await host.WaitForHealthAsync(ct);
+
+proxy.SignIn(host.Client, new TestIdentity { Subject = "ada", Roles = ["admin"] });
+var (status, order) = await host.Client.CallOperationAsync("orders.place", new { sku = "A-1" }, ct);
+```
+
+- **The executable.** A relative path is taken from the test's output folder: reference the host's project, and the build
+  copies its executable there. In a pipeline, publish first and hand the tests the absolute path, so that the same tests
+  run against what is deployed. `RunAlone` copies the executable alone into an empty folder, which proves that it needs
+  no file beside it.
+- **The settings** are named by their configuration keys. `null` takes away what the developer has in the environment.
+- **The waits** `WaitForHealthAsync`, `WaitForLogAsync` and `WaitForExitAsync` last 30 seconds at most (`Patience`) and
+  fail with the server's log, at once when the server has ended. The health is
+  [`MapElarionHealth()`](/docs/capabilities/hosting#health); `HealthPath` names another.
+- **Commands.** `host.RunCommandAsync(["health"], ct)` runs the executable again with the settings of this server and
+  returns the exit code and both outputs; `ElarionHostProcess.RunAsync` runs a command without a server.
+- **Several at once.** Every server has a port of its own, and disposing ends it with everything it started. A host that
+  sets its addresses in code or under `Kestrel:Endpoints` does not listen there.
+
+`TestIdentityProxy` stands in for the reverse proxy of a host with
+[proxy identity](/docs/capabilities/proxy-identity). It signs identities with a key of its own, publishes the key, and
+offers the settings that make the host trust it. `ValidFor`, `IsForAnotherApplication` and `IsSignedWithAnotherKey` make
+the identities a host has to refuse. `CallOperationAsync` works with any `HttpClient` of an Elarion host, one in the
+test's process too.
+
+`PostgreSqlTestRelay` (`Elarion.Testing.PostgreSql`) stands between one application and its database, so a test takes the
+database away without touching the server the other tests use:
+
+```csharp
+await using var relay = new PostgreSqlTestRelay(database.Database.ConnectionString);
+// … start the host with relay.ConnectionString …
+relay.Cut();       // down: open connections break, new ones are refused
+await host.WaitForHealthAsync(HttpStatusCode.ServiceUnavailable, ct);
+relay.Freeze();    // hangs: connections stay open, and nothing passes
+relay.Restore();   // back: what was held arrives
+```
 
 ## What it deliberately is not
 

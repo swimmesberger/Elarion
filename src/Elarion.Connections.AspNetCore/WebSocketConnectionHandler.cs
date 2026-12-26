@@ -7,9 +7,9 @@ namespace Elarion.Connections.AspNetCore;
 /// </summary>
 /// <remarks>
 /// The handler serves every connection on its endpoint concurrently, so it holds no per-connection
-/// state — that is what the session is for. Returning <see langword="null"/> rejects the upgrade request
-/// with <c>403 Forbidden</c> before the socket is accepted: the place for binding-configuration denial
-/// ("no device is provisioned for this route"). Register the concrete handler in DI (singleton for
+/// state — that is what the session is for. Returning <see cref="WebSocketConnectionAdmission.Refuse"/> answers the
+/// upgrade request with a status before the socket is accepted: the place for a missing sign-in, a used-up
+/// quota or binding-configuration denial ("no device is provisioned for this route"). Register the concrete handler in DI (singleton for
 /// stateless handlers; scoped works too — for a WebSocket, the request scope lives as long as the
 /// connection).
 /// </remarks>
@@ -19,11 +19,11 @@ public abstract class WebSocketConnectionHandler {
     /// accepted</b> — so the session's keep-alive interval and size cap govern the handshake too. This is
     /// the binding-configuration lookup point: resolve the peer's configuration from route values, query,
     /// or headers (which may be asynchronous) and hand what the session needs to its constructor.
-    /// <see langword="null"/> rejects the request.
+    /// A session is returned as it is; <see cref="WebSocketConnectionAdmission.Refuse"/> refuses the request.
     /// </summary>
     /// <param name="context">The upgrade request (route values, query, headers, user).</param>
     /// <param name="ct">Aborted when the client disconnects first.</param>
-    public abstract ValueTask<WebSocketConnectionSession?> CreateSessionAsync(
+    public abstract ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(
         Microsoft.AspNetCore.Http.HttpContext context, CancellationToken ct);
 }
 

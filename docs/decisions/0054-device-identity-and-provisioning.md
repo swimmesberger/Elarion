@@ -9,6 +9,8 @@ status: stable
 - Status: Accepted (2026-07-13 — originally Proposed as deferred; implemented as `Elarion.Devices` +
   `Elarion.Devices.EntityFrameworkCore` ahead of the first gateway port)
 - Date: 2026-07-13
+- Amended by: [ADR-0269](0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md)
+  (the device row, one store in the caller's unit of work, the device token)
 - Related: [ADR-0053](0053-bidirectional-client-connections.md) (the handshake seam this mounts on),
   [ADR-0013](0013-resource-and-data-level-authorization.md) (grants stay the human-authorization tier),
   the AGENTS.md Guid convention (capability values are v4/CSPRNG, never v7).

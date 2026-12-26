@@ -26,7 +26,7 @@ public sealed partial class WriteExportPage(ISqlSession db, IJobContext job)
 
     public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
         var (from, to) = YearOf(command.Year);
-        var invoices = await PageAsync(db, command.ClientId, from, to, command.After.LastInvoiceId, PageSize, ct);
+        var invoices = await db.RunAsync(Page(command.ClientId, from, to, command.After.LastInvoiceId, PageSize), ct);
         if (invoices.Count == 0) return new Response(0, command.After);
 
         var page = command.After.Page + 1;
@@ -59,6 +59,6 @@ public sealed partial class WriteExportPage(ISqlSession db, IJobContext job)
         ORDER BY id
         LIMIT @limit
         """)]
-    private static partial Task<List<Invoice>> PageAsync(ISqlStatementSession db, Guid clientId, DateTimeOffset from,
-        DateTimeOffset to, Guid after, int limit, CancellationToken ct);
+    private static partial SqlQuery<List<Invoice>> Page(
+        Guid clientId, DateTimeOffset from, DateTimeOffset to, Guid after, int limit);
 }

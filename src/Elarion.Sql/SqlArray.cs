@@ -25,7 +25,8 @@ namespace Elarion.Sql;
 /// </para>
 /// <para>
 /// A value type, so wrapping a collection allocates nothing beyond the materialized array: an existing
-/// <c>T[]</c> is bound by reference (do not mutate it until the statement has executed), and any other
+/// <c>T[]</c> is bound by reference (do not mutate it until the statement has executed, or wrap a copy,
+/// <c>SqlArray.Of(ids.ToArray())</c>), and any other
 /// sequence is copied into a new array once, when the wrapper is created.
 /// </para>
 /// </remarks>

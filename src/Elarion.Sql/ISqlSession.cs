@@ -27,11 +27,18 @@ public interface ISqlStatementSession : IAsyncDisposable {
     /// <summary>
     /// The tenant context the session's statements of <see cref="SqlTenantScopedAttribute">[SqlTenantScoped]</see>
     /// records are scoped to (ADR-0190): the scope's <see cref="ITenantContext"/> on the scoped session, the one given to
-    /// <see cref="SqlConnectionSessionExtensions.AsSqlSession(DbConnection, DbTransaction?, ITenantContext?)"/>, and
+    /// <see cref="SqlConnectionSessionExtensions.AsSqlSession(DbConnection, DbTransaction?, ITenantContext?, ISqlBatchDriver?)"/>, and
     /// <see langword="null"/> on a one-shot session, where such a statement throws
     /// <see cref="TenantScopeViolationException"/>.
     /// </summary>
     ITenantContext? TenantContext => null;
+
+    /// <summary>
+    /// What tells a <see cref="SqlBatch"/> which of its statements are complete, so that it is sent in one round trip: that
+    /// of the <see cref="ISqlDatabase"/> the session was opened on. With <see langword="null"/> the statements run one after
+    /// another.
+    /// </summary>
+    ISqlBatchDriver? BatchDriver => null;
 }
 
 /// <summary>

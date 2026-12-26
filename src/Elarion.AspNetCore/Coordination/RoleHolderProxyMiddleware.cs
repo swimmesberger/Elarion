@@ -1,3 +1,4 @@
+using System.Net;
 using Elarion.Abstractions.Coordination;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -10,7 +11,8 @@ namespace Elarion.AspNetCore;
 /// fleet works out of the box: the holder serves locally, every other instance transparently proxies.
 /// Nothing executes locally on the proxy path (the decision is made before routing), so there is no
 /// double-execution hazard; the original request — auth headers included — replays verbatim against
-/// the same application on the holder.
+/// the same application on the holder. A WebSocket handshake is forwarded like any request, and the socket
+/// then runs through this instance (<see cref="WebSocketTunnel"/>).
 /// </summary>
 internal readonly record struct RoleHolderTarget(string Role, bool IsHeld, string? CurrentHolderAddress);
 
@@ -34,7 +36,7 @@ internal sealed class RoleHolderProxyMiddleware {
     /// How long the proxy waits for the holder's response <em>headers</em> (connect + send + first response
     /// bytes). Generous — the holder runs real handlers — but bounded, so a black-holed holder surfaces as the
     /// documented 503 instead of an indefinite hang. Only time-to-headers is bounded; a streaming body (SSE)
-    /// flows for as long as the caller stays connected.
+    /// flows, and a WebSocket stays open, for as long as the caller stays connected.
     /// </summary>
     public static readonly TimeSpan DefaultResponseHeadersTimeout = TimeSpan.FromSeconds(30);
 
@@ -127,6 +129,7 @@ internal sealed class RoleHolderProxyMiddleware {
             address.TrimEnd('/') + request.PathBase + request.Path + request.QueryString,
             UriKind.Absolute);
 
+        var isWebSocket = WebSocketTunnel.IsHandshake(context);
         using var upstreamRequest = new HttpRequestMessage(new HttpMethod(request.Method), targetUri);
         if (request.ContentLength > 0 || request.Headers.ContainsKey("Transfer-Encoding"))
             upstreamRequest.Content = new StreamContent(request.Body);
@@ -141,6 +144,7 @@ internal sealed class RoleHolderProxyMiddleware {
         }
 
         upstreamRequest.Headers.TryAddWithoutValidation(ProxiedHeaderName, role);
+        if (isWebSocket) WebSocketTunnel.PrepareRequest(context, upstreamRequest);
 
         HttpResponseMessage upstreamResponse;
         // Bounds time-to-response-headers (SocketsHttpHandler has no such knob and HttpMessageInvoker no default
@@ -179,6 +183,11 @@ internal sealed class RoleHolderProxyMiddleware {
         }
 
         using (upstreamResponse) {
+            if (isWebSocket && WebSocketTunnel.IsMisleadingSuccess(context, upstreamResponse)) {
+                context.Response.StatusCode = StatusCodes.Status502BadGateway;
+                return;
+            }
+
             context.Response.StatusCode = (int)upstreamResponse.StatusCode;
             var responseNominated = upstreamResponse.Headers.TryGetValues("Connection", out var connectionValues)
                 ? NominatedConnectionHeaders(connectionValues)
@@ -186,6 +195,11 @@ internal sealed class RoleHolderProxyMiddleware {
             foreach (var header in upstreamResponse.Headers.Concat(upstreamResponse.Content.Headers))
                 if (!IsHopByHop(header.Key, responseNominated))
                     context.Response.Headers[header.Key] = header.Value.ToArray();
+
+            if (isWebSocket && upstreamResponse.StatusCode == HttpStatusCode.SwitchingProtocols) {
+                await WebSocketTunnel.RunAsync(context, upstreamResponse);
+                return;
+            }
 
             // Copy with a flush per read so streaming responses (SSE) flow through instead of pooling
             // in buffers. Only the proxy path pays this; the holder serves directly.

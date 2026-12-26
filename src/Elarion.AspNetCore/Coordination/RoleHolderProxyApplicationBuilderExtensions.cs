@@ -99,6 +99,10 @@ public static class RoleHolderProxyApplicationBuilderExtensions {
     /// <c>503 + Retry-After</c> — the proxy never retries, queues, or forwards more than one hop.
     /// Every instance must advertise an address (<c>AddElarionInstanceAddress()</c> or
     /// <c>RoleLeaseOptions.AdvertisedAddress</c>).
+    /// <para>
+    /// WebSockets are forwarded as well, over HTTP/1.1 and HTTP/2, and an open socket stays with the
+    /// instance that accepted it when the role moves.
+    /// </para>
     /// </remarks>
     public static IApplicationBuilder UseElarionRoleHolderProxy(
         this IApplicationBuilder app,

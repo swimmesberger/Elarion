@@ -21,7 +21,7 @@ public sealed partial class GetLatestReading(ISqlSession db)
     public sealed record Query(string DeviceId, string Metric) : IQuery;
 
     public async ValueTask<Result<ReadingRow>> HandleAsync(Query query, CancellationToken ct) {
-        var reading = await LatestAsync(db, query.DeviceId, query.Metric, ct);
+        var reading = await db.RunAsync(Latest(query.DeviceId, query.Metric), ct);
 
         return reading is null
             ? AppError.NotFound($"No '{query.Metric}' reading for device '{query.DeviceId}'.")
@@ -33,6 +33,5 @@ public sealed partial class GetLatestReading(ISqlSession db)
         WHERE device_id = @deviceId AND metric = @metric
         ORDER BY recorded_at DESC LIMIT 1
         """)]
-    private static partial Task<ReadingRow?> LatestAsync(
-        ISqlStatementSession db, string deviceId, string metric, CancellationToken ct);
+    private static partial SqlQuery<ReadingRow?> Latest(string deviceId, string metric);
 }

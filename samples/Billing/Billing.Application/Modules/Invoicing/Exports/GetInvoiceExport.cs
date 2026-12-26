@@ -21,10 +21,10 @@ public sealed partial class GetInvoiceExport(ISqlSession db, ICurrentUser user)
         if (export is null || export.OwnerId != user.UserId) return new InvoiceExportNotFound(query.ExportId);
         if (export.CompletedAt is null) return new Response(export.Id, export.Year, null, null);
 
-        var pages = await PagesAsync(db, export.Id, ct);
+        var pages = await db.RunAsync(Pages(export.Id), ct);
         return new Response(export.Id, export.Year, export.CompletedAt, string.Concat(pages.Select(static p => p.Csv)));
     }
 
     [SqlQuery("SELECT export_id, page, lines, csv FROM invoice_export_pages WHERE export_id = @exportId ORDER BY page")]
-    private static partial Task<List<InvoiceExportPage>> PagesAsync(ISqlStatementSession db, Guid exportId, CancellationToken ct);
+    private static partial SqlQuery<List<InvoiceExportPage>> Pages(Guid exportId);
 }

@@ -20,7 +20,7 @@ internal sealed class ClientBookingTargets(ISqlSession db, ICurrentUser user) : 
         CancellationToken cancellationToken) {
         // The clients list's own search: the name or number starts with the text, ignoring case.
         var prefix = text is null ? null : ListClients.Prefix(text);
-        var clients = await ListClients.OfOwnerAsync(db, user.UserId, prefix, cancellationToken);
+        var clients = await db.RunAsync(ListClients.OfOwner(user.UserId, prefix), cancellationToken);
         return [.. clients.Take(limit).Select(Target)];
     }
 

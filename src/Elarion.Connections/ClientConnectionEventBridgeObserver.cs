@@ -15,8 +15,9 @@ internal sealed class ClientConnectionEventBridgeObserver(ClientConnectionEventB
         return bridge.OnConnectedAsync(connection, ct);
     }
 
-    public ValueTask OnDisconnectedAsync(ClientConnection connection, CancellationToken ct = default) {
-        return bridge.OnDisconnectedAsync(connection, ct);
+    public ValueTask OnDisconnectedAsync(ClientConnection connection, ClientConnectionEnd end,
+        CancellationToken ct = default) {
+        return bridge.OnDisconnectedAsync(connection, end, ct);
     }
 
     public ValueTask OnIdentityPromotedAsync(

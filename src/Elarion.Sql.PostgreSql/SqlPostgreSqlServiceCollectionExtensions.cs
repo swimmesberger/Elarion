@@ -195,6 +195,8 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         // The access tier's provider wraps the same NpgsqlDataSource (an upcast to DbDataSource); the migration
         // factory captures it and the advisory-lock key. Both draw from the one core source.
         services.AddElarionSqlDatabase(sp => sp.GetRequiredService<NpgsqlDataSource>());
+        // What lets a statement batch on these sessions go out in one round trip (ADR-0263).
+        services.TryAddSingleton<ISqlBatchDriver>(PostgreSqlBatchDriver.Instance);
         services.TryAddSingleton<IMigrationDatabaseFactory>(sp => {
             var dataSource = sp.GetRequiredService<NpgsqlDataSource>();
             // A data source the application handed over has no connection string of the framework's to connect as the

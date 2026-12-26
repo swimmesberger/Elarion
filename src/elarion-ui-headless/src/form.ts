@@ -2,6 +2,7 @@
 // client validation messages from the generated request schema. A framework-free store like the command's; the
 // React hook joins the two, so a field shows its client message once it was left or the form submitted, and the
 // server's message for it until the person changes it.
+import type {Labels} from "./labels.js"
 import {getPath, requiredMembers, setPath, validateWithSchema, type FieldErrors, type StandardSchemaLike} from "./schema.js"
 
 /** What a form shows. */
@@ -22,6 +23,8 @@ export interface FormOptions<V> {
   readonly initialValues: V
   /** The request schema; without one, nothing is validated on the client and nothing is marked required. */
   readonly schema?: StandardSchemaLike
+  /** The labels that word the client validation messages, read at each validation; the schema's own texts without. */
+  readonly labels?: () => Labels
 }
 
 /** A form's store. */
@@ -82,7 +85,7 @@ export function createForm<V>(options: FormOptions<V>): Form<V> {
       return errors
     }
     const token = ++validation
-    const errors = await validateWithSchema(options.schema, snapshot.values)
+    const errors = await validateWithSchema(options.schema, snapshot.values, options.labels?.())
     // A later change started a newer validation; its result wins.
     if (token === validation) {
       schemaErrors = errors

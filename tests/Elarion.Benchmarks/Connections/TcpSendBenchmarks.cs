@@ -100,10 +100,11 @@ public class TcpSendBenchmarks {
             Principal = new ClaimsPrincipal(new ClaimsIdentity("bench")),
             ConnectedAt = DateTimeOffset.UtcNow
         };
-        _saturatedLifetime = new TcpConnectionLifetime(blocked, CancellationToken.None);
+        _saturatedLifetime = new TcpConnectionLifetime(blocked, TimeSpan.FromSeconds(5), TimeProvider.System);
         var writer = new TcpOutboundWriter(
             blocked, _framer, 4 * 1024, 64 * 1024, 1,
-            identity.ConnectionId, identity.Transport, _saturatedLifetime);
+            identity.ConnectionId, identity.Transport, _saturatedLifetime, TimeSpan.FromSeconds(30),
+            TimeProvider.System);
         _saturatedLifetime.AttachWriter(writer);
         _saturatedSink = new TcpClientConnection(identity, writer, _saturatedLifetime, null);
         _saturatedSend = _saturatedSink.SendBinaryAsync(_payload).AsTask();
@@ -143,7 +144,7 @@ public class TcpSendBenchmarks {
 
     [GlobalCleanup]
     public async Task Cleanup() {
-        _saturatedLifetime.Abort(null);
+        _saturatedLifetime.ForceDown();
         try {
             await _saturatedSend;
         }
@@ -257,7 +258,7 @@ public class TcpSendBenchmarks {
             try {
                 await _saturatedSink.SendBinaryAsync(_payload);
             }
-            catch (TcpSendQueueFullException) {
+            catch (ClientConnectionSendQueueFullException) {
                 rejections++;
             }
 
@@ -286,7 +287,8 @@ public class TcpSendBenchmarks {
             return ValueTask.CompletedTask;
         }
 
-        public ValueTask OnDisconnectedAsync(ClientConnection connection, CancellationToken ct = default) {
+        public ValueTask OnDisconnectedAsync(ClientConnection connection, ClientConnectionEnd end,
+            CancellationToken ct = default) {
             return ValueTask.CompletedTask;
         }
 

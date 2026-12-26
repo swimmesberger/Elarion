@@ -8,8 +8,11 @@ namespace Elarion.Sql;
 /// <see cref="CurrentTransaction"/>); disposal without an explicit commit rolls back via ADO.NET's
 /// dispose-uncommitted-transaction contract, then returns the connection.
 /// </summary>
-internal sealed class OwnedSqlTransaction(DbConnection connection, DbTransaction transaction) : ISqlTransaction {
+internal sealed class OwnedSqlTransaction(DbConnection connection, DbTransaction transaction, ISqlBatchDriver? batchDriver)
+    : ISqlTransaction {
     public DbTransaction? CurrentTransaction => transaction;
+
+    public ISqlBatchDriver? BatchDriver => batchDriver;
 
     public ValueTask<DbConnection> GetConnectionAsync(CancellationToken cancellationToken = default) {
         return new ValueTask<DbConnection>(connection);

@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using AwesomeAssertions;
+using Elarion.Abstractions.Paging;
 using Elarion.Abstractions.Serialization;
 using Elarion.Generators;
 using Microsoft.CodeAnalysis;
@@ -50,6 +51,26 @@ public sealed class GeneratedJsonMetadataParityTests {
         { "derived", new ParityDerived(4, "four") { Note = "base" } },
         { "constructor", new ParityConstructed(5) },
         { "numbers", new ParityNumbered(6, 7) },
+        {
+            "offset page",
+            new OffsetPage<ParityLine> {
+                Items = [new ParityLine("A-1", 19.99m, 2)], Page = 3, Size = 25, Total = 51, HasPrevious = true,
+            }
+        },
+        {
+            "keyset page",
+            new Page<ParityLine> { Items = [new ParityLine("B-2", 5m, null)], StartCursor = "s", EndCursor = "e", HasNext = true }
+        },
+        {
+            "generic",
+            new ParityBatch<ParityLine, int> {
+                First = new ParityLine("C-3", 1m, 1), Marker = 8, All = [new ParityLine("D-4", 2m, 2)],
+                ByKey = new Dictionary<string, ParityLine> { ["d"] = new ParityLine("D-4", 2m, 2) }, Note = "n",
+                Inner = new ParityBatch<ParityLine, int>.Part { Value = new ParityLine("E-5", 3m, 3), Size = 4 },
+            }
+        },
+        { "generic positional", new ParityPair<string, ParityLine>("left", new ParityLine("F-6", 4m, null)) },
+        { "generic base", new ParityLineAnswer { Value = new ParityLine("G-7", 5m, 1), Comment = "c" } },
     };
 
     [Theory]
@@ -75,6 +96,12 @@ public sealed class GeneratedJsonMetadataParityTests {
     [InlineData(typeof(ParityDerived))]
     [InlineData(typeof(ParityConstructed))]
     [InlineData(typeof(ParityNumbered))]
+    [InlineData(typeof(OffsetPage<ParityLine>))]
+    [InlineData(typeof(Page<ParityLine>))]
+    [InlineData(typeof(ParityBatch<ParityLine, int>))]
+    [InlineData(typeof(ParityBatch<ParityLine, int>.Part))]
+    [InlineData(typeof(ParityPair<string, ParityLine>))]
+    [InlineData(typeof(ParityLineAnswer))]
     public void DescribesTheContractSystemTextJsonDescribes(Type type) {
         var expected = new JsonSerializerOptions(Canonical) { TypeInfoResolver = ParityJsonContext.Default }
             .GetTypeInfo(type);
@@ -99,6 +126,21 @@ public sealed class GeneratedJsonMetadataParityTests {
         refused.Should().Throw<JsonException>();
         var generated = () => JsonSerializer.Deserialize<ParityMembers>(json, actual);
         generated.Should().Throw<JsonException>();
+    }
+
+    [Fact]
+    public void ReadsEveryMemberOfAPage() {
+        var options = new JsonSerializerOptions(Canonical) { TypeInfoResolver = Generated.Value };
+
+        var page = JsonSerializer.Deserialize<OffsetPage<ParityLine>>(
+            """{"items":[{"sku":"A","amount":1,"quantity":null}],"page":2,"size":10,"total":11,"hasNext":true,"hasPrevious":true}""",
+            options);
+
+        page.Should().BeEquivalentTo(new OffsetPage<ParityLine> {
+            Items = [new ParityLine("A", 1m, null)], Page = 2, Size = 10, Total = 11, HasNext = true, HasPrevious = true,
+        });
+        var incomplete = () => JsonSerializer.Deserialize<OffsetPage<ParityLine>>("""{"items":[],"page":1}""", options);
+        incomplete.Should().Throw<JsonException>();
     }
 
     [Fact]
@@ -147,6 +189,7 @@ public sealed class GeneratedJsonMetadataParityTests {
             using System.Threading;
             using System.Threading.Tasks;
             using Elarion.Abstractions;
+            using Elarion.Abstractions.Paging;
             using Elarion.Tests.Serialization;
 
             namespace Sample.Parity {
@@ -166,6 +209,21 @@ public sealed class GeneratedJsonMetadataParityTests {
                 [Operation("parity.constructed")]
                 public sealed class Constructed : IHandler<ParityConstructed, Result<ParityNumbered>> {
                     public ValueTask<Result<ParityNumbered>> HandleAsync(ParityConstructed r, CancellationToken ct) => default;
+                }
+
+                [Operation("parity.offset")]
+                public sealed class Offset : IHandler<ParityPair<string, ParityLine>, Result<OffsetPage<ParityLine>>> {
+                    public ValueTask<Result<OffsetPage<ParityLine>>> HandleAsync(ParityPair<string, ParityLine> r, CancellationToken ct) => default;
+                }
+
+                [Operation("parity.answer")]
+                public sealed class Answer : IHandler<ParityLineAnswer, Result> {
+                    public ValueTask<Result> HandleAsync(ParityLineAnswer r, CancellationToken ct) => default;
+                }
+
+                [Operation("parity.keyset")]
+                public sealed class Keyset : IHandler<ParityBatch<ParityLine, int>, Result<Page<ParityLine>>> {
+                    public ValueTask<Result<Page<ParityLine>>> HandleAsync(ParityBatch<ParityLine, int> r, CancellationToken ct) => default;
                 }
             }
             """;
@@ -309,6 +367,36 @@ public sealed class ParityConstructed {
 [JsonNumberHandling(JsonNumberHandling.WriteAsString | JsonNumberHandling.AllowReadingFromString)]
 public sealed record ParityNumbered(int N, long M);
 
+public sealed record ParityBatch<TItem, TMarker> where TItem : class, IEquatable<TItem> where TMarker : struct {
+    public required TItem First { get; init; }
+
+    public TMarker? Marker { get; init; }
+
+    public IReadOnlyList<TItem> All { get; init; } = [];
+
+    public Dictionary<string, TItem>? ByKey { get; init; }
+
+    public string? Note { get; set; }
+
+    public Part? Inner { get; init; }
+
+    public sealed record Part {
+        public required TItem Value { get; init; }
+
+        public int Size { get; init; }
+    }
+}
+
+public sealed record ParityPair<TLeft, TRight>(TLeft Left, TRight Right) where TLeft : notnull;
+
+public abstract record ParityAnswer<T> {
+    public required T Value { get; init; }
+}
+
+public sealed record ParityLineAnswer : ParityAnswer<ParityLine> {
+    public string? Comment { get; init; }
+}
+
 /// <summary>System.Text.Json's metadata for the parity types: the reference the generated metadata is held to.</summary>
 [JsonSerializable(typeof(ParityPositional))]
 [JsonSerializable(typeof(ParityMembers))]
@@ -316,4 +404,9 @@ public sealed record ParityNumbered(int N, long M);
 [JsonSerializable(typeof(ParityDerived))]
 [JsonSerializable(typeof(ParityConstructed))]
 [JsonSerializable(typeof(ParityNumbered))]
+[JsonSerializable(typeof(OffsetPage<ParityLine>))]
+[JsonSerializable(typeof(Page<ParityLine>))]
+[JsonSerializable(typeof(ParityBatch<ParityLine, int>))]
+[JsonSerializable(typeof(ParityPair<string, ParityLine>))]
+[JsonSerializable(typeof(ParityLineAnswer))]
 public sealed partial class ParityJsonContext : JsonSerializerContext;

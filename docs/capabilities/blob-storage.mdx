@@ -312,11 +312,16 @@ blob is saved again.
   without a length, and the [content hash](#content-hash) is computed on the way. A blob that is replaced keeps its old
   content until the source has ended, so you can save a blob over itself, for example to correct its content type. A save
   that fails inside your unit of work takes back only what it wrote: catch the error, commit, and the blob is as it was.
-- **Reads** stream. Outside a unit of work, `OpenReadAsync` opens a dedicated connection from the session's data source
-  and reads the rows of one statement through `CommandBehavior.SequentialAccess`. The reader, command and connection
-  are owned by the returned `BlobDownload` and released when it is disposed (double-dispose safe).
+- **Reads** stream. Outside a unit of work, `OpenReadAsync` opens a dedicated connection from the session's data source,
+  reads the metadata on it, and then the rows of one statement through `CommandBehavior.SequentialAccess`. The reader,
+  command and connection are owned by the returned `BlobDownload` and released when it is disposed (double-dispose safe).
   Closing a download before its end cancels the statement, so a client that goes away does not make the store read the
   rest.
+- **A download holds one connection** of the pool until it is disposed, and opening it never waits for a second one.
+  `GetMetadataAsync` before it keeps none either. A statement of your own does: outside a unit of work, the session keeps
+  the connection it opened until the scope ends. If your handler queries the session and then sends a blob, each such
+  download holds two, and enough of them at once can still wait for each other: size the pool for twice as many
+  connections as such downloads.
 - **A read inside an open unit of work** must see the unit of work's own uncommitted writes, so it runs on the
   session's connection, one short statement per row. The connection is free for your other statements between rows,
   and the read goes on after the transaction commits: a [streamed file](/docs/capabilities/transports/http-endpoints#streamed-files-endpoints-off-the-operation-wire) returned from

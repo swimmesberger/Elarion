@@ -63,9 +63,9 @@ public sealed class SqlRecordMapperGeneratorTests {
         // Enums are stored by name (spec 0017), read through the assembly's generated text switch; nullable enums
         // null-check first.
         source.Should().Contain(
-            "Status = global::Elarion.Sql.Generated.SqlRecordMapperGeneratorTestsSqlValues.SampleDomainOrderStatusFromText(reader.GetFieldValue<string>(ordinals.Status)),");
+            "Status = global::Elarion.Sql.Generated.SqlRecordMapperGeneratorTestsSqlValues.Sample_Domain_OrderStatusFromText(reader.GetFieldValue<string>(ordinals.Status)),");
         source.Should().Contain(
-            "PreviousStatus = reader.IsDBNull(ordinals.PreviousStatus) ? default(global::Sample.Domain.OrderStatus?) : global::Elarion.Sql.Generated.SqlRecordMapperGeneratorTestsSqlValues.SampleDomainOrderStatusFromText(reader.GetFieldValue<string>(ordinals.PreviousStatus)),");
+            "PreviousStatus = reader.IsDBNull(ordinals.PreviousStatus) ? default(global::Sample.Domain.OrderStatus?) : global::Elarion.Sql.Generated.SqlRecordMapperGeneratorTestsSqlValues.Sample_Domain_OrderStatusFromText(reader.GetFieldValue<string>(ordinals.PreviousStatus)),");
         // Excluded members appear nowhere.
         source.Should().NotContain("Transient");
         source.Should().NotContain("HasNote");

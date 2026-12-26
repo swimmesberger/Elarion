@@ -96,7 +96,7 @@ A `ProtectedValue` cannot be a key (`ELSQL013`): it identifies no row.
 `Elarion.DataProtection` implements `IColumnProtector` over the application's `IDataProtectionProvider`. Reference the
 package; a host composed with `AddElarion` registers the protector as soon as a composed module uses protected columns.
 `AddElarionColumnProtection()` registers it explicitly, and an `IColumnProtector` registered earlier (a KMS or a vault)
-wins. A host that stores [device keys](/docs/capabilities/devices#how-device-keys-rest) calls it, because the same protector
+wins. A host that allows [device keys](/docs/capabilities/devices#how-device-keys-rest) calls it, because the same protector
 encrypts them.
 
 The host refuses to start, with one sentence each ([What the host refuses to start

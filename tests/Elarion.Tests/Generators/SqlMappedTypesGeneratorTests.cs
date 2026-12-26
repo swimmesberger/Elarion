@@ -109,6 +109,68 @@ public sealed class SqlMappedTypesGeneratorTests {
 
     // ---- Generated code ----------------------------------------------------------------------------------
 
+    // Without their dots and underscores these names read alike, and each needs a method of its own that reads its text.
+    [Fact]
+    public void EnumsWhoseNamesReadAlike_AreReadApart() {
+        const string source =
+            """
+            #nullable enable
+            namespace Sample.A_B { public enum Kind { One } }
+            namespace Sample.A { public enum B_Kind { One } }
+
+            namespace Sample.A.B {
+                using Elarion.Sql;
+
+                public static class Unit { public enum Kind { One } }
+                public enum UnitKind { One }
+                public enum Kind { One }
+
+                [SqlRecord("units")]
+                public sealed partial record UnitRow {
+                    [SqlKey] public required int Id { get; init; }
+                    public Unit.Kind Nested { get; init; }
+                    public UnitKind Flat { get; init; }
+                    public Kind Plain { get; init; }
+                    public Sample.A_B.Kind Underscored { get; init; }
+                    public Sample.A.B_Kind Named { get; init; }
+                }
+            }
+            """;
+
+        CompileErrors(source, null, NpgsqlAssemblyAttribute).Should().BeEmpty();
+    }
+
+    // The names of generated files allow no '@', and one name for two records stops the whole generator.
+    [Fact]
+    public void RecordsWhoseNamespacesAreEscapedOrReadAlike_AreGenerated() {
+        const string source =
+            """
+            #nullable enable
+            namespace Sample.@event {
+                [Elarion.Sql.SqlRecord("entries")]
+                public sealed partial record Entry { [Elarion.Sql.SqlKey] public required int Id { get; init; } }
+            }
+
+            namespace Sample.A_B {
+                [Elarion.Sql.SqlRecord("one")]
+                public sealed partial record Row { [Elarion.Sql.SqlKey] public required int Id { get; init; } }
+            }
+
+            namespace Sample.A {
+                [Elarion.Sql.SqlRecord("two")]
+                public sealed partial record B_Row { [Elarion.Sql.SqlKey] public required int Id { get; init; } }
+            }
+            """;
+        const string usage =
+            """
+            public static class Usage {
+                public static object[] Texts() => [Sample.@event.Entry.Select, Sample.A_B.Row.Select, Sample.A.B_Row.Select];
+            }
+            """;
+
+        CompileErrors(source, usage, NpgsqlAssemblyAttribute).Should().BeEmpty();
+    }
+
     [Fact]
     public void ConvertedValues_ReadAndBindThroughTheirConverter() {
         var mapper = GetGenerated(Generate(Records, NpgsqlAssemblyAttribute), "Sample_Domain_Order.SqlMapper.g.cs");
@@ -148,11 +210,11 @@ public sealed class SqlMappedTypesGeneratorTests {
         const string values = "global::Elarion.Sql.Generated.SqlMappedTypesGeneratorTestsSqlValues";
 
         // Text by default, a [Flags] enum and an enum that declares it as its number, a property's override as text.
-        mapper.Should().Contain($"Status = {values}.SampleDomainStatusFromText(reader.GetFieldValue<string>(ordinals.Status))");
+        mapper.Should().Contain($"Status = {values}.Sample_Domain_StatusFromText(reader.GetFieldValue<string>(ordinals.Status))");
         mapper.Should().Contain("Marks = (global::Sample.Domain.Marks)reader.GetFieldValue<int>(ordinals.Marks)");
         mapper.Should().Contain("Priority = (global::Sample.Domain.Priority)reader.GetFieldValue<int>(ordinals.Priority)");
         mapper.Should().Contain(
-            $"Escalation = {values}.SampleDomainPriorityFromText(reader.GetFieldValue<string>(ordinals.Escalation))");
+            $"Escalation = {values}.Sample_Domain_PriorityFromText(reader.GetFieldValue<string>(ordinals.Escalation))");
         mapper.Should().Contain($"parameter.Value = {values}.ToText(row.Status);");
         mapper.Should().Contain("parameter.Value = (int)row.Marks;");
     }
@@ -171,7 +233,7 @@ public sealed class SqlMappedTypesGeneratorTests {
         // The enum that declares text, and the property that does, keep it.
         values.Should().Contain("RegisterValue<global::Sample.Domain.Channel>(static value => ToText(value)");
         mapper.Should().Contain(
-            "Escalation = global::Elarion.Sql.Generated.SqlMappedTypesGeneratorTestsSqlValues.SampleDomainPriorityFromText(");
+            "Escalation = global::Elarion.Sql.Generated.SqlMappedTypesGeneratorTestsSqlValues.Sample_Domain_PriorityFromText(");
     }
 
     [Fact]
@@ -208,7 +270,7 @@ public sealed class SqlMappedTypesGeneratorTests {
         source.Should().Contain(
             "static (reader, ordinal) => global::Sample.Domain.CustomerCodeConverter.FromProvider(reader.GetFieldValue<string>(ordinal))");
         source.Should().Contain(
-            "static (reader, ordinal) => SampleDomainStatusFromText(reader.GetFieldValue<string>(ordinal))");
+            "static (reader, ordinal) => Sample_Domain_StatusFromText(reader.GetFieldValue<string>(ordinal))");
         source.Should().Contain(
             "static (reader, ordinal) => (global::Sample.Domain.Priority)reader.GetFieldValue<int>(ordinal)");
         // A reference type registers with Register, a value type with RegisterValue, which also reads its nullable form.
@@ -244,7 +306,7 @@ public sealed class SqlMappedTypesGeneratorTests {
         mapper.Should().Contain(
             "Scores = reader.IsDBNull(ordinals.Scores) ? null : reader.GetFieldValue<global::System.Collections.Generic.List<int>>(ordinals.Scores)");
         mapper.Should().Contain(
-            "Statuses = global::System.Array.ConvertAll(reader.GetFieldValue<string[]>(ordinals.Statuses), static element => global::Elarion.Sql.Generated.SqlMappedTypesGeneratorTestsSqlValues.SampleDomainStatusFromText(element))");
+            "Statuses = global::System.Array.ConvertAll(reader.GetFieldValue<string[]>(ordinals.Statuses), static element => global::Elarion.Sql.Generated.SqlMappedTypesGeneratorTestsSqlValues.Sample_Domain_StatusFromText(element))");
         mapper.Should().Contain(
             "global::System.Linq.Enumerable.ToArray(global::System.Linq.Enumerable.Select(row.Statuses, static element => global::Elarion.Sql.Generated.SqlMappedTypesGeneratorTestsSqlValues.ToText(element)))");
         mapper.Should().Contain(

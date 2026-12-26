@@ -24,10 +24,10 @@ public abstract partial class SqlDeclaredQueryTests {
         await StoreAsync(customer);
 
         await using var session = NewSession();
-        (await KeyOrderAnswers.LettersOfAsync(session, customer, Ct)).Should().Be(2 * customer.Length);
-        (await KeyOrderAnswers.CountOfAsync(session, customer, Ct)).Should().Be(2);
-        (await KeyOrderAnswers.AnyOfAsync(session, customer, Ct)).Should().BeTrue();
-        (await KeyOrderAnswers.AnyOfAsync(session, Customer(), Ct)).Should().BeFalse();
+        (await session.RunAsync(KeyOrderAnswers.LettersOf(customer), Ct)).Should().Be(2 * customer.Length);
+        (await session.RunAsync(KeyOrderAnswers.CountOf(customer), Ct)).Should().Be(2);
+        (await session.RunAsync(KeyOrderAnswers.AnyOf(customer), Ct)).Should().BeTrue();
+        (await session.RunAsync(KeyOrderAnswers.AnyOf(Customer()), Ct)).Should().BeFalse();
     }
 
     [Fact]
@@ -36,8 +36,8 @@ public abstract partial class SqlDeclaredQueryTests {
         await using var session = NewSession();
         var nobody = Customer();
 
-        (await KeyOrderAnswers.MaxVersionAsync(session, nobody, Ct)).Should().BeNull();
-        var read = () => KeyOrderAnswers.MaxVersionOrThrowAsync(session, nobody, Ct);
+        (await session.RunAsync(KeyOrderAnswers.MaxVersion(nobody), Ct)).Should().BeNull();
+        var read = () => session.RunAsync(KeyOrderAnswers.MaxVersionOrThrow(nobody), Ct);
         await read.Should().ThrowAsync<InvalidOperationException>().WithMessage("*is NULL*");
     }
 
@@ -48,10 +48,10 @@ public abstract partial class SqlDeclaredQueryTests {
         var stored = await StoreShippedAsync(Customer(), shippedAt);
 
         await using var session = NewSession();
-        var record = await KeyOrderAnswers.GetAsync(session, stored.Id, Ct);
-        (await KeyOrderAnswers.StatusOfAsync(session, stored.Id, Ct)).Should().Be(KeyOrderStatus.Shipped);
-        (await KeyOrderAnswers.ShippedAtAsync(session, stored.Id, Ct)).Should().Be(record.ShippedAt);
-        (await KeyOrderAnswers.ShippedAtAsync(session, stored.Id, Ct))!.Value.Should().Be(shippedAt);
+        var record = await session.RunAsync(KeyOrderAnswers.Get(stored.Id), Ct);
+        (await session.RunAsync(KeyOrderAnswers.StatusOf(stored.Id), Ct)).Should().Be(KeyOrderStatus.Shipped);
+        (await session.RunAsync(KeyOrderAnswers.ShippedAt(stored.Id), Ct)).Should().Be(record.ShippedAt);
+        (await session.RunAsync(KeyOrderAnswers.ShippedAt(stored.Id), Ct))!.Value.Should().Be(shippedAt);
     }
 
     [Fact]
@@ -62,12 +62,12 @@ public abstract partial class SqlDeclaredQueryTests {
         await StoreAsync(customer);
 
         await using var session = NewSession();
-        (await KeyOrderAnswers.CustomerOfAsync(session, stored.Id, Ct)).Should().Be(customer);
-        (await KeyOrderAnswers.CustomerOfAsync(session, Guid.CreateVersion7(), Ct)).Should().BeNull();
+        (await session.RunAsync(KeyOrderAnswers.CustomerOf(stored.Id), Ct)).Should().Be(customer);
+        (await session.RunAsync(KeyOrderAnswers.CustomerOf(Guid.CreateVersion7()), Ct)).Should().BeNull();
 
-        var two = () => KeyOrderAnswers.OnlyCustomerAsync(session, customer, Ct);
+        var two = () => session.RunAsync(KeyOrderAnswers.OnlyCustomer(customer), Ct);
         await two.Should().ThrowAsync<InvalidOperationException>().WithMessage("*more than one row*");
-        var none = () => KeyOrderAnswers.OnlyCustomerAsync(session, Customer(), Ct);
+        var none = () => session.RunAsync(KeyOrderAnswers.OnlyCustomer(Customer()), Ct);
         await none.Should().ThrowAsync<InvalidOperationException>().WithMessage("*no row*");
     }
 
@@ -77,7 +77,7 @@ public abstract partial class SqlDeclaredQueryTests {
         var stored = await StoreAsync(Customer());
 
         await using var session = NewSession();
-        var read = () => KeyOrderAnswers.TwoColumnsAsync(session, stored.Id, Ct);
+        var read = () => session.RunAsync(KeyOrderAnswers.TwoColumns(stored.Id), Ct);
 
         await read.Should().ThrowAsync<InvalidOperationException>().WithMessage("*2 columns*");
     }
@@ -91,11 +91,11 @@ public abstract partial class SqlDeclaredQueryTests {
         var second = await StoreShippedAsync(customer, shippedAt);
 
         await using var session = NewSession();
-        var ids = await KeyOrderAnswers.IdsOfAsync(session, customer, Ct);
+        var ids = await session.RunAsync(KeyOrderAnswers.IdsOf(customer), Ct);
         ids.Should().Equal(new[] { first.Id, second.Id }.OrderBy(id => id.ToString(), StringComparer.Ordinal));
 
         // NULL reads as null for a nullable element.
-        var shipped = await KeyOrderAnswers.ShippedOfAsync(session, customer, Ct);
+        var shipped = await session.RunAsync(KeyOrderAnswers.ShippedOf(customer), Ct);
         shipped.Should().HaveCount(2).And.Contain((DateTimeOffset?)null);
         shipped.Should().Contain(value => value == shippedAt);
     }
@@ -108,9 +108,9 @@ public abstract partial class SqlDeclaredQueryTests {
         await StoreAsync(customer);
 
         await using var session = NewSession();
-        (await KeyOrderAnswers.TouchAsync(session, customer, Ct)).Should().Be(2);
-        (await KeyOrderAnswers.TouchReturningVersionAsync(session, stored.Id, Ct)).Should().Be(stored.Version);
-        (await KeyOrderAnswers.TouchReturningRowsAsync(session, customer, Ct)).Should().HaveCount(2)
+        (await session.RunAsync(KeyOrderAnswers.Touch(customer), Ct)).Should().Be(2);
+        (await session.RunAsync(KeyOrderAnswers.TouchReturningVersion(stored.Id), Ct)).Should().Be(stored.Version);
+        (await session.RunAsync(KeyOrderAnswers.TouchReturningRows(customer), Ct)).Should().HaveCount(2)
             .And.Contain(stored);
     }
 
@@ -121,16 +121,16 @@ public abstract partial class SqlDeclaredQueryTests {
         await StoreAsync(customer);
 
         await using var session = NewSession();
-        await KeyOrderAnswers.DeleteOfAsync(session, customer, Ct);
+        await session.RunAsync(KeyOrderAnswers.DeleteOf(customer), Ct);
 
-        (await KeyOrderAnswers.CountOfAsync(session, customer, Ct)).Should().Be(0);
+        (await session.RunAsync(KeyOrderAnswers.CountOf(customer), Ct)).Should().Be(0);
     }
 
     [Fact]
     public async Task ARecordAnsweredAsT_ThrowsForNoRow() {
         SkipUnlessAvailable();
         await using var session = NewSession();
-        var read = () => KeyOrderAnswers.GetAsync(session, Guid.CreateVersion7(), Ct);
+        var read = () => session.RunAsync(KeyOrderAnswers.Get(Guid.CreateVersion7()), Ct);
 
         await read.Should().ThrowAsync<InvalidOperationException>().WithMessage("*no row*");
     }
@@ -144,11 +144,11 @@ public abstract partial class SqlDeclaredQueryTests {
         var shipped = await StoreShippedAsync(customer, shippedAt);
 
         await using var session = NewSession();
-        var rows = await KeyOrderAnswers.SummariesOfAsync(session, customer, Ct);
+        var rows = await session.RunAsync(KeyOrderAnswers.SummariesOf(customer), Ct);
 
         rows.Should().BeEquivalentTo([
             new KeyOrderSummary(open.Id, customer, KeyOrderStatus.Open, null),
-            new KeyOrderSummary(shipped.Id, customer, KeyOrderStatus.Shipped, (await KeyOrderAnswers.GetAsync(session, shipped.Id, Ct)).ShippedAt)
+            new KeyOrderSummary(shipped.Id, customer, KeyOrderStatus.Shipped, (await session.RunAsync(KeyOrderAnswers.Get(shipped.Id), Ct)).ShippedAt)
         ]);
     }
 
@@ -159,13 +159,13 @@ public abstract partial class SqlDeclaredQueryTests {
         var stored = await StoreAsync(customer);
 
         await using var session = NewSession();
-        var line = await KeyOrderAnswers.LineAsync(session, stored.Id, Ct);
+        var line = await session.RunAsync(KeyOrderAnswers.Line(stored.Id), Ct);
         line.Should().NotBeNull();
         line!.Id.Should().Be(stored.Id);
         line.OrderedBy.Should().Be(customer);
 
-        (await KeyOrderAnswers.LineAsync(session, Guid.CreateVersion7(), Ct)).Should().BeNull();
-        var read = () => KeyOrderAnswers.LineOrThrowAsync(session, Guid.CreateVersion7(), Ct);
+        (await session.RunAsync(KeyOrderAnswers.Line(Guid.CreateVersion7()), Ct)).Should().BeNull();
+        var read = () => session.RunAsync(KeyOrderAnswers.LineOrThrow(Guid.CreateVersion7()), Ct);
         await read.Should().ThrowAsync<InvalidOperationException>().WithMessage("*no row*");
     }
 
@@ -176,10 +176,10 @@ public abstract partial class SqlDeclaredQueryTests {
         await StoreAsync(customer);
 
         await using var session = NewSession();
-        var missing = () => KeyOrderAnswers.SummariesWithoutShippedAtAsync(session, customer, Ct);
+        var missing = () => session.RunAsync(KeyOrderAnswers.SummariesWithoutShippedAt(customer), Ct);
         await missing.Should().ThrowAsync<InvalidOperationException>().WithMessage("*no column 'shipped_at'*ShippedAt*");
 
-        var extra = () => KeyOrderAnswers.SummariesWithVersionAsync(session, customer, Ct);
+        var extra = () => session.RunAsync(KeyOrderAnswers.SummariesWithVersion(customer), Ct);
         await extra.Should().ThrowAsync<InvalidOperationException>().WithMessage("*'version' is read into no member*");
     }
 
@@ -193,10 +193,10 @@ public abstract partial class SqlDeclaredQueryTests {
         await using var session = NewSession();
         foreach (var who in new[] { null, customer, Customer() })
         foreach (var status in new KeyOrderStatus?[] { null, KeyOrderStatus.Open, KeyOrderStatus.Shipped })
-            (await KeyOrderAnswers.CountWhereAsync(session, who, status, Ct)).Should()
-                .Be(await KeyOrderAnswers.CountWhereAsWrittenAsync(session, who, status, Ct), $"customer {who ?? "null"}, status {status}");
+            (await session.RunAsync(KeyOrderAnswers.CountWhere(who, status), Ct)).Should()
+                .Be(await session.RunAsync(KeyOrderAnswers.CountWhereAsWritten(who, status), Ct), $"customer {who ?? "null"}, status {status}");
 
-        (await KeyOrderAnswers.CountWhereAsync(session, customer, null, Ct)).Should().Be(2);
+        (await session.RunAsync(KeyOrderAnswers.CountWhere(customer, null), Ct)).Should().Be(2);
     }
 
     [Fact]
@@ -206,9 +206,9 @@ public abstract partial class SqlDeclaredQueryTests {
         var id = Guid.CreateVersion7();
 
         await using var session = NewSession();
-        (await KeyOrderAnswers.CreateAsync(session, id, customer, Ct)).Should().Be(new TypedOrderId(id));
-        (await KeyOrderAnswers.TypedIdAsync(session, id, Ct)).Should().Be(new TypedOrderId(id));
-        (await KeyOrderAnswers.TypedIdAsync(session, Guid.CreateVersion7(), Ct)).Should().BeNull();
+        (await session.RunAsync(KeyOrderAnswers.Create(id, customer), Ct)).Should().Be(new TypedOrderId(id));
+        (await session.RunAsync(KeyOrderAnswers.TypedId(id), Ct)).Should().Be(new TypedOrderId(id));
+        (await session.RunAsync(KeyOrderAnswers.TypedId(Guid.CreateVersion7()), Ct)).Should().BeNull();
     }
 
     [Fact]
@@ -216,7 +216,7 @@ public abstract partial class SqlDeclaredQueryTests {
         SkipUnlessAvailable();
         await using var session = NewSession();
 
-        (await KeyOrderAnswers.DayAsync(session, new DateOnly(2026, 3, 1), Ct)).Should().Be(new DateOnly(2026, 3, 1));
+        (await session.RunAsync(KeyOrderAnswers.Day(new DateOnly(2026, 3, 1)), Ct)).Should().Be(new DateOnly(2026, 3, 1));
     }
 
     [Fact]
@@ -227,8 +227,8 @@ public abstract partial class SqlDeclaredQueryTests {
         await StoreAsync(customer);
 
         await using var session = NewSession();
-        (await KeyOrderAnswers.CountRowAsync(session, customer, Ct)).Should().Be(new KeyOrderCount(customer, 2));
-        (await KeyOrderAnswers.CountRowAsync(session, Customer(), Ct)).Should().BeNull();
+        (await session.RunAsync(KeyOrderAnswers.CountRow(customer), Ct)).Should().Be(new KeyOrderCount(customer, 2));
+        (await session.RunAsync(KeyOrderAnswers.CountRow(Customer()), Ct)).Should().BeNull();
     }
 
     [Fact]
@@ -239,9 +239,9 @@ public abstract partial class SqlDeclaredQueryTests {
         var shipped = await StoreAsync(customer, KeyOrderStatus.Shipped);
 
         await using var session = NewSession();
-        (await KeyOrderAnswers.SummariesWhereAsync(session, customer, null, Ct)).Select(row => row.Id)
+        (await session.RunAsync(KeyOrderAnswers.SummariesWhere(customer, null), Ct)).Select(row => row.Id)
             .Should().BeEquivalentTo([open.Id, shipped.Id]);
-        (await KeyOrderAnswers.SummariesWhereAsync(session, customer, KeyOrderStatus.Shipped, Ct)).Should()
+        (await session.RunAsync(KeyOrderAnswers.SummariesWhere(customer, KeyOrderStatus.Shipped), Ct)).Should()
             .Equal(new KeyOrderSummary(shipped.Id, customer, KeyOrderStatus.Shipped, null));
     }
 }

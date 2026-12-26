@@ -1,7 +1,10 @@
 using Elarion.Abstractions;
+using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Modules;
+using Elarion.Abstractions.Paging;
 using Elarion.AppPasswords;
+using Elarion.Devices;
 
 namespace Elarion.AotHost.Accounts;
 
@@ -16,13 +19,14 @@ public sealed class WhoAmI(ICurrentUser user) : IHandler<WhoAmI.Query, Result<Wh
     public sealed record Query : IQuery;
 
     public sealed record Caller(
-        string UserId, bool IsServiceAccount, bool HasAppPassword, IReadOnlyList<string> Roles, string? HeldBy);
+        string UserId, bool IsServiceAccount, bool HasAppPassword, IReadOnlyList<string> Roles, string? HeldBy,
+        string? DeviceKind);
 
     public ValueTask<Result<Caller>> HandleAsync(Query query, CancellationToken ct) {
         var holder = user.GetAppPasswordHolder();
         return ValueTask.FromResult<Result<Caller>>(new Caller(
             user.UserId, user.IsServiceAccount(), user.GetClaimValues(AppPasswordClaimTypes.Id).Any(), [.. user.Roles],
-            holder is null ? null : $"{holder.Kind}/{holder.Id}"));
+            holder is null ? null : $"{holder.Kind}/{holder.Id}", user.GetDeviceKind()));
     }
 }
 
@@ -57,6 +61,22 @@ public sealed class ListTokens(IAppPasswords appPasswords, ICurrentUser user)
         var list = await appPasswords.ListAsync(user.UserId, ct);
         return list.Select(static info =>
             new Token(info.Id, info.Name, info.LastUsedAt is not null, info.ReplacedAt is not null)).ToArray();
+    }
+}
+
+/// <summary>
+/// Reads a page and answers it, so the generated metadata of a generic contract type is read and written without a JIT
+/// compiler.
+/// </summary>
+[Operation("accounts.echoPage")]
+[HttpEndpoint("pages/echo")]
+public sealed class EchoPage : IHandler<EchoPage.Command, Result<OffsetPage<EchoPage.Row>>> {
+    public sealed record Command(OffsetPage<Row> Page) : ICommand;
+
+    public sealed record Row(Guid Id, string Name);
+
+    public ValueTask<Result<OffsetPage<Row>>> HandleAsync(Command command, CancellationToken ct) {
+        return ValueTask.FromResult<Result<OffsetPage<Row>>>(command.Page);
     }
 }
 
@@ -113,6 +133,51 @@ public sealed class DisableServiceAccount(IServiceAccounts accounts)
 
     public ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
         return accounts.DisableAsync(command.Id, ct);
+    }
+}
+
+/// <summary>Creates a device and the code it pairs with.</summary>
+[Operation("accounts.addDevice")]
+[HttpEndpoint("devices")]
+public sealed class AddDevice(IDevices devices) : IHandler<AddDevice.Command, Result<AddDevice.Created>> {
+    public sealed record Command(string Name) : ICommand;
+
+    public sealed record Created(string Id, string Code);
+
+    public async ValueTask<Result<Created>> HandleAsync(Command command, CancellationToken ct) {
+        var device = await devices.CreateAsync(
+            new DeviceCreateOptions { Kind = "greenhouse.valve", Name = command.Name }, ct);
+        if (!device.IsSuccess) return device.Error;
+        var code = await devices.IssueCodeAsync(device.Value.Id, cancellationToken: ct);
+        return code.IsSuccess ? new Created(device.Value.Id, code.Value.Code) : code.Error;
+    }
+}
+
+/// <summary>A device pairs with its code and the token it made.</summary>
+[Operation("accounts.pairDevice")]
+[HttpEndpoint("devices/pair")]
+[AllowAnonymous]
+public sealed class PairDevice(IDevices devices) : IHandler<PairDevice.Command, Result<PairDevice.Paired>> {
+    public sealed record Command(string Code, string Token) : ICommand;
+
+    public sealed record Paired(string Id);
+
+    public async ValueTask<Result<Paired>> HandleAsync(Command command, CancellationToken ct) {
+        var paired = await devices.PairAsync(
+            new DevicePairingRequest { Code = command.Code, Token = command.Token }, ct);
+        return paired.IsSuccess ? new Paired(paired.Value.Device.Id) : paired.Error;
+    }
+}
+
+/// <summary>Blocks a device; its token is refused from the next request on.</summary>
+[Operation("accounts.blockDevice")]
+[HttpEndpoint("devices/block")]
+public sealed class BlockDevice(IDevices devices) : IHandler<BlockDevice.Command> {
+    public sealed record Command(string Id) : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        var blocked = await devices.BlockAsync(command.Id, ct);
+        return blocked.IsSuccess ? Result.Success() : blocked.Error;
     }
 }
 

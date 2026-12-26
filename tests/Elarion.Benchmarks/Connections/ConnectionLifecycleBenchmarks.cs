@@ -46,7 +46,7 @@ public class ConnectionLifecycleBenchmarks {
         var connectionId = NextConnectionId();
         await _registry.RegisterAsync(new SimulatedClientConnection(
             "bench-device", connectionId: connectionId, principal: _authenticated));
-        await _registry.UnregisterAsync(connectionId);
+        await _registry.UnregisterAsync(connectionId, ClientConnectionEnd.ByClient);
     }
 
     [Benchmark]
@@ -55,7 +55,7 @@ public class ConnectionLifecycleBenchmarks {
         await _registry.RegisterAsync(new SimulatedClientConnection(
             connectionId: connectionId, principal: _anonymous));
         await _registry.PromoteAsync(connectionId, _promotion);
-        await _registry.UnregisterAsync(connectionId);
+        await _registry.UnregisterAsync(connectionId, ClientConnectionEnd.ByClient);
     }
 
     private string NextConnectionId() {

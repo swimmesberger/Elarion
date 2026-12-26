@@ -52,7 +52,7 @@ public sealed class TcpClientConnection : IClientConnectionSink {
     /// <see cref="ClientConnectionClosedException"/> when the link is gone,
     /// <see cref="TcpOutboundFrameTooLargeException"/> when framing exceeds
     /// <see cref="ElarionTcpConnectionOptions.MaxOutboundFrameBytes"/> (rejected before any byte is
-    /// written; the connection stays open), or <see cref="TcpSendQueueFullException"/> when
+    /// written; the connection stays open), or <see cref="ClientConnectionSendQueueFullException"/> when
     /// <see cref="ElarionTcpConnectionOptions.MaxPendingSends"/> sends are already admitted (deterministic
     /// saturation — nothing was queued). Cancellation before the frame reaches the stream withdraws it;
     /// cancellation during the physical write aborts the connection, because a partial frame may have
@@ -85,11 +85,13 @@ public sealed class TcpClientConnection : IClientConnectionSink {
         return _writer.SendAsync(state, serialize, ct);
     }
 
-    /// <summary>Requests a graceful server-side close: no new sends are admitted, admitted sends drain,
-    /// and the connection tears down once (codec close, unregistration, disposal). Safe to call on an
-    /// already-closed link.</summary>
-    public ValueTask CloseAsync() {
-        _lifetime.RequestGracefulClose(null);
+    /// <inheritdoc />
+    /// <remarks>The peer sees the stream end, never the reason: a byte stream has no place for it, so a codec that wants
+    /// to say more sends its own farewell first. What has not ended after
+    /// <see cref="ElarionTcpConnectionOptions.ShutdownGracePeriod"/> is cut off.</remarks>
+    public ValueTask CloseAsync(
+        ClientConnectionCloseReason reason = ClientConnectionCloseReason.Requested, CancellationToken ct = default) {
+        _lifetime.RequestGracefulClose(reason);
         return ValueTask.CompletedTask;
     }
 

@@ -66,10 +66,10 @@ public sealed class PostgreSqlDeclaredQueryArrayTests(PostgreSqlKeyStatementsFix
             $"{KeyOrder.Select} WHERE id = ANY({SqlArray.Of(ids)}) ORDER BY id", Ct);
 
         expected.Should().BeEquivalentTo([open, shipped]);
-        (await KeyOrderArrayQueries.InArrayAsync(session, ids, Ct)).Should().Equal(expected);
-        (await KeyOrderArrayQueries.InListAsync(session, [.. ids], Ct)).Should().Equal(expected);
-        (await KeyOrderArrayQueries.InReadOnlyListAsync(session, ids.ToList(), Ct)).Should().Equal(expected);
-        (await KeyOrderArrayQueries.InCollectionAsync(session, ids.ToHashSet(), Ct)).Should().Equal(expected);
+        (await session.RunAsync(KeyOrderArrayQueries.InArray(ids), Ct)).Should().Equal(expected);
+        (await session.RunAsync(KeyOrderArrayQueries.InList([.. ids]), Ct)).Should().Equal(expected);
+        (await session.RunAsync(KeyOrderArrayQueries.InReadOnlyList(ids.ToList()), Ct)).Should().Equal(expected);
+        (await session.RunAsync(KeyOrderArrayQueries.InCollection(ids.ToHashSet()), Ct)).Should().Equal(expected);
     }
 
     [Fact]
@@ -77,8 +77,9 @@ public sealed class PostgreSqlDeclaredQueryArrayTests(PostgreSqlKeyStatementsFix
         await using var session = NewSession();
         var (open, shipped) = await StoreAsync(session, Customer());
 
-        var found = await KeyOrderArrayQueries.OfTypedAsync(session, [new TypedOrderId(open.Id), new TypedOrderId(shipped.Id)],
-            [KeyOrderStatus.Shipped, KeyOrderStatus.Open], [Early.ToOffset(TimeSpan.FromHours(5))], Ct);
+        var found = await session.RunAsync(KeyOrderArrayQueries.OfTyped(
+            [new TypedOrderId(open.Id), new TypedOrderId(shipped.Id)], [KeyOrderStatus.Shipped, KeyOrderStatus.Open],
+            [Early.ToOffset(TimeSpan.FromHours(5))]), Ct);
 
         found.Should().Equal(shipped);
     }
@@ -89,10 +90,10 @@ public sealed class PostgreSqlDeclaredQueryArrayTests(PostgreSqlKeyStatementsFix
         var customer = Customer();
         var (open, shipped) = await StoreAsync(session, customer);
 
-        (await KeyOrderArrayQueries.InArrayAsync(session, [], Ct)).Should().BeEmpty();
-        (await KeyOrderArrayQueries.InListAsync(session, [], Ct)).Should().BeEmpty();
-        (await KeyOrderArrayQueries.ExceptAsync(session, customer, [], Ct)).Should().BeEquivalentTo([open, shipped]);
-        (await KeyOrderArrayQueries.ExceptAsync(session, customer, [KeyOrderStatus.Open], Ct)).Should().Equal(shipped);
+        (await session.RunAsync(KeyOrderArrayQueries.InArray([]), Ct)).Should().BeEmpty();
+        (await session.RunAsync(KeyOrderArrayQueries.InList([]), Ct)).Should().BeEmpty();
+        (await session.RunAsync(KeyOrderArrayQueries.Except(customer, []), Ct)).Should().BeEquivalentTo([open, shipped]);
+        (await session.RunAsync(KeyOrderArrayQueries.Except(customer, [KeyOrderStatus.Open]), Ct)).Should().Equal(shipped);
     }
 
     [Fact]
@@ -101,9 +102,9 @@ public sealed class PostgreSqlDeclaredQueryArrayTests(PostgreSqlKeyStatementsFix
         var customer = Customer();
         var (open, _) = await StoreAsync(session, customer);
 
-        (await KeyOrderArrayQueries.MatchingAsync(session, open.Id, [customer, "Open"], [customer, "other"], ["x", customer], Ct))
+        (await session.RunAsync(KeyOrderArrayQueries.Matching(open.Id, [customer, "Open"], [customer, "other"], ["x", customer]), Ct))
             .Should().Be(open.Id);
-        (await KeyOrderArrayQueries.MatchingAsync(session, open.Id, [customer, "Shipped"], [customer], [customer], Ct))
+        (await session.RunAsync(KeyOrderArrayQueries.Matching(open.Id, [customer, "Shipped"], [customer], [customer]), Ct))
             .Should().BeNull();
     }
 
@@ -113,12 +114,12 @@ public sealed class PostgreSqlDeclaredQueryArrayTests(PostgreSqlKeyStatementsFix
         var customer = Customer();
         TypedOrderId[] ids = [TypedOrderId.New(), TypedOrderId.New(), TypedOrderId.New()];
 
-        var inserted = await KeyOrderArrayQueries.InsertAllAsync(session, customer, ids,
+        var inserted = await session.RunAsync(KeyOrderArrayQueries.InsertAll(customer, ids,
             [KeyOrderStatus.Open, KeyOrderStatus.Shipped, KeyOrderStatus.Shipped],
-            [null, Early.ToOffset(TimeSpan.FromHours(-3)), null], Ct);
+            [null, Early.ToOffset(TimeSpan.FromHours(-3)), null]), Ct);
 
         inserted.Should().Be(3);
-        var rows = await KeyOrderArrayQueries.SearchAsync(session, customer, null, Ct);
+        var rows = await session.RunAsync(KeyOrderArrayQueries.Search(customer, null), Ct);
         rows.Select(static row => (row.Id, row.Status, row.ShippedAt)).Should().BeEquivalentTo([
             (ids[0].Value, KeyOrderStatus.Open, null),
             (ids[1].Value, KeyOrderStatus.Shipped, (DateTimeOffset?)Early),
@@ -139,33 +140,59 @@ public sealed class PostgreSqlDeclaredQueryArrayTests(PostgreSqlKeyStatementsFix
         foreach (var (statuses, expected) in cases) {
             var listener = new Listener(customer);
             using (SqlCommandListeners.Add(listener))
-                (await KeyOrderArrayQueries.SearchAsync(session, customer, statuses, Ct)).Should().BeEquivalentTo(expected);
+                (await session.RunAsync(KeyOrderArrayQueries.Search(customer, statuses), Ct)).Should().BeEquivalentTo(expected);
 
             listener.Text.Should().Contain(statuses is null ? "AND (TRUE)" : "AND (status = ANY(@statuses))");
-            (await KeyOrderArrayQueries.SearchAsWrittenAsync(session, customer, statuses, Ct)).Should().BeEquivalentTo(expected);
+            (await session.RunAsync(KeyOrderArrayQueries.SearchAsWritten(customer, statuses), Ct)).Should().BeEquivalentTo(expected);
         }
     }
 
     [Fact]
     public async Task ANullForAnArrayThatIsNotNullable_IsRefused_AndTheSessionGoesOn() {
         await using var session = NewSession();
-        var read = () => KeyOrderArrayQueries.InArrayAsync(session, null!, Ct);
+        var read = () => session.RunAsync(KeyOrderArrayQueries.InArray(null!), Ct);
 
         await read.Should().ThrowAsync<ArgumentNullException>().WithParameterName("ids");
-        (await KeyOrderArrayQueries.InArrayAsync(session, [], Ct)).Should().BeEmpty();
+        (await session.RunAsync(KeyOrderArrayQueries.InArray([]), Ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AList_IsTakenWhenTheMethodIsCalled_NotWhenItRuns() {
+        await using var session = NewSession();
+        var (open, shipped) = await StoreAsync(session, Customer());
+        List<Guid> ids = [open.Id];
+
+        var query = KeyOrderArrayQueries.InList(ids);
+        ids.Add(shipped.Id);
+
+        (await session.RunAsync(query, Ct)).Should().ContainSingle().Which.Id.Should().Be(open.Id);
+    }
+
+    [Fact]
+    public async Task AnArray_IsNotCopied_UnlessTheCallerCopiesIt() {
+        await using var session = NewSession();
+        var (open, shipped) = await StoreAsync(session, Customer());
+        Guid[] ids = [open.Id];
+
+        var held = KeyOrderArrayQueries.InArray(ids);
+        var copied = KeyOrderArrayQueries.InArray(ids.ToArray());
+        ids[0] = shipped.Id;
+
+        (await session.RunAsync(held, Ct)).Should().ContainSingle().Which.Id.Should().Be(shipped.Id);
+        (await session.RunAsync(copied, Ct)).Should().ContainSingle().Which.Id.Should().Be(open.Id);
     }
 
     [Fact]
     public async Task EveryElementType_BindsAsItsArrayType_AndNullElementsAsNull() {
         await using var session = NewSession();
 
-        (await KeyOrderArrayQueries.TypesAsync(session, [true], [1], [1], [1], [1], [1], [1], ["a"], [[1, 2]],
+        (await session.RunAsync(KeyOrderArrayQueries.Types([true], [1], [1], [1], [1], [1], [1], ["a"], [[1, 2]],
                 [new DateOnly(2026, 1, 1)], [new TimeOnly(1, 0)], [TimeSpan.FromHours(1)],
-                [new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)], Ct))
+                [new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)]), Ct))
             .Should().Be("boolean[] smallint[] integer[] bigint[] real[] double precision[] numeric[] text[] bytea[] "
                          + "date[] time without time zone[] interval[] timestamp with time zone[]");
-        (await KeyOrderArrayQueries.NullElementsAsync(session, [1, null], ["a", null], [null, KeyOrderStatus.Shipped],
-                [TypedPriority.High, null], [new CustomerCode("C-1"), null], Ct))
+        (await session.RunAsync(KeyOrderArrayQueries.NullElements([1, null], ["a", null], [null, KeyOrderStatus.Shipped],
+                [TypedPriority.High, null], [new CustomerCode("C-1"), null]), Ct))
             .Should().Be("1,null a,null null,Shipped 2,null C-1,null");
     }
 
@@ -183,7 +210,7 @@ public sealed class PostgreSqlDeclaredQueryArrayTests(PostgreSqlKeyStatementsFix
             [], [KeyOrderStatus.Open], null, [KeyOrderStatus.Open, KeyOrderStatus.Shipped], null, [KeyOrderStatus.Shipped]
         ];
 
-        foreach (var statuses in runs) await KeyOrderArrayQueries.SearchAsWrittenAsync(db, "nobody", statuses, Ct);
+        foreach (var statuses in runs) await db.RunAsync(KeyOrderArrayQueries.SearchAsWritten("nobody", statuses), Ct);
 
         await using var prepared = new NpgsqlCommand(
             "SELECT parameter_types::text, generic_plans + custom_plans FROM pg_prepared_statements WHERE statement LIKE '%key_orders%'",
@@ -202,7 +229,7 @@ public sealed class PostgreSqlDeclaredQueryArrayTests(PostgreSqlKeyStatementsFix
         var customer = Customer();
         var listener = new Listener(customer);
         using (SqlCommandListeners.Add(listener))
-            await KeyOrderArrayQueries.ExceptAsync(session, customer, [KeyOrderStatus.Open, KeyOrderStatus.Shipped], Ct);
+            await session.RunAsync(KeyOrderArrayQueries.Except(customer, [KeyOrderStatus.Open, KeyOrderStatus.Shipped]), Ct);
 
         listener.Text.Should().Contain("WHERE customer = @customer AND status <> ALL(@statuses)");
         listener.Values.Should().HaveCount(2);
