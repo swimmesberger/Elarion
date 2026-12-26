@@ -79,6 +79,9 @@ public interface IQueueStore {
     /// </summary>
     ValueTask<MessageChange> CancelWaitingAsync(Guid id, CancellationToken ct = default);
 
+    /// <summary>Takes a dead message out of the queue as <see cref="CancelAsync"/> does, and leaves every other one alone.</summary>
+    ValueTask<MessageChange> CancelDeadAsync(Guid id, CancellationToken ct = default);
+
     /// <summary>
     /// Takes every message of <paramref name="name"/>, and of the former names of its consumer, out of the queue, whatever its
     /// state. A handler that runs one goes on, but its transaction does not commit any more.
@@ -144,6 +147,9 @@ public sealed record MessageFilter {
     /// <summary>What their names start with: a layer's own prefix.</summary>
     public string? NamePrefix { get; init; }
 
+    /// <summary>What their names do not start with: the prefix of a layer that shows its messages itself.</summary>
+    public string? ExceptNamePrefix { get; init; }
+
     /// <summary>Their names, former ones too.</summary>
     public IReadOnlyCollection<string>? Names { get; init; }
 
@@ -158,6 +164,12 @@ public sealed record MessageFilter {
 
     /// <summary>Only those with a smaller id, for the page after a list's last message; a count ignores it.</summary>
     public Guid? Before { get; init; }
+
+    /// <summary>
+    /// Only those with a greater id, for the page before a list's first message: the list answers the ones next to it, still
+    /// the newest first. A count ignores it.
+    /// </summary>
+    public Guid? After { get; init; }
 
     /// <summary>The most messages a list answers; a count ignores it.</summary>
     public int Limit { get; init; } = 100;
@@ -197,6 +209,9 @@ public sealed record MessageInfo {
 
     /// <summary>What it does.</summary>
     public required MessageState State { get; init; }
+
+    /// <summary>When it was sent.</summary>
+    public required DateTimeOffset EnqueuedAt { get; init; }
 
     /// <summary>When it is due.</summary>
     public required DateTimeOffset DueAt { get; init; }

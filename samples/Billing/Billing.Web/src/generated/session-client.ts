@@ -72,6 +72,13 @@ export const Permissions = {
     "retry": "jobs.retry",
     "retryMany": "jobs.retryMany",
   },
+  "jobs.deadMessages": {
+    "get": "jobs.deadMessages.get",
+    "list": "jobs.deadMessages.list",
+    "remove": "jobs.deadMessages.remove",
+    "retry": "jobs.deadMessages.retry",
+    "retryMany": "jobs.deadMessages.retryMany",
+  },
   "jobs.queues": {
     "list": "jobs.queues.list",
     "pause": "jobs.queues.pause",
@@ -103,7 +110,7 @@ export const Permissions = {
     "signal": "workflows.runs.signal",
   },
 } as const
-export type PermissionName = "clients.create" | "clients.get" | "clients.list" | "clients.setTier" | "invoices.clientDunning" | "invoices.create" | "invoices.export" | "invoices.getExport" | "invoices.list" | "invoices.recordPayment" | "invoices.sendStatus" | "invoices.unbilledTime" | "jobs.cancel" | "jobs.cancelMany" | "jobs.get" | "jobs.list" | "jobs.queues.list" | "jobs.queues.pause" | "jobs.queues.resume" | "jobs.retry" | "jobs.retryMany" | "jobs.schedules.list" | "jobs.schedules.pause" | "jobs.schedules.resume" | "jobs.schedules.runNow" | "receipts.get" | "receipts.upload" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets" | "workflows.runs.acceptChange" | "workflows.runs.cancel" | "workflows.runs.get" | "workflows.runs.list" | "workflows.runs.retryFrom" | "workflows.runs.signal"
+export type PermissionName = "clients.create" | "clients.get" | "clients.list" | "clients.setTier" | "invoices.clientDunning" | "invoices.create" | "invoices.export" | "invoices.getExport" | "invoices.list" | "invoices.recordPayment" | "invoices.sendStatus" | "invoices.unbilledTime" | "jobs.cancel" | "jobs.cancelMany" | "jobs.deadMessages.get" | "jobs.deadMessages.list" | "jobs.deadMessages.remove" | "jobs.deadMessages.retry" | "jobs.deadMessages.retryMany" | "jobs.get" | "jobs.list" | "jobs.queues.list" | "jobs.queues.pause" | "jobs.queues.resume" | "jobs.retry" | "jobs.retryMany" | "jobs.schedules.list" | "jobs.schedules.pause" | "jobs.schedules.resume" | "jobs.schedules.runNow" | "receipts.get" | "receipts.upload" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets" | "workflows.runs.acceptChange" | "workflows.runs.cancel" | "workflows.runs.get" | "workflows.runs.list" | "workflows.runs.retryFrom" | "workflows.runs.signal"
 
 /** No role vocabulary in the schema — any string is accepted. */
 export type RoleName = string

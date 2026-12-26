@@ -313,10 +313,15 @@ internal sealed class SqlQueueStore(
         ArgumentOutOfRangeException.ThrowIfLessThan(filter.Limit, 1, nameof(filter));
         await using var store = QueueStoreCall.Open(services);
         var where = await MatchingAsync(store, filter, ct).ConfigureAwait(false);
-        var before = filter.Before is { } id ? new SqlStatement($" AND id < {id}") : SqlStatement.Empty;
+        if (filter.Before is { } before) where += new SqlStatement($" AND id < {before}");
+        if (filter.After is { } after) where += new SqlStatement($" AND id > {after}");
+        // The ones next to the message named: after it the oldest come first, and are turned round below.
+        var oldestFirst = filter.After is not null;
+        var order = oldestFirst ? SqlStatement.Empty : SqlStatement.Verbatim(" DESC");
         var rows = await store.Session.QueryAsync<MessageRow>(
-                $"SELECT * FROM {store.Tables.M} WHERE {where}{before} ORDER BY id DESC LIMIT {filter.Limit}", ct)
+                $"SELECT * FROM {store.Tables.M} WHERE {where} ORDER BY id{order} LIMIT {filter.Limit}", ct)
             .ConfigureAwait(false);
+        if (oldestFirst) rows.Reverse();
         return [.. rows.Select(static row => row.ToInfo())];
     }
 
@@ -344,6 +349,7 @@ internal sealed class SqlQueueStore(
         var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
         var where = new SqlStatement($"1 = 1{TenantLabel.Matches(store.Tenant)}");
         if (filter.NamePrefix is { } prefix) where += new SqlStatement($" AND substr(name, 1, {prefix.Length}) = {prefix}");
+        if (filter.ExceptNamePrefix is { } other) where += new SqlStatement($" AND substr(name, 1, {other.Length}) <> {other}");
         if (filter.Names is { } names) where += new SqlStatement($" AND name {sql.In(names)}");
         if (filter.Queue is { } queue) where += new SqlStatement($" AND queue = {queue}");
         if (filter.Key is { } key) where += new SqlStatement($" AND key = {key}");
@@ -533,15 +539,20 @@ internal sealed class SqlQueueStore(
 
     /// <inheritdoc />
     public ValueTask<MessageChange> CancelAsync(Guid id, CancellationToken ct = default) {
-        return CancelAsync(id, onlyWaiting: false, ct);
+        return CancelAsync(id, waiting: true, running: true, dead: true, ct);
     }
 
     /// <inheritdoc />
     public ValueTask<MessageChange> CancelWaitingAsync(Guid id, CancellationToken ct = default) {
-        return CancelAsync(id, onlyWaiting: true, ct);
+        return CancelAsync(id, waiting: true, running: false, dead: false, ct);
     }
 
-    private async ValueTask<MessageChange> CancelAsync(Guid id, bool onlyWaiting, CancellationToken ct) {
+    /// <inheritdoc />
+    public ValueTask<MessageChange> CancelDeadAsync(Guid id, CancellationToken ct = default) {
+        return CancelAsync(id, waiting: false, running: false, dead: true, ct);
+    }
+
+    private async ValueTask<MessageChange> CancelAsync(Guid id, bool waiting, bool running, bool dead, CancellationToken ct) {
         await using var store = QueueStoreCall.Open(services);
         await using var unit = await store.Services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct)
             .ConfigureAwait(false);
@@ -549,8 +560,9 @@ internal sealed class SqlQueueStore(
         var row = await store.Session.QueryFirstOrDefaultAsync<MessageRow>(
                 $"SELECT * FROM {store.Tables.M} WHERE id = {id}{TenantLabel.Matches(store.Tenant)}{sql.ForUpdate}", ct)
             .ConfigureAwait(false);
-        if (row is null || onlyWaiting && row.State == MessageStates.Dead) return MessageChange.NotApplicable;
-        if (onlyWaiting && row.State == MessageStates.Running) return MessageChange.Running;
+        if (row is null) return MessageChange.NotApplicable;
+        if (row.State == MessageStates.Running && !running) return MessageChange.Running;
+        if (row.State == MessageStates.Dead ? !dead : row.State != MessageStates.Running && !waiting) return MessageChange.NotApplicable;
 
         if (row.State == MessageStates.Running) {
             await store.Session.ExecuteAsync($"UPDATE {store.Tables.M} SET cancel_requested = true WHERE id = {id}", ct).ConfigureAwait(false);

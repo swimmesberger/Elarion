@@ -10,6 +10,7 @@ import {Modules, Permissions, type ModuleVocabulary} from "./generated/vocabular
 
 const {redirectUnless} = createRouteFactoryGuards<ModuleVocabulary>()
 
+const DeadMessagesPage = lazy(() => import("./DeadMessagesPage.js").then((m) => ({default: m.DeadMessagesPage})))
 const JobsHome = lazy(() => import("./JobsHome.js").then((m) => ({default: m.JobsHome})))
 const JobPage = lazy(() => import("./JobPage.js").then((m) => ({default: m.JobPage})))
 const QueuesPage = lazy(() => import("./QueuesPage.js").then((m) => ({default: m.QueuesPage})))
@@ -38,6 +39,12 @@ export function routes<TParent extends AnyRoute, const TPath extends string = "j
     beforeLoad: redirectUnless({permission: Permissions["jobs.schedules"].list}, "/"),
     component: () => <SchedulesPage/>,
   })
+  const deadMessages = createRoute({
+    getParentRoute: () => jobs,
+    path: "dead-messages",
+    beforeLoad: redirectUnless({permission: Permissions["jobs.deadMessages"].list}, "/"),
+    component: () => <DeadMessagesPage/>,
+  })
   const job = createRoute({
     getParentRoute: () => jobs,
     path: "$jobId",
@@ -48,7 +55,7 @@ export function routes<TParent extends AnyRoute, const TPath extends string = "j
       return <JobPage jobId={jobId}/>
     },
   })
-  return [jobs.addChildren([home, queues, schedules, job])] as const
+  return [jobs.addChildren([home, queues, schedules, deadMessages, job])] as const
 }
 
 routes satisfies RouteFactory

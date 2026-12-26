@@ -151,6 +151,9 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
         var first = await store.ListAsync(filter, Ct);
         var second = await store.ListAsync(filter with { Before = first[^1].Id, Limit = 10 }, Ct);
         Assert.Equal(ids, first.Concat(second).Select(static message => message.Id));
+        // The page before a message holds the ones next to it, not the newest of all.
+        Assert.Equal(ids[1..3], (await store.ListAsync(filter with { After = ids[3] }, Ct)).Select(static message => message.Id));
+        Assert.Equal(["tests.ordered"], (await store.ListAsync(new MessageFilter { ExceptNamePrefix = "layer." }, Ct)).Select(static message => message.Name));
         Assert.Equal(2, (await store.ListAsync(filter with { Key = "odd", Limit = 10 }, Ct)).Count);
         Assert.Empty(await store.ListAsync(filter with { States = [MessageState.Running, MessageState.Dead] }, Ct));
         var count = Assert.Single(await store.CountAsync(filter, Ct));
@@ -171,6 +174,23 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
         Assert.Equal(MessageChange.NotApplicable, await store.CancelWaitingAsync(id, Ct));
         await scope.Session.ExecuteAsync($"UPDATE elarion_queue_messages SET state = 'waiting' WHERE id = {id}", Ct);
         Assert.Equal(MessageChange.Made, await store.CancelWaitingAsync(id, Ct));
+        Assert.Empty(await store.FindAsync([id], Ct));
+    }
+
+    [Fact]
+    public async Task Spec0122_FR006_OnlyADeadMessage_IsCancelledAsOne() {
+        await using var test = await StartAsync(new Layer(static _ => null), start: false);
+        var id = await SendAsync(test);
+        await using var scope = test.Host.CreateScope();
+        var store = scope.Get<IQueueStore>();
+        Assert.Equal(MessageChange.NotApplicable, await store.CancelDeadAsync(id, Ct));
+        await scope.Session.ExecuteAsync($"UPDATE elarion_queue_messages SET state = 'running' WHERE id = {id}", Ct);
+        Assert.Equal(MessageChange.Running, await store.CancelDeadAsync(id, Ct));
+        Assert.False((await store.FindAsync([id], Ct))[0].CancelRequested);
+        Assert.Null(await scope.Get<IQueueControl>().FindDeadAsync(id, Ct));
+        await scope.Session.ExecuteAsync($"UPDATE elarion_queue_messages SET state = 'dead' WHERE id = {id}", Ct);
+        Assert.Equal(id, (await scope.Get<IQueueControl>().FindDeadAsync(id, Ct))?.Message.Id);
+        Assert.Equal(MessageChange.Made, await store.CancelDeadAsync(id, Ct));
         Assert.Empty(await store.FindAsync([id], Ct));
     }
 

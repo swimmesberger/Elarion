@@ -129,7 +129,8 @@ A failing entry holds up its key and nothing else:
 2. That entry goes to the consumer's **private queue**, `journal:{name}`, and the consumer goes on. Later entries of the
    same key follow it there, so their order holds; other keys are not affected.
 3. The private queue tries it again with the delays of the queues. After `MaxAttempts` it is dead, and the later entries of
-   its key wait behind it until an operator sends it again or takes it out (`IQueueStore.RetryAsync`, `CancelAsync`).
+   its key wait behind it until an operator
+   [sends it again or takes it out](/docs/capabilities/operating-jobs#dead-messages).
 
 `batch.Fail(index, error)` does the same for one entry of a batch without failing the others.
 

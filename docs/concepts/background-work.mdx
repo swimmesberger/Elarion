@@ -74,7 +74,7 @@ afterwards.
 | One at a time per thing | `[JobKey]` | No | No |
 | Many requests, one run | `WhenWaiting.Keep`, `Replace`, `Merge` | No | No |
 | Limit of concurrent runs | Per queue, per node and across nodes | One limit for all events, that of the queue `events` | No |
-| Follow, cancel, retry by id | `IJobs.GetAsync`, `CancelAsync`, `RetryAsync` | By an operator, for one consumer's [dead message](/docs/capabilities/events/backends#each-consumer-on-its-own); the publisher gets no id | No |
+| Follow, cancel, retry by id | `IJobs.GetAsync`, `CancelAsync`, `RetryAsync` | By an operator, for one consumer's [dead message](/docs/capabilities/operating-jobs#dead-messages); the publisher gets no id | No |
 | Work of minutes or hours | Yes | Better not: a slow consumer keeps one of the ten places a node has for events. Let it enqueue a job | No |
 | SQLite | Yes | Yes | Yes |
 

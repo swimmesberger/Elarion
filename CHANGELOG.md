@@ -31,6 +31,14 @@ minor releases may include breaking changes.
   dropped by partition on PostgreSQL. Settings are in `Elarion:Journals`; `host.Journals` lists entries and runs consumers
   in tests; the build reports `ELJRN001` to `ELJRN005`. On PostgreSQL and SQLite, with and without EF Core, with a store
   per tenant and with Native AOT. See [Journals](https://elarion.wimmesberger.dev/docs/capabilities/journals).
+- **Operators see the dead messages of every queue** (`Elarion.Jobs`, `Elarion.Abstractions`, `Elarion.Queues`, spec 0122).
+  `jobs.deadMessages.list`, `get`, `retry`, `remove` and `retryMany` work on what failed for good in the application's queues
+  and at its event and journal consumers; a failed job stays in `jobs.list`. The operator page has a section for them. The
+  permission set `Read` holds the first two and `Operate` all five, so a role with either set may call them after the
+  update; a host that checks its grants in with `ElarionGrantSnapshot` sees the difference. For code there are
+  `IQueueControl.FindDeadAsync`, `IQueueStore.CancelDeadAsync`, and in `MessageFilter` a cursor (`After`) and
+  `ExceptNamePrefix`. See
+  [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs#dead-messages).
 - **A package builds on jobs without their tables** (`Elarion.Abstractions`, `Elarion.Jobs`, ADR-0268).
   `IJobStore.EnqueueAsync(command, id, parentId, ct)` enqueues a job under an id and for a parent of the caller's,
   `IJobEndObserver.EndedAsync` is told of its end once, in the transaction that ends it, and `IJobStore.DeleteEndedAsync`

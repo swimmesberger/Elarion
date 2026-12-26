@@ -16,6 +16,11 @@
       "invoices.unbilledTime",
       "jobs.cancel",
       "jobs.cancelMany",
+      "jobs.deadMessages.get",
+      "jobs.deadMessages.list",
+      "jobs.deadMessages.remove",
+      "jobs.deadMessages.retry",
+      "jobs.deadMessages.retryMany",
       "jobs.get",
       "jobs.list",
       "jobs.queues.list",
@@ -57,6 +62,11 @@
     "operator": [
       "jobs.cancel",
       "jobs.cancelMany",
+      "jobs.deadMessages.get",
+      "jobs.deadMessages.list",
+      "jobs.deadMessages.remove",
+      "jobs.deadMessages.retry",
+      "jobs.deadMessages.retryMany",
       "jobs.get",
       "jobs.list",
       "jobs.queues.list",
@@ -76,6 +86,8 @@
       "workflows.runs.signal"
     ],
     "support": [
+      "jobs.deadMessages.get",
+      "jobs.deadMessages.list",
       "jobs.get",
       "jobs.list",
       "jobs.queues.list",

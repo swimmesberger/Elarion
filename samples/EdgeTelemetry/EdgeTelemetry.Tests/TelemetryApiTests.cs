@@ -327,6 +327,7 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
     [Theory]
     [InlineData("jobs.list")]
     [InlineData("jobs.queues.list")]
+    [InlineData("jobs.deadMessages.list")]
     public async Task ADevice_IsRefusedTheJobsModulesOperations(string operation) {
         using var client = await StartAsync();
 

@@ -189,15 +189,17 @@ with a higher `Priority` is served first, and `Weight` shares the starts among q
 await control.ListAsync(ct);                               // waiting, blocked, running and dead messages of each queue
 await control.PauseAsync("mail.send", "Provider is down", ct);
 await control.ResumeAsync("mail.send", ct);
-await control.ListDeadAsync("mail.send", ct: ct);
+await control.ListDeadAsync("mail.send", ct: ct);          // oldest first, with their stored bodies
+await control.FindDeadAsync(messageId, ct);
 ```
 
 A paused queue still takes messages; no node starts one until it is resumed.
 
 ## Dead messages
 
-A dead message stays with its error until somebody sends it again (`IQueueStore.RetryAsync`) or takes it out
-(`IQueueStore.CancelAsync`). An application that has to do something about it has a handler of `DeadMessage<T>`:
+A dead message stays with its error until somebody sends it again or takes it out. An operator does both with the
+[operations and the page of the Jobs module](/docs/capabilities/operating-jobs#dead-messages); code calls
+`IQueueStore.RetryAsync` and `IQueueStore.CancelDeadAsync`. An application that has to do something about it has a handler of `DeadMessage<T>`:
 
 ```csharp
 public sealed class ThumbnailFailed(ISqlSession db) : IHandler<DeadMessage<MakeThumbnail>> {

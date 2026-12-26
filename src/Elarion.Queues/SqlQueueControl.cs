@@ -1,7 +1,6 @@
 using Elarion.Abstractions.Queues;
 using Elarion.AmbientTenant;
 using Elarion.Sql;
-using Elarion.StoredErrorJson;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Queues;
@@ -92,6 +91,15 @@ internal sealed class SqlQueueControl(IServiceProvider services, QueueCatalog ca
                  ORDER BY id LIMIT {count}
                  """, ct)
             .ConfigureAwait(false);
-        return [.. rows.Select(static row => new DeadMessageInfo(row.Id, row.Name, row.Key, row.Body, row.EnqueuedOnUtc, row.Attempt, StoredError.Read(row.Error)))];
+        return [.. rows.Select(static row => new DeadMessageInfo { Message = row.ToInfo(), Body = row.Body })];
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<DeadMessageInfo?> FindDeadAsync(Guid id, CancellationToken ct = default) {
+        await using var store = QueueStoreCall.Open(services);
+        var row = await store.Session.QueryFirstOrDefaultAsync<MessageRow>(
+                $"SELECT * FROM {store.Tables.M} WHERE id = {id} AND state = 'dead'{TenantLabel.Matches(store.Tenant)}", ct)
+            .ConfigureAwait(false);
+        return row is null ? null : new DeadMessageInfo { Message = row.ToInfo(), Body = row.Body };
     }
 }

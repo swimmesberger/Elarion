@@ -17,13 +17,14 @@ public sealed class JobsModuleCompositionTests {
     // module declares their permissions, so its sets hold them whether or not the part is composed.
     private static readonly string[] Reads = [
         JobsModule.List, JobsModule.Get, JobsModule.ListQueues, JobsModule.ListSchedules, JobsModule.ListRuns,
-        JobsModule.GetRun
+        JobsModule.GetRun, JobsModule.ListDeadMessages, JobsModule.GetDeadMessage
     ];
 
     private static readonly string[] Changes = [
         JobsModule.Retry, JobsModule.Cancel, JobsModule.RetryMany, JobsModule.CancelMany, JobsModule.PauseQueue,
         JobsModule.ResumeQueue, JobsModule.PauseSchedule, JobsModule.ResumeSchedule, JobsModule.RunScheduleNow,
-        JobsModule.CancelRun, JobsModule.RetryRunFrom, JobsModule.AcceptRunChange, JobsModule.SignalRun
+        JobsModule.CancelRun, JobsModule.RetryRunFrom, JobsModule.AcceptRunChange, JobsModule.SignalRun,
+        JobsModule.RetryDeadMessage, JobsModule.RemoveDeadMessage, JobsModule.RetryManyDeadMessages
     ];
 
     [Fact]
@@ -31,6 +32,15 @@ public sealed class JobsModuleCompositionTests {
         JobsModule.ListQueues.Should().Be("jobs.queues.list");
         JobsModule.PauseQueue.Should().Be("jobs.queues.pause");
         JobsModule.ResumeQueue.Should().Be("jobs.queues.resume");
+    }
+
+    [Fact]
+    public void Spec0122_TheOperationsOnDeadMessages_AreNamedAsTheSpecNamesThem() {
+        JobsModule.ListDeadMessages.Should().Be("jobs.deadMessages.list");
+        JobsModule.GetDeadMessage.Should().Be("jobs.deadMessages.get");
+        JobsModule.RetryDeadMessage.Should().Be("jobs.deadMessages.retry");
+        JobsModule.RemoveDeadMessage.Should().Be("jobs.deadMessages.remove");
+        JobsModule.RetryManyDeadMessages.Should().Be("jobs.deadMessages.retryMany");
     }
 
     [Fact]

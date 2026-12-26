@@ -25,7 +25,9 @@ public sealed class JobsPackageDefaults : IElarionPackageDefaults {
         typeof(ListJobsHandler), typeof(GetJobHandler), typeof(RetryJobHandler), typeof(CancelJobHandler),
         typeof(RetryJobsHandler), typeof(CancelJobsHandler), typeof(ListQueuesHandler), typeof(PauseQueueHandler),
         typeof(ResumeQueueHandler), typeof(ListSchedulesHandler), typeof(PauseScheduleHandler),
-        typeof(ResumeScheduleHandler), typeof(RunScheduleNowHandler)
+        typeof(ResumeScheduleHandler), typeof(RunScheduleNowHandler), typeof(ListDeadMessagesHandler),
+        typeof(GetDeadMessageHandler), typeof(RetryDeadMessageHandler), typeof(RemoveDeadMessageHandler),
+        typeof(RetryDeadMessagesHandler)
     ];
 
     /// <inheritdoc />

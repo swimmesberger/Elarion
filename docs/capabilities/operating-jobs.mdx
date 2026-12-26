@@ -1,12 +1,12 @@
 ---
 title: Operating jobs
-description: The Jobs module gives a host operations to list, retry and cancel durable jobs, one at a time or by a filter, to pause and resume queues, and to pause, resume and run schedules, each behind a permission the host grants.
+description: The Jobs module gives a host operations to list, retry and cancel durable jobs, to pause and resume queues, to pause, resume and run schedules, and to send dead messages again, each behind a permission the host grants.
 icon: Wrench
 ---
 
 A host that runs [durable jobs](/docs/capabilities/jobs) composes the **Jobs module**: operations for the jobs, the
 [queues](/docs/capabilities/jobs#queues-and-limits) and the [schedules](/docs/capabilities/schedules-and-timers) of the
-application. A page, a script and an agent call the
+application, and for the [dead messages](#dead-messages) of its queues and event consumers. A page, a script and an agent call the
 same operations, so an application writes no handler of its own to see what failed last night or to run it again.
 
 Nobody may call them until the host grants a permission:
@@ -34,9 +34,14 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
 | `jobs.schedules.pause` | Stops new runs of a schedule on every node, with a note. | |
 | `jobs.schedules.resume` | Lets a paused schedule run again. | |
 | `jobs.schedules.runNow` | Enqueues a schedule's job now, without changing the schedule. | |
+| `jobs.deadMessages.list` | Lists the dead messages, newest first, a page at a time. | yes |
+| `jobs.deadMessages.get` | Answers one dead message with its stored body. | yes |
+| `jobs.deadMessages.retry` | Lets a dead message wait again, due now. | |
+| `jobs.deadMessages.remove` | Takes a dead message out for good. | |
+| `jobs.deadMessages.retryMany` | Lets every dead message that matches a filter wait again. | |
 
 - **Permissions:** each operation requires the permission of its own name, such as `jobs.retryMany`. The set `Read`
-  holds the four that change nothing, `Operate` holds all thirteen. A role that the host grants every permission
+  holds the six that change nothing, `Operate` holds all eighteen. A role that the host grants every permission
   (`GrantAll`) holds these too.
 - **Where they are offered:** on the operation wire and over connections. They become
   [MCP tools](/docs/capabilities/transports/mcp#choosing-the-tools) when the host's tool selection names the module `Jobs`, as for every
@@ -166,6 +171,37 @@ that is paused or held:
 
 A queue's limits, priority and weight stay configuration. No operation changes them.
 
+## Dead messages
+
+A mail server was down for a day. The jobs that failed are in `jobs.list`, but the
+[event consumer](/docs/capabilities/events/backends#each-consumer-on-its-own) that sends the order mail is no job. Its
+deliveries that failed for good are [dead messages](/docs/capabilities/queues#dead-messages), and so are the failed
+messages of the application's own [queues](/docs/capabilities/queues) and the entries a
+[journal consumer](/docs/capabilities/journals) could not handle. One list holds them all:
+
+```json
+{ "filter": { "name": "event:orders.mail" }, "size": 50 }
+```
+
+| Part | Matches |
+| --- | --- |
+| `name` | The dead messages of one name: a message's name such as `media.make-thumbnail`, or `event:` and the name of an event consumer. |
+| `queue` | The dead messages of one queue: `events` for the event consumers, `journal:` and the consumer's name for a journal consumer. |
+
+- **An item** holds the id, name, queue, key, attempts, when the message was sent, when its last attempt started, and its
+  error. The body can hold personal data, so only `jobs.deadMessages.get` answers it, behind its own permission.
+- **Jobs are not in the list.** A failed job has a record of its own, so find it with `jobs.list` and retry it with
+  `jobs.retry`. These operations answer a job's id as one that does not exist.
+- **`jobs.deadMessages.retry`** gives the message all its attempts again. It answers `Waiting`, `NotDead` when somebody
+  was faster, or `AnotherWaits`: a queue that keeps [one waiting message per key](/docs/capabilities/queues#one-at-a-time-per-key-and-order) already has a
+  newer one, which does the work.
+- **`jobs.deadMessages.remove`** takes the message out. What its handler should have done is never done. In a queue that
+  keeps the order of a key, the next message of the key goes on.
+- **`jobs.deadMessages.retryMany`** works as [many jobs at once](#many-jobs-at-once): it refuses an empty filter, looks at
+  up to 1,000 messages a call, goes on with `next` as `after`, and counts first with `countOnly`. It answers how many were
+  `retried`, `anotherWaits` and `notDead`.
+- **There is no removal by a filter.** What is removed is lost, so an operator decides it message by message.
+
 ## Tenants
 
 The operations see what [`IJobs`](/docs/capabilities/jobs#following-cancelling-and-retrying) sees for the caller.
@@ -292,6 +328,7 @@ export const labels = createLabels({
 | `/jobs/$jobId` | One job with its stored command, its saved state and its postponed time beside its limit; retry and cancel | `jobs.get` |
 | `/jobs/queues` | Each queue with its waiting and running jobs, oldest overdue job, limits, priority, weight, pause and hold; pause and resume | `jobs.queues.list` |
 | `/jobs/schedules` | Each schedule with its next time and pause; pause, resume and run now | `jobs.schedules.list` |
+| `/jobs/dead-messages` | The dead messages by name and queue, newest first, with their error; show the stored body, send one again or remove it, send all of the filter again | `jobs.deadMessages.list` |
 
 - **A control is offered only to a user who holds the permission of its operation.** A user with the `Read` set sees
   the lists and no button that changes something; a section the user may not read is not linked and sends no request.
@@ -321,8 +358,8 @@ authorization
 ## Audit trail
 
 In a host with an [audit trail](/docs/concepts/auditing), every operation that changes something is recorded with the
-caller, the operation and what it named: the job's id, the queue's or the schedule's name, the outcome, and for a
-change to many jobs the filter and the counts. A host without an audit trail starts and runs the operations unrecorded: the module
+caller, the operation and what it named: the job's or the message's id, the queue's or the schedule's name, the outcome,
+and for a change to many the filter and the counts. A host without an audit trail starts and runs the operations unrecorded: the module
 does not require a trail.
 
 ## Switching the module off

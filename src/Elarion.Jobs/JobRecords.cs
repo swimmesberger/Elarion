@@ -86,13 +86,16 @@ internal static class JobMessages {
 
     public static string NameOf(string job) => Prefix + job;
 
+    /// <summary>Whether a message of the name <paramref name="message"/> is a job.</summary>
+    public static bool IsJob(string message) => message.StartsWith(Prefix, StringComparison.Ordinal);
+
     public static IEnumerable<string> NamesOf(JobDescriptor job) => job.Aliases.Prepend(job.Name).Select(NameOf);
 
     public static string? KeyOf(string? key) => key is null ? null : Prefix + key;
 
     /// <summary>The job's name a message carries.</summary>
     public static string JobOf(string message) {
-        return message.StartsWith(Prefix, StringComparison.Ordinal) ? message[Prefix.Length..] : message;
+        return IsJob(message) ? message[Prefix.Length..] : message;
     }
 
     /// <summary>The message of the job of <paramref name="row"/>.</summary>

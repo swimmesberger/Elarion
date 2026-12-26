@@ -107,7 +107,8 @@ The deliveries of one event share nothing but the event, its message id and its 
   consumers are done and do not run again.
 - **An error a retry cannot heal ends the delivery at once.** Any other failed result (not found, validation, a declared
   error) makes it a [dead message](/docs/capabilities/queues#dead-messages).
-- **A dead delivery stays**, with its error, until an operator sends it again or takes it out. It is a message of the queue
+- **A dead delivery stays**, with its error, until an operator
+  [sends it again or takes it out](/docs/capabilities/operating-jobs#dead-messages). It is a message of the queue
   `events` under the name `event:` and the consumer's name.
 - **A crash hands the delivery to another node** within two minutes, as for every message of a queue.
 

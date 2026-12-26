@@ -54,8 +54,8 @@ internal sealed partial record MessageRow {
 
     public MessageInfo ToInfo() {
         return new MessageInfo {
-            Id = Id, Name = Name, Queue = Queue, Key = Key, State = MessageStates.Parse(State), DueAt = DueOnUtc, Attempts = Attempt,
-            StartedAt = StartedOnUtc, Error = StoredError.Read(Error), Postponement = Postponement, CancelRequested = CancelRequested
+            Id = Id, Name = Name, Queue = Queue, Key = Key, State = MessageStates.Parse(State), EnqueuedAt = EnqueuedOnUtc,
+            DueAt = DueOnUtc, Attempts = Attempt, StartedAt = StartedOnUtc, Error = StoredError.Read(Error), Postponement = Postponement, CancelRequested = CancelRequested
         };
     }
 

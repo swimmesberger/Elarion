@@ -13,11 +13,12 @@ import type {JobRow} from "../src/client.js"
 export const OPERATE = [
   "jobs.list", "jobs.get", "jobs.retry", "jobs.cancel", "jobs.retryMany", "jobs.cancelMany", "jobs.queues.list",
   "jobs.queues.pause", "jobs.queues.resume", "jobs.schedules.list", "jobs.schedules.pause", "jobs.schedules.resume",
-  "jobs.schedules.runNow",
+  "jobs.schedules.runNow", "jobs.deadMessages.list", "jobs.deadMessages.get", "jobs.deadMessages.retry",
+  "jobs.deadMessages.remove", "jobs.deadMessages.retryMany",
 ] as const
 
 /** The operations that change nothing: the set `read`. */
-export const READ = ["jobs.list", "jobs.get", "jobs.queues.list", "jobs.schedules.list"] as const
+export const READ = ["jobs.list", "jobs.get", "jobs.queues.list", "jobs.schedules.list", "jobs.deadMessages.list", "jobs.deadMessages.get"] as const
 
 export interface Call {
   readonly method: string

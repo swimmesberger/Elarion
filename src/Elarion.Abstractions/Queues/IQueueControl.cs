@@ -27,6 +27,9 @@ public interface IQueueControl {
 
     /// <summary>The dead messages of the queue, the oldest first, after <paramref name="after"/> when it is given.</summary>
     ValueTask<IReadOnlyList<DeadMessageInfo>> ListDeadAsync(string queue, int count = 100, Guid? after = null, CancellationToken ct = default);
+
+    /// <summary>One dead message, or <see langword="null"/> when no message of the id is dead.</summary>
+    ValueTask<DeadMessageInfo?> FindDeadAsync(Guid id, CancellationToken ct = default);
 }
 
 /// <summary>One queue at one moment.</summary>
@@ -69,11 +72,10 @@ public sealed record QueueInfo {
 }
 
 /// <summary>A dead message, as an operator reads it.</summary>
-/// <param name="Id">Its id.</param>
-/// <param name="Name">The name it was sent under.</param>
-/// <param name="Key">Its key.</param>
-/// <param name="Body">What the handler reads.</param>
-/// <param name="EnqueuedAt">When it was sent.</param>
-/// <param name="Attempts">The attempts it took.</param>
-/// <param name="Error">What it failed with.</param>
-public sealed record DeadMessageInfo(Guid Id, string Name, string? Key, string Body, DateTimeOffset EnqueuedAt, int Attempts, AppError? Error);
+public sealed record DeadMessageInfo {
+    /// <summary>What the queue knows of it, with the error it failed with.</summary>
+    public required MessageInfo Message { get; init; }
+
+    /// <summary>What its handler reads.</summary>
+    public required string Body { get; init; }
+}

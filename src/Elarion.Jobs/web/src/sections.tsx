@@ -6,7 +6,7 @@ import {useCanCall, useLabels, useShell} from "@swimmesberger/elarion-ui-headles
 import {useJobsClient} from "./client.js"
 import {Modules} from "./generated/vocabulary.js"
 
-export type Section = "jobs" | "queues" | "schedules"
+export type Section = "jobs" | "queues" | "schedules" | "deadMessages"
 
 /** The sections the caller may read, in their order. */
 export function useReadableSections(): readonly Section[] {
@@ -14,10 +14,12 @@ export function useReadableSections(): readonly Section[] {
   const jobs = useCanCall(client, "jobs.list").allowed
   const queues = useCanCall(client, "jobs.queues.list").allowed
   const schedules = useCanCall(client, "jobs.schedules.list").allowed
-  return [...(jobs ? ["jobs" as const] : []), ...(queues ? ["queues" as const] : []), ...(schedules ? ["schedules" as const] : [])]
+  const deadMessages = useCanCall(client, "jobs.deadMessages.list").allowed
+  return [...(jobs ? ["jobs" as const] : []), ...(queues ? ["queues" as const] : []), ...(schedules ? ["schedules" as const] : []),
+    ...(deadMessages ? ["deadMessages" as const] : [])]
 }
 
-const PATHS: Readonly<Record<Section, string>> = {jobs: "~/", queues: "~/queues", schedules: "~/schedules"}
+const PATHS: Readonly<Record<Section, string>> = {jobs: "~/", queues: "~/queues", schedules: "~/schedules", deadMessages: "~/dead-messages"}
 
 export function Sections({current}: { readonly current: Section }) {
   const labels = useLabels()

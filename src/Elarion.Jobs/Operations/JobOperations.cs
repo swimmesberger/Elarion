@@ -400,19 +400,20 @@ internal sealed class CancelJobsHandler(JobBrowser browser, IJobs jobs, IAuditSc
 internal static class ChangeByFilter {
     // An empty filter (FR-010), or a cursor this change did not answer.
     public static AppError? Refuse(JobFilter filter, string? cursor, out Guid? after) {
-        after = null;
+        var known = TryReadCursor(cursor, out after);
         if (filter.IsEmpty)
             return AppError.Validation(
                 "The filter names no part: name a job, a queue, a state, a key or a time range, so the call does not change "
                 + "every job of the store.", JobsErrors.EmptyFilter);
 
-        if (cursor is null) return null;
+        return known ? null : AppError.Validation("The cursor is not one this change answered.", JobsErrors.MalformedCursor);
+    }
 
-        if (!Guid.TryParseExact(cursor, "N", out var last))
-            return AppError.Validation("The cursor is not one this change answered.", JobsErrors.MalformedCursor);
-
-        after = last;
-        return null;
+    // The id a cursor holds, null for none; false for a cursor nobody answered.
+    public static bool TryReadCursor(string? cursor, out Guid? id) {
+        var known = Guid.TryParseExact(cursor, "N", out var last);
+        id = known ? last : null;
+        return known || cursor is null;
     }
 
     // The id of the last job a call looked at; the next call goes on after it, in the same newest-first order.

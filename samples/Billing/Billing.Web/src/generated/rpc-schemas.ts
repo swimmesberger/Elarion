@@ -63,6 +63,32 @@ export const rpcParamsSchemas = {
     after: z.string().nullish().optional(),
     countOnly: z.boolean().optional(),
   }),
+  "jobs.deadMessages.get": z.object({
+    id: z.string().uuid(),
+  }),
+  "jobs.deadMessages.list": z.object({
+    filter: z.object({
+      name: z.string().nullish().optional(),
+      queue: z.string().nullish().optional(),
+    }).nullish().optional(),
+    after: z.string().nullish().optional(),
+    before: z.string().nullish().optional(),
+    size: z.number().int().optional(),
+  }),
+  "jobs.deadMessages.remove": z.object({
+    id: z.string().uuid(),
+  }),
+  "jobs.deadMessages.retry": z.object({
+    id: z.string().uuid(),
+  }),
+  "jobs.deadMessages.retryMany": z.object({
+    filter: z.object({
+      name: z.string().nullish().optional(),
+      queue: z.string().nullish().optional(),
+    }),
+    after: z.string().nullish().optional(),
+    countOnly: z.boolean().optional(),
+  }),
   "jobs.get": z.object({
     id: z.string().uuid(),
   }),
@@ -267,6 +293,59 @@ export const rpcResultSchemas = {
     stopRequested: z.number().int(),
     alreadyEnded: z.number().int(),
     notFound: z.number().int(),
+    matched: z.number().int(),
+    more: z.boolean(),
+    next: z.string().nullish().optional(),
+  }),
+  "jobs.deadMessages.get": z.object({
+    message: z.object({
+      id: z.string().uuid(),
+      name: z.string(),
+      queue: z.string(),
+      key: z.string().nullish().optional(),
+      attempts: z.number().int(),
+      enqueuedAt: z.string(),
+      startedAt: z.string().nullish().optional(),
+      error: z.object({
+        kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired"]),
+        message: z.string(),
+        code: z.string(),
+        data: z.unknown().optional(),
+      }).nullish().optional(),
+    }),
+    body: z.unknown(),
+  }),
+  "jobs.deadMessages.list": z.object({
+    items: z.array(z.object({
+      id: z.string().uuid(),
+      name: z.string(),
+      queue: z.string(),
+      key: z.string().nullish().optional(),
+      attempts: z.number().int(),
+      enqueuedAt: z.string(),
+      startedAt: z.string().nullish().optional(),
+      error: z.object({
+        kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired"]),
+        message: z.string(),
+        code: z.string(),
+        data: z.unknown().optional(),
+      }).nullish().optional(),
+    })),
+    startCursor: z.string().nullish().optional(),
+    endCursor: z.string().nullish().optional(),
+    hasNext: z.boolean(),
+    hasPrevious: z.boolean(),
+  }),
+  "jobs.deadMessages.remove": z.object({
+    outcome: z.enum(["Removed", "NotDead"]),
+  }),
+  "jobs.deadMessages.retry": z.object({
+    outcome: z.enum(["Waiting", "AnotherWaits", "NotDead"]),
+  }),
+  "jobs.deadMessages.retryMany": z.object({
+    retried: z.number().int(),
+    anotherWaits: z.number().int(),
+    notDead: z.number().int(),
     matched: z.number().int(),
     more: z.boolean(),
     next: z.string().nullish().optional(),

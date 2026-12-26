@@ -298,6 +298,125 @@ export interface RpcMethods {
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
+  "jobs.deadMessages.get": {
+    params: {
+    id: string
+  }
+    result: {
+    message: {
+      id: string
+      name: string
+      queue: string
+      key?: string | null | undefined
+      attempts: number
+      enqueuedAt: string
+      startedAt?: string | null | undefined
+      error?: {
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        message: string
+        code: string
+        data?: unknown
+      } | null | undefined
+    }
+    body: unknown
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.dead_message_not_found": { kind: "not_found"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.deadMessages.list": {
+    params: {
+    filter?: {
+      name?: string | null | undefined
+      queue?: string | null | undefined
+    } | null | undefined
+    after?: string | null | undefined
+    before?: string | null | undefined
+    size?: number
+  }
+    result: {
+    items: ({
+      id: string
+      name: string
+      queue: string
+      key?: string | null | undefined
+      attempts: number
+      enqueuedAt: string
+      startedAt?: string | null | undefined
+      error?: {
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        message: string
+        code: string
+        data?: unknown
+      } | null | undefined
+    })[]
+    startCursor?: string | null | undefined
+    endCursor?: string | null | undefined
+    hasNext: boolean
+    hasPrevious: boolean
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.malformed_cursor": { kind: "validation"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.deadMessages.remove": {
+    params: {
+    id: string
+  }
+    result: {
+    outcome: "Removed" | "NotDead"
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.deadMessages.retry": {
+    params: {
+    id: string
+  }
+    result: {
+    outcome: "Waiting" | "AnotherWaits" | "NotDead"
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.deadMessages.retryMany": {
+    params: {
+    filter: {
+      name?: string | null | undefined
+      queue?: string | null | undefined
+    }
+    after?: string | null | undefined
+    countOnly?: boolean
+  }
+    result: {
+    retried: number
+    anotherWaits: number
+    notDead: number
+    matched: number
+    more: boolean
+    next?: string | null | undefined
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.empty_filter": { kind: "validation"; data: undefined }
+      "jobs.malformed_cursor": { kind: "validation"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
   "jobs.get": {
     params: {
     id: string
