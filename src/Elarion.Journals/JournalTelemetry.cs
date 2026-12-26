@@ -28,8 +28,9 @@ public static class JournalTelemetry {
     public const string ConsumerTag = "elarion.journal.consumer";
 
     /// <summary>
-    /// The tag of an outcome: <c>done</c>, <c>failed</c> or <c>followed</c>, which is an entry behind a failed one of its
-    /// key, on <see cref="Handled"/>; <c>done</c> or <c>failed</c> on a call.
+    /// The tag of an outcome: <c>done</c>, <c>failed</c> or <c>followed</c>, which is an entry that the private
+    /// queue got behind a failed one of its key or for a role of another node, on <see cref="Handled"/>; <c>done</c> or
+    /// <c>failed</c> on a call.
     /// </summary>
     public const string OutcomeTag = "elarion.journal.outcome";
 

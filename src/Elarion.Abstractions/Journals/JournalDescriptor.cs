@@ -72,6 +72,14 @@ public sealed record JournalConsumerDescriptor {
     public int MaxAttempts { get; init; } = ConsumeQueueAttribute.DefaultMaxAttempts;
 
     /// <summary>
+    /// The role whose holder alone may handle an entry (<see cref="Coordination.IRoleLease"/>), or <see langword="null"/> for
+    /// an entry any node may handle. An entry for a role this node does not hold goes with the later ones of its key to the
+    /// consumer's private queue, from which the holder takes them in order. It runs in a scope of the entry's tenant, once or
+    /// more for an entry, and does no I/O.
+    /// </summary>
+    public Func<IServiceProvider, StoredEntry, string?>? RoleOf { get; init; }
+
+    /// <summary>
     /// Makes the request the handler gets from the stored entries, in the run's scope. The journal moves the position in the
     /// transaction of the handler that receives this very instance.
     /// </summary>

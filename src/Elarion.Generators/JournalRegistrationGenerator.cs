@@ -87,6 +87,14 @@ public sealed class JournalRegistrationGenerator : IIncrementalGenerator {
         return attribute.ConstructorArguments.Length > 0 ? attribute.ConstructorArguments[0].Value as string : null;
     }
 
+    /// <summary>The member that <c>[Journal(Key = …)]</c> of <paramref name="journal"/> names, or <see langword="null"/>.</summary>
+    internal static string? KeyOf(INamedTypeSymbol journal) {
+        foreach (var named in AttributeOf(journal, JournalAttributeMetadataName)?.NamedArguments ?? [])
+            if (named.Key == "Key") return named.Value.Value as string;
+
+        return null;
+    }
+
     internal static ImmutableArray<string> AliasesOf(AttributeData attribute) {
         foreach (var named in attribute.NamedArguments)
             if (named is { Key: "Aliases", Value.Kind: TypedConstantKind.Array })

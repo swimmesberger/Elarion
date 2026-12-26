@@ -156,6 +156,9 @@ public sealed class SendReceipt(IEmailSender email) : IHandler<OrderPaid> { /* â
 public sealed class OrderView(ISqlSession sql) : IHandler<Batch<OrderEvent>> { /* â€¦ */ }
 ```
 
+A method of an actor can have `[ConsumeJournal]` too: each actor then gets the events
+[of its key in order](/docs/concepts/actors/integrations#events-in-order).
+
 The order costs what it costs in [any journal](/docs/capabilities/journals#the-order): two transactions that publish for one
 key wait for each other. An event without a journal has no key and waits for nobody.
 

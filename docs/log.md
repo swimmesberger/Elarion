@@ -2,6 +2,7 @@
 
 ## 2026-12-26
 
+* **Update**: an actor gets the entries of its key in order: [ADR-0046](decisions/0046-actor-event-consumers.md) is amended by [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), built with [spec 0125](../specs/0125-actors-in-order.md)
 * **Update**: an ordered stream may be read from a journal, on any node and after a restart: [ADR-0052](decisions/0052-ordered-streams.md) is amended by [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), built with [spec 0124](../specs/0124-streams-from-a-journal.md)
 * **Update**: a Web Push notification is a message per device: [ADR-0076](decisions/0076-web-push.md) is amended by [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), built with [spec 0123](../specs/0123-web-push-per-device.md)
 * **Update**: integration events are kept in a journal and delivered to each consumer through a queue: [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) supersedes [ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md) and amends [ADR-0195](decisions/0195-an-integration-event-without-a-consumer-is-published-to-no-one.md); the pages on events describe the package Elarion.Messaging.Journals.

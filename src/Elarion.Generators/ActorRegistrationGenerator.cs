@@ -14,7 +14,7 @@ namespace Elarion.Generators;
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
-    private const string ActorAttributeMetadataName = "Elarion.Actors.ActorAttribute";
+    internal const string ActorAttributeMetadataName = "Elarion.Actors.ActorAttribute";
     private const string ReentrantAttributeDisplayName = "Elarion.Actors.ReentrantAttribute";
     private const string ConsumeEventAttributeDisplayName = "Elarion.Abstractions.Messaging.ConsumeEventAttribute";
     private const string ActorKeyAttributeDisplayName = "Elarion.Actors.ActorKeyAttribute";
@@ -128,7 +128,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         "ELACT012",
         "Invalid actor stream method",
         "The stream method '{0}' on actor '{1}' (returning IAsyncEnumerable<T>) must not take a "
-        + "CancellationToken and cannot be a [ConsumeEvent] consumer. The turn token's lifetime ends with "
+        + "CancellationToken and cannot be a [ConsumeEvent] or [ConsumeJournal] consumer. The turn token's lifetime ends with "
         + "the attach turn — using it inside the returned stream would observe a recycled token; "
         + "cancellation flows through the enumerator instead (the facade adds the token parameter).",
         "Elarion.Generators",
@@ -170,18 +170,21 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         EquatableArray<MethodParameterInfo> Parameters,
         string WorkItemClassName);
 
-    // A [ConsumeEvent] method on an actor (ADR-0046): the generator emits a handler-form relay that
-    // calls this facade method by the resolved key; its delivery is recorded as every consumer's is.
+    // A [ConsumeEvent] or [ConsumeJournal] method on an actor (ADR-0046, spec 0125): the generator emits a handler-form
+    // relay that calls this facade method by the resolved key; its delivery is recorded as every consumer's is.
     private sealed record ActorConsumerInfo(
         string MethodName,
         string EventTypeFqn,
         int Order,
+        bool AnswersResult, // the method returns a result, whose error is the delivery's
         string? KeyExpression, // "request.OrderId" for a keyed actor; null for a singleton
         EquatableArray<string> CallArguments, // the facade call args in declared order ("request"/"cancellationToken")
         string RelayClassName,
         // The name and former names its deliveries are stored under (spec 0104).
         string Name,
-        EquatableArray<string> Aliases);
+        EquatableArray<string> Aliases,
+        // The journal whose entries it takes; null for a consumer of an event.
+        HandlerRegistrationGenerator.JournalInfo? Journal = null);
 
     private sealed record ActorInfo(
         string ActorTypeFqn,
@@ -251,10 +254,10 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
                         0) continue; // a relay needs a namespace (an actor under a module always has one)
 
                     spc.AddSource(
-                        $"{actor.HintName}__{consumer.MethodName}__EventRelay.g.cs",
+                        $"{actor.HintName}__{RelayName(consumer)}.g.cs",
                         SourceText.From(GenerateRelayClass(actor, consumer), Encoding.UTF8));
                     spc.AddSource(
-                        $"{actor.HintName}__{consumer.MethodName}__EventRelayRegistration.g.cs",
+                        $"{actor.HintName}__{RelayName(consumer)}Registration.g.cs",
                         SourceText.From(
                             HandlerRegistrationGenerator.GenerateRegistration(BuildRelayHandlerInfo(actor, consumer)),
                             Encoding.UTF8));
@@ -406,13 +409,16 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             if (method.Name is "OnActivateAsync" or "OnDeactivateAsync") continue;
 
             var consumeAttribute = GetAttribute(method, ConsumeEventAttributeDisplayName);
+            var journalAttribute = GetAttribute(method, HandlerRegistrationGenerator.ConsumeJournalAttributeMetadataName);
 
             // Non-public methods are off the facade. The relay reaches the actor through its public facade, so a
-            // non-public [ConsumeEvent] method is an error; other non-public methods are simply not facade methods.
+            // non-public consumer method is an error; other non-public methods are simply not facade methods.
             if (method.DeclaredAccessibility != Accessibility.Public) {
                 if (consumeAttribute is not null)
                     diagnostics.Add(DiagnosticInfo.Create(
                         ActorConsumeMethodNotPublic, LocationInfo.From(method), method.Name, typeDisplay));
+                if (journalAttribute is not null)
+                    diagnostics.Add(JournalProblem(method, typeDisplay, "it is not public, and the entries reach the actor through its public facade"));
 
                 continue;
             }
@@ -478,7 +484,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
 
             // A stream method's turn only attaches the subscription; the turn token (a pooled CTS) must
             // never leak into the returned stream, and a relay cannot await an IAsyncEnumerable.
-            if (shape == ReturnShape.AsyncEnumerable && (cancellationTokenCount > 0 || consumeAttribute is not null)) {
+            if (shape == ReturnShape.AsyncEnumerable && (cancellationTokenCount > 0 || consumeAttribute is not null || journalAttribute is not null)) {
                 diagnostics.Add(DiagnosticInfo.Create(
                     InvalidActorStreamMethod, LocationInfo.From(method), method.Name, typeDisplay));
                 continue;
@@ -502,6 +508,11 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
                     typeDisplay, diagnostics);
                 if (consumer is not null) consumers.Add(consumer);
             }
+
+            if (journalAttribute is not null
+                && TryCreateJournalConsumer(method, journalAttribute, consumeAttribute is not null, keyType, actorName, placement,
+                    cancellationTokenSymbol, typeDisplay, diagnostics) is { } reader)
+                consumers.Add(reader);
         }
 
         var actorNamespace = type.ContainingNamespace is { IsGlobalNamespace: false } containing
@@ -571,11 +582,100 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             method.Name,
             eventType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             GetIntNamedArgument(consumeAttribute, "Order", 0),
+            AnswersResult(method),
             keyExpression,
             callArguments,
             $"{actorName}_{method.Name}_EventRelay",
             name,
             aliases);
+    }
+
+    // Builds the relay model for a [ConsumeJournal] actor method (spec 0125). The actor's key is the journal's, so the entries
+    // of one actor are the entries of one key and arrive in their order. Reports ELJRN003 on failure.
+    private static ActorConsumerInfo? TryCreateJournalConsumer(
+        IMethodSymbol method,
+        AttributeData attribute,
+        bool consumesEvent,
+        ITypeSymbol? keyType,
+        string actorName,
+        string placement,
+        INamedTypeSymbol? cancellationTokenSymbol,
+        string typeDisplay,
+        List<DiagnosticInfo> diagnostics) {
+        if (consumesEvent) return Problem(HandlerRegistrationGenerator.ConsumesTwice);
+
+        var taken = method.Parameters.Where(parameter => !IsCancellationToken(parameter.Type, cancellationTokenSymbol)).ToList();
+        if (taken.Count != 1) return Problem("it does not take exactly one entry (and optionally a CancellationToken)");
+
+        var entry = taken[0].Type;
+        var location = method.Locations.FirstOrDefault() ?? Location.None;
+        var journal = HandlerRegistrationGenerator.ReadJournalConsumer(attribute, entry, location, out var problem);
+        if (problem is not null) return Problem(problem);
+        if (journal is null) return null; // ELJRN001
+        if (journal.IsBatch)
+            return Problem("an actor takes one entry at a time, because a batch holds the entries of several keys; take the entry itself");
+
+        string? keyExpression = null;
+        if (keyType is not null) {
+            var declared = JournalRegistrationGenerator.JournalOf(entry)!;
+            var key = JournalRegistrationGenerator.KeyOf(declared);
+            if (key is null)
+                return Problem($"the actor has a key and the journal '{declared.Name}' has none, so its entries have no order for one actor; "
+                               + "add Key to its [Journal]");
+            if (GetAttribute(method, ActorKeyAttributeDisplayName) is { } actorKey
+                && (actorKey.ConstructorArguments.Length == 0 || actorKey.ConstructorArguments[0].Value as string != key))
+                return Problem($"the entries are in order for the key of their journal, '{key}', so no other member can be the actor's key; "
+                               + "remove [ActorKey], or consume each event on its own with [ConsumeEvent]");
+            if (GetKeyCandidateProperties(entry, keyType).All(property => property.Name != key))
+                return Problem($"the key '{key}' of the journal is no public property of the actor's key type '{keyType.ToDisplayString()}'");
+
+            keyExpression = $"request.{key}";
+        }
+
+        const string actors = "global::Elarion.Actors";
+        const string journals = "global::Elarion.Abstractions.Journals";
+        var entryFqn = entry.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var role = placement switch {
+            "SingleHome" => $"return services.GetService<{actors}.IActorHomeLease>()?.Role;",
+            "VirtualShards" when keyExpression is not null =>
+                $"if (services.GetService<{actors}.IActorPlacementResolver>() is not {{ }} resolver) return null;\n\n"
+                + $"        var request = ({entryFqn})services.GetRequiredService<{journals}.IJournalStore>().Read("
+                + $"{SymbolDisplay.FormatLiteral(journal.Journal, true)}, stored);\n"
+                + $"        return resolver.Resolve({SymbolDisplay.FormatLiteral(actorName, true)}, {keyExpression}.ToString() ?? string.Empty).Role;",
+            _ => null
+        };
+        return new ActorConsumerInfo(
+            method.Name,
+            entryFqn,
+            0,
+            AnswersResult(method),
+            keyExpression,
+            method.Parameters.Select(parameter => IsCancellationToken(parameter.Type, cancellationTokenSymbol) ? "cancellationToken" : "request")
+                .ToEquatableArray(),
+            $"{actorName}_{method.Name}_JournalRelay",
+            journal.Name,
+            journal.Aliases,
+            journal with { RoleExpression = role });
+
+        ActorConsumerInfo? Problem(string text) {
+            diagnostics.Add(JournalProblem(method, typeDisplay, text));
+            return null;
+        }
+    }
+
+    private static DiagnosticInfo JournalProblem(IMethodSymbol method, string typeDisplay, string problem) {
+        return DiagnosticInfo.Create(HandlerRegistrationGenerator.ConsumeJournalDescriptor, LocationInfo.From(method), $"{typeDisplay}.{method.Name}",
+            problem);
+    }
+
+    // Task<T> or ValueTask<T> of a type with the result pattern.
+    private static bool AnswersResult(IMethodSymbol method) {
+        return method.ReturnType is INamedTypeSymbol { TypeArguments.Length: 1 } answer
+               && answer.TypeArguments[0].AllInterfaces.Any(static contract => contract.ToDisplayString() == "Elarion.Abstractions.IResultError");
+    }
+
+    private static string RelayName(ActorConsumerInfo consumer) {
+        return $"{consumer.MethodName}__{(consumer.Journal is null ? "EventRelay" : "JournalRelay")}";
     }
 
     // Resolves the "request.{Property}" key accessor: an explicit [ActorKey] wins, else the event's single
@@ -925,7 +1025,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
     }
 
     // The relay: a handler-form IHandler<TEvent, Result<Unit>> that resolves the actor facade by the extracted
-    // key and calls the [ConsumeEvent] method through the public facade — the same call a hand-written relay
+    // key and calls the consumer method through the public facade — the same call a hand-written relay
     // makes (ADR-0046). Its inbox is attached by the reused handler-registration emit (BuildRelayHandlerInfo).
     private static string GenerateRelayClass(ActorInfo actor, ActorConsumerInfo consumer) {
         var facadeFqn = $"global::{actor.ActorNamespace}.{actor.FacadeInterfaceName}";
@@ -940,7 +1040,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         sb.AppendLine($"namespace {actor.ActorNamespace};");
         sb.AppendLine();
         sb.AppendLine(
-            $"// Relays the {consumer.EventTypeFqn} integration event into the {actor.ActorName} actor (ADR-0046).");
+            $"// Relays {consumer.EventTypeFqn}, {(consumer.Journal is null ? "an integration event" : "the entries of a journal")}, into the {actor.ActorName} actor (ADR-0046).");
         sb.AppendLine($"internal sealed class {consumer.RelayClassName}");
         sb.AppendLine($"    : global::Elarion.Abstractions.IHandler<{consumer.EventTypeFqn}, {RelayResponseFqn}>");
         sb.AppendLine("{");
@@ -956,7 +1056,13 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         sb.AppendLine(consumer.KeyExpression is null
             ? $"        var facade = _actors.Get<{facadeFqn}>();"
             : $"        var facade = _actors.GetByKey<{facadeFqn}, {actor.KeyTypeFqn}>({consumer.KeyExpression});");
-        sb.AppendLine($"        await facade.{consumer.MethodName}({callArguments}).ConfigureAwait(false);");
+        if (consumer.AnswersResult) {
+            sb.AppendLine($"        var answer = await facade.{consumer.MethodName}({callArguments}).ConfigureAwait(false);");
+            sb.AppendLine("        if (global::Elarion.Abstractions.ResultInspection.TryGetError(answer, out var error)) return error;");
+            sb.AppendLine();
+        }
+        else sb.AppendLine($"        await facade.{consumer.MethodName}({callArguments}).ConfigureAwait(false);");
+
         sb.AppendLine($"        return {RelayResponseFqn}.Success(global::Elarion.Abstractions.Results.Unit.Value);");
         sb.AppendLine("    }");
         sb.AppendLine("}");
@@ -984,7 +1090,8 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             EquatableArray<HandlerRegistrationGenerator.ResourceBindingInfo>.Empty,
             false,
             false,
-            HandlerRegistrationGenerator.CreateInboxInfo(owner, UnitFqn),
+            // The position of a journal's consumer says what it has had, so it needs no inbox.
+            consumer.Journal is null ? HandlerRegistrationGenerator.CreateInboxInfo(owner, UnitFqn) : null,
             null,
             EquatableArray<string>.Empty,
             // Keyed by the relay's own FQN so it coexists with any other consumer of the same event (ADR-0046).
@@ -997,8 +1104,8 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             Diagnostics: EquatableArray<DiagnosticInfo>.Empty,
             // The delivery's end is not written in a transaction: one open around the actor's turn would hold a connection
             // for its length and commit nothing of what the actor did.
-            HasNoTransaction: true);
-
+            HasNoTransaction: true,
+            Journal: consumer.Journal);
     }
 
     // Wires a relay into the module's Add{Module}Actors: register its decorated pipeline, then the integration
@@ -1009,6 +1116,11 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         var relayFqn = $"global::{actor.ActorNamespace}.{consumer.RelayClassName}";
         sb.AppendLine();
         sb.AppendLine($"        {registrationFqn}.Add{consumer.RelayClassName}(services);");
+        if (consumer.Journal is not null) {
+            sb.AppendLine($"        services.AddSingleton({registrationFqn}.__JournalDescriptor());");
+            return;
+        }
+
         sb.AppendLine(
             "        services.AddSingleton(new global::Elarion.Abstractions.Messaging.EventSubscriptionDescriptor");
         sb.AppendLine("        {");

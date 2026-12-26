@@ -6,7 +6,8 @@ namespace Elarion.Generators;
 
 /// <summary>
 /// Reports <c>ELJRN005</c>: a type that derives from a journal and has no <c>[JournalEntry]</c> (spec 0113, FR-003). An
-/// <c>IJournal</c> takes it by its type, and the append would fail at run time.
+/// <c>IJournal</c> takes it by its type, and the append would fail at run time. And <c>ELJRN003</c> for a
+/// <c>[ConsumeJournal]</c> on a method of a class that is no actor, which nothing would ever call (spec 0125, FR-004).
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class JournalEntryAnalyzer : DiagnosticAnalyzer {
@@ -20,7 +21,8 @@ public sealed class JournalEntryAnalyzer : DiagnosticAnalyzer {
         true);
 
     /// <inheritdoc />
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(MissingEntryDescriptor);
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
+        ImmutableArray.Create(MissingEntryDescriptor, HandlerRegistrationGenerator.ConsumeJournalDescriptor);
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context) {
@@ -30,7 +32,23 @@ public sealed class JournalEntryAnalyzer : DiagnosticAnalyzer {
             if (start.Compilation.GetTypeByMetadataName(JournalRegistrationGenerator.JournalAttributeMetadataName) is null) return;
 
             start.RegisterSymbolAction(static symbol => Analyze(symbol), SymbolKind.NamedType);
+            start.RegisterSymbolAction(static symbol => AnalyzeMethod(symbol), SymbolKind.Method);
         });
+    }
+
+    private static void AnalyzeMethod(SymbolAnalysisContext context) {
+        if (context.Symbol is not IMethodSymbol { ContainingType: { } owner } method
+            || !Has(method, HandlerRegistrationGenerator.ConsumeJournalAttributeMetadataName)
+            || Has(owner, ActorRegistrationGenerator.ActorAttributeMetadataName))
+            return;
+
+        context.ReportDiagnostic(Diagnostic.Create(HandlerRegistrationGenerator.ConsumeJournalDescriptor, method.Locations.FirstOrDefault(),
+            method.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
+            "it is a method, and only one of an [Actor] can; put [ConsumeJournal] on a handler of the entries"));
+
+        static bool Has(ISymbol symbol, string attribute) {
+            return symbol.GetAttributes().Any(candidate => candidate.AttributeClass?.ToDisplayString() == attribute);
+        }
     }
 
     private static void Analyze(SymbolAnalysisContext context) {

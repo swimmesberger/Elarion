@@ -31,6 +31,12 @@ minor releases may include breaking changes.
   dropped by partition on PostgreSQL. Settings are in `Elarion:Journals`; `host.Journals` lists entries and runs consumers
   in tests; the build reports `ELJRN001` to `ELJRN005`. On PostgreSQL and SQLite, with and without EF Core, with a store
   per tenant and with Native AOT. See [Journals](https://elarion.wimmesberger.dev/docs/capabilities/journals).
+- **Actors get their events in order** (`Elarion.Actors`, `Elarion.Generators`, `Elarion.Journals`, spec 0125, ADR-0046).
+  `[ConsumeJournal("name")]` on a public method of an `[Actor]` that takes an entry sends the entries of a key to the actor
+  of that key, one after another in the order of their commits, on the node that holds the actor's home or shard. A package
+  names the role of an entry with `JournalConsumerDescriptor.RoleOf`. **An error that an actor's `[ConsumeEvent]` method returns
+  as a `Result` is now the answer for the event**, which is then tried again or dead; before, it was dropped. See
+  [Events in order](https://elarion.wimmesberger.dev/docs/concepts/actors/integrations#events-in-order).
 - **Streams from a journal** (`Elarion.Abstractions`, `Elarion.Journals`, `Elarion.AspNetCore`, spec 0124, ADR-0052).
   `IJournalReader<T>.ReadAsync` answers the entries of a journal, or of one key of it, after a position and goes on with what is
   appended. A stream handler returns them as `JournalItem<T>`, and `ElarionHttpResults.ToJournalStreamResult` serves them as

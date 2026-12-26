@@ -297,11 +297,17 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
 - The generated facade is `I{ClassName-minus-Actor}`; methods must return
   `Task`/`Task<T>`/`ValueTask`/`ValueTask<T>`/`IAsyncEnumerable<T>` (ELACT002 otherwise). Actors are
   module-scoped like handlers — outside a module they warn (ELACT003) and are not registered.
+- **Events into an actor**: `[ConsumeEvent]` on a public method that takes one integration event; the event's property of the
+  key type, or `[ActorKey(nameof(Event.Prop))]`, picks the actor. Each event is delivered on its own, in no order. When the
+  order matters, the event derives from a type with `[Journal("orders", Key = nameof(OrderId))]` and the method has
+  `[ConsumeJournal("name")]` instead: the actor of that key gets its entries one after another. Return
+  `Task<Result>` to answer an error; a turn may run again after a crash. See
+  <https://elarion.wimmesberger.dev/docs/concepts/actors/integrations>.
 - **Ordered streams (ADR-0052)** — when a consumer needs *every element in order with completion/resume*
   (not latest-wins): the actor owns an `Elarion.Streams.StreamHub<T>` field, publishes inside turns, and
   exposes `IAsyncEnumerable<StreamItem<T>> Watch(long? resumeAfter) => _hub.SubscribeSequenced(new() {
   ResumeAfterSequence = resumeAfter })` — a facade stream (attach = mailbox turn, enumeration
-  off-mailbox). No `CancellationToken` param, no `[ConsumeEvent]` on stream methods (ELACT012). A live
+  off-mailbox). No `CancellationToken` param, no `[ConsumeEvent]` or `[ConsumeJournal]` on stream methods (ELACT012). A live
   enumeration retains the activation against idle passivation (refCount lifetime); snapshot-conflict
   and shutdown passivations ignore retention — so still complete the hub in `OnDeactivateAsync`
   (re-activation = new hub = new sequence epoch). Serve it with `app.MapElarionStream<T>(route, (ctx, after) => …)` —

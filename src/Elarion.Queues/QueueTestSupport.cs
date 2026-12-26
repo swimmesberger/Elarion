@@ -5,6 +5,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.AmbientTenant;
 using Elarion.Sql;
+using Elarion.WorkerStores;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -48,7 +49,7 @@ internal sealed class QueueTestSupport(IServiceProvider services, QueueCatalog c
         var options = services.GetRequiredService<IOptionsMonitor<QueuesOptions>>();
         var logger = services.GetService<ILogger<QueueWorker>>() ?? NullLogger<QueueWorker>.Instance;
         var store = await StoreAsync(scopes, options, logger, only, ct).ConfigureAwait(false);
-        var roles = new QueueRoles(services.GetService<IRoleLeaseRegistry>());
+        var roles = new WorkerRoles(services.GetService<IRoleLeaseRegistry>());
         List<QueueCallReport> reports = [];
         var runner = new QueueRunner(roles, options, logger, ct, reports.Add);
         await store.RegisterAsync(ct).ConfigureAwait(false);

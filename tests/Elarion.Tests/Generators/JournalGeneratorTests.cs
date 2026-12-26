@@ -152,6 +152,87 @@ public sealed class JournalGeneratorTests {
         Assert.Contains("SecondHandler, SubjectHandler", diagnostic.GetMessage(CultureInfo.InvariantCulture));
     }
 
+    [Theory]
+    [InlineData("Local", null)]
+    [InlineData("SingleHome", "services.GetService<global::Elarion.Actors.IActorHomeLease>()?.Role")]
+    [InlineData("VirtualShards", "resolver.Resolve(\"Billing\", request.Order.ToString() ?? string.Empty).Role")]
+    public void Spec0125_FR001_FR002_FR005_AnActorThatConsumesAJournal_GetsTheEntriesOfItsKey(string placement, string? role) {
+        var source = Orders + Actor("[ConsumeJournal(\"billing\", Start = JournalStart.Beginning)] public Task OnPaid(OrderPaid entry, CancellationToken ct) => Task.CompletedTask;",
+            placement: placement);
+        var relay = Source(source, "Sample_App_BillingActor__OnPaid__JournalRelay.g.cs");
+        Assert.Contains("GetByKey<global::Sample.App.IBilling, global::System.Guid>(request.Order)", relay);
+        Assert.Contains("await facade.OnPaid(request, cancellationToken)", relay);
+
+        var registration = Source(source, "Sample_App_BillingActor__OnPaid__JournalRelayRegistration.g.cs");
+        Assert.Contains("Name = \"billing\",", registration);
+        Assert.Contains("\"settled\"", registration);
+        Assert.Contains("JournalStart)1,", registration);
+        // The turn is no part of a transaction, so none is held open around it, and the position needs no inbox.
+        Assert.DoesNotContain(Transaction, registration);
+        Assert.DoesNotContain(Completion, registration);
+        Assert.DoesNotContain("IdempotencyDecorator", registration);
+        if (role is null) Assert.DoesNotContain("RoleOf", registration);
+        else Assert.Contains(role, registration);
+        Assert.Contains("BillingActor", Source(source, "AppActorExtensions.g.cs"));
+        Assert.Contains("Billing_OnPaid_JournalRelayRegistration.__JournalDescriptor()", Source(source, "AppActorExtensions.g.cs"));
+    }
+
+    [Theory]
+    [InlineData("Task<Result>", true)]
+    [InlineData("ValueTask<Result<int>>", true)]
+    [InlineData("Task<int>", false)]
+    [InlineData("Task", false)]
+    public void Spec0125_FR003_TheResultOfAnActorsMethod_IsTheAnswer_ForAnEntryAndForAnEvent(string answer, bool passedOn) {
+        const string shipped = "public sealed record Shipped(System.Guid Order) : Elarion.Abstractions.Messaging.IIntegrationEvent;";
+        var source = Orders + shipped + Actor(
+            $"[ConsumeJournal(\"billing\")] public {answer} OnPaid(OrderPaid entry) => throw new System.NotImplementedException();"
+            + $"[Elarion.Abstractions.Messaging.ConsumeEvent] public {answer} OnShipped(Shipped shipped) => throw new System.NotImplementedException();");
+        foreach (var file in new[] { "OnPaid__JournalRelay.g.cs", "OnShipped__EventRelay.g.cs" })
+            Assert.Equal(passedOn, Source(source, file).Contains("TryGetError(answer, out var error)) return error;", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("[ConsumeJournal(\"billing\")] internal Task OnPaid(OrderPaid entry) => Task.CompletedTask;", "not public")]
+    [InlineData("[ConsumeJournal(\"billing\")] public Task OnPaid(Batch<OrderPaid> entries) => Task.CompletedTask;", "one entry at a time")]
+    [InlineData("[ConsumeJournal(\"billing\")] public Task OnPaid(OrderPaid entry, OrderPaid other) => Task.CompletedTask;", "exactly one entry")]
+    [InlineData("[ConsumeJournal(\"billing\")] public Task OnPaid(Plain entry) => Task.CompletedTask;", "no entry of a journal")]
+    [InlineData("[ConsumeJournal(\"not a name\")] public Task OnPaid(OrderPaid entry) => Task.CompletedTask;", "cannot be used")]
+    [InlineData("[ConsumeJournal(\"billing\"), Elarion.Actors.ActorKey(\"Customer\")] public Task OnPaid(Bill entry) => Task.CompletedTask;", "in order for the key of their journal")]
+    [InlineData("[ConsumeJournal(\"billing\")] public Task OnPaid(Note entry) => Task.CompletedTask;", "add Key")]
+    [InlineData("[ConsumeJournal(\"billing\")] public Task OnPaid(Named entry) => Task.CompletedTask;", "actor's key type")]
+    [InlineData("[ConsumeJournal(\"billing\"), Elarion.Abstractions.Messaging.ConsumeEvent] public Task OnPaid(Bill entry) => Task.CompletedTask;", "every event twice")]
+    public void Spec0125_FR004_AMethodThatNoEntryReachesInOrder_FailsTheBuild(string method, string why) {
+        const string journals = """
+                                [Journal("bills", Key = nameof(Order))]
+                                public sealed record Bill(System.Guid Order, System.Guid Customer) : Elarion.Abstractions.Messaging.IIntegrationEvent;
+                                [Journal("notes")] public sealed record Note(System.Guid Id);
+                                [Journal("names", Key = nameof(Name))] public sealed record Named(string Name);
+                                """;
+        var diagnostics = Run(Orders + journals + Actor(method)).Diagnostics;
+        Assert.Contains(why, Assert.Single(diagnostics, static d => d.Id == "ELJRN003").GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public void Spec0125_FR002_AnActorWithoutAKey_TakesAJournalWithoutOne() {
+        const string actor = """
+                             [Journal("notes")] public sealed record Note(string Text);
+                             [Elarion.Actors.Actor] public sealed class BoardActor {
+                                 [ConsumeJournal("board")] public Task OnNote(Note note) => Task.CompletedTask;
+                             }
+                             """;
+        Assert.Contains("_actors.Get<global::Sample.App.IBoard>()", Source(actor, "OnNote__JournalRelay.g.cs"));
+    }
+
+    [Fact]
+    public async Task Spec0125_FR004_AMethodOfNoActor_FailsTheBuild() {
+        var compilation = Compile(Orders + "public sealed class Service { [ConsumeJournal(\"lost\")] public Task OnPaid(OrderPaid entry) => Task.CompletedTask; }"
+                                         + Actor("[ConsumeJournal(\"billing\")] public Task OnPaid(OrderPaid entry) => Task.CompletedTask;"));
+        var diagnostic = Assert.Single(await compilation.WithAnalyzers([new JournalEntryAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("ELJRN003", diagnostic.Id);
+        Assert.Contains("Service.OnPaid", diagnostic.GetMessage(CultureInfo.InvariantCulture));
+    }
+
     [Fact]
     public async Task Spec0113_FR003_ATypeOfAJournalWithoutAName_FailsTheBuild() {
         var ct = TestContext.Current.CancellationToken;
@@ -165,6 +246,8 @@ public sealed class JournalGeneratorTests {
     public void AnIrrelevantEdit_ReusesTheOutputs() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(new JournalRegistrationGenerator(), Whole(Orders), "Journals", "JournalEntries", "JournalsCombined");
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(new HandlerRegistrationGenerator(), Whole(Orders + Consumer("Batch<OrderEntry>")), "Handlers");
+        GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(new ActorRegistrationGenerator(),
+            Whole(Orders + Actor("[ConsumeJournal(\"billing\")] public Task OnPaid(OrderPaid entry) => Task.CompletedTask;")), "Actors", "ActorsCombined");
     }
 
     private static string Consumer(string request, string attribute = "[ConsumeJournal(\"subject\")]", string name = "SubjectHandler") {
@@ -173,6 +256,16 @@ public sealed class JournalGeneratorTests {
                  {{attribute}}
                  public sealed class {{name}} : IHandler<{{request}}> {
                      public ValueTask<Result> HandleAsync({{request}} request, CancellationToken ct) => new(Result.Success());
+                 }
+                 """;
+    }
+
+    private static string Actor(string method, string placement = "Local") {
+        return $$"""
+
+                 [Elarion.Actors.Actor(Placement = Elarion.Actors.ActorPlacementMode.{{placement}})]
+                 public sealed class BillingActor(Elarion.Actors.IActorContext<System.Guid> context) {
+                     {{method}}
                  }
                  """;
     }
@@ -217,7 +310,8 @@ public sealed class JournalGeneratorTests {
         var ct = TestContext.Current.CancellationToken;
         var driver = CSharpGeneratorDriver.Create([
                     new HandlerRegistrationGenerator().AsSourceGenerator(), new ModuleDefaultServicesGenerator().AsSourceGenerator(),
-                    new JournalRegistrationGenerator().AsSourceGenerator()
+                    new JournalRegistrationGenerator().AsSourceGenerator(), new ActorRegistrationGenerator().AsSourceGenerator(),
+                    new EventConsumerRegistrationGenerator().AsSourceGenerator()
                 ], parseOptions: new CSharpParseOptions(LanguageVersion.Preview))
             .RunGeneratorsAndUpdateCompilation(Compile(source), out var output, out _, ct);
         Assert.Empty(output.GetDiagnostics(ct).Where(static d => d.Severity == DiagnosticSeverity.Error));

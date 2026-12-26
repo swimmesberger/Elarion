@@ -16,7 +16,7 @@ namespace Elarion.Queues;
 /// <param name="logger">The worker's logger.</param>
 /// <param name="stopping">Cancelled when a stopping host does not wait for its handlers any longer.</param>
 /// <param name="report">Told of every call once its messages ended or wait again, for the test support.</param>
-internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOptions> options, ILogger logger, CancellationToken stopping,
+internal sealed class QueueRunner(WorkerRoles roles, IOptionsMonitor<QueuesOptions> options, ILogger logger, CancellationToken stopping,
     Action<QueueCallReport>? report = null) {
     // After so many messages that failed alone, with no success between them, the rest of a batch waits instead of being
     // tried: the cause is not in the messages.

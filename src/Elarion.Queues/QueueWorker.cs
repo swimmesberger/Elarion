@@ -35,7 +35,7 @@ internal sealed class QueueWorker : BackgroundService {
     private readonly IStoreLoop? _storeLoop;
     private readonly IServiceScopeFactory? _ownStore;
     private readonly IConcurrencyFailureClassifier[] _classifiers;
-    private readonly QueueRoles _roles;
+    private readonly WorkerRoles _roles;
     private readonly NodePlaces _places = new();
     private readonly ConcurrentDictionary<string, QueueStoreWorker> _stores = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<long, Task> _running = new();
@@ -62,7 +62,7 @@ internal sealed class QueueWorker : BackgroundService {
         // A host that added the queues before its stores has no tables there, and every send to them says so.
         _ownStore = ownTables is null ? null : storeLoop?.OwnStore;
         _classifiers = [.. classifiers];
-        _roles = new QueueRoles(roles);
+        _roles = new WorkerRoles(roles);
         _runner = new QueueRunner(_roles, options, logger, _stopping.Token);
     }
 

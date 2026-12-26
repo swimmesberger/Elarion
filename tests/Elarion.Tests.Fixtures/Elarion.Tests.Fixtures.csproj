@@ -18,6 +18,8 @@
     <!-- For the job layer on the queue (ADR-0268), which has a table of its own. Not Elarion.Queues: the layer uses the
          public contracts only, which this project proves by not seeing the package. -->
     <ProjectReference Include="../../src/Elarion.Sql/Elarion.Sql.csproj"/>
+    <!-- For the actors that consume a journal (spec 0125), whose attribute and context are in the package. -->
+    <ProjectReference Include="../../src/Elarion.Actors/Elarion.Actors.csproj"/>
   </ItemGroup>
 
   <!-- Building from source, the generators are referenced as analyzers; from NuGet they ship inside their packages. -->

@@ -18,6 +18,22 @@ status: stable
   contract in Abstractions, actor-key vocabulary lives in `Elarion.Actors`),
   [ADR-0006](0006-incremental-source-generator-conventions.md) (generator conventions).
 
+*Amended 2026-12-26 ([ADR-0268](0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md),
+[spec 0125](../../specs/0125-actors-in-order.md)):* a method of an actor may also have `[ConsumeJournal]`, and then gets the entries
+of its key in order. Three things were decided for it:
+
+- **The same choice as for a handler.** `[ConsumeEvent]` is each event on its own, `[ConsumeJournal]` is in order. Putting the
+  deliveries of `[ConsumeEvent]` in order by themselves was rejected: a dead event would then hold back the later ones of its
+  actor, which the author of the method has to want.
+- **The actor's key is the journal's key,** and `[ActorKey]` cannot name another member. Order exists within a key of the journal
+  only.
+- **An entry for an actor of another node goes to the consumer's private queue with the actor's role,** and the later ones of
+  its key follow it, as behind a failed entry. Giving the slices of a consumer to the node with the role was rejected:
+  the shards of actors and the slices of a journal divide the keys differently.
+
+An error that the method answers is now the answer for the event or the entry. Before, the relay dropped it, and the event
+counted as handled.
+
 ## Context
 
 Feeding integration events into an actor is a common need — an `OrderPlaced` event should reach the

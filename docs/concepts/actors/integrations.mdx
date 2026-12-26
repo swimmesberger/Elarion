@@ -32,6 +32,38 @@ turn and the end of the delivery are not one transaction, so a crash between the
 least once, and the actor's method has to stand a repetition. Inside the actor, call sibling methods on
 `this`—calling the same actor through its facade re-enqueues and deadlocks a non-reentrant activation.
 
+A method that returns a `Result` answers for the event as a handler does: an internal error is tried again,
+`AppError.RetryAfter` waits, any other error is final.
+
+### Events in order
+
+Each event with `[ConsumeEvent]` is delivered on its own, so an actor may hear of a later one first. When the order
+matters, give the events [a journal](/docs/capabilities/events/backends#events-in-order) and put `[ConsumeJournal]` on
+the method:
+
+```csharp
+[Journal("orders", Key = nameof(OrderId))]
+public abstract record OrderEvent(Guid OrderId) : IIntegrationEvent;
+
+[Actor(Placement = ActorPlacementMode.SingleHome)]
+public sealed class OrderFulfillmentActor(IActorContext<Guid> context)
+{
+    [ConsumeJournal("order-fulfillment")]
+    public Task<Result> OnEvent(OrderEvent entry) => …;
+}
+```
+
+The journal's `Key` is the actor's key, so each actor gets its entries one after another in the order of their commits.
+The attribute has the values it has [on a handler](/docs/capabilities/journals#consumers): a new consumer may start at
+the beginning, and an entry that fails holds back the later ones of its actor and no others. The method takes one entry
+type or the journal's type, never a batch. `ELJRN003` reports a journal without a key or with a key of another type.
+
+An actor with a [placement](/docs/concepts/actors/state-and-placement) gets its entries on the node that holds its home or
+its shard. A node that reads an entry for another one passes it on through the consumer's private queue, which costs a
+write for each. While no node holds the role, the entries wait there and no attempt is used up. An actor without a
+placement runs on the node that reads its key, and that node changes when nodes come and go: keep such an actor's state
+in `IActorState`, or give it a placement.
+
 Use a hand-written relay when one event fans out to several actors or key derivation is non-trivial.
 
 ## Ordered facade streams

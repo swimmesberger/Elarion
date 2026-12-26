@@ -468,9 +468,10 @@ See [Queues](/docs/capabilities/queues).
 
 ### `[ConsumeJournal]`
 
-- **Package:** `Elarion.Abstractions` (Journals) · **Applies to:** class (single, not inherited)
+- **Package:** `Elarion.Abstractions` (Journals) · **Applies to:** class, method (single, not inherited)
 - **Triggers:** makes a handler of a journal's entries, an `IHandler<T>` or an `IHandler<Batch<T>>`, a consumer with a
-  position of its own. `T` is the journal's type or one of its entry types.
+  position of its own. `T` is the journal's type or one of its entry types. On a public method of an `[Actor]` that takes one
+  `T`, the entries of a key go to the [actor of that key](/docs/concepts/actors/integrations#events-in-order) in order.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |

@@ -159,6 +159,8 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   not in an activation-only migration. Snapshot conflicts can replay a turn, so side effects before a write
   must be idempotent or moved after the write. Read the actor state/placement concept before changing actor
   lifecycle, snapshots, routing, or streaming.
+- An actor gets events one by one with `[ConsumeEvent]`, and in order with `[ConsumeJournal]`, whose journal's `Key` is the
+  actor's key (ADR-0046). What must run on one node says so with a role; it never assumes the node that reads a journal.
 - Default to request/reply plus client events. A bidirectional connection is justified only for interactive
   command rates, a connection that is itself state (such as a device link), or server-to-client RPC. The
   registry is node-local; multi-node ingress is co-located with the actor home/role holder rather than made
