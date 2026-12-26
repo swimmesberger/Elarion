@@ -1786,7 +1786,8 @@ minor releases may include breaking changes.
   asks before any other hosted service starts, once a second and for one minute at most, and only while the failure may
   pass; a wrong password ends the start at once. `elarion.WaitForDatabase(limit)` sets another limit. A host that started
   and served without its database now fails its start after a minute: call `elarion.WaitForDatabase(TimeSpan.Zero)`. An
-  application's own wait can go.
+  application's own wait can go. A host that runs as one module (`UseModuleRoles(roles => roles.RunAs = "…")`) asks as its
+  login, because the migrations create the module's role only afterwards.
 - **The pages of the web UI carry a content security policy** (`Elarion.AspNetCore.WebUi`, spec 0117, ADR-0273)
   **[BREAKING]**. A page runs and loads only what the application serves, and no other site can frame it. A page that calls
   another origin, loads images or fonts from one, or is framed on purpose needs that source in
