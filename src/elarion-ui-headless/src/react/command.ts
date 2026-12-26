@@ -161,7 +161,12 @@ export function useCommandForm<V extends ParamsLike<P>, P, R>(
   command: CommandHandle<P, R>,
   options: UseCommandFormOptions<V>
 ): CommandFormHandle<V> {
-  const [form] = useState(() => createForm<V>({initialValues: options.initialValues, schema: command.schema}))
+  // Read at each validation, so a form that is open when the locale changes words its next messages in the new one.
+  const shell = useShell()
+  const labels = useRef(shell.labels)
+  labels.current = shell.labels
+  const [form] = useState(() =>
+    createForm<V>({initialValues: options.initialValues, schema: command.schema, labels: () => labels.current}))
   const snapshot = useSyncExternalStore(form.subscribe, form.getSnapshot, form.getSnapshot)
   const resetOnSuccess = options.resetOnSuccess ?? true
   const store = command.command

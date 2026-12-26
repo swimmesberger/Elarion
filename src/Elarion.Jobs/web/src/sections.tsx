@@ -3,7 +3,7 @@
 // follow wherever the application mounted them (ADR-0201).
 import {cn} from "@swimmesberger/elarion-ui"
 import {useCanCall, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
-import {useJobsClient} from "./client.js"
+import {useJobsClient} from "./generated/module-client.js"
 import {Modules} from "./generated/vocabulary.js"
 
 export type Section = "jobs" | "queues" | "schedules"

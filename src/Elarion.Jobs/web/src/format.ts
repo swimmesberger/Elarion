@@ -1,6 +1,6 @@
 // Small texts the lists and the detail share.
 import type {Labels} from "@swimmesberger/elarion-ui-headless"
-import type {JobRow} from "./client.js"
+import type {JobRow} from "./types.js"
 
 /** A text cut at `max` characters, with an ellipsis. */
 export function shorten(text: string, max = 80): string {

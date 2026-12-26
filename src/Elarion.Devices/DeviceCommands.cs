@@ -31,7 +31,7 @@ public sealed class DeviceCommandAttribute(string name) : Attribute {
 
     /// <summary>
     /// How long it may wait until the device begins: a number with <c>s</c>, <c>m</c>, <c>h</c> or <c>d</c>, or invariant
-    /// <see cref="TimeSpan"/> text, from one second to 30 days; two minutes unless set. A valve that was off must not open
+    /// <see cref="TimeSpan"/> text, from five seconds to 30 days; two minutes unless set. A valve that was off must not open
     /// tomorrow.
     /// </summary>
     public string? Expires { get; init; }
@@ -70,7 +70,7 @@ public static class DeviceCommandLimits {
     public const int MaxErrorLength = 500;
 
     /// <summary>The shortest time a command may expire after.</summary>
-    public static readonly TimeSpan ShortestExpiry = TimeSpan.FromSeconds(1);
+    public static readonly TimeSpan ShortestExpiry = TimeSpan.FromSeconds(5);
 
     /// <summary>The longest time a command may expire after, and may run.</summary>
     public static readonly TimeSpan LongestExpiry = TimeSpan.FromDays(30);

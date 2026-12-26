@@ -23,6 +23,9 @@ internal sealed class DeviceProtocolDispatcher {
     /// <summary>The JSON of the protocol.</summary>
     public static readonly JsonSerializerOptions Json = CreateJson();
 
+    // More than what an answer has around the content of a configuration and the arguments of a command.
+    private const int AnswerRest = 1024;
+
     private readonly JsonRpcDispatcher _application;
     private readonly DeviceKinds _kinds;
     private readonly JsonRpcDispatcher _linkPairing;
@@ -180,7 +183,19 @@ internal sealed class DeviceProtocolDispatcher {
         if (!open.IsSuccess) return open.Error;
         // A device that says a command is running has it.
         var isKnown = report.Command is { } said && open.Value.Command?.Id == said.Id;
-        return (receipt.Value.DroppedEntries, isKnown ? open.Value with { Command = null } : open.Value);
+        return (receipt.Value.DroppedEntries,
+            isKnown || !Fits(open.Value, call.Options.MaxMessageBytes) ? open.Value with { Command = null } : open.Value);
+    }
+
+    // Each fits by itself, and a device cannot read an answer that is larger than it was told. The configuration goes first: the
+    // report that says it is applied is answered with the command, as any call is while the command is open.
+    private static bool Fits(DeviceOpenWork open, int maxMessageBytes) {
+        return open is not { Configuration: { } configuration, Command: { } command }
+               || SizeOf(configuration.Content) + SizeOf(command.Arguments) + AnswerRest <= maxMessageBytes;
+
+        static int SizeOf(JsonElement element) {
+            return JsonSerializer.SerializeToUtf8Bytes(element, DeviceProtocolJsonContext.Default.JsonElement).Length;
+        }
     }
 
     private static DeviceReport? ToReport(DeviceReportMessage message, long? link) {

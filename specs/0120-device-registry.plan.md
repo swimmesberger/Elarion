@@ -158,9 +158,9 @@ Times are driven by the test clock, which never shows whole microseconds.
 | FR-001 to FR-003 | generator tests with each diagnostic, the incremental cache test; two fixture assemblies with one kind |
 | FR-004, FR-005 | a configured limit over a declared one and for an undeclared kind |
 | FR-006, FR-007 | one test per source; a refused token; an idle WebSocket with and without `KeepAliveTimeout`; the TCP adapter; the simulation |
-| FR-008, FR-009, SC-003 | statements counted over a minute for 1,000 devices; the database gone while requests go on; a row locked by a handler |
+| FR-008, FR-009, SC-003 | statements counted over a minute for 1,000 devices; the database gone while requests go on; a row locked by a handler, for a contact, a mark and a return |
 | FR-010 to FR-014 | one device through every state and presence; the limit less a second, and plus 90 seconds |
-| FR-012 | two hosts on one database: a restart, a replaced node, a database that is away for longer than the limit |
+| FR-012 | a restart; a node that starts next to another; a database that is away for longer than the limit |
 | FR-015, FR-016 | ten checks at once: one mark, one event, one entry; the transaction rolled back: none; no bus |
 | FR-018 to FR-023 | each field alone; 16 KB and one byte more; another type; the rollback of a handler; each state |
 | FR-024 | each change with its entry, and both gone after a rollback |
@@ -168,7 +168,7 @@ Times are driven by the test clock, which never shows whole microseconds.
 | FR-026 to FR-031 | each limit; a repeated key; 1,000 entries; entries of 91 days; pages while entries are added |
 | FR-032 | `%`, `_` and upper case in the text; another tenant's devices |
 | FR-033 to FR-038 | every operation over HTTP and a connection; the lists of the two sets; a device with every permission; MCP's list of tools; the audit entries, searched for the code; the module off; no store |
-| FR-039 | who receives it, on two nodes; 51 devices at once; a contact alone |
+| FR-039 | who receives it; 51 devices at once; a contact alone (that an event reaches the other nodes is tested with the client events) |
 | FR-040 | a database of version 3 with devices |
 | FR-041 | a store per tenant, one of them not active; a crash between event and mark |
 | FR-042 | the contract suite |

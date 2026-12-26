@@ -117,8 +117,8 @@ by what they inject, and the host refuses to start when an enabled module depend
 **JSON metadata is generated per module.** Do not write a `JsonSerializerContext` for a module's contract types: the
 generators write the metadata of its handlers' requests and responses, stream items, events, actor state and
 `[SqlJson]` properties into `{ModuleClass}ElarionJsonMetadata`, and the module's registration contributes it. Records
-and classes over primitives, enums, collections and nested records are covered. Only a shape the generator does not
-describe (a struct, a generic object type, a field, extension data) needs a context under the module's namespace;
+and classes over primitives, enums, collections and nested records are covered, closed generic ones such as
+`OffsetPage<Item>` included. Only a shape the generator does not describe (a struct, a field, extension data) needs a context under the module's namespace;
 build error `ELRPC016` names such a type and why, and its code fix adds the line or creates the context. A test or
 client that wants the module's wire format uses `{ModuleClass}ElarionJsonMetadata.Default` as its resolver. Types
 many modules reach (formatted text, money) belong in a shared-kernel assembly marked `[assembly: SharedJsonMetadata]`:
@@ -164,7 +164,13 @@ app.UseAuthentication();
 app.UseElarion();                                   // the current user, after authentication
 app.UseAuthorization();
 app.MapElarion().RequireAuthorization();            // every Elarion route: [HttpEndpoint], /rpc/{operation}, /session, MCP, OpenAPI
+app.MapElarionHealth();                             // GET /healthz, open to everyone: asks the database and every AddHealthChecks() check
 ```
+
+Write no health endpoint, no `health` command and no wait for the database (ADR-0272): `MapElarionHealth()` is the first,
+`RunElarionCommandAsync(args)` brings the second (`HEALTHCHECK CMD ["/app/MyApp", "health"]`), and a host on PostgreSQL
+waits at its start up to a minute by itself (`elarion.WaitForDatabase(limit)`, `TimeSpan.Zero` for a host that serves
+without its database).
 
 Do not add `AddElarionValidation`, `AddElarionHandlerCaching`, `AddElarionResilience`, `AddElarionOutbox`, the
 PostgreSQL idempotency/auditing/actor-snapshot stores, operation-wire or MCP registrations: referencing the package is
@@ -528,7 +534,9 @@ To ship the built web application inside the host, also as one Native AOT execut
 and build the web application before the host. It compresses at build time and answers entity tags, caching headers and
 the `index.html` fallback, so write no `UseStaticFiles`, `MapFallbackToFile` or compression plugin beside it. Add the
 paths of your own non-Elarion endpoints to `options.ApiPaths`, and `.AllowAnonymous()` when a fallback policy asks for a
-signed-in user. While you develop, keep the Vite dev server and proxy the operations to the host.
+signed-in user. Its pages carry a content security policy (ADR-0273): a page that calls another origin needs
+`options.ContentSecurityPolicy["connect-src"] = "'self' https://…"`, and inline scripts do not run. While you develop, keep
+the Vite dev server and proxy the operations to the host.
 
 ## Rules that don't change
 
@@ -574,7 +582,10 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   `[RequirePermissionFor(nameof(Query.Kind), Verbs.Read, AnyOf = [...])]` with `[PermissionResource("…")]` on each enum
   member — never an unguarded handler that checks inside. A `[FeatureGate]` name must be a declared flag: `[FeatureFlag]` on an `IFeatureFlagResolver`
   class (code-defined) or `[BackendFeatureFlag]` (owned by the host's backend), with `ExposeToClient` for the
-  session snapshot — there is no `[ClientFeatures]`. ASP.NET `[Authorize]`/policies are host-level extras (middleware or
+  session snapshot — there is no `[ClientFeatures]`. Application data in the snapshot is a section: an
+  `IClientSnapshotContributor<TSection>` with a static `SectionName`, registered with
+  `AddElarionClientSnapshotContributor<TContributor, TSection>(resolver)` and read with the typed
+  `capabilities.getSection('name')` of the generated client. ASP.NET `[Authorize]`/policies are host-level extras (middleware or
   `ConfigureEndpointGroup`), never the business gate. A cross-cutting rule that keys off a handler marker is an
   `IGlobalAuthorizationRule` reading `context.GetHandlerAttribute<T>()`, not an app decorator.
 - **Who may call is checked at the entry only** (ADR-0245). The operation permission, every `[Require*]` but
@@ -750,6 +761,11 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
 - **Test what concurrent commands get.** Reference `Elarion.Testing` in the test project and, against a real
   database, `await ConcurrentCalls.SendAsync(host.Services, command, count: 8)`; assert that one result succeeds and
   the others are `concurrency.conflict`. A test that sends one request at a time proves nothing about races.
+- **Test the published host as a process.** `ElarionHostProcess.Start(…)` (`Elarion.Testing`) starts the executable on a port
+  of its own; `WaitForHealthAsync`, `Client.CallOperationAsync(name, input)`, `RunCommandAsync(["health"])` and `Log` do the
+  rest, `TestIdentityProxy` signs people in for a host with proxy identity, and `PostgreSqlTestRelay`
+  (`Elarion.Testing.PostgreSql`) cuts or freezes its database. Keep it to what only the executable shows; handlers are
+  tested through the fixture.
 - **Test against the application's database, through the fixture.** Reference `Elarion.Testing.Sql` (and
   `Elarion.Testing.PostgreSql` for PostgreSQL) in the test project, subclass `ElarionTestFixture` once per
   application, start the real host in `StartHostAsync` with `database.ConnectionString` (or `database.Redirect(services)`
@@ -820,7 +836,8 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   hand-write fetch wrappers for operations, nor for `[HttpEndpoint]` operations off the operation wire
   (`[Operation(Transports = OperationTransports.None)]`, file downloads):
   the same run writes `http-client.ts` for them (`createHttpApi()`, ADR-0219). The old names (`JsonRpcSchemaExporter`, `ElarionJsonRpcGenerateSchema`,
-  `@swimmesberger/elarion-jsonrpc-client-generator`) are gone (ADR-0169).
+  `@swimmesberger/elarion-jsonrpc-client-generator`) are gone (ADR-0169). A module's UI package generates with
+  `--framework elarion-ui` and imports `use{Module}Client()` from `generated/module-client.js`; never bind the client by hand.
 - **The operation wire is plain HTTP, not JSON-RPC** (ADR-0161). Each operation (`OperationTransports.Rpc`) has its own
   URL, `{prefix}/{operation}` with the name verbatim (`POST /rpc/invoices.create`); a query (`IQuery` request) is served
   under `QUERY` as well as `POST`, never `GET`. The body is the request DTO with `Content-Type: application/json` (else

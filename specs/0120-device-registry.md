@@ -135,7 +135,7 @@ History:
 - FR-024: Elarion MUST add an entry when a device was created, paired, refused as known hardware, renamed, blocked, unblocked
   or retired, went offline, came back, or restarted. An entry about a change MUST commit with the change.
 - FR-025: A restart MUST be one entry, with the reason if the device gave one, for the first report whose uptime began after
-  the report before it. A report without an uptime says nothing about a restart.
+  the report before it, or is shorter than the one it reported last. A report without an uptime says nothing about a restart.
 - FR-026: An entry MUST have the server's time, whether Elarion or the device wrote it, and a kind of 1 to 64 characters of
   the form of FR-002; a device's entry MAY have the device's time, a message of at most 500 characters and data, a JSON object
   of at most 4 KB. An entry that breaks these limits MUST fail the report with `device.report_invalid`.

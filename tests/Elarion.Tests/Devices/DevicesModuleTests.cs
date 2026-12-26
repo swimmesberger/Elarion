@@ -267,6 +267,20 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
         DevicesPackageDefaults.MissingStore.Should().Contain("AddElarionPostgreSqlDevices()").And.Contain("Modules:Devices:Enabled");
     }
 
+    // The operations need the configurations and commands as well.
+    [Fact]
+    public async Task AHostWithOnlyItsOwnDevices_DoesNotStart() {
+        var builder = Builder();
+        Compose(builder);
+        builder.Services.AddScoped<IDevices>(static _ => throw new NotSupportedException());
+        using var host = builder.Build();
+
+        var start = async () => await host.StartAsync(Ct);
+
+        (await start.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
+            .Contain(DevicesPackageDefaults.MissingStore);
+    }
+
     [Fact]
     public async Task SwitchedOff_TheOperationsAreGone_AndDevicesWork() {
         var builder = Builder();
