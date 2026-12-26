@@ -94,7 +94,7 @@ handled without it. A handler whose effect cannot be rolled back, such as a call
 `batch.Fail(index, error)` for the one message and answers a success for the rest.
 
 **What a handler writes in its transaction exists once**, also when its process dies at any moment. A message whose
-process died runs again, alone in its call; after three processes it is dead, so one message cannot take the application
+process died runs again, alone in its call; that attempt does not count as failed, but after three processes it is dead, so one message cannot take the application
 down again and again.
 
 ### Calling another system
@@ -202,7 +202,7 @@ A dead message stays with its error until somebody sends it again (`IQueueStore.
 ```csharp
 public sealed class ThumbnailFailed(ISqlSession db) : IHandler<DeadMessage<MakeThumbnail>> {
     public async ValueTask<Result> HandleAsync(DeadMessage<MakeThumbnail> dead, CancellationToken ct) {
-        await db.ExecuteAsync($"UPDATE images SET failed = {dead.Error} WHERE id = {dead.Message.ImageId}", ct);
+        await db.ExecuteAsync($"UPDATE images SET failed = {dead.Error.Message} WHERE id = {dead.Message.ImageId}", ct);
         return Result.Success();
     }
 }
@@ -223,6 +223,11 @@ An application uses `IQueue<T>`.
 Cancelling a message that runs asks its handler to stop: its `CancellationToken` is cancelled, on whatever node it runs, and
 the answer is `MessageChange.Requested`. A handler that succeeds all the same ends its message as done; after anything else
 the message is cancelled and not tried again.
+
+A layer reads its messages with `ListAsync` and `CountAsync`, filtered by name, queue, key and state, and merges a new
+message into the one that waits with `MergeAsync`. Its descriptor sets what a plain queue leaves to the host: the retry
+delay (`RetryDelay`), how long a handler may postpone a message in all (`MaxPostponed`), and that a message whose call was
+cut off does not run again (`RunsAgainWhenLost = false`). `WaitsAgainAsync` is `EndedAsync` for a message that waits again.
 
 ## Testing
 

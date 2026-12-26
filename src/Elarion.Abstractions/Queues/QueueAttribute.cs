@@ -68,6 +68,6 @@ public sealed class ConsumeQueueAttribute : Attribute {
     /// <summary>The most messages one call gets. A handler of the plain message always gets one.</summary>
     public int BatchSize { get; init; } = DefaultBatchSize;
 
-    /// <summary>How often a message is tried before it is dead.</summary>
+    /// <summary>How many attempts of a message may fail before it is dead.</summary>
     public int MaxAttempts { get; init; } = DefaultMaxAttempts;
 }

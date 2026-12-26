@@ -49,7 +49,10 @@ public enum EnqueueOutcome {
     Kept,
 
     /// <summary>One already waited and was replaced (<see cref="OneWaiting.Replace"/>).</summary>
-    Replaced
+    Replaced,
+
+    /// <summary>One already waited and the new one was merged into it (<see cref="IQueueStore.MergeAsync"/>).</summary>
+    Merged
 }
 
 /// <summary>The value of a message's key: a string, a Guid, or an integral value.</summary>

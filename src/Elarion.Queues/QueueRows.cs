@@ -1,5 +1,7 @@
+using Elarion.Abstractions;
 using Elarion.Abstractions.Queues;
 using Elarion.Sql;
+using Elarion.StoredErrorJson;
 
 namespace Elarion.Queues;
 
@@ -31,6 +33,16 @@ internal sealed partial record MessageRow {
     public required bool OrderContinues { get; init; }
     public required bool OneWaiting { get; init; }
     public required bool CancelRequested { get; init; }
+    public DateTimeOffset? StartedOnUtc { get; init; }
+
+    /// <summary>How often a handler asked to wait; null until one does, as the two below.</summary>
+    public int? PostponedCount { get; init; }
+
+    public long? PostponedMs { get; init; }
+
+    /// <summary>What the handler said; null again once the message failed.</summary>
+    public string? PostponedReason { get; init; }
+
     public string? Role { get; init; }
     public string? TenantId { get; init; }
     public string? TraceParent { get; init; }
@@ -41,13 +53,23 @@ internal sealed partial record MessageRow {
     }
 
     public MessageInfo ToInfo() {
-        return new MessageInfo(Id, State switch {
-            MessageStates.Waiting => MessageState.Waiting,
-            MessageStates.Blocked => MessageState.Blocked,
-            MessageStates.Running => MessageState.Running,
-            _ => MessageState.Dead
-        }, DueOnUtc, Attempt, Error, CancelRequested);
+        return new MessageInfo {
+            Id = Id, Name = Name, Queue = Queue, Key = Key, State = MessageStates.Parse(State), DueAt = DueOnUtc, Attempts = Attempt,
+            StartedAt = StartedOnUtc, Error = StoredError.Read(Error), Postponement = Postponement, CancelRequested = CancelRequested
+        };
     }
+
+    /// <summary>The end of the message, as it was read.</summary>
+    public MessageEnd ToEnd(MessageOutcome outcome, AppError? error) {
+        return new MessageEnd {
+            Id = Id, Name = Name, Queue = Queue, Key = Key, Outcome = outcome, Attempts = Attempt, StartedAt = StartedOnUtc,
+            Error = error ?? StoredError.Read(Error), Postponement = Postponement
+        };
+    }
+
+    private MessagePostponement? Postponement => PostponedCount is { } count
+        ? new MessagePostponement { Count = count, Total = TimeSpan.FromMilliseconds(PostponedMs ?? 0), Reason = PostponedReason }
+        : null;
 }
 
 /// <summary>A due message whose key no other claim looks at now.</summary>
@@ -90,6 +112,24 @@ internal static class MessageStates {
     public const string Blocked = "blocked";
     public const string Running = "running";
     public const string Dead = "dead";
+
+    public static MessageState Parse(string state) {
+        return state switch {
+            Waiting => MessageState.Waiting,
+            Blocked => MessageState.Blocked,
+            Running => MessageState.Running,
+            _ => MessageState.Dead
+        };
+    }
+
+    public static string Of(MessageState state) {
+        return state switch {
+            MessageState.Waiting => Waiting,
+            MessageState.Blocked => Blocked,
+            MessageState.Running => Running,
+            _ => Dead
+        };
+    }
 }
 
 /// <summary>A transaction of the database that has been open for long.</summary>
@@ -99,4 +139,14 @@ internal sealed partial record OpenTransaction {
     public string? ApplicationName { get; init; }
     public string? State { get; init; }
     public required DateTimeOffset StartedOnUtc { get; init; }
+}
+
+/// <summary>The messages of one name, queue and state (<see cref="IQueueStore.CountAsync"/>).</summary>
+[SqlRecord]
+internal sealed partial record NameCount {
+    public required string Name { get; init; }
+    public required string Queue { get; init; }
+    public required string State { get; init; }
+    public required long Messages { get; init; }
+    public DateTimeOffset? OldestDue { get; init; }
 }

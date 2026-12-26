@@ -1,6 +1,7 @@
 using Elarion.Abstractions.Queues;
 using Elarion.AmbientTenant;
 using Elarion.Sql;
+using Elarion.StoredErrorJson;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Queues;
@@ -91,6 +92,6 @@ internal sealed class SqlQueueControl(IServiceProvider services, QueueCatalog ca
                  ORDER BY id LIMIT {count}
                  """, ct)
             .ConfigureAwait(false);
-        return [.. rows.Select(static row => new DeadMessageInfo(row.Id, row.Name, row.Key, row.Body, row.EnqueuedOnUtc, row.Attempt, row.Error))];
+        return [.. rows.Select(static row => new DeadMessageInfo(row.Id, row.Name, row.Key, row.Body, row.EnqueuedOnUtc, row.Attempt, StoredError.Read(row.Error)))];
     }
 }

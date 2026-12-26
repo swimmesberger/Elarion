@@ -75,5 +75,5 @@ public sealed record QueueInfo {
 /// <param name="Body">What the handler reads.</param>
 /// <param name="EnqueuedAt">When it was sent.</param>
 /// <param name="Attempts">The attempts it took.</param>
-/// <param name="Error">The text of its failure.</param>
-public sealed record DeadMessageInfo(Guid Id, string Name, string? Key, string Body, DateTimeOffset EnqueuedAt, int Attempts, string? Error);
+/// <param name="Error">What it failed with.</param>
+public sealed record DeadMessageInfo(Guid Id, string Name, string? Key, string Body, DateTimeOffset EnqueuedAt, int Attempts, AppError? Error);

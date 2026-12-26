@@ -117,7 +117,7 @@ public sealed class QueueCancelTests(QueueFixture fixture) : IClassFixture<Queue
         var id = Guid.CreateVersion7();
         await using (var scope = test.Host.CreateScope())
             await scope.Get<IQueueStore>().EnqueueAsync(new StoredMessage { Id = id, Name = "layer.unkept", Body = "", Key = "k1" }, Ct);
-        if (lost) await LoseAsync(test.Host, id, 2, false);
+        if (lost) await LoseAsync(test.Host, id, 3, false);
 
         await test.StartWorkerAsync();
         await test.EmptyAsync();
@@ -133,7 +133,7 @@ public sealed class QueueCancelTests(QueueFixture fixture) : IClassFixture<Queue
             $"INSERT INTO elarion_queue_workers (id, node, lease_until) VALUES ({worker}, {"gone"}, {DateTimeOffset.UtcNow.AddMinutes(-1)})", Ct);
         await scope.Session.ExecuteAsync(
             $"""
-             UPDATE elarion_queue_messages SET state = 'running', attempt = {attempt}, worker_id = {worker}, cancel_requested = {asked}
+             UPDATE elarion_queue_messages SET state = 'running', attempt = {attempt}, losses = {attempt - 1}, worker_id = {worker}, cancel_requested = {asked}
              WHERE id = {message}
              """, Ct);
     }

@@ -22,6 +22,7 @@
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
     <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
     <Compile Include="..\Shared\Retries\**\*.cs" LinkBase="Retries"/>
+    <Compile Include="..\Shared\StoredError\**\*.cs" LinkBase="StoredError"/>
     <Compile Include="..\Shared\OwnFlow\**\*.cs" LinkBase="OwnFlow"/>
   </ItemGroup>
 

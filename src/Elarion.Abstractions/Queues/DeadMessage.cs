@@ -22,7 +22,7 @@ namespace Elarion.Abstractions.Queues;
 /// <code>
 /// public sealed class ThumbnailFailed(ISqlSession db) : IHandler&lt;DeadMessage&lt;MakeThumbnail&gt;&gt; {
 ///     public async ValueTask&lt;Result&gt; HandleAsync(DeadMessage&lt;MakeThumbnail&gt; dead, CancellationToken ct) {
-///         await db.ExecuteAsync($"UPDATE images SET failed = {dead.Error} WHERE id = {dead.Message.ImageId}", ct);
+///         await db.ExecuteAsync($"UPDATE images SET failed = {dead.Error.Message} WHERE id = {dead.Message.ImageId}", ct);
 ///         return Result.Success();
 ///     }
 /// }
@@ -37,7 +37,7 @@ public sealed record DeadMessage<T> where T : class {
     public required Guid Id { get; init; }
 
     /// <summary>What its last attempt failed with.</summary>
-    public required string Error { get; init; }
+    public required AppError Error { get; init; }
 
     /// <summary>How many attempts it had.</summary>
     public required int Attempts { get; init; }
@@ -56,7 +56,11 @@ public static class DeadMessageBody {
         using (var json = new Utf8JsonWriter(buffer)) {
             json.WriteStartObject();
             json.WriteString("id", end.Id);
-            json.WriteString("error", end.Error);
+            json.WriteStartObject("error");
+            json.WriteString("kind", end.Error?.Kind.ToString());
+            json.WriteString("code", end.Error?.Code);
+            json.WriteString("message", end.Error?.Message);
+            json.WriteEndObject();
             json.WriteNumber("attempts", end.Attempts);
             json.WritePropertyName("message");
             json.WriteRawValue(body);
@@ -70,9 +74,12 @@ public static class DeadMessageBody {
     public static DeadMessage<T> Read<T>(string stored, JsonTypeInfo<T> typeInfo) where T : class {
         using var json = JsonDocument.Parse(stored);
         var root = json.RootElement;
+        var error = root.GetProperty("error");
         return new DeadMessage<T> {
             Id = root.GetProperty("id").GetGuid(),
-            Error = root.GetProperty("error").GetString() ?? "",
+            Error = AppError.Create(
+                Enum.TryParse<ErrorKind>(error.GetProperty("kind").GetString(), out var kind) ? kind : ErrorKind.Internal,
+                error.GetProperty("message").GetString() ?? "", error.GetProperty("code").GetString()),
             Attempts = root.GetProperty("attempts").GetInt32(),
             Message = root.GetProperty("message").Deserialize(typeInfo) ?? throw new JsonException("A stored dead message is null.")
         };

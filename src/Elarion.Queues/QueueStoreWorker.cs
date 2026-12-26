@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Elarion.Retries;
+using Elarion.StoredErrorJson;
 
 namespace Elarion.Queues;
 
@@ -46,6 +47,8 @@ internal sealed class QueueStoreWorker(
     IOptionsMonitor<QueuesOptions> options, TimeProvider time, QueueHints hints, ILogger logger) {
     // A message whose worker died so often is dead, however many attempts it has left: each one cost a process.
     internal const int LossesBeforeDead = 3;
+    private static readonly TimeSpan MinPostponement = TimeSpan.FromSeconds(1);
+    private static readonly DateTimeOffset Never = new(9999, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly TimeSpan OldTransaction = TimeSpan.FromMinutes(5);
     // Long enough for the node of a rolling deployment that knows a new name to take its messages.
     private static readonly TimeSpan Overdue = TimeSpan.FromMinutes(10);
@@ -123,7 +126,7 @@ internal sealed class QueueStoreWorker(
         (List<MessageRow> Messages, bool More) claim;
         if (across is null && !queue.ExclusiveKeys) {
             // Not cancelled half-way: a claim the server made and this node never saw would wait for the lease.
-            var rows = await TakeAsync(SessionOf(scope), due, count, null, CancellationToken.None).ConfigureAwait(false);
+            var rows = await TakeAsync(SessionOf(scope), due, count, null, now, CancellationToken.None).ConfigureAwait(false);
             claim = (rows, rows.Count == count);
         }
         else {
@@ -144,9 +147,9 @@ internal sealed class QueueStoreWorker(
             }
 
             int? callNo = across is not null && batch > 1 ? Interlocked.Increment(ref _calls) : null;
-            if (queue.ExclusiveKeys) claim = await TakeByKeyAsync(tx, due, count, callNo, ct).ConfigureAwait(false);
+            if (queue.ExclusiveKeys) claim = await TakeByKeyAsync(tx, due, count, callNo, now, ct).ConfigureAwait(false);
             else {
-                var rows = await TakeAsync(tx, due, count, callNo, ct).ConfigureAwait(false);
+                var rows = await TakeAsync(tx, due, count, callNo, now, ct).ConfigureAwait(false);
                 claim = (rows, rows.Count == count);
             }
 
@@ -161,7 +164,8 @@ internal sealed class QueueStoreWorker(
 
     // The lock on its own row: a node that was taken over claims nothing, and one that is claiming is not taken over before
     // its claim shows. Without it a message would belong to a worker that no longer exists, for ever.
-    private Task<List<MessageRow>> TakeAsync(ISqlStatementSession on, SqlStatement due, int count, int? callNo, CancellationToken ct) {
+    private Task<List<MessageRow>> TakeAsync(ISqlStatementSession on, SqlStatement due, int count, int? callNo, DateTimeOffset now,
+        CancellationToken ct) {
         var worker = Lease.Id;
         return on.QueryAsync<MessageRow>(
             $"""
@@ -170,7 +174,8 @@ internal sealed class QueueStoreWorker(
              due AS MATERIALIZED (
                  SELECT m.id FROM {tables.M} m WHERE EXISTS (SELECT 1 FROM me) AND {due}
                  ORDER BY m.due_on_utc, m.id LIMIT {count}{sql.SkipLockedOfM})
-             UPDATE {tables.M} SET state = 'running', worker_id = {worker}, call_no = {callNo}, attempt = attempt + 1
+             UPDATE {tables.M} SET state = 'running', worker_id = {worker}, call_no = {callNo}, attempt = attempt + 1,
+                 started_on_utc = {now}
              WHERE id IN (SELECT id FROM due)
              RETURNING *
              """, ct);
@@ -180,7 +185,7 @@ internal sealed class QueueStoreWorker(
     // it takes the locks of the keys it finds, and only then, in a statement with a snapshot of its own, looks which of them
     // run. A key another claim holds is passed over, so no claim waits for another.
     private async Task<(List<MessageRow>, bool)> TakeByKeyAsync(ISqlStatementSession tx, SqlStatement due, int count, int? callNo,
-        CancellationToken ct) {
+        DateTimeOffset now, CancellationToken ct) {
         var worker = Lease.Id;
         // More than there is room for, since the messages of one key take one place between them.
         var window = Math.Max(count, Math.Min(count * 4, 1000));
@@ -205,7 +210,8 @@ internal sealed class QueueStoreWorker(
 
         var rows = await tx.QueryAsync<MessageRow>(
                 $"""
-                 UPDATE {tables.M} AS m SET state = 'running', worker_id = {worker}, call_no = {callNo}, attempt = m.attempt + 1
+                 UPDATE {tables.M} AS m SET state = 'running', worker_id = {worker}, call_no = {callNo}, attempt = m.attempt + 1,
+                     started_on_utc = {now}
                  WHERE m.id {sql.In(ids)}
                    AND NOT EXISTS (SELECT 1 FROM {tables.M} r WHERE r.key = m.key AND r.state = 'running')
                  RETURNING *
@@ -228,7 +234,7 @@ internal sealed class QueueStoreWorker(
     /// <summary>Ends the messages of a call in its handler's transaction: done, or failed one by one as the batch said.</summary>
     /// <exception cref="MessagesTakenOverException">They belong to another worker.</exception>
     public async ValueTask EndAsync(IServiceProvider services, WorkerLease lease, QueueHandlerDescriptor queue,
-        IReadOnlyList<MessageRow> messages, object request, MessageCount count, CancellationToken ct) {
+        IReadOnlyList<MessageRow> messages, object request, MessageTally count, CancellationToken ct) {
         if (_crashed) throw new MessagesTakenOverException();
 
         count.Forget();
@@ -284,70 +290,168 @@ internal sealed class QueueStoreWorker(
     }
 
     private async ValueTask FailInAsync(IServiceProvider services, WorkerLease lease, QueueHandlerDescriptor queue, MessageRow message,
-        AppError error, MessageCount count, CancellationToken ct) {
+        AppError error, MessageTally count, CancellationToken ct) {
         var session = services.GetRequiredService<ISqlSession>();
-        var text = TextOf(error);
         if ((await CancelRequestedAsync(services, lease.Id, [message], count, ct).ConfigureAwait(false)).Count > 0) return;
 
-        if (RetryableError.Is(error) && message.Attempt < queue.MaxAttempts) {
+        var text = StoredError.Write(error);
+        // A lost attempt did not fail: the losses have a limit of their own.
+        var failures = message.Attempt - message.Losses;
+        if (RetryableError.Is(error) && failures < queue.MaxAttempts) {
+            var due = time.GetUtcNow() + (queue.RetryDelay ?? Options.RetryDelay)(failures);
             await SupersedeAsync(services, lease.Id, [message], count, ct).ConfigureAwait(false);
             var waits = await session.ExecuteAsync(
                     $"""
                      UPDATE {tables.M}
-                     SET state = 'waiting', worker_id = NULL, error = {text}, due_on_utc = {time.GetUtcNow() + Options.RetryDelay(message.Attempt)}
+                     SET state = 'waiting', worker_id = NULL, error = {text}, postponed_reason = NULL, due_on_utc = {due}
                      WHERE id = {message.Id} AND attempt = {message.Attempt} AND worker_id = {lease.Id} AND state = 'running'
                      """, ct)
                 .ConfigureAwait(false);
-            if (waits > 0) count.Retried(message);
+            if (waits == 0) return;
+
+            count.Retried(message);
+            await WaitsAgainAsync(services, queue, message, message.Attempt, due, error, false, ct).ConfigureAwait(false);
             return;
         }
 
+        await DieAsync(services, lease, queue, message, MessageOutcome.Dead, error, count, ct).ConfigureAwait(false);
+    }
+
+    private static async ValueTask WaitsAgainAsync(IServiceProvider services, QueueHandlerDescriptor queue, MessageRow message, int attempts,
+        DateTimeOffset due, AppError error, bool postponed, CancellationToken ct) {
+        if (queue.WaitsAgainAsync is not { } waits) return;
+
+        using var tenant = TenantLabel.Enter(services, message.TenantId);
+        await waits(services, new MessageWait {
+            Id = message.Id, Name = message.Name, Queue = message.Queue, Attempts = attempts, DueAt = due, Error = error, Postponed = postponed
+        }, ct).ConfigureAwait(false);
+    }
+
+    private async ValueTask DieAsync(IServiceProvider services, WorkerLease lease, QueueHandlerDescriptor queue, MessageRow message,
+        MessageOutcome outcome, AppError error, MessageTally count, CancellationToken ct) {
+        var text = StoredError.Write(error);
         var dies = queue.KeepDead
             ? new SqlStatement($"UPDATE {tables.M} SET state = 'dead', worker_id = NULL, error = {text}")
             : new SqlStatement($"DELETE FROM {tables.M}");
-        var dead = await session.ExecuteAsync(
+        var dead = await services.GetRequiredService<ISqlSession>().ExecuteAsync(
                 $"""
                  {dies}
                  WHERE id = {message.Id} AND attempt = {message.Attempt} AND worker_id = {lease.Id} AND state = 'running'
                  """, ct)
             .ConfigureAwait(false);
-        if (dead > 0) await EndedAsync(services, message, MessageOutcome.Dead, text, count, ct).ConfigureAwait(false);
+        if (dead > 0) await EndedAsync(services, message, outcome, error, count, ct).ConfigureAwait(false);
     }
 
     /// <summary>Lets messages wait again with the attempt the claim counted given back.</summary>
-    public Task GiveBackAsync(WorkerLease lease, IReadOnlyList<MessageRow> messages, TimeSpan delay, AppError? error, bool holdQueue = false) {
-        var text = error is null ? null : TextOf(error);
+    public Task GiveBackAsync(WorkerLease lease, IReadOnlyList<MessageRow> messages, TimeSpan delay, AppError? error) {
+        var text = error is null ? null : StoredError.Write(error);
         return InTransactionAsync(async (services, count) => {
             await CancelRequestedAsync(services, lease.Id, messages, count, CancellationToken.None).ConfigureAwait(false);
             await SupersedeAsync(services, lease.Id, messages, count, CancellationToken.None).ConfigureAwait(false);
             var due = time.GetUtcNow() + delay;
             var later = delay > TimeSpan.Zero ? new SqlStatement($", due_on_utc = {due}") : SqlStatement.Empty;
-            var session = services.GetRequiredService<ISqlSession>();
-            await session.ExecuteAsync(
+            await services.GetRequiredService<ISqlSession>().ExecuteAsync(
                     $"""
                      UPDATE {tables.M} SET state = 'waiting', worker_id = NULL, attempt = attempt - 1, error = coalesce({text}, error){later}
                      WHERE id {sql.In(Ids(messages))} AND worker_id = {lease.Id} AND state = 'running'
                      """, CancellationToken.None)
                 .ConfigureAwait(false);
-            if (holdQueue)
-                await HoldAsync(session, tables, messages[0].Queue, due, error?.Message, CancellationToken.None).ConfigureAwait(false);
         });
+    }
+
+    /// <summary>The messages of a call whose handler asked to wait: no attempt is used up, but the time counts.</summary>
+    public Task PostponeAsync(WorkerLease lease, QueueHandlerDescriptor queue, IReadOnlyList<MessageRow> messages, TimeSpan delay, AppError error) {
+        // A second at least, so a service that says "now" is not asked in a loop.
+        if (delay < MinPostponement) delay = MinPostponement;
+        return InTransactionAsync(async (services, count) => {
+            var ct = CancellationToken.None;
+            var session = services.GetRequiredService<ISqlSession>();
+            var cancelled = await CancelRequestedAsync(services, lease.Id, messages, count, ct).ConfigureAwait(false);
+            var due = After(time.GetUtcNow(), delay);
+            var waiting = new List<MessageRow>(messages.Count);
+            foreach (var row in messages) {
+                if (cancelled.Exists(ended => ended.Id == row.Id)) continue;
+
+                var before = TimeSpan.FromMilliseconds(row.PostponedMs ?? 0);
+                // Compared by subtraction: the sum of two long delays could overflow.
+                if (queue.MaxPostponed is { } limit && delay > limit - before)
+                    await DieAsync(services, lease, queue, row, MessageOutcome.Dead, AppError.Internal(
+                            $"The message was postponed for {before} in all and asked for {delay} more, over its limit of {limit} "
+                            + $"(MaxPostponed): {error.Message}", QueueErrors.PostponedTooLong), count, ct)
+                        .ConfigureAwait(false);
+                else waiting.Add(row);
+            }
+
+            if (waiting.Count > 0) {
+                var superseded = await SupersedeAsync(services, lease.Id, waiting, count, ct).ConfigureAwait(false);
+                var waits = await session.ExecuteAsync(
+                        $"""
+                         UPDATE {tables.M}
+                         SET state = 'waiting', worker_id = NULL, attempt = attempt - 1, due_on_utc = {due},
+                             postponed_count = coalesce(postponed_count, 0) + 1,
+                             postponed_ms = coalesce(postponed_ms, 0) + {(long)delay.TotalMilliseconds}, postponed_reason = {error.Message}
+                         WHERE id {sql.In(Ids(waiting))} AND worker_id = {lease.Id} AND state = 'running'
+                         """, ct)
+                    .ConfigureAwait(false);
+                if (waits > 0)
+                    foreach (var row in waiting)
+                        if (!superseded.Exists(ended => ended.Id == row.Id))
+                            await WaitsAgainAsync(services, queue, row, row.Attempt - 1, due, error, true, ct).ConfigureAwait(false);
+            }
+
+            if (error.Data is not RetryAfterData { HoldQueue: true }) return;
+
+            var held = queue.MaxPostponed is { } most && most < delay ? After(time.GetUtcNow(), most) : due;
+            await HoldAsync(session, tables, messages[0].Queue, held, error.Message, ct).ConfigureAwait(false);
+        });
+    }
+
+    // A delay of centuries is allowed and pointless; the time stays one both databases can keep.
+    private static DateTimeOffset After(DateTimeOffset now, TimeSpan delay) {
+        return delay < Never - now ? now + delay : Never;
+    }
+
+    /// <summary>The messages of a call that was cut off, which are not to run again.</summary>
+    public Task LoseAsync(WorkerLease lease, QueueHandlerDescriptor queue, IReadOnlyList<MessageRow> messages, string why) {
+        return InTransactionAsync(async (services, count) => {
+            foreach (var row in messages)
+                await DieAsync(services, lease, queue, row, MessageOutcome.WorkerLost, AppError.Internal(why, QueueErrors.Lost), count,
+                    CancellationToken.None).ConfigureAwait(false);
+        });
+    }
+
+    /// <summary>
+    /// Whether the messages are still this worker's, and keeps them so until the session's transaction ends: a worker that
+    /// takes them over waits for the lock.
+    /// </summary>
+    public async ValueTask HoldAsync(IServiceProvider services, WorkerLease lease, IReadOnlyList<MessageRow> messages, CancellationToken ct) {
+        var held = await services.GetRequiredService<ISqlSession>().QueryValuesAsync<int>(
+                $"""
+                 SELECT attempt FROM {tables.M} WHERE id {sql.In(Ids(messages))} AND worker_id = {lease.Id} AND state = 'running'{sql.KeyShare}
+                 """, ct)
+            .ConfigureAwait(false);
+        if (_crashed || held.Count != messages.Count) throw new MessagesTakenOverException();
     }
 
     /// <summary>
     /// Lets messages wait whose end could not be written, with their attempt used. This worker lives and renews its lease, so
     /// nobody else would ever take them: it goes on until the write succeeds or they belong to another node.
     /// </summary>
-    public async Task ReleaseAsync(WorkerLease lease, IReadOnlyList<MessageRow> messages, CancellationToken stopping) {
+    public async Task ReleaseAsync(WorkerLease lease, QueueHandlerDescriptor queue, IReadOnlyList<MessageRow> messages, CancellationToken stopping) {
         while (!lease.Lost.IsCancellationRequested) {
             try {
+                if (!queue.RunsAgainWhenLost) {
+                    await LoseAsync(lease, queue, messages, "The end of the message could not be recorded.").ConfigureAwait(false);
+                    return;
+                }
+
                 await InTransactionAsync(async (services, count) => {
                     await CancelRequestedAsync(services, lease.Id, messages, count, CancellationToken.None).ConfigureAwait(false);
                     await SupersedeAsync(services, lease.Id, messages, count, CancellationToken.None).ConfigureAwait(false);
                     await services.GetRequiredService<ISqlSession>().ExecuteAsync(
                             $"""
                              UPDATE {tables.M}
-                             SET state = 'waiting', worker_id = NULL, due_on_utc = {time.GetUtcNow() + Options.RetryDelay(messages[0].Attempt)}
+                             SET state = 'waiting', worker_id = NULL, due_on_utc = {time.GetUtcNow() + Options.RetryDelay(Math.Max(1, messages[0].Attempt - messages[0].Losses))}
                              WHERE id {sql.In(Ids(messages))} AND worker_id = {lease.Id} AND state = 'running'
                              """, CancellationToken.None)
                         .ConfigureAwait(false);
@@ -365,7 +469,7 @@ internal sealed class QueueStoreWorker(
 
     // Messages that would wait again, or are dead, though someone asked them to stop: they end instead.
     private async ValueTask<List<MessageRow>> CancelRequestedAsync(IServiceProvider services, Guid workerId, IReadOnlyList<MessageRow> messages,
-        MessageCount count, CancellationToken ct) {
+        MessageTally count, CancellationToken ct) {
         var cancelled = await services.GetRequiredService<ISqlSession>().QueryAsync<MessageRow>(
                 $"""
                  DELETE FROM {tables.M} WHERE id {sql.In(Ids(messages))} AND worker_id = {workerId} AND state = 'running' AND cancel_requested
@@ -373,7 +477,7 @@ internal sealed class QueueStoreWorker(
                  """, ct)
             .ConfigureAwait(false);
         foreach (var row in cancelled)
-            await EndedAsync(services, row, MessageOutcome.Cancelled, row.Error, count, ct).ConfigureAwait(false);
+            await EndedAsync(services, row, MessageOutcome.Cancelled, null, count, ct).ConfigureAwait(false);
         return cancelled;
     }
 
@@ -416,9 +520,9 @@ internal sealed class QueueStoreWorker(
 
     // Messages that would wait again while a newer one of their key waits, of which only one may: they end instead, before
     // the others are written. The unique index decides a race with a send: the write that loses rolls back and is repeated.
-    private async ValueTask SupersedeAsync(IServiceProvider services, Guid workerId, IReadOnlyList<MessageRow> messages, MessageCount count,
+    private async ValueTask<List<MessageRow>> SupersedeAsync(IServiceProvider services, Guid workerId, IReadOnlyList<MessageRow> messages, MessageTally count,
         CancellationToken ct) {
-        if (!messages.Any(static row => row.OneWaiting)) return;
+        if (!messages.Any(static row => row.OneWaiting)) return [];
 
         var superseded = await services.GetRequiredService<ISqlSession>().QueryAsync<MessageRow>(
                 $"""
@@ -431,10 +535,11 @@ internal sealed class QueueStoreWorker(
                  """, ct)
             .ConfigureAwait(false);
         foreach (var row in superseded)
-            await EndedAsync(services, row, MessageOutcome.Superseded, row.Error, count, ct).ConfigureAwait(false);
+            await EndedAsync(services, row, MessageOutcome.Superseded, null, count, ct).ConfigureAwait(false);
+        return superseded;
     }
 
-    private async ValueTask EndedAsync(IServiceProvider services, MessageRow row, MessageOutcome outcome, string? error, MessageCount count,
+    private async ValueTask EndedAsync(IServiceProvider services, MessageRow row, MessageOutcome outcome, AppError? error, MessageTally count,
         CancellationToken ct) {
         count.Ended(row, outcome);
         if (catalog.Find(row.Name) is not { } consumer) return;
@@ -443,7 +548,7 @@ internal sealed class QueueStoreWorker(
         if (consumer.EndedAsync is null && dead is null) return;
 
         using var tenant = TenantLabel.Enter(services, row.TenantId);
-        var end = new MessageEnd(row.Id, row.Name, row.Key, outcome, row.Attempt, error);
+        var end = row.ToEnd(outcome, error);
         if (consumer.EndedAsync is { } ended) await ended(services, end, ct).ConfigureAwait(false);
         if (dead is not null)
             await services.GetRequiredService<IQueueStore>()
@@ -461,12 +566,12 @@ internal sealed class QueueStoreWorker(
              """, ct);
     }
 
-    private async Task InTransactionAsync(Func<IServiceProvider, MessageCount, ValueTask> write) {
+    private async Task InTransactionAsync(Func<IServiceProvider, MessageTally, ValueTask> write) {
         if (_crashed) return;
 
         for (var round = 1;; round++)
             try {
-                var count = new MessageCount();
+                var count = new MessageTally();
                 await using var scope = scopes.CreateAsyncScope();
                 await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
                     .BeginAsync(UnitOfWorkOptions.Default, CancellationToken.None).ConfigureAwait(false);
@@ -478,11 +583,6 @@ internal sealed class QueueStoreWorker(
             catch (Exception ex) when (round < 3 && QueueDialect.IsUniqueViolation(ex)) {
                 // A message of the key was sent meanwhile; the next round sees it.
             }
-    }
-
-    private static string TextOf(AppError error) {
-        var text = $"{error.Code}: {error.Message}";
-        return text.Length <= 2000 ? text : text[..2000];
     }
 
     private static Guid[] Ids(IReadOnlyList<MessageRow> messages) {
@@ -578,15 +678,16 @@ internal sealed class QueueStoreWorker(
                 await CancelRequestedAsync(services, worker.Key, [.. worker], count, CancellationToken.None).ConfigureAwait(false);
             var again = messages.Where(static row => !row.CancelRequested).ToArray();
             var dead = again.Where(row => catalog.Find(row.Name) is { } queue
-                                          && (row.Attempt >= queue.MaxAttempts || row.Losses + 1 >= LossesBeforeDead)).ToArray();
-            const string lost = "worker.lost: The process that ran the message died or lost its lease.";
+                                          && (!queue.RunsAgainWhenLost || row.Losses + 1 >= LossesBeforeDead)).ToArray();
+            var lost = AppError.Internal("The process that ran the message died or lost its lease.", QueueErrors.Lost);
+            var text = StoredError.Write(lost);
             foreach (var worker in again.Except(dead).GroupBy(static row => row.WorkerId!.Value))
                 await SupersedeAsync(services, worker.Key, [.. worker], count, CancellationToken.None).ConfigureAwait(false);
             foreach (var (state, rows) in new[] { (MessageStates.Dead, dead), (MessageStates.Waiting, again.Except(dead).ToArray()) })
                 if (rows.Length > 0)
                     await session.ExecuteAsync(
                             $"""
-                             UPDATE {tables.M} SET state = {state}, worker_id = NULL, losses = losses + 1, error = {lost}
+                             UPDATE {tables.M} SET state = {state}, worker_id = NULL, losses = losses + 1, error = {text}
                              WHERE id {sql.In(Ids(rows))}
                              """, CancellationToken.None)
                         .ConfigureAwait(false);

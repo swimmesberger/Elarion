@@ -113,7 +113,7 @@ internal sealed class WorkflowRunStore(
 
         var error = end.Outcome == MessageOutcome.WorkerLost
             ? AppError.Internal("The run ended because its worker died in an advance, again and again.", "workflow.worker_lost")
-            : AppError.Internal(end.Error ?? "The advance of the run failed.", "workflow.advance_failed");
+            : AppError.Internal(end.Error?.Message ?? "The advance of the run failed.", "workflow.advance_failed");
         await EndAsync(run, WorkflowRunStates.Failed, error, run.Undoing, ct).ConfigureAwait(false);
     }
 

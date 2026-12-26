@@ -11,6 +11,7 @@ namespace Elarion.Queues;
 public sealed class MessageRun : IMessageContext {
     private object? _request;
     private Func<CancellationToken, ValueTask>? _complete;
+    private Func<CancellationToken, ValueTask>? _hold;
     private Guid? _messageId;
     private Guid? _part;
 
@@ -40,14 +41,17 @@ public sealed class MessageRun : IMessageContext {
     /// <param name="messageId">The id of the one message, or <see langword="null"/> for a batch.</param>
     /// <param name="attempt">The attempt, starting at 1.</param>
     /// <param name="complete">Ends the messages on the scope's session; throws when they belong to another worker now.</param>
+    /// <param name="hold">Keeps the messages this run's until the session's transaction ends; throws when they are not.</param>
     /// <exception cref="InvalidOperationException">The scope already handles a message.</exception>
-    public void Begin(object request, Guid? messageId, int attempt, Func<CancellationToken, ValueTask> complete) {
+    public void Begin(object request, Guid? messageId, int attempt, Func<CancellationToken, ValueTask> complete,
+        Func<CancellationToken, ValueTask> hold) {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(complete);
         if (_request is not null) throw new InvalidOperationException("This scope already handles a message; a run needs a scope of its own.");
 
         _request = request;
         _complete = complete;
+        _hold = hold;
         _messageId = messageId;
         Attempt = attempt;
     }
@@ -94,5 +98,12 @@ public sealed class MessageRun : IMessageContext {
 
         await _complete(ct).ConfigureAwait(false);
         CompletedByHandler = true;
+    }
+
+    /// <inheritdoc />
+    ValueTask IMessageContext.EnsureHeldAsync(CancellationToken ct) {
+        return _hold is { } hold
+            ? hold(ct)
+            : throw new InvalidOperationException("IMessageContext.EnsureHeldAsync was called where no queue handles a message.");
     }
 }

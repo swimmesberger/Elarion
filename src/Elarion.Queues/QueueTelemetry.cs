@@ -142,7 +142,7 @@ public static class QueueTelemetry {
 }
 
 /// <summary>What one transaction does to messages, counted once it committed.</summary>
-internal sealed class MessageCount {
+internal sealed class MessageTally {
     private readonly Dictionary<(string Queue, MessageOutcome Outcome), int> _ended = [];
     private readonly Dictionary<string, int> _retried = new(StringComparer.Ordinal);
 

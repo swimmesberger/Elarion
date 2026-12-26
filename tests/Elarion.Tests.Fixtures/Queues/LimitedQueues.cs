@@ -48,7 +48,7 @@ public sealed class FragileConsumer(QueueScript script, IMessageContext message,
 
 public sealed class FragileFailed(QueueScript script, IMessageContext message, IServiceProvider services) : IHandler<DeadMessage<FragileMessage>> {
     public ValueTask<Result> HandleAsync(DeadMessage<FragileMessage> dead, CancellationToken ct) {
-        return script.RunAsync(new QueueCall("failed", $"{dead.Message.Tag}|{dead.Attempts}|{dead.Error}", [dead.Message.Number], [dead.Id],
+        return script.RunAsync(new QueueCall("failed", $"{dead.Message.Tag}|{dead.Attempts}|{dead.Error.Message}", [dead.Message.Number], [dead.Id],
             message.Attempt, services, null, ct));
     }
 }

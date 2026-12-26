@@ -381,11 +381,11 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
         await test.Host.ScalarAsync<int>(
             """
             WITH w AS (INSERT INTO elarion_queue_workers VALUES (gen_random_uuid(), 'gone', now() - interval '1 second') RETURNING id)
-            UPDATE elarion_queue_messages SET state = 'running', attempt = 3, worker_id = (SELECT id FROM w) RETURNING 1
+            UPDATE elarion_queue_messages SET state = 'running', attempt = 3, losses = 2, worker_id = (SELECT id FROM w) RETURNING 1
             """);
         await test.Host.Services.GetRequiredService<QueueWorker>().TakeOverAsync();
 
         Assert.Equal("failed", await test.JobStateAsync(id));
-        Assert.Contains("worker.lost", await test.Host.ScalarAsync<string>("SELECT error FROM mini_jobs"));
+        Assert.Contains("The process that ran the message died", await test.Host.ScalarAsync<string>("SELECT error FROM mini_jobs"));
     }
 }

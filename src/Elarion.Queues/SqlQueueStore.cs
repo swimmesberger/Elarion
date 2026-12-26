@@ -10,6 +10,9 @@ namespace Elarion.Queues;
 
 /// <summary><see cref="IQueueStore"/> on the scope's SQL session.</summary>
 internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase database, QueueCatalog catalog, TimeProvider time) : IQueueStore {
+    // How often a merge starts over because another send inserted its message first.
+    private const int MergeRounds = 5;
+
     private static readonly SqlStatement Columns = SqlStatement.Verbatim(
         "id, name, queue, body, state, due_on_utc, attempt, losses, enqueued_on_utc, key, order_no, order_continues, one_waiting, role, "
         + "tenant_id, trace_parent");
@@ -114,25 +117,13 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
     private async ValueTask<EnqueuedMessage[]> EnqueueOneWaitingAsync(QueueStoreCall store, string name, OneWaiting rule, StoredMessage[] messages,
         CancellationToken ct) {
         var now = time.GetUtcNow();
-        var tenant = store.Tenant ?? "";
-        // One that waits under a former name counts too: it takes the name the index compares.
-        if (catalog.Find(name) is { Aliases: { Count: > 0 } aliases } queue && queue.Name == name) {
-            var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
-            await store.Session.ExecuteAsync(
-                    $"""
-                     UPDATE {store.Tables.M} AS m SET name = {name}
-                     WHERE m.name {sql.In(aliases)} AND m.state = 'waiting' AND m.one_waiting AND coalesce(m.tenant_id, '') = {tenant}
-                       AND NOT EXISTS (SELECT 1 FROM {store.Tables.M} w WHERE w.name = {name} AND w.state = 'waiting' AND w.one_waiting
-                                       AND coalesce(w.tenant_id, '') = {tenant} AND coalesce(w.key, '') = coalesce(m.key, ''))
-                     """, ct)
-                .ConfigureAwait(false);
-        }
-
+        await RenameWaitingAsync(store, name, ct).ConfigureAwait(false);
         // What a waiting message takes over from the new one.
         var takes = rule == OneWaiting.Keep
             ? SqlStatement.Verbatim("due_on_utc = CASE WHEN excluded.due_on_utc < m.due_on_utc THEN excluded.due_on_utc ELSE m.due_on_utc END")
             : SqlStatement.Verbatim(
-                "due_on_utc = excluded.due_on_utc, body = excluded.body, attempt = 0, losses = 0, error = NULL, queue = excluded.queue, "
+                "due_on_utc = excluded.due_on_utc, body = excluded.body, attempt = 0, losses = 0, error = NULL, "
+                + "postponed_count = NULL, postponed_ms = NULL, postponed_reason = NULL, queue = excluded.queue, "
                 + "role = excluded.role, trace_parent = excluded.trace_parent");
         var outcomes = new EnqueuedMessage[messages.Length];
         for (var i = 0; i < messages.Length; i++) {
@@ -150,6 +141,124 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
         }
 
         return outcomes;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<EnqueuedMessage> MergeAsync(StoredMessage message, Func<string, string> merge, CancellationToken ct = default) {
+        ArgumentNullException.ThrowIfNull(message);
+        ArgumentNullException.ThrowIfNull(merge);
+        if (message.OneWaiting == OneWaiting.No || message.InOrder)
+            throw new ArgumentException("A message is merged only where one of its key waits at most, and never in order.", nameof(message));
+
+        await using var store = QueueStoreCall.Open(services);
+        // The read, the merge and the write commit together, or two merges could lose one.
+        await using var unit = await store.Services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct)
+            .ConfigureAwait(false);
+        var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
+        await RenameWaitingAsync(store, message.Name, ct).ConfigureAwait(false);
+        var now = time.GetUtcNow();
+        var due = message.DueAt ?? now;
+        for (var round = 0; round < MergeRounds; round++) {
+            var waiting = await store.Session.QueryFirstOrDefaultAsync<MessageRow>(
+                    $"""
+                     SELECT * FROM {store.Tables.M}
+                     WHERE coalesce(tenant_id, '') = {store.Tenant ?? ""} AND name = {message.Name} AND coalesce(key, '') = {message.Key ?? ""}
+                       AND state = 'waiting' AND one_waiting{sql.ForUpdate}
+                     """, ct)
+                .ConfigureAwait(false);
+            Guid? id;
+            if (waiting is not null) {
+                id = await store.Session.QueryValueOrDefaultAsync<Guid?>(
+                        $"""
+                         UPDATE {store.Tables.M}
+                         SET body = {merge(waiting.Body)}, due_on_utc = {due}, queue = {catalog.QueueOf(message.Name, message.Queue)},
+                             role = {message.Role}, attempt = 0, losses = 0, error = NULL, trace_parent = {Trace()},
+                             postponed_count = NULL, postponed_ms = NULL, postponed_reason = NULL
+                         WHERE id = {waiting.Id} AND state = 'waiting'
+                         RETURNING id
+                         """, ct)
+                    .ConfigureAwait(false);
+            }
+            else {
+                // Another send may insert first; then its message is the waiting one, and the next round merges into it.
+                id = await store.Session.QueryValueOrDefaultAsync<Guid?>(
+                        $"""
+                         INSERT INTO {store.Tables.M} ({Columns}) VALUES {Values(store, message, due, now, null, true)}
+                         ON CONFLICT (coalesce(tenant_id, ''), name, coalesce(key, '')) WHERE state = 'waiting' AND one_waiting DO NOTHING
+                         RETURNING id
+                         """, ct)
+                    .ConfigureAwait(false);
+            }
+
+            if (id is not { } written) continue;
+
+            await SentAsync(store, message.Name, message.Queue, message.DueAt, message.Role, false, ct).ConfigureAwait(false);
+            await unit.CommitAsync(ct).ConfigureAwait(false);
+            return new EnqueuedMessage(written, waiting is null ? EnqueueOutcome.Added : EnqueueOutcome.Merged);
+        }
+
+        throw new InvalidOperationException(
+            $"The message '{message.Name}' could not be merged into the waiting one: concurrent sends kept changing it.");
+    }
+
+    // One that waits under a former name counts too: it takes the name the unique index compares.
+    private async ValueTask RenameWaitingAsync(QueueStoreCall store, string name, CancellationToken ct) {
+        if (catalog.Find(name) is not { Aliases: { Count: > 0 } aliases } queue || queue.Name != name) return;
+
+        var tenant = store.Tenant ?? "";
+        var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
+        await store.Session.ExecuteAsync(
+                $"""
+                 UPDATE {store.Tables.M} AS m SET name = {name}
+                 WHERE m.name {sql.In(aliases)} AND m.state = 'waiting' AND m.one_waiting AND coalesce(m.tenant_id, '') = {tenant}
+                   AND NOT EXISTS (SELECT 1 FROM {store.Tables.M} w WHERE w.name = {name} AND w.state = 'waiting' AND w.one_waiting
+                                   AND coalesce(w.tenant_id, '') = {tenant} AND coalesce(w.key, '') = coalesce(m.key, ''))
+                 """, ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<MessageInfo>> ListAsync(MessageFilter filter, CancellationToken ct = default) {
+        ArgumentNullException.ThrowIfNull(filter);
+        ArgumentOutOfRangeException.ThrowIfLessThan(filter.Limit, 1, nameof(filter));
+        await using var store = QueueStoreCall.Open(services);
+        var where = await MatchingAsync(store, filter, ct).ConfigureAwait(false);
+        var before = filter.Before is { } id ? new SqlStatement($" AND id < {id}") : SqlStatement.Empty;
+        var rows = await store.Session.QueryAsync<MessageRow>(
+                $"SELECT * FROM {store.Tables.M} WHERE {where}{before} ORDER BY id DESC LIMIT {filter.Limit}", ct)
+            .ConfigureAwait(false);
+        return [.. rows.Select(static row => row.ToInfo())];
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<MessageCount>> CountAsync(MessageFilter filter, CancellationToken ct = default) {
+        ArgumentNullException.ThrowIfNull(filter);
+        await using var store = QueueStoreCall.Open(services);
+        var where = await MatchingAsync(store, filter, ct).ConfigureAwait(false);
+        var counts = await store.Session.QueryAsync<NameCount>(
+                $"""
+                 SELECT name, queue, state, count(*) AS messages,
+                     min(CASE WHEN state = 'waiting' AND due_on_utc <= {time.GetUtcNow()} THEN due_on_utc END) AS oldest_due
+                 FROM {store.Tables.M} WHERE {where} GROUP BY name, queue, state
+                 """, ct)
+            .ConfigureAwait(false);
+        return [
+            .. counts.Select(static count => new MessageCount {
+                Name = count.Name, Queue = count.Queue, State = MessageStates.Parse(count.State), Messages = count.Messages,
+                OldestDueAt = count.OldestDue
+            })
+        ];
+    }
+
+    private async ValueTask<SqlStatement> MatchingAsync(QueueStoreCall store, MessageFilter filter, CancellationToken ct) {
+        var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
+        var where = new SqlStatement($"1 = 1{TenantLabel.Matches(store.Tenant)}");
+        if (filter.NamePrefix is { } prefix) where += new SqlStatement($" AND substr(name, 1, {prefix.Length}) = {prefix}");
+        if (filter.Names is { } names) where += new SqlStatement($" AND name {sql.In(names)}");
+        if (filter.Queue is { } queue) where += new SqlStatement($" AND queue = {queue}");
+        if (filter.Key is { } key) where += new SqlStatement($" AND key = {key}");
+        if (filter.States is { } states) where += new SqlStatement($" AND state {sql.In([.. states.Select(MessageStates.Of)])}");
+        return where;
     }
 
     /// <inheritdoc />
@@ -223,6 +332,7 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
         var alone = await TryUniqueAsync(store.Session, async token => retried = await store.Session.QueryAsync<MessageRow>(
                     $"""
                      UPDATE {store.Tables.M} SET state = 'waiting', due_on_utc = {time.GetUtcNow()}, attempt = 0, losses = 0,
+                         postponed_count = NULL, postponed_ms = NULL, postponed_reason = NULL,
                          order_no = CASE WHEN order_no < 0 THEN {MessageOrder.AskForPlace} ELSE order_no END
                      WHERE id = {id} AND state = 'dead'{TenantLabel.Matches(store.Tenant)} RETURNING *
                      """, token)
@@ -259,7 +369,16 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
     }
 
     /// <inheritdoc />
-    public async ValueTask<MessageChange> CancelAsync(Guid id, CancellationToken ct = default) {
+    public ValueTask<MessageChange> CancelAsync(Guid id, CancellationToken ct = default) {
+        return CancelAsync(id, onlyWaiting: false, ct);
+    }
+
+    /// <inheritdoc />
+    public ValueTask<MessageChange> CancelWaitingAsync(Guid id, CancellationToken ct = default) {
+        return CancelAsync(id, onlyWaiting: true, ct);
+    }
+
+    private async ValueTask<MessageChange> CancelAsync(Guid id, bool onlyWaiting, CancellationToken ct) {
         await using var store = QueueStoreCall.Open(services);
         await using var unit = await store.Services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct)
             .ConfigureAwait(false);
@@ -267,7 +386,8 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
         var row = await store.Session.QueryFirstOrDefaultAsync<MessageRow>(
                 $"SELECT * FROM {store.Tables.M} WHERE id = {id}{TenantLabel.Matches(store.Tenant)}{sql.ForUpdate}", ct)
             .ConfigureAwait(false);
-        if (row is null) return MessageChange.NotApplicable;
+        if (row is null || onlyWaiting && row.State == MessageStates.Dead) return MessageChange.NotApplicable;
+        if (onlyWaiting && row.State == MessageStates.Running) return MessageChange.Running;
 
         if (row.State == MessageStates.Running) {
             await store.Session.ExecuteAsync($"UPDATE {store.Tables.M} SET cancel_requested = true WHERE id = {id}", ct).ConfigureAwait(false);
@@ -279,14 +399,14 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
         await store.Session.ExecuteAsync($"DELETE FROM {store.Tables.M} WHERE id = {id}", ct).ConfigureAwait(false);
         if (catalog.Find(row.Name)?.EndedAsync is { } ended) {
             using var tenant = TenantLabel.Enter(store.Services, row.TenantId);
-            await ended(store.Services, new MessageEnd(row.Id, row.Name, row.Key, MessageOutcome.Cancelled, row.Attempt, row.Error), ct)
+            await ended(store.Services, row.ToEnd(MessageOutcome.Cancelled, null), ct)
                 .ConfigureAwait(false);
         }
 
         // The next one of its key may start now.
         if (row.OrderNo > 0) store.Services.GetRequiredService<QueueCommitted>().Sent(store.Key, row.Queue, row.Role);
         await unit.CommitAsync(CancellationToken.None).ConfigureAwait(false);
-        var count = new MessageCount();
+        var count = new MessageTally();
         count.Ended(row, MessageOutcome.Cancelled);
         count.Record();
         return MessageChange.Made;

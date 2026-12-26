@@ -49,7 +49,7 @@ public sealed class QueueDeadMessageTests(QueueFixture fixture) : IClassFixture<
             await test.Host.ScalarAsync<int>(
                 """
                 WITH w AS (INSERT INTO elarion_queue_workers VALUES (gen_random_uuid(), 'gone', now() - interval '1 second') RETURNING id)
-                UPDATE elarion_queue_messages SET state = 'running', attempt = attempt + 1, worker_id = (SELECT id FROM w) RETURNING 1
+                UPDATE elarion_queue_messages SET state = 'running', attempt = attempt + 1, losses = 2, worker_id = (SELECT id FROM w) RETURNING 1
                 """);
             await test.Host.Services.GetRequiredService<QueueWorker>().TakeOverAsync();
         }
@@ -58,7 +58,7 @@ public sealed class QueueDeadMessageTests(QueueFixture fixture) : IClassFixture<
         await test.WaitAsync(async () => await test.CountAsync("waiting", "running") == 0);
         var call = Assert.Single(test.Script.Calls);
         Assert.Equal(("failed", sent.Id), (call.Consumer, call.Ids[0]));
-        Assert.Contains("lost|2|worker.lost", call.Tag);
+        Assert.Contains("lost|2|The process that ran the message died", call.Tag);
     }
 
     [Fact]

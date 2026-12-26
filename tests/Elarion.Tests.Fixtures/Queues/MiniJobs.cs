@@ -82,7 +82,7 @@ public sealed class MiniJobs(
                     _ => "failed"
                 };
                 await services.GetRequiredService<ISqlSession>().ExecuteAsync(
-                    $"UPDATE mini_jobs SET state = {state}, attempts = {end.Attempts}, error = {end.Error} WHERE id = {end.Id}", ct);
+                    $"UPDATE mini_jobs SET state = {state}, attempts = {end.Attempts}, error = {end.Error?.Message} WHERE id = {end.Id}", ct);
             }
         };
     }

@@ -27,7 +27,7 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
         }
         catch (Exception ex) {
             logger.LogError(ex, "The queue '{Queue}' could not end {Count} message(s); they run again.", claimed[0].Queue, claimed.Count);
-            await store.ReleaseAsync(lease, claimed, stopping).ConfigureAwait(false);
+            await store.ReleaseAsync(lease, queue, claimed, stopping).ConfigureAwait(false);
         }
     }
 
@@ -58,15 +58,16 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
                 continue;
             }
 
-            if (stopping.IsCancellationRequested) {
-                todo.Push(messages);
-                break;
+            // What the handler answered counts also when the host stopped meanwhile.
+            if (AppError.TryGetRetryAfter(error, out var delay)) {
+                await store.PostponeAsync(lease, queue, messages, delay, error).ConfigureAwait(false);
+                continue;
             }
 
-            if (AppError.TryGetRetryAfter(error, out var delay)) {
-                await store.GiveBackAsync(lease, messages, delay, error, error.Data is RetryAfterData { HoldQueue: true })
-                    .ConfigureAwait(false);
-                continue;
+            if (stopping.IsCancellationRequested) {
+                if (queue.RunsAgainWhenLost) todo.Push(messages);
+                else await store.LoseAsync(lease, queue, messages, "The call was cut off by the end of its host.").ConfigureAwait(false);
+                break;
             }
 
             if (messages.Count > 1) {
@@ -83,7 +84,7 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
             logger.LogWarning(
                 "{Failures} messages of the queue '{Queue}' failed one after the other, so {Count} more wait without being tried. "
                 + "The last error: {Error}", loneFailures, messages[0].Queue, rest.Length, error.Message);
-            await store.GiveBackAsync(lease, rest, options.CurrentValue.RetryDelay(messages[0].Attempt), error).ConfigureAwait(false);
+            await store.GiveBackAsync(lease, rest, (queue.RetryDelay ?? options.CurrentValue.RetryDelay)(Math.Max(1, messages[0].Attempt - messages[0].Losses)), error).ConfigureAwait(false);
             return;
         }
 
@@ -114,10 +115,11 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
             using var cancellable = messages.Count == 1 ? store.MayCancel(messages[0].Id, stop) : default;
             request = await queue.OpenAsync(services, [.. messages.Select(static row => row.ToStored())], stop.Token).ConfigureAwait(false);
             var opened = request;
-            var count = new MessageCount();
+            var count = new MessageTally();
             var run = services.GetRequiredService<MessageRun>();
             run.Begin(request, messages.Count == 1 && queue.BatchSize == 1 ? messages[0].Id : null,
-                messages.Max(static row => row.Attempt), token => store.EndAsync(services, lease, queue, messages, opened, count, token));
+                messages.Max(static row => row.Attempt), token => store.EndAsync(services, lease, queue, messages, opened, count, token),
+                token => store.HoldAsync(services, lease, messages, token));
             run.IsTestDrain = report is not null;
             if (await queue.DispatchAsync(services, request, stop.Token).ConfigureAwait(false) is { } error) return (request, error);
             if (run.CompletedInTransaction || run.CompletedByHandler && !await store.HoldsAnyAsync(lease, messages).ConfigureAwait(false)) {
@@ -133,7 +135,7 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
         catch (Exception ex) {
             if (!lease.Lost.IsCancellationRequested && !stopping.IsCancellationRequested)
                 logger.LogWarning(ex, "A run of the queue '{Queue}' with {Count} message(s) failed.", messages[0].Queue, messages.Count);
-            return (request, AppError.Internal($"{ex.GetType().Name}: {ex.Message}"));
+            return (request, AppError.Internal($"{ex.GetType().FullName}: {ex.Message}", QueueErrors.Exception));
         }
 
         // No transaction of the handler's own ended them, as with [NoTransaction].

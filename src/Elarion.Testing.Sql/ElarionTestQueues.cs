@@ -127,7 +127,7 @@ public sealed record TestMessage<T> where T : class {
     public required int Attempts { get; init; }
 
     /// <summary>What its last attempt failed with, or <see langword="null"/>.</summary>
-    public string? Error { get; init; }
+    public AppError? Error { get; init; }
 
     internal static IReadOnlyList<TestMessage<T>> From(IReadOnlyList<QueueListing> listings) {
         return [

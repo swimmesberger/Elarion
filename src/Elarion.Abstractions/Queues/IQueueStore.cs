@@ -12,6 +12,15 @@ public interface IQueueStore {
     /// <summary>Writes a message under an id of the caller.</summary>
     ValueTask<EnqueuedMessage> EnqueueAsync(StoredMessage message, CancellationToken ct = default);
 
+    /// <summary>
+    /// Writes a message of which one waits at most (<see cref="StoredMessage.OneWaiting"/>), or merges it into the waiting
+    /// one, which takes the new due time and all its attempts.
+    /// </summary>
+    /// <param name="message">The new message.</param>
+    /// <param name="merge">Makes the body from the waiting message's; called again when another send was faster.</param>
+    /// <param name="ct">A token to cancel the call.</param>
+    ValueTask<EnqueuedMessage> MergeAsync(StoredMessage message, Func<string, string> merge, CancellationToken ct = default);
+
     /// <summary>What the queue knows of the messages; one that is done or was never there is left out.</summary>
     ValueTask<IReadOnlyList<MessageInfo>> FindAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct = default);
 
@@ -20,6 +29,12 @@ public interface IQueueStore {
     /// <paramref name="key"/>: those that wait, run or are dead, the one due first in front.
     /// </summary>
     ValueTask<IReadOnlyList<MessageInfo>> FindAsync(string name, string key, CancellationToken ct = default);
+
+    /// <summary>The messages <paramref name="filter"/> names, the newest first: in the falling order of their ids.</summary>
+    ValueTask<IReadOnlyList<MessageInfo>> ListAsync(MessageFilter filter, CancellationToken ct = default);
+
+    /// <summary>How many messages <paramref name="filter"/> names, by name, queue and state.</summary>
+    ValueTask<IReadOnlyList<MessageCount>> CountAsync(MessageFilter filter, CancellationToken ct = default);
 
     /// <summary>Changes when a waiting message is due.</summary>
     ValueTask<MessageChange> MoveAsync(Guid id, DateTimeOffset dueAt, CancellationToken ct = default);
@@ -36,6 +51,12 @@ public interface IQueueStore {
     /// stop (<see cref="MessageChange.Requested"/>).
     /// </summary>
     ValueTask<MessageChange> CancelAsync(Guid id, CancellationToken ct = default);
+
+    /// <summary>
+    /// Takes a waiting message out of the queue, and leaves one that runs (<see cref="MessageChange.Running"/>) or is dead
+    /// alone.
+    /// </summary>
+    ValueTask<MessageChange> CancelWaitingAsync(Guid id, CancellationToken ct = default);
 
     /// <summary>Sends a dead message again, with all its attempts.</summary>
     ValueTask<MessageChange> RetryAsync(Guid id, CancellationToken ct = default);
@@ -74,14 +95,95 @@ public sealed record StoredMessage {
     public OneWaiting OneWaiting { get; init; }
 }
 
+/// <summary>Which messages a list or a count is about; a part that is not set leaves none out.</summary>
+public sealed record MessageFilter {
+    /// <summary>What their names start with: a layer's own prefix.</summary>
+    public string? NamePrefix { get; init; }
+
+    /// <summary>Their names, former ones too.</summary>
+    public IReadOnlyCollection<string>? Names { get; init; }
+
+    /// <summary>Their queue.</summary>
+    public string? Queue { get; init; }
+
+    /// <summary>Their key.</summary>
+    public string? Key { get; init; }
+
+    /// <summary>Their states.</summary>
+    public IReadOnlyCollection<MessageState>? States { get; init; }
+
+    /// <summary>Only those with a smaller id, for the page after a list's last message; a count ignores it.</summary>
+    public Guid? Before { get; init; }
+
+    /// <summary>The most messages a list answers; a count ignores it.</summary>
+    public int Limit { get; init; } = 100;
+}
+
+/// <summary>The messages of one name, queue and state.</summary>
+public sealed record MessageCount {
+    /// <summary>The name they are stored under.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>Their queue.</summary>
+    public required string Queue { get; init; }
+
+    /// <summary>Their state.</summary>
+    public required MessageState State { get; init; }
+
+    /// <summary>How many there are.</summary>
+    public required long Messages { get; init; }
+
+    /// <summary>When the one that is due the longest was due; <see langword="null"/> when none waits that is due.</summary>
+    public DateTimeOffset? OldestDueAt { get; init; }
+}
+
 /// <summary>What the queue knows of a message.</summary>
-/// <param name="Id">Its id.</param>
-/// <param name="State">What it does.</param>
-/// <param name="DueAt">When it is due.</param>
-/// <param name="Attempts">The attempts counted so far.</param>
-/// <param name="Error">The text of the last failure.</param>
-/// <param name="CancelRequested">Whether it runs and was asked to stop.</param>
-public sealed record MessageInfo(Guid Id, MessageState State, DateTimeOffset DueAt, int Attempts, string? Error, bool CancelRequested = false);
+public sealed record MessageInfo {
+    /// <summary>Its id.</summary>
+    public required Guid Id { get; init; }
+
+    /// <summary>The name it is stored under.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>The queue it waits in.</summary>
+    public required string Queue { get; init; }
+
+    /// <summary>Its key, or <see langword="null"/>.</summary>
+    public string? Key { get; init; }
+
+    /// <summary>What it does.</summary>
+    public required MessageState State { get; init; }
+
+    /// <summary>When it is due.</summary>
+    public required DateTimeOffset DueAt { get; init; }
+
+    /// <summary>The attempts counted so far.</summary>
+    public required int Attempts { get; init; }
+
+    /// <summary>When its last attempt began, or <see langword="null"/> before the first one.</summary>
+    public DateTimeOffset? StartedAt { get; init; }
+
+    /// <summary>The last failure.</summary>
+    public AppError? Error { get; init; }
+
+    /// <summary>How it was postponed, or <see langword="null"/> when no handler asked for it.</summary>
+    public MessagePostponement? Postponement { get; init; }
+
+    /// <summary>Whether it runs and was asked to stop.</summary>
+    public bool CancelRequested { get; init; }
+}
+
+/// <summary>That handlers of a message answered <see cref="AppError.RetryAfter(TimeSpan, string, bool)"/>.</summary>
+public sealed record MessagePostponement {
+    /// <summary>How often.</summary>
+    public required int Count { get; init; }
+
+    /// <summary>How long it was postponed in all.</summary>
+    public required TimeSpan Total { get; init; }
+
+    /// <summary>What the handler said, or <see langword="null"/> when the message has failed since.</summary>
+    public string? Reason { get; init; }
+}
 
 /// <summary>The states of a message; one that is done is deleted and has none.</summary>
 public enum MessageState {
@@ -120,13 +222,58 @@ public enum MessageChange {
 }
 
 /// <summary>The end of a message, as <see cref="QueueHandlerDescriptor.EndedAsync"/> gets it.</summary>
-/// <param name="Id">The message's id.</param>
-/// <param name="Name">The name it was stored under.</param>
-/// <param name="Key">Its key, as it was sent with, or <see langword="null"/>.</param>
-/// <param name="Outcome">How it ended.</param>
-/// <param name="Attempts">The attempts it took.</param>
-/// <param name="Error">The text of its failure, when it is dead.</param>
-public sealed record MessageEnd(Guid Id, string Name, string? Key, MessageOutcome Outcome, int Attempts, string? Error);
+public sealed record MessageEnd {
+    /// <summary>The message's id.</summary>
+    public required Guid Id { get; init; }
+
+    /// <summary>The name it was stored under.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>The queue it was in.</summary>
+    public required string Queue { get; init; }
+
+    /// <summary>Its key, as it was sent with, or <see langword="null"/>.</summary>
+    public string? Key { get; init; }
+
+    /// <summary>How it ended.</summary>
+    public required MessageOutcome Outcome { get; init; }
+
+    /// <summary>The attempts it took.</summary>
+    public required int Attempts { get; init; }
+
+    /// <summary>When its last attempt began, or <see langword="null"/> when it had none.</summary>
+    public DateTimeOffset? StartedAt { get; init; }
+
+    /// <summary>What it failed with when it is dead; else the last failure before its end, if it had one.</summary>
+    public AppError? Error { get; init; }
+
+    /// <summary>How it was postponed, or <see langword="null"/>.</summary>
+    public MessagePostponement? Postponement { get; init; }
+}
+
+/// <summary>That a message waits again after a call, as <see cref="QueueHandlerDescriptor.WaitsAgainAsync"/> gets it.</summary>
+public sealed record MessageWait {
+    /// <summary>The message's id.</summary>
+    public required Guid Id { get; init; }
+
+    /// <summary>The name it is stored under.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>The queue it is in.</summary>
+    public required string Queue { get; init; }
+
+    /// <summary>The attempts counted so far.</summary>
+    public required int Attempts { get; init; }
+
+    /// <summary>When it is due.</summary>
+    public required DateTimeOffset DueAt { get; init; }
+
+    /// <summary>What the handler answered.</summary>
+    public required AppError Error { get; init; }
+
+    /// <summary>Whether the handler asked to wait, so the call did not fail.</summary>
+    public required bool Postponed { get; init; }
+}
 
 /// <summary>How a message ended.</summary>
 public enum MessageOutcome {
@@ -136,7 +283,10 @@ public enum MessageOutcome {
     /// <summary>Its attempts are used up or its error allows no retry.</summary>
     Dead,
 
-    /// <summary>Its last attempt died with its worker, so no handler saw the end.</summary>
+    /// <summary>
+    /// Its last attempt was cut off and it is not to run again: its worker died, or stopped with a message that does not run
+    /// again (<see cref="QueueHandlerDescriptor.RunsAgainWhenLost"/>). No handler saw the end.
+    /// </summary>
     WorkerLost,
 
     /// <summary>Someone took it out of the queue.</summary>

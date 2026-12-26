@@ -28,8 +28,26 @@ public sealed record QueueHandlerDescriptor {
     /// <summary>The most messages one call gets.</summary>
     public int BatchSize { get; init; } = 1;
 
-    /// <summary>How often a message is tried before it is dead.</summary>
+    /// <summary>How many attempts of a message may fail before it is dead. One that was lost with its worker did not fail.</summary>
     public int MaxAttempts { get; init; } = ConsumeQueueAttribute.DefaultMaxAttempts;
+
+    /// <summary>
+    /// How long a message waits after so many failed attempts, starting at 1; the delay all queues share when it is
+    /// <see langword="null"/>.
+    /// </summary>
+    public Func<int, TimeSpan>? RetryDelay { get; init; }
+
+    /// <summary>
+    /// How long a message may be postponed in all (<see cref="AppError.RetryAfter(TimeSpan, string, bool)"/>) before it is
+    /// dead with <see cref="QueueErrors.PostponedTooLong"/>; <see langword="null"/> for no limit.
+    /// </summary>
+    public TimeSpan? MaxPostponed { get; init; }
+
+    /// <summary>
+    /// Whether a message runs again when its call was cut off, by a crash or the end of the host. Otherwise it ends as
+    /// <see cref="MessageOutcome.WorkerLost"/>, for work that must not be done twice.
+    /// </summary>
+    public bool RunsAgainWhenLost { get; init; } = true;
 
     /// <summary>
     /// Whether a dead message stays until someone sends it again or takes it out. A layer whose own record says how the
@@ -78,6 +96,12 @@ public sealed record QueueHandlerDescriptor {
     /// the scope's SQL session only.
     /// </summary>
     public Func<IServiceProvider, MessageEnd, CancellationToken, ValueTask>? EndedAsync { get; init; }
+
+    /// <summary>
+    /// Called when a message waits again because its handler failed or asked to wait, in the transaction that says so. As
+    /// with <see cref="EndedAsync"/>, it writes on the scope's SQL session only.
+    /// </summary>
+    public Func<IServiceProvider, MessageWait, CancellationToken, ValueTask>? WaitsAgainAsync { get; init; }
 }
 
 /// <summary>

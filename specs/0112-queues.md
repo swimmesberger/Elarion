@@ -108,12 +108,14 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
   end its message in a transaction it opens itself; when that one rolls back, the call's result decides as usual. A run
   whose messages were taken over MUST change nothing.
 - **FR-012**: Success MUST end a message. An exception, an internal error and a `concurrency.*` conflict MUST be tried
-  again after a growing delay, up to `MaxAttempts`. `RetryAfter` MUST wait without using an attempt. Any other error
-  MUST make the message dead at once.
+  again after a growing delay, up to `MaxAttempts` failures. `RetryAfter` MUST wait without using an attempt. Any other
+  error MUST make the message dead at once.
 - **FR-013**: A failed batch MUST be rolled back and halved until the failing message stands alone. After three failures
   of single messages in a row the rest SHOULD wait without being tried.
 - **FR-014**: `batch.Fail(index, error)` MUST end that message alone by the rules above.
 - **FR-015**: A message whose worker died MUST run again, alone in its call, and MUST be dead after the third death.
+  A death MUST NOT count as a failed attempt. A consumer MAY say that a message whose call was cut off, by a death or by
+  the end of the host, does not run again; it then ends as lost.
 - **FR-016**: A message whose process lives but could not write its end MUST run again once the database answers.
 - **FR-017**: Two messages of one key MUST NOT run at the same time, on any node, and one batch MUST NOT hold two of them.
 - **FR-018**: Messages of a key in order MUST be handled in the order in which their transactions committed. One keeps its
@@ -125,6 +127,7 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
   message as done; after anything else, the loss of its worker included, it MUST end as cancelled and not be tried again.
 - **FR-021**: A due message SHOULD start without waiting for a poll when a place is free, on the node that sent it and on
   the others.
+- **FR-031**: A run MUST be able to make sure that its message is still its own, and keep it so for its transaction.
 
 ### Dead messages
 
@@ -139,6 +142,11 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
   queue, and with it its limits, priority, weight and pause. A layer that keeps a record of its own MAY have no dead
   message kept.
 - **FR-025**: It MUST be told of every end in the transaction of that end, whoever caused it.
+- **FR-032**: It MUST be able to set, for a consumer, the retry delay and how long a message may be postponed in all, past
+  which the message is dead, and MUST be told in the same transaction when a message waits again.
+- **FR-033**: It MUST be able to merge a message into the waiting one of its key, so that no concurrent merge is lost.
+- **FR-034**: It MUST be able to list messages by name, queue, key and state, the newest first and page by page, to count
+  them, and to learn of each its attempts, when it began, its last error with kind and code, and how it was postponed.
 
 ### Composition
 

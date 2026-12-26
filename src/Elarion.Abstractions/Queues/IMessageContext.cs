@@ -35,4 +35,13 @@ public interface IMessageContext {
     /// </remarks>
     /// <exception cref="InvalidOperationException">The scope handles no message.</exception>
     ValueTask CompleteAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Makes sure that the message, or the batch, still belongs to this run, and keeps it so until the open transaction of
+    /// the scope's SQL session ends: for a <c>[NoTransaction]</c> handler that writes between the steps of its work. A run
+    /// that was thought dead must not write over the one that took its place.
+    /// </summary>
+    /// <remarks>It throws when another worker has the message; the run then ends without a word on it.</remarks>
+    /// <exception cref="InvalidOperationException">The scope handles no message.</exception>
+    ValueTask EnsureHeldAsync(CancellationToken ct = default);
 }

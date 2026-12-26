@@ -178,7 +178,7 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
 
         var message = Assert.Single(await control.ListDeadAsync("tests.ordered", ct: Ct));
         Assert.Equal((dead.Id, "tests.ordered:dead", 1), (message.Id, message.Key, message.Attempts));
-        Assert.Contains("no paper", message.Error);
+        Assert.Contains("no paper", message.Error?.Message);
         Assert.Contains("\"number\":1", message.Body);
         Assert.Empty(await control.ListDeadAsync("tests.ordered", after: dead.Id, ct: Ct));
         var queue = (await control.ListAsync(Ct)).Single(static queue => queue.Queue == "tests.ordered");
