@@ -29,10 +29,8 @@ export function JobPage({jobId}: { readonly jobId: string }) {
   const job = query.data?.job
   return (
     <section>
-      <ShellLink module={Modules.Jobs} to="~/" className="mb-2 inline-block text-sm text-muted-foreground hover:text-foreground">
-        {labels.t("jobs.detail.back")}
-      </ShellLink>
       <PageHeader
+        back={<ShellLink module={Modules.Jobs} to="~/" className="hover:text-foreground">{labels.t("jobs.detail.back")}</ShellLink>}
         title={labels.t("jobs.detail.title", {name: job?.name ?? ""})}
         description={<span className="font-mono text-xs">{jobId}</span>}
         actions={

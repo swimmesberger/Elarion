@@ -1,7 +1,10 @@
 // @swimmesberger/elarion-ui: primitives with shadcn/ui's component APIs, and the components bound to Elarion's
 // contracts (ADR-0112). Import the tokens once in the application's stylesheet: `@import "@swimmesberger/elarion-ui/theme.css"`.
 export {cn} from "./lib/cn.js"
+export {copyText} from "./lib/clipboard.js"
 export {Button, buttonVariants} from "./primitives/button.js"
+export {CopyButton, type CopyButtonProps} from "./primitives/copy-button.js"
+export {SegmentedControl, type SegmentedControlProps, type SegmentedOption} from "./primitives/segmented-control.js"
 export {
   Checkbox,
   Input,
@@ -111,6 +114,7 @@ export {
 } from "./primitives/combobox.js"
 export {defineColumns, type CellContext, type Column, type ColumnBuilder, type ColumnOptions} from "./bound/columns.js"
 export {DataTable, Pager, PresetChips, type DataTableProps, type RowAction} from "./bound/data-table.js"
+export {Field, type FieldControlProps, type FieldProps} from "./bound/field.js"
 export {
   CommandForm,
   FormErrors,
@@ -135,5 +139,13 @@ export {
   type ListComboboxProps,
   type StaticComboboxProps,
 } from "./bound/picker-fields.js"
-export {ConfirmDialog, DecisionDialog, PreviewDialog, useConfirmDialog, type DecisionItem} from "./bound/dialogs.js"
-export {EmptyState, ErrorState, PageHeader} from "./bound/states.js"
+export {
+  ConfirmDialog,
+  DecisionDialog,
+  PreviewDialog,
+  useConfirmDialog,
+  type ConfirmDialogProps,
+  type ConfirmDialogRequest,
+  type DecisionItem,
+} from "./bound/dialogs.js"
+export {EmptyState, ErrorState, PageHeader, type PageHeaderProps} from "./bound/states.js"
