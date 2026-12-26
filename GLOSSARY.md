@@ -226,6 +226,16 @@ defaults of the packages it references, and the checks that refuse a host that l
 the application, `app.UseElarion()` and `app.MapElarion()` complete it (ADR-0152).
 _Avoid_: bootstrapper (the generated code underneath), startup, registration call
 
+**Health**:
+A host's answer to whether it can do its work, its database included, given at `/healthz` and to the command `health`
+(ADR-0272). It decides whether a host gets requests, not whether it is started again.
+_Avoid_: liveness (whether the process runs at all), readiness probe, status page
+
+**Database probe**:
+The one question whether the host's database answers (`IDatabaseProbe`), behind the health and the wait at the start. Its
+answer says whether a failure may pass.
+_Avoid_: ping, connection test, health check (ASP.NET Core's, of which it is one)
+
 **Consuming application**:
 An application built on Elarion. The framework never names one and never optimizes for one.
 _Avoid_: the app, customer project, downstream (as a noun for a specific application)

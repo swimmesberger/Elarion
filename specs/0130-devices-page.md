@@ -99,7 +99,8 @@ contribute(deviceKinds, [
 ### Following
 
 - FR-015: With client events the open list and the open device MUST follow `devices.changed`, and MUST read again after a reconnect and
-  when an event says `readAgain`; without client events the page MUST offer a refresh.
+  when an event says `readAgain`; without client events the page MUST offer a refresh. A contact alone sends no event, so an open page
+  MUST also read about once a minute, for when a device was last heard.
 
 ### Documentation
 

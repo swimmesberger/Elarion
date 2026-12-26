@@ -17,6 +17,9 @@ internal sealed partial class DeviceService {
     // What a slow network can add to a start computed from an uptime.
     private static readonly TimeSpan StartTolerance = TimeSpan.FromSeconds(10);
 
+    // What the times lose when they are stored: an uptime that is repeated is not a shorter one.
+    private static readonly TimeSpan UptimeTolerance = TimeSpan.FromMilliseconds(1);
+
     private IElarionJsonSerialization Json => services.GetService<IElarionJsonSerialization>()
         ?? throw new InvalidOperationException(
             "A device status needs the host's JSON contracts. Compose the host with AddElarion, or call AddElarionJson.");
@@ -49,8 +52,11 @@ internal sealed partial class DeviceService {
         if (report.Uptime is { } uptime) {
             var started = now - uptime;
             started = started.AddTicks(-(started.Ticks % TimeSpan.TicksPerMicrosecond));
-            // The first says it began after the last report; the second that a slow network did not make it look so.
-            if (status.UptimeAt is { } before && started > before && started - status.StartedAt > StartTolerance)
+            // It runs for less long than it did: nothing but a new start does that. Or it began after the last report, and by more
+            // than what a slow network makes it look like.
+            if (status.UptimeAt is { } before && status.StartedAt is { } start
+                                              && (uptime + UptimeTolerance < before - start
+                                                  || (started > before && started - start > StartTolerance)))
                 drafts.Add(new DeviceHistoryDraft {
                     DeviceId = deviceId, Kind = DeviceHistoryKinds.Restarted, At = now, Message = report.RestartReason
                 });
@@ -59,7 +65,7 @@ internal sealed partial class DeviceService {
 
         using var inTenant = TenantLabel.Enter(services, device.TenantId);
         if (await ReportConfigurationAsync(device, report.Configuration, now, cancellationToken).ConfigureAwait(false) is { } failure)
-            await work.AddHistoryAsync([failure], cancellationToken).ConfigureAwait(false);
+            drafts.Add(failure);
         drafts.AddRange(await NewEntriesAsync(work, deviceId, report.Entries, now, cancellationToken).ConfigureAwait(false));
         var dropped = drafts.Count == 0
             ? 0
@@ -186,8 +192,9 @@ internal sealed partial class DeviceService {
         List<DeviceHistoryDraft> drafts, DateTimeOffset now, CancellationToken cancellationToken) {
         var recent = await work.ListRecentHistoryAsync(deviceId, now - TimeSpan.FromHours(1), RecentEntries, cancellationToken)
             .ConfigureAwait(false);
+        // What a device says is what it can repeat without end, whoever the entry is by.
         var reported = recent.Count(static entry => entry.Source == DeviceHistorySource.Device
-                                                    || entry.Kind == DeviceHistoryKinds.Restarted);
+                                                    || entry.Kind is DeviceHistoryKinds.Restarted or DeviceHistoryKinds.ConfigurationFailed);
         var room = Math.Max(0, DeviceHistoryLimits.EntriesPerHour - reported);
         var kept = drafts.Take(room).ToList();
         if (kept.Count < drafts.Count && !recent.Any(static entry => entry is {
@@ -237,10 +244,12 @@ internal sealed partial class DeviceService {
         if (report.Uptime is { } uptime && (uptime < TimeSpan.Zero || uptime > LongestUptime))
             return DeviceErrors.ReportInvalid("The uptime of a device report is not negative and at most 100 years.");
 
-        if (report.Configuration is { } configuration && (configuration.Applied < 0 || configuration.Failed < 1
+        if (report.Configuration is { } configuration && (configuration.Applied is < 0 or > DeviceConfigurationLimits.MaxVersion
+                                                          || configuration.Failed is < 1 or > DeviceConfigurationLimits.MaxVersion
                                                           || !Fits(configuration.Error, DeviceConfigurationLimits.MaxErrorLength)))
             return DeviceErrors.ReportInvalid(
-                "A configuration version is not negative, one that failed is at least 1, and its error at most 500 characters.");
+                "A configuration version is not negative and at most 2^53 - 1, one that failed is at least 1, and its error at "
+                + "most 500 characters.");
         if (report.Command is { } command) {
             if (command.State is not (DeviceCommandState.Running or DeviceCommandState.Succeeded or DeviceCommandState.Failed))
                 return DeviceErrors.ReportInvalid("A device reports a command as Running, Succeeded or Failed.");

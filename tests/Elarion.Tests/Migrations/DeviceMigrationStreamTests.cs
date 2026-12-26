@@ -4,6 +4,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions.Protection;
 using Elarion.Devices;
 using Elarion.Devices.PostgreSql;
+using Elarion.Devices.Updates;
 using Elarion.Migrations;
 using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Sqlite;
@@ -258,6 +259,24 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
 /// <summary>The device store keeps its tables on PostgreSQL only: on SQLite the step refuses, naming the store.</summary>
 public sealed class SqliteDeviceMigrationStreamTests(SqliteMigrationsFixture fixture)
     : IClassFixture<SqliteMigrationsFixture> {
+    // Spec 0131, FR-024.
+    [Fact]
+    public async Task TheStepOfTheUpdates_OnSqlite_RefusesWithAMessageNamingTheStore() {
+        using var build = new DeviceBuild();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionSqlite(fixture.CreateConnectionString());
+        services.AddElarionMigrations(options => options.ApplyOnStartup = false);
+        services.AddElarionDeviceUpdates(options => options.PublicKeys.Add(build.PublicKey));
+        await using var host = services.BuildServiceProvider();
+
+        var migrate = () => host.GetRequiredService<IMigrationRunner>().MigrateAsync(TestContext.Current.CancellationToken);
+
+        var failure = await migrate.Should().ThrowAsync<MigrationExecutionException>();
+        failure.Which.InnerException.Should().BeOfType<NotSupportedException>()
+            .Which.Message.Should().StartWith("The Elarion device update store").And.Contain("PostgreSQL");
+    }
+
     [Fact]
     public async Task TheStep_OnSqlite_RefusesWithAMessageNamingTheStore() {
         var services = new ServiceCollection();

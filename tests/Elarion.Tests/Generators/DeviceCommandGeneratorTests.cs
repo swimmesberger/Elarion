@@ -65,7 +65,7 @@ public sealed class DeviceCommandGeneratorTests {
     [Theory]
     [InlineData("Open", "", "sealed record", "IDeviceCommand<Valve>", "lowercase letters")]
     [InlineData("a", ", Expires = \"soon\"", "sealed record", "IDeviceCommand<Valve>", "Expires 'soon' cannot be read")]
-    [InlineData("a", ", Expires = \"31d\"", "sealed record", "IDeviceCommand<Valve>", "between one second and 30 days")]
+    [InlineData("a", ", Expires = \"31d\"", "sealed record", "IDeviceCommand<Valve>", "between five seconds and 30 days")]
     [InlineData("a", ", RunsFor = \"100ms\"", "sealed record", "IDeviceCommand<Valve>", "RunsFor")]
     [InlineData("a", "", "abstract record", "IDeviceCommand<Valve>", "can be created")]
     [InlineData("a", "", "sealed record", "IDeviceCommand", "does not implement IDeviceCommand<TKind>")]

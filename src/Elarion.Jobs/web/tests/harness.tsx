@@ -7,7 +7,7 @@ import {resolveModuleLink} from "@swimmesberger/elarion-contributions"
 import {createLabels, type ClientEventSource} from "@swimmesberger/elarion-ui-headless"
 import {createShell, ShellProvider, type ConfirmRequest, type ShellNotification} from "@swimmesberger/elarion-ui-headless/react"
 import {labels} from "../src/labels.js"
-import type {JobRow} from "../src/client.js"
+import type {JobRow} from "../src/types.js"
 
 /** Every permission of the module: the set `operate`. */
 export const OPERATE = [

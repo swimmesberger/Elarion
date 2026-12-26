@@ -237,8 +237,8 @@ public sealed class SessionHandlerTests {
         var handler = new SessionHandler(
             new FakeCurrentUser(), ClientCapabilityManifest.Empty, null, null, null,
             [
-                new StubContributor("tenant", new TenantSection { Name = "Acme", Theme = "dark" }),
-                new StubContributor("absent", null)
+                Section("tenant", new TenantSection { Name = "Acme", Theme = "dark" }),
+                Section("absent", null)
             ]);
 
         var result = await handler.HandleAsync(new SessionRequest(), TestContext.Current.CancellationToken);
@@ -251,7 +251,7 @@ public sealed class SessionHandlerTests {
     public async Task HandleAsync_WithOnlyNullContributors_LeavesSectionsNull() {
         var handler = new SessionHandler(
             new FakeCurrentUser(), ClientCapabilityManifest.Empty, null, null, null,
-            [new StubContributor("absent", null)]);
+            [Section("absent", null)]);
 
         var result = await handler.HandleAsync(new SessionRequest(), TestContext.Current.CancellationToken);
 
@@ -259,19 +259,28 @@ public sealed class SessionHandlerTests {
     }
 
     [Fact]
-    public async Task HandleAsync_ThrowsWhenTwoContributorsDeclareTheSameSection() {
-        var handler = new SessionHandler(
-            new FakeCurrentUser(), ClientCapabilityManifest.Empty, null, null, null,
-            [
-                new StubContributor("tenant", new TenantSection { Name = "Acme", Theme = "dark" }),
-                // A duplicate name fails even though this one contributes nothing: the wiring bug must fail the
-                // same way on every request, not only when both contributors happen to produce a payload.
-                new StubContributor("tenant", null)
-            ]);
+    public void Spec0119_TwoContributorsOfOneSectionName_AreRefusedWhereTheyAreRegistered() {
+        var services = new ServiceCollection();
+        services.AddElarionClientSnapshotContributor<TenantSectionContributor, TenantSection>(TenantSectionJsonContext.Default);
 
-        var act = async () => await handler.HandleAsync(new SessionRequest(), TestContext.Current.CancellationToken);
+        var act = () => services.AddElarionClientSnapshotContributor<OtherTenantContributor, OtherTenant>();
 
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*'tenant'*");
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*'tenant'*TenantSectionContributor*OtherTenantContributor*");
+    }
+
+    [Fact]
+    public void Spec0119_AContributorsSection_IsDeclaredWithItsNameAndPayloadType() {
+        var services = new ServiceCollection();
+        services.AddElarionClientSnapshotContributor<TenantSectionContributor, TenantSection>(TenantSectionJsonContext.Default);
+        using var provider = services.BuildServiceProvider();
+
+        provider.GetServices<ClientSnapshotSection>().Should().Equal(
+            new ClientSnapshotSection("tenant", typeof(TenantSection), typeof(TenantSectionContributor)));
+    }
+
+    private static ClientSnapshotSectionReader Section(string name, object? payload) {
+        return new ClientSnapshotSectionReader(name, _ => ValueTask.FromResult(payload));
     }
 
     [Fact]
@@ -281,8 +290,8 @@ public sealed class SessionHandlerTests {
         var handler = new SessionHandler(
             new FakeCurrentUser(), ClientCapabilityManifest.Empty, null, null, null,
             [
-                new StubContributor("tenant", new TenantSection { Name = "Acme", Theme = "dark" }),
-                new ThrowingContributor("broken")
+                Section("tenant", new TenantSection { Name = "Acme", Theme = "dark" }),
+                new ClientSnapshotSectionReader("broken", static _ => throw new InvalidOperationException("contributor exploded"))
             ]);
 
         var act = async () => await handler.HandleAsync(new SessionRequest(), TestContext.Current.CancellationToken);
@@ -294,12 +303,12 @@ public sealed class SessionHandlerTests {
     public void AddElarionClientSnapshotContributor_IsAdditive_AndContributesItsSectionResolver() {
         var services = new ServiceCollection();
         services.AddElarionSession(ClientCapabilityManifest.Empty);
-        services.AddElarionClientSnapshotContributor<TenantSectionContributor>(TenantSectionJsonContext.Default);
-        services.AddElarionClientSnapshotContributor<TenantSectionContributor>(TenantSectionJsonContext.Default);
+        services.AddElarionClientSnapshotContributor<TenantSectionContributor, TenantSection>(TenantSectionJsonContext.Default);
+        services.AddElarionClientSnapshotContributor<TenantSectionContributor, TenantSection>(TenantSectionJsonContext.Default);
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
 
-        scope.ServiceProvider.GetServices<IClientSnapshotContributor>().Should().ContainSingle();
+        scope.ServiceProvider.GetServices<ClientSnapshotSectionReader>().Should().ContainSingle();
 
         // AOT-strict: GetTypeInfo throws for a type absent from every source-gen context, so a non-null result
         // proves the registration contributed the section's own resolver to the canonical chain.
@@ -312,7 +321,7 @@ public sealed class SessionHandlerTests {
         var services = new ServiceCollection();
         services.AddSingleton<ICurrentUser>(new FakeCurrentUser { UserId = "u-1", IsAuthenticated = true });
         services.AddElarionSession(ClientCapabilityManifest.Empty);
-        services.AddElarionClientSnapshotContributor<TenantSectionContributor>(TenantSectionJsonContext.Default);
+        services.AddElarionClientSnapshotContributor<TenantSectionContributor, TenantSection>(TenantSectionJsonContext.Default);
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
 
@@ -380,26 +389,20 @@ internal sealed record TenantSection {
 [JsonSerializable(typeof(TenantSection))]
 internal sealed partial class TenantSectionJsonContext : JsonSerializerContext;
 
-internal sealed class TenantSectionContributor : IClientSnapshotContributor {
-    public string SectionName => "tenant";
+internal sealed class TenantSectionContributor : IClientSnapshotContributor<TenantSection> {
+    public static string SectionName => "tenant";
 
-    public ValueTask<object?> GetSectionAsync(CancellationToken ct) {
-        return ValueTask.FromResult<object?>(new TenantSection { Name = "Acme", Theme = "dark" });
+    public ValueTask<TenantSection?> GetSectionAsync(CancellationToken ct) {
+        return ValueTask.FromResult<TenantSection?>(new TenantSection { Name = "Acme", Theme = "dark" });
     }
 }
 
-internal sealed class ThrowingContributor(string sectionName) : IClientSnapshotContributor {
-    public string SectionName { get; } = sectionName;
+internal sealed record OtherTenant;
 
-    public ValueTask<object?> GetSectionAsync(CancellationToken ct) {
-        throw new InvalidOperationException("contributor exploded");
-    }
-}
+internal sealed class OtherTenantContributor : IClientSnapshotContributor<OtherTenant> {
+    public static string SectionName => "tenant";
 
-internal sealed class StubContributor(string sectionName, object? payload) : IClientSnapshotContributor {
-    public string SectionName { get; } = sectionName;
-
-    public ValueTask<object?> GetSectionAsync(CancellationToken ct) {
-        return ValueTask.FromResult(payload);
+    public ValueTask<OtherTenant?> GetSectionAsync(CancellationToken ct) {
+        return ValueTask.FromResult<OtherTenant?>(null);
     }
 }

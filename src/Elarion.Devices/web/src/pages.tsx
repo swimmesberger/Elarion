@@ -1,6 +1,7 @@
 // Lists that go on: the module's lists answer a page with the cursor of the next one, and the page adds it below the ones
-// it shows. The query is under the key `[method, params]`, which the generated invalidations and the client events name; a
-// new read reads the shown pages again.
+// it shows. The query is under the key `[method, params, "pages"]`: the generated invalidations and the client events name
+// its beginning, and a query of the application under `[method, params]`, which holds one page, is another one. A new read
+// reads the shown pages again.
 import {keepPreviousData, useInfiniteQuery} from "@tanstack/react-query"
 import {Button} from "@swimmesberger/elarion-ui"
 import {useLabels} from "@swimmesberger/elarion-ui-headless/react"
@@ -25,14 +26,15 @@ export function usePagedList<Item, Cursor>(
   method: string,
   params: Readonly<Record<string, unknown>>,
   read: (cursor: Cursor | undefined, signal: AbortSignal) => Promise<PageOf<Item, Cursor>>,
-  options: { readonly enabled?: boolean; readonly keepPrevious?: boolean } = {}
+  options: { readonly enabled?: boolean; readonly keepPrevious?: boolean; readonly refetchInterval?: number } = {}
 ): PagedList<Item> {
   const query = useInfiniteQuery({
-    queryKey: [method, params],
+    queryKey: [method, params, "pages"],
     queryFn: ({pageParam, signal}) => read(pageParam as Cursor | undefined, signal),
     initialPageParam: undefined as Cursor | undefined,
     getNextPageParam: (last) => last.next ?? undefined,
     enabled: options.enabled ?? true,
+    refetchInterval: options.refetchInterval ?? false,
     ...(options.keepPrevious === true ? {placeholderData: keepPreviousData} : {}),
   })
   const items = query.data?.pages.flatMap((page) => page.items)

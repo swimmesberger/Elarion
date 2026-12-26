@@ -1,7 +1,8 @@
+import {lazy, type ReactNode} from "react"
 import {describe, expect, it} from "vitest"
 import {screen, waitFor, within} from "@testing-library/react"
 import {userEvent} from "@testing-library/user-event"
-import type {SentCommand} from "../src/client.js"
+import type {SentCommand} from "../src/types.js"
 import {DevicePage} from "../src/DevicePage.js"
 import {DEVICES_CHANGED} from "../src/follow.js"
 import type {DevicePanelProps} from "../src/kinds.js"
@@ -148,6 +149,48 @@ describe("one device", () => {
     await waitFor(() => expect(server.of("devices.rename")[0]!.params).toEqual({id: answer.device.id, name: "Valve west"}))
     await userEvent.click(await screen.findByRole("button", {name: "Actions"}))
     expect(await screen.findByRole("menuitem", {name: "Set the kind"})).toBeTruthy()
+  })
+
+  it("says why a name was refused when the module's rule names no field", async () => {
+    const answer = details()
+    const server = fakeServer({
+      ...NOTHING_ELSE, "devices.get": () => answer,
+      "devices.rename": () => problem(400, "device.name_invalid", "A name may not hold control characters."),
+    })
+    renderPage(<DevicePage deviceId={answer.device.id}/>, {fetch: server.fetch})
+    await openMenu("Rename")
+    const dialog = within(await screen.findByRole("dialog"))
+    await userEvent.click(dialog.getByRole("button", {name: "Rename"}))
+    expect(await dialog.findByText("A name may not hold control characters.")).toBeTruthy()
+  })
+
+  it("reads all it shows again when the operator refreshes", async () => {
+    const answer = details()
+    const server = fakeServer({...NOTHING_ELSE, "devices.get": () => answer})
+    renderPage(<DevicePage deviceId={answer.device.id}/>, {fetch: server.fetch})
+    await waitFor(() => expect(server.of("devices.history")).toHaveLength(1))
+    await userEvent.click(await screen.findByRole("button", {name: "Refresh"}))
+    await waitFor(() => {
+      for (const method of ["devices.get", "devices.history", "devices.commands.list"]) expect(server.of(method)).toHaveLength(2)
+    })
+  })
+
+  it("stays while a panel is loaded, and when loading fails", async () => {
+    const answer = details()
+    let loaded: (module: { default: () => ReactNode }) => void = () => undefined
+    const Late = lazy(() => new Promise<{ default: () => ReactNode }>((resolve) => { loaded = resolve }))
+    const Broken = lazy(() => Promise.reject(new Error("The file is gone")))
+    renderPage(<DevicePage deviceId={answer.device.id}/>, {
+      fetch: fakeServer({...NOTHING_ELSE, "devices.get": () => answer}).fetch,
+      kinds: [
+        {id: "greenhouse.valve", kind: "greenhouse.valve", panel: Late},
+        {id: "greenhouse.valve.broken", kind: "greenhouse.valve", panel: Broken},
+      ],
+    })
+    expect(await screen.findByRole("heading", {name: "Valve north"})).toBeTruthy()
+    loaded({default: () => <p>The late panel</p>})
+    expect(await screen.findByText("The late panel")).toBeTruthy()
+    expect(screen.getByRole("heading", {name: "Valve north"})).toBeTruthy()
   })
 
   it("offers no change to a caller who may only read", async () => {

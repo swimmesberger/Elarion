@@ -1,7 +1,8 @@
 // What happened to a device, newest first: what Elarion saw, in the page's words, and what the device reported, in its own.
 import {QueryState} from "@swimmesberger/elarion-ui"
 import {useLabels} from "@swimmesberger/elarion-ui-headless/react"
-import {useDevicesClient, type HistoryEntry} from "./client.js"
+import {useDevicesClient} from "./generated/module-client.js"
+import type {HistoryEntry} from "./types.js"
 import {Part} from "./Part.js"
 import {More, usePagedList} from "./pages.js"
 import {devicesErrorText, DeviceTime, has, Json} from "./parts.js"

@@ -3,7 +3,7 @@ import {RefreshCw} from "lucide-react"
 import {Badge, Button, cn, ErrorState, RelativeTime, type ErrorStateProps} from "@swimmesberger/elarion-ui"
 import {classifyError} from "@swimmesberger/elarion-ui-headless"
 import {useLabels} from "@swimmesberger/elarion-ui-headless/react"
-import type {Device, SentCommand} from "./client.js"
+import type {Device, SentCommand} from "./types.js"
 
 type Tone = "default" | "secondary" | "success" | "warning" | "destructive" | "outline"
 

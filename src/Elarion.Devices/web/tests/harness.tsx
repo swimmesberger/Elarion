@@ -8,7 +8,7 @@ import {ContributionProvider} from "@swimmesberger/elarion-contributions/react"
 import {createLabels, type ClientEventSource} from "@swimmesberger/elarion-ui-headless"
 import {createShell, ShellProvider, type ConfirmRequest, type ShellNotification} from "@swimmesberger/elarion-ui-headless/react"
 import {labels} from "../src/labels.js"
-import type {Device, DeviceDetails} from "../src/client.js"
+import type {Device, DeviceDetails} from "../src/types.js"
 import {deviceKinds, type DeviceKindContribution} from "../src/kinds.js"
 
 /** Every permission of the module: the set `operate`. */

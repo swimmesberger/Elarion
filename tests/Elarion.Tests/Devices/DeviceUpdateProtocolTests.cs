@@ -188,6 +188,52 @@ public sealed class DeviceUpdateProtocolTests : IDisposable {
         cutting.Ranges.Should().Equal(null, 300, 600, 900);
     }
 
+    // The network and an offer that has ended say nothing about the release, so they are no failed installation.
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.BadGateway)]
+    public async Task AnImageThatCannotBeFetched_IsNoFailedInstallation(HttpStatusCode status) {
+        var vectors = ReleaseVectors.Load();
+        await using var host = await StartAsync();
+        var (device, bearer) = await host.PairAsync();
+        _release.Offer(new DeviceReleaseUpload {
+            Manifest = vectors.Releases[0].Manifest, Signature = vectors.Releases[0].Signature, Image = vectors.Image
+        });
+        var installed = 0;
+        var network = new BrokenHandler(host.Server.CreateHandler()) { Status = status };
+        await using var client = Client(host, bearer, device.Id, vectors, (_, _) => {
+            installed++;
+            return ValueTask.CompletedTask;
+        }, network, new HurriedTime());
+
+        (await client.PollAsync(Ct)).IsSuccess.Should().BeTrue();
+        _release.Failures.Should().BeEmpty();
+        network.Status = null;
+        await client.PollAsync(Ct);
+
+        installed.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ADownloadThatFallsSilent_IsAskedForAgain() {
+        var vectors = ReleaseVectors.Load();
+        await using var host = await StartAsync();
+        var (device, bearer) = await host.PairAsync();
+        _release.Offer(new DeviceReleaseUpload {
+            Manifest = vectors.Releases[0].Manifest, Signature = vectors.Releases[0].Signature, Image = vectors.Image
+        });
+        var installed = 0;
+        var network = new BrokenHandler(host.Server.CreateHandler()) { IsSilentOnce = true };
+        await using var client = Client(host, bearer, device.Id, vectors, (_, _) => {
+            installed++;
+            return ValueTask.CompletedTask;
+        }, network, new HurriedTime());
+
+        await client.PollAsync(Ct).WaitAsync(TimeSpan.FromSeconds(20), Ct);
+
+        installed.Should().Be(1);
+    }
+
     public void Dispose() {
         _build.Dispose();
     }
@@ -200,11 +246,12 @@ public sealed class DeviceUpdateProtocolTests : IDisposable {
     }
 
     private static DeviceClient Client(DeviceProtocolHost host, string bearer, string device, ReleaseVectors vectors,
-        Func<DeviceClientUpdate, CancellationToken, ValueTask> install, HttpMessageHandler? http = null) {
+        Func<DeviceClientUpdate, CancellationToken, ValueTask> install, HttpMessageHandler? http = null,
+        TimeProvider? time = null) {
         return new DeviceClient(new DeviceClientOptions {
             Address = new Uri("http://localhost/device"), HardwareModel = vectors.Model, SoftwareVersion = "1.4.2",
             Memory = new Remembered { State = new DeviceClientState { DeviceId = device, Token = bearer[(bearer.IndexOf('.') + 1)..] } },
-            Http = new HttpMessageInvoker(http ?? host.Server.CreateHandler()),
+            Http = new HttpMessageInvoker(http ?? host.Server.CreateHandler()), Time = time ?? TimeProvider.System,
             Connect = async (address, authorization, ct) => {
                 var sockets = host.Server.CreateWebSocketClient();
                 sockets.SubProtocols.Add("elarion.device.v1");
@@ -227,6 +274,48 @@ public sealed class DeviceUpdateProtocolTests : IDisposable {
         }
     }
 
+    // Answers an image with an error, or once with a body that never comes.
+    private sealed class BrokenHandler(HttpMessageHandler inner) : DelegatingHandler(inner) {
+        public HttpStatusCode? Status { get; set; }
+
+        public bool IsSilentOnce { get; set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+            if (request.Method != HttpMethod.Get) return base.SendAsync(request, cancellationToken);
+            if (Status is { } status) return Task.FromResult(new HttpResponseMessage(status));
+            if (!IsSilentOnce) return base.SendAsync(request, cancellationToken);
+            IsSilentOnce = false;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StreamContent(new System.IO.Pipelines.Pipe().Reader.AsStream())
+            });
+        }
+    }
+
+    // Waits a hundredth of what it is told.
+    private sealed class HurriedTime : TimeProvider {
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
+            return new HurriedTimer(System.CreateTimer(callback, state, Hurry(dueTime), Hurry(period)));
+        }
+
+        private static TimeSpan Hurry(TimeSpan time) {
+            return time == Timeout.InfiniteTimeSpan ? time : time / 100;
+        }
+
+        private sealed class HurriedTimer(ITimer timer) : ITimer {
+            public bool Change(TimeSpan dueTime, TimeSpan period) {
+                return timer.Change(Hurry(dueTime), Hurry(period));
+            }
+
+            public void Dispose() {
+                timer.Dispose();
+            }
+
+            public ValueTask DisposeAsync() {
+                return timer.DisposeAsync();
+            }
+        }
+    }
+
     // A network that ends each image after so many bytes.
     private sealed class CuttingHandler(HttpMessageHandler inner, int bytes) : DelegatingHandler(inner) {
         public List<long?> Ranges { get; } = [];
@@ -236,7 +325,11 @@ public sealed class DeviceUpdateProtocolTests : IDisposable {
             if (request.Method != HttpMethod.Get) return response;
             Ranges.Add(request.Headers.Range?.Ranges.Single().From);
             var content = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-            response.Content = new ByteArrayContent(content[..Math.Min(bytes, content.Length)]);
+            // The headers still say how long it was to be.
+            var cut = new ByteArrayContent(content[..Math.Min(bytes, content.Length)]) {
+                Headers = { ContentLength = content.Length, ContentRange = response.Content.Headers.ContentRange }
+            };
+            response.Content = cut;
             return response;
         }
     }

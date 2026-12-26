@@ -81,12 +81,10 @@ internal sealed class ProxyIdentitySessionContributor(
     ICurrentUser user,
     IOptions<ProxyIdentityOptions> options,
     IHttpContextAccessor httpContextAccessor)
-    : IClientSnapshotContributor {
-    public const string SectionName = "proxyIdentity";
+    : IClientSnapshotContributor<ProxyIdentitySection> {
+    public static string SectionName => "proxyIdentity";
 
-    string IClientSnapshotContributor.SectionName => SectionName;
-
-    public ValueTask<object?> GetSectionAsync(CancellationToken ct) {
+    public ValueTask<ProxyIdentitySection?> GetSectionAsync(CancellationToken ct) {
         var proxy = options.Value;
         var identity = (httpContextAccessor.HttpContext is { } context ? ExternalIdentity.TryRead(context, proxy) : null)
             ?? ExternalIdentity.TryRead(user, proxy);
@@ -94,10 +92,10 @@ internal sealed class ProxyIdentitySessionContributor(
         // outside Development.
         var development = proxy.Enabled || proxy.Fixed.Enabled ? null : proxy.Development;
         if (identity is null && development is null) {
-            return ValueTask.FromResult<object?>(null);
+            return ValueTask.FromResult<ProxyIdentitySection?>(null);
         }
         var userCookie = NullIfEmpty(development?.UserCookie);
-        return ValueTask.FromResult<object?>(new ProxyIdentitySection {
+        return ValueTask.FromResult<ProxyIdentitySection?>(new ProxyIdentitySection {
             Email = identity?.Email,
             Name = identity?.Name,
             LogoutUrl = identity is null || identity.IsDevelopmentIdentity || identity.IsFixedIdentity

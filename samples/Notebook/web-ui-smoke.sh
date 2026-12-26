@@ -42,7 +42,7 @@ get() {
   curl -sS -o "$work/body" -D "$work/head" -w '%{http_code}' "$@" "$base$path"
 }
 
-header() { tr -d '\r' <"$work/head" | awk -F': ' -v name="$1" 'tolower($1) == name { print $2 }'; }
+header() { tr -d '\r' <"$work/head" | awk -F': ' -v name="$1" 'tolower($1) == name { print substr($0, length($1) + 3) }'; }
 
 expect() { # expect STATUS PATH [CURL OPTIONS]
   local wanted=$1 status
@@ -50,6 +50,11 @@ expect() { # expect STATUS PATH [CURL OPTIONS]
   status=$(get "$@")
   [[ $status == "$wanted" ]] || fail "expected $wanted, got $status for $*"
 }
+
+# The start page says what a page may do (ADR-0273).
+expect 200 / -H "accept: $page"
+[[ $(header content-security-policy) == "default-src 'self'; script-src 'self'; "*"frame-ancestors 'self'" ]] \
+  || fail "the start page's content security policy: $(header content-security-policy)"
 
 # Every file of the build, as it was built and in the compressed forms.
 while IFS= read -r file; do

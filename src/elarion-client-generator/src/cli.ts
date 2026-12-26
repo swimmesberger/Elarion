@@ -2,7 +2,7 @@
 
 import {mkdirSync, readFileSync, watchFile, writeFileSync} from 'node:fs'
 import {basename, resolve} from 'node:path'
-import {generateRpcClientFiles, type RpcSchema} from './generate.js'
+import {generateRpcClientFiles, type GeneratedRpcClientFiles, type RpcSchema} from './generate.js'
 
 interface CliOptions {
   schemaPath: string
@@ -15,7 +15,7 @@ interface CliOptions {
   httpClientFileName?: string
   vocabularyFileName?: string
   frameworkAdapterFileName?: string
-  framework?: 'tanstack-start'
+  framework?: 'tanstack-start' | 'elarion-ui'
   importExtension?: 'js' | 'ts'
   sourceLabel?: string
   watch?: boolean
@@ -26,7 +26,7 @@ interface CliOptions {
 // exact path is robust to that and to delete/recreate, at the cost of up-to-one-interval latency.
 const WATCH_INTERVAL_MS = 300
 
-const SUPPORTED_FRAMEWORKS = ['tanstack-start'] as const
+const SUPPORTED_FRAMEWORKS = ['tanstack-start', 'elarion-ui'] as const
 
 function parseArgs(argv: string[]): CliOptions {
   const options: CliOptions = {
@@ -148,8 +148,11 @@ Options:
   --vocabulary <file>   A module's capability vocabulary: module, permission, flag and role names and
                           ModuleVocabulary (default: vocabulary.ts; emitted only for a module schema)
   --framework <name>    Emit an opt-in framework adapter alongside the neutral core client.
-                          Supported: tanstack-start (needs the @tanstack/react-start peer dependency)
-  --framework-adapter <file> Framework adapter filename (default: start-adapter.ts)
+                          Supported: tanstack-start (needs the @tanstack/react-start peer dependency);
+                          elarion-ui (a module's client hook over the shell's transport; needs a module's
+                          schema and @swimmesberger/elarion-ui-headless)
+  --framework-adapter <file> Framework adapter filename (default: start-adapter.ts, module-client.ts
+                          for elarion-ui)
   --import-extension <js|ts> Extension of the imports between the generated files (default: js). ts lets
                           plain Node (type stripping, node --test) load them without a bundler
   --source-label <text> Source label written into generated file headers
@@ -185,19 +188,25 @@ function generateOnce(options: CliOptions): boolean {
     return false
   }
 
-  const generated = generateRpcClientFiles(schema, {
-    sourceLabel: options.sourceLabel ?? basename(schemaPath),
-    typesFileName: options.typesFileName,
-    schemasFileName: options.schemasFileName,
-    clientFileName: options.clientFileName,
-    sessionClientFileName: options.sessionClientFileName,
-    eventsClientFileName: options.eventsClientFileName,
-    httpClientFileName: options.httpClientFileName,
-    vocabularyFileName: options.vocabularyFileName,
-    framework: options.framework,
-    importExtension: options.importExtension,
-    frameworkAdapterFileName: options.frameworkAdapterFileName,
-  })
+  let generated: GeneratedRpcClientFiles
+  try {
+    generated = generateRpcClientFiles(schema, {
+      sourceLabel: options.sourceLabel ?? basename(schemaPath),
+      typesFileName: options.typesFileName,
+      schemasFileName: options.schemasFileName,
+      clientFileName: options.clientFileName,
+      sessionClientFileName: options.sessionClientFileName,
+      eventsClientFileName: options.eventsClientFileName,
+      httpClientFileName: options.httpClientFileName,
+      vocabularyFileName: options.vocabularyFileName,
+      framework: options.framework,
+      importExtension: options.importExtension,
+      frameworkAdapterFileName: options.frameworkAdapterFileName,
+    })
+  } catch (error) {
+    console.error(`[elarion-client-generator] ${errorMessage(error)}`)
+    return false
+  }
 
   mkdirSync(outDir, {recursive: true})
   writeFileSync(resolve(outDir, generated.typesFileName), generated.typesSource, 'utf-8')

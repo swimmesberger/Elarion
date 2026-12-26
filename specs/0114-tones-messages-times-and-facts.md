@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0114: Tones, messages, relative times, facts and progress"
 description: "The styled UI package shows that something went well or needs attention, says a message or a failed action in the page, says how long ago something was, lists labelled facts and shows progress; the pages of Elarion.Jobs use all of it."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-26T18:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0114: Tones, messages, relative times, facts and progress
 
