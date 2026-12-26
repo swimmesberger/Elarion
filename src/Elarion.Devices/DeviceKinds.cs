@@ -48,6 +48,11 @@ internal sealed class DeviceKinds {
         return _declared.GetValueOrDefault(kind);
     }
 
+    /// <summary>Whether devices of the kind can be offline.</summary>
+    public bool HasLimit(string kind) {
+        return _limits.ContainsKey(kind);
+    }
+
     /// <summary>Whether a device is there (ADR-0270): the mark in its row decides, never the clock of the one who asks.</summary>
     public DevicePresence PresenceOf(DeviceEntry device) {
         if (device.State != DeviceState.Active || device.Status is not { } status || !_limits.ContainsKey(device.Kind))

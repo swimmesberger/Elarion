@@ -1,13 +1,30 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Devices for Elarion (ADR-0269, ADR-0054): IDevices keeps a row per device with a kind, a name and a state, issues single-use pairing codes a person can type, pairs a device in the caller's unit of work, repeatably when the answer was lost, replaces a device token with an overlap and imports existing devices, takes what a device reports, keeps its history and marks a silent one offline once (ADR-0270); IDeviceCredentials checks a device token (stored as its SHA-256) or gives the key to HmacChallengeVerifier, for connections without TLS; DevicePrincipal says who a device is. In memory for tests; the durable store is Elarion.Devices.PostgreSql.</Description>
+    <Description>Devices for Elarion (ADR-0269, ADR-0054): IDevices keeps a row per device with a kind, a name and a state, issues single-use pairing codes a person can type, pairs a device in the caller's unit of work, repeatably when the answer was lost, replaces a device token with an overlap and imports existing devices, takes what a device reports, keeps its history and marks a silent one offline once (ADR-0270); IDeviceCredentials checks a device token (stored as its SHA-256) or gives the key to HmacChallengeVerifier, for connections without TLS; DevicePrincipal says who a device is. The module Devices has the operations and the client event of a page for operators. In memory for tests; the durable store is Elarion.Devices.PostgreSql.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
     <!-- ClaimsCurrentUserOptions and TenantScopingOptions: the claim types a device's principal is built under. -->
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+    <!-- The module declares the client event devices.changed (spec 0112, FR-039): the generated topic registration calls
+         the client-event package, which depends on Abstractions alone. -->
+    <ProjectReference Include="..\Elarion.ClientEvents\Elarion.ClientEvents.csproj"/>
+  </ItemGroup>
+
+  <!-- The package declares the Devices module (its operations, spec 0112), so the Elarion generator runs on it, as on any
+       module assembly. A package consumer gets the generator from the Elarion package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+  <Import Project="..\Elarion\buildTransitive\Elarion.targets"/>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\ClientEventFeed\**\*.cs" LinkBase="ClientEventFeed"/>
   </ItemGroup>
 
   <ItemGroup>

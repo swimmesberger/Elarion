@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Elarion.Devices;
 
@@ -27,6 +28,7 @@ public sealed record DeviceHistoryEntry {
 }
 
 /// <summary>Who wrote a history entry. The numbers are stored.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<DeviceHistorySource>))]
 public enum DeviceHistorySource {
     /// <summary>Elarion, about something it did or noticed.</summary>
     Elarion = 0,

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Elarion.Devices;
 
 /// <summary>A device Elarion knows (<see cref="IDevices"/>).</summary>
@@ -74,6 +76,7 @@ public sealed record DeviceRefusal {
 }
 
 /// <summary>What a device may do. The numbers are stored.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<DeviceState>))]
 public enum DeviceState {
     /// <summary>Created and never paired.</summary>
     Pending = 0,
@@ -89,6 +92,7 @@ public enum DeviceState {
 }
 
 /// <summary>Whether a device is there (ADR-0270). It does not say whether the device may sign in, which is its state.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<DevicePresence>))]
 public enum DevicePresence {
     /// <summary>
     /// Nobody can tell: it is not <see cref="DeviceState.Active"/>, has not made contact since it was paired, imported or

@@ -436,6 +436,10 @@ operation call `ReportAsync(user.GetDeviceId()!, new DeviceReport { SoftwareVers
 and read `Device.Presence`, `LastSeenAt`, `GetStatusAsync<ValveStatus>(id)` and `ListHistoryAsync(id)`. Consume
 `DeviceWentOffline` and `DeviceCameBack` with `[ConsumeEvent]` to tell somebody. Every signed-in request is a contact; on a
 WebSocket set `KeepAliveTimeout`, or a device that sends nothing counts as silent.
+Write no list, rename or block handlers for operators: the package's module `Devices` has `devices.list`, `.get`, `.history`,
+`.create`, `.rename`, `.assignKind`, `.issueCode`, `.revokeCodes`, `.block`, `.unblock` and `.retire`; grant
+`ElarionPermissionSets.Devices.Read` or `.Operate`, and let a page follow the client event `devices.changed`. They refuse devices;
+`[RequirePolicy(DevicesModule.PeoplePolicy)]` does the same on an operation of yours.
 Only a device that must not send
 its secret (no TLS) gets a device key: set `AllowDeviceKeys`, reference `Elarion.DataProtection` and call
 `AddElarionColumnProtection()` with a persisted key ring, pair with `DeviceCredentialKind.Key`, and check it in the socket

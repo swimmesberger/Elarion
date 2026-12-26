@@ -20,6 +20,8 @@ namespace Elarion.Devices.PostgreSql;
 internal sealed class PostgreSqlDevicePresenceStore(
     IServiceScopeFactory scopeFactory,
     ISqlCatalogDatabase database,
+    DeviceKinds kinds,
+    DeviceChangeFeed feed,
     ILogger<PostgreSqlDevicePresenceStore> logger,
     IStoreLoop? stores = null) : IDevicePresenceStore {
     // What one purge deletes in one statement, so that none holds its locks for long.
@@ -38,12 +40,14 @@ internal sealed class PostgreSqlDevicePresenceStore(
                     $"""
                      WITH heard AS (SELECT * FROM unnest({ids}, {times}) AS h (device_id, at)),
                      present AS (
-                         SELECT s.device_id FROM {DeviceStatusRow.Table} s JOIN heard h ON h.device_id = s.device_id
+                         SELECT s.device_id, (s.last_seen_at IS NULL OR s.last_seen_at < s.watched_from)
+                             AND (s.watched_from IS NULL OR h.at >= s.watched_from) AS first
+                         FROM {DeviceStatusRow.Table} s JOIN heard h ON h.device_id = s.device_id
                          WHERE s.offline_since IS NULL ORDER BY s.device_id FOR UPDATE OF s SKIP LOCKED),
                      updated AS (
                          UPDATE {DeviceStatusRow.Table} s SET last_seen_at = GREATEST(s.last_seen_at, h.at)
                          FROM present p JOIN heard h ON h.device_id = p.device_id
-                         WHERE s.device_id = p.device_id RETURNING s.device_id),
+                         WHERE s.device_id = p.device_id RETURNING s.device_id, p.first),
                      missing AS (
                          SELECT d.device_id FROM {DeviceRow.Table} d JOIN heard h ON h.device_id = d.device_id
                          WHERE NOT EXISTS (SELECT 1 FROM {DeviceStatusRow.Table} s WHERE s.device_id = d.device_id)
@@ -51,17 +55,24 @@ internal sealed class PostgreSqlDevicePresenceStore(
                      added AS (
                          INSERT INTO {DeviceStatusRow.Table} (device_id, last_seen_at)
                          SELECT m.device_id, h.at FROM missing m JOIN heard h ON h.device_id = m.device_id
-                         ON CONFLICT (device_id) DO NOTHING RETURNING device_id)
-                     SELECT d.device_id, d.tenant_id, COALESCE(s.offline_since IS NOT NULL, false) AS marked
+                         ON CONFLICT (device_id) DO NOTHING RETURNING device_id, true AS first),
+                     written AS (SELECT device_id, first FROM updated UNION ALL SELECT device_id, first FROM added)
+                     SELECT d.device_id, d.tenant_id, COALESCE(s.offline_since IS NOT NULL, false) AS marked,
+                         COALESCE(w.first, false) AS first, d.kind, d.state
                      FROM {DeviceRow.Table} d JOIN heard h ON h.device_id = d.device_id
                      LEFT JOIN {DeviceStatusRow.Table} s ON s.device_id = d.device_id
-                     WHERE d.device_id NOT IN (SELECT device_id FROM updated UNION ALL SELECT device_id FROM added)
+                     LEFT JOIN written w ON w.device_id = d.device_id
+                     WHERE w.device_id IS NULL OR w.first
                      """,
                     cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        var skipped = left.Where(static row => !row.Marked).Select(static row => row.DeviceId)
+        // Nobody could tell whether it is there, and now it is.
+        foreach (var row in left)
+            if (row is { First: true, State: (short)DeviceState.Active } && kinds.HasLimit(row.Kind))
+                feed.Changed(new DeviceChange(row.DeviceId, DeviceState.Active, DevicePresence.Online, row.TenantId));
+        var skipped = left.Where(static row => row is { Marked: false, First: false }).Select(static row => row.DeviceId)
             .ToHashSet(StringComparer.Ordinal);
         var back = left.Where(static row => row.Marked).ToArray();
         if (back.Length == 0) return skipped;
@@ -70,10 +81,13 @@ internal sealed class PostgreSqlDevicePresenceStore(
             StringComparer.Ordinal);
         skipped.UnionWith(back.Select(static row => row.DeviceId));
         await InTenantsAsync(back, async (session, mine, publish, token) => {
-            foreach (var deviceId in await ReturnAsync(session, mine, at, publish, token).ConfigureAwait(false))
-                lock (skipped) {
-                    skipped.Remove(deviceId);
-                }
+            var written = await ReturnAsync(session, mine, at, publish, token).ConfigureAwait(false);
+            lock (skipped) {
+                foreach (var device in written) skipped.Remove(device.DeviceId);
+            }
+
+            return written.Where(static device => device.OfflineSince is not null)
+                .Select(static device => ChangeOf(device, DevicePresence.Online)).ToArray();
         }, cancellationToken).ConfigureAwait(false);
         return skipped;
     }
@@ -81,15 +95,16 @@ internal sealed class PostgreSqlDevicePresenceStore(
     /// <inheritdoc />
     public async ValueTask MarkSilentAsync(IReadOnlyCollection<DeviceSilenceLimit> limits, DateTimeOffset now,
         CancellationToken cancellationToken) {
-        var kinds = limits.Select(static limit => limit.Kind).ToArray();
+        var kindNames = limits.Select(static limit => limit.Kind).ToArray();
         var before = limits.Select(limit => now - limit.OfflineAfter).ToArray();
         List<DeviceTenantRow> due;
         await using (var session = await database.OpenSessionAsync(cancellationToken).ConfigureAwait(false)) {
             due = await session.QueryAsync<DeviceTenantRow>(
                     $"""
-                     SELECT d.device_id, d.tenant_id, false AS marked FROM {DeviceStatusRow.Table} s
+                     SELECT d.device_id, d.tenant_id, false AS marked, false AS first, d.kind, d.state
+                     FROM {DeviceStatusRow.Table} s
                      JOIN {DeviceRow.Table} d ON d.device_id = s.device_id
-                     JOIN unnest({SqlArray.Of(kinds)}, {SqlArray.Of(before)}) AS k (kind, before) ON k.kind = d.kind
+                     JOIN unnest({SqlArray.Of(kindNames)}, {SqlArray.Of(before)}) AS k (kind, before) ON k.kind = d.kind
                      WHERE d.state = 1 AND s.offline_since IS NULL AND s.last_seen_at IS NOT NULL
                      AND GREATEST(s.last_seen_at, s.watched_from) < k.before
                      """,
@@ -103,18 +118,18 @@ internal sealed class PostgreSqlDevicePresenceStore(
                     $"""
                      WITH silent AS (
                          SELECT s.device_id FROM {DeviceStatusRow.Table} s JOIN {DeviceRow.Table} d ON d.device_id = s.device_id
-                         JOIN unnest({SqlArray.Of(kinds)}, {SqlArray.Of(before)}) AS k (kind, before) ON k.kind = d.kind
+                         JOIN unnest({SqlArray.Of(kindNames)}, {SqlArray.Of(before)}) AS k (kind, before) ON k.kind = d.kind
                          WHERE s.device_id = ANY({SqlArray.Of(mine)}) AND d.state = 1 AND s.offline_since IS NULL
                          AND s.last_seen_at IS NOT NULL AND GREATEST(s.last_seen_at, s.watched_from) < k.before
                          ORDER BY s.device_id FOR UPDATE OF s SKIP LOCKED)
                      UPDATE {DeviceStatusRow.Table} s SET offline_since = {now}
                      FROM silent, {DeviceRow.Table} d
                      WHERE s.device_id = silent.device_id AND d.device_id = s.device_id
-                     RETURNING d.device_id, d.kind, d.name, s.last_seen_at, s.offline_since
+                     RETURNING d.device_id, d.kind, d.name, d.tenant_id, s.last_seen_at, s.offline_since
                      """,
                     token)
                 .ConfigureAwait(false);
-            if (marked.Count == 0) return;
+            if (marked.Count == 0) return [];
 
             await DeviceHistoryRows.AddAsync(session, marked.Select(device => new DeviceHistoryDraft {
                 DeviceId = device.DeviceId, Kind = DeviceHistoryKinds.WentOffline, At = now
@@ -125,6 +140,7 @@ internal sealed class PostgreSqlDevicePresenceStore(
                         DeviceId = device.DeviceId, Kind = device.Kind, Name = device.Name, LastSeenAt = device.LastSeenAt
                     }, token).ConfigureAwait(false);
             }).ConfigureAwait(false);
+            return marked.Select(static device => ChangeOf(device, DevicePresence.Offline)).ToArray();
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -143,8 +159,13 @@ internal sealed class PostgreSqlDevicePresenceStore(
         while (deleted == PurgeBatch);
     }
 
-    // Clears the marks, with their entries and events, and answers the devices whose contact is written.
-    private static async ValueTask<IReadOnlyCollection<string>> ReturnAsync(ISqlStatementSession session, string[] mine,
+    private static DeviceChange ChangeOf(DevicePresenceChange device, DevicePresence presence) {
+        return new DeviceChange(device.DeviceId, DeviceState.Active, presence, device.TenantId);
+    }
+
+    // Clears the marks, with their entries and events, and answers the devices whose contact is written; those that came back
+    // have the time since when they were offline.
+    private static async ValueTask<IReadOnlyCollection<DevicePresenceChange>> ReturnAsync(ISqlStatementSession session, string[] mine,
         Dictionary<string, DateTimeOffset> heard, Func<Func<IIntegrationEventBus, Task>, Task> publish,
         CancellationToken cancellationToken) {
         var times = mine.Select(deviceId => heard[deviceId]).ToArray();
@@ -160,7 +181,7 @@ internal sealed class PostgreSqlDevicePresenceStore(
                      offline_since = CASE WHEN was.at > was.offline_since - {margin} THEN NULL ELSE s.offline_since END
                  FROM was, {DeviceRow.Table} d
                  WHERE s.device_id = was.device_id AND d.device_id = s.device_id
-                 RETURNING d.device_id, d.kind, d.name, s.last_seen_at,
+                 RETURNING d.device_id, d.kind, d.name, d.tenant_id, s.last_seen_at,
                      CASE WHEN s.offline_since IS NULL THEN was.offline_since END AS offline_since
                  """,
                 cancellationToken)
@@ -179,7 +200,7 @@ internal sealed class PostgreSqlDevicePresenceStore(
             }).ConfigureAwait(false);
         }
 
-        return written.Select(static device => device.DeviceId).ToArray();
+        return written;
     }
 
     // Runs the work once per tenant, each in a transaction of its own. The work gets the catalog's session, its devices, and
@@ -196,9 +217,10 @@ internal sealed class PostgreSqlDevicePresenceStore(
                 await using var unitOfWork = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
                     .BeginAsync(UnitOfWorkOptions.Default, cancellationToken).ConfigureAwait(false);
                 var bus = scope.ServiceProvider.GetService<IIntegrationEventBus>();
-                await work(scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>(), mine,
+                var changes = await work(scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>(), mine,
                     publish => bus is null ? Task.CompletedTask : publish(bus), cancellationToken).ConfigureAwait(false);
                 await unitOfWork.CommitAsync(cancellationToken).ConfigureAwait(false);
+                Announce(changes);
             }
 
             return;
@@ -210,7 +232,7 @@ internal sealed class PostgreSqlDevicePresenceStore(
             if (tenantId is null || !tenants.TryGetValue(tenantId, out var mine)) return;
 
             await using var catalog = await database.BeginTransactionAsync(token).ConfigureAwait(false);
-            await work(catalog, mine, async publish => {
+            var changes = await work(catalog, mine, async publish => {
                 if (scope.ServiceProvider.GetService<IIntegrationEventBus>() is not { } bus) return;
                 await using var unitOfWork = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
                     .BeginAsync(UnitOfWorkOptions.Default, token).ConfigureAwait(false);
@@ -218,6 +240,7 @@ internal sealed class PostgreSqlDevicePresenceStore(
                 await unitOfWork.CommitAsync(token).ConfigureAwait(false);
             }, token).ConfigureAwait(false);
             await catalog.CommitAsync(token).ConfigureAwait(false);
+            Announce(changes);
         }, cancellationToken).ConfigureAwait(false);
         foreach (var result in results) {
             if (result.Error is { } error)
@@ -229,11 +252,17 @@ internal sealed class PostgreSqlDevicePresenceStore(
         // The devices of no tenant, and of a tenant that is not active: nobody there consumes an event.
         if (tenants.Count == 0) return;
         await using var rest = await database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        await work(rest, tenants.Values.SelectMany(static mine => mine).ToArray(), static _ => Task.CompletedTask,
+        var others = await work(rest, tenants.Values.SelectMany(static mine => mine).ToArray(), static _ => Task.CompletedTask,
             cancellationToken).ConfigureAwait(false);
         await rest.CommitAsync(cancellationToken).ConfigureAwait(false);
+        Announce(others);
     }
 
-    private delegate Task TenantWork(ISqlStatementSession session, string[] deviceIds,
+    private void Announce(IEnumerable<DeviceChange> changes) {
+        foreach (var change in changes) feed.Changed(change);
+    }
+
+    // Answers the changes to announce once its transaction committed.
+    private delegate Task<IReadOnlyList<DeviceChange>> TenantWork(ISqlStatementSession session, string[] deviceIds,
         Func<Func<IIntegrationEventBus, Task>, Task> publish, CancellationToken cancellationToken);
 }

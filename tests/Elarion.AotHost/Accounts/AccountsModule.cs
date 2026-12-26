@@ -232,18 +232,6 @@ public sealed class NoteDeviceReturn(DeviceReturns returns) {
     }
 }
 
-/// <summary>Blocks a device; its token is refused from the next request on.</summary>
-[Operation("accounts.blockDevice")]
-[HttpEndpoint("devices/block")]
-public sealed class BlockDevice(IDevices devices) : IHandler<BlockDevice.Command> {
-    public sealed record Command(string Id) : ICommand;
-
-    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
-        var blocked = await devices.BlockAsync(command.Id, ct);
-        return blocked.IsSuccess ? Result.Success() : blocked.Error;
-    }
-}
-
 /// <summary>An app password and its secret, which only this answer holds.</summary>
 public sealed record IssuedToken(Guid Id, string Secret) {
     internal static IssuedToken From(AppPasswordIssued issued) {

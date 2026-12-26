@@ -187,8 +187,19 @@ equal "the device that came back" '["Online",true,"online"]' "$(jq -c '[.presenc
 
 call 401 GET /whoami -H "Authorization: Bearer $device_id.${device_token}x"
 [[ $(header WWW-Authenticate) == 'Bearer error="invalid_token"' ]] || fail "the challenge of a refused device token: $(header WWW-Authenticate)"
-curl -fsS -X POST "$base/devices/block" "${person[@]}" "${as_json[@]}" \
-  --data "$(jq -cn --arg id "$device_id" '{id: $id}')" >/dev/null
+
+# The module of the package: an operator's page reads the device and follows it while it is blocked; no device may.
+this_device=$(jq -cn --arg id "$device_id" '{id: $id}')
+call 200 POST /rpc/devices.get "${person[@]}" "${as_json[@]}" --data "$this_device"
+equal "the device's details" '["Active","Online",{"open":true,"battery":0.5}]' \
+  "$(jq -c '[.device.state, .device.presence, .status]' "$work/body")"
+call 403 POST /rpc/devices.list "${device[@]}" "${as_json[@]}" --data '{}'
+curl -sSN -G "$base/events" --data-urlencode 'subscriptions=[{"topic":"devices.changed"}]' "${person[@]}" >"$work/events" &
+pids+=($!)
+for _ in $(seq 1 50); do [[ -s "$work/events" ]] && break; sleep 0.1; done
+call 200 POST /rpc/devices.block "${person[@]}" "${as_json[@]}" --data "$this_device"
+for _ in $(seq 1 50); do grep -q Blocked "$work/events" && break; sleep 0.1; done
+grep -q "\"id\":\"$device_id\",\"state\":\"Blocked\"" "$work/events" || fail "devices.changed: $(cat "$work/events")"
 call 403 GET /whoami -H "Authorization: Bearer $device_id.$device_token"
 
 # A staged upload in three parts, 5 MiB in all and so several content rows, completed with the SHA-256 of the whole; then

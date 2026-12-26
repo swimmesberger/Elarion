@@ -55,6 +55,7 @@ app.UseElarion();
 app.UseAuthorization();
 
 app.MapElarion().RequireAuthorization();
+app.MapElarionClientEvents().RequireAuthorization();
 app.MapElarionBlobUploads().RequireAuthorization();
 app.MapElarionBlobDownloads().RequireAuthorization();
 StagedUploadEndpoints.Map(app);

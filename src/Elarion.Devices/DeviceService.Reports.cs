@@ -57,12 +57,18 @@ internal sealed partial class DeviceService {
         var dropped = drafts.Count == 0
             ? 0
             : await AddReportedAsync(work, deviceId, drafts, now, cancellationToken).ConfigureAwait(false);
-        await work.PutStatusAsync(status with {
+        var reportedNow = status with {
             SoftwareVersion = report.SoftwareVersion ?? status.SoftwareVersion,
             HardwareModel = report.HardwareModel ?? status.HardwareModel,
             ProtocolVersion = report.ProtocolVersion ?? status.ProtocolVersion,
             RestartReason = report.RestartReason ?? status.RestartReason
-        }, document, now, cancellationToken).ConfigureAwait(false);
+        };
+        await work.PutStatusAsync(reportedNow, document, now, cancellationToken).ConfigureAwait(false);
+        // Its return, if it was offline, is announced where the contact is written.
+        if (document is not null || reportedNow.SoftwareVersion != status.SoftwareVersion
+                                 || reportedNow.HardwareModel != status.HardwareModel
+                                 || reportedNow.ProtocolVersion != status.ProtocolVersion)
+            work.Announce(DeviceChange.Of(device with { Status = reportedNow }, kinds));
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new DeviceReportReceipt { DroppedEntries = dropped };
     }

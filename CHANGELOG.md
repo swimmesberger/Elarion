@@ -25,6 +25,16 @@ minor releases may include breaking changes.
   `DeviceWentOffline` and `DeviceCameBack`. An outage of the server marks nobody. The list also narrows by presence,
   software version and a text. During a rolling deployment a node of the earlier version notes no contacts, so a device that
   moves to one can be marked offline until that node is gone.
+- **Operators work with devices without handlers of yours** (`Elarion.Devices`, spec 0112): the package has the module
+  `Devices` with the operations `devices.list`, `.get`, `.history`, `.create`, `.rename`, `.assignKind`, `.issueCode`,
+  `.revokeCodes`, `.block`, `.unblock` and `.retire`, the permission sets `devices:read` and `devices:operate`, and the client
+  event `devices.changed`. No role holds the permissions until the host grants them, and no device can call the operations,
+  whatever it is granted. A host that references the package has the module now, and does not start without a device store:
+  register one, or name `Devices` in `[assembly: SwitchableModules(…)]` and set `Modules:Devices:Enabled` to `false`.
+  The enums `DeviceState`, `DevicePresence`, `DeviceHistorySource` and `DeviceCredentialKind` are written to JSON by name.
+- **A client event can require a policy** (`Elarion.ClientEvents`, `Elarion.Generators`): `[RequirePolicy("…")]` on an
+  `IClientEvent` contract, or `RequirePolicy("…")` on the topic options, is checked when a client subscribes, together with
+  the permissions and roles. It had no effect on a contract before.
 - **A device signs in on every endpoint** (`Elarion.Devices.AspNetCore`, new, spec 0111, ADR-0269): `AddElarionDevices()` is
   the authentication scheme for `Authorization: Bearer {deviceId}.{token}`, on operations, uploads, downloads and WebSocket
   upgrades. It leaves other bearer credentials to other schemes, and `ForwardWithoutCredentialTo` lets people and devices call the

@@ -42,6 +42,7 @@ internal sealed partial class DeviceService(
         if (!await work.InsertAsync(device, cancellationToken).ConfigureAwait(false)) return DeviceErrors.IdTaken;
         await NoteAsync(work, device.Id, DeviceHistoryKinds.Created, device.CreatedAt, null, cancellationToken)
             .ConfigureAwait(false);
+        work.Announce(DeviceChange.Of(device, kinds));
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
         return device.ToDevice(kinds);
     }
@@ -111,6 +112,7 @@ internal sealed partial class DeviceService(
             Status = await WatchAsync(work, deviceId, now, null, cancellationToken).ConfigureAwait(false)
         };
         await NoteAsync(work, deviceId, DeviceHistoryKinds.Retired, now, null, cancellationToken).ConfigureAwait(false);
+        work.Announce(DeviceChange.Of(device, kinds));
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
         return device.ToDevice(kinds);
     }
@@ -226,6 +228,7 @@ internal sealed partial class DeviceService(
         };
         if (holder is null && await work.InsertAsync(imported, cancellationToken).ConfigureAwait(false)) {
             await NoteAsync(work, imported.Id, DeviceHistoryKinds.Created, now, null, cancellationToken).ConfigureAwait(false);
+            work.Announce(DeviceChange.Of(imported, kinds));
             await work.CommitAsync(cancellationToken).ConfigureAwait(false);
             return imported.ToDevice(kinds);
         }
@@ -243,6 +246,7 @@ internal sealed partial class DeviceService(
         await NoteAsync(work, existing.Id, DeviceHistoryKinds.Created, now, null, cancellationToken).ConfigureAwait(false);
         await work.UpdateAsync(existing, cancellationToken).ConfigureAwait(false);
         await work.DeleteCodesAsync(existing.Id, null, now, cancellationToken).ConfigureAwait(false);
+        work.Announce(DeviceChange.Of(existing, kinds));
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
         return existing.ToDevice(kinds);
     }
@@ -305,6 +309,7 @@ internal sealed partial class DeviceService(
         await work.UseCodeAsync(code with {
             ExpiresAt = now, PairedDeviceId = device.Id, UsedTokenHash = sentHash, RepeatUntil = code.ExpiresAt
         }, cancellationToken).ConfigureAwait(false);
+        work.Announce(DeviceChange.Of(device, kinds));
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new DevicePairing {
             Device = device.ToDevice(kinds), IssuedForDeviceId = code.DeviceId, Token = madeToken,
@@ -373,6 +378,7 @@ internal sealed partial class DeviceService(
         if (noted is not null)
             await NoteAsync(work, deviceId, noted, now, noted == DeviceHistoryKinds.Renamed ? device.Name : null,
                 cancellationToken).ConfigureAwait(false);
+        work.Announce(DeviceChange.Of(result, kinds));
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
         return result.ToDevice(kinds);
     }

@@ -54,33 +54,36 @@ internal static class CompiledWebApplication {
     /// <param name="composition">The expression on <c>elarion</c> the host passes to <c>AddElarion</c>.</param>
     /// <param name="preamble">The host's assembly attributes, for example <c>[assembly: SwitchableModules("Reports")]</c>.</param>
     /// <param name="pipeline">The host's statements after <c>builder.Build()</c>, on <c>app</c>.</param>
+    /// <param name="devices">Whether the host references <c>Elarion.Devices</c>, whose module needs a device store.</param>
     public static Func<Action<WebApplicationBuilder>, WebApplication> Compile(
         string name, string moduleSource, string composition = DefaultComposition, string preamble = "",
-        string pipeline = DefaultPipeline) {
-        var (_, image) = CompileAssembly(name + ".Modules", moduleSource, OutputKind.DynamicallyLinkedLibrary, []);
+        string pipeline = DefaultPipeline, bool devices = false) {
+        var (_, image) = CompileAssembly(name + ".Modules", moduleSource, OutputKind.DynamicallyLinkedLibrary, [], devices);
         var hostSource = HostSource
             .Replace("PREAMBLE", preamble, StringComparison.Ordinal)
             .Replace("COMPOSITION", composition, StringComparison.Ordinal)
             .Replace("PIPELINE", pipeline, StringComparison.Ordinal);
-        var (host, _) = CompileAssembly(name + ".Host", hostSource, OutputKind.ConsoleApplication, [image]);
+        var (host, _) = CompileAssembly(name + ".Host", hostSource, OutputKind.ConsoleApplication, [image], devices);
         var build = host.GetType("Compiled.Host.Host")!.GetMethod("Build")!;
         return build.CreateDelegate<Func<Action<WebApplicationBuilder>, WebApplication>>();
     }
 
     private static (Assembly Assembly, MetadataReference Reference) CompileAssembly(
-        string name, string source, OutputKind kind, MetadataReference[] references) {
+        string name, string source, OutputKind kind, MetadataReference[] references, bool devices) {
         var ct = TestContext.Current.CancellationToken;
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         // Without Elarion.Jobs: the host names no SQL database, and a host that referenced the package would compose its
         // module Jobs, which refuses to start without the job store (spec 0082). Without Elarion.Workflows, which carries
         // a part of that module (spec 0083) and needs the module composed. Without Elarion.DurableObjects, which brings the
         // job store, and without the tests' fixture modules, whose durable objects refuse a host without PostgreSQL
-        // (spec 0074, FR-028).
+        // (spec 0074, FR-028). Without the devices' packages unless the host is about them: their module refuses a host
+        // without a device store (spec 0112, FR-038).
         var platform = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator)
             .Distinct(StringComparer.Ordinal)
-            .Where(static path => Path.GetFileName(path) is not ("Elarion.Jobs.dll" or "Elarion.Workflows.dll"
-                or "Elarion.DurableObjects.dll" or "Elarion.Tests.Fixtures.dll"))
+            .Where(path => Path.GetFileName(path) is not ("Elarion.Jobs.dll" or "Elarion.Workflows.dll"
+                or "Elarion.DurableObjects.dll" or "Elarion.Tests.Fixtures.dll")
+                && (devices || !Path.GetFileName(path).StartsWith("Elarion.Devices.", StringComparison.Ordinal)))
             .Select(static path => (MetadataReference)SharedMetadataReferences.FromFile(path));
         var compilation = CSharpCompilation.Create(
             name,

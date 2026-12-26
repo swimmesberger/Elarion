@@ -308,6 +308,8 @@ internal sealed partial record DevicePresenceChange {
 
     public required string Name { get; init; }
 
+    public string? TenantId { get; init; }
+
     public required DateTimeOffset LastSeenAt { get; init; }
 
     public DateTimeOffset? OfflineSince { get; init; }
@@ -323,4 +325,11 @@ internal sealed partial record DeviceTenantRow {
 
     /// <summary>Whether it is marked offline.</summary>
     public required bool Marked { get; init; }
+
+    /// <summary>Whether its contact was written and is the first since it was paired, imported or unblocked.</summary>
+    public required bool First { get; init; }
+
+    public required string Kind { get; init; }
+
+    public required short State { get; init; }
 }

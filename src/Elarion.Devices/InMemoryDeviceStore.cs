@@ -6,7 +6,7 @@ namespace Elarion.Devices;
 /// The devices in memory, for tests and single-node demos: one call after the other, each complete, none in a unit of work,
 /// and all of them gone with the process.
 /// </summary>
-internal sealed class InMemoryDeviceStore(DeviceKinds kinds) : IDeviceStore, IDeviceCredentialStore, IDevicePresenceStore,
+internal sealed class InMemoryDeviceStore(DeviceKinds kinds, DeviceChangeFeed feed) : IDeviceStore, IDeviceCredentialStore, IDevicePresenceStore,
     IDisposable {
     private readonly Dictionary<string, DeviceCodeEntry> _codes = new(StringComparer.Ordinal);
     private readonly SortedDictionary<string, DeviceEntry> _devices = new(StringComparer.Ordinal);
@@ -15,6 +15,7 @@ internal sealed class InMemoryDeviceStore(DeviceKinds kinds) : IDeviceStore, IDe
     private readonly Dictionary<string, DeviceStatusEntry> _statuses = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Json, DateTimeOffset At)> _documents = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _turn = new(1, 1);
+    private readonly DeviceChangeFeed _feed = feed;
     private long _lastEntry;
 
     public async ValueTask<IDeviceWork> BeginAsync(CancellationToken cancellationToken) {
@@ -64,6 +65,7 @@ internal sealed class InMemoryDeviceStore(DeviceKinds kinds) : IDeviceStore, IDe
         await using var work = await BeginAsync(cancellationToken).ConfigureAwait(false);
         foreach (var contact in contacts) {
             if (!_devices.ContainsKey(contact.DeviceId)) continue;
+            var before = kinds.PresenceOf(Find(contact.DeviceId)!);
             var status = StatusOf(contact.DeviceId);
             var at = contact.At.AddTicks(-(contact.At.Ticks % TimeSpan.TicksPerMicrosecond));
             var back = status.OfflineSince is { } since && at > since - DevicePresenceService.Margin;
@@ -72,6 +74,8 @@ internal sealed class InMemoryDeviceStore(DeviceKinds kinds) : IDeviceStore, IDe
                 OfflineSince = back ? null : status.OfflineSince
             };
             if (back) Note(new DeviceHistoryDraft { DeviceId = contact.DeviceId, Kind = DeviceHistoryKinds.CameBack, At = at });
+            var change = DeviceChange.Of(Find(contact.DeviceId)!, kinds);
+            if (change.Presence != before) _feed.Changed(change);
         }
 
         return new HashSet<string>();
@@ -88,6 +92,7 @@ internal sealed class InMemoryDeviceStore(DeviceKinds kinds) : IDeviceStore, IDe
                                               > limit.OfflineAfter) {
                     _statuses[device.Id] = status with { OfflineSince = now };
                     Note(new DeviceHistoryDraft { DeviceId = device.Id, Kind = DeviceHistoryKinds.WentOffline, At = now });
+                    _feed.Changed(DeviceChange.Of(Find(device.Id)!, kinds));
                 }
     }
 
@@ -104,6 +109,7 @@ internal sealed class InMemoryDeviceStore(DeviceKinds kinds) : IDeviceStore, IDe
             Note(new DeviceHistoryDraft {
                 DeviceId = deviceId, Kind = DeviceHistoryKinds.Refused, At = at, Message = knownDeviceId
             });
+            _feed.Changed(DeviceChange.Of(Find(deviceId)!, kinds));
         }
     }
 
@@ -151,6 +157,7 @@ internal sealed class InMemoryDeviceStore(DeviceKinds kinds) : IDeviceStore, IDe
     // Holds the one turn there is, so its locks are nothing. A rule checks first and writes last, so there is nothing to
     // roll back.
     private sealed class Work(InMemoryDeviceStore store) : IDeviceWork {
+        private readonly List<DeviceChange> _changes = [];
         private int _ended;
 
         public ValueTask<DeviceEntry?> FindAsync(string deviceId, CancellationToken cancellationToken) {
@@ -263,7 +270,12 @@ internal sealed class InMemoryDeviceStore(DeviceKinds kinds) : IDeviceStore, IDe
             return ValueTask.CompletedTask;
         }
 
+        public void Announce(DeviceChange change) {
+            _changes.Add(change);
+        }
+
         public ValueTask CommitAsync(CancellationToken cancellationToken) {
+            foreach (var change in _changes) store._feed.Changed(change);
             return ValueTask.CompletedTask;
         }
 
