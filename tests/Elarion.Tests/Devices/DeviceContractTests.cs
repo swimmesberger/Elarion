@@ -31,7 +31,7 @@ public abstract class DeviceContractTests {
         var created = (await caller.Devices.CreateAsync(new DeviceCreateOptions { Kind = Kind, Name = "North 3" }, Ct)).Value;
 
         created.State.Should().Be(DeviceState.Pending);
-        created.CreatedAt.Should().Be(caller.Time.GetUtcNow());
+        created.CreatedAt.Should().Be(caller.Now);
         created.PairedAt.Should().BeNull();
         created.HardwareId.Should().BeNull();
         created.NeedsKind.Should().BeFalse();
@@ -192,7 +192,7 @@ public abstract class DeviceContractTests {
         paired.Adopted.Should().BeFalse();
         paired.IssuedForDeviceId.Should().Be(device.Id);
         paired.Device.Should().Be(device with {
-            State = DeviceState.Active, PairedAt = caller.Time.GetUtcNow(), HardwareId = "7C:DF:A1:00:11:22 " + device.Id[..8]
+            State = DeviceState.Active, PairedAt = caller.Now, HardwareId = "7C:DF:A1:00:11:22 " + device.Id[..8]
         });
         (await caller.Devices.FindAsync(device.Id, Ct)).Should().Be(paired.Device);
         var match = await caller.Credentials.VerifyTokenAsync(device.Id, token, Ct);
@@ -220,7 +220,7 @@ public abstract class DeviceContractTests {
         var code = await caller.IssueAsync(device.Id);
         code.Code.Should().HaveLength(8);
         code.Code.ToCharArray().Should().OnlyContain(static ch => DeviceOptions.DefaultCodeAlphabet.Contains(ch));
-        code.ExpiresAt.Should().Be(caller.Time.GetUtcNow() + TimeSpan.FromMinutes(10));
+        code.ExpiresAt.Should().Be(caller.Now + TimeSpan.FromMinutes(10));
 
         var typed = $" {code.Code[..4].ToLowerInvariant()}-{code.Code[4..]}. ";
 
@@ -482,7 +482,7 @@ public abstract class DeviceContractTests {
         (await caller.SignsInAsync(known.Id, knownToken)).Should().BeTrue();
         var read = (await caller.Devices.FindAsync(created.Id, Ct))!;
         read.State.Should().Be(DeviceState.Pending);
-        read.Refusal.Should().Be(new DeviceRefusal { At = caller.Time.GetUtcNow(), KnownDeviceId = known.Id });
+        read.Refusal.Should().Be(new DeviceRefusal { At = caller.Now, KnownDeviceId = known.Id });
 
         var paired = await caller.Devices.PairAsync(new DevicePairingRequest { Code = code.Code, HardwareId = NewChip() }, Ct);
         paired.Value.Device.Refusal.Should().BeNull("the code stayed valid, and the next pairing clears the refusal");
@@ -718,6 +718,18 @@ public abstract class DeviceContractTests {
     }
 }
 
+/// <summary>The clock of the device tests.</summary>
+internal static class DeviceClock {
+    /// <summary>
+    /// A clock that never shows whole microseconds, as on Linux and Windows. The system clock of macOS does, so a test
+    /// that forgets that a device's times are as exact as PostgreSQL stores them would fail only on the other two.
+    /// </summary>
+    public static FakeTimeProvider Create() {
+        var now = DateTimeOffset.UtcNow;
+        return new FakeTimeProvider(now.AddTicks(7 - now.Ticks % TimeSpan.TicksPerMicrosecond));
+    }
+}
+
 /// <summary>One caller of <see cref="IDevices"/>: a scope, in a tenant or in none.</summary>
 internal sealed class DeviceCaller : IAsyncDisposable {
     private readonly AsyncServiceScope _scope;
@@ -736,6 +748,14 @@ internal sealed class DeviceCaller : IAsyncDisposable {
     public IDeviceCredentials Credentials => Services.GetRequiredService<IDeviceCredentials>();
 
     public FakeTimeProvider Time => (FakeTimeProvider)Services.GetRequiredService<TimeProvider>();
+
+    /// <summary>The time a device call records now: the clock's, in whole microseconds, as PostgreSQL stores it.</summary>
+    public DateTimeOffset Now {
+        get {
+            var now = Time.GetUtcNow();
+            return now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
+        }
+    }
 
     public async Task<Device> CreateAsync(string kind = "greenhouse.valve") {
         return (await Devices.CreateAsync(new DeviceCreateOptions { Kind = kind, Name = "North 3" }, Ct)).Value;
@@ -788,7 +808,7 @@ internal sealed class DeviceCaller : IAsyncDisposable {
 /// <summary>The contract in memory.</summary>
 public sealed class InMemoryDeviceTests : DeviceContractTests, IAsyncDisposable {
     private readonly ServiceProvider _services = new ServiceCollection()
-        .AddSingleton<TimeProvider>(new FakeTimeProvider(DateTimeOffset.UtcNow))
+        .AddSingleton<TimeProvider>(DeviceClock.Create())
         .AddSingleton<ITenantResolver, NoTenantResolver>()
         .AddElarionTenantScoping()
         .AddElarionInMemoryDevices(static options => options.AllowDeviceKeys = true)

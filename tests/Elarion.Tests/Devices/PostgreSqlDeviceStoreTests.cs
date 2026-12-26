@@ -413,7 +413,7 @@ public sealed class TenantStoreDeviceTests(PostgreSqlMigrationsFixture fixture)
         await using var host = TenantHost.Create(services => {
             services.AddLogging();
             services.AddElarionPostgreSqlTenantStores(catalog);
-            services.AddSingleton<TimeProvider>(new FakeTimeProvider(DateTimeOffset.UtcNow));
+            services.AddSingleton<TimeProvider>(DeviceClock.Create());
             services.AddElarionPostgreSqlDevices();
         });
         await host.MigrateAsync(Ct);
@@ -445,7 +445,7 @@ public sealed class PostgreSqlDevicesFixture : PostgreSqlStoreFixture {
     private readonly IColumnProtector _protector = ProtectionTestKeys.Ephemeral();
 
     protected override void AddStore(IServiceCollection services) {
-        services.AddSingleton<TimeProvider>(new FakeTimeProvider(DateTimeOffset.UtcNow));
+        services.AddSingleton<TimeProvider>(DeviceClock.Create());
         services.AddSingleton<ITenantResolver, NoTenantResolver>();
         services.AddElarionTenantScoping();
         services.AddElarionPostgreSqlDevices(static options => options.AllowDeviceKeys = true);

@@ -197,7 +197,7 @@ public sealed class DeviceAuthenticationTests {
             builder.WebHost.UseTestServer();
             builder.Services.AddRouting();
             builder.Services.AddLogging(static logging => logging.SetMinimumLevel(LogLevel.Trace));
-            builder.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(DateTimeOffset.UtcNow));
+            builder.Services.AddSingleton<TimeProvider>(DeviceClock.Create());
             builder.Services.AddElarionInMemoryDevices();
             services?.Invoke(builder.Services);
             builder.Services.AddAuthorization();
