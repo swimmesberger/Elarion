@@ -1,11 +1,14 @@
 // The command form and its fields, over useCommandForm: client validation from the generated request schema, the
 // server's validation messages on their fields, required marks from nullability, and the submit state.
-import {createContext, useContext, useId, type ChangeEvent, type ComponentProps, type ReactNode} from "react"
+import {createContext, useContext, type ChangeEvent, type ComponentProps, type ReactNode} from "react"
 import type {CommandFormHandle, FieldBinding} from "@swimmesberger/elarion-ui-headless/react"
 import {useLabels} from "@swimmesberger/elarion-ui-headless/react"
 import {cn} from "../lib/cn.js"
+import {Alert} from "../primitives/alert.js"
 import {Button} from "../primitives/button.js"
-import {Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea} from "../primitives/form-controls.js"
+import {Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea} from "../primitives/form-controls.js"
+import {SecretInput, type SecretInputProps} from "../primitives/secret-input.js"
+import {FieldLayout, type FieldControlProps} from "./field.js"
 
 const FormContext = createContext<CommandFormHandle<unknown> | null>(null)
 
@@ -68,20 +71,16 @@ export function FormErrors({className}: { readonly className?: string }) {
   const form = useFormHandle()
   if (form.formErrors.length === 0) return null
   return (
-    <div role="alert" className={cn("rounded-md border border-destructive/50 px-3 py-2 text-sm text-destructive", className)}>
+    <Alert role="alert" variant="destructive" className={className}>
       {form.formErrors.map((message) => <p key={message}>{message}</p>)}
-    </div>
+    </Alert>
   )
 }
 
-/** What a field's control binds: ids and ARIA for the label, the message and requiredness. */
-export interface FieldControl {
-  readonly id: string
+/** What a form field's control binds: the wiring to the label and the message, and the member it stands for. */
+export interface FieldControl extends FieldControlProps {
   readonly name: string
   readonly required: boolean
-  readonly "aria-invalid": boolean
-  readonly "aria-required": boolean
-  readonly "aria-describedby": string | undefined
 }
 
 /** The props of {@link FormField}. */
@@ -98,35 +97,21 @@ export interface FormFieldProps {
 
 /** A labelled field with its message; the control is the child. */
 export function FormField({name, label, description, children, className}: FormFieldProps) {
-  const form = useFormHandle()
-  const labels = useLabels()
-  const id = useId()
-  const field = form.field(name)
-  const messageId = `${id}-message`
-  const descriptionId = `${id}-description`
-  const describedBy = [description !== undefined ? descriptionId : undefined, field.error !== undefined ? messageId : undefined]
-    .filter((part) => part !== undefined)
-    .join(" ")
-  const control: FieldControl = {
-    id,
-    name,
-    required: field.required,
-    "aria-invalid": field.invalid,
-    "aria-required": field.required,
-    "aria-describedby": describedBy === "" ? undefined : describedBy,
-  }
+  const field = useFormHandle().field(name)
   return (
-    <div data-slot="form-field" data-invalid={field.invalid || undefined} className={cn("grid gap-2", className)}>
-      <Label htmlFor={id} className={field.invalid ? "text-destructive" : undefined}>
-        {labels.t(label)}
-        {field.required && (
-          <span className="text-destructive" title={labels.t("elarion.form.required")} aria-hidden>*</span>
-        )}
-      </Label>
-      {children(field, control)}
-      {description !== undefined && <p id={descriptionId} className="text-sm text-muted-foreground">{description}</p>}
-      {field.error !== undefined && <p id={messageId} className="text-sm text-destructive">{field.error}</p>}
-    </div>
+    <FieldLayout
+      data-slot="form-field"
+      label={label}
+      description={description}
+      error={field.error}
+      invalid={field.invalid}
+      required={field.required}
+      // The form shows the messages of many fields at once, and while the person moves on.
+      announceError={false}
+      className={className}
+    >
+      {(control) => children(field, {...control, name, required: field.required})}
+    </FieldLayout>
   )
 }
 
@@ -139,6 +124,13 @@ function textOf(value: unknown): string {
 function inputProps(field: FieldBinding, control: FieldControl) {
   const {required: _required, ...rest} = control
   return {...rest, onBlur: field.onBlur}
+}
+
+// An emptied optional text is no value, which a nullable member takes; a required one stays "" so its message says it is
+// missing.
+function changeText(field: FieldBinding) {
+  return (event: ChangeEvent<HTMLInputElement>) =>
+    field.onChange(event.target.value === "" && !field.required ? undefined : event.target.value)
 }
 
 /** A text field. */
@@ -156,10 +148,26 @@ export function TextField({type = "text", placeholder, autoComplete, ...props}: 
           placeholder={placeholder}
           autoComplete={autoComplete}
           value={textOf(field.value)}
-          // An emptied optional text is no value, which a nullable member takes; a required one stays "" so its
-          // message says it is missing.
-          onChange={(event: ChangeEvent<HTMLInputElement>) =>
-            field.onChange(event.target.value === "" && !field.required ? undefined : event.target.value)}
+          onChange={changeText(field)}
+        />
+      )}
+    </FormField>
+  )
+}
+
+/** A field for a secret: hidden until the person asks to see it. */
+export function SecretField({placeholder, autoComplete, copy, ...props}: Omit<FormFieldProps, "children">
+  & Pick<SecretInputProps, "placeholder" | "autoComplete" | "copy">) {
+  return (
+    <FormField {...props}>
+      {(field, control) => (
+        <SecretInput
+          {...inputProps(field, control)}
+          placeholder={placeholder}
+          autoComplete={autoComplete}
+          copy={copy}
+          value={textOf(field.value)}
+          onChange={changeText(field)}
         />
       )}
     </FormField>

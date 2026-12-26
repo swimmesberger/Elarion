@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.Text;
 namespace Elarion.Generators;
 
 /// <summary>
-/// Registers the classes with <c>[DeviceKind]</c> (spec 0112, FR-001 to FR-003): one <c>DeviceKindDescriptor</c> per kind,
+/// Registers the classes with <c>[DeviceKind]</c> (spec 0120, FR-001 to FR-003): one <c>DeviceKindDescriptor</c> per kind,
 /// as content of its module, so a kind is declared only while its module is switched on. A declaration that cannot be used
 /// is <c>ELDEV001</c>; two assemblies that declare one kind are refused at the host's start.
 /// </summary>

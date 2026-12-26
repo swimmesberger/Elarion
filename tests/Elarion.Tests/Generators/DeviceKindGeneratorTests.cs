@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Elarion.Tests.Generators;
 
-/// <summary><c>[DeviceKind]</c> (spec 0112, FR-001, FR-002): a kind is registered with its module, or is <c>ELDEV001</c>.</summary>
+/// <summary><c>[DeviceKind]</c> (spec 0120, FR-001, FR-002): a kind is registered with its module, or is <c>ELDEV001</c>.</summary>
 public sealed class DeviceKindGeneratorTests {
     private const string Preamble =
         """
@@ -27,7 +27,7 @@ public sealed class DeviceKindGeneratorTests {
         """;
 
     [Fact]
-    public void Spec0112_FR001_AKind_IsRegisteredWithItsModule() {
+    public void Spec0120_FR001_AKind_IsRegisteredWithItsModule() {
         var result = Run(Preamble + """
                 [DeviceKind("greenhouse.valve", OfflineAfter = "3m")]
                 public sealed class Valve : IDeviceKind<ValveStatus>;
@@ -58,7 +58,7 @@ public sealed class DeviceKindGeneratorTests {
     [InlineData("a", ", OfflineAfter = \"91d\"", "IDeviceKind<ValveStatus>", "between one minute and 90 days")]
     [InlineData("a", "", "IDisposable", "does not implement IDeviceKind<TStatus>")]
     [InlineData("a", "", "IDeviceKind<ValveStatus>, IDeviceKind<MeterStatus>", "more than once")]
-    public void Spec0112_FR002_ADeclarationThatCannotBeUsed_IsReported(string name, string more, string contract, string reason) {
+    public void Spec0120_FR002_ADeclarationThatCannotBeUsed_IsReported(string name, string more, string contract, string reason) {
         var body = contract == "IDisposable" ? " { public void Dispose() { } }" : ";";
         var result = Run(Preamble + $$"""
                 [DeviceKind("{{name}}"{{more}})]
@@ -75,7 +75,7 @@ public sealed class DeviceKindGeneratorTests {
     [Theory]
     [InlineData("public sealed class Valve<T> : IDeviceKind<ValveStatus>;", "type parameters")]
     [InlineData("public static class Outer { private sealed class Valve : IDeviceKind<ValveStatus>; }", "private")]
-    public void Spec0112_FR002_AClassTheRegistrationCannotName_IsReported(string type, string reason) {
+    public void Spec0120_FR002_AClassTheRegistrationCannotName_IsReported(string type, string reason) {
         var source = type.Contains("private") ? type.Replace("private sealed", "[DeviceKind(\"a\")] private sealed")
             : "[DeviceKind(\"a\")] " + type;
 
@@ -84,7 +84,7 @@ public sealed class DeviceKindGeneratorTests {
     }
 
     [Fact]
-    public void Spec0112_FR002_TwoDeclarationsOfOneKind_AreBothReported() {
+    public void Spec0120_FR002_TwoDeclarationsOfOneKind_AreBothReported() {
         var result = Run(Preamble + """
                 [DeviceKind("a")] public sealed class One : IDeviceKind<ValveStatus>;
                 [DeviceKind("a")] public sealed class Two : IDeviceKind<ValveStatus>;
@@ -96,7 +96,7 @@ public sealed class DeviceKindGeneratorTests {
     }
 
     [Fact]
-    public void Spec0112_FR001_AKindInNoModule_IsReported() {
+    public void Spec0120_FR001_AKindInNoModule_IsReported() {
         var result = Run(Preamble + """
             }
             namespace Elsewhere {

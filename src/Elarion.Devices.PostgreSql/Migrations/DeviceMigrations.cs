@@ -150,7 +150,7 @@ internal sealed class DevicesTableMigration : ICodeMigration {
 }
 
 /// <summary>
-/// Version 4 of the device stream (spec 0112, ADR-0270): the contacts and reports of devices, and their history. It adds no
+/// Version 4 of the device stream (spec 0120, ADR-0270): the contacts and reports of devices, and their history. It adds no
 /// rows, so nobody knows whether a device is there until its next contact.
 /// </summary>
 internal sealed class DeviceStatusTablesMigration : ICodeMigration {

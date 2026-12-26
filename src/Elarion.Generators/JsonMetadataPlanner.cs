@@ -194,7 +194,7 @@ internal sealed class JsonMetadataPlanner {
                             yield return new Root(signal.TypeArguments[0], "signal value", field, true);
             }
 
-            // What a device of the kind reports is stored as JSON (spec 0112), so it is checked like the state of an actor.
+            // What a device of the kind reports is stored as JSON (spec 0120), so it is checked like the state of an actor.
             if (_deviceKindAttribute is not null && HasAttribute(type, _deviceKindAttribute))
                 foreach (var contract in type.AllInterfaces)
                     if (DeviceKindGenerator.IsKindInterface(contract))

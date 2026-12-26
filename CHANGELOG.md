@@ -9,6 +9,40 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A copy button, a segmented control and a field without a form** (`@swimmesberger/elarion-ui`,
+  `@swimmesberger/elarion-ui-headless`, spec 0112). `CopyButton` copies a text, shows whether it worked and tells a screen
+  reader, also on a page under plain `http` and in a dialog there; `copyText` does it for a control of your own.
+  `SegmentedControl` picks one of a few visible choices, typed by their values, as radio buttons. `Field` gives a control
+  the label, description, error and ARIA wiring of `FormField` without a `CommandForm`. `ErrorState` offers its support
+  reference for copying.
+- **A confirmation runs its action** (`@swimmesberger/elarion-ui`, spec 0112). `useConfirmDialog`'s
+  `confirm(request, action)`, and `ConfirmDialog` with an `onConfirm` that returns a promise, stay open and blocked while the
+  action runs, close when it succeeds and show the error when it fails. The request also takes a description of any nodes,
+  `content` between the description and the buttons, and `requiredText`, which the person has to type; `confirmDisabled` holds
+  the button back. The focus returns to where it was when the dialog closes.
+- **`PageHeader` has places for `back`, `icon`, `status` and `meta`** (`@swimmesberger/elarion-ui`, spec 0112). Its actions wrap
+  on a phone, and a long title breaks instead of widening the page.
+- **Success and warning have a tone** (`@swimmesberger/elarion-ui`, spec 0114, ADR-0271). `theme.css` defines `--success` and
+  `--warning` for light and dark, and `Badge` has a variant for each. An application with tokens of these names keeps its
+  values.
+- **Alerts, relative times, facts and progress** (`@swimmesberger/elarion-ui`, `@swimmesberger/elarion-ui-headless`, spec
+  0114). `Alert` is a message in the page, with an icon per variant, an action and a close button. `RelativeTime`, and the
+  column `c.relativeTime(…)`, say "5 minutes ago" with the exact time beside it and stay right while the page is open;
+  `labels.formatRelativeTime` and `useNow` do it for a text of your own. `Facts` and `Fact` list labelled values, and
+  `Progress` is a bar that needs a name.
+- **`ErrorState` has a compact form and a `message`** (`@swimmesberger/elarion-ui`, spec 0114): a line or two beside other
+  content, for the failure of an action outside a form, and a text of the page's own instead of the one for the error's
+  kind. `classifyError` answers a classified error with itself.
+- **A closed action says why** (`@swimmesberger/elarion-ui`, `@swimmesberger/elarion-ui-headless`, spec 0115). `GatedButton`
+  stays in its place when the caller may not call its method and names the missing permission, also by touch and keyboard.
+  `DataTable` still hides such row actions; `refusedActions="explain"` shows them closed, and an action's `refusal` closes it
+  on the rows that refuse it. Label a permission with `permission.<name>`. `refusalText` gives the text to other controls.
+- **Bulk actions on a table's selection** (`@swimmesberger/elarion-ui`, spec 0115). `bulkActions` on `DataTable` make the rows
+  selectable and show a bar with the count and the actions. It waits for a promise and clears the selection when it succeeded.
+- **Notifications, query states and secrets** (`@swimmesberger/elarion-ui`, spec 0115). `useToaster` gives the shell its
+  `notify` and shows the notifications, so an application needs no toast library for them. `QueryState` shows a query that
+  loads, failed or has data, and keeps the data when a later query fails. `SecretInput` and `SecretField` hide a value until
+  the person asks to see it, and copy it without showing it.
 - **A device is a row Elarion knows** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`, spec 0111, ADR-0269). `IDevices`
   creates, lists, renames, blocks, unblocks and retires devices, each with an id, a kind and a name, in the caller's unit
   of work. A code pairs a device in one transaction with the application's own rows, and a device that made its own token
@@ -17,7 +51,7 @@ minor releases may include breaking changes.
   that is already a device is refused, and the operator reads which one it is, or issues a code with `AdoptKnownHardware`
   that pairs it as that device. Handlers read the calling device with `ICurrentUser.GetDeviceId()` and `GetDeviceKind()`,
   and permissions can be granted to its roles, `device` and `device:{kind}`.
-- **What a device last said, and whether it is still there** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`, spec 0112,
+- **What a device last said, and whether it is still there** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`, spec 0120,
   ADR-0270). `[DeviceKind("greenhouse.valve", OfflineAfter = "3m")]` on a class that implements `IDeviceKind<TStatus>` declares
   a kind of device, the type of its status and how long it may be silent. `IDevices.ReportAsync` takes the versions a device runs, its
   uptime, its status and what happened to it; `GetStatusAsync<TStatus>` and `ListHistoryAsync` read them back. `Device` has
@@ -1715,6 +1749,14 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **`Labels` has `formatRelativeTime`** (`@swimmesberger/elarion-ui-headless`, spec 0114) **[BREAKING]**. What users must do:
+  nothing with `createLabels`; an application that implements the interface itself adds the method. `ErrorState` now shows
+  nothing for `undefined` and `null`, and the messages of a `CommandForm` that belong to no field show in an `Alert`.
+- **`ConfirmDialog` waits for a promise, and a per-item decision is answered with radio buttons**
+  (`@swimmesberger/elarion-ui`, spec 0112) **[BREAKING]**. An `onConfirm` that returns a promise used to close the dialog at once;
+  it now closes when the promise succeeds. What users must do: return nothing from `onConfirm` where the dialog should not
+  wait. Tests that press an option of a per-item `DecisionDialog` find it as a `radio` in the group named by its item, not as
+  a `button`.
 - **Devices take the place of the device pairing services** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`,
   spec 0111, ADR-0269) **[BREAKING]**. The migration makes a device of every stored key and every outstanding
   code; no device is paired again.
@@ -1740,7 +1782,7 @@ minor releases may include breaking changes.
   `IClientConnectionProtocol.OnClosedAsync(connection, ClientConnectionEnd end, ct)` for `(connection, Exception? reason, ct)`,
   where `end.Failure` is the former `reason`; `IClientConnectionObserver.OnDisconnectedAsync(connection, end, ct)`;
   `IClientConnectionRegistry.UnregisterAsync(id, end, ct)`. A sink of your own implements `CloseAsync`, and `LastHeardAt`: when
-  the server last had a sign of the client (spec 0112).
+  the server last had a sign of the client (spec 0120).
   `WebSocketClientConnection.CloseAsync(ct)` and `TcpClientConnection.CloseAsync()` are now `CloseAsync(reason, ct)`.
   An `IClientConnectionRegistry` of your own implements `RegisterAsync(connection, ClientConnectionRegistration, ct)`. In
   tests, `SimulatedClientConnection.Close()` is `CloseAsync()`, and `AwaitableConnectionObserver.Disconnected` completes with

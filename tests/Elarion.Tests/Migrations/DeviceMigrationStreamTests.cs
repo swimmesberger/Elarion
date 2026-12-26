@@ -143,7 +143,7 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
         var devices = (await caller.Devices.ListAsync(cancellationToken: Ct)).Items;
         devices.Should().HaveCount(21).And.OnlyContain(static device =>
             device.NeedsKind && device.Kind == Device.UnassignedKind && device.Name == device.Id
-            && device.LastSeenAt == null && device.Presence == DevicePresence.Unknown); // spec 0112, FR-040
+            && device.LastSeenAt == null && device.Presence == DevicePresence.Unknown); // spec 0120, FR-040
         devices.Where(static device => device.State == DeviceState.Pending).Should().ContainSingle()
             .Which.Id.Should().Be("waiting");
         foreach (var (id, key) in keys) (await caller.SignsInWithKeyAsync(id, key)).Should().BeTrue();

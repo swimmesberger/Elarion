@@ -2,17 +2,18 @@
 // command and the saved state as formatted JSON, and retry and cancel with their outcomes. The job is a query under
 // `["jobs.get", {id}]`, the key the generated invalidations of retry and cancel name and the key a later subscription
 // to the job's client events touches (follow.ts).
-import {useState, type ReactNode} from "react"
+import {useState} from "react"
 import {useQuery} from "@tanstack/react-query"
 import {RefreshCw} from "lucide-react"
-import {Button, ErrorState, PageHeader, Skeleton, cn} from "@swimmesberger/elarion-ui"
-import {classifyError} from "@swimmesberger/elarion-ui-headless"
+import {Button, Fact, Facts, PageHeader, Progress, QueryState, cn} from "@swimmesberger/elarion-ui"
+import type {ErrorView} from "@swimmesberger/elarion-ui-headless"
 import {ShellLink, useCommand, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {useJobsClient, type JobRow, type JobsMethods} from "./client.js"
-import {errorText} from "./errors.js"
 import {useFollowJob} from "./follow.js"
-import {durationText, formatJson, progressText, timeText} from "./format.js"
+import {durationText, formatJson, progressText} from "./format.js"
 import {Modules} from "./generated/vocabulary.js"
+import {JobsError, jobsErrorText} from "./JobsError.js"
+import {JobTime} from "./JobTime.js"
 import {StateBadge} from "./StateBadge.js"
 
 type Details = JobsMethods["jobs.get"]["result"]
@@ -29,10 +30,8 @@ export function JobPage({jobId}: { readonly jobId: string }) {
   const job = query.data?.job
   return (
     <section>
-      <ShellLink module={Modules.Jobs} to="~/" className="mb-2 inline-block text-sm text-muted-foreground hover:text-foreground">
-        {labels.t("jobs.detail.back")}
-      </ShellLink>
       <PageHeader
+        back={<ShellLink module={Modules.Jobs} to="~/" className="hover:text-foreground">{labels.t("jobs.detail.back")}</ShellLink>}
         title={labels.t("jobs.detail.title", {name: job?.name ?? ""})}
         description={<span className="font-mono text-xs">{jobId}</span>}
         actions={
@@ -42,9 +41,7 @@ export function JobPage({jobId}: { readonly jobId: string }) {
           </Button>
         }
       />
-      {query.isPending && <Skeleton className="h-40 w-full"/>}
-      {query.error !== null && <ErrorState error={classifyError(query.error)} onRetry={() => void query.refetch()}/>}
-      {query.data !== undefined && <JobDetails details={query.data}/>}
+      <QueryState query={query} message={jobsErrorText}>{(details) => <JobDetails details={details}/>}</QueryState>
     </section>
   )
 }
@@ -52,32 +49,31 @@ export function JobPage({jobId}: { readonly jobId: string }) {
 function JobDetails({details}: { readonly details: Details }) {
   const labels = useLabels()
   const {job} = details
-  const time = (value: string | null | undefined) => timeText(labels, value)
   return (
     <div className="flex flex-col gap-6">
       <JobActions job={job}/>
-      <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-[max-content_1fr]">
-        <Item label="jobs.detail.name">{job.name}</Item>
-        <Item label="jobs.detail.key">{job.key ?? labels.t("jobs.none")}</Item>
-        <Item label="jobs.detail.queue">{job.queue}</Item>
-        <Item label="jobs.detail.state"><StateBadge job={job}/></Item>
-        <Item label="jobs.detail.attempts">{labels.formatNumber(job.attempts)}</Item>
-        <Item label="jobs.detail.enqueuedAt">{time(job.enqueuedAt)}</Item>
-        <Item label="jobs.detail.dueAt">{time(job.dueAt)}</Item>
-        <Item label="jobs.detail.startedAt">{time(job.startedAt)}</Item>
-        <Item label="jobs.detail.endedAt">{time(job.endedAt)}</Item>
-        {job.plannedFor !== null && job.plannedFor !== undefined && <Item label="jobs.detail.plannedFor">{time(job.plannedFor)}</Item>}
-        <Item label="jobs.detail.progress"><Progress progress={job.progress}/></Item>
-        <Item label="jobs.detail.postponement"><Postponement postponement={job.postponement}/></Item>
-        <Item label="jobs.detail.lastError">
+      <Facts>
+        <Fact label="jobs.detail.name">{job.name}</Fact>
+        <Fact label="jobs.detail.key">{job.key ?? labels.t("jobs.none")}</Fact>
+        <Fact label="jobs.detail.queue">{job.queue}</Fact>
+        <Fact label="jobs.detail.state"><StateBadge job={job}/></Fact>
+        <Fact label="jobs.detail.attempts">{labels.formatNumber(job.attempts)}</Fact>
+        <Fact label="jobs.detail.enqueuedAt"><JobTime value={job.enqueuedAt}/></Fact>
+        <Fact label="jobs.detail.dueAt"><JobTime value={job.dueAt}/></Fact>
+        <Fact label="jobs.detail.startedAt"><JobTime value={job.startedAt}/></Fact>
+        <Fact label="jobs.detail.endedAt"><JobTime value={job.endedAt}/></Fact>
+        {job.plannedFor !== null && job.plannedFor !== undefined && <Fact label="jobs.detail.plannedFor"><JobTime value={job.plannedFor}/></Fact>}
+        <Fact label="jobs.detail.progress"><JobProgress progress={job.progress}/></Fact>
+        <Fact label="jobs.detail.postponement"><Postponement postponement={job.postponement}/></Fact>
+        <Fact label="jobs.detail.lastError">
           {job.lastError === null || job.lastError === undefined ? labels.t("jobs.detail.lastError.none") : (
             <div className="flex flex-col gap-1">
               <span className="font-mono text-xs text-muted-foreground">{job.lastError.kind} · {job.lastError.code}</span>
               <span className="whitespace-pre-wrap">{job.lastError.message}</span>
             </div>
           )}
-        </Item>
-      </dl>
+        </Fact>
+      </Facts>
       <Json title={labels.t("jobs.detail.command")} value={details.command}/>
       {details.savedState === null || details.savedState === undefined
         ? <p className="text-sm text-muted-foreground">{labels.t("jobs.detail.savedState.none")}</p>
@@ -86,29 +82,13 @@ function JobDetails({details}: { readonly details: Details }) {
   )
 }
 
-function Item({label, children}: { readonly label: string; readonly children: ReactNode }) {
-  const labels = useLabels()
-  return (
-    <>
-      <dt className="text-muted-foreground">{labels.t(label)}</dt>
-      <dd>{children}</dd>
-    </>
-  )
-}
-
-function Progress({progress}: { readonly progress: JobRow["progress"] }) {
+function JobProgress({progress}: { readonly progress: JobRow["progress"] }) {
   const labels = useLabels()
   const text = progressText(labels, progress)
   if (progress === null || progress === undefined || text === undefined) return <>{labels.t("jobs.detail.progress.none")}</>
-  const percent = progress.percent ?? undefined
   return (
     <div className="flex max-w-md flex-col gap-1">
-      {percent !== undefined && (
-        <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-label={labels.t("jobs.detail.progress")}
-             className="h-2 w-full overflow-hidden rounded-full bg-muted">
-          <div className="h-full bg-primary" style={{width: `${Math.max(0, Math.min(100, percent))}%`}}/>
-        </div>
-      )}
+      {progress.percent !== null && progress.percent !== undefined && <Progress value={progress.percent} aria-label={labels.t("jobs.detail.progress")}/>}
       <span>{text}</span>
       <span className="text-xs text-muted-foreground">
         {labels.t("jobs.detail.progress.reportedAt", {time: labels.formatDateTime(progress.reportedAt)})}
@@ -150,17 +130,16 @@ function JobActions({job}: { readonly job: JobRow }) {
   const labels = useLabels()
   const shell = useShell()
   const [outcome, setOutcome] = useState<string | undefined>(undefined)
-  const [error, setError] = useState<string | undefined>(undefined)
-  const onError = (failure: unknown) => setError(errorText(labels, failure))
+  const [error, setError] = useState<ErrorView | undefined>(undefined)
   const retry = useCommand(client, "jobs.retry", {
     notifyErrors: false,
     onSuccess: (result) => setOutcome(labels.t(`jobs.retry.outcome.${result.outcome}`)),
-    onError,
+    onError: setError,
   })
   const cancel = useCommand(client, "jobs.cancel", {
     notifyErrors: false,
     onSuccess: (result) => setOutcome(labels.t(`jobs.cancel.outcome.${result.outcome}`)),
-    onError,
+    onError: setError,
   })
   if (!retry.allowed.allowed && !cancel.allowed.allowed) return null
   const start = () => {
@@ -194,7 +173,7 @@ function JobActions({job}: { readonly job: JobRow }) {
         )}
       </div>
       {outcome !== undefined && <p role="status" className="text-sm">{outcome}</p>}
-      {error !== undefined && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <JobsError compact error={error}/>
     </div>
   )
 }

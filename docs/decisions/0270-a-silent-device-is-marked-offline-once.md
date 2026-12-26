@@ -9,7 +9,7 @@ status: stable
 
 - Status: Accepted
 - Date: 2026-12-26
-- Related: [spec 0112](../../specs/0112-device-registry.md), [Devices](../devices.md),
+- Related: [spec 0120](../../specs/0120-device-registry.md), [Devices](../devices.md),
   [ADR-0269](0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md),
   [ADR-0053](0053-bidirectional-client-connections.md)
 

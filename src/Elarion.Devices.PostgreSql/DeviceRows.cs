@@ -220,7 +220,7 @@ internal sealed partial record DeviceView {
     }
 }
 
-/// <summary>A device's contacts and what it last said about itself, a row of <c>elarion_device_status</c> (spec 0112).</summary>
+/// <summary>A device's contacts and what it last said about itself, a row of <c>elarion_device_status</c> (spec 0120).</summary>
 [SqlRecord("elarion_device_status")]
 internal sealed partial record DeviceStatusRow {
     [SqlKey]

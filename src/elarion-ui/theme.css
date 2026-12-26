@@ -2,7 +2,8 @@
  * @swimmesberger/elarion-ui: the design tokens and their mapping to Tailwind CSS v4 utilities (ADR-0112).
  *
  * The token names are shadcn/ui's, so an application already themed for shadcn/ui themes Elarion's components
- * with no change. The values below are neutral defaults; an application sets its own in one stylesheet, after
+ * with no change. Two are Elarion's own (ADR-0271): `--success` and `--warning`, each one colour for text and icons,
+ * readable on the page, on a card and on a light tint of itself. The values below are neutral defaults; an application sets its own in one stylesheet, after
  * importing this file:
  *
  *   @import "tailwindcss";
@@ -38,6 +39,8 @@
     --accent-foreground: oklch(0.205 0 0);
     --destructive: oklch(0.577 0.245 27.325);
     --destructive-foreground: oklch(0.985 0 0);
+    --success: oklch(0.5 0.12 152);
+    --warning: oklch(0.5 0.11 65);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
     --ring: oklch(0.708 0 0);
@@ -73,6 +76,8 @@
     --accent-foreground: oklch(0.985 0 0);
     --destructive: oklch(0.704 0.191 22.216);
     --destructive-foreground: oklch(0.985 0 0);
+    --success: oklch(0.78 0.15 155);
+    --warning: oklch(0.82 0.14 80);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.556 0 0);
@@ -123,6 +128,8 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);

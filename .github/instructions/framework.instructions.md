@@ -297,7 +297,8 @@ design language, so an application learns it once. `Elarion.Spreadsheets` (ADR-0
   holds the state of the framework's contracts and the shell contract, and its framework-free entry imports no UI
   framework; `@swimmesberger/elarion-ui` holds primitives and components bound to a framework contract. Elarion
   owns behaviour, structure and token names; the application owns token values, the shell's layout and its brand.
-  A component enters the styled package only when a bound component uses it or it binds a framework contract; no
+  A component enters the styled package only when a bound component uses it, when it binds a framework contract, or
+  when two consumers (applications, packaged modules) wrote it already and it needs no new dependency (ADR-0271); no
   application-domain component, no brand, no shell layout. The packages never import generated code: the
   application binds its client with `defineElarionClient`.
 - Frontend `when` axes remain strict against the application's declared vocabulary and fail closed for omitted

@@ -75,8 +75,14 @@ interface RpcErrorLike {
   readonly message: string
 }
 
-/** Classifies whatever a call threw. */
+/** Whether `value` is a classified error. */
+export function isErrorView(value: unknown): value is ErrorView {
+  return typeof value === "object" && value !== null && "kind" in value && "fieldErrors" in value && "retryable" in value
+}
+
+/** Classifies whatever a call threw; a classified error, such as a command's, is the answer itself. */
 export function classifyError(error: unknown): ErrorView {
+  if (isErrorView(error)) return error
   for (let current: unknown = error, depth = 0; current !== undefined && current !== null && depth < 8; depth++) {
     const view = classifyOne(current, error)
     if (view !== undefined) return view

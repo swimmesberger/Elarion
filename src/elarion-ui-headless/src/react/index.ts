@@ -12,6 +12,7 @@ export {
   type UseCommandOptions,
 } from "./command.js"
 export {useCanCall} from "./gating.js"
+export {useNow} from "./now.js"
 export {
   createShell,
   phoneTabs,
