@@ -76,7 +76,8 @@ internal sealed class JobProgressReporter : IDisposable {
             if (_closed) return;
 
             var now = _time.GetUtcNow();
-            _latest = new JobProgressValue(percent, text, now);
+            // As exact as PostgreSQL stores it, so the event of the report and what is read back later carry the same time.
+            _latest = new JobProgressValue(percent, text, now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond)));
             number = ++_reported;
             if (_writing || (_lastTry is { } last && now - last < _interval)) {
                 ScheduleLocked(now);

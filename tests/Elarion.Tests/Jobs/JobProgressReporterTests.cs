@@ -18,6 +18,18 @@ public sealed class JobProgressReporterTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task Spec0082_FR028_AReportsTime_IsWhatPostgreSqlKeeps_SoTheEventAndTheStoredReportAgree() {
+        // A clock on Linux counts in ticks of 100 ns, PostgreSQL keeps microseconds.
+        var clock = new FakeTimeProvider(Start.AddTicks(755_237));
+        using var reporter = new JobProgressReporter(clock, IJobContext.ProgressInterval, new FakeStore().WriteAsync,
+            NullLogger.Instance);
+
+        await reporter.ReportAsync(40, "page 4 of 10", Ct);
+
+        reporter.Latest!.ReportedAt.Should().Be(Start.AddTicks(755_230));
+    }
+
+    [Fact]
     public async Task Spec0082_FR022_AThousandReports_InOneInterval_WriteOnce_AndTheTimerWritesTheLatest() {
         var clock = new FakeTimeProvider(Start);
         var store = new FakeStore();
