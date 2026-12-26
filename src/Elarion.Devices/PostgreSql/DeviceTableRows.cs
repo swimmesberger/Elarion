@@ -335,3 +335,13 @@ internal sealed partial record DeviceTenantRow {
 
     public required short State { get; init; }
 }
+
+/// <summary>What counting a device's recent entries needs of them.</summary>
+[SqlRecord]
+internal sealed partial record DeviceHistoryMark {
+    public required short Source { get; init; }
+
+    public required string Kind { get; init; }
+
+    public required DateTimeOffset At { get; init; }
+}

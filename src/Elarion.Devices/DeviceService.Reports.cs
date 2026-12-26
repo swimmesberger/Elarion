@@ -17,6 +17,9 @@ internal sealed partial class DeviceService {
     // What a slow network can add to a start computed from an uptime.
     private static readonly TimeSpan StartTolerance = TimeSpan.FromSeconds(10);
 
+    // What the times lose when they are stored: an uptime that is repeated is not a shorter one.
+    private static readonly TimeSpan UptimeTolerance = TimeSpan.FromMilliseconds(1);
+
     private IElarionJsonSerialization Json => services.GetService<IElarionJsonSerialization>()
         ?? throw new InvalidOperationException(
             "A device status needs the host's JSON contracts. Compose the host with AddElarion, or call AddElarionJson.");
@@ -49,8 +52,11 @@ internal sealed partial class DeviceService {
         if (report.Uptime is { } uptime) {
             var started = now - uptime;
             started = started.AddTicks(-(started.Ticks % TimeSpan.TicksPerMicrosecond));
-            // The first says it began after the last report; the second that a slow network did not make it look so.
-            if (status.UptimeAt is { } before && started > before && started - status.StartedAt > StartTolerance)
+            // It runs for less long than it did: nothing but a new start does that. Or it began after the last report, and by more
+            // than what a slow network makes it look like.
+            if (status.UptimeAt is { } before && status.StartedAt is { } start
+                                              && (uptime + UptimeTolerance < before - start
+                                                  || (started > before && started - start > StartTolerance)))
                 drafts.Add(new DeviceHistoryDraft {
                     DeviceId = deviceId, Kind = DeviceHistoryKinds.Restarted, At = now, Message = report.RestartReason
                 });

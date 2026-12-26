@@ -214,7 +214,8 @@ report; for any other the call fails with `device.state`. A text that is too lon
 Each of these is a contact: pairing, a request it signs in for, a report, a message on its
 [connection](/docs/capabilities/connections), and an open WebSocket on an endpoint with
 [`KeepAliveTimeout`](/docs/capabilities/connections/websocket#clients-that-do-not-read-or-are-gone). An open connection alone
-is none, because a device without power leaves one behind. A refused credential is none either.
+is none, because a device without power leaves one behind. A refused credential is none either. An idle connection proves
+itself only as often as it is pinged, so keep `KeepAliveInterval` and `KeepAliveTimeout` together well below `OfflineAfter`.
 
 A device that is silent for too long is marked once, by one node, and the application is told:
 

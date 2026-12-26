@@ -15,7 +15,7 @@ builder.AddElarion(elarion => elarion
 
 var app = builder.Build();
 
-app.MapGet("/healthz", () => Results.Text("ok"));
+app.MapElarionHealth();
 
 app.UseElarion();
 
