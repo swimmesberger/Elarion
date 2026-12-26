@@ -5,7 +5,7 @@
 import type {ReactNode} from "react"
 import {useQuery} from "@tanstack/react-query"
 import {useShell} from "@swimmesberger/elarion-ui-headless/react"
-import {useClientsClient} from "./client.js"
+import {useClientsClient} from "./generated/module-client.js"
 import {Modules} from "./generated/vocabulary.js"
 
 export interface ClientLinkProps {

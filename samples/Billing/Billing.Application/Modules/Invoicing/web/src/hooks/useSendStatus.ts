@@ -1,7 +1,7 @@
 import {useEffect, useState} from "react"
 import {useQuery} from "@tanstack/react-query"
 import {useShell} from "@swimmesberger/elarion-ui-headless/react"
-import {useInvoicingClient} from "../client.js"
+import {useInvoicingClient} from "../generated/module-client.js"
 
 // The send job retries for a few minutes (InvoiceEmailPolicy); stop polling after that.
 const GIVE_UP_AFTER_MS = 5 * 60 * 1000
