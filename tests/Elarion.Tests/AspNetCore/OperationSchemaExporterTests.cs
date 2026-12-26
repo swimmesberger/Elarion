@@ -1,14 +1,18 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Modules;
+using Elarion.Abstractions.Serialization;
 using Elarion.JsonRpc;
+using Elarion.Session;
 using Elarion.Tests.Features;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using Elarion.Schema;
 
@@ -691,6 +695,32 @@ public sealed class OperationSchemaExporterTests {
     }
 
     [Fact]
+    public void Spec0119_TheExport_ListsEachSnapshotSectionWithItsSchema_WithoutRunningAContributor() {
+        var services = new ServiceCollection();
+        services.AddElarionClientSnapshotContributor<UnreadContributor, BrandSection>(BrandSectionJsonContext.Default);
+        services.AddElarionProxyIdentitySessionSection();
+        // The operation's own types have no source-generated metadata in this test.
+        services.ConfigureElarionJson(static o => o.TypeInfoResolvers.Add(new DefaultJsonTypeInfoResolver()));
+        services.AddSingleton(new OperationDispatcher()
+            .Map<PingRequest, PingResponse>("sample.ping", client: new OperationClientMetadata { Module = "Sample" })
+            .Freeze());
+        using var provider = services.BuildServiceProvider();
+
+        using var whole = JsonDocument.Parse(OperationSchemaExporter.Generate(provider));
+        using var module = JsonDocument.Parse(OperationSchemaExporter.Generate(
+            provider, new OperationSchemaExportOptions { Module = "Sample" }));
+
+        var sections = whole.RootElement.GetProperty("capabilities").GetProperty("sections");
+        sections.EnumerateObject().Select(static p => p.Name).Should().Equal("brand", "proxyIdentity");
+        sections.GetProperty("brand").GetProperty("properties").GetProperty("accent").GetProperty("type").GetString()
+            .Should().Be("string");
+        sections.GetProperty("proxyIdentity").GetProperty("properties").EnumerateObject().Select(static p => p.Name)
+            .Should().Contain(["email", "logoutUrl", "isDevelopmentIdentity"]);
+        // The sections are the host's, so a module's schema does not change with them.
+        module.RootElement.TryGetProperty("capabilities", out _).Should().BeFalse();
+    }
+
+    [Fact]
     public void Generate_OmitsCapabilitiesBlock_WhenNoVocabularySupplied() {
         var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         var dispatcher = new JsonRpcDispatcher(options)
@@ -948,5 +978,23 @@ public sealed class OperationSchemaExporterTests {
     private sealed record DescribedRequest {
         [System.ComponentModel.Description("Human-readable message.")]
         public required string Message { get; init; }
+    }
+}
+
+internal sealed record BrandSection(string Accent);
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(BrandSection))]
+internal sealed partial class BrandSectionJsonContext : JsonSerializerContext;
+
+internal sealed class UnreadContributor : IClientSnapshotContributor<BrandSection> {
+    public UnreadContributor() {
+        throw new InvalidOperationException("the export runs no contributor");
+    }
+
+    public static string SectionName => "brand";
+
+    public ValueTask<BrandSection?> GetSectionAsync(CancellationToken ct) {
+        throw new InvalidOperationException("the export runs no contributor");
     }
 }

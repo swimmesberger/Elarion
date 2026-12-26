@@ -1,6 +1,7 @@
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Hosting;
 using Elarion.Authorization;
+using Elarion.Hosting;
 using Elarion.Idempotency;
 using Elarion.Identity;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,6 +23,24 @@ public static class ElarionBuilderExtensions {
         ArgumentNullException.ThrowIfNull(elarion);
         elarion.UseDatabase(ElarionDatabase.InMemory);
         elarion.Services.AddElarionInMemoryStores();
+        return elarion;
+    }
+
+    /// <summary>
+    /// Says how long the start waits for the host's PostgreSQL database when it cannot be reached yet (ADR-0272), as after a
+    /// reboot that brings the application up first: one minute unless this says otherwise. Then the start fails with the
+    /// last reason. A database that answers and refuses, for example a wrong password, ends the start at once.
+    /// </summary>
+    /// <param name="elarion">The composition.</param>
+    /// <param name="limit">
+    /// The longest wait. <see cref="TimeSpan.Zero"/> does not ask at all, for a host that starts and serves without its
+    /// database.
+    /// </param>
+    /// <returns>The composition, for chaining.</returns>
+    public static IElarionBuilder WaitForDatabase(this IElarionBuilder elarion, TimeSpan limit) {
+        ArgumentNullException.ThrowIfNull(elarion);
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, TimeSpan.Zero);
+        elarion.Options<DatabaseStartWaitOptions>().Limit = limit;
         return elarion;
     }
 

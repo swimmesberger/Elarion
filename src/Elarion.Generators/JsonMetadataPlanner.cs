@@ -615,8 +615,6 @@ internal sealed class JsonMetadataPlanner {
             return TypeShape.Unsupported(type, $"'{display}' is a struct");
         if (type.TypeKind != TypeKind.Class)
             return TypeShape.Unsupported(type, $"'{display}' is an {type.TypeKind.ToString().ToLowerInvariant()}");
-        if (type.IsGenericType)
-            return TypeShape.Unsupported(type, $"'{display}' is generic");
         if (type.IsStatic)
             return TypeShape.Unsupported(type, $"'{display}' is static");
 
@@ -671,8 +669,8 @@ internal sealed class JsonMetadataPlanner {
         for (var current = type;
              current is not null && current.SpecialType != SpecialType.System_Object;
              current = current.BaseType) {
-            if (current.IsGenericType)
-                return TypeShape.Unsupported(type, $"'{display}' derives from the generic '{current.Name}'");
+            if (current.IsGenericType && UndescribableGeneric(current) is { } generic)
+                return TypeShape.Unsupported(type, generic);
 
             foreach (var member in current.GetMembers()) {
                 if (member.IsStatic || member.IsImplicitlyDeclared && member is IFieldSymbol)
@@ -730,6 +728,56 @@ internal sealed class JsonMetadataPlanner {
                 return TypeShape.Unsupported(type, $"'{display}'.{property.Name} needs an UnsafeAccessor");
 
         return TypeShape.ForObject(type, shape, dependencies);
+    }
+
+    // A closed generic type is described like any other (ADR-0149), but for two shapes the generated code cannot hold.
+    private static string? UndescribableGeneric(INamedTypeSymbol type) {
+        // Node<T> with a Node<List<T>> member reaches a new type at every step, so its closure has no end.
+        if (ArgumentDepth(type) > MaxArgumentDepth)
+            return $"'{type.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}' "
+                   + "reaches itself with ever deeper type arguments";
+
+        // The class that holds the setters repeats the definition's type parameters, whose names must then differ.
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var parameter in TypeParametersOf(type))
+            if (!names.Add(parameter.Name))
+                return $"'{type.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}' "
+                       + $"declares the type parameter '{parameter.Name}' twice";
+        return null;
+    }
+
+    // Deeper than a contract nests, and low enough that a type which doubles at every level stops early.
+    private const int MaxArgumentDepth = 8;
+
+    private static int ArgumentDepth(ITypeSymbol type) {
+        switch (type) {
+            case IArrayTypeSymbol array:
+                return ArgumentDepth(array.ElementType);
+            case INamedTypeSymbol named:
+                var deepest = 0;
+                for (var current = named; current is not null; current = current.ContainingType)
+                    foreach (var argument in current.TypeArguments)
+                        deepest = Math.Max(deepest, 1 + ArgumentDepth(argument));
+                return deepest;
+            default:
+                return 0;
+        }
+    }
+
+    /// <summary>The type parameters of a type's definition, those of the types that contain it first.</summary>
+    public static IReadOnlyList<ITypeParameterSymbol> TypeParametersOf(INamedTypeSymbol type) {
+        var parameters = new List<ITypeParameterSymbol>();
+        for (var current = type.OriginalDefinition; current is not null; current = current.ContainingType)
+            parameters.InsertRange(0, current.TypeParameters);
+        return parameters;
+    }
+
+    /// <summary>The type arguments of a closed type, in the order of <see cref="TypeParametersOf"/>.</summary>
+    public static IReadOnlyList<ITypeSymbol> TypeArgumentsOf(INamedTypeSymbol type) {
+        var arguments = new List<ITypeSymbol>();
+        for (var current = type; current is not null; current = current.ContainingType)
+            arguments.InsertRange(0, current.TypeArguments);
+        return arguments;
     }
 
     private PropertyShape? DescribeProperty(
@@ -794,11 +842,6 @@ internal sealed class JsonMetadataPlanner {
             setter = property.SetMethod.IsInitOnly ? SetterKind.Accessor : SetterKind.Direct;
         else
             setter = include ? SetterKind.Accessor : SetterKind.None;
-
-        if (setter == SetterKind.Accessor && type.IsGenericType) {
-            reason = "an init-only property of a generic type";
-            return null;
-        }
 
         return new PropertyShape(
             property,
@@ -865,7 +908,7 @@ internal sealed class JsonMetadataPlanner {
         if (!property.Type.IsReferenceType)
             return true;
         var attributes = property.GetAttributes();
-        if (property.NullableAnnotation == NullableAnnotation.NotAnnotated)
+        if (IsNotAnnotated(property.OriginalDefinition.Type, property.OriginalDefinition.NullableAnnotation))
             return HasNullabilityAttribute(attributes, "MaybeNullAttribute");
         return !HasNullabilityAttribute(attributes, "NotNullAttribute");
     }
@@ -874,16 +917,25 @@ internal sealed class JsonMetadataPlanner {
         if (!property.Type.IsReferenceType)
             return true;
         var attributes = property.GetAttributes();
-        if (property.NullableAnnotation == NullableAnnotation.NotAnnotated)
+        if (IsNotAnnotated(property.OriginalDefinition.Type, property.OriginalDefinition.NullableAnnotation))
             return HasNullabilityAttribute(attributes, "AllowNullAttribute");
         return !HasNullabilityAttribute(attributes, "DisallowNullAttribute");
     }
 
     /// <summary>Whether a value of a parameter may be null, as System.Text.Json's generator decides it.</summary>
-    public static bool IsParameterNullable(ITypeSymbol type, NullableAnnotation annotation, ImmutableArray<AttributeData> attributes) {
+    public static bool IsParameterNullable(IParameterSymbol parameter) {
+        var type = parameter.Type;
         if (type.IsValueType)
             return type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
-        return annotation != NullableAnnotation.NotAnnotated || HasNullabilityAttribute(attributes, "AllowNullAttribute");
+        return !IsNotAnnotated(parameter.OriginalDefinition.Type, parameter.OriginalDefinition.NullableAnnotation)
+               || HasNullabilityAttribute(parameter.GetAttributes(), "AllowNullAttribute");
+    }
+
+    // One metadata serves Box<string> and Box<string?>, so the definition decides, and a member of type T takes null
+    // unless T is constrained to notnull: System.Text.Json's rule.
+    private static bool IsNotAnnotated(ITypeSymbol declared, NullableAnnotation annotation) {
+        return annotation == NullableAnnotation.NotAnnotated
+               && declared is not ITypeParameterSymbol { HasNotNullConstraint: false };
     }
 
     private static bool HasNullabilityAttribute(ImmutableArray<AttributeData> attributes, string name) {

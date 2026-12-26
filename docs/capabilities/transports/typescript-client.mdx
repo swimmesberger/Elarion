@@ -406,6 +406,25 @@ const rpc = createRpcApi({
 })
 ```
 
+### A module's UI package
+
+The client of a [module's UI package](/docs/concepts/frontend-modules/packaged-ui-modules#its-own-client) runs over the
+transport of the shell that composes the module. Generate it from the module's schema with `--framework elarion-ui`, and
+`module-client.ts` holds the hook that binds it for `@swimmesberger/elarion-ui-headless`:
+
+```bash
+npx elarion-client-generator --schema rpc-schema.json --out src/generated --framework elarion-ui
+```
+
+```ts
+import { useInvoicingClient } from './generated/module-client.js'
+
+const client = useInvoicingClient()
+```
+
+The option needs a schema that names its module; a host's schema is refused, and a host binds its client with
+[`defineElarionClient`](/docs/concepts/frontend-modules/ui-packages).
+
 ### TanStack Start
 
 During SSR you usually need to forward the incoming request's `cookie` (or another identity header) so the RPC

@@ -167,7 +167,7 @@ interface GeneratedSessionCapabilitiesStore {
   hasRole(role: "admin" | (string & {})): boolean
   isFlagEnabled(name: "beta" | (string & {})): boolean
   getVariant(name: "beta" | (string & {})): string | undefined
-  getSection<T = unknown>(name: string): T | undefined
+  getSection<K extends "tenant">(name: K): { readonly name: string } | undefined
 }
 declare const generatedSessionStore: GeneratedSessionCapabilitiesStore
 
