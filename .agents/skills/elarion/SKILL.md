@@ -354,8 +354,11 @@ The WebSocket endpoint means you write two things — an authenticator and a cod
 
 ```csharp
 public sealed class GatewayHandler(...) : WebSocketConnectionHandler {      // factory: one session per link
-    public override ValueTask<WebSocketConnectionSession?> CreateSessionAsync(
-        HttpContext context, CancellationToken ct) => ...new GatewaySession(...);  // null = reject (403)
+    public override async ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(
+        HttpContext context, CancellationToken ct) {
+        if (...) return WebSocketConnectionAdmission.Refuse(StatusCodes.Status403Forbidden);  // or 401, 429 + a wait
+        return new GatewaySession(...);
+    }
 }
 public sealed class GatewaySession(...) : WebSocketConnectionSession {      // per-connection state lives here
     public override async ValueTask<ClientConnectionTicket?> AuthenticateAsync(
@@ -370,7 +373,13 @@ public sealed class GatewaySession(...) : WebSocketConnectionSession {      // p
 Set `PrincipalId` to the device id — a device's parallel channels all register under it
 (`registry.GetForPrincipal(deviceId)`), and a digital-twin **actor keyed by device id** serializes the
 shared state across channels and user-triggered commands. Facts still travel as client events, even
-over a connection; the sink (`SendAsync`/`InvokeAsync`) is for conversation traffic only.
+over a connection; the sink (`SendAsync`/`InvokeAsync`) is for conversation traffic only. End a connection with
+`sink.CloseAsync(ClientConnectionCloseReason.Revoked)` (or `Requested`, `Replaced`) on any transport: no further message
+is handled, and a client that does not answer is cut off after the close timeout. `OnClosedAsync` and
+`OnDisconnectedAsync` receive a `ClientConnectionEnd`: `CloseReason`, `Failure`, or neither when the client left. For
+devices, set `o.SingleConnectionPerPrincipal = true` on the endpoint: a device that reconnects replaces its dead connection;
+and `o.KeepAliveInterval` with `o.KeepAliveTimeout`, so that a device without power is noticed. On every adapter a send beyond
+`MaxPendingSends` throws `ClientConnectionSendQueueFullException`, and one nobody takes within `SendTimeout` ends the link.
 
 Raw TCP devices use `Elarion.Connections.Tcp` — same authenticator/codec seams over
 `AddElarionTcpConnectionListener/Dialer<THandler>` (or `TcpConnectionEndpoints.Apply*` for
@@ -380,7 +389,7 @@ so you don't: optional **TLS before framing** (`o.Tls = new TcpServerTlsOptions/
 authentication** (register the ticket anonymous, then `registry.PromoteAsync(connectionId, identity)` —
 one-way, exactly once, authenticated tickets always need a `PrincipalId`; client-event subscriptions drop
 so the peer resubscribes), **bounded backpressure** (`MaxPendingSends` admission throws
-`TcpSendQueueFullException` at capacity; a completed send means the frame was physically written; FIFO by
+`ClientConnectionSendQueueFullException` at capacity; a completed send means the frame was physically written; FIFO by
 admission order, so "reply, then follow-ups" is just admitting them in order from one codec/actor turn),
 and **deterministic shutdown** (`ShutdownGracePeriod`, then abort — no leaked connection tasks). For
 request/reply into the device, correlate with
@@ -406,17 +415,25 @@ dispatches at 0 B/op; inbound `OnBinaryAsync` memory is pooled and call-scoped o
 it if the codec defers work. Hot value-type requests use the explicit-generic `InvokeAsync` overload
 (the marker overload boxes a struct request).
 
-Don't hand-roll device provisioning — `Elarion.Devices` owns the identity chain (ADR-0054):
-`AddElarionPostgreSqlDeviceIdentity()` (`Elarion.Devices.PostgreSql`, on the SQL session; its tables come from its own
-migration stream) gives you `IDevicePairingService` (issue a single-use CSPRNG pairing code — device id
-pre-assigned at issue; redeem atomically mints the per-device key; codes stored hashed) and
-`HmacChallengeVerifier` for the in-socket handshake: `CreateNonce()` → send → device answers
-`HMAC-SHA256(key, nonce)` → `VerifyAsync(deviceId, nonce, mac)` returns the device `ClaimsPrincipal`
-(constant-time; null = reject) → build the ticket with `PrincipalId = deviceId`. The redeem endpoint is
-app-owned and must be rate-limited; sweep expired codes with a `[Job]` that has a `[Schedule]` and calls
-`IPairingCodeStore.DeleteExpiredAsync`. Device keys rest encrypted: reference `Elarion.DataProtection` and call
-`AddElarionColumnProtection()` with a persisted key ring (or register your own `IColumnProtector`), or the host does not
-start; a lost key ring means pairing every device again.
+Don't hand-roll devices, pairing codes or device credentials — `Elarion.Devices` owns them (ADR-0269):
+`AddElarionPostgreSqlDevices()` (`Elarion.Devices.PostgreSql`, on the SQL session; its tables come from its own migration
+stream) gives you `IDevices`, whose writes are part of the handler's unit of work. An operator's handler calls
+`CreateAsync(new DeviceCreateOptions { Kind = "greenhouse.valve", Name = … })`, inserts the application's own row with
+`created.Value.Id`, and `IssueCodeAsync(id)`; every call returns a `Result`. The device calls an anonymous, rate-limited
+operation of yours that calls `PairAsync(new DevicePairingRequest { Code, Token, HardwareId })`. Let the device make the
+token (32 random bytes, base64url) and store it before it sends it: the same request may then be repeated when the answer
+was lost. `device.hardware_known` means the chip is already another device; the operator reads which one from
+`Device.Refusal`, and a code with `AdoptKnownHardware` pairs it as that device. `BlockAsync`, `UnblockAsync`, `RetireAsync`,
+`ReplaceTokenAsync` and `ImportAsync` (an existing fleet, by token hash) do the rest. In a handler `user.GetDeviceId()` and
+`GetDeviceKind()` name the calling device; it has the roles `device` and `device:{kind}`. A device calls with
+`Authorization: Bearer {deviceId}.{token}`: `AddAuthentication(DeviceAuthenticationDefaults.AuthenticationScheme)` with
+`.AddElarionDevices(o => o.ForwardWithoutCredentialTo = …)` (`Elarion.Devices.AspNetCore`) signs it in on operations, uploads and
+WebSocket upgrades alike, beside cookies and API tokens; rate-limit by `DeviceRateLimit.PartitionKey(context)`.
+Blocking, retiring or pairing a device again ends its open connections on every node as `Revoked`; do not close them yourself.
+Only a device that must not send
+its secret (no TLS) gets a device key: set `AllowDeviceKeys`, reference `Elarion.DataProtection` and call
+`AddElarionColumnProtection()` with a persisted key ring, pair with `DeviceCredentialKind.Key`, and check it in the socket
+handshake with `HmacChallengeVerifier`. `AddElarionInMemoryDevices()` is for tests.
 
 Don't hand-roll Basic auth for calendar apps or feed links — `Elarion.AppPasswords` owns app passwords (ADR-0111):
 `AddElarionPostgreSqlAppPasswords(section)` (`Elarion.AppPasswords.PostgreSql`, on the SQL session; its table comes from its own migration stream), your own
@@ -604,7 +621,7 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   referenced), the job store, the resource grants
   (`AddElarionPostgreSqlResourceGrants()`), settings (`AddElarionSqlSettings()`), Web Push (`AddElarionSqlWebPush(…)`),
   WebDAV (`AddElarionPostgreSqlWebDav()`), the PostgreSQL blob stores (`AddElarionPostgreSqlBlobLifecycle()`,
-  `AddElarionPostgreSqlStagedUploads()`), the role leases, the actor snapshots, app passwords and device identity name
+  `AddElarionPostgreSqlStagedUploads()`), the role leases, the actor snapshots, app passwords and devices name
   no context, work with or without EF Core, and bring their tables as migration streams of their own (ADR-0145):
   register `AddElarionMigrations()` before them, and map nothing of theirs on the context. Settings and Web Push run on
   PostgreSQL or SQLite, the others on PostgreSQL. `[Audited]` entities add their changes to the audit record with

@@ -31,8 +31,8 @@ public static class AdvisoryLockKey {
 
     /// <summary>The scopes the framework locks, so an application can see that none of its keys share their text.</summary>
     public static class Scopes {
-        /// <summary>Reissuing one device's pairing code (key: the device id).</summary>
-        public const string DevicePairing = "elarion.devices.pairing";
+        /// <summary>Pairing the chip with one hardware id (key: the tenant and the hardware id).</summary>
+        public const string DeviceHardware = "elarion.devices.hardware";
 
         /// <summary>Sealing and purging one database's audit trail (key: <c>chain</c>).</summary>
         public const string AuditSeal = "elarion.auditing.seal";

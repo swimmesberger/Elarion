@@ -763,6 +763,11 @@ A bidirectional client link managed by the connection seam. It is justified only
 rates, a link that is itself state (a device link), or server-to-client calls.
 _Avoid_: socket, session (a per-connection state object), channel
 
+**Close reason**:
+Why the server ended a connection: `Requested`, `Replaced`, `Revoked` or `ServerStopping`. A connection the client left or
+that failed has none (ADR-0268).
+_Avoid_: close code (the status of a WebSocket, which an adapter derives from it), disconnect reason
+
 **Adapter**:
 The part of a connection that owns framing and the transport lifecycle (WebSocket, TCP, simulated).
 _Avoid_: transport (which names a handler projection), driver
@@ -824,10 +829,29 @@ The name of a master key, derived from it one way. It stands beside each entry o
 says nothing about the key (ADR-0261, proposed).
 _Avoid_: fingerprint, key hash
 
+**Device**:
+A piece of an application's own hardware that Elarion knows as a row: with an id, a kind, a name and a state (`Pending`,
+`Active`, `Blocked`, `Retired`). It exists before it is paired (ADR-0269).
+_Avoid_: thing, node, client, terminal
+
+**Device kind**:
+What sort of device a device is, a name in the application's words such as `greenhouse.valve`. It decides the device's role
+(ADR-0269).
+_Avoid_: device type, model (which is a version of its hardware), class
+
+**Hardware id**:
+What a device says identifies its chip, such as a MAC address. It is a claim and never signs anybody in (ADR-0269).
+_Avoid_: serial number, device id (which Elarion or the application assigns)
+
 **Device key**:
 The symmetric key a paired device proves itself with: made when the device redeems its pairing code, held by the device
 and by the server, and replaced by pairing again. It signs a challenge and never travels after pairing (ADR-0054).
-_Avoid_: device secret, device token, API key
+_Avoid_: device secret, device token (which is sent, and stored as a hash), API key
+
+**Device token**:
+The bearer credential of a paired device, `{deviceId}.{secret}`, made by the device or by Elarion when it pairs and stored
+as a hash. It signs the device in on every endpoint and needs TLS (ADR-0269).
+_Avoid_: device key (which signs a challenge), API token (an app password's), access token
 
 **SQL record**:
 A `partial` type marked `[SqlRecord]`, one row of a table or view: the SQL tier's generator writes its mapper and,

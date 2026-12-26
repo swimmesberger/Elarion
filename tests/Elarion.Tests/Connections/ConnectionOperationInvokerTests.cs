@@ -460,6 +460,11 @@ public sealed class ConnectionOperationInvokerTests {
     }
 
     private class CountingSink(ClientConnection connection) : IClientConnectionSink {
+        public ValueTask CloseAsync(
+            ClientConnectionCloseReason reason = ClientConnectionCloseReason.Requested, CancellationToken ct = default) {
+            throw new NotSupportedException();
+        }
+
         protected ClientConnection Snapshot = connection;
         private int _readCount;
 

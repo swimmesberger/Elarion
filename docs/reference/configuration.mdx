@@ -595,6 +595,26 @@ The layering is per-call `Timeout` > `DefaultInvokeTimeout` > unbounded; pass
 `Timeout.InfiniteTimeSpan` per call to make a single invoke unbounded without touching the default. See
 [Connections](/docs/capabilities/connections).
 
+### WebSocket endpoints (options, not config)
+
+Each `MapElarionConnectionSocket` call configures one endpoint in code via `ElarionConnectionSocketOptions`; per-connection
+overrides come from the session's `Settings` returning `WebSocketConnectionSettings`. See
+[WebSocket endpoint](/docs/capabilities/connections/websocket).
+
+| Option | Default |
+| --- | --- |
+| `MaxMessageBytes` | `1 MiB` (reassembled inbound message; an oversized one closes the connection) |
+| `ReceiveBufferBytes` | `8 KiB` |
+| `Subprotocols` | empty (the ones the endpoint speaks, preferred first; a client that offers none of them gets `400`) |
+| `HandshakeTimeout` | `10 seconds` |
+| `CloseTimeout` | `3 seconds` (how long a closing connection may take before the socket is aborted; must be positive and finite) |
+| `SingleConnectionPerPrincipal` | `false` (a new connection of a principal ends its older one on this endpoint of this node) |
+| `KeepAliveInterval` | `null` (the server's default ping interval) |
+| `KeepAliveTimeout` | `null` (how long a ping may stay unanswered before the connection ends with a failure) |
+| `MaxPendingSends` | `256` (admitted sends per connection, the one in progress included; at capacity a send throws `ClientConnectionSendQueueFullException`) |
+| `SendTimeout` | `30 seconds` (how long the client may take to accept one send before the connection ends) |
+| `IdleTimeout` | `null` (arms the codec's `OnIdleAsync`) |
+
 ### TCP endpoints (options, not config)
 
 Each `AddElarionTcpConnectionListener`/`Dialer` call (and each runtime `Apply…`) configures one
@@ -607,8 +627,10 @@ come from the session's `Settings` returning `TcpConnectionSettings`:
 | `MaxInboundFrameBytes` | `1 MiB` (total unconsumed wire bytes per inbound frame — prefix/header/body/trailer included) |
 | `MaxOutboundFrameBytes` | `1 MiB` (total framed wire bytes per outbound message) |
 | `InitialReadBufferBytes` / `InitialSendBufferBytes` | `8 KiB` / `4 KiB` (send buffer is pooled and trimmed after oversized frames) |
-| `MaxPendingSends` | `256` (bounded outbound admission — queued plus in-progress; at capacity a send throws `TcpSendQueueFullException`) |
-| `ShutdownGracePeriod` | `5 seconds` (graceful-close drain window before stragglers are force-aborted; shutdown then awaits every connection task) |
+| `MaxPendingSends` | `256` (bounded outbound admission — queued plus in-progress; at capacity a send throws `ClientConnectionSendQueueFullException`) |
+| `SendTimeout` | `30 seconds` (how long the peer may take to accept one physical write before the connection ends) |
+| `ShutdownGracePeriod` | `5 seconds` (how long a closing connection may take, a message being handled included, before it is force-aborted; shutdown then awaits every connection task) |
+| `SingleConnectionPerPrincipal` | `false` (a new connection of a principal ends its older one on this endpoint of this node) |
 | `HandshakeTimeout` | `10 seconds` (framed application authentication deadline) |
 | `Tls` | `null` (`TcpServerTlsOptions` on listeners / `TcpClientTlsOptions` on dialers; own `HandshakeTimeout` default 10 s; TLS always completes before framing) |
 | `IdleTimeout` | `null` (arms the codec's `OnIdleAsync`) |

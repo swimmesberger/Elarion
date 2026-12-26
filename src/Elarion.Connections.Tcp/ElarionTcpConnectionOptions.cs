@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Connections;
 using System.Net;
 
 namespace Elarion.Connections.Tcp;
@@ -48,19 +49,34 @@ public class ElarionTcpConnectionOptions {
 
     /// <summary>
     /// The maximum outbound sends admitted per connection at once — queued plus in-progress (default 256).
-    /// At capacity a send fails deterministically with <see cref="TcpSendQueueFullException"/> before any
+    /// At capacity a send fails deterministically with <see cref="ClientConnectionSendQueueFullException"/> before any
     /// frame memory is allocated; admitted conversation/RPC frames are never silently dropped. This bounds
     /// the waiter population a slow or stalled peer can accumulate.
     /// </summary>
     public int MaxPendingSends { get; set; } = 256;
 
     /// <summary>
-    /// How long a closing connection may drain its admitted outbound sends — and endpoint shutdown may
-    /// wait for graceful connection teardown — before the raw transport is force-aborted (default 5 s).
+    /// How long the peer may take to accept one physical write (default 30 s) before the connection ends with a
+    /// <see cref="TimeoutException"/>; <see cref="Timeout.InfiniteTimeSpan"/> waits as long as TCP does. Time spent queued
+    /// behind other sends does not count.
+    /// </summary>
+    public TimeSpan SendTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How long a closing connection may take: the message being handled finishes and the admitted outbound sends drain
+    /// before the codec's token is cancelled and the raw transport is force-aborted (default 5 s). It counts from the
+    /// call that closes the connection, and endpoint shutdown waits no longer for graceful teardown.
     /// Shutdown never abandons a connection task: after this grace period stragglers are aborted and then
     /// awaited to completion.
     /// </summary>
     public TimeSpan ShutdownGracePeriod { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Whether a principal has at most one connection on this endpoint of this node (default <see langword="false"/>): a
+    /// new one ends the older one as <c>Replaced</c> before it is registered. The older connection of a device is nearly
+    /// always a dead one the server has not noticed.
+    /// </summary>
+    public bool SingleConnectionPerPrincipal { get; set; }
 
     /// <summary>
     /// Optional TLS upgrade policy. Listener endpoints require <see cref="TcpServerTlsOptions"/>; dialers

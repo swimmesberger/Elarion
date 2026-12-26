@@ -9,6 +9,45 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A device is a row Elarion knows** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`, spec 0111, ADR-0269). `IDevices`
+  creates, lists, renames, blocks, unblocks and retires devices, each with an id, a kind and a name, in the caller's unit
+  of work. A code pairs a device in one transaction with the application's own rows, and a device that made its own token
+  repeats the request when the answer was lost. A **device token** is stored as its SHA-256; `ReplaceTokenAsync` renews one
+  while the current one keeps working, and `ImportAsync` takes over devices whose application issued tokens itself. A chip
+  that is already a device is refused, and the operator reads which one it is, or issues a code with `AdoptKnownHardware`
+  that pairs it as that device. Handlers read the calling device with `ICurrentUser.GetDeviceId()` and `GetDeviceKind()`,
+  and permissions can be granted to its roles, `device` and `device:{kind}`.
+- **A device signs in on every endpoint** (`Elarion.Devices.AspNetCore`, new, spec 0111, ADR-0269): `AddElarionDevices()` is
+  the authentication scheme for `Authorization: Bearer {deviceId}.{token}`, on operations, uploads, downloads and WebSocket
+  upgrades. It leaves other bearer credentials to other schemes, and `ForwardWithoutCredentialTo` lets people and devices call the
+  same routes. Every refused credential gets the same `401`, and a blocked device with the right token `403`.
+  `DeviceRateLimit.PartitionKey(context)` is the key of a rate limit per device, or per network for a caller that is none.
+- **Blocking a device ends its open connections** (`Elarion.Devices.PostgreSql`, spec 0111): so does retiring it or pairing it
+  again. On a host with `AddElarionConnections()` they end as `Revoked` on every node within a second of the commit, and
+  within a minute when the notice between the nodes is lost. Connections of people are not touched, whatever their id.
+- **The server ends a connection, with a reason and a deadline** (`Elarion.Abstractions`, `Elarion.Connections`,
+  `Elarion.Connections.AspNetCore`, `Elarion.Connections.Tcp`, `Elarion.Connections.Simulation`, spec 0110, ADR-0268).
+  `IClientConnectionSink.CloseAsync(reason)` closes on every transport, with `Requested`, `Replaced`, `Revoked` or
+  `ServerStopping`, which a WebSocket client receives as `1000`, `4001`, `1008` or `1012`. No message is handled after the
+  call, one being handled may finish, and a client that does not answer is cut off after `CloseTimeout` (new on
+  `ElarionConnectionSocketOptions` and `WebSocketConnectionSettings`, 3 seconds) or TCP's `ShutdownGracePeriod`. The codec
+  and the observers learn how a connection ended from a `ClientConnectionEnd`, and the metric `connection.closed` carries
+  it as `elarion.connection.end`. A stopping host closes its connections as soon as it begins to stop, instead of waiting
+  its whole shutdown timeout for WebSocket clients, and refuses new WebSockets with `503` and `Retry-After`.
+- **A client that does not read or is gone has a limited cost** (`Elarion.Connections.AspNetCore`,
+  `Elarion.Connections.Tcp`, spec 0110): a WebSocket endpoint admits `MaxPendingSends` sends per connection, 256 by default,
+  and refuses more at once; on both adapters a send that is not taken within `SendTimeout`, 30 seconds by default, ends the
+  connection; `KeepAliveTimeout` on a WebSocket endpoint ends a connection whose client answers no ping. All of them, and
+  TCP's `ShutdownGracePeriod`, can be set per connection.
+- **A refused WebSocket learns why, and subprotocols are negotiated** (`Elarion.Connections.AspNetCore`, spec 0110):
+  `WebSocketConnectionAdmission.Refuse(status, retryAfter)` answers the upgrade request with a status from 400 to 599 and
+  `Retry-After`, together with the headers the handler set. `ElarionConnectionSocketOptions.Subprotocols` lists what an
+  endpoint speaks, in its order of preference; the handshake context and the connection show the selected one as
+  `Subprotocol`, and a client that offers none of them gets `400`.
+- **One connection per principal** (`Elarion.Connections`, `Elarion.Connections.AspNetCore`, `Elarion.Connections.Tcp`,
+  spec 0110, ADR-0268): with `SingleConnectionPerPrincipal` on a WebSocket or TCP endpoint, off by default, a device that
+  connects again replaces its older connection on that endpoint of the node. The older one ends as `Replaced` and is
+  unregistered before the new one is registered, so observers never see a device go offline after it came back.
 - **Several statements in one round trip** (`Elarion.Sql`, spec 0103, ADR-0263): `db.CreateBatch()` collects statements
   that do not need each other's answers, and `await batch.RunAsync(ct)` sends them together. `Query`,
   `QueryFirstOrDefault`, `QuerySingleOrDefault`, `QueryValue`, `QueryValueOrDefault`, `QueryValues` and `Execute` take what
@@ -1668,6 +1707,37 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **Devices take the place of the device pairing services** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`,
+  spec 0111, ADR-0269) **[BREAKING]**. The migration makes a device of every stored key and every outstanding
+  code; no device is paired again.
+  - `AddElarionPostgreSqlDeviceIdentity()` is `AddElarionPostgreSqlDevices()`; `AddElarionDeviceIdentity()` with
+    `AddElarionInMemoryDeviceIdentityStores()` is `AddElarionInMemoryDevices()`; `DeviceProvisioningOptions` is
+    `DeviceOptions`.
+  - **Set `options.AllowDeviceKeys = true` when your devices have keys**, or the host does not start. Only such a host needs
+    an `IColumnProtector`.
+  - `IDevicePairingService.IssueAsync` is `IDevices.CreateAsync`, once per device, and `IssueCodeAsync`; `RedeemAsync` is
+    `PairAsync`, with `Credential = DeviceCredentialKind.Key` for a device key; `RevokeAsync` is `RevokeCodesAsync`. They
+    are scoped, return a `Result`, and write in the caller's unit of work instead of committing by themselves.
+  - `IDeviceKeyStore.RemoveAsync` is `BlockAsync` or `RetireAsync`. `IPairingCodeStore.DeleteExpiredAsync` has no
+    successor: remove the job that calls it. A store of your own implements `IDeviceCredentials`, which is what
+    `HmacChallengeVerifier` asks.
+  - `DevicePrincipal.Create` takes a `DeviceIdentity` instead of an id, and the principal has a name and roles.
+- **`WebSocketConnectionHandler.CreateSessionAsync` returns a `WebSocketConnectionAdmission`** (spec 0110) **[BREAKING]**.
+  Change the return type to `ValueTask<WebSocketConnectionAdmission>` and return the session as before; write
+  `WebSocketConnectionAdmission.Refuse(StatusCodes.Status403Forbidden)` where the handler returned `null`.
+- **`TcpSendQueueFullException` is `ClientConnectionSendQueueFullException`** (`Elarion.Abstractions.Connections`, spec 0110)
+  **[BREAKING]**, because the WebSocket adapter throws it too. A send that waits longer than 30 seconds for its client now
+  ends the connection; set `SendTimeout` to `Timeout.InfiniteTimeSpan` for the former behaviour.
+- **The connection contracts say how a connection ended** (spec 0110, ADR-0268) **[BREAKING]**. Write instead:
+  `IClientConnectionProtocol.OnClosedAsync(connection, ClientConnectionEnd end, ct)` for `(connection, Exception? reason, ct)`,
+  where `end.Failure` is the former `reason`; `IClientConnectionObserver.OnDisconnectedAsync(connection, end, ct)`;
+  `IClientConnectionRegistry.UnregisterAsync(id, end, ct)`. A sink of your own implements `CloseAsync`.
+  `WebSocketClientConnection.CloseAsync(ct)` and `TcpClientConnection.CloseAsync()` are now `CloseAsync(reason, ct)`.
+  An `IClientConnectionRegistry` of your own implements `RegisterAsync(connection, ClientConnectionRegistration, ct)`. In
+  tests, `SimulatedClientConnection.Close()` is `CloseAsync()`, and `AwaitableConnectionObserver.Disconnected` completes with
+  the connection and its end. The token a codec receives is no longer cancelled when a close begins but when the link is
+  lost or the close timeout has passed. A TCP codec that throws an `OperationCanceledException` of its own now counts, and is
+  logged, as a failure.
 - **An offset page is one round trip on PostgreSQL** (`Elarion.Sql`, spec 0103, ADR-0263): `QueryOffsetPageAsync` sends
   its count and its rows together, with the same answer and no change to the caller. An empty list now runs the page's
   statement too, so a command listener or an Npgsql span sees both. SQLite is unchanged.

@@ -6,18 +6,16 @@ description: The ASP.NET Core connection adapter — subclass one handler for th
 `Elarion.Connections.AspNetCore` ships the first adapter, shaped for device gateways: the endpoint
 owns accept, message reassembly (size-capped), registry lifecycle, and teardown; the app supplies an
 **authenticator** and a **codec** by subclassing `WebSocketConnectionHandler`. For device links, the
-provisioning chain behind the authenticator — pairing codes, per-device keys, the HMAC
-challenge/response — is [device identity](/docs/capabilities/devices) (`Elarion.Devices`).
+pairing codes and credentials behind the authenticator are [devices](/docs/capabilities/devices) (`Elarion.Devices`).
 
 ```csharp
-// HmacChallengeVerifier + DevicePrincipal come from Elarion.Devices — pairing codes, key storage,
-// and the constant-time verification are covered on the device identity page. The handler is a
+// HmacChallengeVerifier comes from Elarion.Devices, for a device that has a device key. The handler is a
 // factory: it creates one session per upgrade request; per-connection state lives on the session.
 public sealed class GatewaySocketHandler(IActorSystem actors, HmacChallengeVerifier verifier)
     : WebSocketConnectionHandler {
-    public override ValueTask<WebSocketConnectionSession?> CreateSessionAsync(
+    public override ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(
         HttpContext context, CancellationToken ct) {
-        return ValueTask.FromResult<WebSocketConnectionSession?>(new GatewaySession(actors, verifier));
+        return ValueTask.FromResult<WebSocketConnectionAdmission>(new GatewaySession(actors, verifier));
     }
 }
 
@@ -70,6 +68,20 @@ app.MapElarionConnectionSocket<GatewaySocketHandler>("/gateway/ws",
     o => o.MaxMessageBytes = 64 * 1024);
 ```
 
+A device with a [device token](/docs/capabilities/devices#device-tokens) needs no handshake of its own: the scheme of
+`Elarion.Devices.AspNetCore` signs it in on the upgrade request, and `RequireAuthorization()` answers `401` or `403` before the
+socket exists. The session hands the principal on:
+
+```csharp
+app.MapElarionConnectionSocket<ValveSocketHandler>("/valves/ws").RequireAuthorization();
+
+public override ValueTask<ClientConnectionTicket?> AuthenticateAsync(
+    WebSocketHandshakeContext handshake, CancellationToken ct) {
+    var user = handshake.HttpContext.User;
+    return new(new ClientConnectionTicket { Principal = user, PrincipalId = DevicePrincipal.GetDeviceId(user) });
+}
+```
+
 A browser attaches its cookies to a WebSocket handshake from any site, and the Same-Origin Policy does not
 apply to the socket. When browser clients authenticate the handshake with a cookie (rather than a token sent in
 the socket, as devices do), install `app.UseElarionCrossOriginProtection()` before `UseWebSockets()`: it refuses a
@@ -79,6 +91,85 @@ cross-site handshake with `403` and lets devices that send no `Origin` through �
 Everything after the handshake is framework: the connection is minted (v7 id, `Transport =
 "websocket"`), registered, observed, pumped, and unregistered on every exit path — client close,
 abrupt death, oversized message (`MessageTooBig`), codec exception (logged, closed), host shutdown.
+
+## Refusing a client
+
+`CreateSessionAsync` runs before the socket is accepted, the last moment at which a client can be told in HTTP why it is
+not let in. It returns the session, or a refusal with a status from 400 to 599 and an optional waiting time:
+
+```csharp
+public override async ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(
+    HttpContext context, CancellationToken ct) {
+    if (context.User.Identity is not { IsAuthenticated: true }) {
+        context.Response.Headers.WWWAuthenticate = "Bearer";       // headers you set are sent with the refusal
+        return WebSocketConnectionAdmission.Refuse(StatusCodes.Status401Unauthorized);
+    }
+
+    if (await bindings.FindAsync(context.GetRouteValue("binding"), ct) is not { } binding)
+        return WebSocketConnectionAdmission.Refuse(StatusCodes.Status403Forbidden);
+
+    return quota.IsUsedUp(binding)
+        ? WebSocketConnectionAdmission.Refuse(StatusCodes.Status429TooManyRequests, TimeSpan.FromSeconds(30))
+        : new GatewaySession(binding);
+}
+```
+
+The waiting time is sent as `Retry-After`. A client can then tell whether to sign in again (`401`), to give up (`403`) or
+to come back later (`429`, `503`). Once the socket is accepted there is no status any more: a session whose
+`AuthenticateAsync` returns `null` ends with the close status `1008`.
+
+A browser's `WebSocket` does not show the status to a script. A browser client that has to react to it asks an ordinary
+endpoint first.
+
+## Subprotocols
+
+An endpoint that names its subprotocols agrees on one with each client (`Sec-WebSocket-Protocol`):
+
+```csharp
+app.MapElarionConnectionSocket<ScaleHandler>("/scales/ws", o => {
+    o.Subprotocols.Add("scale.v2");                 // preferred
+    o.Subprotocols.Add("scale.v1");
+});
+```
+
+The first name of the endpoint's own list that the client offers is selected, and both `WebSocketHandshakeContext` and
+`WebSocketClientConnection` show it as `Subprotocol`, so a session can create the codec of that version. A client that
+offers none of them is refused with `400` before the handler runs. An endpoint without the list selects none.
+
+## Clients that do not read or are gone
+
+A client that stops reading, or whose power was cut, does not close anything. Three limits of the endpoint keep it from
+costing the server more than it should:
+
+| Option | What happens |
+| --- | --- |
+| `MaxPendingSends` (256) | Sends beyond this number of waiting ones, the one in progress included, fail at once with `ClientConnectionSendQueueFullException`; nothing of them is queued. |
+| `SendTimeout` (30 s) | A send the client does not take within this time ends the connection with a `TimeoutException`. |
+| `KeepAliveTimeout` (off) | A ping that stays unanswered this long ends the connection with a failure. |
+
+Turn on `KeepAliveTimeout` for devices. Without it the server learns of a cut power only when a send fails, which can take
+minutes. The connection ends at the latest one `KeepAliveInterval` and one `KeepAliveTimeout` after the device was gone,
+so set both:
+
+```csharp
+app.MapElarionConnectionSocket<GatewaySocketHandler>("/gateway/ws", o => {
+    o.SingleConnectionPerPrincipal = true;
+    o.KeepAliveInterval = TimeSpan.FromSeconds(20);
+    o.KeepAliveTimeout = TimeSpan.FromSeconds(10);
+});
+```
+
+WebSocket clients answer pings without code of their own as long as they read.
+
+## Closing and shutdown
+
+`CloseAsync(reason)` on the connection sends a close frame whose status says why, stops the dispatch of messages, and
+cuts the client off after `CloseTimeout` (3 s by default, per endpoint or per connection) when it does not answer — see
+[Ending a connection](/docs/capabilities/connections#ending-a-connection). The codec and the observers hear of the end as
+soon as the close frame is out, not when the client has answered it: a device that lost its network never does.
+
+A host that begins to stop sends every client `1012` and refuses a new socket with `503` and `Retry-After`. A client
+should come back after a `1012`, and not by itself after a `4001`, which says that another connection took its place.
 
 ## Required opening work
 
@@ -99,10 +190,10 @@ handshake, codec, and close path — see [Simulation & testing](/docs/capabiliti
 Settings can vary **per connection on one route**: `CreateSessionAsync(HttpContext, …)` resolves the
 binding configuration from the upgrade request (route values, query, headers) before the socket is
 accepted, and the session's `Settings` returns `WebSocketConnectionSettings` (size cap, idle window,
-keep-alive interval, transport tag — nulls inherit the endpoint options). And where the
+keep-alive interval and timeout, send limits, close timeout, transport tag — nulls inherit the endpoint options). And where the
 [TCP adapter](/docs/capabilities/connections/tcp) needs a runtime endpoint manager (ports are OS
 resources), WebSocket **bindings-as-data are just routing**: map one wildcard route
 (`/gateway/{binding}/ws`) and let `CreateSessionAsync` consult the binding row per connection — an
-unknown or disabled binding returns `null` and the request is rejected with `403` before the socket is
+unknown or disabled binding returns `WebSocketConnectionAdmission.Refuse(403)` before the socket is
 even accepted; a changed binding takes effect the next time the device connects (close its current
-connections via the registry to force it).
+connections with `CloseAsync` on the sinks of `registry.GetForPrincipal(…)` to force it).

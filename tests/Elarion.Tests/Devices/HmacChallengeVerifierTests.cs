@@ -9,21 +9,21 @@ namespace Elarion.Tests.Devices;
 public sealed class HmacChallengeVerifierTests {
     private static CancellationToken TestToken => TestContext.Current.CancellationToken;
 
-    private readonly InMemoryDeviceKeyStore _keys = new();
+    private readonly Dictionary<string, byte[]> _keys = [];
 
     private HmacChallengeVerifier CreateVerifier() {
-        return new HmacChallengeVerifier(_keys);
+        return new HmacChallengeVerifier(new Credentials(_keys));
     }
 
-    private async Task<byte[]> ProvisionAsync(string deviceId) {
+    private byte[] Provision(string deviceId) {
         var key = RandomNumberGenerator.GetBytes(32);
-        await _keys.PutAsync(deviceId, key, TestToken);
+        _keys[deviceId] = key;
         return key;
     }
 
     [Fact]
     public async Task Verify_CorrectResponse_ReturnsTheDevicePrincipal() {
-        var key = await ProvisionAsync("meter-1");
+        var key = Provision("meter-1");
         var verifier = CreateVerifier();
         var nonce = HmacChallengeVerifier.CreateNonce();
 
@@ -33,13 +33,14 @@ public sealed class HmacChallengeVerifierTests {
         principal.Should().NotBeNull();
         DevicePrincipal.IsDevice(principal!).Should().BeTrue();
         DevicePrincipal.GetDeviceId(principal!).Should().Be("meter-1");
+        principal!.IsInRole("device:meter").Should().BeTrue();
         principal!.FindFirst(ClaimTypes.NameIdentifier)!.Value.Should().Be("meter-1");
         principal.Identity!.IsAuthenticated.Should().BeTrue();
     }
 
     [Fact]
     public async Task Verify_TamperedResponse_ReturnsNull() {
-        var key = await ProvisionAsync("meter-1");
+        var key = Provision("meter-1");
         var verifier = CreateVerifier();
         var nonce = HmacChallengeVerifier.CreateNonce();
         var response = HmacChallengeVerifier.ComputeResponse(key, nonce);
@@ -50,7 +51,7 @@ public sealed class HmacChallengeVerifierTests {
 
     [Fact]
     public async Task Verify_ResponseForADifferentNonce_ReturnsNull() {
-        var key = await ProvisionAsync("meter-1");
+        var key = Provision("meter-1");
         var verifier = CreateVerifier();
         var staleResponse = HmacChallengeVerifier.ComputeResponse(key, HmacChallengeVerifier.CreateNonce());
 
@@ -69,8 +70,8 @@ public sealed class HmacChallengeVerifierTests {
 
     [Fact]
     public async Task Verify_AnotherDevicesKey_ReturnsNull() {
-        await ProvisionAsync("meter-1");
-        var otherKey = await ProvisionAsync("meter-2");
+        Provision("meter-1");
+        var otherKey = Provision("meter-2");
         var verifier = CreateVerifier();
         var nonce = HmacChallengeVerifier.CreateNonce();
 
@@ -107,8 +108,25 @@ public sealed class HmacChallengeVerifierTests {
 
     [Fact]
     public void DevicePrincipal_CarriesAdditionalClaims() {
-        var principal = DevicePrincipal.Create("meter-1", [new Claim("elarion:permission", "telemetry.write")]);
+        var principal = DevicePrincipal.Create(Identity("meter-1"), [new Claim("elarion:permission", "telemetry.write")]);
 
         principal.HasClaim("elarion:permission", "telemetry.write").Should().BeTrue();
+    }
+
+    private static DeviceIdentity Identity(string deviceId) {
+        return new DeviceIdentity { Id = deviceId, Kind = "meter", Name = "Meter", Generation = 1 };
+    }
+
+    private sealed class Credentials(Dictionary<string, byte[]> keys) : IDeviceCredentials {
+        public ValueTask<DeviceTokenMatch?> VerifyTokenAsync(string deviceId, string token,
+            CancellationToken cancellationToken = default) {
+            throw new NotSupportedException();
+        }
+
+        public ValueTask<DeviceKeyMatch?> FindKeyAsync(string deviceId, CancellationToken cancellationToken = default) {
+            return ValueTask.FromResult(keys.TryGetValue(deviceId, out var key)
+                ? new DeviceKeyMatch { Device = Identity(deviceId), Key = key }
+                : null);
+        }
     }
 }

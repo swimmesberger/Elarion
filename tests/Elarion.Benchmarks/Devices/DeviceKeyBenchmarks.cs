@@ -21,15 +21,12 @@ public class DeviceKeyBenchmarks {
     private byte[] _response = null!;
 
     [GlobalSetup]
-    public async Task Setup() {
+    public void Setup() {
         var key = RandomNumberGenerator.GetBytes(32);
         _response = HmacChallengeVerifier.ComputeResponse(key, _nonce);
-        var clear = new InMemoryDeviceKeyStore();
-        var encrypted = new EncryptedKeyStore(new DataProtectionColumnProtector(new EphemeralDataProtectionProvider()));
-        await clear.PutAsync(_deviceId, key);
-        await encrypted.PutAsync(_deviceId, key);
-        _clear = new HmacChallengeVerifier(clear);
-        _encrypted = new HmacChallengeVerifier(encrypted);
+        var protector = new DataProtectionColumnProtector(new EphemeralDataProtectionProvider());
+        _clear = new HmacChallengeVerifier(new Credentials(key, null));
+        _encrypted = new HmacChallengeVerifier(new Credentials(key, protector));
     }
 
     [Benchmark(Baseline = true)]
@@ -43,20 +40,21 @@ public class DeviceKeyBenchmarks {
     }
 
     // The durable store's work on a key, without its database.
-    private sealed class EncryptedKeyStore(IColumnProtector protector) : IDeviceKeyStore {
-        private string _stored = "";
+    private sealed class Credentials(byte[] key, IColumnProtector? protector) : IDeviceCredentials {
+        private readonly string? _stored = protector?.Protect("elarion.devices.key", Convert.ToBase64String(key)).Stored;
 
-        public ValueTask<ReadOnlyMemory<byte>?> GetKeyAsync(string deviceId, CancellationToken cancellationToken = default) {
-            var opened = protector.Unprotect($"elarion.devices.key/{deviceId}", ProtectedValue.FromStored(_stored));
-            return ValueTask.FromResult<ReadOnlyMemory<byte>?>(Convert.FromBase64String(opened.Plaintext));
+        public ValueTask<DeviceKeyMatch?> FindKeyAsync(string deviceId, CancellationToken cancellationToken = default) {
+            var opened = protector is null
+                ? key
+                : Convert.FromBase64String(
+                    protector.Unprotect("elarion.devices.key", ProtectedValue.FromStored(_stored!)).Plaintext);
+            return ValueTask.FromResult<DeviceKeyMatch?>(new DeviceKeyMatch {
+                Device = new DeviceIdentity { Id = deviceId, Kind = "meter", Name = "Meter", Generation = 1 }, Key = opened
+            });
         }
 
-        public ValueTask PutAsync(string deviceId, ReadOnlyMemory<byte> key, CancellationToken cancellationToken = default) {
-            _stored = protector.Protect($"elarion.devices.key/{deviceId}", Convert.ToBase64String(key.Span)).Stored;
-            return ValueTask.CompletedTask;
-        }
-
-        public ValueTask<bool> RemoveAsync(string deviceId, CancellationToken cancellationToken = default) {
+        public ValueTask<DeviceTokenMatch?> VerifyTokenAsync(string deviceId, string token,
+            CancellationToken cancellationToken = default) {
             throw new NotSupportedException();
         }
     }

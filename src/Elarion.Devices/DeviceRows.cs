@@ -1,0 +1,167 @@
+namespace Elarion.Devices;
+
+/// <summary>A device as a store keeps it: the row of <c>elarion_devices</c>, or its likeness in memory.</summary>
+internal sealed record DeviceEntry {
+    public required string Id { get; init; }
+
+    public string? TenantId { get; init; }
+
+    public required string Kind { get; init; }
+
+    public required string Name { get; init; }
+
+    public required DeviceState State { get; init; }
+
+    public string? HardwareId { get; init; }
+
+    /// <summary>The hash of the token; null for a device that never paired, has a key, or is retired.</summary>
+    public string? TokenHash { get; init; }
+
+    /// <summary>The hash of the token that takes over with its first use.</summary>
+    public string? NextTokenHash { get; init; }
+
+    /// <summary>False for a device an earlier version paired, until its kind is set.</summary>
+    public bool KindAssigned { get; init; } = true;
+
+    /// <summary>Raised by every pairing: the connections of an earlier one end.</summary>
+    public int Generation { get; init; }
+
+    public DateTimeOffset? RefusedAt { get; init; }
+
+    /// <summary>The device the refused chip is.</summary>
+    public string? RefusedFor { get; init; }
+
+    public required DateTimeOffset CreatedAt { get; init; }
+
+    public DateTimeOffset? PairedAt { get; init; }
+
+    public Device ToDevice() {
+        return new Device {
+            Id = Id, Kind = Kind, Name = Name, State = State, HardwareId = HardwareId, TenantId = TenantId,
+            NeedsKind = !KindAssigned, CreatedAt = CreatedAt, PairedAt = PairedAt,
+            Refusal = RefusedAt is { } at && RefusedFor is { } known
+                ? new DeviceRefusal { At = at, KnownDeviceId = known }
+                : null
+        };
+    }
+
+    public DeviceIdentity ToIdentity() {
+        return new DeviceIdentity { Id = Id, Kind = Kind, Name = Name, TenantId = TenantId, Generation = Generation };
+    }
+}
+
+/// <summary>A pairing code as a store keeps it, by its hash. A used one stays until it can no longer be repeated.</summary>
+internal sealed record DeviceCodeEntry {
+    public required string CodeHash { get; init; }
+
+    /// <summary>The device it was issued for.</summary>
+    public required string DeviceId { get; init; }
+
+    /// <summary>When it stops working; the moment it was used, for a used one.</summary>
+    public required DateTimeOffset ExpiresAt { get; init; }
+
+    public required DateTimeOffset CreatedAt { get; init; }
+
+    /// <summary>Whether a known chip may use it to be its earlier device again.</summary>
+    public bool Adopt { get; init; }
+
+    /// <summary>The device it paired; null while it is unused.</summary>
+    public string? PairedDeviceId { get; init; }
+
+    /// <summary>The hash of the token the device sent; null when it sent none, and then nothing can be repeated.</summary>
+    public string? UsedTokenHash { get; init; }
+
+    /// <summary>When a used code would have expired: until then its request can be repeated.</summary>
+    public DateTimeOffset? RepeatUntil { get; init; }
+
+    public bool IsUsed => PairedDeviceId is not null;
+}
+
+/// <summary>
+/// The rows under <see cref="DeviceService"/>, which holds the rules. PostgreSQL and memory implement it, so both follow the
+/// same ones; an application with a store of its own implements <see cref="IDevices"/> instead.
+/// </summary>
+internal interface IDeviceStore {
+    /// <summary>Reads a device in the caller's unit of work, without a lock.</summary>
+    ValueTask<DeviceEntry?> FindAsync(string deviceId, CancellationToken cancellationToken);
+
+    /// <summary>Reads devices in the order of their ids.</summary>
+    ValueTask<IReadOnlyList<DeviceEntry>> ListAsync(DeviceQuery query, string? tenant, int limit,
+        CancellationToken cancellationToken);
+
+    /// <summary>Joins the caller's unit of work, or begins a transaction that <see cref="IDeviceWork.CommitAsync"/> commits.</summary>
+    ValueTask<IDeviceWork> BeginAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Writes that a chip was refused as <paramref name="deviceId"/>, apart from the caller's unit of work, which is about
+    /// to be rolled back. A failure is logged and not thrown: the chip is refused either way.
+    /// </summary>
+    ValueTask RecordRefusalAsync(string deviceId, string knownDeviceId, DateTimeOffset at,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// One transaction. Its locks are taken in one order everywhere, so no two calls wait for each other: the hardware id, the
+/// devices by their ids, the code.
+/// </summary>
+internal interface IDeviceWork : IAsyncDisposable {
+    /// <summary>Reads a device without a lock.</summary>
+    ValueTask<DeviceEntry?> FindAsync(string deviceId, CancellationToken cancellationToken);
+
+    /// <summary>Locks the devices, in the order of their ids, and reads them; one that does not exist is missing.</summary>
+    ValueTask<IReadOnlyDictionary<string, DeviceEntry>> LockAsync(IReadOnlyCollection<string> deviceIds,
+        CancellationToken cancellationToken);
+
+    /// <summary>Locks a hardware id of a tenant and reads the device that has it and is not retired.</summary>
+    ValueTask<DeviceEntry?> LockHardwareAsync(string? tenant, string hardwareId, CancellationToken cancellationToken);
+
+    /// <summary>Stores a new device; false when the id exists.</summary>
+    ValueTask<bool> InsertAsync(DeviceEntry device, CancellationToken cancellationToken);
+
+    /// <summary>Writes a device this work has locked.</summary>
+    ValueTask UpdateAsync(DeviceEntry device, CancellationToken cancellationToken);
+
+    /// <summary>Deletes a device this work has locked.</summary>
+    ValueTask DeleteAsync(string deviceId, CancellationToken cancellationToken);
+
+    ValueTask<DeviceCodeEntry?> FindCodeAsync(string codeHash, CancellationToken cancellationToken);
+
+    ValueTask<DeviceCodeEntry?> LockCodeAsync(string codeHash, CancellationToken cancellationToken);
+
+    /// <summary>Stores a new code; false when the hash exists.</summary>
+    ValueTask<bool> InsertCodeAsync(DeviceCodeEntry code, CancellationToken cancellationToken);
+
+    /// <summary>Marks a code this work has locked as used.</summary>
+    ValueTask UseCodeAsync(DeviceCodeEntry code, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Deletes the codes issued for the device or used by it, except <paramref name="exceptHash"/>; answers how many of them
+    /// still worked.
+    /// </summary>
+    ValueTask<int> DeleteCodesAsync(string deviceId, string? exceptHash, DateTimeOffset now,
+        CancellationToken cancellationToken);
+
+    /// <summary>Deletes at most <paramref name="limit"/> codes that neither work nor can be repeated.</summary>
+    ValueTask DeleteExpiredCodesAsync(DateTimeOffset now, int limit, CancellationToken cancellationToken);
+
+    /// <summary>Stores the device's key, in place of an earlier one.</summary>
+    ValueTask PutKeyAsync(string deviceId, ReadOnlyMemory<byte> key, DateTimeOffset now,
+        CancellationToken cancellationToken);
+
+    ValueTask DeleteKeyAsync(string deviceId, CancellationToken cancellationToken);
+
+    /// <summary>Commits what <see cref="IDeviceStore.BeginAsync"/> began; does nothing in the caller's unit of work.</summary>
+    ValueTask CommitAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>The rows under <see cref="DeviceCredentialService"/>, each call apart from any unit of work.</summary>
+internal interface IDeviceCredentialStore {
+    ValueTask<DeviceEntry?> FindAsync(string deviceId, CancellationToken cancellationToken);
+
+    /// <summary>Makes the next token the current one, if it still is the next one.</summary>
+    ValueTask PromoteTokenAsync(string deviceId, string nextTokenHash, CancellationToken cancellationToken);
+
+    /// <summary>The device and its key, whatever its state; null when it has none.</summary>
+    ValueTask<(DeviceEntry Device, ReadOnlyMemory<byte> Key)?> FindKeyAsync(string deviceId,
+        CancellationToken cancellationToken);
+}

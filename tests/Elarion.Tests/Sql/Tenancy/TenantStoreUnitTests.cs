@@ -20,7 +20,7 @@ public sealed class TenantStoreUnitTests {
         Elarion.Jobs.Migrations.Catalog.JobsCatalogMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
         Elarion.Coordination.PostgreSql.Migrations.RoleLeaseMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
         Elarion.AppPasswords.PostgreSql.Migrations.AppPasswordMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
-        Elarion.Devices.PostgreSql.Migrations.DeviceIdentityMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
+        Elarion.Devices.PostgreSql.Migrations.DeviceMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
         Elarion.WebPush.Sql.Migrations.Keys.VapidKeyMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
         Elarion.Sql.Tenancy.Migrations.TenantCatalogMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
         // An actor's identity has no tenant: its snapshot is the application's (ADR-0166).

@@ -666,7 +666,7 @@ framework uses — so two `(scope, key)` pairs only meet when their hashes colli
 | Scope | Key | Taken by |
 | --- | --- | --- |
 | `elarion.jobs.claim` | empty, or `own` for the application's own store | a [job worker's](/docs/capabilities/jobs) claim |
-| `elarion.devices.pairing` | the device id | reissuing a device's pairing code |
+| `elarion.devices.hardware` | the tenant and the hardware id | pairing or importing a device with a hardware id |
 | `elarion.auditing.seal` | `chain` | sealing and purging a [sealed audit trail](/docs/concepts/auditing#sealing-the-trail) |
 
 The migration runner's session-level lock uses its own fixed key (`PostgreSqlMigrationRunner.DefaultAdvisoryLockKey`),

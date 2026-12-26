@@ -11,17 +11,22 @@ namespace Elarion.Connections.AspNetCore;
 /// the connection's <see cref="IClientConnectionProtocol"/> so the wire encoding stays codec-owned.
 /// </summary>
 public sealed class WebSocketClientConnection : IClientConnectionSink {
-    private readonly WebSocket _socket;
-    private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private readonly WebSocketConnectionLifetime _lifetime;
     private readonly TimeSpan? _defaultInvokeTimeout;
     private IClientConnectionProtocol? _protocol;
 
     internal WebSocketClientConnection(
-        ClientConnection connection, WebSocket socket, TimeSpan? defaultInvokeTimeout) {
+        ClientConnection connection, WebSocketConnectionLifetime lifetime, TimeSpan? defaultInvokeTimeout,
+        string? subprotocol) {
         ConnectionState = new ClientConnectionState(connection);
-        _socket = socket;
+        _lifetime = lifetime;
         _defaultInvokeTimeout = defaultInvokeTimeout;
+        Subprotocol = subprotocol;
     }
+
+    /// <summary>The subprotocol the client and <see cref="ElarionConnectionSocketOptions.Subprotocols"/> agreed on;
+    /// <see langword="null"/> on an endpoint that names none.</summary>
+    public string? Subprotocol { get; }
 
     /// <inheritdoc />
     public ClientConnectionState ConnectionState { get; }
@@ -37,31 +42,31 @@ public sealed class WebSocketClientConnection : IClientConnectionSink {
         _protocol ?? throw new InvalidOperationException("The connection's protocol is not attached yet.");
 
     /// <summary>Sends one text frame; at-most-once, faults with
-    /// <see cref="ClientConnectionClosedException"/> when the socket is gone.</summary>
+    /// <see cref="ClientConnectionClosedException"/> when the socket is gone or closing, and with
+    /// <see cref="ClientConnectionSendQueueFullException"/> when
+    /// <see cref="ElarionConnectionSocketOptions.MaxPendingSends"/> sends already wait for the client.</summary>
     public ValueTask SendTextAsync(string message, CancellationToken ct = default) {
         ArgumentNullException.ThrowIfNull(message);
-        return SendCoreAsync(Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, ct);
+        return _lifetime.SendAsync(
+            Connection.ConnectionId, Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, ct);
     }
 
-    /// <summary>Sends one binary frame; at-most-once, faults with
-    /// <see cref="ClientConnectionClosedException"/> when the socket is gone.</summary>
+    /// <summary>Sends one binary frame; faults as <see cref="SendTextAsync"/> does.</summary>
     public ValueTask SendBinaryAsync(ReadOnlyMemory<byte> message, CancellationToken ct = default) {
-        return SendCoreAsync(message, WebSocketMessageType.Binary, ct);
+        return _lifetime.SendAsync(Connection.ConnectionId, message, WebSocketMessageType.Binary, ct);
     }
 
-    /// <summary>Initiates a graceful close from the server side (sends the close frame; the receive loop
-    /// completes the handshake and unregisters). Safe to call on an already-closed socket.</summary>
-    public async ValueTask CloseAsync(CancellationToken ct = default) {
-        if (_socket.State is not (WebSocketState.Open or WebSocketState.CloseReceived)) return;
-
-        try {
-            await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "closing", ct);
-        }
-        catch (WebSocketException) {
-            // The client raced us to the close — the receive loop observes it either way.
-        }
-        catch (ObjectDisposedException) {
-        }
+    /// <inheritdoc />
+    /// <remarks>The client receives a close frame behind the sends admitted before: <c>1000</c> for
+    /// <see cref="ClientConnectionCloseReason.Requested"/>, <c>4001</c> for
+    /// <see cref="ClientConnectionCloseReason.Replaced"/>, <c>1008</c> for
+    /// <see cref="ClientConnectionCloseReason.Revoked"/> and <c>1012</c> for
+    /// <see cref="ClientConnectionCloseReason.ServerStopping"/>. A client that does not answer it is cut off after
+    /// <see cref="ElarionConnectionSocketOptions.CloseTimeout"/>.</remarks>
+    public ValueTask CloseAsync(
+        ClientConnectionCloseReason reason = ClientConnectionCloseReason.Requested, CancellationToken ct = default) {
+        _lifetime.Close(reason);
+        return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc />
@@ -80,33 +85,5 @@ public sealed class WebSocketClientConnection : IClientConnectionSink {
         ArgumentNullException.ThrowIfNull(request);
         return Protocol.InvokeAsync<TRequest, TResponse>(
             name, request, options.WithDefaultTimeout(_defaultInvokeTimeout), ct);
-    }
-
-    private async ValueTask SendCoreAsync(ReadOnlyMemory<byte> payload, WebSocketMessageType type,
-        CancellationToken ct) {
-        var connection = Connection;
-        if (_socket.State != WebSocketState.Open) throw new ClientConnectionClosedException(connection.ConnectionId);
-
-        await _sendLock.WaitAsync(ct);
-        try {
-            try {
-                await _socket.SendAsync(payload, type, true, ct);
-            }
-            catch (OperationCanceledException) {
-                // A cancelled WebSocket send leaves the socket in an indeterminate state — abort it so
-                // the receive loop tears the connection down instead of framing garbage.
-                _socket.Abort();
-                throw;
-            }
-        }
-        catch (WebSocketException failure) {
-            throw new ClientConnectionClosedException(connection.ConnectionId, failure);
-        }
-        catch (ObjectDisposedException failure) {
-            throw new ClientConnectionClosedException(connection.ConnectionId, failure);
-        }
-        finally {
-            _sendLock.Release();
-        }
     }
 }

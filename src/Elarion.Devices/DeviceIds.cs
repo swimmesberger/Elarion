@@ -1,11 +1,20 @@
+using System.Buffers;
+
 namespace Elarion.Devices;
 
-/// <summary>Invariants of the device id namespace, shared by the pairing service and the durable stores.</summary>
+/// <summary>The form of a device id, which is a part of the device's bearer credential.</summary>
 public static class DeviceIds {
-    /// <summary>
-    /// The maximum device id length (128) — the width of the durable stores' <c>device_id</c> columns.
-    /// <see cref="IDevicePairingService.IssueAsync"/> enforces it at issue time so an oversized
-    /// caller-supplied id fails there, not later inside the store.
-    /// </summary>
+    /// <summary>The most characters an id has.</summary>
     public const int MaxLength = 128;
+
+    private static readonly SearchValues<char> Allowed =
+        SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_:");
+
+    /// <summary>
+    /// Whether <paramref name="deviceId"/> has 1 to <see cref="MaxLength"/> ASCII letters, digits, <c>-</c>, <c>_</c> or
+    /// <c>:</c>. A device from a version before spec 0111 may have another id; it signs in with its key only.
+    /// </summary>
+    public static bool IsWellFormed(ReadOnlySpan<char> deviceId) {
+        return deviceId.Length is > 0 and <= MaxLength && !deviceId.ContainsAnyExcept(Allowed);
+    }
 }

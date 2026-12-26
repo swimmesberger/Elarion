@@ -32,7 +32,9 @@ public static class ConnectionTelemetry {
             "connection.opened",
             description: "Total number of client connections registered");
 
-    /// <summary>Counts connection unregistrations by transport.</summary>
+    /// <summary>Counts connection unregistrations by transport and by how the connection ended
+    /// (<c>elarion.connection.end</c>: <c>requested</c>, <c>replaced</c>, <c>revoked</c>, <c>server_stopping</c>,
+    /// <c>client</c> or <c>failure</c>).</summary>
     public static readonly Counter<long> ClosedCount =
         MeterInstance.CreateCounter<long>(
             "connection.closed",
@@ -69,9 +71,20 @@ public static class ConnectionTelemetry {
         ActiveConnections.Add(1, tags);
     }
 
-    internal static void RecordClosed(string transport) {
-        var tags = new TagList { { "elarion.connection.transport", transport } };
-        ClosedCount.Add(1, tags);
-        ActiveConnections.Add(-1, tags);
+    internal static void RecordClosed(string transport, ClientConnectionEnd end) {
+        ClosedCount.Add(1, new TagList {
+            { "elarion.connection.transport", transport }, {
+                "elarion.connection.end", end switch {
+                    { CloseReason: ClientConnectionCloseReason.Replaced } => "replaced",
+                    { CloseReason: ClientConnectionCloseReason.Revoked } => "revoked",
+                    { CloseReason: ClientConnectionCloseReason.ServerStopping } => "server_stopping",
+                    { CloseReason: not null } => "requested",
+                    { Failure: not null } => "failure",
+                    _ => "client"
+                }
+            }
+        });
+        // Without the end: a gauge goes down on the series it went up on.
+        ActiveConnections.Add(-1, new TagList { { "elarion.connection.transport", transport } });
     }
 }

@@ -51,7 +51,7 @@ them assumes a socket exists at all:
 | `ClientConnection` | Stable connection facts (`ConnectionId`, `Transport`, `ConnectedAt`) plus the current **immutable, revisioned identity snapshot**: principal, `PrincipalId` (user id for browsers, **device id for device links** — many connections share one principal), bounded opaque `Metadata`. Capture the snapshot once at an operation boundary. |
 | `IClientConnectionRegistry` | Node-local index and lifecycle broker: adapters register/unregister; consumers look up by id or principal; `PromoteAsync` performs the one-way anonymous → authenticated identity promotion. Observers run after the index mutation and are failure-isolated. |
 | `IClientConnectionObserver` | Connect/disconnect/identity-promotion lifecycle seam — presence projections, device registration, twin wiring hang here. Its callbacks run as the [application](/docs/concepts/authorization#on-whose-behalf-the-application-acts), whoever registers the connection. |
-| `IClientConnectionSink` | The per-connection outbound port: fire-and-forget `SendAsync(name, payload)` and request/reply `InvokeAsync` (completes with the reply, a timeout, or `ClientConnectionClosedException` — never silently). |
+| `IClientConnectionSink` | The per-connection outbound port: fire-and-forget `SendAsync(name, payload)`, request/reply `InvokeAsync` (completes with the reply, a timeout, or `ClientConnectionClosedException` — never silently), and `CloseAsync(reason)`, which [ends the connection](#ending-a-connection). |
 | `IClientConnectionProtocol` | The app-owned **codec**: complete inbound messages arrive sequentially in receive order; the sink's outbound legs delegate here so wire encoding stays the codec's decision. Legs a codec doesn't speak keep fail-loud defaults. |
 | `ClientConnectionEventBridge` | Makes any adapter a peer delivery leg of the SSE endpoint: same topic catalog, same fail-closed subscribe-time authorization, same `elarion.connected` greeting, same cross-node fan-out. |
 
@@ -120,6 +120,74 @@ never answers surfaces as a `TimeoutException`, never a silently hung await. The
 `Timeout.InfiniteTimeSpan` to make a single call unbounded), and only a default explicitly configured
 to `null` applies none.
 
+## Ending a connection
+
+`CloseAsync` ends a connection on every adapter, with a reason. An application never needs to know which
+transport holds it:
+
+```csharp
+foreach (var sink in registry.GetForPrincipal(deviceId))
+    await sink.CloseAsync(ClientConnectionCloseReason.Revoked, ct);
+```
+
+| Reason | Use it when | A WebSocket client receives |
+| --- | --- | --- |
+| `Requested` (default) | nothing more specific applies | `1000` `closing` |
+| `Replaced` | another connection of the same principal took its place; the client should not reconnect by itself | `4001` `replaced` |
+| `Revoked` | the credential or the permission was withdrawn | `1008` `revoked` |
+| `ServerStopping` | the host or the endpoint stops; the framework uses it, the client should come back | `1012` `server-stopping` |
+
+For [devices](/docs/capabilities/devices#open-connections-end) this is done for you: blocking, retiring or pairing one again ends its
+connections on every node.
+
+A TCP peer sees the stream end and no reason, so a codec that wants to say more sends its own farewell first.
+
+The call does not ask the client, it ends the connection:
+
+- **No further message reaches the codec.** What the client still sends is dropped. A message being handled at
+  that moment may finish: its `CancellationToken` is cancelled only when the close timeout has passed.
+- **Sends admitted before the call still go out**; a send after it faults with `ClientConnectionClosedException`.
+- **There is a deadline.** After the close timeout the transport is forced down, whether the client answered or
+  not: `CloseTimeout` on a [WebSocket endpoint](/docs/capabilities/connections/websocket) (3 s),
+  `ShutdownGracePeriod` on a [TCP endpoint](/docs/capabilities/connections/tcp) (5 s). A codec has to honor its
+  token for this to hold: the connection stays registered while its code still runs.
+- **The call returns at once**, so a codec may close its own connection while it handles a message, and an observer
+  may refuse a new arrival from `OnConnectedAsync`. A second call changes nothing; the first reason stays.
+
+The codec's `OnClosedAsync` and every observer's `OnDisconnectedAsync` receive a `ClientConnectionEnd` that tells the
+three cases apart: `CloseReason` when this server ended the connection, `Failure` when something failed (a codec that
+threw, an oversized message, a lost link), and neither when the client closed it.
+
+```csharp
+public ValueTask OnDisconnectedAsync(
+    ClientConnection connection, ClientConnectionEnd end, CancellationToken ct = default) =>
+    end.CloseReason is ClientConnectionCloseReason.Replaced
+        ? ValueTask.CompletedTask                         // the device is still here, on its new connection
+        : MarkOfflineAsync(connection.PrincipalId, ct);
+```
+
+When the host begins to stop, every WebSocket and TCP connection ends as `ServerStopping` at once, and the host waits
+for them no longer than the close timeout.
+
+## One connection per principal
+
+A device that lost its network connects again while the server still takes the old connection for alive, and then has
+two. An endpoint for devices keeps one:
+
+```csharp
+app.MapElarionConnectionSocket<GatewaySocketHandler>("/gateway/ws", o => o.SingleConnectionPerPrincipal = true);
+```
+
+The newest connection wins. The older one ends as `Replaced`, and it is unregistered and its observers have been told
+before the new one is registered, so a presence projection never takes a device offline after it came back. When a codec
+of the old connection is still busy, the new one waits for it at most the close timeout. Promoting an anonymous
+connection replaces in the same way.
+
+The option exists on WebSocket and TCP endpoints and is off by default, because a person has several tabs. It counts per
+endpoint and per node: a device may have one connection on each of two endpoints, and one on each node. Anonymous
+connections are never replaced. A client that receives `4001` must not reconnect by itself, or two devices with one
+identity throw each other out for ever.
+
 ## Client events over a connection
 
 A connection can serve the same topics the SSE endpoint serves — same catalog, same fail-closed
@@ -152,7 +220,8 @@ indistinguishable).
   WebSocket opened on any node to the home. TCP devices connect to the home directly. A replicated
   connection directory is the point where you adopt a clustered runtime instead.
 - **Telemetry**: register the `Elarion.Connections` meter — `connection.active`,
-  `connection.opened`/`connection.closed` (tagged `elarion.connection.transport`),
+  `connection.opened`/`connection.closed` (tagged `elarion.connection.transport`; `connection.closed` also
+  `elarion.connection.end`: `requested`, `replaced`, `revoked`, `server_stopping`, `client` or `failure`),
   `connection.identity_promotions` (tagged `elarion.connection.promotion.outcome`), and
   `connection.event_subscriptions.active` — and, for TCP endpoints, `Elarion.Connections.Tcp`:
   `elarion.tcp.tls.handshake.duration` (seconds, tagged `elarion.tcp.tls.outcome`),

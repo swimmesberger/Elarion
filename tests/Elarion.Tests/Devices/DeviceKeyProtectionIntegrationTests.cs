@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using AwesomeAssertions;
 using Elarion.Abstractions.Protection;
@@ -20,8 +19,8 @@ namespace Elarion.Tests.Devices;
 /// a database of its own, because the start step works on the whole table.
 /// </summary>
 [Trait("Category", "Integration")]
-public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentityFixture fixture)
-    : IClassFixture<PostgreSqlDeviceIdentityFixture> {
+public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDevicesFixture fixture)
+    : IClassFixture<PostgreSqlDevicesFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Theory]
@@ -29,29 +28,27 @@ public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentity
     [InlineData(StoreHost.Sql)]
     public async Task AStoredKey_IsNowhereInTheTable_AfterPairingAndAfterRotation(StoreHost kind) {
         await using var host = await fixture.CreateHostAsync(kind);
-        var pairing = host.Services.GetRequiredService<IDevicePairingService>();
-        var first = await PairAsync(pairing, null);
+        var first = await PairAsync(host, null);
         await AssertNotInTheClearAsync(host, first);
 
-        var rotated = await PairAsync(pairing, first.DeviceId);
+        var rotated = await PairAsync(host, first.DeviceId);
 
         await AssertNotInTheClearAsync(host, rotated);
-        (await VerifiesAsync(host, rotated.DeviceId, rotated.Key.ToArray())).Should().BeTrue();
-        (await VerifiesAsync(host, first.DeviceId, first.Key.ToArray())).Should().BeFalse();
+        (await VerifiesAsync(host, rotated.DeviceId, rotated.Key)).Should().BeTrue();
+        (await VerifiesAsync(host, first.DeviceId, first.Key)).Should().BeFalse();
     }
 
     [Fact]
     public async Task AValueCopiedToAnotherDevice_DoesNotOpen() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
-        var store = host.Services.GetRequiredService<IDeviceKeyStore>();
-        await store.PutAsync("a", NewKey(), Ct);
-        await store.PutAsync("b", NewKey(), Ct);
+        await PutAsync(host, "a", NewKey());
+        await PutAsync(host, "b", NewKey());
         await ExecuteAsync(host, """
             UPDATE elarion_device_keys SET protected_key =
                 (SELECT protected_key FROM elarion_device_keys WHERE device_id = 'a') WHERE device_id = 'b'
             """);
 
-        var read = async () => await store.GetKeyAsync("b", Ct);
+        var read = async () => await FindKeyAsync(host, "b");
 
         await read.Should().ThrowAsync<ColumnProtectionException>();
     }
@@ -60,26 +57,24 @@ public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentity
     public async Task TheHostsOwnProtector_IsTheOneUsed() {
         var protector = new HookedProtector(ProtectionTestKeys.Ephemeral()) { Scheme = "my-vault.v1" };
         await using var host = await HostAsync(StoreHost.Sql, protector);
-        var store = host.Services.GetRequiredService<IDeviceKeyStore>();
         var key = NewKey();
 
-        await store.PutAsync("a", key, Ct);
+        await PutAsync(host, "a", key);
 
         (await host.ScalarAsync<string>("SELECT protected_key FROM elarion_device_keys")).Should().StartWith("my-vault.v1:");
-        (await store.GetKeyAsync("a", Ct))!.Value.ToArray().Should().Equal(key);
+        (await FindKeyAsync(host, "a")).Should().Equal(key);
     }
 
     [Fact]
     public async Task AnUnknownDevice_CostsTheDecryptionAKnownOneCosts() {
         var protector = new HookedProtector(ProtectionTestKeys.Ephemeral());
         await using var host = await HostAsync(StoreHost.Sql, protector);
-        var store = host.Services.GetRequiredService<IDeviceKeyStore>();
         var known = Guid.CreateVersion7().ToString();
-        await store.PutAsync(known, NewKey(), Ct);
+        await PutAsync(host, known, NewKey());
 
-        (await store.GetKeyAsync(known, Ct)).Should().NotBeNull();
+        (await FindKeyAsync(host, known)).Should().NotBeNull();
         var (forKnown, purposeLength, valueLength) = (protector.Opened, protector.LastPurpose!.Length, protector.LastLength);
-        (await store.GetKeyAsync(Guid.CreateVersion7().ToString(), Ct)).Should().BeNull();
+        (await FindKeyAsync(host, Guid.CreateVersion7().ToString())).Should().BeNull();
 
         forKnown.Should().Be(1);
         protector.Opened.Should().Be(2);
@@ -91,7 +86,7 @@ public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentity
     [InlineData(StoreHost.EntityFrameworkCore)]
     [InlineData(StoreHost.Sql)]
     public async Task KeysInTheClear_AreEncryptedAtStart_AndEveryDeviceStillSignsIn(StoreHost kind) {
-        var logs = new CollectedLogs();
+        var logs = new CollectedLogs("Elarion.Devices");
         await using var host = await HostAsync(kind, ProtectionTestKeys.Ephemeral(), logs);
         var keys = Enumerable.Range(0, 5).ToDictionary(static i => $"device-{i}", static _ => NewKey());
         foreach (var (id, key) in keys) await StoreAsTheOlderVersionAsync(host, id, key);
@@ -100,7 +95,7 @@ public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentity
 
         (await host.ScalarAsync<long>("SELECT count(*) FROM elarion_device_keys WHERE key IS NOT NULL")).Should().Be(0);
         foreach (var (id, key) in keys) {
-            await AssertNotInTheClearAsync(host, new DeviceCredentials { DeviceId = id, Key = key });
+            await AssertNotInTheClearAsync(host, (id, key));
             (await VerifiesAsync(host, id, key)).Should().BeTrue();
         }
 
@@ -117,8 +112,7 @@ public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentity
     [InlineData(StoreHost.Sql)]
     public async Task AKeyAnOlderNodeStoredLater_IsTheOneUsed_AndIsEncryptedWhenRead(StoreHost kind) {
         await using var host = await fixture.CreateHostAsync(kind);
-        var store = host.Services.GetRequiredService<IDeviceKeyStore>();
-        await store.PutAsync("rotated", NewKey(), Ct);
+        await PutAsync(host, "rotated", NewKey());
         byte[] rotated = NewKey(), added = NewKey();
 
         await StoreAsTheOlderVersionAsync(host, "rotated", rotated);
@@ -126,7 +120,7 @@ public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentity
 
         foreach (var (id, key) in new[] { ("rotated", rotated), ("added", added) }) {
             (await VerifiesAsync(host, id, key)).Should().BeTrue();
-            await AssertNotInTheClearAsync(host, new DeviceCredentials { DeviceId = id, Key = key });
+            await AssertNotInTheClearAsync(host, (id, key));
             (await VerifiesAsync(host, id, key)).Should().BeTrue();
         }
     }
@@ -138,7 +132,7 @@ public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentity
         StoreTestHost host;
         await using (var before = ring.BuildProvider()) {
             host = await HostAsync(StoreHost.Sql, before.GetRequiredService<IColumnProtector>());
-            await host.Services.GetRequiredService<IDeviceKeyStore>().PutAsync("a", key, Ct);
+            await PutAsync(host, "a", key);
             var manager = before.GetRequiredService<IKeyManager>();
             manager.RevokeAllKeys(DateTimeOffset.UtcNow);
             var now = DateTimeOffset.UtcNow.AddSeconds(1);
@@ -169,10 +163,10 @@ public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentity
         await StoreAsTheOlderVersionAsync(host, "a", old);
         // Runs after the row was read and before it is written.
         protector.BeforeProtect = () => Task.Run(async () =>
-            await other.Services.GetRequiredService<IDeviceKeyStore>().PutAsync("a", paired, Ct), Ct).Wait(Ct);
+            await PutAsync(other, "a", paired), Ct).Wait(Ct);
 
         if (atStart) await StartAsync(host);
-        else await host.Services.GetRequiredService<IDeviceKeyStore>().GetKeyAsync("a", Ct);
+        else await FindKeyAsync(host, "a");
 
         (await VerifiesAsync(host, "a", paired)).Should().BeTrue();
         (await VerifiesAsync(host, "a", old)).Should().BeFalse();
@@ -181,7 +175,7 @@ public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentity
     [Fact]
     public async Task TwoNodesStartingAtOnce_ConvertEveryKeyOnce() {
         var protector = ProtectionTestKeys.Ephemeral();
-        var logs = new CollectedLogs();
+        var logs = new CollectedLogs("Elarion.Devices");
         await using var host = await HostAsync(StoreHost.Sql, protector, logs);
         await using var peer = fixture.CreatePeer(host, services => {
             services.AddSingleton(protector);
@@ -198,7 +192,7 @@ public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentity
 
     [Fact]
     public async Task ADamagedKey_IsReported_LeftAlone_AndDoesNotStopTheOthers() {
-        var logs = new CollectedLogs();
+        var logs = new CollectedLogs("Elarion.Devices");
         await using var host = await HostAsync(StoreHost.Sql, ProtectionTestKeys.Ephemeral(), logs);
         var key = NewKey();
         await StoreAsTheOlderVersionAsync(host, "z", key);
@@ -213,16 +207,16 @@ public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentity
         (await host.ScalarAsync<string>("SELECT protected_key FROM elarion_device_keys WHERE device_id = 'a'"))
             .Should().Be("no protected value");
         (await VerifiesAsync(host, "z", key)).Should().BeTrue();
-        await AssertNotInTheClearAsync(host, new DeviceCredentials { DeviceId = "z", Key = key });
+        await AssertNotInTheClearAsync(host, ("z", key));
     }
 
     [Fact]
     public async Task AnotherKeyRing_IsAnError_AndNotAnUnknownDevice() {
-        var logs = new CollectedLogs();
+        var logs = new CollectedLogs("Elarion.Devices");
         var right = ProtectionTestKeys.Ephemeral();
         await using var host = await HostAsync(StoreHost.Sql, right);
         var key = NewKey();
-        await host.Services.GetRequiredService<IDeviceKeyStore>().PutAsync("a", key, Ct);
+        await PutAsync(host, "a", key);
         var stored = (await StoredAsync(host, "a")).Stored;
         await using var wrong = fixture.CreatePeer(host, services => {
             services.AddSingleton(ProtectionTestKeys.Ephemeral());
@@ -252,9 +246,9 @@ public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentity
     [Fact]
     public async Task WithoutTheTable_TheHostStarts_AndSaysSo() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var logs = new CollectedLogs();
+        var logs = new CollectedLogs("Elarion.Devices");
         await using var host = new StoreTestHost(StoreHost.Sql, await fixture.CreateDatabaseAsync(Ct), services => {
-            services.AddElarionPostgreSqlDeviceIdentity();
+            services.AddElarionPostgreSqlDevices(static options => options.AllowDeviceKeys = true);
             services.AddSingleton(ProtectionTestKeys.Ephemeral());
             services.AddSingleton<ILoggerProvider>(logs);
         });
@@ -262,6 +256,21 @@ public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentity
         await StartAsync(host);
 
         logs.Of(LogLevel.Error).Should().ContainSingle().Which.Should().Contain("did not finish");
+    }
+
+    // Spec 0111, FR-034: the devices of such a host would all be refused without a word.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AHostThatAllowsNoDeviceKeys_StartsOnlyWithoutStoredOnes(bool stored) {
+        await using var host = await fixture.CreateHostAsync(StoreHost.Sql,
+            static services => services.AddElarionPostgreSqlDevices(static options => options.AllowDeviceKeys = false));
+        if (stored) await StoreAsTheOlderVersionAsync(host, "a", NewKey());
+
+        var start = () => StartAsync(host);
+
+        if (stored) await start.Should().ThrowAsync<InvalidOperationException>().WithMessage("*AllowDeviceKeys*");
+        else await start.Should().NotThrowAsync();
     }
 
     private Task<StoreTestHost> HostAsync(StoreHost kind, IColumnProtector protector, CollectedLogs? logs = null) {
@@ -279,9 +288,26 @@ public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentity
         return RandomNumberGenerator.GetBytes(32);
     }
 
-    private static async Task<DeviceCredentials> PairAsync(IDevicePairingService pairing, string? deviceId) {
-        var code = await pairing.IssueAsync(new PairingCodeIssueOptions { DeviceId = deviceId }, Ct);
-        return (await pairing.RedeemAsync(code.Code, Ct))!;
+    private static async Task<(string DeviceId, byte[] Key)> PairAsync(StoreTestHost host, string? deviceId) {
+        await using var caller = new DeviceCaller(host.Services);
+        var paired = await caller.PairAsync(deviceId ?? (await caller.CreateAsync()).Id, DeviceCredentialKind.Key);
+        return (paired.Device.Id, paired.Key!.Value.ToArray());
+    }
+
+    // A device with the key the test chose, stored as pairing stores it.
+    private static async Task PutAsync(StoreTestHost host, string deviceId, byte[] key) {
+        await using var scope = host.Services.CreateAsyncScope();
+        await using var work = await scope.ServiceProvider.GetRequiredService<IDeviceStore>().BeginAsync(Ct);
+        var now = DateTimeOffset.UtcNow;
+        await work.InsertAsync(new DeviceEntry {
+            Id = deviceId, Kind = "k", Name = "n", State = DeviceState.Active, Generation = 1, CreatedAt = now, PairedAt = now
+        }, Ct);
+        await work.PutKeyAsync(deviceId, key, now, Ct);
+        await work.CommitAsync(Ct);
+    }
+
+    private static async Task<byte[]?> FindKeyAsync(StoreTestHost host, string deviceId) {
+        return (await host.Services.GetRequiredService<IDeviceCredentials>().FindKeyAsync(deviceId, Ct))?.Key.ToArray();
     }
 
     private static async Task<bool> VerifiesAsync(StoreTestHost host, string deviceId, byte[] key) {
@@ -311,13 +337,13 @@ public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentity
             "SELECT protected_key FROM elarion_device_keys WHERE device_id = $1", deviceId));
     }
 
-    private static async Task AssertNotInTheClearAsync(StoreTestHost host, DeviceCredentials device) {
+    private static async Task AssertNotInTheClearAsync(StoreTestHost host, (string DeviceId, byte[] Key) device) {
         // A bytea prints as hexadecimal, as it does in a dump.
         var row = await host.ScalarAsync<string>(
             "SELECT k::text FROM elarion_device_keys k WHERE device_id = $1", device.DeviceId);
         row.Should().Contain("aspnet-dp.v1:")
-            .And.NotContain(Convert.ToHexStringLower(device.Key.Span))
-            .And.NotContain(Convert.ToBase64String(device.Key.Span));
+            .And.NotContain(Convert.ToHexStringLower(device.Key))
+            .And.NotContain(Convert.ToBase64String(device.Key));
     }
 
     private static async Task ExecuteAsync(StoreTestHost host, string sql, params object[] parameters) {
@@ -355,37 +381,6 @@ public sealed class DeviceKeyProtectionIntegrationTests(PostgreSqlDeviceIdentity
             return inner.Unprotect(purpose, Scheme is null
                 ? value
                 : ProtectedValue.FromStored(value.Stored.Replace(Scheme, DataProtection.DataProtectionColumnProtector.SchemeId)));
-        }
-    }
-
-    // What the device stores logged; everything else in the host is none of these tests' business.
-    private sealed class CollectedLogs : ILoggerProvider {
-        private readonly ConcurrentQueue<(LogLevel Level, string Message)> _entries = new();
-
-        public IReadOnlyList<string> Of(LogLevel level) {
-            return [.. _entries.Where(entry => entry.Level == level).Select(static entry => entry.Message)];
-        }
-
-        public ILogger CreateLogger(string categoryName) {
-            return new Collector(this, categoryName.StartsWith("Elarion.Devices", StringComparison.Ordinal));
-        }
-
-        public void Dispose() {
-        }
-
-        private sealed class Collector(CollectedLogs logs, bool collects) : ILogger {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull {
-                return null;
-            }
-
-            public bool IsEnabled(LogLevel logLevel) {
-                return collects;
-            }
-
-            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-                Func<TState, Exception?, string> formatter) {
-                if (collects) logs._entries.Enqueue((logLevel, formatter(state, exception)));
-            }
         }
     }
 }

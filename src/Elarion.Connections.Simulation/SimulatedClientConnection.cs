@@ -10,7 +10,7 @@ namespace Elarion.Connections.Simulation;
 /// An in-memory <see cref="IClientConnectionSink"/> double — no socket, no adapter: register it with the
 /// real registry to drive twin, observer, presence, and bridge logic deterministically. Outbound
 /// <see cref="SendAsync"/> calls land on <see cref="Sent"/> (await the next one); <see cref="InvokeAsync"/>
-/// answers through <see cref="InvokeResponder"/>; <see cref="Close"/> makes further sends fault with
+/// answers through <see cref="InvokeResponder"/>; <see cref="CloseAsync"/> makes further sends fault with
 /// <see cref="ClientConnectionClosedException"/> — the teardown behavior production code must survive.
 /// </summary>
 /// <remarks>
@@ -20,7 +20,8 @@ namespace Elarion.Connections.Simulation;
 /// </remarks>
 public sealed class SimulatedClientConnection : IClientConnectionSink {
     private readonly Channel<SentMessage> _sent = Channel.CreateUnbounded<SentMessage>();
-    private int _closed;
+    private readonly Lock _gate = new();
+    private ClientConnectionCloseReason? _closeReason;
 
     /// <summary>Creates the double; every argument is optional with test-friendly defaults.</summary>
     /// <param name="principalId">The registry index key (device id / user id).</param>
@@ -50,7 +51,7 @@ public sealed class SimulatedClientConnection : IClientConnectionSink {
     /// <inheritdoc />
     public ClientConnection Connection => ConnectionState.Current;
 
-    /// <summary>Everything sent through the neutral sink, in order; completes when <see cref="Close"/>d.</summary>
+    /// <summary>Everything sent through the neutral sink, in order; completes when closed.</summary>
     public ChannelReader<SentMessage> Sent => _sent.Reader;
 
     /// <summary>
@@ -69,13 +70,33 @@ public sealed class SimulatedClientConnection : IClientConnectionSink {
     /// </summary>
     public TimeSpan? DefaultInvokeTimeout { get; set; } = new ElarionConnectionsOptions().DefaultInvokeTimeout;
 
-    /// <summary>Whether <see cref="Close"/> was called.</summary>
-    public bool IsClosed => Volatile.Read(ref _closed) != 0;
+    /// <summary>The reason of the first <see cref="CloseAsync"/>; <see langword="null"/> while it is open.</summary>
+    public ClientConnectionCloseReason? CloseReason {
+        get {
+            lock (_gate) {
+                return _closeReason;
+            }
+        }
+    }
 
-    /// <summary>Simulates the connection ending: further sends/invokes fault, <see cref="Sent"/> completes.
-    /// Unregistering from the registry (so observers fire) stays the test's explicit step.</summary>
-    public void Close() {
-        if (Interlocked.Exchange(ref _closed, 1) == 0) _sent.Writer.TryComplete();
+    /// <summary>Whether <see cref="CloseAsync"/> was called.</summary>
+    public bool IsClosed => CloseReason is not null;
+
+    /// <summary>Ends the simulated connection: further sends and invokes fault, <see cref="Sent"/> completes, and
+    /// <see cref="CloseReason"/> keeps the first reason. Unregistering from the registry, so that observers hear of it,
+    /// stays the test's explicit step.</summary>
+    /// <inheritdoc />
+    public ValueTask CloseAsync(
+        ClientConnectionCloseReason reason = ClientConnectionCloseReason.Requested, CancellationToken ct = default) {
+        lock (_gate) {
+            // Under the lock of SendAsync, so a send is either captured or refused, never lost between the two.
+            if (_closeReason is null) {
+                _closeReason = reason;
+                _sent.Writer.TryComplete();
+            }
+        }
+
+        return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc />
@@ -84,8 +105,11 @@ public sealed class SimulatedClientConnection : IClientConnectionSink {
         ArgumentException.ThrowIfNullOrEmpty(name);
         ArgumentNullException.ThrowIfNull(payload);
         var connection = Connection;
-        ThrowIfClosed(connection);
-        _sent.Writer.TryWrite(new SentMessage(name, payload));
+        lock (_gate) {
+            ThrowIfClosed(connection);
+            _sent.Writer.TryWrite(new SentMessage(name, payload));
+        }
+
         return ValueTask.CompletedTask;
     }
 
