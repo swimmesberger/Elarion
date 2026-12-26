@@ -32,7 +32,9 @@ public static class ElarionWebUiEndpointRouteBuilderExtensions {
     /// </code>
     /// </example>
     /// <param name="endpoints">The application, or the route group whose prefix the web UI is served below.</param>
-    /// <param name="configure">Changes the caching, the asset and API paths, or where the files come from.</param>
+    /// <param name="configure">
+    /// Changes the caching, the content security policy, the asset and API paths, or where the files come from.
+    /// </param>
     /// <returns>The conventions of the web UI's endpoint, for example who may load it.</returns>
     public static IEndpointConventionBuilder MapElarionWebUi(
         this IEndpointRouteBuilder endpoints,
@@ -61,7 +63,8 @@ public static class ElarionWebUiEndpointRouteBuilderExtensions {
                 .CreateLogger("Elarion.AspNetCore.WebUi")
                 .LogWarning("{Message}", WebUiEndpoint.MissingText);
 
-        var endpoint = new WebUiEndpoint(files, assetPaths, Folders(options.ApiPaths));
+        var endpoint = new WebUiEndpoint(files, assetPaths, Folders(options.ApiPaths),
+            WebUiPolicy.HeaderOf(options.ContentSecurityPolicy));
         // For every method: with GET alone, routing would answer a POST to an address nobody has with 405, not 404.
         var builder = endpoints.Map($"{{**{WebUiEndpoint.PathParameter}}}", (RequestDelegate)endpoint.InvokeAsync);
         builder.WithDisplayName("Elarion web UI");

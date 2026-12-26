@@ -46,9 +46,12 @@ builder.Services.AddAuthorization();
 builder.Services.AddElarionPostgreSqlStagedUploads();
 builder.Services.AddElarionBlobUploads();
 
+// `Elarion.AotHost health` asks the running host, `db status` its database; without a command the host serves.
+if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;
+
 var app = builder.Build();
 
-app.MapGet("/healthz", static () => Results.Text("ok"));
+app.MapElarionHealth();
 
 app.UseAuthentication();
 app.UseElarion();
@@ -60,3 +63,4 @@ app.MapElarionBlobDownloads().RequireAuthorization();
 StagedUploadEndpoints.Map(app);
 
 await app.RunAsync();
+return 0;

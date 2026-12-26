@@ -164,7 +164,13 @@ app.UseAuthentication();
 app.UseElarion();                                   // the current user, after authentication
 app.UseAuthorization();
 app.MapElarion().RequireAuthorization();            // every Elarion route: [HttpEndpoint], /rpc/{operation}, /session, MCP, OpenAPI
+app.MapElarionHealth();                             // GET /healthz, open to everyone: asks the database and every AddHealthChecks() check
 ```
+
+Write no health endpoint, no `health` command and no wait for the database (ADR-0272): `MapElarionHealth()` is the first,
+`RunElarionCommandAsync(args)` brings the second (`HEALTHCHECK CMD ["/app/MyApp", "health"]`), and a host on PostgreSQL
+waits at its start up to a minute by itself (`elarion.WaitForDatabase(limit)`, `TimeSpan.Zero` for a host that serves
+without its database).
 
 Do not add `AddElarionValidation`, `AddElarionHandlerCaching`, `AddElarionResilience`, `AddElarionOutbox`, the
 PostgreSQL idempotency/auditing/actor-snapshot stores, operation-wire or MCP registrations: referencing the package is
@@ -505,7 +511,9 @@ To ship the built web application inside the host, also as one Native AOT execut
 and build the web application before the host. It compresses at build time and answers entity tags, caching headers and
 the `index.html` fallback, so write no `UseStaticFiles`, `MapFallbackToFile` or compression plugin beside it. Add the
 paths of your own non-Elarion endpoints to `options.ApiPaths`, and `.AllowAnonymous()` when a fallback policy asks for a
-signed-in user. While you develop, keep the Vite dev server and proxy the operations to the host.
+signed-in user. Its pages carry a content security policy (ADR-0273): a page that calls another origin needs
+`options.ContentSecurityPolicy["connect-src"] = "'self' https://…"`, and inline scripts do not run. While you develop, keep
+the Vite dev server and proxy the operations to the host.
 
 ## Rules that don't change
 
@@ -730,6 +738,11 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
 - **Test what concurrent commands get.** Reference `Elarion.Testing` in the test project and, against a real
   database, `await ConcurrentCalls.SendAsync(host.Services, command, count: 8)`; assert that one result succeeds and
   the others are `concurrency.conflict`. A test that sends one request at a time proves nothing about races.
+- **Test the published host as a process.** `ElarionHostProcess.Start(…)` (`Elarion.Testing`) starts the executable on a port
+  of its own; `WaitForHealthAsync`, `Client.CallOperationAsync(name, input)`, `RunCommandAsync(["health"])` and `Log` do the
+  rest, `TestIdentityProxy` signs people in for a host with proxy identity, and `PostgreSqlTestRelay`
+  (`Elarion.Testing.PostgreSql`) cuts or freezes its database. Keep it to what only the executable shows; handlers are
+  tested through the fixture.
 - **Test against the application's database, through the fixture.** Reference `Elarion.Testing.Sql` (and
   `Elarion.Testing.PostgreSql` for PostgreSQL) in the test project, subclass `ElarionTestFixture` once per
   application, start the real host in `StartHostAsync` with `database.ConnectionString` (or `database.Redirect(services)`

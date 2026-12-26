@@ -11,7 +11,11 @@ namespace Elarion.AspNetCore.WebUi;
 /// What a page loads (a script, a style sheet, an image, a <c>fetch</c>) never does, so a missing one is <c>404</c>
 /// whatever its path looks like, and a route with a dot in it still works.
 /// </remarks>
-internal sealed class WebUiEndpoint(IWebUiFiles files, IReadOnlyList<string> assetPaths, IReadOnlyList<string> apiPaths) {
+internal sealed class WebUiEndpoint(
+    IWebUiFiles files,
+    IReadOnlyList<string> assetPaths,
+    IReadOnlyList<string> apiPaths,
+    string? contentSecurityPolicy) {
     /// <summary>The route parameter that holds the path below the prefix the web UI is mapped at.</summary>
     public const string PathParameter = "path";
 
@@ -72,12 +76,16 @@ internal sealed class WebUiEndpoint(IWebUiFiles files, IReadOnlyList<string> ass
         return path.Length > folder.Length && path[folder.Length] == '/' && path.StartsWith(folder, comparison);
     }
 
-    private static async Task SendAsync(HttpContext context, WebUiFile file, bool chosenByAccept) {
+    private async Task SendAsync(HttpContext context, WebUiFile file, bool chosenByAccept) {
         var response = context.Response;
         var form = Choose(file.Forms, context.Request.Headers.AcceptEncoding);
         var decision = FileRequestDecision.Decide(context.Request, form.EntityTag, null, form.Length);
 
         ElarionFileResponseHeaders.ForbidSniffing(response);
+        // On every status: a browser that keeps its unchanged page takes the current policy from the 304.
+        if (contentSecurityPolicy is not null && file.ContentType.StartsWith("text/html", StringComparison.Ordinal)
+                                              && StringValues.IsNullOrEmpty(response.Headers.ContentSecurityPolicy))
+            response.Headers.ContentSecurityPolicy = contentSecurityPolicy;
         response.StatusCode = decision.StatusCode;
         response.Headers.ETag = form.EntityTag.ToString();
         var varies = file.Forms.Count > 1;

@@ -52,6 +52,17 @@ minor releases may include breaking changes.
   transport for `@swimmesberger/elarion-ui-headless`, with the limits, sort keys, presets and decisions the schema has. Add the
   option to the package's `gen:rpc` script, import the hook from `./generated/module-client.js` and delete `src/client.ts`. The
   `elarion-ui-package` template does so from the start.
+- **A host answers for its health, its database included** (`Elarion.AspNetCore`, spec 0116, ADR-0272).
+  `app.MapElarionHealth()` maps `GET /healthz`: `200` when the database answers within two seconds and every health check
+  registered with ASP.NET Core's `AddHealthChecks()` passes, else `503`. Everyone may ask, and the reason is in the log only.
+  The command `health` asks the running server and ends with 0 or 1, for a container image without a shell; it finds the
+  address in the server's settings, and `--address` names another. `IDatabaseProbe` (`Elarion.Abstractions`) is the question
+  behind it, answered by `Elarion.Sql`.
+- **A host waits for a PostgreSQL that comes up later** (`Elarion`, spec 0116, ADR-0272): see *Changed*.
+- **Tests run the published host** (`Elarion.Testing`, `Elarion.Testing.PostgreSql`, spec 0118). `ElarionHostProcess` starts
+  the executable on a port of its own, waits for its health or a line of its log, runs its commands and ends it.
+  `CallOperationAsync` calls an operation over any `HttpClient`, `TestIdentityProxy` signs people in as a reverse proxy does,
+  and `PostgreSqlTestRelay` cuts, freezes and restores an application's connection to its database.
 - **A device is a row Elarion knows** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`, spec 0111, ADR-0269). `IDevices`
   creates, lists, renames, blocks, unblocks and retires devices, each with an id, a kind and a name, in the caller's unit
   of work. A code pairs a device in one transaction with the application's own rows, and a device that made its own token
@@ -1771,6 +1782,16 @@ minor releases may include breaking changes.
     which throws for a second contributor of a section name.
   - `getSection('tenant')` replaces `getSection<Tenant>('tenant')` and takes only the names the schema lists. Export the
     schema again, regenerate the client and delete the types you kept for the sections; `ClientSnapshotSections` has them.
+- **A host on PostgreSQL waits at the start until its database answers** (`Elarion`, spec 0116, ADR-0272) **[BREAKING]**. It
+  asks before any other hosted service starts, once a second and for one minute at most, and only while the failure may
+  pass; a wrong password ends the start at once. `elarion.WaitForDatabase(limit)` sets another limit. A host that started
+  and served without its database now fails its start after a minute: call `elarion.WaitForDatabase(TimeSpan.Zero)`. An
+  application's own wait can go.
+- **The pages of the web UI carry a content security policy** (`Elarion.AspNetCore.WebUi`, spec 0117, ADR-0273)
+  **[BREAKING]**. A page runs and loads only what the application serves, and no other site can frame it. A page that calls
+  another origin, loads images or fonts from one, or is framed on purpose needs that source in
+  `options.ContentSecurityPolicy`, for example `["connect-src"] = "'self' https://storage.example.com"`; an inline script
+  in `index.html` moves into a file. A policy the application's own middleware sets stays, and `Clear()` sends none.
 - **Devices take the place of the device pairing services** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`,
   spec 0111, ADR-0269) **[BREAKING]**. The migration makes a device of every stored key and every outstanding
   code; no device is paired again.
