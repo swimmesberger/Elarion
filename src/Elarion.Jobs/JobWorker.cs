@@ -55,22 +55,14 @@ internal sealed class JobWorker : BackgroundService {
     private readonly IStoreLoop? _storeLoop;
     private readonly ISqlHints? _hints;
     private readonly JobChangeFeed? _changes;
-    // The host's count of job ends beside the job store's metric: the workflow store's runs (spec 0083, FR-048).
-    private readonly IJobEndCount? _endCount;
+    private readonly JobEnds _ends;
     // Read when a statement failed, to tell SQLite's busy database from a failure (JobStatements.IsSqliteBusy).
     private readonly IConcurrencyFailureClassifier[] _classifiers;
     private readonly JobScheduleSet _schedules;
-    // The work of packages on the job store, done in each store with the purge (IJobStoreUpkeep).
-    private readonly IJobStoreUpkeep[] _upkeeps;
     private readonly HashSet<string> _knownSet;
     // Spec 0104: the roles this process holds, whose jobs it runs beside those of no role.
     private readonly JobRoles _roles;
 
-    /// <summary>
-    /// Whether this worker is the test support's drain (spec 0068, FR-049): its runs tell a workflow run to replay its
-    /// method a second time after each advance and fail the test when the steps differ (spec 0083, FR-041).
-    /// </summary>
-    internal bool IsTestDrain { get; init; }
     private readonly Func<string, bool> _knows;
     // The jobs of the stores a loop across stores reaches, or of the one database; and those of the application's own
     // store where the host keeps stores apart and has such jobs (spec 0070), null otherwise.
@@ -116,13 +108,11 @@ internal sealed class JobWorker : BackgroundService {
         ISqlHints? hints = null,
         JobsOwnStoreTables? ownStoreTables = null,
         JobChangeFeed? changes = null,
-        IEnumerable<IJobStoreUpkeep>? upkeeps = null,
-        IJobEndCount? endCount = null,
+        JobEnds? ends = null,
         IRoleLeaseRegistry? roles = null) {
         _scopes = scopes;
         _roles = new JobRoles(roles);
-        _endCount = endCount;
-        _upkeeps = upkeeps is null ? [] : [.. upkeeps];
+        _ends = ends ?? new JobEnds([]);
         _catalog = catalog;
         _options = options;
         _timings = timings;
@@ -664,7 +654,7 @@ internal sealed class JobWorker : BackgroundService {
         await using var on = scopes.CreateAsyncScope();
         var provider = await JobStatements.ProviderOfAsync(on.ServiceProvider.GetRequiredService<ISqlSession>(), ct)
             .ConfigureAwait(false);
-        return _stores.GetOrAdd(key, new JobStoreWorker(key, scopes, provider, tables, _changes, _endCount, _roles));
+        return _stores.GetOrAdd(key, new JobStoreWorker(key, scopes, provider, tables, _changes, _ends, _roles));
     }
 
     private async Task PollAsync(IServiceScopeFactory scopes, CancellationToken ct) {
@@ -738,6 +728,7 @@ internal sealed class JobWorker : BackgroundService {
 
         StopForRequests(result.CancelRequests);
         foreach (var job in result.Claimed) Start(store, job);
+        foreach (var (job, next) in result.EndApart) await EndLostAsync(store, job, next).ConfigureAwait(false);
 
         await WarnUnknownAsync(store, kind, now, ct).ConfigureAwait(false);
     }
@@ -831,22 +822,6 @@ internal sealed class JobWorker : BackgroundService {
             .ConfigureAwait(false);
         if (purged > 0) _logger.LogInformation("The job purge deleted {Count} ended job(s).", purged);
 
-        // The work of the packages on the job store, in the same store: at the worker's start, and at every purge.
-        foreach (var upkeep in _upkeeps) {
-            try {
-                var scope = scopes.CreateAsyncScope();
-                int due;
-                await using (scope.ConfigureAwait(false))
-                    due = await upkeep.RunAsync(scope.ServiceProvider, ct).ConfigureAwait(false);
-                if (due > 0) _wakeUp.Signal();
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested && !JobStatements.IsSqliteBusy(ex, _classifiers)) {
-                if (store.Key.Length == 0)
-                    _logger.LogError(ex, "{Work} failed.", upkeep.What);
-                else
-                    _logger.LogError(ex, "{Work} failed in the store of tenant {TenantId}.", upkeep.What, store.Key);
-            }
-        }
     }
 
     // Every current name answers, with zero when none waits, so a series does not vanish; a former name counts under the
@@ -1012,9 +987,6 @@ internal sealed class JobWorker : BackgroundService {
         Exception? thrown = null;
         bool completedInTransaction;
         DateTimeOffset? completedAt;
-        var failsForGood = false;
-        var endsCancelled = false;
-        JobWait? wait;
         string? answer;
         var scope = run.Store.Scopes.CreateAsyncScope();
         await using (scope.ConfigureAwait(false)) {
@@ -1037,13 +1009,12 @@ internal sealed class JobWorker : BackgroundService {
             // The completion, the progress and the state of the run (spec 0082), on the scope's session.
             using var store = new SqlJobRun(scope.ServiceProvider.GetRequiredService<ISqlSession>(), run.Store.Scopes,
                 run.Store.Provider, run.Store.Tables, job.Id, descriptor.Name, run.WorkerId, job.Attempt, _time, _json,
-                _logger, run.Store.Changes, JobChange.Of(job, run.Store.Key));
+                _logger, run.Store.Changes, JobChange.Of(job, run.Store.Key), _ends.Tells(job.ParentId)
+                    ? (answered, ct) => _ends.TellAsync(scope.ServiceProvider, job, JobStates.Succeeded, null, answered, ct)
+                    : null);
             jobRun.Begin(command, job.Id, job.Attempt, store, job.PlannedFor, store);
-            // A workflow run records a step that keeps failing on the last attempt, and replays twice on a test's drain (spec 0083).
-            jobRun.IsLastAttempt = job.Failures + 1 >= policy.Attempts;
-            jobRun.IsTestDrain = IsTestDrain;
-            // A job that a workflow run waits for keeps its handler's answer for the run (spec 0083, FR-012).
-            if (job.ParentId is not null && descriptor.SerializeAnswer is { } serializeAnswer)
+            // A job with a parent hands its handler's answer to who enqueued it.
+            if (_ends.Tells(job.ParentId) && descriptor.SerializeAnswer is { } serializeAnswer)
                 jobRun.ExpectAnswer(response => serializeAnswer(response, _json.Options));
             // A schedule's job in a tenant's store runs once per tenant already: the loop across tenants of this scope
             // refuses inside it (spec 0069, FR-023). The application's own store has the key of no tenant: a job there is
@@ -1076,25 +1047,15 @@ internal sealed class JobWorker : BackgroundService {
             completedAt = store.CompletedAt;
             // The end of the run wakes the worker (RunAsync), whose next poll then frees the next job of the key.
             if (descriptor.InOrder && completedInTransaction && store.MayHaveMissedOrder) _wakeUp.OrderMissed();
-            failsForGood = jobRun.FailsForGood;
-            endsCancelled = jobRun.EndsCancelled;
-            wait = jobRun.Wait;
             answer = jobRun.Answer;
         }
 
         if (_crashed) return null;
 
-        // A workflow run that waits for its step's job, a signal or a time (spec 0083, FR-012, FR-018, FR-021, FR-022): the
-        // run waits, without a failure, until its time or until what it waits for makes it due.
-        if (error is null && thrown is null && wait is not null)
-            return await WriteEndAsync(run, new JobNext {
-                State = JobStates.Waiting, DueAt = wait.Until, Failures = job.Failures, Losses = job.Losses
-            }, failedAttempt: false, wait as SqlJobWait).ConfigureAwait(false);
-
         if (error is null && thrown is null) {
             if (completedInTransaction) {
                 // The handler's transaction marked the job done and committed: the end is counted here, once.
-                JobTelemetry.RecordWritten(descriptor.Name, job.Queue, JobStates.Succeeded, failedAttempt: false, _endCount);
+                JobTelemetry.RecordWritten(descriptor.Name, job.Queue, JobStates.Succeeded, failedAttempt: false);
                 run.Store.Changes?.Changed(JobChange.Ended(job, JobStates.Succeeded, run.Store.Key,
                     completedAt ?? _time.GetUtcNow(), descriptor.Name, run.LatestProgress));
                 return JobTelemetry.Succeeded;
@@ -1109,22 +1070,18 @@ internal sealed class JobWorker : BackgroundService {
         }
 
         var reason = run.Reason;
-        // A workflow run that was cancelled ends as cancelled once it stopped, or ran its undos (spec 0083, FR-028).
-        var end = endsCancelled && error is not null
-            ? RunEnd.Cancelled
-            : reason switch {
-                StopReason.CancelRequested => RunEnd.Cancelled,
-                StopReason.LeaseLost => RunEnd.Lost,
-                // Spec 0092: the handler answered, so its answer counts also when a shutdown or a timeout came meanwhile. A
-                // workflow run that answers an error ends by its own rule (spec 0083, FR-024).
-                _ when !failsForGood && error is not null && AppError.TryGetRetryAfter(error, out _) => RunEnd.Postponed,
-                StopReason.ShutDown => RunEnd.ShutDown,
-                _ => RunEnd.Failed
-            };
+        var end = reason switch {
+            StopReason.CancelRequested => RunEnd.Cancelled,
+            StopReason.LeaseLost => RunEnd.Lost,
+            // Spec 0092: the handler answered, so its answer counts also when a shutdown or a timeout came meanwhile.
+            _ when error is not null && AppError.TryGetRetryAfter(error, out _) => RunEnd.Postponed,
+            StopReason.ShutDown => RunEnd.ShutDown,
+            _ => RunEnd.Failed
+        };
         var failure = error
                       ?? (reason == StopReason.Timeout
                           ? AppError.Internal($"The attempt ran longer than its timeout of {policy.Timeout}.", "job.timeout")
-                          : JobErrorText.OfException(thrown!));
+                          : JobOutcomes.OfException(thrown!));
         run.Error = failure;
         if (end == RunEnd.Failed && thrown is not null)
             _logger.LogWarning(thrown, "The job {JobId} ({JobName}) failed in attempt {Attempt}.", job.Id, job.Name,
@@ -1139,9 +1096,6 @@ internal sealed class JobWorker : BackgroundService {
 
         var next = JobOutcomes.Next(end, failure, job.Failures, job.Losses, policy, descriptor.OnInterrupted,
             _time.GetUtcNow(), Random.Shared.NextDouble);
-        // A workflow run whose method answered an error, or that broke a rule of workflows, ends now (spec 0083, FR-024).
-        if (end == RunEnd.Failed && failsForGood && error is not null && next.Waits)
-            next = new JobNext { State = JobStates.Failed, Failures = job.Failures + 1, Losses = job.Losses, Error = failure };
         return await WriteEndAsync(run, next, failedAttempt: end == RunEnd.Failed).ConfigureAwait(false);
     }
 
@@ -1149,38 +1103,37 @@ internal sealed class JobWorker : BackgroundService {
     // Anything else would fail again the same way: the end is given up, and the next claim moves the job, which no run
     // then owns, by the rules of a lost run. Answers the attempt's outcome, taken_over when the fence matched no row, or
     // null when nothing committed; what committed is counted once, here.
-    // wait: what a workflow run waits for (spec 0083, FR-012, FR-018), asked under its lock before the run's end is written.
-    private async Task<string?> WriteEndAsync(JobRunState run, JobNext next, bool failedAttempt, SqlJobWait? wait = null) {
+    // The end of a job with a parent is told in its transaction (JobEnds), so that one is in a scope.
+    private async Task<string?> WriteEndAsync(JobRunState run, JobNext next, bool failedAttempt) {
         while (!_crashed) {
             try {
-                await using var scope = run.Store.Scopes.CreateAsyncScope();
-                var database = scope.ServiceProvider.GetRequiredService<ISqlDatabase>();
-                await using var tx = await database.BeginTransactionAsync(CancellationToken.None).ConfigureAwait(false);
-                if (_crashed) return null;
-
                 var now = _time.GetUtcNow();
-                var end = next;
-                if (wait is not null
-                    && await wait.IsOverAsync(tx, run.Store.Tables, run.Store.Provider, run.Job.Id, CancellationToken.None)
-                        .ConfigureAwait(false))
-                    end = next with { DueAt = now };
+                string? written = null;
+                var ends = !next.Waits && _ends.Tells(run.Job.ParentId);
+                if (ends) {
+                    await JobEnds.InScopeAsync(run.Store.Scopes, async (services, session) => {
+                        if (_crashed) return false;
 
-                var written = await JobRules.EndAsync(tx, run.Store.Provider, run.Store.Tables, run.Job, run.WorkerId, end,
-                        run.Descriptor, _json.Options, now, CancellationToken.None, run.Progress)
-                    .ConfigureAwait(false);
-                if (written is not null && next.QueueHold is { } hold) {
-                    // Spec 0092, FR-013: between two claims, as a pause, so no claim that began before starts a job of the
-                    // queue after this commits. Only once the end is written: that write may wait for an application's
-                    // open transaction, and with the lock every node's claims would wait with it (spec 0068, FR-033).
-                    await JobStatements.TakeClaimLockAsync(tx, run.Store.Provider, run.Store.Tables, CancellationToken.None)
-                        .ConfigureAwait(false);
-                    await JobStatements.HoldQueueAsync(tx, run.Store.Tables, run.Job.Queue, hold, CancellationToken.None)
-                        .ConfigureAwait(false);
+                        written = await WriteAsync(session, now).ConfigureAwait(false);
+                        if (written is not null)
+                            await _ends.TellAsync(services, run.Job, written, next.Error, next.Answer, CancellationToken.None)
+                                .ConfigureAwait(false);
+                        return !_crashed;
+                    }, CancellationToken.None).ConfigureAwait(false);
+                    if (_crashed) return null;
+                }
+                else {
+                    await using var scope = run.Store.Scopes.CreateAsyncScope();
+                    var database = scope.ServiceProvider.GetRequiredService<ISqlDatabase>();
+                    await using var tx = await database.BeginTransactionAsync(CancellationToken.None).ConfigureAwait(false);
+                    if (_crashed) return null;
+
+                    written = await WriteAsync(tx, now).ConfigureAwait(false);
+                    if (_crashed) return null;
+
+                    await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 }
 
-                if (_crashed) return null;
-
-                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 if (written is null) {
                     _logger.LogDebug("The job {JobId} ({JobName}) was taken over before attempt {Attempt} ended.",
                         run.Job.Id, run.Job.Name, run.Job.Attempt);
@@ -1188,7 +1141,7 @@ internal sealed class JobWorker : BackgroundService {
                 }
 
                 run.Postponed = next.Postponed is not null && written == JobStates.Waiting;
-                JobTelemetry.RecordWritten(run.Descriptor.Name, run.Job.Queue, written, failedAttempt, _endCount);
+                JobTelemetry.RecordWritten(run.Descriptor.Name, run.Job.Queue, written, failedAttempt);
                 if (run.Postponed) JobTelemetry.RecordPostponed(run.Descriptor.Name, run.Job.Queue);
                 // Spec 0082, FR-028: ended, or waiting again after a failed attempt, once it committed.
                 run.Store.Changes?.Changed(JobChange.Ended(run.Job, written, run.Store.Key, now, run.Descriptor.Name,
@@ -1221,6 +1174,50 @@ internal sealed class JobWorker : BackgroundService {
         }
 
         return null;
+
+        async Task<string?> WriteAsync(ISqlStatementSession tx, DateTimeOffset now) {
+            var written = await JobRules.EndAsync(tx, run.Store.Provider, run.Store.Tables, run.Job, run.WorkerId, next,
+                    run.Descriptor, _json.Options, now, CancellationToken.None, run.Progress)
+                .ConfigureAwait(false);
+            if (written is not null && next.QueueHold is { } hold) {
+                // Spec 0092, FR-013: between two claims, as a pause, so no claim that began before starts a job of the
+                // queue after this commits. Only once the end is written: that write may wait for an application's
+                // open transaction, and with the lock every node's claims would wait with it (spec 0068, FR-033).
+                await JobStatements.TakeClaimLockAsync(tx, run.Store.Provider, run.Store.Tables, CancellationToken.None)
+                    .ConfigureAwait(false);
+                await JobStatements.HoldQueueAsync(tx, run.Store.Tables, run.Job.Queue, hold, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+
+            return written;
+        }
+    }
+
+    // The end of a lost job with a parent, which the claim left to a transaction of a scope (JobEnds). The fence is the
+    // worker the row names; a write that fails is made again after the next claim, which finds the job as it was.
+    private async Task EndLostAsync(JobStoreWorker store, JobRow job, JobNext next) {
+        try {
+            var now = _time.GetUtcNow();
+            string? written = null;
+            await JobEnds.InScopeAsync(store.Scopes, async (services, session) => {
+                written = await JobRules.EndAsync(session, store.Provider, store.Tables, job, job.WorkerId ?? Guid.Empty, next,
+                        null, _json.Options, now, CancellationToken.None)
+                    .ConfigureAwait(false);
+                if (written is null) return false;
+
+                await _ends.TellAsync(services, job, written, next.Error, null, CancellationToken.None).ConfigureAwait(false);
+                return true;
+            }, CancellationToken.None).ConfigureAwait(false);
+            if (written is null) return;
+
+            var name = JobTelemetry.NameOf(_catalog, job.Name);
+            JobTelemetry.RecordWritten(name, job.Queue, written, failedAttempt: false);
+            store.Changes?.Changed(JobChange.Ended(job, written, store.Key, now, name, null));
+        }
+        catch (Exception ex) {
+            _logger.LogWarning(ex, "The end of the lost job {JobId} ({JobName}) could not be written; the next claim tries again.",
+                job.Id, job.Name);
+        }
     }
 
     private void WarnLongTransaction(object? state) {

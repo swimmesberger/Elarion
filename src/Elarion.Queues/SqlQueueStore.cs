@@ -279,7 +279,7 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
         await store.Session.ExecuteAsync($"DELETE FROM {store.Tables.M} WHERE id = {id}", ct).ConfigureAwait(false);
         if (catalog.Find(row.Name)?.EndedAsync is { } ended) {
             using var tenant = TenantLabel.Enter(store.Services, row.TenantId);
-            await ended(store.Services, new MessageEnd(row.Id, row.Name, MessageOutcome.Cancelled, row.Attempt, row.Error), ct)
+            await ended(store.Services, new MessageEnd(row.Id, row.Name, row.Key, MessageOutcome.Cancelled, row.Attempt, row.Error), ct)
                 .ConfigureAwait(false);
         }
 

@@ -1,5 +1,6 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Workflows;
 using Elarion.Queues;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -60,7 +61,8 @@ public sealed class ElarionTestQueues {
     /// <param name="cancellationToken">Cancels the claims and the token of a running handler.</param>
     /// <returns>Every call, in order.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The host composes no queues, or runs its own worker, or something is still due after <paramref name="maxCalls"/>.
+    /// The host composes no queues, or runs its own worker, or something is still due after <paramref name="maxCalls"/>; or a
+    /// workflow's method asked for steps that differ from its run's record, which the message names.
     /// </exception>
     public async Task<IReadOnlyList<TestQueueCall>> RunDueAsync(int maxCalls = DefaultMaxCalls, CancellationToken cancellationToken = default) {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCalls, 1);
@@ -70,6 +72,10 @@ public sealed class ElarionTestQueues {
         _fixture.MarkCommitted();
         IServiceScopeFactory scopes = _tenantId is null ? services.GetRequiredService<IServiceScopeFactory>() : new TenantScopes(services, _tenantId);
         var calls = await support.RunDueAsync(scopes, maxCalls, cancellationToken);
+        // Spec 0083, FR-041: a workflow's method that does not replay its record fails the test, not only its run.
+        if (calls.FirstOrDefault(static call => call.Error?.Code == WorkflowErrors.ReplayDiffers) is { Error: { } differs })
+            throw new InvalidOperationException(differs.Message);
+
         return [
             .. calls.Select(static call => new TestQueueCall {
                 Name = call.Name, Queue = call.Queue, Ids = call.Ids, Request = call.Request, Attempt = call.Attempt, Error = call.Error

@@ -15,8 +15,8 @@ namespace Elarion.Abstractions.Workflows;
 /// </para>
 /// <para>
 /// A success ends the run as succeeded and an error as failed, for good: an error is the method's decision and is not
-/// tried again. An exception is a bug, not a decision: the advance is tried again by the retry rules of a job, from the
-/// method's start, and the steps it has done answer from their records.
+/// tried again. An exception is a bug, not a decision: the advance is tried again, ten times in all with growing delays, from
+/// the method's start, and the steps it has done answer from their records. The run fails after the last one.
 /// </para>
 /// </remarks>
 /// <typeparam name="TInput">The run's input, stored as JSON when the run starts; a class with JSON metadata in its module.</typeparam>

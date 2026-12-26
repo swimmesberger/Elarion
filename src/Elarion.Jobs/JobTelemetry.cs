@@ -137,14 +137,6 @@ public static class JobTelemetry {
     internal const string Requeued = "requeued";
     internal const string TakenOver = "taken_over";
 
-    /// <summary>
-    /// Whether a committed end is counted by anyone: <see cref="Ended"/>, or the host's <paramref name="count"/> (the
-    /// <see cref="IJobEndCount"/> it registered, resolved once by the store's parts).
-    /// </summary>
-    internal static bool EndsCounted(IJobEndCount? count) {
-        return Ended.Enabled || count is { Enabled: true };
-    }
-
     /// <summary>Whether a listener records the waiting count, so the worker reads it.</summary>
     internal static bool WaitingObserved => Waiting.Enabled;
 
@@ -188,13 +180,10 @@ public static class JobTelemetry {
     /// <param name="queue">The job's queue.</param>
     /// <param name="state">The state the write left the job in.</param>
     /// <param name="failedAttempt">Whether the write ended a failed attempt.</param>
-    /// <param name="count">The host's count of job ends beside <see cref="Ended"/>, told every end; or none.</param>
-    internal static void RecordWritten(string name, string queue, string state, bool failedAttempt,
-        IJobEndCount? count = null) {
+    internal static void RecordWritten(string name, string queue, string state, bool failedAttempt) {
         if (EndOutcome(state) is { } outcome) {
             if (Ended.Enabled)
                 Ended.Add(1, new TagList { { NameTag, name }, { QueueTag, queue }, { OutcomeTag, outcome } });
-            if (count is { Enabled: true }) count.Ended(name, outcome);
             return;
         }
 
@@ -248,18 +237,4 @@ public static class JobTelemetry {
             _ => null
         };
     }
-}
-
-/// <summary>
-/// A count of job ends kept by another package of the host, registered in its container and resolved once by the job
-/// store's parts: the workflow store counts the ends of its runs, which are the ends of their jobs, with the job store's
-/// guarantee of one count per committed end (spec 0083, FR-048). It is told every committed end of the host's own store and
-/// keeps the ones it knows; a host without one is told nothing.
-/// </summary>
-internal interface IJobEndCount {
-    /// <summary>Whether a listener records the count, so the store reads and tells the ends.</summary>
-    bool Enabled { get; }
-
-    /// <summary>A job's end committed: its current name, and one of the outcomes of <see cref="JobTelemetry.Ended"/>.</summary>
-    void Ended(string name, string outcome);
 }

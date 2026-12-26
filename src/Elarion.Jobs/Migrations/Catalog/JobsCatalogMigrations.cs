@@ -243,21 +243,20 @@ internal sealed class JobsCatalogProgressMigration : ICodeMigration {
 }
 
 /// <summary>
-/// Version 5 of the catalog's job stream (spec 0083): the columns of a job that another job waits for, on the jobs of the
-/// application's own store, as version 7 of the job stream adds them in every other store
-/// (<see cref="JobParentMigration"/>). The application's own store keeps no workflow run, so no trigger.
+/// Version 5 of the catalog's job stream: what a job of the application's own store was enqueued for
+/// (<see cref="JobParentMigration"/>).
 /// </summary>
 internal sealed class JobsCatalogParentMigration : ICodeMigration {
     /// <inheritdoc />
     public string Version => "5";
 
     /// <inheritdoc />
-    public string Description => "Add the job a job of the application's own store is waited for by, and its answer";
+    public string Description => "Add what a job of the application's own store was enqueued for";
 
     /// <inheritdoc />
     public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(context);
-        return context.ExecuteSqlAsync(JobParentMigration.Columns(context, "elarion_catalog_jobs"), cancellationToken);
+        return context.ExecuteSqlAsync(JobParentMigration.Column(context, "elarion_catalog_jobs"), cancellationToken);
     }
 }
 

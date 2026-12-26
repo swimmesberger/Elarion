@@ -97,7 +97,7 @@ internal sealed class JobTestSupport(IServiceProvider services) : IJobTestSuppor
             services.GetService<IStoreLoop>(),
             services.GetService<IVariableSource>(),
             ownStoreTables: services.GetService<JobsOwnStoreTables>(),
-            endCount: services.GetService<IJobEndCount>(),
-            roles: services.GetService<IRoleLeaseRegistry>()) { IsTestDrain = true };
+            ends: services.GetService<JobEnds>(),
+            roles: services.GetService<IRoleLeaseRegistry>());
     }
 }

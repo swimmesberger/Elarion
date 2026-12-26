@@ -55,6 +55,10 @@
     <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
     <!-- The parsing of the command line, as the database commands read it: jobs status (spec 0082). -->
     <Compile Include="..\Shared\Commands\**\*.cs" LinkBase="Commands"/>
+    <!-- An error as a row keeps it, and the client event of a change, merged in a short window. -->
+    <Compile Include="..\Shared\Retries\**\*.cs" LinkBase="Retries"/>
+    <Compile Include="..\Shared\StoredError\**\*.cs" LinkBase="StoredError"/>
+    <Compile Include="..\Shared\ClientEventFeed\**\*.cs" LinkBase="ClientEventFeed"/>
   </ItemGroup>
 
   <!-- The operator's page (spec 0082, FR-030): the module's UI package, built (web/dist), travels in this NuGet package, so
@@ -68,9 +72,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
     <InternalsVisibleTo Include="Elarion.Benchmarks"/>
-    <!-- A workflow run is a job (spec 0083): the workflow store writes its job row and fences its steps through the job
-         store's own code. -->
-    <InternalsVisibleTo Include="Elarion.Workflows"/>
   </ItemGroup>
 
 </Project>

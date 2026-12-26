@@ -137,8 +137,7 @@ public abstract class WorkflowPlainStepTests(IJobStoreFixture fixture) : JobStor
         return await scope.Get<IWorkflows>().GetAsync(runId, Ct);
     }
 
-    private static async Task<IReadOnlyList<JobAttemptReport>> DrainAsync(JobTestHost host) {
-        return await host.Services.GetRequiredService<IJobTestSupport>()
-            .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+    private static async Task<IReadOnlyList<DrainReport>> DrainAsync(JobTestHost host) {
+        return await host.DrainDueAsync();
     }
 }

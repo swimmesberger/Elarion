@@ -6,6 +6,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Pipeline;
 using Elarion.Sql;
 using Elarion.Sql.Stores;
+using Elarion.StoredErrorJson;
 
 namespace Elarion.Jobs;
 
@@ -45,8 +46,8 @@ internal static class JobStatements {
     }
 
     /// <summary>
-    /// The due time of a job that waits for another job to end (spec 0083, FR-012): later than any clock reaches, so no
-    /// claim takes it, until the end of the other job sets its due time to that end (<c>tr_elarion_jobs_wake_parent</c>).
+    /// The due time of a job that waits for the jobs before it of its key (spec 0104): later than any clock reaches, so no
+    /// claim takes it, until the end of the one before it gives its own due time back.
     /// </summary>
     public static readonly DateTimeOffset NotDue = new(9999, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
@@ -96,18 +97,6 @@ internal static class JobStatements {
     /// <summary>Whether <paramref name="exception"/> is PostgreSQL's <c>lock_timeout</c> (55P03): a wait for a lock ran out.</summary>
     public static bool IsLockTimeout(Exception exception) {
         return exception is DbException { SqlState: "55P03" };
-    }
-
-    /// <summary>
-    /// Whether <paramref name="exception"/> says that a table or a column is not there: PostgreSQL's 42P01 or 42703,
-    /// SQLite's "no such table" or "no such column". A store whose migrations have not run, or not all of them.
-    /// </summary>
-    public static bool IsMissingTableOrColumn(Exception exception) {
-        return exception is DbException { SqlState: "42P01" or "42703" }
-               // By SQLite's own text, as IsUniqueViolation reads it: the driver's ErrorCode is not SQLite's code.
-               || (exception is DbException sqlite && IsSqlite(sqlite)
-                   && (sqlite.Message.Contains("no such table", StringComparison.Ordinal)
-                       || sqlite.Message.Contains("no such column", StringComparison.Ordinal)));
     }
 
     private static bool IsSqlite(DbException exception) {
@@ -198,7 +187,7 @@ internal static class JobStatements {
     public static async Task<bool> EndAsync(
         ISqlStatementSession session, JobTables tables, JobRow job, Guid workerId, JobNext next, string waitsAs,
         DateTimeOffset now, CancellationToken ct, JobProgressValue? progress = null) {
-        var error = next.Error is { } e ? JobErrorText.Write(e) : job.Error;
+        var error = next.Error is { } e ? StoredError.Write(e) : job.Error;
         var reported = ProgressSet(progress);
         var updated = next.Waits
             ? await session.ExecuteAsync(
@@ -216,7 +205,7 @@ internal static class JobStatements {
                     $"""
                      UPDATE {tables.Jobs}
                      SET state = {next.State}, failures = {next.Failures}, losses = {next.Losses}, error = {error},
-                         ended_on_utc = {now}{reported}{AnswerSet(next.Answer)}
+                         ended_on_utc = {now}{reported}
                      WHERE id = {job.Id} AND worker_id = {workerId} AND attempt = {job.Attempt}
                        AND state = {JobStates.Running}
                      """,
@@ -230,23 +219,15 @@ internal static class JobStatements {
     /// </summary>
     public static async Task<bool> SucceedAsync(
         ISqlStatementSession session, JobTables tables, Guid id, Guid workerId, int attempt, DateTimeOffset now,
-        CancellationToken ct, JobProgressValue? progress = null, string? answer = null) {
+        CancellationToken ct, JobProgressValue? progress = null) {
         return await session.ExecuteAsync(
                    $"""
                     UPDATE {tables.Jobs}
-                    SET state = {JobStates.Succeeded}, ended_on_utc = {now}{ProgressSet(progress)}{AnswerSet(answer)}
+                    SET state = {JobStates.Succeeded}, ended_on_utc = {now}{ProgressSet(progress)}
                     WHERE id = {id} AND worker_id = {workerId} AND attempt = {attempt} AND state = {JobStates.Running}
                     """,
                    ct)
                .ConfigureAwait(false) == 1;
-    }
-
-    /// <summary>
-    /// The answer a job that is a workflow step keeps for its run (spec 0083, FR-012), as more of a <c>SET</c>; nothing
-    /// without one, so the statement of every other job is unchanged.
-    /// </summary>
-    public static SqlStatement AnswerSet(string? answer) {
-        return answer is null ? SqlStatement.Empty : new SqlStatement($", answer = {answer}");
     }
 
     /// <summary>

@@ -590,11 +590,6 @@
           "nullable": true
         },
         {
-          "name": "answer",
-          "type": "text",
-          "nullable": true
-        },
-        {
           "name": "postponed",
           "type": "bool",
           "nullable": false,

@@ -12,6 +12,7 @@ using Elarion.Abstractions.Workflows;
 using Elarion.Jobs;
 using Elarion.Jobs.Operations;
 using Elarion.Paging;
+using Elarion.StoredErrorJson;
 
 // Spec 0083, FR-042: the operations on workflow runs are a part of the Jobs module. Elarion.Jobs does not know workflows,
 // so this package carries them; a host that references both has them, switched with the module, and the module's
@@ -71,7 +72,7 @@ public static class WorkflowOperationErrors {
     }
 
     internal static AppError? OutsideTenant(IServiceProvider services) {
-        return JobStores.ReadsOwnStore(services)
+        return WorkflowRunStore.IsOutsideTenant(services)
             ? AppError.Forbidden(
                 "The workflow runs are kept in the tenants' stores, and the call is in no tenant or in the system scope, "
                 + "where the host keeps a store per tenant. Repeat it in the tenant of the run.", TenantRequired)
@@ -167,7 +168,7 @@ public sealed record WorkflowRunWait {
 
 /// <summary>A run as <c>workflows.runs.list</c> shows it: never its input, a step's request, answer or error.</summary>
 public sealed record WorkflowRunSummary {
-    /// <summary>The run's id, which is its job's.</summary>
+    /// <summary>The run's id.</summary>
     public required Guid Id { get; init; }
 
     /// <summary>The workflow's name the run was stored under.</summary>
@@ -187,9 +188,6 @@ public sealed record WorkflowRunSummary {
 
     /// <summary>When the run ended.</summary>
     public DateTimeOffset? EndedAt { get; init; }
-
-    /// <summary>When an open run's next advance is due: a waiting run's timeout, a delay's end, or now.</summary>
-    public DateTimeOffset? DueAt { get; init; }
 
     /// <summary>Since when the run is stalled.</summary>
     public DateTimeOffset? StalledAt { get; init; }
@@ -263,7 +261,13 @@ public sealed record WorkflowRunDetails {
     public required WorkflowRunSummary Run { get; init; }
 
     /// <summary>
-    /// The run's input as its job stores it. It can hold personal data, so only this operation answers it, as
+    /// When the run's next advance is due: the end of a delay, the timeout of a wait, or now; <see langword="null"/> for a
+    /// run that waits without a time, is stalled or ended.
+    /// </summary>
+    public DateTimeOffset? DueAt { get; init; }
+
+    /// <summary>
+    /// The run's input as it was started with. It can hold personal data, so only this operation answers it, as
     /// <c>jobs.get</c> answers a job's command.
     /// </summary>
     public required JsonElement Input { get; init; }
@@ -365,7 +369,7 @@ public sealed record SignalledRun {
 /// at a time: each run with its workflow, key, state (a stalled run as stalled), advances, times and what it waits for,
 /// never its input or a step's request, answer or error.
 /// </summary>
-[Operation(JobsModule.ListRuns, Transports = JobsModule.Transports)]
+[Operation(JobsModule.ListRuns, Transports = WorkflowRunViews.Transports)]
 [Description("Lists the workflow runs that match a filter (workflow, state including stalled, key), newest first, a page at a time, with what each waits for.")]
 [ProducesError(WorkflowOperationErrors.MalformedCursor, ErrorKind.Validation)]
 [ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
@@ -398,7 +402,7 @@ internal sealed class ListRunsHandler(WorkflowRunBrowser runs, IServiceProvider 
 /// cancel and undo state, and its records in order with their states, times, waits and answers. No workflow code runs, so
 /// a run whose workflow no longer builds is read as well.
 /// </summary>
-[Operation(JobsModule.GetRun, Transports = JobsModule.Transports)]
+[Operation(JobsModule.GetRun, Transports = WorkflowRunViews.Transports)]
 [Description("Reads one workflow run by its id from the stored rows: its state, input, what it waits for and until when, its stall, and its steps in order with their states, times, answers and errors.")]
 [ProducesError(WorkflowOperationErrors.NotFound, ErrorKind.NotFound)]
 [ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
@@ -410,19 +414,20 @@ internal sealed class GetRunHandler(WorkflowRunBrowser runs, IServiceProvider se
         if (await runs.FindAsync(query.Id, ct).ConfigureAwait(false) is not { } found)
             return WorkflowOperationErrors.RunNotFound(query.Id);
 
-        var (run, input, records) = found;
-        var waiting = WorkflowStates.IsOpen(run.State)
+        var (run, input, records, dueAt) = found;
+        var waiting = WorkflowRunStates.IsOpen(run.State)
             ? records.LastOrDefault(static r => r.State == WorkflowStepStates.Waiting)
             : null;
         var steps = new WorkflowRunStep[records.Count];
         for (var i = 0; i < steps.Length; i++) steps[i] = WorkflowRunViews.Step(records[i]);
 
         using var document = JsonDocument.Parse(input);
-        var open = WorkflowStates.IsOpen(run.State);
+        var open = WorkflowRunStates.IsOpen(run.State);
         return new WorkflowRunDetails {
             Run = WorkflowRunViews.Summary(run, waiting),
+            DueAt = dueAt,
             Input = document.RootElement.Clone(),
-            Error = JobErrorText.Read(run.Error),
+            Error = StoredError.Read(run.Error),
             StallReason = run.IsStalled ? run.StallReason : null,
             CancelRequested = open && run.CancelMode is not null,
             Undoing = open && run.Undoing,
@@ -435,7 +440,7 @@ internal sealed class GetRunHandler(WorkflowRunBrowser runs, IServiceProvider se
 /// Cancels a workflow run, with or without the undos of its recorded steps: what
 /// <see cref="IWorkflows.CancelAsync(Guid, bool, CancellationToken)"/> does, and its outcome.
 /// </summary>
-[Operation(JobsModule.CancelRun, Transports = JobsModule.Transports)]
+[Operation(JobsModule.CancelRun, Transports = WorkflowRunViews.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Cancels one workflow run, with or without the undos of its recorded steps, and answers the outcome.")]
 [ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
@@ -458,7 +463,7 @@ internal sealed class CancelRunHandler(IWorkflows workflows, IAuditScope audit, 
 /// undos among them, and lets the run go on from there, reopening a failed or cancelled run. The earlier steps are not
 /// run again: their answers stay recorded.
 /// </summary>
-[Operation(JobsModule.RetryRunFrom, Transports = JobsModule.Transports)]
+[Operation(JobsModule.RetryRunFrom, Transports = WorkflowRunViews.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Runs one workflow run again from a named step: deletes that step's record and every later one, and lets the run go on from there; a failed or cancelled run waits again.")]
 [ProducesError(WorkflowOperationErrors.NotFound, ErrorKind.NotFound)]
@@ -486,7 +491,7 @@ internal sealed class RetryRunFromHandler(WorkflowRunRepairs repairs, IAuditScop
 /// Lets a stalled workflow run go on with the code: deletes its records from the first one that no longer fits, where its
 /// advance stopped, and makes it due. The steps before it are not run again.
 /// </summary>
-[Operation(JobsModule.AcceptRunChange, Transports = JobsModule.Transports)]
+[Operation(JobsModule.AcceptRunChange, Transports = WorkflowRunViews.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Lets one stalled workflow run go on with the current code from its first step that no longer fits: deletes the records from there on and makes the run due.")]
 [ProducesError(WorkflowOperationErrors.NotFound, ErrorKind.NotFound)]
@@ -511,7 +516,7 @@ internal sealed class AcceptRunChangeHandler(WorkflowRunRepairs repairs, IAuditS
 /// Sends a signal to a workflow run, by its id or by its workflow and key: the run's workflow names the signal, and the
 /// value is read as the signal's type with the host's JSON metadata, then kept as a send from code keeps it.
 /// </summary>
-[Operation(JobsModule.SignalRun, Transports = JobsModule.Transports)]
+[Operation(JobsModule.SignalRun, Transports = WorkflowRunViews.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Sends a signal its workflow declares to one workflow run, by the run's id or by its workflow and key, with a JSON value of the signal's type, and answers the outcome.")]
 [ProducesError(WorkflowOperationErrors.NotFound, ErrorKind.NotFound)]
@@ -543,11 +548,11 @@ internal sealed class SignalRunHandler(
         // former names too.
         WorkflowDescriptor workflow;
         if (command.Id is { } runId) {
-            if (await runs.TargetAsync(runId, ct).ConfigureAwait(false) is not { } target)
+            if (await runs.WorkflowOfAsync(runId, ct).ConfigureAwait(false) is not { } stored)
                 return WorkflowOperationErrors.RunNotFound(runId);
-            if (!catalog.TryGetByName(target.Workflow, out workflow))
+            if (!catalog.TryGetByName(stored, out workflow))
                 return AppError.NotFound(
-                    $"The run {runId} is a run of the workflow '{target.Workflow}', which this application no longer "
+                    $"The run {runId} is a run of the workflow '{stored}', which this application no longer "
                     + "composes: no signal of it is known.", WorkflowOperationErrors.SignalNotFound);
         } else if (!catalog.TryGetByName(command.Workflow!, out workflow)) {
             return AppError.NotFound($"No workflow is named '{command.Workflow}'.", WorkflowOperationErrors.NotFound);
@@ -562,15 +567,15 @@ internal sealed class SignalRunHandler(
                     : string.Join(", ", workflow.Signals.Select(static s => $"'{s.Name}'")) + "."),
                 WorkflowOperationErrors.SignalNotFound);
 
-        if (Read(signal, command.Value) is not { } stored)
+        if (Read(signal, command.Value) is not { } value)
             return AppError.Validation(
                 $"The value does not read as the value of the signal '{signal.Name}' of the workflow '{workflow.Name}', or "
                 + $"is over the {IWorkflowRun.MaxAnswerBytes.ToString("N0", CultureInfo.InvariantCulture)} bytes (1 MB) a "
                 + "recorded value has.", WorkflowOperationErrors.SignalUnreadable);
 
         var outcome = command.Id is { } to
-            ? await workflows.SignalStoredAsync(workflow, signal, stored, to, ct).ConfigureAwait(false)
-            : await workflows.SignalStoredAsync(workflow, signal, stored, command.Key!, ct).ConfigureAwait(false);
+            ? await workflows.SignalStoredAsync(workflow, signal, value, to, ct).ConfigureAwait(false)
+            : await workflows.SignalStoredAsync(workflow, signal, value, command.Key!, ct).ConfigureAwait(false);
         audit.AddDetail("outcome", outcome.ToString());
         return new SignalledRun { Outcome = outcome };
     }
@@ -597,17 +602,19 @@ internal sealed class SignalRunHandler(
 
 // What the operations show of a run's rows.
 internal static class WorkflowRunViews {
+    // Where the operations on runs are reached: as the other operations of the Jobs module are.
+    public const OperationTransports Transports = OperationTransports.Rpc | OperationTransports.Connection | OperationTransports.Mcp;
+
     public static WorkflowRunSummary Summary(WorkflowRunListRow run, WorkflowStepRow? waiting) {
-        var open = WorkflowStates.IsOpen(run.State);
+        var open = WorkflowRunStates.IsOpen(run.State);
         return new WorkflowRunSummary {
             Id = run.Id,
             Workflow = run.Workflow,
             Key = run.RunKey,
-            State = run.IsStalled ? WorkflowRunState.Stalled : WorkflowStates.Of(run.State),
-            Advances = run.Attempt,
+            State = run.IsStalled ? WorkflowRunState.Stalled : WorkflowRunStates.Of(run.State),
+            Advances = run.Advances,
             StartedAt = run.StartedOnUtc,
             EndedAt = run.EndedOnUtc,
-            DueAt = open && run.DueOnUtc < JobStatements.NotDue ? run.DueOnUtc : null,
             StalledAt = run.IsStalled ? run.StalledOnUtc : null,
             UndoIncomplete = run.UndoIncomplete,
             WaitsFor = open && waiting is not null ? Wait(waiting) : null
@@ -630,7 +637,7 @@ internal static class WorkflowRunViews {
             RecordedAt = record.EndedOnUtc,
             Until = record.UntilOnUtc,
             Answer = answer,
-            Error = JobErrorText.Read(record.Error)
+            Error = StoredError.Read(record.Error)
         };
     }
 
@@ -640,8 +647,8 @@ internal static class WorkflowRunViews {
         var repair = repaired.Value;
         audit.AddDetail("from", repair.From);
         audit.AddDetail("deleted", repair.Deleted.Count.ToString(CultureInfo.InvariantCulture));
-        audit.AddDetail("reopened", repair.Reopened is null ? "false" : "true");
-        return new RepairedRun { From = repair.From, Deleted = repair.Deleted, Reopened = repair.Reopened is not null };
+        audit.AddDetail("reopened", repair.Reopened ? "true" : "false");
+        return new RepairedRun { From = repair.From, Deleted = repair.Deleted, Reopened = repair.Reopened };
     }
 
     private static WorkflowRecordKind KindOf(string name) {

@@ -25,7 +25,7 @@ public sealed class SqliteWorkflowJobStepTests(SqliteJobStoreFixture fixture)
 
 /// <summary>
 /// Steps that run as jobs (spec 0083, FR-012, FR-022): a step whose handler is a <c>[Job]</c> is enqueued as that job,
-/// under the step's id and with the run's job as its parent; the run waits, not due, and the job's end makes it due in the
+/// under the step's id and with the run as its parent; the run waits, without a message, and the job's end records the answer and sends one in the
 /// statement that ends the job, so the next advance records the job's answer and goes on. On a fresh database per test;
 /// the runs advance on the test support's drain, with the test host's replay check, unless a test starts a worker.
 /// </summary>
@@ -61,7 +61,7 @@ public abstract class WorkflowJobStepTests(IJobStoreFixture fixture) : JobStoreT
         job.State.Should().Be(JobState.Succeeded);
         job.Attempts.Should().Be(2, "the job's own retry policy retried it");
         (await ParentOfAsync(host, stepId)).Should().Be(start.RunId, "the job names the run it belongs to");
-        Steps.CallsOf(tag).Should().HaveCount(2).And.OnlyContain(c => c.IsJob && c.JobId == stepId);
+        Steps.CallsOf(tag).Should().HaveCount(2).And.OnlyContain(c => c.Id == stepId);
         (await host.CountBusinessRowsAsync(tag)).Should().Be(1, "the job's writes committed once, with its end");
         Steps.CallsOf(after).Should().ContainSingle().Which.Number.Should().Be(6, "the method got the job's answer");
         var run = await GetAsync(host, start.RunId);
@@ -112,11 +112,8 @@ public abstract class WorkflowJobStepTests(IJobStoreFixture fixture) : JobStoreT
         var reports = await DrainAsync(host);
 
         reports.Should().ContainSingle("the advance enqueued the job and ended").Which.Error.Should().BeNull();
-        var waiting = await host.GetAsync(start.RunId);
-        waiting.State.Should().Be(JobState.Waiting);
-        waiting.DueAt.Should().Be(JobStatements.NotDue, "no clock makes the run due: only its job's end does");
-        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"running"}"))
-            .Should().Be(0, "no advance is in progress while the run waits");
+        (await host.DueAtAsync(start.RunId)).Should().Be(null, "no clock makes the run due: only its job's end does");
+        (await host.IsAdvancingAsync(start.RunId)).Should().BeFalse("no advance is in progress while the run waits");
         (await host.GetAsync(StepIds.Of(start.RunId, "index"))).State.Should().Be(JobState.Waiting);
         var run = await GetAsync(host, start.RunId);
         run!.Steps.Should().ContainSingle().Which.State.Should().Be(WorkflowStepState.Waiting);
@@ -145,7 +142,7 @@ public abstract class WorkflowJobStepTests(IJobStoreFixture fixture) : JobStoreT
         });
         await PauseAsync(host, WorkflowTestRegistration.StepQueue);
         var start = await StartAsync(host, tag, "crash:1");
-        var crash = new CrashAtTheWait(start.RunId, host.Crash);
+        var crash = new BeforeTheNextLock(start.RunId, "index", host.Crash);
 
         using (SqlCommandListeners.Add(crash)) {
             await host.StartWorkerAsync();
@@ -216,15 +213,14 @@ public abstract class WorkflowJobStepTests(IJobStoreFixture fixture) : JobStoreT
         }
 
         (await host.GetAsync(stepId)).State.Should().Be(JobState.Waiting);
-        (await host.GetAsync(start.RunId)).DueAt.Should().Be(JobStatements.NotDue, "the end rolled back, and its wake-up too");
+        (await host.DueAtAsync(start.RunId)).Should().BeNull("the end rolled back, and its wake-up too");
 
         await using (var scope = host.CreateScope())
             (await scope.Get<IJobs>().CancelAsync(stepId, Ct)).Should().Be(JobCancelOutcome.Cancelled);
 
         var cancelled = await host.GetAsync(stepId);
         cancelled.State.Should().Be(JobState.Cancelled);
-        (await host.GetAsync(start.RunId)).DueAt.Should().Be(cancelled.EndedAt!.Value,
-            "the run was made due in the statement that ended its step's job");
+        (await host.DueAtAsync(start.RunId)).Should().NotBeNull("the run was made due in the transaction that ended its step's job");
 
         // A node that saw none of it, with nothing in memory: the run is due by its row alone.
         var peer = Peer(host, services => WorkflowTestRegistration.Add(services, Steps));
@@ -240,6 +236,7 @@ public abstract class WorkflowJobStepTests(IJobStoreFixture fixture) : JobStoreT
 
     [Fact]
     public async Task Spec0083_FR012_AStepJobThatEndsBeforeTheRunsWaitIsWritten_StillWakesTheRun() {
+        Assert.SkipUnless(IsPostgreSql, "SQLite has one writer: another cannot commit once the wait's transaction is open.");
         var host = await WorkflowHostAsync();
         var tag = Tag();
         WorkflowScripts.On(tag, static async (input, run) => {
@@ -249,14 +246,17 @@ public abstract class WorkflowJobStepTests(IJobStoreFixture fixture) : JobStoreT
         await PauseAsync(host, WorkflowTestRegistration.StepQueue);
         var start = await StartAsync(host, tag, "race:1");
         var stepId = StepIds.Of(start.RunId, "index");
-        var race = new EndBeforeTheWait(stepId);
+        var race = new BeforeTheNextLock(start.RunId, "index", () => Task.Run(async () => {
+            await using var scope = host.CreateScope();
+            return await scope.Get<IJobs>().CancelAsync(stepId, Ct);
+        }).GetAwaiter().GetResult());
 
         using (SqlCommandListeners.Add(race))
             await DrainAsync(host);
 
         race.Fired.Should().BeTrue("the job ended after the advance committed it and before the run's wait was written");
         (await host.GetAsync(stepId)).State.Should().Be(JobState.Cancelled);
-        // Without the wake-up the run would wait, never due; the same drain found it due and went on.
+        // Without a message of its own the run would wait, never due; the same drain found it due and went on.
         var run = await GetAsync(host, start.RunId);
         run!.State.Should().Be(WorkflowRunState.Failed, "the method answered the step's failure");
         run.Advances.Should().Be(2);
@@ -357,17 +357,16 @@ public abstract class WorkflowJobStepTests(IJobStoreFixture fixture) : JobStoreT
         return last!;
     }
 
-    private static async Task<IReadOnlyList<JobAttemptReport>> DrainAsync(JobTestHost host) {
-        return await host.Services.GetRequiredService<IJobTestSupport>()
-            .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+    private static async Task<IReadOnlyList<DrainReport>> DrainAsync(JobTestHost host) {
+        return await host.DrainDueAsync();
     }
 
     // Drains until the run ended: a step's job that is retried waits for its policy's delay (ten milliseconds here).
-    private static async Task<List<JobAttemptReport>> DrainUntilEndedAsync(JobTestHost host, Guid runId) {
-        var reports = new List<JobAttemptReport>();
+    private static async Task<List<DrainReport>> DrainUntilEndedAsync(JobTestHost host, Guid runId) {
+        var reports = new List<DrainReport>();
         for (var round = 0; round < 50; round++) {
             reports.AddRange(await DrainAsync(host));
-            if ((await host.GetAsync(runId)).State is not (JobState.Waiting or JobState.Running)) return reports;
+            if ((await GetAsync(host, runId))!.State != WorkflowRunState.Running) return reports;
 
             await Task.Delay(20, Ct);
         }
@@ -386,76 +385,5 @@ public abstract class WorkflowJobStepTests(IJobStoreFixture fixture) : JobStoreT
 
     private static Task<int> ResumeAsync(JobTestHost host, string queue) {
         return host.ExecuteAsync($"DELETE FROM elarion_job_queue_pauses WHERE queue = {queue}");
-    }
-
-    private static bool Names(DbCommand command, Guid id) {
-        var text = id.ToString();
-        foreach (DbParameter parameter in command.Parameters)
-            if (parameter.Value is Guid guid ? guid == id
-                : string.Equals(parameter.Value?.ToString(), text, StringComparison.OrdinalIgnoreCase))
-                return true;
-
-        return false;
-    }
-
-    // Kills the node at the write that lets its run wait for its step's job, after the advance committed the job: the
-    // statement runs, but nothing after it commits. Only this test's run is matched, so other tests' commands pass by.
-    private sealed class CrashAtTheWait(Guid runId, Action crash) : ISqlCommandListener {
-        private int _fired;
-
-        public bool Fired => Volatile.Read(ref _fired) == 1;
-
-        public void OnCommand(DbCommand command) {
-            try {
-                if (!command.CommandText.Contains("SET state =", StringComparison.Ordinal)
-                    || !command.CommandText.Contains("due_on_utc =", StringComparison.Ordinal)
-                    || !Names(command, runId) || !DueNever(command)
-                    || Interlocked.Exchange(ref _fired, 1) == 1)
-                    return;
-
-                crash();
-            }
-            catch {
-                // A listener of every command of the process never throws into another test's statement.
-            }
-        }
-
-        private static bool DueNever(DbCommand command) {
-            foreach (DbParameter parameter in command.Parameters)
-                if (parameter.Value is DateTimeOffset due ? due == JobStatements.NotDue
-                    : parameter.Value is DateTime time ? time.Year == JobStatements.NotDue.Year
-                    : parameter.Value?.ToString()?.StartsWith("9999-01-01", StringComparison.Ordinal) == true)
-                    return true;
-
-            return false;
-        }
-    }
-
-    // Ends the step's job just before the worker looks whether it ended, in the worker's own transaction: as an end that
-    // committed between the advance's commit and the write of the run's wait. Its wake-up found the run still running.
-    private sealed class EndBeforeTheWait(Guid stepId) : ISqlCommandListener {
-        private int _fired;
-
-        public bool Fired => Volatile.Read(ref _fired) == 1;
-
-        public void OnCommand(DbCommand command) {
-            try {
-                if (!command.CommandText.StartsWith("SELECT state FROM", StringComparison.Ordinal) || !Names(command, stepId)
-                    || Interlocked.Exchange(ref _fired, 1) == 1)
-                    return;
-
-                using var end = command.Connection!.CreateCommand();
-                end.Transaction = command.Transaction;
-                end.CommandText = "UPDATE elarion_jobs SET state = 'cancelled', ended_on_utc = due_on_utc WHERE id = @id";
-                var id = end.CreateParameter();
-                id.ParameterName = "id";
-                id.Value = command.Parameters[0].Value;
-                end.Parameters.Add(id);
-                end.ExecuteNonQuery();
-            }
-            catch {
-                // A listener of every command of the process never throws into another test's statement.
-            }
-        }
     }
 }

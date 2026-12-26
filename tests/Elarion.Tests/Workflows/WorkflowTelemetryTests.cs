@@ -211,7 +211,7 @@ public abstract class WorkflowTelemetryTests(IJobStoreFixture fixture) : JobStor
         });
         await SignalAsync(host, "stack:1", new Approval(false));
         await Wait.UntilAsync(() => Sum(meters, "elarion.workflows.runs.stalled") == 1);
-        await Wait.UntilAsync(async () => (await host.GetAsync(start.RunId)).DueAt == JobStatements.NotDue);
+        await Wait.UntilAsync(async () => await host.DueAtAsync(start.RunId) is null);
         await SignalAsync(host, "stack:1", new Approval(false));
         await Wait.UntilAsync(() => Outcomes(meters, "elarion.workflows.advances").Count(static o => o == "stalled") == 2);
 
@@ -311,9 +311,8 @@ public abstract class WorkflowTelemetryTests(IJobStoreFixture fixture) : JobStor
         return await scope.Get<IWorkflows>().GetAsync(runId, Ct);
     }
 
-    private static Task<IReadOnlyList<JobAttemptReport>> DrainAsync(JobTestHost host) {
-        return host.Services.GetRequiredService<IJobTestSupport>()
-            .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+    private static Task<IReadOnlyList<DrainReport>> DrainAsync(JobTestHost host) {
+        return host.DrainDueAsync();
     }
 
     private List<MeterCollector.Measurement> Of(MeterCollector meters, string? instrument) {
@@ -352,13 +351,13 @@ public sealed class WorkflowTelemetryListenerTests {
 
         static void Run(Guid runId, int times) {
             for (var i = 0; i < times; i++) {
-                using var advance = WorkflowTelemetry.StartAdvance("test.plain", runId, 1);
+                using var advance = WorkflowTelemetry.StartAdvance("test.plain", runId, 1, null);
                 var step = WorkflowTelemetry.StartStep(WorkflowTelemetry.StepKind, "test.plain", runId, "charge", 1);
                 WorkflowTelemetry.EndStep(step, WorkflowTelemetry.StepKind, "test.plain", WorkflowTelemetry.Succeeded, null);
                 WorkflowTelemetry.EndAdvance(advance, "test.plain", WorkflowTelemetry.Waiting, null);
                 WorkflowTelemetry.RecordStarted("test.plain");
                 WorkflowTelemetry.RecordStalled("test.plain");
-                WorkflowTelemetry.RecordEnded("test.plain", JobTelemetry.Succeeded);
+                WorkflowTelemetry.RecordEnded("test.plain", WorkflowTelemetry.Succeeded);
             }
         }
     }

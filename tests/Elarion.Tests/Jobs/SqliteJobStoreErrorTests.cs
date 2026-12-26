@@ -71,10 +71,9 @@ public sealed class SqliteJobStoreErrorTests(SqliteJobStoreFixture fixture)
     }
 
     [Fact]
-    public async Task AMissingTable_IsOne() {
+    public async Task AMissingTable_IsNeitherBusyNorADuplicate() {
         var error = await ErrorOfAsync("SELECT * FROM missing");
 
-        JobStatements.IsMissingTableOrColumn(error).Should().BeTrue();
         JobStatements.IsUniqueViolation(error).Should().BeFalse();
         IsBusy(error).Should().BeFalse();
     }

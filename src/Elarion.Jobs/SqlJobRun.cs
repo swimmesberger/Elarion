@@ -52,13 +52,15 @@ internal sealed class SqlJobRun : IJobCompletion, IJobRunStore, IDisposable {
     private readonly JobProgressReporter _progress;
     private readonly JobChangeFeed? _changes;
     private readonly JobChange? _running;
+    private readonly Func<string?, CancellationToken, ValueTask>? _ended;
 
     // changes: where a written progress report is told (spec 0082, FR-028), null without client events; running: the
-    // running job as its client event tells it, which a report changes.
+    // running job as its client event tells it, which a report changes; ended: told of the job's end, with its handler's
+    // answer, in the transaction that marks it done.
     public SqlJobRun(
         ISqlSession session, IServiceScopeFactory scopes, StoreProvider provider, JobTables tables, Guid jobId,
         string jobName, Guid workerId, int attempt, TimeProvider time, IElarionJsonSerialization json, ILogger logger,
-        JobChangeFeed? changes = null, JobChange? running = null) {
+        JobChangeFeed? changes = null, JobChange? running = null, Func<string?, CancellationToken, ValueTask>? ended = null) {
         _session = session;
         _scopes = scopes;
         _provider = provider;
@@ -71,6 +73,7 @@ internal sealed class SqlJobRun : IJobCompletion, IJobRunStore, IDisposable {
         _json = json;
         _changes = changes;
         _running = running;
+        _ended = ended;
         _progress = new JobProgressReporter(time, IJobContext.ProgressInterval, WriteProgressAsync, logger);
     }
 
@@ -93,37 +96,18 @@ internal sealed class SqlJobRun : IJobCompletion, IJobRunStore, IDisposable {
     public async ValueTask<bool> CompleteAsync(string? answer, CancellationToken ct) {
         var now = _time.GetUtcNow();
         var completed = await JobStatements.SucceedAsync(_session, _tables, _jobId, _workerId, _attempt, now, ct,
-                _progress.Unwritten, answer)
+                _progress.Unwritten)
             .ConfigureAwait(false);
         if (completed) {
             CompletedAt = now;
             MayHaveMissedOrder = JobOrder.MayMiss(_provider, _session.CurrentTransaction);
+            if (_ended is not null) await _ended(answer, ct).ConfigureAwait(false);
         }
 
         return completed;
     }
 
     /// <summary>Ends the run's reporting, and answers the report the end of the attempt writes.</summary>
-    /// <inheritdoc />
-    public async ValueTask<JobHold> HoldAsync(CancellationToken ct) {
-        // A share lock on PostgreSQL: a takeover, which updates the row, waits until the transaction ended, and finds the
-        // attempt changed only after what it wrote committed. SQLite has one writer, which the transaction is by its write.
-        // A cancel request, the other write to a running row, waits for the transaction too, and is seen by the next hold.
-        var hold = _provider == StoreProvider.PostgreSql ? SqlStatement.Verbatim(" FOR SHARE") : SqlStatement.Empty;
-        var requested = await _session.QueryValueOrDefaultAsync<bool?>(
-                $"""
-                 SELECT cancel_requested FROM {_tables.Jobs}
-                 WHERE id = {_jobId} AND worker_id = {_workerId} AND attempt = {_attempt} AND state = {JobStates.Running}{hold}
-                 """,
-                ct)
-            .ConfigureAwait(false);
-        return requested switch {
-            null => JobHold.TakenOver,
-            true => JobHold.StopRequested,
-            false => JobHold.Held
-        };
-    }
-
     public JobProgressValue? CloseProgress() {
         return _progress.Close();
     }

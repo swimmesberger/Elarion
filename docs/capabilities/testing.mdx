@@ -376,6 +376,10 @@ calls.Should().OnlyContain(call => call.Error == null);
   the message, the batch or the dead message its handler got. A failure is a call with an `Error`, and its messages wait
   for their retry or are dead.
 - After 1,000 calls with a message still due it throws and names the queue; `RunDueAsync(maxCalls)` sets another limit.
+
+The runs of [workflows](/docs/capabilities/workflows#testing) use both: `host.Workflows.RunDueAsync()` runs the due messages
+and jobs in turns until neither is left, and `host.Workflows.AdvanceAsync(time)` moves the test's clock first.
+Turn both workers off.
 - Under a [store per tenant](#a-store-per-tenant), `QueuesIn(tenant)` gives the same calls for one tenant's store.
 
 ## Concurrent commands

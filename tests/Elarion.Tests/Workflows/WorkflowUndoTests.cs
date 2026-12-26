@@ -113,8 +113,8 @@ public abstract class WorkflowUndoTests(IJobStoreFixture fixture) : JobStoreTest
         var start = await StartAsync(host, tag, "order:3");
         var reports = await DrainAsync(host);
 
-        reports.Select(static r => r.Job.Name).Should().Equal(
-            [WorkflowTestRegistration.Scripted, WorkflowTestRegistration.StepJob, WorkflowTestRegistration.Scripted],
+        const string advance = WorkflowTestRegistration.Scripted + ".advance";
+        reports.Select(static r => r.Name).Should().Equal([advance, WorkflowTestRegistration.StepJob, advance],
             "the advance enqueued the undo's job and waited, the job ran, and its end woke the run");
         var run = await GetAsync(host, start.RunId);
         run!.State.Should().Be(WorkflowRunState.Failed);
@@ -122,8 +122,7 @@ public abstract class WorkflowUndoTests(IJobStoreFixture fixture) : JobStoreTest
         var undone = run.Steps.Should().Contain(static s => s.Name == "@undo:ship").Subject;
         undone.State.Should().Be(WorkflowStepState.Succeeded);
         var call = Steps.CallsOf(undo).Should().ContainSingle().Subject;
-        call.IsJob.Should().BeTrue();
-        call.JobId.Should().Be(undone.StepId).And.Be(StepIds.Of(start.RunId, "@undo:ship"));
+        call.Id.Should().Be(undone.StepId).And.Be(StepIds.Of(start.RunId, "@undo:ship"));
         (await host.ValueAsync<Guid?>($"SELECT parent_id FROM elarion_jobs WHERE id = {undone.StepId}"))
             .Should().Be(start.RunId);
         (await host.CountBusinessRowsAsync(undo)).Should().Be(1);
@@ -169,7 +168,7 @@ public abstract class WorkflowUndoTests(IJobStoreFixture fixture) : JobStoreTest
             "the undo of ship was recorded before the crash and answered from its record on the other node");
         var cutOff = Steps.CallsOf(gated);
         cutOff.Should().HaveCount(2, "a [NoTransaction] undo that was cut off runs again");
-        cutOff.Select(static c => c.JobId).Distinct().Should().ContainSingle()
+        cutOff.Select(static c => c.Id).Distinct().Should().ContainSingle()
             .Which.Should().Be(StepIds.Of(start.RunId, "@undo:charge"), "with the same step id in every attempt");
         (await host.CountBusinessRowsAsync(undo)).Should().Be(2, "each transactional undo committed once, with its record");
         run.Steps.Select(static s => s.Name).Should().Equal("reserve", "charge", "ship", "@undo:ship", "@undo:charge",
@@ -199,7 +198,7 @@ public abstract class WorkflowUndoTests(IJobStoreFixture fixture) : JobStoreTest
         var broken = await DrainAsync(host);
 
         broken.Should().ContainSingle().Which.Error!.Message.Should().Contain("The payment service is down.");
-        (await host.GetAsync(start.RunId)).State.Should().Be(JobState.Waiting, "the advance is tried again as an attempt is");
+        (await GetAsync(host, start.RunId))!.State.Should().Be(WorkflowRunState.Running, "the advance is tried again as an attempt is");
         (await GetAsync(host, start.RunId))!.Steps.Select(static s => s.Name).Should().Equal(
             "reserve", "charge", "ship", "@undo:ship");
 
@@ -231,7 +230,7 @@ public abstract class WorkflowUndoTests(IJobStoreFixture fixture) : JobStoreTest
         var reports = await DrainAsync(host);
 
         reports.Should().ContainSingle().Which.Error!.Message.Should().Contain("A bug after the first step.");
-        (await host.GetAsync(start.RunId)).State.Should().Be(JobState.Waiting);
+        (await GetAsync(host, start.RunId))!.State.Should().Be(WorkflowRunState.Running);
         (await GetAsync(host, start.RunId))!.Steps.Select(static s => s.Name).Should().Equal("reserve");
         Steps.CallsOf(undo).Should().BeEmpty("an exception is a bug, not a business failure, and takes nothing back");
 
@@ -306,14 +305,9 @@ public abstract class WorkflowUndoTests(IJobStoreFixture fixture) : JobStoreTest
         return last!;
     }
 
-    private static async Task<IReadOnlyList<JobAttemptReport>> DrainAsync(JobTestHost host) {
-        return await host.Services.GetRequiredService<IJobTestSupport>()
-            .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+    private static async Task<IReadOnlyList<DrainReport>> DrainAsync(JobTestHost host) {
+        return await host.DrainDueAsync();
     }
 
-    // The retry of an advance waits by the job's policy (ten seconds at first): the test makes it due at once.
-    private static Task<int> DueNowAsync(JobTestHost host, Guid runId) {
-        return host.ExecuteAsync(
-            $"UPDATE elarion_jobs SET due_on_utc = {DateTimeOffset.UtcNow.AddMinutes(-1)} WHERE id = {runId}");
-    }
+    private static Task<int> DueNowAsync(JobTestHost host, Guid runId) => host.MakeDueAsync(runId);
 }

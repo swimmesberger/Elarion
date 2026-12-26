@@ -1,6 +1,6 @@
 using System.Data.Common;
 using Elarion.Abstractions.Workflows;
-using Elarion.Jobs;
+using Elarion.ClientEventFeeds;
 using Elarion.Sql;
 using Elarion.Workflows.Operations;
 using Microsoft.Extensions.Logging;
@@ -165,17 +165,16 @@ internal sealed class WorkflowsCommitted(WorkflowChangeFeed changes) : ISqlSessi
 }
 
 /// <summary>
-/// A count of a run that a transaction made (spec 0083, FR-048), held until it commits: a start, or an end that the
-/// workflow store wrote itself.
+/// A count of a run that a transaction made (spec 0083, FR-048), held until it commits: a start or an end.
 /// </summary>
 /// <param name="Workflow">The workflow's current name.</param>
-/// <param name="JobOutcome">The outcome of the run job's end, as the job store names it; <see langword="null"/> for a start.</param>
-internal sealed record WorkflowCount(string Workflow, string? JobOutcome) {
+/// <param name="Outcome">The state the run ended in; <see langword="null"/> for a start.</param>
+internal sealed record WorkflowCount(string Workflow, string? Outcome) {
     /// <summary>Counts it.</summary>
     public void Record() {
-        if (JobOutcome is null)
+        if (Outcome is null)
             WorkflowTelemetry.RecordStarted(Workflow);
         else
-            WorkflowTelemetry.RecordEnded(Workflow, JobOutcome);
+            WorkflowTelemetry.RecordEnded(Workflow, Outcome);
     }
 }

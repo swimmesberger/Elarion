@@ -1,5 +1,6 @@
 using Elarion.Abstractions.Jobs;
 using Elarion.Sql;
+using Elarion.StoredErrorJson;
 
 namespace Elarion.Jobs;
 
@@ -14,8 +15,7 @@ namespace Elarion.Jobs;
 /// <para>
 /// The job's saved state (<c>saved_state</c>, spec 0082) is a column of the table but no member of the record: the claim
 /// and every list read the record's columns, and a state of up to 64 KB is read only when a run loads it
-/// (<see cref="SqlJobRun"/>) or an operator reads one job. So is the answer a job that is a workflow step keeps for its
-/// run (<c>answer</c>, spec 0083), which only the run's next advance reads.
+/// (<see cref="SqlJobRun"/>) or an operator reads one job.
 /// </para>
 /// </remarks>
 [SqlRecord("elarion_jobs")]
@@ -69,7 +69,7 @@ internal sealed partial record JobRow {
     /// <summary>When the job ended.</summary>
     public DateTimeOffset? EndedOnUtc { get; init; }
 
-    /// <summary>The error of the last failed attempt, as <see cref="JobErrorText"/> writes it.</summary>
+    /// <summary>The error of the last failed attempt, as <see cref="StoredError"/> writes it.</summary>
     public string? Error { get; init; }
 
     /// <summary>The W3C <c>traceparent</c> of the enqueue, which every attempt continues.</summary>
@@ -100,8 +100,8 @@ internal sealed partial record JobRow {
     public DateTimeOffset? ProgressOnUtc { get; init; }
 
     /// <summary>
-    /// The job that waits for this one to end: the job of the workflow run whose step this job runs (spec 0083, FR-012);
-    /// <see langword="null"/> for every other job. The end of this job makes that one due (<c>tr_elarion_jobs_wake_parent</c>).
+    /// What a package built on jobs enqueued the job for (<see cref="IJobStore.EnqueueAsync"/>), such as the workflow run
+    /// whose step it runs; <see langword="null"/> for every other job. <see cref="JobEnds"/> tells of the end.
     /// </summary>
     public Guid? ParentId { get; init; }
 
@@ -159,7 +159,7 @@ internal sealed partial record JobRow {
             StartedAt = StartedOnUtc,
             EndedAt = EndedOnUtc,
             PlannedFor = PlannedFor,
-            LastError = JobErrorText.Read(Error),
+            LastError = StoredError.Read(Error),
             Postponement = PostponedCount == 0
                 ? null
                 : new JobPostponement {

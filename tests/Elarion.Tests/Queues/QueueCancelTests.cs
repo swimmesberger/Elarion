@@ -116,13 +116,13 @@ public sealed class QueueCancelTests(QueueFixture fixture) : IClassFixture<Queue
         }));
         var id = Guid.CreateVersion7();
         await using (var scope = test.Host.CreateScope())
-            await scope.Get<IQueueStore>().EnqueueAsync(new StoredMessage { Id = id, Name = "layer.unkept", Body = "" }, Ct);
+            await scope.Get<IQueueStore>().EnqueueAsync(new StoredMessage { Id = id, Name = "layer.unkept", Body = "", Key = "k1" }, Ct);
         if (lost) await LoseAsync(test.Host, id, 2, false);
 
         await test.StartWorkerAsync();
         await test.EmptyAsync();
         var end = Assert.Single(ends);
-        Assert.Equal((id, outcome), (end.Id, end.Outcome));
+        Assert.Equal((id, "k1", outcome), (end.Id, end.Key, end.Outcome));
     }
 
     // As if a node that is gone had run it.

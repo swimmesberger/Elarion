@@ -117,6 +117,18 @@ Time spans are written as `TimeSpan` text and must be positive; counts are posit
 
 See [Durable jobs](/docs/capabilities/jobs).
 
+## Workflows
+
+Read by the workflow store (`Elarion.Workflows`), once an hour. The runs go on in the queue `workflows.advances`, so
+`Elarion:Queues:RunWorker` says which nodes advance them.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Elarion:Workflows:SucceededRetention` | `7.00:00:00` | How long a run that succeeded or was cancelled is kept with its steps. |
+| `Elarion:Workflows:FailedRetention` | `90.00:00:00` | How long a run that failed is kept, for an operator to repair it. |
+
+A value that is no positive `TimeSpan` stops the host and names the key. See [Workflows](/docs/capabilities/workflows).
+
 ## Schedule and node timer placeholders
 
 The values of `[Schedule]` (`Cron`, `TimeZone`, `Every`, `Enabled`) and of `[NodeTimer]` (the interval,

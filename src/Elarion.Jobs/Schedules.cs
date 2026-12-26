@@ -10,6 +10,7 @@ using Elarion.Sql;
 using Elarion.Sql.Stores;
 using Elarion.StoreLoop;
 using Microsoft.Extensions.Logging;
+using Elarion.StoredErrorJson;
 
 namespace Elarion.Jobs;
 
@@ -523,7 +524,7 @@ internal static class ScheduleStep {
         };
     }
 
-    private static readonly string Overtaken = JobErrorText.Write(AppError.Internal(
+    private static readonly string Overtaken = StoredError.Write(AppError.Internal(
         "The next time of its schedule came due while the job waited for a retry; a new run took its place.",
         "job.overtaken"));
 }

@@ -1,21 +1,21 @@
-// ELMOD035: the statements join the Jobs module's own jobs table, which JobTables picks at run time from its two sets.
-#pragma warning disable ELMOD035
-
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using Elarion.Abstractions.Identity;
-using Elarion.Abstractions.Workflows;
+using Elarion.Abstractions;
+using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
+using Elarion.Abstractions.Workflows;
 using Elarion.AmbientTenant;
-using Elarion.Jobs;
 using Elarion.Sql;
 
 namespace Elarion.Workflows;
 
 /// <summary>
-/// <see cref="IWorkflows"/> on the job store (spec 0083): a start writes the run's row and its job's row in one
-/// transaction, the caller's when it has one (FR-005), and the reads join the run with its job.
+/// <see cref="IWorkflows"/> on the run and step tables and the queue (spec 0083): a start writes the run's row and the
+/// message of its first advance in one transaction, the caller's when it has one (FR-005).
 /// </summary>
 /// <remarks>
 /// One open run per workflow, tenant and key (FR-006) rests on the unique index of latest runs: a start inserts its run as
@@ -24,16 +24,19 @@ namespace Elarion.Workflows;
 /// guarded update, which a concurrent start of the key waits for and then finds done. SQLite has one writer. A run
 /// started under a former name of the workflow is found too, by every name of the workflow.
 /// <para>
-/// Where the host keeps a store per tenant, a run is kept in the store of the tenant it was started in, with its job, as
-/// every job is that is not of the application's own store (spec 0070). The application's own store, the tenant catalog,
+/// Where the host keeps a store per tenant, a run is kept in the store of the tenant it was started in, and its
+/// messages with it. The application's own store, the tenant catalog,
 /// has no workflow tables: a start, a read or a find in no tenant or in the system scope is refused, naming why, before
 /// a statement is sent.
 /// </para>
 /// </remarks>
 internal sealed class SqlWorkflows(
     ISqlSession session,
-    ISqlDatabase database,
+    IUnitOfWork unitOfWork,
     WorkflowCatalog catalog,
+    WorkflowRunStore runs,
+    IQueueStore queue,
+    IJobs jobs,
     IElarionJsonSerialization json,
     TimeProvider time,
     IServiceProvider services) : IWorkflows {
@@ -64,75 +67,50 @@ internal sealed class SqlWorkflows(
                 $"A run's key names what the run is about (\"stack:7\"), from 1 to {MaxKeyLength} characters; this one has "
                 + $"{key.Length}.", nameof(key));
 
-        var (workflow, job) = catalog.For(workflowType);
+        var workflow = catalog.For(workflowType);
         RefuseOutsideTenant($"The workflow '{workflow.Name}' cannot be started");
-        var now = time.GetUtcNow();
-        var tenant = TenantLabel.Read(services);
-        var row = SqlJobs.NewRow(job, input, json.Options, now, now,
-            services.GetService(typeof(ICurrentUser)) is ICurrentUser { IsAuthenticated: true } user ? user.UserId : null,
-            tenant);
-
-        await using var store = JobStores.Open(services, session, database, ownStore: false, refuseIn: job);
-        WorkflowStart start;
-        if (store.Session.CurrentTransaction is not null) {
-            start = await StartInAsync(store.Session, store.Tables, workflow, row, key, tenant, now, ct).ConfigureAwait(false);
-        } else {
-            await using var transaction = await store.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
-            start = await StartInAsync(transaction, store.Tables, workflow, row, key, tenant, now, ct).ConfigureAwait(false);
-            await transaction.CommitAsync(ct).ConfigureAwait(false);
-        }
-
-        if (start.Outcome == WorkflowStartOutcome.Started) {
-            // The run's first advance is due now: the same wake-up and client event as a new job, after the commit.
-            SqlJobs.EnqueuedAfterCommit(store.Session, store.Services, store.Key, row.Queue, row.DueOnUtc);
-            JobChangeFeed.AfterCommit(store.Session, store.Services, JobChange.Of(row, store.Key));
-            // FR-048: counted once it committed.
-            if (WorkflowTelemetry.Started.Enabled)
-                WorkflowsCommitted.AfterCommit(store.Session, store.Services, new WorkflowCount(workflow.Name, null));
-        }
-
-        return start;
-    }
-
-    private static async Task<WorkflowStart> StartInAsync(ISqlStatementSession on, JobTables tables,
-        WorkflowDescriptor workflow, JobRow row, string key, string? tenant, DateTimeOffset now, CancellationToken ct) {
-        var tenantId = tenant ?? "";
+        var stored = workflow.SerializeInput(input, json.Options);
+        var tenantId = TenantLabel.Read(services) ?? "";
         string[] names = [workflow.Name, .. workflow.Aliases];
+        await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         for (var round = 1; round <= StartRounds; round++) {
             // The latest run of the key under every name of the workflow: one that is open answers the start; one that
             // ended gives up the mark, guarded, so of two starts that read it ended, one takes it and the other finds the
             // new run in its next round.
-            var latest = await on.QueryAsync<WorkflowLatestRun>(
-                    $"""
-                     SELECT r.id, j.state FROM elarion_workflow_runs r LEFT JOIN {tables.Jobs} j ON j.id = r.id
-                     WHERE r.tenant_id = {tenantId} AND r.workflow IN {names} AND r.run_key = {key} AND r.latest
-                     """,
-                    ct)
-                .ConfigureAwait(false);
-            if (latest.FirstOrDefault(static run => WorkflowStates.IsOpen(run.State)) is { } open)
+            var latest = await LatestAsync(tenantId, names, key, ct).ConfigureAwait(false);
+            if (latest.FirstOrDefault(static run => run.IsOpen) is { } open) {
+                await scope.CommitAsync(ct).ConfigureAwait(false);
                 return new WorkflowStart { RunId = open.Id, Outcome = WorkflowStartOutcome.AlreadyRunning };
+            }
 
             foreach (var ended in latest)
-                await on.ExecuteAsync(
+                await session.ExecuteAsync(
                         $"UPDATE elarion_workflow_runs SET latest = {false} WHERE id = {ended.Id} AND latest",
                         ct)
                     .ConfigureAwait(false);
 
             // A start of the key that has not committed holds its index entry: this insert waits for it, and adds nothing
-            // once it committed. The job's row follows; its reference from the run is checked at the commit.
-            var inserted = await on.QueryValueOrDefaultAsync<Guid?>(
+            // once it committed.
+            var now = time.GetUtcNow();
+            var started = await session.QueryFirstOrDefaultAsync<WorkflowRunHead>(
                     $"""
-                     INSERT INTO elarion_workflow_runs (id, tenant_id, workflow, run_key, latest, started_on_utc)
-                     VALUES ({row.Id}, {tenantId}, {workflow.Name}, {key}, {true}, {now})
+                     INSERT INTO elarion_workflow_runs
+                         (id, tenant_id, workflow, run_key, latest, started_on_utc, input, state, advances, trace_parent)
+                     VALUES ({Guid.CreateVersion7(now)}, {tenantId}, {workflow.Name}, {key}, {true}, {now}, {stored},
+                         {WorkflowRunStates.Running}, {0}, {Activity.Current?.Id})
                      ON CONFLICT (tenant_id, workflow, run_key) WHERE latest DO NOTHING
-                     RETURNING id
+                     RETURNING {WorkflowRunHead.Columns}
                      """,
                     ct)
                 .ConfigureAwait(false);
-            if (inserted is null) continue;
+            if (started is null) continue;
 
-            await tables.InsertAsync(on, row, ct).ConfigureAwait(false);
-            return new WorkflowStart { RunId = row.Id, Outcome = WorkflowStartOutcome.Started };
+            await runs.WakeAsync(started, ct).ConfigureAwait(false);
+            // FR-048: counted once it committed.
+            if (WorkflowTelemetry.Started.Enabled)
+                WorkflowsCommitted.AfterCommit(session, services, new WorkflowCount(workflow.Name, null));
+            await scope.CommitAsync(ct).ConfigureAwait(false);
+            return new WorkflowStart { RunId = started.Id, Outcome = WorkflowStartOutcome.Started };
         }
 
         throw new InvalidOperationException(
@@ -143,37 +121,35 @@ internal sealed class SqlWorkflows(
     /// <inheritdoc />
     public async ValueTask<WorkflowRunInfo?> GetAsync(Guid runId, CancellationToken ct = default) {
         RefuseOutsideTenant($"The run {runId} cannot be read");
-        await using var store = JobStores.Open(services, session, database, ownStore: false);
         var tenant = TenantLabel.Read(services);
-        var run = await store.Session.QueryFirstOrDefaultAsync<WorkflowRunView>(
+        var run = await session.QueryFirstOrDefaultAsync<WorkflowRunView>(
                 $"""
-                 SELECT {WorkflowRunView.JoinedColumns} FROM elarion_workflow_runs r JOIN {store.Tables.Jobs} j ON j.id = r.id
-                 WHERE r.id = {runId}{OfTenant(tenant)}
+                 SELECT {WorkflowRunView.Columns} FROM elarion_workflow_runs
+                 WHERE id = {runId}{TenantLabel.Matches(tenant)}
                  """,
                 ct)
             .ConfigureAwait(false);
-        return run is null ? null : run.ToInfo(await StepsAsync(store.Session, run.Id, ct).ConfigureAwait(false));
+        return run is null ? null : run.ToInfo(await StepsAsync(run.Id, ct).ConfigureAwait(false));
     }
 
     /// <inheritdoc />
     public async ValueTask<WorkflowRunInfo?> FindAsync<TWorkflow>(string key, CancellationToken ct = default)
         where TWorkflow : class {
         ArgumentNullException.ThrowIfNull(key);
-        var (workflow, _) = catalog.For(typeof(TWorkflow));
+        var workflow = catalog.For(typeof(TWorkflow));
         RefuseOutsideTenant($"The runs of the workflow '{workflow.Name}' cannot be found");
         string[] names = [workflow.Name, .. workflow.Aliases];
-        await using var store = JobStores.Open(services, session, database, ownStore: false);
         var tenant = TenantLabel.Read(services);
-        var run = await store.Session.QueryFirstOrDefaultAsync<WorkflowRunView>(
+        var run = await session.QueryFirstOrDefaultAsync<WorkflowRunView>(
                 $"""
-                 SELECT {WorkflowRunView.JoinedColumns} FROM elarion_workflow_runs r JOIN {store.Tables.Jobs} j ON j.id = r.id
-                 WHERE r.workflow IN {names} AND r.run_key = {key} AND r.latest{OfTenant(tenant)}
-                 ORDER BY r.started_on_utc DESC, r.id DESC
+                 SELECT {WorkflowRunView.Columns} FROM elarion_workflow_runs
+                 WHERE workflow IN {names} AND run_key = {key} AND latest{TenantLabel.Matches(tenant)}
+                 ORDER BY started_on_utc DESC, id DESC
                  LIMIT 1
                  """,
                 ct)
             .ConfigureAwait(false);
-        return run is null ? null : run.ToInfo(await StepsAsync(store.Session, run.Id, ct).ConfigureAwait(false));
+        return run is null ? null : run.ToInfo(await StepsAsync(run.Id, ct).ConfigureAwait(false));
     }
 
     /// <inheritdoc />
@@ -182,7 +158,7 @@ internal sealed class SqlWorkflows(
         ArgumentNullException.ThrowIfNull(signal);
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(value);
-        var (workflow, _) = catalog.ForSignal(signal);
+        var workflow = catalog.ForSignal(signal);
         RefuseOutsideTenant($"The signal '{signal.Name}' of the workflow '{workflow.Name}' cannot be sent");
         return SignalStoredAsync(workflow, signal, Serialize(signal, value), key, ct);
     }
@@ -194,18 +170,7 @@ internal sealed class SqlWorkflows(
     /// </summary>
     internal ValueTask<WorkflowSignalOutcome> SignalStoredAsync(WorkflowDescriptor workflow, Signal signal, string stored,
         string key, CancellationToken ct) {
-        string[] names = [workflow.Name, .. workflow.Aliases];
-        var tenantId = TenantLabel.Read(services) ?? "";
-        // The latest run of the key, under every name of the workflow, as a start finds it.
-        return SendAsync(signal, stored, async (on, tables, token) => (await on.QueryAsync<WorkflowLatestRun>(
-                    $"""
-                     SELECT r.id, j.state FROM elarion_workflow_runs r LEFT JOIN {tables.Jobs} j ON j.id = r.id
-                     WHERE r.tenant_id = {tenantId} AND r.workflow IN {names} AND r.run_key = {key} AND r.latest
-                     """,
-                    token)
-                .ConfigureAwait(false))
-            .OrderByDescending(static run => WorkflowStates.IsOpen(run.State))
-            .FirstOrDefault(), ct);
+        return SendAsync(signal, stored, token => LatestAsync(workflow, key, token), ct);
     }
 
     /// <inheritdoc />
@@ -213,7 +178,7 @@ internal sealed class SqlWorkflows(
         CancellationToken ct = default) where T : class {
         ArgumentNullException.ThrowIfNull(signal);
         ArgumentNullException.ThrowIfNull(value);
-        var (workflow, _) = catalog.ForSignal(signal);
+        var workflow = catalog.ForSignal(signal);
         RefuseOutsideTenant($"The signal '{signal.Name}' cannot be sent to the run {runId}");
         return SignalStoredAsync(workflow, signal, Serialize(signal, value), runId, ct);
     }
@@ -225,16 +190,8 @@ internal sealed class SqlWorkflows(
     /// </summary>
     internal ValueTask<WorkflowSignalOutcome> SignalStoredAsync(WorkflowDescriptor workflow, Signal signal, string stored,
         Guid runId, CancellationToken ct) {
-        var tenant = TenantLabel.Read(services);
-        return SendAsync(signal, stored, async (on, tables, token) => {
-            var run = await on.QueryFirstOrDefaultAsync<WorkflowSignalTarget>(
-                    $"""
-                     SELECT r.id, r.workflow, j.state FROM elarion_workflow_runs r LEFT JOIN {tables.Jobs} j ON j.id = r.id
-                     WHERE r.id = {runId}{OfTenant(tenant)}
-                     """,
-                    token)
-                .ConfigureAwait(false);
-            if (run is null) return null;
+        return SendAsync(signal, stored, async token => {
+            if (await ByIdAsync(runId, token).ConfigureAwait(false) is not { } run) return null;
 
             // A signal is the declaration of one workflow (FR-017): sent to a run of another, no wait would answer it.
             if (!catalog.TryGetByName(run.Workflow, out var owner) || !ReferenceEquals(owner, workflow))
@@ -242,214 +199,141 @@ internal sealed class SqlWorkflows(
                     $"The signal '{signal.Name}' belongs to the workflow '{workflow.Name}', and the run {runId} is a run of "
                     + $"'{run.Workflow}': send a signal that its own workflow declares.", nameof(signal));
 
-            return new WorkflowLatestRun { Id = run.Id, State = run.State };
+            return run;
         }, ct);
     }
 
-    // FR-020: the signal is written in the caller's transaction when there is one, after the run's job row was locked
-    // (an update lock on PostgreSQL, the one writer on SQLite), and a run that waits is made due in the same transaction.
-    // A run that is advancing gets the signal at its next wait; if its advance ends waiting first, that end locks the row
-    // after this transaction committed and finds the signal (SignalWait), so it is never lost in between. The update lock,
-    // not a share lock, puts two senders to one run in a row: each would otherwise wait for the other's share lock to
-    // make the run due, a deadlock; and the signals of a run get their order from the order the senders held the row.
+    // FR-020: the signal is written in the caller's transaction when there is one, under the lock of the run's row, and
+    // the run is made to go on in the same transaction. An advance that runs meanwhile takes the signal at its next wait,
+    // or the advance after it does. The lock also gives the signals of a run their order.
     private async ValueTask<WorkflowSignalOutcome> SendAsync(Signal signal, string stored,
-        Func<ISqlStatementSession, JobTables, CancellationToken, Task<WorkflowLatestRun?>> find, CancellationToken ct) {
-        await using var store = JobStores.Open(services, session, database, ownStore: false);
-        var now = time.GetUtcNow();
-        (WorkflowSignalOutcome Outcome, string? Queue) sent;
-        if (store.Session.CurrentTransaction is not null) {
-            sent = await SendInAsync(store.Session, store.Tables, signal, stored, find, now, ct).ConfigureAwait(false);
-        } else {
-            await using var transaction = await store.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
-            sent = await SendInAsync(transaction, store.Tables, signal, stored, find, now, ct).ConfigureAwait(false);
-            await transaction.CommitAsync(ct).ConfigureAwait(false);
-        }
-
-        // The same wake-up as a job that became due, after the commit: the worker of this node looks at once.
-        if (sent.Queue is { } queue) SqlJobs.EnqueuedAfterCommit(store.Session, store.Services, store.Key, queue, now);
-        return sent.Outcome;
+        Func<CancellationToken, ValueTask<WorkflowRunHead?>> find, CancellationToken ct) {
+        await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
+        var outcome = await SendInAsync(signal, stored, find, ct).ConfigureAwait(false);
+        await scope.CommitAsync(ct).ConfigureAwait(false);
+        return outcome;
     }
 
-    private static async Task<(WorkflowSignalOutcome Outcome, string? Queue)> SendInAsync(ISqlStatementSession on,
-        JobTables tables, Signal signal, string stored,
-        Func<ISqlStatementSession, JobTables, CancellationToken, Task<WorkflowLatestRun?>> find, DateTimeOffset now,
-        CancellationToken ct) {
-        var run = await find(on, tables, ct).ConfigureAwait(false);
-        if (run is null) return (WorkflowSignalOutcome.NoSuchRun, null);
-        if (!WorkflowStates.IsOpen(run.State)) return (WorkflowSignalOutcome.Finished, null);
+    private async ValueTask<WorkflowSignalOutcome> SendInAsync(Signal signal, string stored,
+        Func<CancellationToken, ValueTask<WorkflowRunHead?>> find, CancellationToken ct) {
+        if (await find(ct).ConfigureAwait(false) is not { } found) return WorkflowSignalOutcome.NoSuchRun;
 
-        var provider = await JobStatements.ProviderOfAsync(on, ct).ConfigureAwait(false);
-        var job = await on.QueryFirstOrDefaultAsync<WorkflowRunJob>(
-                $"SELECT id, state, queue FROM {tables.Jobs} WHERE id = {run.Id}{JobStatements.ForUpdate(provider)}", ct)
-            .ConfigureAwait(false);
-        // The run ended between the two reads: nothing is kept, as for a run that had ended before.
-        if (job is null || !WorkflowStates.IsOpen(job.State)) return (WorkflowSignalOutcome.Finished, null);
+        // The run may have ended between the two reads: nothing is kept, as for a run that had ended before.
+        if (await runs.LockAsync(found.Id, ct).ConfigureAwait(false) is not { IsOpen: true } run)
+            return WorkflowSignalOutcome.Finished;
 
-        await on.ExecuteAsync(
+        await session.ExecuteAsync(
                 $"""
                  INSERT INTO elarion_workflow_signals (run_id, name, value, sent_on_utc)
-                 VALUES ({run.Id}, {signal.Name}, {stored}, {now})
+                 VALUES ({run.Id}, {signal.Name}, {stored}, {time.GetUtcNow()})
                  """,
                 ct)
             .ConfigureAwait(false);
-        var woken = await on.ExecuteAsync(
-                $"""
-                 UPDATE {tables.Jobs} SET due_on_utc = {now}
-                 WHERE id = {run.Id} AND state = {JobStates.Waiting} AND due_on_utc > {now}
-                 """,
-                ct)
-            .ConfigureAwait(false);
-        return (WorkflowSignalOutcome.Accepted, woken > 0 ? job.Queue : null);
+        await runs.WakeAsync(run, ct).ConfigureAwait(false);
+        return WorkflowSignalOutcome.Accepted;
     }
 
     /// <inheritdoc />
     public ValueTask<WorkflowCancelOutcome> CancelAsync(Guid runId, bool undo, CancellationToken ct = default) {
         RefuseOutsideTenant($"The run {runId} cannot be cancelled");
-        var tenant = TenantLabel.Read(services);
-        return CancelAsync(undo, async (on, tables, token) => await on.QueryFirstOrDefaultAsync<WorkflowLatestRun>(
-                $"""
-                 SELECT r.id, j.state FROM elarion_workflow_runs r LEFT JOIN {tables.Jobs} j ON j.id = r.id
-                 WHERE r.id = {runId}{OfTenant(tenant)}
-                 """,
-                token)
-            .ConfigureAwait(false), ct);
+        return CancelAsync(undo, token => ByIdAsync(runId, token), ct);
     }
 
     /// <inheritdoc />
     public ValueTask<WorkflowCancelOutcome> CancelAsync<TWorkflow>(string key, bool undo, CancellationToken ct = default)
         where TWorkflow : class {
         ArgumentNullException.ThrowIfNull(key);
-        var (workflow, _) = catalog.For(typeof(TWorkflow));
+        var workflow = catalog.For(typeof(TWorkflow));
         RefuseOutsideTenant($"The run of the workflow '{workflow.Name}' with the key '{key}' cannot be cancelled");
-        string[] names = [workflow.Name, .. workflow.Aliases];
-        var tenantId = TenantLabel.Read(services) ?? "";
-        // The latest run of the key, under every name of the workflow, as a start and a signal find it.
-        return CancelAsync(undo, async (on, tables, token) => (await on.QueryAsync<WorkflowLatestRun>(
-                    $"""
-                     SELECT r.id, j.state FROM elarion_workflow_runs r LEFT JOIN {tables.Jobs} j ON j.id = r.id
-                     WHERE r.tenant_id = {tenantId} AND r.workflow IN {names} AND r.run_key = {key} AND r.latest
-                     """,
-                    token)
-                .ConfigureAwait(false))
-            .OrderByDescending(static run => WorkflowStates.IsOpen(run.State))
-            .FirstOrDefault(), ct);
+        return CancelAsync(undo, token => LatestAsync(workflow, key, token), ct);
     }
 
-    // FR-028: written in the caller's transaction when there is one. The job a step runs as is cancelled, or asked to stop,
-    // first: its end wakes the run through the trigger on the jobs table, which locks the job's row before the run's, and
-    // this statement keeps that order. Then the run's job row is locked as a signal locks it, and the cancel's choice is
-    // written to the run's row: an advance reads it when it starts, and the end of an advance that waits reads it under
-    // the same lock (WorkflowWait), so a cancel racing that end is seen by it, or waits for it and finds the run waiting.
     private async ValueTask<WorkflowCancelOutcome> CancelAsync(bool undo,
-        Func<ISqlStatementSession, JobTables, CancellationToken, Task<WorkflowLatestRun?>> find, CancellationToken ct) {
-        await using var store = JobStores.Open(services, session, database, ownStore: false);
-        var now = time.GetUtcNow();
-        Cancel cancel;
-        if (store.Session.CurrentTransaction is not null) {
-            cancel = await CancelInAsync(store.Session, store.Tables, undo, find, now, ct).ConfigureAwait(false);
-        } else {
-            await using var transaction = await store.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
-            cancel = await CancelInAsync(transaction, store.Tables, undo, find, now, ct).ConfigureAwait(false);
-            await transaction.CommitAsync(ct).ConfigureAwait(false);
-        }
-
-        // The client events of what ended, and the wake-ups, once the caller committed.
-        foreach (var row in cancel.Ended) JobChangeFeed.AfterCommit(store.Session, store.Services, JobChange.Of(row, store.Key));
-        // FR-048: a run that ended at once is counted once that committed, as the job store counts the ends it writes.
-        if (cancel.EndedRun is { } ended && WorkflowTelemetry.Ended.Enabled)
-            WorkflowsCommitted.AfterCommit(store.Session, store.Services, new WorkflowCount(
-                catalog.TryGetByName(ended.Name, out var workflow) ? workflow.Name : ended.Name, JobTelemetry.Cancelled));
-        if (cancel.DueQueue is { } queue) SqlJobs.EnqueuedAfterCommit(store.Session, store.Services, store.Key, queue, now);
-        if (cancel.StopAsked && store.Services.GetService(typeof(JobWakeUp)) is JobWakeUp wakeUp)
-            SqlJobs.WakeAfterCommit(store.Session, store.Services, wakeUp);
-        return cancel.Outcome;
+        Func<CancellationToken, ValueTask<WorkflowRunHead?>> find, CancellationToken ct) {
+        await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
+        var outcome = await CancelInAsync(undo, find, ct).ConfigureAwait(false);
+        await scope.CommitAsync(ct).ConfigureAwait(false);
+        return outcome;
     }
 
-    private static async Task<Cancel> CancelInAsync(ISqlStatementSession on, JobTables tables, bool undo,
-        Func<ISqlStatementSession, JobTables, CancellationToken, Task<WorkflowLatestRun?>> find, DateTimeOffset now,
-        CancellationToken ct) {
-        var run = await find(on, tables, ct).ConfigureAwait(false);
-        if (run is null) return new Cancel(WorkflowCancelOutcome.NotFound);
-        if (!WorkflowStates.IsOpen(run.State)) return new Cancel(WorkflowCancelOutcome.AlreadyEnded);
+    // FR-028: written in the caller's transaction when there is one, under the lock of the run's row. An advance reads the
+    // choice when it starts and whenever it locks the row, so a cancel that races one is seen by it or by the next.
+    private async ValueTask<WorkflowCancelOutcome> CancelInAsync(bool undo,
+        Func<CancellationToken, ValueTask<WorkflowRunHead?>> find, CancellationToken ct) {
+        if (await find(ct).ConfigureAwait(false) is not { } found) return WorkflowCancelOutcome.NotFound;
+        if (!found.IsOpen) return WorkflowCancelOutcome.AlreadyEnded;
 
-        // The job a step runs as, or an undo: it never runs when it waits, and is asked to stop when it runs.
-        var ended = await on.QueryAsync<JobChangeRow>(
-                $"""
-                 UPDATE {tables.Jobs} SET state = {JobStates.Cancelled}, ended_on_utc = {now}
-                 WHERE parent_id = {run.Id} AND state = {JobStates.Waiting}
-                 RETURNING {JobChangeRow.Columns}
-                 """,
-                ct)
-            .ConfigureAwait(false);
-        var stepStopAsked = await on.ExecuteAsync(
-                $"""
-                 UPDATE {tables.Jobs} SET cancel_requested = {true}
-                 WHERE parent_id = {run.Id} AND state = {JobStates.Running}
-                 """,
-                ct)
-            .ConfigureAwait(false) > 0;
+        // Before the run's row is locked: the end of a job locks the job first and the run after it (WorkflowStepJobs).
+        var cancelledJob = await CancelStepJobAsync(found.Id, null, ct).ConfigureAwait(false);
+        if (await runs.LockAsync(found.Id, ct).ConfigureAwait(false) is not { IsOpen: true } run)
+            return WorkflowCancelOutcome.AlreadyEnded;
 
-        var provider = await JobStatements.ProviderOfAsync(on, ct).ConfigureAwait(false);
-        var job = await on.QueryFirstOrDefaultAsync<WorkflowRunJob>(
-                $"SELECT id, state, queue FROM {tables.Jobs} WHERE id = {run.Id}{JobStatements.ForUpdate(provider)}", ct)
-            .ConfigureAwait(false);
-        // The run ended between the two reads.
-        if (job is null || !WorkflowStates.IsOpen(job.State))
-            return new Cancel(WorkflowCancelOutcome.AlreadyEnded, ended, StopAsked: stepStopAsked);
+        // An advance may have sent a step as a job before the lock. Its end cannot be under way for long yet, and should the
+        // two still wait for each other, the database ends one of them.
+        await CancelStepJobAsync(run.Id, cancelledJob, ct).ConfigureAwait(false);
 
+        var messages = await runs.FindMessagesAsync(run.Workflow, run.Id, ct).ConfigureAwait(false);
+        var advancing = messages.Where(static message => message.State == MessageState.Running).ToList();
         var mode = undo ? WorkflowCancelModes.Undo : WorkflowCancelModes.End;
-        if (job.State == JobStates.Waiting && !undo) {
-            // Ended at once: an undo that had begun did not complete.
-            await on.ExecuteAsync(
-                    $"UPDATE elarion_workflow_runs SET cancel_mode = {mode}, undo_incomplete = undoing WHERE id = {run.Id}",
-                    ct)
-                .ConfigureAwait(false);
-            var cancelled = await on.QueryAsync<JobChangeRow>(
-                    $"""
-                     UPDATE {tables.Jobs} SET state = {JobStates.Cancelled}, ended_on_utc = {now}
-                     WHERE id = {run.Id} AND state = {JobStates.Waiting}
-                     RETURNING {JobChangeRow.Columns}
-                     """,
-                    ct)
-                .ConfigureAwait(false);
-            return new Cancel(WorkflowCancelOutcome.Cancelled, [.. ended, .. cancelled], StopAsked: stepStopAsked) {
-                EndedRun = cancelled.FirstOrDefault()
-            };
+        await session.ExecuteAsync($"UPDATE elarion_workflow_runs SET cancel_mode = {mode} WHERE id = {run.Id}", ct)
+            .ConfigureAwait(false);
+        if (advancing.Count == 0 && !undo) {
+            foreach (var message in messages) await queue.CancelAsync(message.Id, ct).ConfigureAwait(false);
+            // An undo that had begun did not complete.
+            await runs.EndAsync(run, WorkflowRunStates.Cancelled,
+                AppError.Conflict($"The run {run.Id} of the workflow '{catalog.CurrentName(run.Workflow)}' was cancelled.",
+                    WorkflowErrors.Cancelled), undoIncomplete: run.Undoing, ct).ConfigureAwait(false);
+            return WorkflowCancelOutcome.Cancelled;
         }
 
-        await on.ExecuteAsync($"UPDATE elarion_workflow_runs SET cancel_mode = {mode} WHERE id = {run.Id}", ct)
-            .ConfigureAwait(false);
-        if (job.State == JobStates.Waiting) {
-            // Due at once: the next advance runs the undos and ends the run as cancelled.
-            var due = await on.ExecuteAsync(
-                    $"""
-                     UPDATE {tables.Jobs} SET due_on_utc = {now}
-                     WHERE id = {run.Id} AND state = {JobStates.Waiting} AND due_on_utc > {now}
-                     """,
-                    ct)
-                .ConfigureAwait(false);
-            return new Cancel(WorkflowCancelOutcome.Undoing, ended, due > 0 ? job.Queue : null, stepStopAsked);
-        }
-
-        // An advance runs: the same request to stop as IJobs.CancelAsync writes, which the worker's lease renewal turns
-        // into the cancellation of the advance's token, and which the advance's next hold of its job row sees.
-        await on.ExecuteAsync(
-                $"UPDATE {tables.Jobs} SET cancel_requested = {true} WHERE id = {run.Id} AND state = {JobStates.Running}",
-                ct)
-            .ConfigureAwait(false);
-        return new Cancel(WorkflowCancelOutcome.StopRequested, ended, StopAsked: true);
+        // The next advance does what the cancel says, also when the one that runs does not notice it any more.
+        await runs.WakeAsync(run, ct).ConfigureAwait(false);
+        foreach (var message in advancing) await queue.CancelAsync(message.Id, ct).ConfigureAwait(false);
+        return advancing.Count == 0 ? WorkflowCancelOutcome.Undoing : WorkflowCancelOutcome.StopRequested;
     }
 
-    // What a cancel did, and what it tells others after the commit.
-    private sealed record Cancel(
-        WorkflowCancelOutcome Outcome,
-        IReadOnlyList<JobChangeRow>? EndedJobs = null,
-        string? DueQueue = null,
-        bool StopAsked = false) {
-        public IReadOnlyList<JobChangeRow> Ended => EndedJobs ?? [];
+    // The job a step or an undo runs as: one that waits never runs, and one that runs is asked to stop. A record that waits
+    // for a signal or a time has a deadline; one that waits for a job has none.
+    private async ValueTask<Guid?> CancelStepJobAsync(Guid runId, Guid? except, CancellationToken ct) {
+        var stepId = await session.QueryValueOrDefaultAsync<Guid?>(
+                $"""
+                 SELECT step_id FROM elarion_workflow_steps
+                 WHERE run_id = {runId} AND state = {WorkflowStepStates.Waiting} AND until_on_utc IS NULL
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        if (stepId is { } id && id != except) await jobs.CancelAsync(id, ct).ConfigureAwait(false);
+        return stepId;
+    }
 
-        /// <summary>The run's job, when the cancel ended it at once.</summary>
-        public JobChangeRow? EndedRun { get; init; }
+    // The run by its id, if the caller sees it (FR-007).
+    private async ValueTask<WorkflowRunHead?> ByIdAsync(Guid runId, CancellationToken ct) {
+        return await session.QueryFirstOrDefaultAsync<WorkflowRunHead>(
+                $"""
+                 SELECT {WorkflowRunHead.Columns} FROM elarion_workflow_runs
+                 WHERE id = {runId}{TenantLabel.Matches(TenantLabel.Read(services))}
+                 """,
+                ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The latest run of <paramref name="key"/> in the caller's tenant, under every name of the workflow, as a start finds
+    /// it; an open one before an ended one.
+    /// </summary>
+    internal async ValueTask<WorkflowRunHead?> LatestAsync(WorkflowDescriptor workflow, string key, CancellationToken ct) {
+        var latest = await LatestAsync(TenantLabel.Read(services) ?? "", [workflow.Name, .. workflow.Aliases], key, ct)
+            .ConfigureAwait(false);
+        return latest.OrderByDescending(static run => run.IsOpen).FirstOrDefault();
+    }
+
+    private Task<List<WorkflowRunHead>> LatestAsync(string tenantId, string[] names, string key, CancellationToken ct) {
+        return session.QueryAsync<WorkflowRunHead>(
+            $"""
+             SELECT {WorkflowRunHead.Columns} FROM elarion_workflow_runs
+             WHERE tenant_id = {tenantId} AND workflow IN {names} AND run_key = {key} AND latest
+             """,
+            ct);
     }
 
     // The value as the store keeps it, with the metadata of the composed host, at most 1 MB like a recorded answer.
@@ -478,23 +362,17 @@ internal sealed class SqlWorkflows(
     // scope has no store with workflow tables. It is refused here, before the scope's session would send a statement to the
     // tenant catalog and fail on a table that is not there.
     private void RefuseOutsideTenant(string what) {
-        if (!JobStores.ReadsOwnStore(services)) return;
+        if (!WorkflowRunStore.IsOutsideTenant(services)) return;
 
         throw new InvalidOperationException(
             what + " in no tenant or in the system scope: where the host keeps a store per tenant, workflows run only "
-            + "inside a tenant. A run is kept in the store of the tenant it was started in, with its job, and the "
+            + "inside a tenant. A run is kept in the store of the tenant it was started in, and the "
             + "application's own store (the tenant catalog) has no workflow tables. Enter the tenant first "
             + "(ITenantContext.Scope, or the scope ITenantLoop hands out).");
     }
 
-    // FR-007: a caller in a tenant sees that tenant's runs only; one in no tenant or in the system scope every run.
-    private static SqlStatement OfTenant(string? tenant) {
-        return tenant is null ? SqlStatement.Empty : new SqlStatement($" AND r.tenant_id = {tenant}");
-    }
-
-    private static async Task<IReadOnlyList<WorkflowStepInfo>> StepsAsync(ISqlStatementSession on, Guid runId,
-        CancellationToken ct) {
-        var steps = await on.QueryAsync<WorkflowStepRow>(
+    private async Task<IReadOnlyList<WorkflowStepInfo>> StepsAsync(Guid runId, CancellationToken ct) {
+        var steps = await session.QueryAsync<WorkflowStepRow>(
                 $"SELECT {WorkflowStepRow.Columns} FROM elarion_workflow_steps WHERE run_id = {runId} ORDER BY position",
                 ct)
             .ConfigureAwait(false);

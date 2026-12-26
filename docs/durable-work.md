@@ -191,13 +191,13 @@ The two fit on different things, and only the first knows a cron expression: "8:
 process. Both replace `[ScheduledJob]`. Of its twelve options four remain, because the rest are rules now: runs of one
 schedule never overlap, at most one waits, one run catches up after a downtime, and `Every` counts from the last run.
 
-A schedule is a row of its own, so an operator can pause it or run the job now without a deployment. `[Schedule]` will
-stand on a workflow as well, because a run is a job.
+A schedule is a row of its own, so an operator can pause it or run the job now without a deployment. `[Schedule]` stands
+on a workflow as well: a job of the schedule starts the run.
 
 ### 3.7 What else a job row gives
 
-**The job row is the only thing in Elarion that wakes up later.** A delay, a retry, a schedule and a
-workflow's sleep are the same due time, found by the same worker. (A durable object's alarm was a job too; it is a message
+**The job row is the only thing in Elarion that wakes up later.** A delay, a retry and a schedule are the
+same due time, found by the same worker. (A durable object's alarm and a workflow's sleep were jobs too; they are messages
 of a queue since [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md).) Two small calls come with it
 ([spec 0073](../specs/0073-durable-primitives.md)):
 

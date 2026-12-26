@@ -17,40 +17,13 @@ internal sealed class JobRun : IJobContext {
     private IJobCompletion? _completion;
     private IJobRunStore? _store;
     private Guid? _jobId;
-    private Guid? _stepId;
     private Func<object, string?>? _answerOf;
 
     /// <inheritdoc />
     public bool IsJob => _command is not null;
 
     /// <inheritdoc />
-    /// <remarks>
-    /// Inside a step of a workflow run (spec 0083, FR-011) the step's id, which is the same in every attempt of the
-    /// step; <see cref="RunJobId"/> keeps the id of the run's own job.
-    /// </remarks>
-    public Guid? JobId => _stepId ?? _jobId;
-
-    /// <summary>The id of the job the worker started in this scope, also inside a step of a workflow run.</summary>
-    public Guid? RunJobId => _jobId;
-
-    /// <summary>
-    /// Whether the attempt is the job's last: a failure of it ends the job as failed rather than waiting for another
-    /// attempt. Set by the worker before it dispatches; a workflow run records a step that keeps failing on it (spec 0083).
-    /// </summary>
-    public bool IsLastAttempt { get; set; }
-
-    /// <summary>
-    /// Whether the error the dispatch answers ends the job for good, whatever its kind: set by a workflow run whose method
-    /// answered an error or broke a rule of workflows (spec 0083, FR-024), which trying again cannot change. The worker
-    /// then writes the job as failed without another attempt.
-    /// </summary>
-    public bool FailsForGood { get; set; }
-
-    /// <summary>
-    /// Whether the error the dispatch answers ends the job as cancelled: set by a workflow run that was cancelled (spec
-    /// 0083, FR-028), once it ran the undos it was asked to run. The worker then writes the job as cancelled.
-    /// </summary>
-    public bool EndsCancelled { get; set; }
+    public Guid? JobId => _jobId;
 
     /// <summary>
     /// The schedule whose job this scope runs in a tenant's store, or <see langword="null"/> (spec 0069, FR-023): set by
@@ -59,25 +32,12 @@ internal sealed class JobRun : IJobContext {
     /// </summary>
     public string? ScheduleInTenant { get; set; }
 
-    /// <summary>
-    /// Whether the run is one of the test support's drain (spec 0068, FR-049), where a workflow run replays its method a
-    /// second time after each advance and fails the test when the steps differ (spec 0083, FR-041).
-    /// </summary>
-    public bool IsTestDrain { get; set; }
-
-    /// <summary>
-    /// What this attempt ends by waiting for: set by a workflow run that waits for a step's job, a signal or a time (spec
-    /// 0083, FR-012, FR-018, FR-021). The worker then lets the job wait until <see cref="JobWait.Until"/>, without counting
-    /// a failure; the job store's own kind of wait may make it due at once when what it waits for already happened.
-    /// </summary>
-    public JobWait? Wait { get; private set; }
-
-    /// <summary>Whether the job keeps its handler's answer: it is a step of a workflow run (spec 0083, FR-012).</summary>
+    /// <summary>Whether the job keeps its handler's answer, for who enqueued it for a parent (<see cref="IJobStore"/>).</summary>
     public bool ExpectsAnswer => _answerOf is not null;
 
     /// <summary>
-    /// The JSON of the success value of the dispatched command's response, kept for the workflow run that waits for this
-    /// job; <see langword="null"/> before the handler succeeded, for a value without content, or for any other job.
+    /// The JSON of the success value of the dispatched command's response, for <see cref="IJobEndObserver"/>;
+    /// <see langword="null"/> before the handler succeeded, for a value without content, or for any other job.
     /// </summary>
     public string? Answer { get; private set; }
 
@@ -129,22 +89,8 @@ internal sealed class JobRun : IJobContext {
     }
 
     /// <summary>
-    /// Makes <see cref="JobId"/> answer <paramref name="stepId"/> until the returned scope is disposed: a step of a
-    /// workflow run (spec 0083, FR-011), whose handler takes the step's id as its idempotency key. Reports, saves and loads
-    /// of state are refused inside a step, which has no row of its own.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">The scope runs no job, or a step already.</exception>
-    public IDisposable EnterStep(Guid stepId) {
-        if (_command is null) throw new InvalidOperationException("This scope runs no job.");
-        if (_stepId is not null) throw new InvalidOperationException("A step of this run has not ended: steps run one after the other.");
-
-        _stepId = stepId;
-        return new StepScope(this);
-    }
-
-    /// <summary>
     /// Lets the job keep the answer of its handler, written by <paramref name="answerOf"/>: the worker calls it before the
-    /// dispatch for a job that is a step of a workflow run (spec 0083, FR-012).
+    /// dispatch for a job with a parent.
     /// </summary>
     public void ExpectAnswer(Func<object, string?> answerOf) {
         ArgumentNullException.ThrowIfNull(answerOf);
@@ -164,37 +110,9 @@ internal sealed class JobRun : IJobContext {
         }
         catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException or System.Text.Json.JsonException) {
             throw new InvalidOperationException(
-                $"The answer of the job {_jobId} cannot be kept for the workflow run that waits for it: {ex.Message} A "
-                + "step's answer type needs JSON metadata in the composed host: make it a type of a composed module.", ex);
+                $"The answer of the job {_jobId} cannot be kept for who waits for it: {ex.Message} The "
+                + "answer's type needs JSON metadata in the composed host: make it a type of a composed module.", ex);
         }
-    }
-
-    /// <summary>
-    /// Makes the attempt end by waiting: a workflow run that waits for a step's job, a signal or a time (spec 0083, FR-012,
-    /// FR-018, FR-021).
-    /// </summary>
-    public void WaitFor(JobWait wait) {
-        ArgumentNullException.ThrowIfNull(wait);
-        Wait = wait;
-    }
-
-    /// <summary>
-    /// Holds the job's row in the open transaction while this attempt owns it, so what the transaction writes commits only
-    /// while the run is this attempt's: a workflow step's record (spec 0083, FR-010). Throws when another worker took the
-    /// job over.
-    /// </summary>
-    /// <returns>
-    /// Whether someone asked the job to stop (<c>IJobs.CancelAsync</c>, or a workflow run's cancel, FR-028): a workflow run
-    /// sends no further step then, also before the worker's lease renewal cancels its token.
-    /// </returns>
-    /// <exception cref="JobTakenOverException">The job no longer belongs to this attempt.</exception>
-    public async ValueTask<bool> HoldAsync(CancellationToken ct) {
-        var completion = _completion ?? throw new InvalidOperationException("This scope runs no job.");
-        return await completion.HoldAsync(ct).ConfigureAwait(false) switch {
-            JobHold.TakenOver => throw new JobTakenOverException(_jobId!.Value, Attempt),
-            JobHold.StopRequested => true,
-            _ => false
-        };
     }
 
     /// <summary>
@@ -240,48 +158,19 @@ internal sealed class JobRun : IJobContext {
                 $"A job's progress text is at most {IJobContext.MaxProgressTextLength} characters, a status line such as "
                 + "\"page 4 of 10\"; this one has " + text.Length + ".");
 
-        // A step of a workflow run has no row whose progress it could tell.
-        if (_stepId is not null) return ValueTask.CompletedTask;
-
         return _store is { } store ? store.ReportAsync(percent, text, ct) : ValueTask.CompletedTask;
     }
 
     /// <inheritdoc />
     public ValueTask SaveAsync<T>(T state, CancellationToken ct = default) where T : class {
         ArgumentNullException.ThrowIfNull(state);
-        ThrowInStep();
         return _store is { } store ? store.SaveAsync(state, ct) : ValueTask.CompletedTask;
     }
 
     /// <inheritdoc />
     public ValueTask<T?> LoadAsync<T>(CancellationToken ct = default) where T : class {
-        ThrowInStep();
         return _store is { } store ? store.LoadAsync<T>(ct) : ValueTask.FromResult<T?>(null);
     }
-
-    private void ThrowInStep() {
-        if (_stepId is not null)
-            throw new InvalidOperationException(
-                "A step of a workflow run has no saved state of its own: its record is its answer. Keep what a step must "
-                + "go on from in the application's tables, keyed by IJobContext.JobId, the step's id.");
-    }
-
-    private sealed class StepScope(JobRun run) : IDisposable {
-        public void Dispose() {
-            run._stepId = null;
-        }
-    }
-}
-
-/// <summary>
-/// How an attempt ends by waiting (spec 0083, FR-022): the job waits, not running and outside its queue's limit, until
-/// <see cref="Until"/>. The job store derives its own kinds, which look under the lock of the end whether what the job
-/// waits for already happened, and then make it due at once.
-/// </summary>
-/// <param name="until">When the job is due again by itself; a time no clock reaches when only an event makes it due.</param>
-internal class JobWait(DateTimeOffset until) {
-    /// <summary>When the job is due again by itself.</summary>
-    public DateTimeOffset Until { get; } = until;
 }
 
 /// <summary>
@@ -305,28 +194,8 @@ internal interface IJobRunStore {
 /// </summary>
 internal interface IJobCompletion {
     /// <summary>
-    /// Marks the job done, with the <paramref name="answer"/> it keeps for the workflow run that waits for it (spec 0083,
-    /// FR-012), or none; <see langword="false"/> when no row of this id, worker and attempt is left, because another
-    /// worker took the job over.
+    /// Marks the job done, with the <paramref name="answer"/> of a job with a parent, or none; <see langword="false"/> when no
+    /// row of this id, worker and attempt is left, because another worker took the job over.
     /// </summary>
     ValueTask<bool> CompleteAsync(string? answer, CancellationToken ct);
-
-    /// <summary>
-    /// Holds the job's row in the open transaction while this attempt owns it (a share lock on PostgreSQL, the one writer
-    /// on SQLite), and answers whether someone asked the job to stop; <see cref="JobHold.TakenOver"/> when no row of this
-    /// id, worker and attempt is left.
-    /// </summary>
-    ValueTask<JobHold> HoldAsync(CancellationToken ct);
-}
-
-/// <summary>What <see cref="IJobCompletion.HoldAsync"/> found.</summary>
-internal enum JobHold {
-    /// <summary>The attempt holds its job's row.</summary>
-    Held,
-
-    /// <summary>The attempt holds its job's row, and someone asked the job to stop (its <c>cancel_requested</c>).</summary>
-    StopRequested,
-
-    /// <summary>Another worker took the job over: no row of this id, worker and attempt is left.</summary>
-    TakenOver
 }

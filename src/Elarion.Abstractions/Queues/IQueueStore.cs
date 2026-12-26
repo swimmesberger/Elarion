@@ -122,10 +122,11 @@ public enum MessageChange {
 /// <summary>The end of a message, as <see cref="QueueHandlerDescriptor.EndedAsync"/> gets it.</summary>
 /// <param name="Id">The message's id.</param>
 /// <param name="Name">The name it was stored under.</param>
+/// <param name="Key">Its key, as it was sent with, or <see langword="null"/>.</param>
 /// <param name="Outcome">How it ended.</param>
 /// <param name="Attempts">The attempts it took.</param>
 /// <param name="Error">The text of its failure, when it is dead.</param>
-public sealed record MessageEnd(Guid Id, string Name, MessageOutcome Outcome, int Attempts, string? Error);
+public sealed record MessageEnd(Guid Id, string Name, string? Key, MessageOutcome Outcome, int Attempts, string? Error);
 
 /// <summary>How a message ended.</summary>
 public enum MessageOutcome {

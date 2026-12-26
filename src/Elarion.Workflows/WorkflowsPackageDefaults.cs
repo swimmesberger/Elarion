@@ -8,8 +8,8 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion.Workflows;
 
 /// <summary>
-/// The default registration of <c>Elarion.Workflows</c> (spec 0083, FR-002): the workflow store on the job store, with the
-/// run and step tables, registered when the host names a SQL database. A host without one registers nothing, and a
+/// The default registration of <c>Elarion.Workflows</c> (spec 0083, FR-002): the workflow store on the queues and the job
+/// store, with its tables, registered when the host names a SQL database. A host without one registers nothing, and a
 /// composed workflow then refuses the start, naming its class. A host without the package has no table of workflows.
 /// </summary>
 /// <remarks>Called by the generated composition of every host that references this package; an application does not

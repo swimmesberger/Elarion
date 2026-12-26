@@ -39,6 +39,7 @@ internal sealed class QueueWorker : BackgroundService {
     private readonly ConcurrentDictionary<long, Task> _running = new();
     // The loop across stores visits several at once, and they share the node's places.
     private readonly SemaphoreSlim _polling = new(1, 1);
+    private readonly CancellationTokenSource _crash = new();
     private CancellationTokenSource _stopping = new();
     private QueueRunner _runner;
     private long _runs;
@@ -87,12 +88,13 @@ internal sealed class QueueWorker : BackgroundService {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         if (_catalog.Names.Count == 0) return;
 
+        using var loop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, _crash.Token);
         _wakeUp.Worker = this;
         var listening = _hints.Listen(this);
         try {
-            await LoopAsync(stoppingToken).ConfigureAwait(false);
+            await LoopAsync(loop.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) {
+        catch (OperationCanceledException) when (loop.IsCancellationRequested) {
             // The host stops; StopAsync waits for the runs.
         }
         finally {
@@ -119,6 +121,15 @@ internal sealed class QueueWorker : BackgroundService {
             catch (Exception ex) {
                 _logger.LogDebug(ex, "The queue worker could not remove its registration; its lease ends instead.");
             }
+    }
+
+    /// <summary>
+    /// Stops this process as a crash would: no further claim, renewal or end of a message. A running handler may still
+    /// finish; what it writes in its own transactions commits. For tests of the takeover.
+    /// </summary>
+    internal void Crash() {
+        _crash.Cancel();
+        foreach (var store in _stores.Values) store.Crash();
     }
 
     // ---- The loop ---------------------------------------------------------------------------------

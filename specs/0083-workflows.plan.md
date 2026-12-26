@@ -260,6 +260,30 @@ unique index for one open run per key, suspension by abandoning the method. Besi
   writes is counted too. Nothing allocates when nothing listens. The job store's attempt duration already measures an
   advance, so workflows add no histogram.
 
+## Moved onto the queue and the public API of jobs
+
+[ADR-0268](../docs/decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 2:
+a layer uses only the public API of the layer below. Where the sections above speak of the run's job, this holds now.
+
+- **A run is a row of its own.** `elarion_workflow_runs` holds its state, input, error, times and tenant. What makes it go
+  on is a message `{workflow}.advance` in the queue `workflows.advances`, whose key is the run's id: `ExclusiveKeys` keeps
+  two advances of a run apart, and one waiting message per run is brought forward by whoever wakes it. *Rejected:* the
+  run's row as the queue's row, which is what coupled the packages.
+- **The fence is a number.** An advance raises `advances` on the run's row, and each step's transaction locks the row and
+  compares the number, so an advance that lost its lease writes nothing. The first statement runs in a transaction,
+  because SQLite waits for another writer when a transaction commits and not for a single statement with `RETURNING`.
+- **A step's job is enqueued through `IJobStore`,** with the step id as its id and the run as its parent, and its end is
+  told to `IJobEndObserver` in the transaction that ends the job: the observer writes the answer into the step's record and
+  wakes the run. The trigger, the copy by the next advance and `workflow.step_job_missing` are gone: an ended job's answer
+  is in the record already. *Rejected:* the trigger, which was a statement of one package on the table of another.
+- **The queue ends what cannot go on.** Ten attempts, or three lost workers, end the run through the message's
+  `EndedAsync`, with `workflow.exception` or `workflow.worker_lost`. The queue keeps no dead message; the run's row says it.
+- **Upkeep is the package's own:** once an hour each node wakes the stalled runs of other builds and deletes the ended runs
+  past their retention (FR-050), with the jobs of their steps through `IJobStore.DeleteEndedAsync`.
+- **An advance's span** is the child of the start's span and links the queue's span, since the message that wakes a run may
+  come from another trace.
+- **The stream starts anew.** The package was not released, so its migrations are one version.
+
 ## Not decided yet
 
 - Whether the input and the signals' values may hold personal data, and what a run's retention then is. A run's key

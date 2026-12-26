@@ -9,6 +9,7 @@ using Elarion.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Elarion.Retries;
 
 namespace Elarion.Queues;
 
@@ -53,6 +54,7 @@ internal sealed class QueueStoreWorker(
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _cancellable = new();
     private volatile WorkerLease? _lease;
     private Task _renewing = Task.CompletedTask;
+    private volatile bool _crashed;
     private int _calls;
     private int _orderMissed;
     private OpenTransaction? _oldTransaction;
@@ -227,6 +229,8 @@ internal sealed class QueueStoreWorker(
     /// <exception cref="MessagesTakenOverException">They belong to another worker.</exception>
     public async ValueTask EndAsync(IServiceProvider services, WorkerLease lease, QueueHandlerDescriptor queue,
         IReadOnlyList<MessageRow> messages, object request, MessageCount count, CancellationToken ct) {
+        if (_crashed) throw new MessagesTakenOverException();
+
         count.Forget();
         var failures = (request as IMessageBatch)?.Failures;
         var done = failures is { Count: > 0 } ? [.. messages.Where((_, index) => !failures.ContainsKey(index))] : messages;
@@ -285,7 +289,7 @@ internal sealed class QueueStoreWorker(
         var text = TextOf(error);
         if ((await CancelRequestedAsync(services, lease.Id, [message], count, ct).ConfigureAwait(false)).Count > 0) return;
 
-        if (IsRetryable(error) && message.Attempt < queue.MaxAttempts) {
+        if (RetryableError.Is(error) && message.Attempt < queue.MaxAttempts) {
             await SupersedeAsync(services, lease.Id, [message], count, ct).ConfigureAwait(false);
             var waits = await session.ExecuteAsync(
                     $"""
@@ -439,7 +443,7 @@ internal sealed class QueueStoreWorker(
         if (consumer.EndedAsync is null && dead is null) return;
 
         using var tenant = TenantLabel.Enter(services, row.TenantId);
-        var end = new MessageEnd(row.Id, row.Name, outcome, row.Attempt, error);
+        var end = new MessageEnd(row.Id, row.Name, row.Key, outcome, row.Attempt, error);
         if (consumer.EndedAsync is { } ended) await ended(services, end, ct).ConfigureAwait(false);
         if (dead is not null)
             await services.GetRequiredService<IQueueStore>()
@@ -458,6 +462,8 @@ internal sealed class QueueStoreWorker(
     }
 
     private async Task InTransactionAsync(Func<IServiceProvider, MessageCount, ValueTask> write) {
+        if (_crashed) return;
+
         for (var round = 1;; round++)
             try {
                 var count = new MessageCount();
@@ -472,11 +478,6 @@ internal sealed class QueueStoreWorker(
             catch (Exception ex) when (round < 3 && QueueDialect.IsUniqueViolation(ex)) {
                 // A message of the key was sent meanwhile; the next round sees it.
             }
-    }
-
-    private static bool IsRetryable(AppError error) {
-        return error.Kind == ErrorKind.Internal
-               || (error.Kind == ErrorKind.Conflict && error.Code.StartsWith("concurrency.", StringComparison.Ordinal));
     }
 
     private static string TextOf(AppError error) {
@@ -689,6 +690,14 @@ internal sealed class QueueStoreWorker(
     }
 
     /// <summary>Ends the lease once no message runs any more.</summary>
+    /// <summary>
+    /// As when the process is gone, for tests of the takeover: the lease ends by itself, and no message ends here any more.
+    /// </summary>
+    public void Crash() {
+        _crashed = true;
+        _ended.Cancel();
+    }
+
     public async Task UnregisterAsync() {
         await _ended.CancelAsync().ConfigureAwait(false);
         await _renewing.ConfigureAwait(false);

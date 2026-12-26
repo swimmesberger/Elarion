@@ -15,9 +15,8 @@ namespace Elarion.Abstractions.Workflows;
 /// </para>
 /// <para>
 /// The name is what the store keeps with each run, so it is a stored contract: a name the build cannot read is
-/// <c>ELWF001</c>, and two workflows of one compilation with one name or former name are <c>ELWF002</c>. A run is a job of
-/// the job store (ADR-0221) stored under the workflow's name, so a workflow and a job share the names of the application:
-/// the host refuses to start when a workflow and a job, or two workflows of two modules, share one. Rename a workflow by
+/// <c>ELWF001</c>, and two workflows of one compilation with one name or former name are <c>ELWF002</c>. The host
+/// refuses to start when two workflows of two modules share one. Rename a workflow by
 /// listing the former name in <see cref="Aliases"/>, so the runs stored under it go on with this class.
 /// </para>
 /// <para>
@@ -46,7 +45,7 @@ namespace Elarion.Abstractions.Workflows;
 public sealed class WorkflowAttribute : Attribute {
     /// <summary>Makes this class a workflow named <paramref name="name"/>.</summary>
     /// <param name="name">
-    /// The workflow's stable name, unique among the workflows and jobs of the application: segments of letters, digits,
+    /// The workflow's stable name, unique among the workflows of the application: segments of letters, digits,
     /// <c>_</c> and <c>-</c>, each starting with a letter, separated by dots (<c>"stacks.safeDeploy"</c>), at most 128
     /// characters.
     /// </param>

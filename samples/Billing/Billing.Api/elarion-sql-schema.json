@@ -100,26 +100,6 @@
           "kind": "code",
           "version": "1",
           "name": "WorkflowTablesMigration"
-        },
-        {
-          "kind": "code",
-          "version": "2",
-          "name": "WorkflowSignalsMigration"
-        },
-        {
-          "kind": "code",
-          "version": "3",
-          "name": "WorkflowUndoMigration"
-        },
-        {
-          "kind": "code",
-          "version": "4",
-          "name": "WorkflowStallMigration"
-        },
-        {
-          "kind": "code",
-          "version": "5",
-          "name": "WorkflowStallPositionMigration"
         }
       ]
     },
@@ -801,11 +781,6 @@
           "nullable": true
         },
         {
-          "name": "answer",
-          "type": "text",
-          "nullable": true
-        },
-        {
           "name": "postponed",
           "type": "bool",
           "nullable": false,
@@ -1127,6 +1102,37 @@
           "name": "started_on_utc",
           "type": "timestamptz",
           "nullable": false
+        },
+        {
+          "name": "input",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "state",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "advances",
+          "type": "int4",
+          "nullable": false,
+          "default": "0"
+        },
+        {
+          "name": "error",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "ended_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "trace_parent",
+          "type": "varchar",
+          "nullable": true
         },
         {
           "name": "cancel_mode",

@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-26
+
+* **Update**: a workflow run is a row of its own that goes on by a message of a queue: [ADR-0241](decisions/0241-a-workflow-run-is-a-job-that-replays-its-recorded-steps.md) is amended by [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), and [Durable work](durable-work.md) follows
+
 ## 2026-12-25
 
 * **Update**: queues are built: the glossary, [Durable work](durable-work.md) and the plan of [spec 0074](../specs/0074-durable-objects.plan.md) say that a durable object's alarm is a message of a queue and no job, as [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) decided

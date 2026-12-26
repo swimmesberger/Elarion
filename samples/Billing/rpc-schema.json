@@ -3734,13 +3734,6 @@
                 ],
                 "format": "date-time"
               },
-              "dueAt": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "format": "date-time"
-              },
               "stalledAt": {
                 "type": [
                   "string",
@@ -3803,6 +3796,13 @@
               "startedAt",
               "undoIncomplete"
             ]
+          },
+          "dueAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           },
           "input": true,
           "error": {
@@ -4060,13 +4060,6 @@
                   "format": "date-time"
                 },
                 "endedAt": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "format": "date-time"
-                },
-                "dueAt": {
                   "type": [
                     "string",
                     "null"

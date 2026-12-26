@@ -93,8 +93,7 @@ public abstract class TheApplicationSendsAHandlerFromDurableWorkTests(IJobStoreF
         WorkflowStart start;
         await using (var scope = host.CreateScope())
             start = await scope.Get<IWorkflows>().StartAsync<ScriptedWorkflow, ScriptInput>(new ScriptInput(tag), tag, Ct);
-        await host.Services.GetRequiredService<IJobTestSupport>()
-            .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+        await host.DrainDueAsync();
 
         await using (var scope = host.CreateScope())
             (await scope.Get<IWorkflows>().GetAsync(start.RunId, Ct))!.State.Should().Be(WorkflowRunState.Succeeded);

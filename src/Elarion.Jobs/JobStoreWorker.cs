@@ -29,7 +29,7 @@ namespace Elarion.Jobs;
 /// </remarks>
 internal sealed class JobStoreWorker(
     string key, IServiceScopeFactory scopes, StoreProvider provider, JobTables? tables = null,
-    JobChangeFeed? changes = null, IJobEndCount? endCount = null, JobRoles? roles = null) {
+    JobChangeFeed? changes = null, JobEnds? ends = null, JobRoles? roles = null) {
     private long _lastRenewed = Stopwatch.GetTimestamp();
     private volatile bool _renewalFailed;
     private DateTimeOffset _lastUnknownCheck = DateTimeOffset.MinValue;
@@ -543,13 +543,14 @@ internal sealed class JobStoreWorker(
         var unmovable = new List<(Guid JobId, string Name, Exception Error)>();
         // The ends the moves wrote, for the metrics once the claim committed; only while someone records them.
         // And for their client events (spec 0082, FR-028).
-        var written = JobTelemetry.EndsCounted(endCount) || Changes is not null ? new List<(JobRow Job, string State)>() : null;
+        var written = JobTelemetry.Ended.Enabled || Changes is not null ? new List<(JobRow Job, string State)>() : null;
         var waits = Provider == StoreProvider.PostgreSql ? new MoveWaits(tx) : null;
-        var unownedHeld = await MoveAsync(tx, unowned, catalog, now, random, json, unmovable, written, waits, ct)
+        var apart = new List<(JobRow Job, JobNext Next)>();
+        var unownedHeld = await MoveAsync(tx, unowned, catalog, now, random, json, unmovable, written, apart, waits, ct)
             .ConfigureAwait(false);
         var (moved, lostHeld) = !reasons.HasFlag(ClaimReasons.Sweep)
             ? (0, 0)
-            : await SweepAsync(tx, known, catalog, workerId, now, random, json, timings, unmovable, written, waits, ct)
+            : await SweepAsync(tx, known, catalog, workerId, now, random, json, timings, unmovable, written, apart, waits, ct)
                 .ConfigureAwait(false);
         // Before the due jobs are looked for, so a job a schedule enqueues starts in this claim.
         var scheduled = schedules is { Schedules.Count: > 0 }
@@ -576,7 +577,7 @@ internal sealed class JobStoreWorker(
         return new ClaimResult {
             WorkerId = workerId, Registered = true, Claimed = claimed, Moved = moved,
             Unowned = unowned.Count - unownedHeld, Held = unownedHeld + lostHeld, CancelRequests = cancels,
-            Unmovable = unmovable, Schedules = scheduled
+            Unmovable = unmovable, Schedules = scheduled, EndApart = apart
         };
     }
 
@@ -704,10 +705,9 @@ internal sealed class JobStoreWorker(
         if (JobTelemetry.Started.Enabled || JobTelemetry.StartDelay.Enabled)
             foreach (var job in claimed)
                 JobTelemetry.RecordStarted(JobTelemetry.NameOf(catalog, job.Name), job.Queue, now - job.DueOnUtc);
-        if (written is not null && JobTelemetry.EndsCounted(endCount))
+        if (written is not null && JobTelemetry.Ended.Enabled)
             foreach (var (job, state) in written)
-                JobTelemetry.RecordWritten(JobTelemetry.NameOf(catalog, job.Name), job.Queue, state, failedAttempt: false,
-                    endCount);
+                JobTelemetry.RecordWritten(JobTelemetry.NameOf(catalog, job.Name), job.Queue, state, failedAttempt: false);
         // Spec 0082, FR-028: the jobs this claim started, moved and enqueued.
         if (Changes is { } changes) {
             foreach (var job in claimed) changes.Changed(JobChange.Of(job, Key));
@@ -868,7 +868,7 @@ internal sealed class JobStoreWorker(
         ISqlTransaction tx, IReadOnlyCollection<string> known, JobCatalog catalog, Guid workerId, DateTimeOffset now,
         Func<double> random, JsonSerializerOptions json, JobTimings timings,
         List<(Guid JobId, string Name, Exception Error)> unmovable, List<(JobRow Job, string State)>? written,
-        MoveWaits? waits, CancellationToken ct) {
+        List<(JobRow Job, JobNext Next)> apart, MoveWaits? waits, CancellationToken ct) {
         await tx.ExecuteAsync(
                 $"""
                  DELETE FROM {Tables.Workers}
@@ -895,7 +895,7 @@ internal sealed class JobStoreWorker(
                  """,
                 ct)
             .ConfigureAwait(false);
-        var held = await MoveAsync(tx, lost, catalog, now, random, json, unmovable, written, waits, ct)
+        var held = await MoveAsync(tx, lost, catalog, now, random, json, unmovable, written, apart, waits, ct)
             .ConfigureAwait(false);
         return (lost.Count - held, held);
     }
@@ -909,17 +909,21 @@ internal sealed class JobStoreWorker(
     private async Task<int> MoveAsync(
         ISqlTransaction tx, List<JobRow> jobs, JobCatalog catalog, DateTimeOffset now, Func<double> random,
         JsonSerializerOptions json, List<(Guid JobId, string Name, Exception Error)> unmovable,
-        List<(JobRow Job, string State)>? written, MoveWaits? waits, CancellationToken ct) {
+        List<(JobRow Job, string State)>? written, List<(JobRow Job, JobNext Next)> apart, MoveWaits? waits,
+        CancellationToken ct) {
         if (jobs.Count == 0) return 0;
 
         var held = 0;
         foreach (var job in jobs) {
+            if (ends?.Tells(job.ParentId) == true && NextOf(job, out _) is { Waits: false } end) {
+                apart.Add((job, end));
+                continue;
+            }
+
             if (waits is not null) await waits.BeginAsync(ct).ConfigureAwait(false);
             string? state;
             try {
-                catalog.TryGetByName(job.Name, out var descriptor);
-                var next = JobOutcomes.Next(job.CancelRequested ? RunEnd.Cancelled : RunEnd.Lost, null, job.Failures,
-                    job.Losses, JobRetryPolicy.Default, descriptor?.OnInterrupted ?? OnInterrupted.Retry, now, random);
+                var next = NextOf(job, out var descriptor);
                 state = await JobRules.EndAsync(tx, Provider, Tables, job, job.WorkerId ?? Guid.Empty, next, descriptor, json, now,
                         ct)
                     .ConfigureAwait(false);
@@ -942,6 +946,12 @@ internal sealed class JobStoreWorker(
 
         if (waits is not null) await waits.RestoreAsync(ct).ConfigureAwait(false);
         return held;
+
+        JobNext NextOf(JobRow job, out JobDescriptor? descriptor) {
+            catalog.TryGetByName(job.Name, out descriptor);
+            return JobOutcomes.Next(job.CancelRequested ? RunEnd.Cancelled : RunEnd.Lost, null, job.Failures, job.Losses,
+                JobRetryPolicy.Default, descriptor?.OnInterrupted ?? OnInterrupted.Retry, now, random);
+        }
     }
 
     /// <summary>
@@ -1236,6 +1246,9 @@ internal sealed record ClaimResult {
 
     /// <summary>The jobs the claim could not move, with why; they stay as they were, and every other job went on.</summary>
     public IReadOnlyList<(Guid JobId, string Name, Exception Error)> Unmovable { get; init; } = [];
+
+    /// <summary>Lost jobs with a parent that end: their end is told, in a transaction of a scope (<see cref="JobEnds"/>).</summary>
+    public IReadOnlyList<(JobRow Job, JobNext Next)> EndApart { get; init; } = [];
 
     /// <summary>What the schedule step did; <see langword="null"/> for a claim without one.</summary>
     public ScheduleStepResult? Schedules { get; init; }

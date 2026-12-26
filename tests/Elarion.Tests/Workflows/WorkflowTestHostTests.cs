@@ -45,8 +45,8 @@ public sealed class PostgreSqlWorkflowTestHostTests : WorkflowTestHostScenarios 
 }
 
 /// <summary>
-/// The test host's workflows (spec 0083, FR-040, FR-041): <c>host.Jobs.RunDueAsync()</c> advances a run as it runs a
-/// job, and fails the test when the run's method asks for other steps on its replay than its record holds. Under a store
+/// The test host's workflows (spec 0083, FR-040, FR-041): <c>host.Workflows.RunDueAsync()</c> advances a run and runs
+/// its steps' jobs, and fails the test when the run's method asks for other steps on its replay than its record holds. Under a store
 /// per tenant a run lives in its tenant's store, and a call in no tenant is refused by name (FR-007).
 /// </summary>
 public abstract class WorkflowTestHostScenarios {
@@ -61,7 +61,7 @@ public abstract class WorkflowTestHostScenarios {
     protected abstract void AddTenantStores(IServiceCollection services, ElarionTestDatabase database);
 
     [Fact]
-    public async Task Spec0083_FR040_TheTestHost_AdvancesARunAsItRunsAJob() {
+    public async Task Spec0083_FR040_TheTestHost_AdvancesARun_OnTheTest() {
         await using var host = await StartAsync(new WorkflowsHost(this));
         await host.ResetAsync(Ct);
         var tag = Tag();
@@ -72,9 +72,8 @@ public abstract class WorkflowTestHostScenarios {
         });
         var start = await StartAsync(host, tag);
 
-        var advances = await host.Jobs.RunDueAsync(Ct);
+        await host.Workflows.RunDueAsync(Ct);
 
-        advances.Should().ContainSingle().Which.Succeeded.Should().BeTrue();
         var run = await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IWorkflows>()
             .GetAsync(start.RunId, ct).AsTask(), cancellationToken: Ct);
         run!.State.Should().Be(WorkflowRunState.Succeeded);
@@ -93,7 +92,7 @@ public abstract class WorkflowTestHostScenarios {
         });
         var start = await StartAsync(host, tag);
 
-        await host.Jobs.RunDueAsync(Ct);
+        await host.Workflows.RunDueAsync(Ct);
 
         var run = await host.Workflows.GetAsync(start.RunId, Ct);
         run!.State.Should().Be(WorkflowRunState.Running);
@@ -117,7 +116,7 @@ public abstract class WorkflowTestHostScenarios {
         });
         await StartAsync(host, tag);
 
-        var drain = () => host.Jobs.RunDueAsync(Ct);
+        var drain = () => host.Workflows.RunDueAsync(Ct);
 
         var thrown = await drain.Should().ThrowAsync<InvalidOperationException>();
         thrown.Which.Message.Should().Contain("does not replay").And.Contain("'step-2'").And.Contain("'step-1'");
@@ -137,14 +136,18 @@ public abstract class WorkflowTestHostScenarios {
         });
         var start = await StartAsync(host, tag);
 
-        (await host.Jobs.RunDueAsync(Ct)).Should().ContainSingle("the run advanced to its delay");
-        (await host.Jobs.AdvanceAsync(TimeSpan.FromHours(23), Ct)).Should().BeEmpty("the delay has not ended");
-        (await host.Jobs.AdvanceAsync(TimeSpan.FromHours(1), Ct)).Should().ContainSingle("the delay ended, and the run waits");
-        (await host.Jobs.AdvanceAsync(TimeSpan.FromDays(3), Ct)).Should().ContainSingle("the wait timed out");
+        await host.Workflows.RunDueAsync(Ct);
+        (await host.Workflows.GetAsync(start.RunId, Ct))!.Advances.Should().Be(1, "the run advanced to its delay");
+        await host.Workflows.AdvanceAsync(TimeSpan.FromHours(23), Ct);
+        (await host.Workflows.GetAsync(start.RunId, Ct))!.Advances.Should().Be(1, "the delay has not ended");
+        await host.Workflows.AdvanceAsync(TimeSpan.FromHours(1), Ct);
+        (await host.Workflows.GetAsync(start.RunId, Ct))!.Advances.Should().Be(2, "the delay ended, and the run waits");
+        await host.Workflows.AdvanceAsync(TimeSpan.FromDays(3), Ct);
 
         var run = await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IWorkflows>()
             .GetAsync(start.RunId, ct).AsTask(), cancellationToken: Ct);
         run!.State.Should().Be(WorkflowRunState.Succeeded);
+        run.Advances.Should().Be(3, "the wait timed out");
         run.Steps.Select(static s => (s.Name, s.State)).Should().Equal(
             ("@delay#1", WorkflowStepState.Succeeded), ("@signal:approval#1", WorkflowStepState.TimedOut),
             ("after", WorkflowStepState.Succeeded));
@@ -164,7 +167,7 @@ public abstract class WorkflowTestHostScenarios {
         });
         await StartAsync(host, tag);
 
-        var drain = () => host.Jobs.RunDueAsync(Ct);
+        var drain = () => host.Workflows.RunDueAsync(Ct);
 
         var thrown = await drain.Should().ThrowAsync<InvalidOperationException>();
         thrown.Which.Message.Should().Contain("does not replay").And.Contain("'sneaked'").And.Contain("'@signal:approval#1'");
@@ -184,12 +187,8 @@ public abstract class WorkflowTestHostScenarios {
         });
         var start = await StartAsync(host, tag);
 
-        var attempts = await host.Jobs.RunDueAsync(Ct);
+        await host.Workflows.RunDueAsync(Ct);
 
-        attempts.Select(static a => a.Job.Name).Should().Equal(
-            [WorkflowTestRegistration.Scripted, WorkflowTestRegistration.OnceStepJob, WorkflowTestRegistration.Scripted],
-            "the drain advanced the run, ran its step's job, and advanced the run again");
-        attempts.Should().OnlyContain(static a => a.Error == null);
         var run = await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IWorkflows>()
             .GetAsync(start.RunId, ct).AsTask(), cancellationToken: Ct);
         run!.State.Should().Be(WorkflowRunState.Succeeded);
@@ -207,10 +206,8 @@ public abstract class WorkflowTestHostScenarios {
 
         var start = await host.RunInScopeAsync("acme", (services, ct) => services.GetRequiredService<IWorkflows>()
             .StartAsync<ScriptedWorkflow, ScriptInput>(new ScriptInput(tag), "mail:7", ct).AsTask(), cancellationToken: Ct);
-        var attempts = await host.JobsIn("acme").RunDueAsync(Ct);
+        await host.WorkflowsIn("acme").RunDueAsync(Ct);
 
-        attempts.Select(static a => a.Job.Name).Should().Equal(
-            WorkflowTestRegistration.Scripted, WorkflowTestRegistration.OnceStepJob, WorkflowTestRegistration.Scripted);
         _steps.CallsOf(tag).Should().ContainSingle().Which.TenantId.Should().Be("acme", "the job runs in the run's tenant");
         (await GetInAsync(host, "acme", start.RunId))!.State.Should().Be(WorkflowRunState.Succeeded);
         (await JobRowsInAsync(host, "acme", start.RunId)).Should().Be(1, "the step's job is in acme's store");
@@ -228,11 +225,11 @@ public abstract class WorkflowTestHostScenarios {
 
         var start = await host.RunInScopeAsync("acme", (services, ct) => services.GetRequiredService<IWorkflows>()
             .StartAsync<ScriptedWorkflow, ScriptInput>(new ScriptInput(tag), "stack:7", ct).AsTask(), cancellationToken: Ct);
-        (await host.JobsIn("globex").RunDueAsync(Ct)).Should().BeEmpty("the run's job is in acme's store");
-        var advances = await host.JobsIn("acme").RunDueAsync(Ct);
+        await host.WorkflowsIn("globex").RunDueAsync(Ct);
+        _steps.CallsOf(tag).Should().BeEmpty("the run's message is in acme's store");
+        await host.WorkflowsIn("acme").RunDueAsync(Ct);
 
         start.Outcome.Should().Be(WorkflowStartOutcome.Started);
-        advances.Should().ContainSingle().Which.Succeeded.Should().BeTrue();
         _steps.CallsOf(tag).Should().ContainSingle().Which.TenantId.Should().Be("acme", "the steps run in the run's tenant");
         (await GetInAsync(host, "acme", start.RunId))!.State.Should().Be(WorkflowRunState.Succeeded);
         (await GetInAsync(host, "globex", start.RunId)).Should().BeNull();
@@ -276,7 +273,6 @@ public abstract class WorkflowTestHostScenarios {
         (await inSystemScope.Should().ThrowAsync<InvalidOperationException>()).Which.Message
             .Should().Contain("workflows run only inside a tenant");
         (await RunRowsInAsync(host, "acme")).Should().Be(0);
-        (await host.JobsIn("acme").RunDueAsync(Ct)).Should().BeEmpty();
     }
 
     [Fact]
@@ -292,7 +288,7 @@ public abstract class WorkflowTestHostScenarios {
         });
         var start = await host.RunInScopeAsync("acme", (services, ct) => services.GetRequiredService<IWorkflows>()
             .StartAsync<ScriptedWorkflow, ScriptInput>(new ScriptInput(tag), "stack:7", ct).AsTask(), cancellationToken: Ct);
-        await host.JobsIn("acme").RunDueAsync(Ct);
+        await host.WorkflowsIn("acme").RunDueAsync(Ct);
 
         var inNoTenant = await host.RunInScopeAsync((services, ct) => ListAsync(services, ct), cancellationToken: Ct);
         var getInNoTenant = await host.RunInScopeAsync((services, ct) => services
@@ -337,8 +333,8 @@ public abstract class WorkflowTestHostScenarios {
             .StartAsync<ScriptedWorkflow, ScriptInput>(new ScriptInput(stalls), "a", ct).AsTask(), cancellationToken: Ct);
         await host.RunInScopeAsync("globex", (services, ct) => services.GetRequiredService<IWorkflows>()
             .StartAsync<ScriptedWorkflow, ScriptInput>(new ScriptInput(fits), "b", ct).AsTask(), cancellationToken: Ct);
-        await host.JobsIn("acme").RunDueAsync(Ct);
-        await host.JobsIn("globex").RunDueAsync(Ct);
+        await host.WorkflowsIn("acme").RunDueAsync(Ct);
+        await host.WorkflowsIn("globex").RunDueAsync(Ct);
         // The new build puts a step between the two acme's run has done.
         WorkflowScripts.On(stalls, static async (input, run) => {
             await run.StepAsync("backup", new ReadStep(input.Tag, 1));

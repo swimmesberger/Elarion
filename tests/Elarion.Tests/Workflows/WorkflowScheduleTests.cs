@@ -182,9 +182,8 @@ public abstract class WorkflowScheduleTests(IJobStoreFixture fixture) : JobStore
             .StartDueSchedulesAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), Ct);
     }
 
-    private static Task<IReadOnlyList<JobAttemptReport>> DrainAsync(JobTestHost host) {
-        return host.Services.GetRequiredService<IJobTestSupport>()
-            .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+    private static Task<IReadOnlyList<DrainReport>> DrainAsync(JobTestHost host) {
+        return host.DrainDueAsync();
     }
 
     private static async Task<WorkflowRunInfo?> FindAsync(JobTestHost host) {

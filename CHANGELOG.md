@@ -20,6 +20,10 @@ minor releases may include breaking changes.
   Native AOT. `host.Queues` lists and runs messages in tests. A package builds a layer of its own on `IQueueStore` and
   `QueueHandlerDescriptor`. The build reports `ELQUE001` to `ELQUE005`. See
   [Queues](https://elarion.wimmesberger.dev/docs/capabilities/queues).
+- **A package builds on jobs without their tables** (`Elarion.Abstractions`, `Elarion.Jobs`, ADR-0268).
+  `IJobStore.EnqueueAsync(command, id, parentId, ct)` enqueues a job under an id and for a parent of the caller's,
+  `IJobEndObserver.EndedAsync` is told of its end once, in the transaction that ends it, and `IJobStore.DeleteEndedAsync`
+  deletes ended jobs. Workflows run their steps through it.
 - **Jobs of a key in order** (`Elarion.Jobs`, `Elarion.Abstractions`, `Elarion.Generators`, spec 0104, ADR-0260).
   `[JobKey("order", nameof(Command.OrderId), InOrder = true)]` runs the jobs of one key one after another, in the order in
   which their enqueues committed; jobs of other keys run beside them. A job keeps its place through its retries. One that
@@ -152,12 +156,12 @@ minor releases may include breaking changes.
   a class that implements `IWorkflow<TInput>` declares a workflow; its `RunAsync` sends handlers as named steps with
   `run.StepAsync(name, request)`, and each step's answer is recorded once, so a run goes on after a crash from what it
   has done. `IWorkflows.StartAsync<TWorkflow, TInput>(input, key)` starts a run in the caller's unit of work, and a
-  second start with the same key answers the open run. A run is a durable job, with its retries, tenant and
-  retention; a transactional step commits its record with its writes. `host.Jobs.RunDueAsync()` advances runs in a
-  test and fails it when the method no longer replays its record. A step whose handler is a `[Job]` runs as that
-  job, with its queue, key and retries, and the run goes on when it ends; the job store gains the columns `parent_id`
-  and `answer` and a trigger that makes the run due in the statement that ends the step's job (migration 7 of
-  `Elarion.Jobs`, 5 of `Elarion.Jobs.Catalog`). A run waits for a signal with a required timeout
+  second start with the same key answers the open run. A run is a row of its own that goes on by a message of
+  `Elarion.Queues` (ADR-0268), tried ten times; an ended one is deleted after `Elarion:Workflows:SucceededRetention`
+  (7 days) or `FailedRetention` (90 days). A transactional step commits its record with its writes.
+  `host.Workflows.RunDueAsync()` and `AdvanceAsync(time)` advance runs in a test and fail it when the method no longer
+  replays its record. A step whose handler is a `[Job]` runs as that job, with its queue, key and retries, and the run
+  goes on when it ends (the column `parent_id`, migration 7 of `Elarion.Jobs`, 5 of `Elarion.Jobs.Catalog`). A run waits for a signal with a required timeout
   (`public static readonly Signal<Approval> Approved = new("approval")`, `run.WaitAsync(Approved, timeout)`,
   `IWorkflows.SignalAsync(signal, key, value)`) or for a time (`DelayAsync`, `DelayUntilAsync`), holding nothing in
   memory; a signal sent before the wait is kept. A step takes an `undo` that makes a command from its answer; a run

@@ -46,12 +46,6 @@ public static class WorkflowErrors {
     public const string StepJobTaken = "workflow.step_job_taken";
 
     /// <summary>
-    /// The job a step runs as is gone before the run read its end, deleted by hand or purged (FR-012): the step answers
-    /// this failed result. The error names the step and the job.
-    /// </summary>
-    public const string StepJobMissing = "workflow.step_job_missing";
-
-    /// <summary>
     /// A step's handler is a job of the application's own store (<c>[AcrossTenants]</c>), which no run in a tenant can wait
     /// for (FR-012): the run fails. The error names the step and the job.
     /// </summary>

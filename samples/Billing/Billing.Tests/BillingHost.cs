@@ -36,7 +36,7 @@ public class BillingHost() : ElarionTestFixture(PostgreSqlTestServer.Default), I
     /// Another Billing host on this fixture's database, as a second process would be: started on first use, stopped
     /// when disposed.
     /// </summary>
-    /// <param name="runWorker">Whether the host runs the job worker (<c>Elarion:Jobs:RunWorker</c>).</param>
+    /// <param name="runWorker">Whether the host runs the workers of jobs and queues.</param>
     /// <param name="configureServices">Replaces services of the host, after the application registered its own.</param>
     /// <param name="settings">Configuration values of the host, over those of its appsettings.json.</param>
     public WebApplicationFactory<Program> CreateHost(bool runWorker, Action<IServiceCollection>? configureServices = null,
@@ -49,6 +49,7 @@ public class BillingHost() : ElarionTestFixture(PostgreSqlTestServer.Default), I
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder => {
             builder.UseSetting("ConnectionStrings:billing", connectionString);
             builder.UseSetting("Elarion:Jobs:RunWorker", runWorker ? "true" : "false");
+            builder.UseSetting("Elarion:Queues:RunWorker", runWorker ? "true" : "false");
             foreach (var (key, value) in settings ?? new Dictionary<string, string>()) builder.UseSetting(key, value);
             if (configureServices is not null) builder.ConfigureTestServices(configureServices);
         });

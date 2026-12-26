@@ -56,6 +56,19 @@ internal static class StoreDatabase {
     }
 
     /// <summary>
+    /// Whether <paramref name="exception"/> says that a table or a column is not there: the store's migrations did not run,
+    /// or the database is behind the build. PostgreSQL's 42P01 and 42703; SQLite's own text, as its driver keeps the code in
+    /// a type of its own.
+    /// </summary>
+    public static bool IsMissingTableOrColumn(Exception exception) {
+        return exception is DbException { SqlState: "42P01" or "42703" }
+               || (exception is DbException
+                   && exception.GetType().FullName?.StartsWith("Microsoft.Data.Sqlite.", StringComparison.Ordinal) == true
+                   && (exception.Message.Contains("no such table", StringComparison.Ordinal)
+                       || exception.Message.Contains("no such column", StringComparison.Ordinal)));
+    }
+
+    /// <summary>
     /// Registers a store's migration stream and its steps with the host's migration plan. Safe to call twice: the
     /// stream is registered once.
     /// </summary>

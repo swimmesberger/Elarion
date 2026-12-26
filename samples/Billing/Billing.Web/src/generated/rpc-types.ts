@@ -860,7 +860,6 @@ export interface RpcMethods {
       advances: number
       startedAt: string
       endedAt?: string | null | undefined
-      dueAt?: string | null | undefined
       stalledAt?: string | null | undefined
       undoIncomplete: boolean
       waitsFor?: {
@@ -871,6 +870,7 @@ export interface RpcMethods {
         until?: string | null | undefined
       } | null | undefined
     }
+    dueAt?: string | null | undefined
     input: unknown
     error?: {
       kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
@@ -925,7 +925,6 @@ export interface RpcMethods {
       advances: number
       startedAt: string
       endedAt?: string | null | undefined
-      dueAt?: string | null | undefined
       stalledAt?: string | null | undefined
       undoIncomplete: boolean
       waitsFor?: {

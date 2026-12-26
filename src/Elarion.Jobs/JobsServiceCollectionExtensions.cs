@@ -66,7 +66,10 @@ public static class JobsServiceCollectionExtensions {
         // Spec 0082, FR-028: the client event of every change of a job, sent after its commit; off in a host without
         // client events or without the Jobs module's topic (FR-045).
         services.TryAddSingleton<JobChangeFeed>();
-        services.TryAddScoped<IJobs, SqlJobs>();
+        services.TryAddScoped<SqlJobs>();
+        services.TryAddScoped<IJobs>(static sp => sp.GetRequiredService<SqlJobs>());
+        services.TryAddScoped<IJobStore>(static sp => sp.GetRequiredService<SqlJobs>());
+        services.TryAddSingleton<JobEnds>();
         // Spec 0104: an integration event is delivered as one job per consumer, unless the host registered another bus.
         services.TryAddSingleton<EventJobs>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobDescriptorSource, EventJobs>(

@@ -7,6 +7,7 @@ using Elarion.Commands;
 using Elarion.Jobs.Migrations;
 using Elarion.Jobs.Migrations.Catalog;
 using Elarion.Migrations;
+using Elarion.Sql.Stores;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Jobs;
@@ -160,7 +161,7 @@ internal sealed class JobCommands : IElarionCommand {
             await using (scope.ConfigureAwait(false))
                 return await JobStatusReader.ReadAsync(scope.ServiceProvider, kind, tenantId, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (JobStatements.IsMissingTableOrColumn(ex)) {
+        catch (Exception ex) when (StoreDatabase.IsMissingTableOrColumn(ex)) {
             return new JobStoreStatus {
                 Kind = kind, TenantId = tenantId, Problem = await MissingTablesAsync(runner, stream, ex, ct).ConfigureAwait(false)
             };

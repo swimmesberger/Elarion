@@ -9,6 +9,7 @@ using Elarion.AmbientTenant;
 using Elarion.Pipeline;
 using Elarion.Sql;
 using Elarion.Sql.Stores;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Jobs;
 
@@ -64,7 +65,7 @@ internal sealed class SqlJobs(
     TimeProvider time,
     JobWakeUp wakeUp,
     IServiceProvider services,
-    IJobEndCount? endCount = null) : IJobs {
+    JobEnds ends) : IJobs, IJobStore {
     private const int MergeRounds = 5;
 
     /// <inheritdoc />
@@ -127,6 +128,46 @@ internal sealed class SqlJobs(
     }
 
     /// <inheritdoc />
+    public JobDescriptor? Find(Type commandType) {
+        ArgumentNullException.ThrowIfNull(commandType);
+        return catalog.TryFor(commandType, out var descriptor) ? descriptor : null;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<EnqueuedJob> EnqueueAsync(object command, Guid id, Guid parentId, CancellationToken ct = default) {
+        ArgumentNullException.ThrowIfNull(command);
+        var descriptor = catalog.For(command.GetType());
+        var now = time.GetUtcNow();
+        var row = NewRow(descriptor, command, json.Options, now, now, enqueuedBy: null,
+            descriptor.OwnStore ? null : TenantLabel.Read(services)) with { Id = id, ParentId = parentId };
+        await using var store = JobStores.Open(services, session, database, descriptor.OwnStore, descriptor);
+        await using var unit = await store.Services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct)
+            .ConfigureAwait(false);
+        var enqueued = await EnqueueInTransactionAsync(store.Session, store.Tables, row, descriptor, command, json.Options, ct)
+            .ConfigureAwait(false);
+        if (descriptor.InOrder) await OrderChangedAsync(store, ct).ConfigureAwait(false);
+        EnqueuedAfterCommit(store, row.Queue, row.DueOnUtc, row.Role);
+        if (enqueued.Outcome == EnqueueOutcome.Created) ChangedAfterCommit(store, JobChange.Of(row, store.Key));
+        await unit.CommitAsync(ct).ConfigureAwait(false);
+        return enqueued;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<int> DeleteEndedAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct = default) {
+        ArgumentNullException.ThrowIfNull(ids);
+        if (ids.Count == 0) return 0;
+
+        await using var store = OpenForCaller();
+        return await store.Session.ExecuteAsync(
+                $"""
+                 DELETE FROM {store.Tables.Jobs}
+                 WHERE id IN {ids} AND state NOT IN ({JobStates.Waiting}, {JobStates.Running}){TenantLabel.Matches(TenantLabel.Read(services))}
+                 """,
+                ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     public async ValueTask<JobInfo?> GetAsync(Guid id, CancellationToken ct = default) {
         await using var store = OpenForCaller();
         var row = await FindAsync(store, id, TenantLabel.Read(services), ct).ConfigureAwait(false);
@@ -139,6 +180,7 @@ internal sealed class SqlJobs(
         var tenant = TenantLabel.Read(services);
         var ofCaller = TenantLabel.Matches(tenant);
         await using var store = OpenForCaller();
+        await using var unit = await EndsUnitAsync(store, ct).ConfigureAwait(false);
         // Also a failed or interrupted job that holds its place in an ordered key: skipped, so the next one goes on.
         var cancelled = await store.Session.ExecuteAsync(
                 $"""
@@ -156,6 +198,7 @@ internal sealed class SqlJobs(
             }
 
             await CancelledAsync(store, id, ct).ConfigureAwait(false);
+            if (unit is not null) await unit.CommitAsync(ct).ConfigureAwait(false);
             return JobCancelOutcome.Cancelled;
         }
 
@@ -170,6 +213,7 @@ internal sealed class SqlJobs(
             .ConfigureAwait(false);
         if (requested == 1) {
             WakeAfterCommit(store.Session, store.Services, wakeUp);
+            if (unit is not null) await unit.CommitAsync(ct).ConfigureAwait(false);
             return JobCancelOutcome.StopRequested;
         }
 
@@ -316,6 +360,7 @@ internal sealed class SqlJobs(
         var tenant = TenantLabel.Read(services);
         var now = time.GetUtcNow();
         await using var store = OpenForCaller();
+        await using var unit = await EndsUnitAsync(store, ct).ConfigureAwait(false);
         // The queue of each: a job waits in any queue its job declares (spec 0084).
         var cancelled = await store.Session.QueryAsync<JobChangeRow>(
                 $"""
@@ -326,9 +371,16 @@ internal sealed class SqlJobs(
                 ct)
             .ConfigureAwait(false);
         if (cancelled.Count > 0) {
-            if (JobTelemetry.EndsCounted(endCount))
+            if (JobTelemetry.Ended.Enabled)
                 CountCancelled(store, waiting.Descriptor.Name, [.. cancelled.Select(static row => row.Queue)]);
             foreach (var row in cancelled) ChangedAfterCommit(store, JobChange.Of(row, store.Key));
+            if (unit is not null) {
+                foreach (var row in cancelled)
+                    if (await store.Tables.FindAsync(store.Session, row.Id, ct).ConfigureAwait(false) is { } job)
+                        await ends.TellAsync(store.Services, job, job.State, null, null, ct).ConfigureAwait(false);
+                await unit.CommitAsync(ct).ConfigureAwait(false);
+            }
+
             return CancelWaitingOutcome.Cancelled;
         }
 
@@ -355,6 +407,13 @@ internal sealed class SqlJobs(
              coalesce(tenant_id, '') = {tenant ?? ""} AND name IN {names} AND coalesce(job_key, '') = {key}
                AND {JobStatements.WaitingSingle}
              """);
+    }
+
+    // The transaction an end by a call commits in with what its observers write; none where nobody is told of an end.
+    private async ValueTask<IUnitOfWorkScope?> EndsUnitAsync(JobStoreCall store, CancellationToken ct) {
+        return ends.Any
+            ? await store.Services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false)
+            : null;
     }
 
     private JobStoreCall OpenForCaller() {
@@ -712,7 +771,7 @@ internal sealed class SqlJobs(
     private void CountCancelled(JobStoreCall store, string name, IReadOnlyList<string> queues) {
         void Record() {
             foreach (var queue in queues)
-                JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false, endCount);
+                JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false);
         }
 
         if (store.Session.CurrentTransaction is null) {
@@ -731,12 +790,13 @@ internal sealed class SqlJobs(
     // row, made only when one of them is wanted.
     private async Task CancelledAsync(JobStoreCall store, Guid id, CancellationToken ct) {
         var changes = store.Services.GetService(typeof(JobChangeFeed)) is JobChangeFeed { IsActive: true };
-        if (!changes && !JobTelemetry.EndsCounted(endCount)) return;
+        if (!changes && !JobTelemetry.Ended.Enabled && !ends.Any) return;
 
         if (await store.Tables.FindAsync(store.Session, id, ct).ConfigureAwait(false) is not { } row) return;
 
         if (changes) ChangedAfterCommit(store, JobChange.Of(row, store.Key));
-        if (JobTelemetry.EndsCounted(endCount)) CountCancelled(store, row);
+        if (JobTelemetry.Ended.Enabled) CountCancelled(store, row);
+        await ends.TellAsync(store.Services, row, row.State, null, null, ct).ConfigureAwait(false);
     }
 
     // FR-048: the end of a waiting job is counted once it committed: after the caller's commit, at once without a
@@ -745,13 +805,13 @@ internal sealed class SqlJobs(
         var name = JobTelemetry.NameOf(catalog, row.Name);
         var queue = row.Queue;
         if (store.Session.CurrentTransaction is null) {
-            JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false, endCount);
+            JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false);
             return;
         }
 
         if (store.Services.GetService(typeof(IAfterCommit)) is AfterCommitWork afterCommit && afterCommit.OpenFrame is not null)
             afterCommit.Enqueue(_ => {
-                JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false, endCount);
+                JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false);
                 return ValueTask.CompletedTask;
             });
     }

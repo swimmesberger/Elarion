@@ -57,14 +57,14 @@ public abstract class WorkflowCancelTests(IJobStoreFixture fixture) : JobStoreTe
         });
         var start = await StartAsync(host, tag, "stack:1");
         await DrainAsync(host);
-        (await host.GetAsync(start.RunId)).DueAt.Should().Be(Start.AddDays(3));
+        (await host.DueAtAsync(start.RunId)).Should().Be(Start.AddDays(3));
 
         var outcome = await CancelAsync(host, start.RunId, undo);
 
         var record = waitsFor == "signal" ? "@signal:approval#1" : "@delay#1";
         if (!undo) {
             outcome.Should().Be(WorkflowCancelOutcome.Cancelled);
-            (await host.GetAsync(start.RunId)).State.Should().Be(JobState.Cancelled, "a waiting run ends at once");
+            (await GetAsync(host, start.RunId))!.State.Should().Be(WorkflowRunState.Cancelled, "a waiting run ends at once");
             (await DrainAsync(host)).Should().BeEmpty();
             var ended = await GetAsync(host, start.RunId);
             ended!.State.Should().Be(WorkflowRunState.Cancelled);
@@ -73,7 +73,7 @@ public abstract class WorkflowCancelTests(IJobStoreFixture fixture) : JobStoreTe
             Steps.CallsOf(undoTag).Should().BeEmpty("a cancel without undo takes nothing back");
         } else {
             outcome.Should().Be(WorkflowCancelOutcome.Undoing);
-            (await host.GetAsync(start.RunId)).DueAt.Should().Be(Start, "the run is due at once to run its undos");
+            (await host.DueAtAsync(start.RunId)).Should().Be(Start, "the run is due at once to run its undos");
             (await DrainAsync(host)).Should().ContainSingle().Which.Error!.Code.Should().Be(WorkflowErrors.Cancelled);
             var ended = await GetAsync(host, start.RunId);
             ended!.State.Should().Be(WorkflowRunState.Cancelled);
@@ -113,7 +113,7 @@ public abstract class WorkflowCancelTests(IJobStoreFixture fixture) : JobStoreTe
         (await host.GetAsync(stepJob)).State.Should().Be(JobState.Cancelled, "the job a waiting step runs as never runs");
         if (!undo) {
             outcome.Should().Be(WorkflowCancelOutcome.Cancelled);
-            (await host.GetAsync(start.RunId)).State.Should().Be(JobState.Cancelled);
+            (await GetAsync(host, start.RunId))!.State.Should().Be(WorkflowRunState.Cancelled);
             (await DrainAsync(host)).Should().BeEmpty();
             Steps.CallsOf(undoTag).Should().BeEmpty();
         } else {
@@ -168,7 +168,8 @@ public abstract class WorkflowCancelTests(IJobStoreFixture fixture) : JobStoreTe
         Steps.CallsOf(tag).Select(static c => c.Number).Should().Equal([1], "the step after the request was never sent");
         (await host.CountBusinessRowsAsync(tag)).Should().Be(1);
         if (!undo) {
-            reports.Should().ContainSingle("the advance that saw the request ended the run");
+            run.Advances.Should().Be(1, "the advance that saw the request ended the run");
+            Steps.CallsOf(gated).Should().ContainSingle();
             run.Steps.Select(static s => s.Name).Should().Equal("before", "notify");
             Steps.CallsOf(undoTag).Should().BeEmpty();
         } else {
@@ -196,9 +197,7 @@ public abstract class WorkflowCancelTests(IJobStoreFixture fixture) : JobStoreTe
             await work.RollbackAsync(Ct);
         }
 
-        var job = await host.GetAsync(start.RunId);
-        job.State.Should().Be(JobState.Waiting);
-        job.DueAt.Should().Be(Start.AddDays(3));
+        (await host.DueAtAsync(start.RunId)).Should().Be(Start.AddDays(3));
         (await host.ValueAsync<long>(
                 $"SELECT count(*) FROM elarion_workflow_runs WHERE id = {start.RunId} AND cancel_mode IS NULL"))
             .Should().Be(1, "the run holds no cancel");
@@ -213,6 +212,7 @@ public abstract class WorkflowCancelTests(IJobStoreFixture fixture) : JobStoreTe
     [InlineData(false)]
     [InlineData(true)]
     public async Task Spec0083_FR028_ACancelThatCommitsBetweenTheAdvancesLastLookAndItsEnd_IsNotLost(bool undo) {
+        Assert.SkipUnless(IsPostgreSql, "SQLite has one writer: another cannot commit once the end's transaction is open.");
         var host = await WorkflowHostAsync();
         var tag = Tag();
         var undoTag = tag + "-undo";
@@ -221,9 +221,10 @@ public abstract class WorkflowCancelTests(IJobStoreFixture fixture) : JobStoreTe
             return await ApprovedOrNot(input, run);
         });
         var start = await StartAsync(host, tag, "race:1");
-        var race = new CancelBeforeTheEnd(start.RunId, undo ? "undo" : "end");
+        var race = new BeforeTheNextLock(start.RunId, "@signal:approval#1",
+            () => Task.Run(() => CancelAsync(host, start.RunId, undo)).GetAwaiter().GetResult());
 
-        IReadOnlyList<JobAttemptReport> reports;
+        IReadOnlyList<DrainReport> reports;
         using (SqlCommandListeners.Add(race))
             reports = await DrainAsync(host);
 
@@ -274,7 +275,7 @@ public abstract class WorkflowCancelTests(IJobStoreFixture fixture) : JobStoreTe
         (await CancelByKeyAsync(host, "tenant:1", undo: false, tenant: "globex")).Should().Be(WorkflowCancelOutcome.NotFound);
         (await CancelByKeyAsync(host, "tenant:1", undo: false)).Should().Be(WorkflowCancelOutcome.NotFound,
             "a run of a tenant is no run of the key outside it");
-        (await host.GetAsync(start.RunId)).State.Should().Be(JobState.Waiting);
+        (await GetAsync(host, start.RunId))!.State.Should().Be(WorkflowRunState.Running);
 
         (await CancelByKeyAsync(host, "tenant:1", undo: true, tenant: "acme")).Should().Be(WorkflowCancelOutcome.Undoing);
         await DrainAsync(host);
@@ -329,55 +330,12 @@ public abstract class WorkflowCancelTests(IJobStoreFixture fixture) : JobStoreTe
         return await scope.Get<IWorkflows>().GetAsync(runId, Ct);
     }
 
-    private static async Task<IReadOnlyList<JobAttemptReport>> DrainAsync(JobTestHost host) {
-        return await host.Services.GetRequiredService<IJobTestSupport>()
-            .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+    private static async Task<IReadOnlyList<DrainReport>> DrainAsync(JobTestHost host) {
+        return await host.DrainDueAsync();
     }
 
     private static Task<int> PauseAsync(JobTestHost host, string queue) {
         return host.ExecuteAsync(
             $"INSERT INTO elarion_job_queue_pauses (queue, paused_on_utc) VALUES ({queue}, {DateTimeOffset.UtcNow})");
-    }
-
-    private static bool Names(DbCommand command, Guid id) {
-        var text = id.ToString();
-        foreach (DbParameter parameter in command.Parameters)
-            if (parameter.Value is Guid guid ? guid == id
-                : string.Equals(parameter.Value?.ToString(), text, StringComparison.OrdinalIgnoreCase))
-                return true;
-
-        return false;
-    }
-
-    // Writes a cancel's choice in the end's own transaction, just before the end locks the run: as a cancel that committed
-    // after the advance's last hold of its job and before the end was written.
-    private sealed class CancelBeforeTheEnd(Guid runId, string mode) : ISqlCommandListener {
-        private int _fired;
-
-        public bool Fired => Volatile.Read(ref _fired) == 1;
-
-        public void OnCommand(DbCommand command) {
-            try {
-                if (!command.CommandText.StartsWith("SELECT id FROM elarion_jobs WHERE id =", StringComparison.Ordinal)
-                    || !Names(command, runId) || Interlocked.Exchange(ref _fired, 1) == 1)
-                    return;
-
-                using var cancel = command.Connection!.CreateCommand();
-                cancel.Transaction = command.Transaction;
-                cancel.CommandText = "UPDATE elarion_workflow_runs SET cancel_mode = @mode WHERE id = @id";
-                var id = cancel.CreateParameter();
-                id.ParameterName = "id";
-                id.Value = command.Parameters[0].Value;
-                cancel.Parameters.Add(id);
-                var value = cancel.CreateParameter();
-                value.ParameterName = "mode";
-                value.Value = mode;
-                cancel.Parameters.Add(value);
-                cancel.ExecuteNonQuery();
-            }
-            catch {
-                // A listener of every command of the process never throws into another test's statement.
-            }
-        }
     }
 }

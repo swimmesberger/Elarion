@@ -51,10 +51,7 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         run.Error.Should().BeNull("a stalled run did not fail");
         run.Steps.Select(static s => s.Name).Should().Equal(["backup", "deploy", "@signal:approval#1"],
             "nothing was recorded for the new step");
-        var job = await v2.GetAsync(runId);
-        job.State.Should().Be(JobState.Waiting);
-        job.DueAt.Should().Be(JobStatements.NotDue, "a stalled run is due at no time: no busy loop");
-        (await FailuresAsync(v2, runId)).Should().Be(0, "a stall counts no failed attempt");
+        (await v2.DueAtAsync(runId)).Should().BeNull("a stalled run is due at no time: no busy loop");
         Steps.CallsOf(tag).Select(static c => c.Number).Should().Equal([1, 2], "the new step ran nowhere");
         Steps.CallsOf(tag + "-undo").Should().BeEmpty("a stalled run runs no undo");
         v2.Logs.Entries.Count(static e => e.Level == LogLevel.Warning && e.Message.Contains(StallWarning))
@@ -89,9 +86,7 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
 
         run.StallReason.Should().Contain("'backup'").And.Contain("cannot be read");
         run.Error.Should().BeNull();
-        // The stall is written behind the hold; the worker's end of the advance writes the wait a moment later.
-        (await WaitForJobAsync(v1, start.RunId, static job => job.State == JobState.Waiting && job.DueAt == JobStatements.NotDue))
-            .DueAt.Should().Be(JobStatements.NotDue);
+        (await v1.DueAtAsync(start.RunId)).Should().BeNull("a stalled run has no message");
         Steps.CallsOf(tag + "-undo").Should().BeEmpty();
     }
 
@@ -150,24 +145,22 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         var tag = Tag();
         var (v1, v2, runId) = await StalledAsync(tag, "backup", "check", "deploy");
         var stalled = await GetAsync(v2, runId);
-        var attempts = (await v2.GetAsync(runId)).Attempts;
+        var advances = stalled!.Advances;
 
-        var polls = v2.Worker.Polls;
-        await Wait.UntilAsync(() => v2.Worker.Polls >= polls + 20);
         // Another node of the same build starts: its start finds the run stalled by its own build and leaves it.
         var again = await NodeAsync("v2", v1);
-        await Wait.UntilAsync(() => again.Worker.Polls >= 3);
+        await again.Services.GetRequiredService<WorkflowUpkeep>().RunAsync(Ct);
 
-        (await v2.GetAsync(runId)).Attempts.Should().Be(attempts, "no node of the build that stalled the run claimed it");
+        (await again.DueAtAsync(runId)).Should().BeNull("a run without a message costs nothing");
+        (await GetAsync(v2, runId))!.Advances.Should().Be(advances, "no node of the build that stalled the run tried it");
         (await GetAsync(v2, runId))!.State.Should().Be(WorkflowRunState.Stalled);
 
         // A signal wakes the run; the old code stalls it again for the same reason, and stops, without a second warning.
         await SignalAsync(v2, "stack:7");
-        var woken = await WaitForJobAsync(v2, runId, job => job.Attempts == attempts + 1 && job.DueAt == JobStatements.NotDue);
-        woken.State.Should().Be(JobState.Waiting);
+        await Wait.UntilAsync(async () => (await GetAsync(v2, runId))!.Advances == advances + 1 && await v2.DueAtAsync(runId) is null);
         var restalled = await GetAsync(v2, runId);
         restalled!.State.Should().Be(WorkflowRunState.Stalled);
-        restalled.StalledAt.Should().Be(stalled!.StalledAt, "the run stalls still, since the first time, for one reason");
+        restalled.StalledAt.Should().Be(stalled.StalledAt, "the run stalls still, since the first time, for one reason");
         v2.Logs.Entries.Concat(again.Logs.Entries)
             .Count(static e => e.Level == LogLevel.Warning && e.Message.Contains(StallWarning))
             .Should().Be(1, "a stall for the same reason logs at debug only");
@@ -265,9 +258,9 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         exitCode.Should().Be(1, output);
         json.ExitCode.Should().Be(1);
         output.Should().Contain(stalls.RunId.ToString());
-        (await SnapshotAsync(host)).Should().Be(before, "the check changed no job, run, record or signal");
+        (await SnapshotAsync(host)).Should().Be(before, "the check changed no message, run, record or signal");
         Steps.Calls.Count.Should().Be(calls, "the check sent no step, also where the record ends");
-        (await host.GetAsync(stalls.RunId)).State.Should().Be(JobState.Waiting);
+        (await GetAsync(host, stalls.RunId))!.State.Should().Be(WorkflowRunState.Running);
     }
 
     [Fact]
@@ -340,8 +333,7 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         // The run's next advance, on the node of the new build; a signal or a retry would make it due as well.
         await DueNowAsync(v1, start.RunId);
         await WaitForRunAsync(v2, start.RunId, static r => r.State == WorkflowRunState.Stalled);
-        // The stall is written behind the hold; the worker's end of the advance writes the wait a moment later.
-        await WaitForJobAsync(v2, start.RunId, static job => job.State == JobState.Waiting && job.DueAt == JobStatements.NotDue);
+        (await v2.DueAtAsync(start.RunId)).Should().BeNull("a stalled run has no message");
         return (v1, v2, start.RunId);
     }
 
@@ -427,52 +419,39 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         return last!;
     }
 
-    private static async Task<JobInfo> WaitForJobAsync(JobTestHost host, Guid runId, Func<JobInfo, bool> until) {
-        return await host.WaitForAsync(runId, until);
-    }
-
     private static async Task DrainAsync(JobTestHost host) {
-        await host.Services.GetRequiredService<IJobTestSupport>()
-            .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+        await host.DrainDueAsync();
     }
 
-    private static Task<int> DueNowAsync(JobTestHost host, Guid runId) {
-        return host.ExecuteAsync(
-            $"UPDATE elarion_jobs SET due_on_utc = {DateTimeOffset.UtcNow.AddMinutes(-1)} WHERE id = {runId}");
-    }
+    private static Task<int> DueNowAsync(JobTestHost host, Guid runId) => host.MakeDueAsync(runId);
 
     // A run of a workflow name no composed workflow has, as a former version of the application left it.
-    private static async Task StoreUnknownRunAsync(JobTestHost host, string workflow, string state = "waiting") {
+    private static async Task StoreUnknownRunAsync(JobTestHost host, string workflow, string state = "running") {
         var id = Guid.CreateVersion7();
         var now = DateTimeOffset.UtcNow;
-        DateTimeOffset? ended = state == "waiting" ? null : now;
+        DateTimeOffset? ended = state == "running" ? null : now;
         await host.ExecuteAsync(
             $"""
-             INSERT INTO elarion_jobs (id, name, job_key, queue, command, state, single_waiting, due_on_utc, attempt,
-                 failures, losses, cancel_requested, enqueued_on_utc, ended_on_utc)
-             VALUES ({id}, {workflow}, NULL, {"default"}, {"{}"}, {state}, {false}, {now}, 0, 0, 0, {false}, {now}, {ended})
-             """);
-        await host.ExecuteAsync(
-            $"""
-             INSERT INTO elarion_workflow_runs (id, tenant_id, workflow, run_key, latest, started_on_utc)
-             VALUES ({id}, {""}, {workflow}, {"gone:1"}, {true}, {now})
+             INSERT INTO elarion_workflow_runs (id, tenant_id, workflow, run_key, latest, started_on_utc, input, state, advances,
+                 undoing, undo_incomplete, ended_on_utc)
+             VALUES ({id}, {""}, {workflow}, {"gone:1"}, {true}, {now}, {"{}"}, {state}, 0, {false}, {false}, {ended})
              """);
     }
 
     private static async Task<string> SnapshotAsync(JobTestHost host) {
-        var jobs = await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs");
-        var attempts = await host.ValueAsync<long>($"SELECT coalesce(sum(attempt), 0) FROM elarion_jobs");
-        var waiting = await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"waiting"}");
+        var messages = await host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_messages WHERE state = {"waiting"}");
+        var attempts = await host.ValueAsync<long>($"SELECT coalesce(sum(attempt), 0) FROM elarion_queue_messages");
         var dueNow = await host.ValueAsync<long>(
-            $"SELECT count(*) FROM elarion_jobs WHERE due_on_utc <= {DateTimeOffset.UtcNow.AddYears(1)}");
+            $"SELECT count(*) FROM elarion_queue_messages WHERE due_on_utc <= {DateTimeOffset.UtcNow.AddMinutes(1)}");
+        var advances = await host.ValueAsync<long>($"SELECT coalesce(sum(advances), 0) FROM elarion_workflow_runs");
         var runs = await host.ValueAsync<long>(
             $"SELECT count(*) FROM elarion_workflow_runs WHERE stalled_on_utc IS NULL AND latest");
         var records = await host.ValueAsync<long>($"SELECT count(*) FROM elarion_workflow_steps");
         var waitingRecords = await host.ValueAsync<long>(
             $"SELECT count(*) FROM elarion_workflow_steps WHERE state = {"waiting"}");
         var signals = await host.ValueAsync<long>($"SELECT count(*) FROM elarion_workflow_signals");
-        var workers = await host.ValueAsync<long>($"SELECT count(*) FROM elarion_job_workers");
-        return $"jobs {jobs} attempts {attempts} waiting {waiting} due {dueNow} runs {runs} records {records} "
+        var workers = await host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_workers");
+        return $"messages {messages} attempts {attempts} due {dueNow} advances {advances} runs {runs} records {records} "
                + $"waiting records {waitingRecords} signals {signals} workers {workers}";
     }
 

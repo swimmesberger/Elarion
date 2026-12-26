@@ -527,7 +527,6 @@ export const rpcResultSchemas = {
       advances: z.number().int(),
       startedAt: z.string(),
       endedAt: z.string().nullish().optional(),
-      dueAt: z.string().nullish().optional(),
       stalledAt: z.string().nullish().optional(),
       undoIncomplete: z.boolean(),
       waitsFor: z.object({
@@ -538,6 +537,7 @@ export const rpcResultSchemas = {
         until: z.string().nullish().optional(),
       }).nullish().optional(),
     }),
+    dueAt: z.string().nullish().optional(),
     input: z.unknown(),
     error: z.object({
       kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired"]),
@@ -574,7 +574,6 @@ export const rpcResultSchemas = {
       advances: z.number().int(),
       startedAt: z.string(),
       endedAt: z.string().nullish().optional(),
-      dueAt: z.string().nullish().optional(),
       stalledAt: z.string().nullish().optional(),
       undoIncomplete: z.boolean(),
       waitsFor: z.object({

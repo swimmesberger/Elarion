@@ -1,6 +1,7 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Resilience;
+using Elarion.Retries;
 
 namespace Elarion.Jobs;
 
@@ -40,8 +41,7 @@ internal sealed record JobNext {
     public AppError? Error { get; init; }
 
     /// <summary>
-    /// The answer of a job that is a workflow step and succeeded, written with its end (spec 0083, FR-012); null for any
-    /// other end.
+    /// The answer of a job with a parent that succeeded, told with its end (<see cref="JobEnds"/>); null for any other end.
     /// </summary>
     public string? Answer { get; init; }
 
@@ -132,11 +132,10 @@ internal static class JobOutcomes {
     /// <summary>A lost worker's runs a job survives; the third loss ends it as interrupted (FR-037).</summary>
     public const int MaxLosses = 3;
 
-    /// <summary>Whether trying again can help: an exception, an internal error, a conflict of concurrent work (FR-028).</summary>
-    public static bool IsRetryable(AppError error) {
-        ArgumentNullException.ThrowIfNull(error);
-        return error.Kind == ErrorKind.Internal
-               || (error.Kind == ErrorKind.Conflict && error.Code.StartsWith("concurrency.", StringComparison.Ordinal));
+    /// <summary>The error a handler's exception stands for: internal, naming the exception's type and message.</summary>
+    public static AppError OfException(Exception exception) {
+        ArgumentNullException.ThrowIfNull(exception);
+        return AppError.Internal($"{exception.GetType().FullName}: {exception.Message}", "job.exception");
     }
 
     /// <summary>What the row becomes.</summary>
@@ -188,7 +187,7 @@ internal static class JobOutcomes {
             case RunEnd.Failed:
                 var failure = error ?? AppError.InternalError;
                 var failed = failures + 1;
-                if (!IsRetryable(failure) || failed >= policy.Attempts)
+                if (!RetryableError.Is(failure) || failed >= policy.Attempts)
                     return new JobNext { State = JobStates.Failed, Failures = failed, Losses = losses, Error = failure };
 
                 return new JobNext {

@@ -606,7 +606,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     private static string Error() {
-        return JobErrorText.Write(AppError.Internal("mail server down", "mail.unavailable"));
+        return """{"kind":"Internal","code":"mail.unavailable","message":"mail server down"}""";
     }
 
     /// <summary>

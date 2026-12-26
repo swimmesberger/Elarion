@@ -9,6 +9,9 @@ using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Resilience;
 using Elarion.Jobs;
+using Microsoft.Extensions.Hosting;
+using Elarion.Workflows;
+using Elarion.Queues;
 using Elarion.Pipeline;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
@@ -196,22 +199,28 @@ public sealed class JobTestHost : IAsyncDisposable {
         return _view.CountBusinessRowsAsync(tag);
     }
 
-    /// <summary>Starts this node's worker.</summary>
+    /// <summary>Starts this node's workers: of its jobs and, where the test composed them, of its queues and workflows.</summary>
     public async Task StartWorkerAsync() {
         _started = true;
-        await Worker.StartAsync(Ct);
+        foreach (var worker in Workers()) await worker.StartAsync(Ct);
     }
 
-    /// <summary>Stops this node's worker as a shutdown does.</summary>
+    /// <summary>Stops this node's workers as a shutdown does.</summary>
     public async Task StopWorkerAsync() {
         _stopped = true;
-        await Worker.StopAsync(CancellationToken.None);
+        foreach (var worker in Workers()) await worker.StopAsync(CancellationToken.None);
     }
 
-    /// <summary>Kills this node's worker: no renewal, no claim, no write any more; its handlers may still finish.</summary>
+    private List<IHostedService> Workers() {
+        IHostedService?[] workers = [Worker, Services.GetService<QueueWorker>(), Services.GetService<WorkflowUpkeep>()];
+        return [.. workers.OfType<IHostedService>()];
+    }
+
+    /// <summary>Kills this node's workers: no renewal, no claim, no write any more; its handlers may still finish.</summary>
     public void Crash() {
         _crashed = true;
         Worker.Crash();
+        Services.GetService<QueueWorker>()?.Crash();
     }
 
     /// <summary>Enqueues on a scope of its own, outside a unit of work.</summary>
@@ -260,7 +269,8 @@ public sealed class JobTestHost : IAsyncDisposable {
         Script.ReleaseAll();
         if (_started && !_crashed && !_stopped) {
             try {
-                await Worker.StopAsync(new CancellationTokenSource(TimeSpan.FromSeconds(20)).Token);
+                foreach (var worker in Workers())
+                    await worker.StopAsync(new CancellationTokenSource(TimeSpan.FromSeconds(20)).Token);
             }
             catch (OperationCanceledException) {
                 // A test that left a handler hanging.
