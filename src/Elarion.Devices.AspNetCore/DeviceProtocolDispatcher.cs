@@ -23,6 +23,9 @@ internal sealed class DeviceProtocolDispatcher {
     /// <summary>The JSON of the protocol.</summary>
     public static readonly JsonSerializerOptions Json = CreateJson();
 
+    // More than what an answer has around the content of a configuration and the arguments of a command.
+    private const int AnswerRest = 1024;
+
     private readonly JsonRpcDispatcher _application;
     private readonly DeviceKinds _kinds;
     private readonly JsonRpcDispatcher _linkPairing;
@@ -191,7 +194,30 @@ internal sealed class DeviceProtocolDispatcher {
         if (!open.IsSuccess) return open.Error;
         // A device that says a command is running has it.
         var isKnown = report.Command is { } said && open.Value.Command?.Id == said.Id;
-        return new Received(receipt.Value.DroppedEntries, isKnown ? open.Value with { Command = null } : open.Value, update);
+        return Fitting(new Received(receipt.Value.DroppedEntries, isKnown ? open.Value with { Command = null } : open.Value, update),
+            call.Options.MaxMessageBytes);
+    }
+
+    // Each fits by itself, and a device cannot read an answer that is larger than it was told. The configuration goes first: the
+    // report that says it is applied is answered with the command, as any call is while the command is open. An update waits for
+    // both; it is offered with every answer.
+    private static Received Fitting(Received received, int maxMessageBytes) {
+        var room = maxMessageBytes - AnswerRest;
+        if (received.Open.Configuration is { } configuration) room -= SizeOf(configuration.Content);
+        if (received.Open.Command is { } command) {
+            if (received.Open.Configuration is not null && SizeOf(command.Arguments) > room)
+                received = received with { Open = received.Open with { Command = null } };
+            else room -= SizeOf(command.Arguments);
+        }
+
+        return received.Update is { } update && (received.Open.Configuration is not null || received.Open.Command is not null)
+                                             && JsonSerializer.SerializeToUtf8Bytes(update, DeviceProtocolJsonContext.Default.DeviceUpdateMessage).Length > room
+            ? received with { Update = null }
+            : received;
+
+        static int SizeOf(JsonElement element) {
+            return JsonSerializer.SerializeToUtf8Bytes(element, DeviceProtocolJsonContext.Default.JsonElement).Length;
+        }
     }
 
     private async ValueTask<DeviceUpdateMessage?> OfferAsync(string deviceId, DeviceUpdateFailure? failure,

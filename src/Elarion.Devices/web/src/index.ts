@@ -11,7 +11,7 @@ import {Modules, Permissions, type ModuleVocabulary} from "./generated/vocabular
 export {routes} from "./routes.js"
 export {labels, type DevicesLabel} from "./labels.js"
 export {deviceKinds, type DeviceKindContribution, type DevicePanelProps} from "./kinds.js"
-export type {Device, DeviceConfiguration, PairingCode} from "./client.js"
+export type {Device, DeviceConfiguration, PairingCode} from "./types.js"
 
 // The module's vocabulary, generated with its client from the module's schema: its name and the permissions its
 // operations require, named like the operations (ADR-0141).

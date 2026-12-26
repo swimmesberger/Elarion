@@ -136,6 +136,71 @@ public sealed class DevicePresenceTests(PostgreSqlDevicesFixture fixture) : ICla
         }
     }
 
+    // A history entry needs the device's row, which handlers lock before the status. Waiting for one that is held would hold up
+    // all others, or be a deadlock.
+    [Fact]
+    public async Task ADeviceAHandlerHolds_IsJudgedLater_AndTheOthersAtOnce() {
+        await using var host = await CreateHostAsync();
+        await using var caller = new DeviceCaller(host.Services);
+        var held = (await PairAsync(caller)).Device.Id;
+        var free = (await PairAsync(caller)).Device.Id;
+        var store = host.Services.GetRequiredService<IDevicePresenceStore>();
+        DeviceSilenceLimit[] limits = [new(DeviceKindsUnderTest.Limited, Limit)];
+        caller.Time.Advance(Silent);
+
+        await using (var scope = host.CreateScope()) {
+            await using var unitOfWork = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+            await scope.Get<IDevices>().RenameAsync(held, "other", Ct);
+            await store.MarkSilentAsync(limits, caller.Now, Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Ct);
+            (await PresenceAsync(free)).Should().Be(DevicePresence.Offline);
+            // The one who holds it goes on to the row the check looked at.
+            await scope.Get<IDevices>().BlockAsync(held, Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Ct);
+            await unitOfWork.RollbackAsync(Ct);
+        }
+
+        (await PresenceAsync(held)).Should().Be(DevicePresence.Online);
+        await store.MarkSilentAsync(limits, caller.Now, Ct);
+        (await PresenceAsync(held)).Should().Be(DevicePresence.Offline);
+
+        caller.Time.Advance(TimeSpan.FromMinutes(1));
+        DeviceContact[] contacts = [new(held, caller.Now), new(free, caller.Now)];
+        await using (var scope = host.CreateScope()) {
+            await using var unitOfWork = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+            await scope.Get<IDevices>().RenameAsync(held, "other", Ct);
+            (await store.WriteContactsAsync(contacts, Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Ct))
+                .Should().Equal(held);
+            await unitOfWork.CommitAsync(Ct);
+        }
+
+        (await PresenceAsync(free)).Should().Be(DevicePresence.Online);
+        (await store.WriteContactsAsync(contacts, Ct)).Should().BeEmpty();
+        (await PresenceAsync(held)).Should().Be(DevicePresence.Online);
+
+        async Task<DevicePresence> PresenceAsync(string deviceId) {
+            return (await caller.Devices.FindAsync(deviceId, Ct))!.Presence;
+        }
+    }
+
+    // FR-012: a node that was replaced while another went on judges nobody by what it did not hear.
+    [Fact]
+    public async Task ANodeThatStartsNextToAnother_WaitsItsWholeTime() {
+        await using var host = await CreateHostAsync();
+        await using var caller = new DeviceCaller(host.Services);
+        var device = (await PairAsync(caller)).Device.Id;
+        await using var peer = fixture.CreatePeer(host, services => services.AddSingleton<TimeProvider>(caller.Time));
+        caller.Time.Advance(Silent);
+
+        // The node that heard it was away for longer than the limit, and this one has just started.
+        var node = PresenceNode.Of(peer.Services, caller.Time);
+        await node.RunAsync(Limit);
+        (await caller.Devices.FindAsync(device, Ct))!.Presence.Should().Be(DevicePresence.Online);
+        peer.Services.GetRequiredService<DeviceContacts>().Heard(device);
+        await node.RunAsync(Limit);
+
+        (await caller.Devices.FindAsync(device, Ct))!.Presence.Should().Be(DevicePresence.Online);
+        (await KindsAsync(caller, device)).Should().NotContain(DeviceHistoryKinds.WentOffline);
+    }
+
     // FR-021: what a report says is the caller's to roll back, that the device was there is not.
     [Fact]
     public async Task AReport_IsPartOfTheCallersUnitOfWork_AndItsContactIsNot() {
@@ -255,7 +320,7 @@ public sealed class DevicePresenceTests(PostgreSqlDevicesFixture fixture) : ICla
     }
 
     [Fact]
-    public async Task ManyDevices_AreWrittenByOneStatement() {
+    public async Task ManyDevices_AreWrittenByOneCallOfATick() {
         await using var host = await CreateHostAsync();
         await using var caller = new DeviceCaller(host.Services);
         await host.ScalarAsync<long>(
@@ -281,13 +346,40 @@ public sealed class DevicePresenceTests(PostgreSqlDevicesFixture fixture) : ICla
             .Should().Be(1000);
     }
 
+    // Many threads note contacts while the entries of devices that are gone are removed.
+    [Fact]
+    public async Task AContact_IsNotLostWhenItsEntryIsForgotten() {
+        var time = new FakeTimeProvider(DateTimeOffset.UnixEpoch.AddYears(50));
+        var contacts = new DeviceContacts(time);
+        for (var round = 0; round < 2000; round++) {
+            contacts.Heard("a");
+            foreach (var due in contacts.Due(all: true)) contacts.Written(due);
+            time.Advance(TimeSpan.FromHours(2));
+            using var start = new Barrier(2);
+            List<DeviceContact> found = [];
+            await Task.WhenAll(
+                Task.Run(() => {
+                    start.SignalAndWait(Ct);
+                    contacts.Heard("a");
+                }, Ct),
+                Task.Run(() => {
+                    start.SignalAndWait(Ct);
+                    found = contacts.Due(all: true);
+                }, Ct));
+            if (found.Count == 0) found = contacts.Due(all: true);
+            found.Should().ContainSingle();
+            contacts.Written(found[0]);
+            time.Advance(TimeSpan.FromHours(2));
+        }
+    }
+
     [Fact]
     public void AHostsConfiguration_WinsOverTheDeclaration_AndLimitsAnyKind() {
         var declared = new DeviceKindDescriptor {
             Name = "a.b", Type = typeof(ValveState), StatusType = typeof(ValveState), OfflineAfter = Limit
         };
 
-        var kinds = new DeviceKinds([declared, declared], Configuration(("a.b", "10m"), ("undeclared", "00:20:00")));
+        var kinds = new DeviceKinds([declared, declared], Configuration(("A.b", "10m"), ("undeclared", "00:20:00")));
 
         kinds.Limits.Should().BeEquivalentTo([
             new DeviceSilenceLimit("a.b", TimeSpan.FromMinutes(10)), new DeviceSilenceLimit("undeclared", TimeSpan.FromMinutes(20))

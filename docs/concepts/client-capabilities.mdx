@@ -162,7 +162,7 @@ push topic would call the same `refresh()` when it lands.
 
 The snapshot's fixed shape — user, modules, flags, variants — is framework-owned. Application bootstrap data that
 a frontend would otherwise fetch with a second round trip (the current tenant, branding, a server clock, an
-onboarding state) rides along as a **named section**. Implement `IClientSnapshotContributor`, declare its payload
+onboarding state) rides along as a **named section**. Implement `IClientSnapshotContributor<TSection>`, declare its payload
 in a source-generated context, and register both together. A contributor runs as the
 [application](/docs/concepts/authorization#on-whose-behalf-the-application-acts) once the session endpoint admitted its
 caller: a handler without `[Operation]` that it sends runs, so decide what the caller may see from the current user in
@@ -178,10 +178,11 @@ public sealed record TenantSection {
 [JsonSerializable(typeof(TenantSection))]
 public sealed partial class TenantSectionJsonContext : JsonSerializerContext;
 
-public sealed class TenantSectionContributor(ITenantContext tenant, ITenantDirectory directory) : IClientSnapshotContributor {
-    public string SectionName => "tenant";
+public sealed class TenantSectionContributor(ITenantContext tenant, ITenantDirectory directory)
+    : IClientSnapshotContributor<TenantSection> {
+    public static string SectionName => "tenant";
 
-    public async ValueTask<object?> GetSectionAsync(CancellationToken ct) {
+    public async ValueTask<TenantSection?> GetSectionAsync(CancellationToken ct) {
         if (tenant.TenantId is not { } id) return null;
         var info = await directory.FindAsync(id, ct);   // app-owned lookup; ITenantContext only carries the id
         return info is null ? null : new TenantSection { Name = info.Name, Theme = info.Theme };
@@ -189,7 +190,8 @@ public sealed class TenantSectionContributor(ITenantContext tenant, ITenantDirec
 }
 
 // Program.cs — the resolver argument contributes the payload types to the canonical serialization chain.
-builder.Services.AddElarionClientSnapshotContributor<TenantSectionContributor>(TenantSectionJsonContext.Default);
+builder.Services.AddElarionClientSnapshotContributor<TenantSectionContributor, TenantSection>(
+    TenantSectionJsonContext.Default);
 ```
 
 The snapshot then carries a `sections` object keyed by section name:
@@ -202,13 +204,14 @@ The snapshot then carries a `sections` object keyed by section name:
 Contributors are **scoped**, so they may inject the current user or a `DbContext`. Returning `null` omits the
 section entirely rather than emitting a null, so a section can be conditional on the caller without the frontend
 having to tell "absent" from "null". A host with no contributors keeps the exact pre-existing wire shape —
-`sections` is omitted, not empty. Two contributors declaring the same name is a wiring bug and throws: section
-names are wire keys, and a silent shadow would hand the frontend the wrong payload under a name it trusts.
+`sections` is omitted, not empty. Registering a second contributor for a name throws: section names are wire keys, and
+a silent shadow would hand the frontend the wrong payload under a name it trusts.
 
 <Callout type="warn">
 **Re-export the schema and regenerate the client after adding a contributor.** The generated result validators are
 `z.object(...)`, which **strips unknown keys** — so against a `rpc-schema.json` exported before the contributor
-existed, `sections` is silently removed client-side and `getSection` always returns `undefined`. Re-run the
+existed, `sections` is silently removed client-side. `getSection` does not compile with a name the schema does not
+list, so you notice before you ship. Re-run the
 [schema export](/docs/capabilities/transports/schema-generation) and the client generator whenever the snapshot's
 shape changes:
 
@@ -220,14 +223,16 @@ npx elarion-client-generator --schema rpc-schema.json --out src/generated
 ```
 </Callout>
 
-Read a section through the generated accessors — the type parameter is your assertion about the contributor's
-payload, since the wire carries no runtime type information:
+The exported schema lists each section with the JSON schema of its payload (`capabilities.sections`), taken from the
+registration without running a contributor, and the generated accessor is typed with it. It takes a section's name and
+nothing else, so a wrong name does not compile and no page declares the payload a second time:
 
 ```ts
-interface TenantSection { readonly name: string; readonly theme: string }
-
-const tenant = capabilities.getSection<TenantSection>('tenant')   // undefined when not contributed
+const tenant = capabilities.getSection('tenant')   // { name: string; theme: string } | undefined
 ```
+
+`undefined` means that the backend omitted the section for this caller. The payload's type has a name as well:
+`ClientSnapshotSections['tenant']`, exported by `session-client.ts`.
 
 <Callout type="warn">
 A section is the same **read-only UX projection** as the rest of the snapshot. Put in it exactly what the UI needs

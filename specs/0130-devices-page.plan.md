@@ -38,4 +38,5 @@ twice and be cached).
 ## Tests
 
 `src/Elarion.Devices/web/tests`: the pages over a fake server with the module's real client, one test per scenario. The operation is
-tested in `DevicesModuleTests`, the schema and the generated client against the module in `WebUiBuildTests`' way.
+tested in `DevicesModuleTests`, and the committed `rpc-schema.json` against the module as `Elarion.AotHost` composes it, with the schema tool's own check
+(`OperationSchemaGenerationToolTests`).

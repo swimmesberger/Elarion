@@ -59,6 +59,26 @@ minor releases may include breaking changes.
   `DeviceWentOffline` and `DeviceCameBack`. An outage of the server marks nobody. The list also narrows by presence,
   software version and a text. During a rolling deployment a node of the earlier version notes no contacts, so a device that
   moves to one can be marked offline until that node is gone.
+- **A page needs no `JsonSerializerContext`** (`Elarion.Generators`, spec 0119, ADR-0149): the generated JSON metadata of a
+  module now covers closed generic classes and records, `OffsetPage<T>`, `Page<T>` and your own such as `Batch<Item>`,
+  read and written under Native AOT too. Delete the context a module held for its pages alone; one that stays keeps working.
+  `ELRPC016` still names a page whose item the generator does not describe, with the item's reason.
+- **The client hook of a module's UI package is generated** (`elarion-client-generator`, spec 0119): `--framework elarion-ui`
+  with a module's schema writes `module-client.ts`, whose `use{Module}Client()` binds the module's client to the shell's
+  transport for `@swimmesberger/elarion-ui-headless`, with the limits, sort keys, presets and decisions the schema has. Add the
+  option to the package's `gen:rpc` script, import the hook from `./generated/module-client.js` and delete `src/client.ts`. The
+  `elarion-ui-package` template does so from the start.
+- **A host answers for its health, its database included** (`Elarion.AspNetCore`, spec 0116, ADR-0272).
+  `app.MapElarionHealth()` maps `GET /healthz`: `200` when the database answers within two seconds and every health check
+  registered with ASP.NET Core's `AddHealthChecks()` passes, else `503`. Everyone may ask, and the reason is in the log only.
+  The command `health` asks the running server and ends with 0 or 1, for a container image without a shell; it finds the
+  address in the server's settings, and `--address` names another. `IDatabaseProbe` (`Elarion.Abstractions`) is the question
+  behind it, answered by `Elarion.Sql`.
+- **A host waits for a PostgreSQL that comes up later** (`Elarion`, spec 0116, ADR-0272): see *Changed*.
+- **Tests run the published host** (`Elarion.Testing`, `Elarion.Testing.PostgreSql`, spec 0118). `ElarionHostProcess` starts
+  the executable on a port of its own, waits for its health or a line of its log, runs its commands and ends it.
+  `CallOperationAsync` calls an operation over any `HttpClient`, `TestIdentityProxy` signs people in as a reverse proxy does,
+  and `PostgreSqlTestRelay` cuts, freezes and restores an application's connection to its database.
 - **Operators work with devices without handlers of yours** (`Elarion.Devices`, spec 0120): the package has the module
   `Devices` with the operations `devices.list`, `.get`, `.history`, `.create`, `.rename`, `.assignKind`, `.issueCode`,
   `.revokeCodes`, `.block`, `.unblock` and `.retire`, the permission sets `devices:read` and `devices:operate`, and the client
@@ -1820,6 +1840,29 @@ minor releases may include breaking changes.
     successor: remove the job that calls it. A store of your own implements `IDeviceCredentials`, which is what
     `HmacChallengeVerifier` asks.
   - `DevicePrincipal.Create` takes a `DeviceIdentity` instead of an id, and the principal has a name and roles.
+- **A command form's validation messages are written for people** (`elarion-ui-headless`, `elarion-ui`, spec 0119): "Fill this
+  in." and "Use at most 200 characters." instead of "Too small: expected string to have >=1 characters". The texts are labels
+  under `elarion.validation.` with the limit as a parameter in the shell's locale, so an application translates or overrides
+  them with `createLabels`. A validation attribute's own `ErrorMessage` still wins. `createForm` takes `labels` and
+  `validateWithSchema` a third argument for the same texts outside a command form.
+- **A session section has its type in the client** (`Elarion`, `Elarion.Schema`, `elarion-client-generator`, spec 0119,
+  ADR-0274) **[BREAKING]**. The exported schema lists each section of the capability snapshot with the JSON schema of its
+  payload, `proxyIdentity` included, and the generated client types `getSection` with it. The wire does not change.
+  - A contributor implements `IClientSnapshotContributor<TSection>`: `SectionName` is `static`, and `GetSectionAsync`
+    answers `ValueTask<TSection?>`. Register it with `AddElarionClientSnapshotContributor<TContributor, TSection>(resolver)`,
+    which throws for a second contributor of a section name.
+  - `getSection('tenant')` replaces `getSection<Tenant>('tenant')` and takes only the names the schema lists. Export the
+    schema again, regenerate the client and delete the types you kept for the sections; `ClientSnapshotSections` has them.
+- **A host on PostgreSQL waits at the start until its database answers** (`Elarion`, spec 0116, ADR-0272) **[BREAKING]**. It
+  asks before any other hosted service starts, once a second and for one minute at most, and only while the failure may
+  pass; a wrong password ends the start at once. `elarion.WaitForDatabase(limit)` sets another limit. A host that started
+  and served without its database now fails its start after a minute: call `elarion.WaitForDatabase(TimeSpan.Zero)`. An
+  application's own wait can go.
+- **The pages of the web UI carry a content security policy** (`Elarion.AspNetCore.WebUi`, spec 0117, ADR-0273)
+  **[BREAKING]**. A page runs and loads only what the application serves, and no other site can frame it. A page that calls
+  another origin, loads images or fonts from one, or is framed on purpose needs that source in
+  `options.ContentSecurityPolicy`, for example `["connect-src"] = "'self' https://storage.example.com"`; an inline script
+  in `index.html` moves into a file. A policy the application's own middleware sets stays, and `Clear()` sends none.
 - **`WebSocketConnectionHandler.CreateSessionAsync` returns a `WebSocketConnectionAdmission`** (spec 0110) **[BREAKING]**.
   Change the return type to `ValueTask<WebSocketConnectionAdmission>` and return the session as before; write
   `WebSocketConnectionAdmission.Refuse(StatusCodes.Status403Forbidden)` where the handler returned `null`.

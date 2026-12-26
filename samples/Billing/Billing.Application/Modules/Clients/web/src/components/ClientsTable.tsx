@@ -2,7 +2,7 @@ import {Suspense, useState} from "react"
 import {useContributions} from "@swimmesberger/elarion-contributions/react"
 import {useList} from "@swimmesberger/elarion-ui-headless/react"
 import {DataTable, defineColumns, type RowAction} from "@swimmesberger/elarion-ui"
-import {useClientsClient} from "../client.js"
+import {useClientsClient} from "../generated/module-client.js"
 import {clientRowActions, type ClientRow} from "../points.js"
 
 const columns = defineColumns<ClientRow>((c) => [

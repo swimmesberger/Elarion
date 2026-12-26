@@ -20,6 +20,9 @@ internal sealed class VectorServer(DeviceVector vector) : HttpMessageHandler {
         ["\"<time>\""] = "1785000000000", ["<text>"] = "It went wrong."
     };
 
+    // Among the messages of a link: the end of it.
+    private const string Broken = "";
+
     private readonly Lock _gate = new();
     private int _next;
 
@@ -84,8 +87,11 @@ internal sealed class VectorServer(DeviceVector vector) : HttpMessageHandler {
                 if (vector.Steps[_next].Message is { } message) {
                     var answer = Fill(message);
                     if (answer["id"] is not null) answer["id"] = id;
+                    // The device returns at once, not within the time a fleet spreads its return over.
+                    if (answer["result"]?["reconnectSeconds"] is not null) answer["result"]!["reconnectSeconds"] = 0;
                     answers.Add(answer.ToJsonString());
                 }
+                else if (vector.Steps[_next].When == "break") answers.Add(Broken);
 
             return answers;
         }
@@ -129,6 +135,7 @@ internal sealed class VectorServer(DeviceVector vector) : HttpMessageHandler {
         public override async Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken) {
             if (_pending.Position == _pending.Length) {
                 var next = Encoding.UTF8.GetBytes(await _toDevice.Reader.ReadAsync(cancellationToken));
+                if (next.Length == 0) throw new WebSocketException(WebSocketError.ConnectionClosedPrematurely);
                 _pending.SetLength(0);
                 _pending.Write(next);
                 _pending.Position = 0;

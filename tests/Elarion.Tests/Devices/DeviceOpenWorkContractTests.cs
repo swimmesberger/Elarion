@@ -79,6 +79,38 @@ public abstract class DeviceOpenWorkContractTests {
         (await caller.TakeAsync(device.Id)).Configuration!.Version.Should().Be(10);
     }
 
+    // One device must not be able to use up the numbers: a change of others in the same call would fail with it.
+    [Fact]
+    public async Task FR006_AVersionNobodyCanGoBeyond_IsRefused() {
+        await using var caller = await CallerAsync();
+        var device = await caller.ConfiguredAsync();
+        foreach (var said in new DeviceConfigurationReport[] {
+                     new() { Applied = long.MaxValue }, new() { Applied = 1L << 53 }, new() { Failed = long.MaxValue }
+                 })
+            (await caller.Devices.ReportAsync(device.Id, new DeviceReport { Configuration = said }, Ct)).Error.Code
+                .Should().Be(DeviceErrorCodes.ReportInvalid);
+
+        await caller.ReportAsync(device.Id,
+            new DeviceReport { Configuration = new() { Applied = DeviceConfigurationLimits.MaxVersion } });
+        (await caller.Configurations.ChangedAsync(device.Id, Ct)).IsSuccess.Should().BeTrue();
+        (await caller.Configurations.FindAsync(device.Id, Ct))!.Wanted.Should().Be(DeviceConfigurationLimits.MaxVersion + 2);
+    }
+
+    // Spec 0120, FR-029.
+    [Fact]
+    public async Task FR007_ADeviceWhoseVersionsFailWithoutEnd_FillsNoTable() {
+        await using var caller = await CallerAsync();
+        var device = await caller.ConfiguredAsync();
+
+        for (var version = 1; version <= 120; version++)
+            await caller.ReportAsync(device.Id,
+                new DeviceReport { Configuration = new() { Failed = version, Error = "no such pin" } });
+
+        (await caller.Devices.ListHistoryAsync(device.Id, new DeviceHistoryQuery { Limit = DeviceHistoryQuery.MaxLimit }, Ct))
+            .Items.Count(static entry => entry.Kind == DeviceHistoryKinds.ConfigurationFailed).Should().BeLessThanOrEqualTo(100);
+        (await caller.Configurations.FindAsync(device.Id, Ct))!.Failed.Should().Be(120, "what is wrong now is known all the same");
+    }
+
     [Fact]
     public async Task FR007_AVersionThatFailed_IsNotedOnce_AndAnsweredAgainOnlyAfterAStart() {
         await using var caller = await CallerAsync();
@@ -190,6 +222,19 @@ public abstract class DeviceOpenWorkContractTests {
             var sent = await caller.Commands.SendAsync(deviceId, new OpenValve(), cancellationToken: Ct);
             return sent.IsSuccess ? null : sent.Error.Code;
         }
+    }
+
+    // A device is told whole seconds: it would drop a command with none left, and the application would hear of it late.
+    [Fact]
+    public async Task FR012_ACommandInItsLastSecond_IsNotSent() {
+        await using var caller = await CallerAsync();
+        var device = await caller.ConfiguredAsync();
+        var late = await caller.SendAsync(device.Id, new OpenValve { Percent = 1 }, DeviceCommandLimits.ShortestExpiry);
+        caller.Time.Advance(DeviceCommandLimits.ShortestExpiry - TimeSpan.FromMilliseconds(900));
+
+        (await caller.TakeAsync(device.Id)).Command.Should().BeNull();
+
+        (await caller.StateAsync(late)).Should().Be(DeviceCommandState.Expired);
     }
 
     [Fact]

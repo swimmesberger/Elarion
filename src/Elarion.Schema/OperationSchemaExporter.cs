@@ -76,6 +76,7 @@ public static class OperationSchemaExporter {
             ClientCapabilities = options.ClientCapabilities ?? services.GetService<ClientCapabilityManifest>(),
             FeatureFlags = options.FeatureFlags ?? services.GetService<IFeatureFlagCatalog>(),
             PermissionCatalog = options.PermissionCatalog ?? services.GetService<IPermissionCatalog>(),
+            SnapshotSections = options.SnapshotSections ?? [.. services.GetServices<ClientSnapshotSection>()],
             ClientEventTopics = options.ClientEventTopics ?? services.GetService<ClientEventTopicManifest>(),
             ClientConstants = options.ClientConstants ?? services.GetService<IEnumerable<ModuleClientConstants>>()?.ToList(),
             HandlerTypes = options.HandlerTypes ?? ResolveHandlerTypes(registry, services)
@@ -201,7 +202,7 @@ public static class OperationSchemaExporter {
         if (BuildEndpointsNode(endpoints, options, valueOptions) is { } endpointsNode)
             schema["endpoints"] = endpointsNode;
 
-        var capabilities = BuildCapabilitiesNode(exportOptions);
+        var capabilities = BuildCapabilitiesNode(exportOptions, options);
         if (capabilities is not null) schema["capabilities"] = capabilities;
 
         var events = BuildEventsNode(exportOptions, options);
@@ -736,11 +737,15 @@ public static class OperationSchemaExporter {
 
     /// <summary>
     /// Builds the <c>capabilities</c> vocabulary block — module names with their client-exposed feature flags
-    /// (enabled modules only, matching the method gating), the structured permission catalog, and the role names —
+    /// (enabled modules only, matching the method gating), the structured permission catalog, the role names and the sections
+    /// of the capability snapshot —
     /// or <see langword="null"/> when nothing was supplied, keeping vocabulary-free schemas byte-identical. All
     /// collections are emitted in a deterministic ordinal order.
     /// </summary>
-    private static JsonObject? BuildCapabilitiesNode(OperationSchemaExportOptions? exportOptions) {
+    [RequiresUnreferencedCode(SchemaReflectionMessage)]
+    [RequiresDynamicCode(SchemaReflectionMessage)]
+    private static JsonObject? BuildCapabilitiesNode(
+        OperationSchemaExportOptions? exportOptions, JsonSerializerOptions options) {
         if (exportOptions is null) return null;
 
         var capabilities = new JsonObject();
@@ -813,6 +818,15 @@ public static class OperationSchemaExporter {
             }
 
             if (sets.Count > 0) capabilities["permissionSets"] = sets;
+        }
+
+        if (exportOptions is { Module: null, SnapshotSections: { Count: > 0 } declared }) {
+            var sections = new JsonObject();
+            foreach (var section in declared.OrderBy(static s => s.Name, StringComparer.Ordinal))
+                sections.Add(section.Name, BuildSchemaNode(
+                    section.PayloadType, options, SchemaDirection.Response, InjectReflectedResponseAnnotations));
+
+            capabilities["sections"] = sections;
         }
 
         return capabilities.Count > 0 ? capabilities : null;

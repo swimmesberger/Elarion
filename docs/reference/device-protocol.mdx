@@ -127,7 +127,11 @@ There is one command at a time; the next arrives after the outcome of this one.
 
 **The same command can arrive twice**, after a new link or a lost answer. Remember the id and the outcome of the last command, in
 memory that survives a restart when the command restarts the device. When the id is the one you know, do not run it again: report
-its outcome again. A device that restarted in the middle and does not know what became of it reports `failed`.
+its outcome again, or `running` while it still runs, because the first `running` may be what was lost. A device that restarted in
+the middle and does not know what became of it reports `failed`.
+
+By `POST`, an answer that has no room for both the configuration and the command leaves the command out. The answer of the next
+report has it.
 
 ## Install new software
 

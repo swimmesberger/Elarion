@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0115: Explained gates, bulk actions, notifications, query states and secrets"
 description: "The styled UI package shows an action somebody may not use together with the reason, gives a table's selection its actions, shows the shell's notifications, shows a query's states in one element, and takes and shows secrets."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-26T19:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0115: Explained gates, bulk actions, notifications, query states and secrets
 
