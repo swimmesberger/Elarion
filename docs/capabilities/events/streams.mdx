@@ -28,9 +28,11 @@ and per-key connections don't scale to a 100-symbol screen.
 | Invalidation hints ("re-query") | Any handler, any node, post-commit | [Client events](/docs/capabilities/events/client-events) |
 | Latest-wins live state | Live producer, versioned payload | Client events (payload tier + greeting) |
 | Every element, machine consumer | Any handler | [Integration events](/docs/capabilities/events/backends) |
-| Every element in order, completion, resume | One sequencer per key (a homed actor) | **Streams (this page)** |
+| Every element in order, resumable on any node and after a restart | Any handler that writes to the database | [A stream from a journal](/docs/capabilities/journals#reading-it-as-a-stream) |
+| Every element in order, completion, resume, too often for a write each | One sequencer per key (a homed actor) | **`StreamHub` (this page)** |
 
-No sequencer → no ordering source → not a stream. If latest-wins is enough, stay on the payload tier.
+No sequencer → no ordering source → not a stream. A journal is one too: it numbers what committed, so facts that are
+written anyway need no actor and no routing to its node. If latest-wins is enough, stay on the payload tier.
 
 `StreamHub` is not merely an SSE implementation. It is a shared, producer-owned sequence/replay/resume
 contract; use a cold [`IStreamHandler`](/docs/capabilities/transports/server-streaming) when one request
@@ -149,8 +151,9 @@ A stream needs its sequencer, so consumers must connect to the producer's node �
 topology already guarantees: put the streamed routes under the prefixes the
 [role-holder proxy](/docs/capabilities/hosting) (and later your identical ingress rule) sends to the
 actor home. `pg_notify` is deliberately not involved: it has no ordering across sessions and no replay —
-and no role, since one HTTP connection to the home is already reliable and ordered. Needing cross-node
-streams *without* home routing is the existing replace-the-seam/Orleans trigger, not a knob.
+and no role, since one HTTP connection to the home is already reliable and ordered. When the elements
+are facts that may cost a write each, a [stream from a journal](/docs/capabilities/journals#reading-it-as-a-stream) needs no
+home at all.
 
 `samples/LiveQuotes` ships both tiers side by side: the dashboard converges on conflated
 `market.quoteChanged` client events, while `curl -N /quotes/ELN/stream` tails every accepted tick in

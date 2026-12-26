@@ -165,7 +165,8 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   into an implicit balancer.
 - Client events are at-most-once, latest-wins re-query hints. Keep their payloads light and make clients
   converge by re-querying; they are not a durable event plane. Use an ordered stream only when losing a
-  message makes the consumer wrong and a single live sequencer exists for that key. If a missed update only
+  message makes the consumer wrong: from a journal when the items are committed facts, from an actor's `StreamHub`
+  when they come too often for a write each and a single live sequencer exists for that key. If a missed update only
   makes the consumer stale, use a client event instead.
 - Connection adapters own framing and transport lifecycle; codecs own protocol encoding/decoding. Socket-less
   simulated connections are first-class. Use the simulation package for gateway behavior tests; reserve real

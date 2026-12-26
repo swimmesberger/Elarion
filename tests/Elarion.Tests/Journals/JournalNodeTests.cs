@@ -324,4 +324,39 @@ public sealed class JournalTenantStoreTests(SqliteMigrationsFixture sqlite) : IC
         await using var acme = host.Enter("acme");
         Assert.Equal(1, (await acme.ServiceProvider.GetRequiredService<IJournalControl>().ListAsync(Ct)).Single(static info => info.Name == "order-paid").End);
     }
+
+    [Fact]
+    public async Task Spec0124_FR013_UnderAStorePerTenant_AStreamReadsTheCallersStore() {
+        var catalog = sqlite.CreateConnectionString();
+        var directory = Path.Combine(Path.GetTempPath(), "elarion_tenant_streams_" + Guid.CreateVersion7().ToString("N"));
+        await using var host = TenantHost.Create(services => {
+            services.AddElarionSqliteTenantStores(catalog, directory);
+            services.AddLogging();
+            JournalSetup.Add(services);
+        });
+        await host.MigrateAsync(Ct);
+        foreach (var tenant in new[] { "acme", "globex" }) await host.Stores.ProvisionAsync(tenant, cancellationToken: Ct);
+        string?[] callers = ["acme", "globex", null];
+        var streams = callers.Select(async tenant => {
+            await using var scope = tenant is null ? host.Services.CreateAsyncScope() : host.Enter(tenant);
+            var read = await scope.ServiceProvider.GetRequiredService<IJournalReader<OrderEntry>>().ReadAsync(new JournalReadOptions { Key = "same" }, Ct);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(30));
+            List<int> got = [];
+            await foreach (var item in read.Value.WithCancellation(limit.Token)) {
+                if (item.Value is null) await AppendAsync(tenant, callers.IndexOf(tenant) * 10);
+                else if (got.Count == 0) await AppendAsync(tenant, item.Value.Number + 1);
+                if (item.Value is { } entry) got.Add(entry.Number);
+                if (got.Count == 2) break;
+            }
+
+            return got;
+        }).ToArray();
+        Assert.Equal([[0, 1], [10, 11], [20, 21]], await Task.WhenAll(streams));
+
+        async Task AppendAsync(string? tenant, int number) {
+            await using var scope = tenant is null ? host.Services.CreateAsyncScope() : host.Enter(tenant);
+            await scope.ServiceProvider.GetRequiredService<IJournal<OrderEntry>>().AppendAsync(new OrderPaid("same", number), Ct);
+        }
+    }
 }

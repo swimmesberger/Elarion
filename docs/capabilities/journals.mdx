@@ -140,6 +140,66 @@ does not turn a whole journal into dead entries. A handler that knows how long t
 `AppError.RetryAfter(delay, reason)`: the entry stays where it is, its slice of the keys waits, and no attempt is used up.
 With `holdQueue: true` the whole consumer waits.
 
+## Reading it as a stream
+
+A browser or another caller that follows a journal is no consumer: it keeps its position itself.
+`IJournalReader<T>.ReadAsync` answers the entries after a position and goes on with what is appended. A
+[stream handler](/docs/capabilities/transports/server-streaming) decides who may read, and what of an entry leaves the
+server:
+
+```csharp
+[Operation]
+public sealed class WatchOrder(IJournalReader<OrderEntry> orders) : IStreamHandler<WatchOrder.Query, JournalItem<OrderUpdate>> {
+    public sealed record Query(Guid OrderId, long? After) : IQuery;
+
+    public ValueTask<Result<IAsyncEnumerable<JournalItem<OrderUpdate>>>> HandleAsync(Query query, CancellationToken ct) {
+        return orders.ReadAsync(new JournalReadOptions { Key = query.OrderId.ToString(), After = query.After }, ToUpdate, ct);
+    }
+
+    // An entry the browser has no use for is passed over.
+    private static OrderUpdate? ToUpdate(OrderEntry entry) => entry is OrderPaid ? new OrderUpdate("paid") : null;
+}
+
+public sealed record OrderUpdate(string State);
+```
+
+The module maps it as Server-Sent Events:
+
+```csharp
+endpoints.MapGet("orders/{orderId}/stream", static (Guid orderId) =>
+    ElarionHttpResults.ToJournalStreamResult<WatchOrder.Query, OrderUpdate>(after => new(orderId, after)));
+```
+
+Each event's `id:` is the entry's number. A browser that lost its connection sends the last one by itself, and goes on
+behind it on whatever node answers, also after a restart. `?after=` does the same by hand.
+
+```js
+function follow(id) {
+  const source = new EventSource(`/orders/${id}/stream`);
+  source.onopen = () => loadOrder(id);                         // the state; what follows it is in the stream
+  source.onmessage = (event) => apply(JSON.parse(event.data));
+  source.onerror = () => {
+    if (source.readyState === EventSource.CLOSED) setTimeout(() => follow(id), 5000);   // refused: start anew
+  };
+}
+```
+
+- **Where it starts.** Without a position the stream has what is appended after it was opened, so a browser opens it first
+  and loads the state then. An entry may be in both. `Start = JournalStart.Beginning` begins with the oldest entry that is
+  kept.
+- **A position that is lost.** When the entries behind it are gone, the call fails with a conflict,
+  `journal.position_lost`, and over HTTP with a 409. The browser loads the state and starts without a position. A browser
+  whose order is quiet does not get there while it is connected: the stream sends it the journal's position about once a
+  minute when other entries pass.
+- **Tenants.** The stream has the entries of the caller's tenant, in no tenant those of none.
+- **What it costs.** The streams of one journal on one node share one look for new entries, once a second and after each
+  append, and hold no database connection while they wait. A browser far behind reads its own pages. A node without
+  consumers serves streams too.
+
+Use it for facts a person follows: the course of an order, a log, a feed. Prices and progress that change many times a second
+do not belong in a table; they are a [`StreamHub`](/docs/capabilities/events/streams) or a
+[client event](/docs/capabilities/events/client-events).
+
 ## How long entries are kept
 
 `KeepDays` is seven unless the journal says otherwise, and `Elarion:Journals:ByName:{journal}:KeepDays` overrides it for a
@@ -169,8 +229,8 @@ To build a read model again, empty its table and call `ResetAsync` in one transa
 the consumer's private queue.
 
 - **Telemetry:** each call is a span `journal {consumer}`, under the trace that appended its entry or linked to those that
-  appended its batch. `elarion.journals.appended`, `.handled`, `.call.duration` and `.behind` are metrics by journal or
-  consumer. Watch `.behind`: a consumer that falls behind shows there first. Add `JournalTelemetry.ActivitySourceName` and
+  appended its batch. `elarion.journals.appended`, `.handled`, `.call.duration`, `.behind` and `.readers`, the open streams,
+  are metrics by journal or consumer. Watch `.behind`: a consumer that falls behind shows there first. Add `JournalTelemetry.ActivitySourceName` and
   `.MeterName` to the host's [telemetry](/docs/capabilities/telemetry).
 - **Nodes:** the keys of a journal are divided into 16 slices per consumer, and the nodes share the slices. A node that
   stops hands its slices over at once. Those of a node that died go to the others when its lease ends, after 30 seconds

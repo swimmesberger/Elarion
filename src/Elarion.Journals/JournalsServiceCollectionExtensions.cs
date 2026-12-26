@@ -17,7 +17,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>DI registration for the journals (ADR-0268).</summary>
 public static class JournalsServiceCollectionExtensions {
     /// <summary>
-    /// Registers <see cref="IJournal{T}"/>, <see cref="IJournalStore"/>, <see cref="IJournalControl"/>, the journals' tables as
+    /// Registers <see cref="IJournal{T}"/>, <see cref="IJournalReader{T}"/>, <see cref="IJournalStore"/>, <see cref="IJournalControl"/>, the journals' tables as
     /// a migration stream and, unless <see cref="JournalsOptions.RunWorker"/> is off, the worker that runs the consumers.
     /// </summary>
     /// <param name="services">The service collection.</param>
@@ -51,12 +51,14 @@ public static class JournalsServiceCollectionExtensions {
         services.AddSingleton<JournalDatabase>();
         services.AddSingleton<JournalWakeUp>();
         services.AddSingleton<JournalHints>();
+        services.AddSingleton<JournalFeeds>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IQueueHandlerSource, JournalPrivateQueues>());
         services.AddScoped<JournalCommitted>();
         services.AddScoped<SqlJournalStore>();
         services.AddScoped<IJournalStore>(static sp => sp.GetRequiredService<SqlJournalStore>());
         services.AddScoped<IJournalControl, SqlJournalControl>();
         services.AddScoped(typeof(IJournal<>), typeof(SqlJournal<>));
+        services.AddScoped(typeof(IJournalReader<>), typeof(SqlJournalReader<>));
         services.AddSingleton<IJournalTestSupport, JournalTestSupport>();
         StoreDatabase.AddStream(services, JournalsMigrations.Stream);
         services.AddCodeMigration<JournalTablesMigration>();

@@ -99,12 +99,17 @@ internal sealed class JournalWorker : BackgroundService {
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
-        if (_catalog.Consumers.Count == 0) return;
+        if (_catalog.Consumers.Count == 0 && (!_runs || _catalog.Journals.Count == 0)) return;
 
         using var loop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, _crash.Token);
         try {
             if (!_runs) {
                 await PrepareAsync(loop.Token).ConfigureAwait(false);
+                return;
+            }
+
+            if (_catalog.Consumers.Count == 0) {
+                await TendAsync(loop.Token).ConfigureAwait(false);
                 return;
             }
 
@@ -136,6 +141,19 @@ internal sealed class JournalWorker : BackgroundService {
             }
 
             await Task.Delay(_options.CurrentValue.PollingInterval * 5, ct).ConfigureAwait(false);
+        }
+    }
+
+    // Journals that are only read as streams still let their old entries go.
+    private async Task TendAsync(CancellationToken ct) {
+        while (true) {
+            await Task.Delay(JournalStoreWorker.UpkeepInterval, _time, ct).ConfigureAwait(false);
+            try {
+                await TidyAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested) {
+                _logger.LogError(ex, "The upkeep of the journals failed; the next round tries again.");
+            }
         }
     }
 

@@ -61,6 +61,7 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _queueAttribute;
     private readonly INamedTypeSymbol? _journalAttribute;
     private readonly INamedTypeSymbol? _journalEntryAttribute;
+    private readonly INamedTypeSymbol? _journalItem1;
     private readonly INamedTypeSymbol? _workflowAttribute;
     private readonly INamedTypeSymbol? _workflow1;
     private readonly INamedTypeSymbol? _signal1;
@@ -93,6 +94,7 @@ internal sealed class JsonMetadataPlanner {
         _queueAttribute = compilation.GetTypeByMetadataName(HandlerRegistrationGenerator.QueueAttributeMetadataName);
         _journalAttribute = compilation.GetTypeByMetadataName(JournalRegistrationGenerator.JournalAttributeMetadataName);
         _journalEntryAttribute = compilation.GetTypeByMetadataName(JournalRegistrationGenerator.EntryAttributeMetadataName);
+        _journalItem1 = compilation.GetTypeByMetadataName("Elarion.Abstractions.Journals.JournalItem`1");
         _workflowAttribute = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.WorkflowAttributeMetadataName);
         _workflow1 = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.WorkflowInterfaceMetadataName);
         _signal1 = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.SignalMetadataName);
@@ -185,7 +187,11 @@ internal sealed class JsonMetadataPlanner {
                                 yield return new Root(declared, "declared error", type, onTransport);
                 } else if (Is(contract.OriginalDefinition, _streamHandler2)) {
                     yield return new Root(contract.TypeArguments[0], "request", type, onTransport);
-                    yield return new Root(contract.TypeArguments[1], "item", type, onTransport);
+                    // A stream of a journal writes the value of each item (ADR-0268), and its number as the event's id.
+                    var item = contract.TypeArguments[1];
+                    yield return new Root(item is INamedTypeSymbol { TypeArguments.Length: 1 } numbered && Is(numbered.OriginalDefinition, _journalItem1)
+                        ? numbered.TypeArguments[0]
+                        : item, "item", type, onTransport);
                 }
             }
 

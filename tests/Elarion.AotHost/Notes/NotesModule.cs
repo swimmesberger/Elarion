@@ -4,15 +4,22 @@ using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Queues;
+using Elarion.AspNetCore;
 
 namespace Elarion.AotHost.Notes;
 
 /// <summary>
 /// A queue in a native binary: sent from a command, handled in batches, and what is dead by a handler of its own. What was
-/// printed goes to a journal, which another handler reads, and what was refused is published as an integration event.
+/// printed goes to a journal, which another handler reads and a stream follows, and what was refused is published as an
+/// integration event.
 /// </summary>
 [AppModule("Notes")]
-public static partial class NotesModule;
+public static partial class NotesModule {
+    public static void MapEndpoints(IEndpointRouteBuilder endpoints) {
+        endpoints.MapGet("notes/{text}/stream", static (string text) =>
+            ElarionHttpResults.ToJournalStreamResult<WatchNote.Query, NoteUpdate>(after => new WatchNote.Query(text, after)));
+    }
+}
 
 /// <summary>What the consumers did, for the script to ask.</summary>
 public sealed class PrintedNotes {
@@ -78,6 +85,20 @@ public sealed class PrintedNotesReader(PrintedNotes printed) : IHandler<Batch<No
     public ValueTask<Result> HandleAsync(Batch<NoteEntry> batch, CancellationToken ct) {
         foreach (var entry in batch.OfType<NotePrinted>()) printed.Add($"{entry.Text} x{entry.Copies}");
         return ValueTask.FromResult(Result.Success());
+    }
+}
+
+/// <summary>What a browser is told of a note.</summary>
+public sealed record NoteUpdate(int Copies);
+
+/// <summary>Follows the journal of what was printed.</summary>
+[Operation("notes.watch")]
+public sealed class WatchNote(IJournalReader<NoteEntry> journal) : IStreamHandler<WatchNote.Query, JournalItem<NoteUpdate>> {
+    public sealed record Query(string Text, long? After) : IQuery;
+
+    public ValueTask<Result<IAsyncEnumerable<JournalItem<NoteUpdate>>>> HandleAsync(Query query, CancellationToken ct) {
+        return journal.ReadAsync(new JournalReadOptions { Key = query.Text, After = query.After },
+            static entry => entry is NotePrinted printed ? new NoteUpdate(printed.Copies) : null, ct);
     }
 }
 

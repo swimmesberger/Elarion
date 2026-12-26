@@ -28,7 +28,7 @@ internal sealed class JournalStoreWorker {
     private const string LockWait = "100ms";
     // Positions that moved over entries of other slices only are written after so many polls' time.
     private const int PersistAfterPolls = 5;
-    private static readonly TimeSpan UpkeepInterval = TimeSpan.FromMinutes(1);
+    internal static readonly TimeSpan UpkeepInterval = TimeSpan.FromMinutes(1);
 
     private readonly StoreDialect _sql;
     private readonly JournalTables _tables;
@@ -810,7 +810,8 @@ internal sealed class JournalStoreWorker {
     private async Task<bool> TidyAsync(ISqlStatementSession tx, string name, JournalDescriptor? known, CancellationToken ct) {
         var steps = new JournalSteps(_sql, _tables, _catalog, Options, _time);
         if (_sql.IsPostgreSql) await tx.ExecuteAsync($"SELECT set_config('lock_timeout', {LockWait}, true)", ct).ConfigureAwait(false);
-        await steps.StepAsync(tx, name, ct).ConfigureAwait(false);
+        // A journal that nobody reads is numbered here alone, so its entries can go.
+        if ((await steps.StepAsync(tx, name, ct).ConfigureAwait(false)).More) return false;
         if (await steps.LockAsync(tx, name, ct).ConfigureAwait(false) is not { } journal) return true;
 
         if (known is not null && steps.KeepDaysOf(known) != journal.KeepDays) {

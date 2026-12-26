@@ -56,10 +56,18 @@ public static class JournalTelemetry {
     public static readonly Histogram<double> CallDuration = MeterInstance.CreateHistogram(
         "elarion.journals.call.duration", "s", "Duration of the calls of consumers", advice: DurationAdvice);
 
+    /// <summary>The streams this node serves, by journal.</summary>
+    public static readonly UpDownCounter<long> Readers = MeterInstance.CreateUpDownCounter<long>(
+        "elarion.journals.readers", "{stream}", "Open streams of a journal");
+
     /// <summary>How many entries of its journal lie between a consumer and the end, by consumer.</summary>
     public static readonly ObservableGauge<long> Behind = MeterInstance.CreateObservableGauge(
         "elarion.journals.behind", static () => BehindByWorker.Values.SelectMany(static counts => counts), "{entry}",
         "Entries between a consumer and the journal's end; every node reports the same number, so do not sum it across nodes");
+
+    internal static void Reads(string journal, int change) {
+        Readers.Add(change, new KeyValuePair<string, object?>(JournalTag, journal));
+    }
 
     internal static bool BehindObserved => Behind.Enabled;
 

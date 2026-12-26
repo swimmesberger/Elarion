@@ -306,7 +306,8 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   and shutdown passivations ignore retention — so still complete the hub in `OnDeactivateAsync`
   (re-activation = new hub = new sequence epoch). Serve it with `app.MapElarionStream<T>(route, (ctx, after) => …)` —
   SSE with `id:` = sequence, `Last-Event-ID`/`?after=` resume. Client events stay the default push tier;
-  a stream needs a single live producer per key (route it to the actor home).
+  a stream needs a single live producer per key (route it to the actor home). Facts that are written anyway need no actor:
+  read them from a journal.
 - **Data-rate shaping (ADR-0055)** — don't hand-roll batching/throttling between "samples arrive" and
   "database/UI consume": `Elarion.Buffering` (in `Elarion` core, BCL-only, no DI) ships
   `WriteBehindBuffer<T>` (`Add(item)`; flushes batches via your async delegate — naturally
@@ -786,7 +787,10 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   transaction, and gets the entries of a key in the order of their commits. `Start = JournalStart.Beginning` reads the
   past that is kept (`KeepDays`, 7 by default); `IJournalControl.ResetAsync` reads it again. A journal is no store: the
   tables stay the truth. Slow work per entry goes to a queue from the consumer. "Other modules may react" without order is
-  an integration event. In tests: `host.Journals.EntriesAsync<T>()` and `host.Journals.RunConsumersAsync()`, with
+  an integration event. A browser follows a journal through an `IStreamHandler<TQuery, JournalItem<TDto>>` that returns
+  `reader.ReadAsync(new JournalReadOptions { Key = …, After = query.After }, entry => dto or null, ct)`
+  (`IJournalReader<OrderEntry>`), mapped with `ElarionHttpResults.ToJournalStreamResult<TQuery, TDto>(after => new(…, after))`:
+  any node serves it, and `EventSource` resumes by itself. In tests: `host.Journals.EntriesAsync<T>()` and `host.Journals.RunConsumersAsync()`, with
   `Elarion:Journals:RunWorker` and `Elarion:Queues:RunWorker` off. See
   <https://elarion.wimmesberger.dev/docs/capabilities/journals>.
 - **Work on a clock is a schedule or a node timer, never `[ScheduledJob]`** (removed; a use fails the build). Work

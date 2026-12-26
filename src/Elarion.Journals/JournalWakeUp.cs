@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Data.Common;
+using System.Diagnostics;
 using Elarion.Sql;
 using Elarion.WorkerStores;
 using Microsoft.Extensions.Options;
@@ -7,12 +9,32 @@ namespace Elarion.Journals;
 
 /// <summary>Wakes this node's worker.</summary>
 internal sealed class JournalWakeUp : StoreSignal {
+    /// <summary>How long a node that streams a journal is remembered after it said so.</summary>
+    private static readonly TimeSpan WatchedFor = TimeSpan.FromSeconds(30);
+
+    private readonly ConcurrentDictionary<string, long> _watched = new(StringComparer.Ordinal);
     private volatile JournalWorker? _worker;
+    private volatile JournalFeeds? _feeds;
 
     /// <summary>The worker whose loop runs on this node, or <see langword="null"/>.</summary>
     public JournalWorker? Worker {
         get => _worker;
         set => _worker = value;
+    }
+
+    /// <summary>The streams of this node, once somebody read one.</summary>
+    public JournalFeeds? Feeds {
+        get => _feeds;
+        set => _feeds = value;
+    }
+
+    /// <summary>A node, maybe this one, streams a journal of the store, so it wants to hear of an append.</summary>
+    public void Watched(string store) {
+        _watched[store] = Stopwatch.GetTimestamp();
+    }
+
+    public bool IsWatched(string store) {
+        return _watched.TryGetValue(store, out var at) && Stopwatch.GetElapsedTime(at) < WatchedFor;
     }
 }
 
@@ -22,15 +44,19 @@ internal sealed class JournalHints(JournalWakeUp wakeUp, IOptionsMonitor<Journal
 
     // After the store's name: the workers of the store changed, or what an operator said of a consumer.
     private const string Changed = "!";
-    private const string Appended = "+";
+    public const string Appended = "+";
+
+    // A node streams a journal of the store.
+    public const string Watched = "?";
 
     private bool ReachesOthers => hints is not null && options.CurrentValue.WakeOtherNodes;
 
-    /// <summary>Entries were appended. The other nodes do not hear of it when they have no consumer.</summary>
+    /// <summary>Entries were appended. The other nodes do not hear of it when they have neither a consumer nor a stream.</summary>
     public void Committed(string store) {
         var worker = wakeUp.Worker;
         if (worker is not null) wakeUp.Signal(store);
-        if (ReachesOthers && worker?.IsAlone(store) != true) hints!.Send(Channel, store + Appended);
+        wakeUp.Feeds?.Signal(store);
+        if (ReachesOthers && (worker?.IsAlone(store) != true || wakeUp.IsWatched(store))) hints!.Send(Channel, store + Appended);
     }
 
     /// <summary>A worker came, went or let go of a slice, or an operator changed a consumer.</summary>
@@ -58,6 +84,11 @@ internal sealed class JournalHints(JournalWakeUp wakeUp, IOptionsMonitor<Journal
             if (name.Length == 0) return;
 
             var store = name[..^1];
+            if (name.EndsWith(Watched, StringComparison.Ordinal)) {
+                wakeUp.Watched(store);
+                return;
+            }
+
             if (name.EndsWith(Changed, StringComparison.Ordinal)) worker.Reassign(store);
             wakeUp.Signal(store);
         }

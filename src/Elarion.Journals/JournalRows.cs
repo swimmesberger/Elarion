@@ -107,6 +107,25 @@ internal sealed partial record LookRow {
     public required bool Waits { get; init; }
 }
 
+/// <summary>Where a journal ends.</summary>
+[SqlRecord]
+internal sealed partial record EndRow {
+    public required long LastNumber { get; init; }
+    public int? Part { get; init; }
+
+    /// <summary>Whether something waits for its number.</summary>
+    public required bool Waits { get; init; }
+}
+
+/// <summary>What a journal keeps.</summary>
+[SqlRecord]
+internal sealed partial record BoundsRow {
+    public required long LastNumber { get; init; }
+
+    /// <summary>The first number that is kept, or <see langword="null"/> when none is.</summary>
+    public long? FirstNumber { get; init; }
+}
+
 [SqlRecord]
 internal sealed partial record WorkerRow {
     public required Guid Id { get; init; }

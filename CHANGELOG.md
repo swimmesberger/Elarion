@@ -31,6 +31,13 @@ minor releases may include breaking changes.
   dropped by partition on PostgreSQL. Settings are in `Elarion:Journals`; `host.Journals` lists entries and runs consumers
   in tests; the build reports `ELJRN001` to `ELJRN005`. On PostgreSQL and SQLite, with and without EF Core, with a store
   per tenant and with Native AOT. See [Journals](https://elarion.wimmesberger.dev/docs/capabilities/journals).
+- **Streams from a journal** (`Elarion.Abstractions`, `Elarion.Journals`, `Elarion.AspNetCore`, spec 0124, ADR-0052).
+  `IJournalReader<T>.ReadAsync` answers the entries of a journal, or of one key of it, after a position and goes on with what is
+  appended. A stream handler returns them as `JournalItem<T>`, and `ElarionHttpResults.ToJournalStreamResult` serves them as
+  Server-Sent Events whose ids are the entries' numbers. So a browser goes on where it was on whatever node, also after a
+  restart, without an actor or a route to its node. A position whose entries are gone is a 409, `journal.position_lost`.
+  A journal without consumers now numbers its entries and lets the old ones go too. See
+  [Reading it as a stream](https://elarion.wimmesberger.dev/docs/capabilities/journals#reading-it-as-a-stream).
 - **A notification is sent per device, with a retry** (`Elarion.WebPush`, `Elarion.WebPush.Sql`, spec 0123).
   `IWebPushQueue.EnqueueToUsersAsync` writes one message for each device of the recipients in the caller's transaction. A
   device whose push service fails is tried again alone, at the time the service names, until the notification's time to live

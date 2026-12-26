@@ -53,6 +53,19 @@ public sealed class OrderPaidMail(JournalScript script, IMessageContext message,
     }
 }
 
+public sealed record OrderUpdate(int Paid);
+
+/// <summary>Follows what was paid of one order.</summary>
+[Operation("journal-tests.watch-order")]
+public sealed class WatchOrder(IJournalReader<OrderEntry> orders) : IStreamHandler<WatchOrder.Query, JournalItem<OrderUpdate>> {
+    public sealed record Query(string Order, long? After) : IQuery;
+
+    public ValueTask<Result<IAsyncEnumerable<JournalItem<OrderUpdate>>>> HandleAsync(Query query, CancellationToken ct) {
+        return orders.ReadAsync(new JournalReadOptions { Key = query.Order, After = query.After },
+            static entry => entry is OrderPaid paid ? new OrderUpdate(paid.Number) : null, ct);
+    }
+}
+
 /// <summary>A journal of one type, which is its own entry, without a key.</summary>
 [Journal("notes")]
 public sealed record NoteEntry(string Text, int Number);

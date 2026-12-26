@@ -201,5 +201,10 @@ done
 equal "the queue's messages, by way of the journal" '[true,"one x2","two x2"]' \
   "$(jq -c '[(.[0] | test("^failed after 1: .*nothing to print$")), .[1], .[2]]' "$work/body")"
 
+# The journal as a stream of events, for a browser that has a position and gets the entries of one key behind it.
+curl -sN --max-time 3 "${person[@]}" "$base/notes/two/stream?after=0" >"$work/events" || true
+grep -q '^data: {"copies":2}$' "$work/events" || fail "the stream of the journal: $(head -c 2000 "$work/events")"
+call 409 GET "/notes/two/stream?after=99" "${person[@]}"
+
 if grep -E '^(fail|crit):|Exception' "$log" >/dev/null; then fail "the binary logged an error"; fi
 echo "Elarion.AotHost smoke test passed against $binary"
