@@ -28,6 +28,12 @@ public sealed class DevicesPackageDefaults : IElarionPackageDefaults {
     private static readonly Func<IServiceProvider, IDevices> Missing =
         static _ => throw new InvalidOperationException(MissingStore);
 
+    private static readonly Func<IServiceProvider, IDeviceConfigurations> MissingConfigurations =
+        static _ => throw new InvalidOperationException(MissingStore);
+
+    private static readonly Func<IServiceProvider, IDeviceCommands> MissingCommands =
+        static _ => throw new InvalidOperationException(MissingStore);
+
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
@@ -38,14 +44,20 @@ public sealed class DevicesPackageDefaults : IElarionPackageDefaults {
             return;
 
         services.TryAddScoped(Missing);
-        services.TryAddScoped<IDeviceConfigurations>(static _ => throw new InvalidOperationException(MissingStore));
-        services.TryAddScoped<IDeviceCommands>(static _ => throw new InvalidOperationException(MissingStore));
+        services.TryAddScoped(MissingConfigurations);
+        services.TryAddScoped(MissingCommands);
         services.AddElarionAuditing();
-        elarion.CheckAtStart(_ => ReferenceEquals(
-            services.LastOrDefault(static descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == typeof(IDevices))
-                ?.ImplementationFactory, Missing)
+        // Each by itself: an application that brings its own IDevices has not brought the other two.
+        elarion.CheckAtStart(_ => IsMissing<IDevices>(services, Missing)
+                                  || IsMissing<IDeviceConfigurations>(services, MissingConfigurations)
+                                  || IsMissing<IDeviceCommands>(services, MissingCommands)
             ? MissingStore
             : null);
+    }
+
+    private static bool IsMissing<TService>(IServiceCollection services, Func<IServiceProvider, TService> standIn) {
+        return ReferenceEquals(services.LastOrDefault(static descriptor =>
+            !descriptor.IsKeyedService && descriptor.ServiceType == typeof(TService))?.ImplementationFactory, standIn);
     }
 
     // Looked up by its registration, which the host may add after AddElarion.

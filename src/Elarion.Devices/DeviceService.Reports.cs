@@ -65,7 +65,7 @@ internal sealed partial class DeviceService {
 
         using var inTenant = TenantLabel.Enter(services, device.TenantId);
         if (await ReportConfigurationAsync(device, report.Configuration, now, cancellationToken).ConfigureAwait(false) is { } failure)
-            await work.AddHistoryAsync([failure], cancellationToken).ConfigureAwait(false);
+            drafts.Add(failure);
         drafts.AddRange(await NewEntriesAsync(work, deviceId, report.Entries, now, cancellationToken).ConfigureAwait(false));
         var dropped = drafts.Count == 0
             ? 0
@@ -192,8 +192,9 @@ internal sealed partial class DeviceService {
         List<DeviceHistoryDraft> drafts, DateTimeOffset now, CancellationToken cancellationToken) {
         var recent = await work.ListRecentHistoryAsync(deviceId, now - TimeSpan.FromHours(1), RecentEntries, cancellationToken)
             .ConfigureAwait(false);
+        // What a device says is what it can repeat without end, whoever the entry is by.
         var reported = recent.Count(static entry => entry.Source == DeviceHistorySource.Device
-                                                    || entry.Kind == DeviceHistoryKinds.Restarted);
+                                                    || entry.Kind is DeviceHistoryKinds.Restarted or DeviceHistoryKinds.ConfigurationFailed);
         var room = Math.Max(0, DeviceHistoryLimits.EntriesPerHour - reported);
         var kept = drafts.Take(room).ToList();
         if (kept.Count < drafts.Count && !recent.Any(static entry => entry is {
@@ -243,10 +244,12 @@ internal sealed partial class DeviceService {
         if (report.Uptime is { } uptime && (uptime < TimeSpan.Zero || uptime > LongestUptime))
             return DeviceErrors.ReportInvalid("The uptime of a device report is not negative and at most 100 years.");
 
-        if (report.Configuration is { } configuration && (configuration.Applied < 0 || configuration.Failed < 1
+        if (report.Configuration is { } configuration && (configuration.Applied is < 0 or > DeviceConfigurationLimits.MaxVersion
+                                                          || configuration.Failed is < 1 or > DeviceConfigurationLimits.MaxVersion
                                                           || !Fits(configuration.Error, DeviceConfigurationLimits.MaxErrorLength)))
             return DeviceErrors.ReportInvalid(
-                "A configuration version is not negative, one that failed is at least 1, and its error at most 500 characters.");
+                "A configuration version is not negative and at most 2^53 - 1, one that failed is at least 1, and its error at "
+                + "most 500 characters.");
         if (report.Command is { } command) {
             if (command.State is not (DeviceCommandState.Running or DeviceCommandState.Succeeded or DeviceCommandState.Failed))
                 return DeviceErrors.ReportInvalid("A device reports a command as Running, Succeeded or Failed.");

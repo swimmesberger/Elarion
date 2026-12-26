@@ -20,6 +20,9 @@ internal sealed class DeviceOpenWorkReader(
     /// <summary>When a source that failed is asked again.</summary>
     internal static readonly TimeSpan SourceRetry = TimeSpan.FromSeconds(30);
 
+    // A device is told in whole seconds how long it may still start a command; with less than one it could only drop it.
+    private static readonly TimeSpan ShortestRest = TimeSpan.FromSeconds(1);
+
     // Another node may end or send the same command in between; then the row is read again.
     private const int Attempts = 10;
 
@@ -59,7 +62,8 @@ internal sealed class DeviceOpenWorkReader(
             if (next is null || attempt == Attempts) return (configuration, null, null);
 
             var now = DeviceTimes.Now(time);
-            if (now >= next.OverdueAt) {
+            if (now >= next.OverdueAt
+                || (next.State == DeviceCommandState.Waiting && next.ExpiresAt - now < ShortestRest)) {
                 await store.EndCommandAsync(next.Id, deviceId, DeviceCommandState.Expired, null, null, now, false,
                     cancellationToken).ConfigureAwait(false);
                 continue;

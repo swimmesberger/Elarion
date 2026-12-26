@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+* **Update**: [spec 0121](../specs/0121-device-protocol.md) refuses a configuration version above 2^53 - 1, lets a command expire after five seconds at the earliest, and does not send one in its last second.
 * **Update**: [spec 0120](../specs/0120-device-registry.md) counts an uptime that got shorter as a restart, so a device that starts again every few seconds is seen; its [plan](../specs/0120-device-registry.plan.md) lists the tests as they are.
 
 ## 2026-12-26
