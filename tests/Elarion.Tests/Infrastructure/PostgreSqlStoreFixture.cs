@@ -94,13 +94,18 @@ public abstract class PostgreSqlStoreFixture : IAsyncLifetime {
     /// <summary>
     /// Another node of <paramref name="host"/>'s deployment: a host of the same kind with services of its own on the
     /// same, already migrated database, reached directly or <paramref name="through"/> a forwarder that counts its
-    /// traffic. The caller disposes it.
+    /// traffic. With a <paramref name="poolSize"/> it has so many connections and waits three seconds for one. The caller
+    /// disposes it.
     /// </summary>
     public StoreTestHost CreatePeer(
         StoreTestHost host,
         Action<IServiceCollection>? configure = null,
-        CountingForwarder? through = null) {
-        return new StoreTestHost(host.Kind, through?.ConnectionString ?? host.ConnectionString, services => {
+        CountingForwarder? through = null,
+        int? poolSize = null) {
+        var connectionString = through?.ConnectionString ?? host.ConnectionString;
+        if (poolSize is { } size)
+            connectionString = new NpgsqlConnectionStringBuilder(connectionString) { MaxPoolSize = size, Timeout = 3 }.ConnectionString;
+        return new StoreTestHost(host.Kind, connectionString, services => {
             AddStore(services);
             configure?.Invoke(services);
         });

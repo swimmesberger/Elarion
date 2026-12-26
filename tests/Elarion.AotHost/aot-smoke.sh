@@ -240,6 +240,26 @@ for _ in $(seq 1 50); do grep -q Blocked "$work/events" && break; sleep 0.1; don
 grep -q "\"id\":\"$device_id\",\"state\":\"Blocked\"" "$work/events" || fail "devices.changed: $(cat "$work/events")"
 call 403 GET /whoami -H "Authorization: Bearer $device_id.$device_token"
 
+# A device that holds a link: the binary plays it with the .NET client. It is told its settings and to water, and that it is blocked.
+call 200 POST /devices "${person[@]}" "${as_json[@]}" --data '{"name":"South 1"}'
+linked_id=$(json .id)
+"$binary" device "$base/device" "$(json .code)" "$work/device.json" >"$work/device.log" 2>&1 &
+device_pid=$!
+pids+=("$device_pid")
+for _ in $(seq 1 100); do grep -q waters "$work/device.log" && break; sleep 0.1; done
+equal "the settings over the link" "waters 90 seconds" "$(cat "$work/device.log")"
+call 200 POST /devices/water "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$linked_id" '{id: $id, seconds: 45}')"
+watering=$(jq -r . "$work/body")
+for _ in $(seq 1 100); do
+  curl -sS -o "$work/body" "$base/devices/watered?command=$watering" "${person[@]}"
+  [[ $(json .litres) == 4.5 ]] && break
+  sleep 0.1
+done
+equal "the watering over the link" 4.5 "$(json .litres)"
+call 200 POST /rpc/devices.block "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$linked_id" '{id: $id}')"
+for _ in $(seq 1 100); do kill -0 "$device_pid" 2>/dev/null || break; sleep 0.1; done
+equal "the end of the blocked device" Blocked "$(tail -1 "$work/device.log")"
+
 # A staged upload in three parts, 5 MiB in all and so several content rows, completed with the SHA-256 of the whole; then
 # the package's download endpoint, whole, in part and with HEAD.
 openssl rand -out "$work/package" 5242880

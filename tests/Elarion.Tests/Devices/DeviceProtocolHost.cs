@@ -31,15 +31,19 @@ internal sealed class DeviceProtocolHost(WebApplication app) : IAsyncDisposable 
 
     public IServiceProvider Services => app.Services;
 
-    public TestServer Server { get; } = app.GetTestServer();
+    public TestServer Server => app.GetTestServer();
 
-    public HttpClient Client { get; } = app.GetTestClient();
+    /// <summary>Where it listens when it was started over the network.</summary>
+    public Uri Address => new(app.Urls.Single());
+
+    public HttpClient Client => field ??= app.GetTestClient();
 
     /// <summary>Whoever calls <c>greenhouse.whoami</c>, the application's operation on connections, is answered its id.</summary>
     public static async Task<DeviceProtocolHost> StartAsync(Action<IServiceCollection>? services = null,
-        Action<ElarionDeviceProtocolOptions>? configure = null) {
+        Action<ElarionDeviceProtocolOptions>? configure = null, bool overTheNetwork = false) {
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
-        builder.WebHost.UseTestServer();
+        if (overTheNetwork) builder.WebHost.UseKestrelCore().UseUrls("http://127.0.0.1:0");
+        else builder.WebHost.UseTestServer();
         builder.Services.AddRouting();
         builder.Services.AddLogging();
         builder.Services.AddSingleton<TimeProvider>(DeviceClock.Create());
@@ -109,7 +113,6 @@ internal sealed class DeviceProtocolHost(WebApplication app) : IAsyncDisposable 
     }
 
     public async ValueTask DisposeAsync() {
-        Client.Dispose();
         await app.DisposeAsync();
     }
 

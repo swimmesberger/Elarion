@@ -581,6 +581,8 @@ internal sealed class ValveSettingsSource(ValveContents contents, IServiceProvid
     }
 }
 
+// Web: the .NET client uses this context as it is, and the wire is camel case.
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(ValveState))]
 [JsonSerializable(typeof(OtherState))]
 [JsonSerializable(typeof(ValveSettings))]
