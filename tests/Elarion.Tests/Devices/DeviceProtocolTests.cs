@@ -36,7 +36,7 @@ public sealed class DeviceProtocolTests {
         }
 
         known["<device>"] = device.Id;
-        using var socket = vector.OverALink ? await host.ConnectAsync(bearer) : null;
+        var socket = vector.OverALink ? await host.ConnectAsync(bearer) : null;
         JsonNode? answer = null;
         foreach (var step in vector.Steps)
             switch (step) {
@@ -49,6 +49,10 @@ public sealed class DeviceProtocolTests {
                     caller.Contents.Set(device.Id, step.Text!);
                     (await caller.Configurations.ChangedAsync(device.Id, Ct)).IsSuccess.Should().BeTrue();
                     break;
+                case { When: "break" }:
+                    socket!.Dispose();
+                    socket = await host.ConnectAsync(bearer);
+                    break;
                 case { From: "device" } when socket is not null:
                     await socket.SendAsync(DeviceVectors.Fill(step.Message!, known));
                     break;
@@ -59,6 +63,8 @@ public sealed class DeviceProtocolTests {
                     DeviceVectors.Check(step.Message!, socket is null ? answer : await socket.ReceiveAsync(), known);
                     break;
             }
+
+        socket?.Dispose();
     }
 
     // FR-024, FR-025.
@@ -197,6 +203,25 @@ public sealed class DeviceProtocolTests {
         hello["time"]!.GetValue<long>().Should().Be(caller.Time.GetUtcNow().ToUnixTimeMilliseconds());
         (await host.CallAsync(Hello, $"Bearer {limited.Device.Id}.{limited.Token}"))["result"]!["reportSeconds"]!
             .GetValue<int>().Should().Be(60);
+    }
+
+    // FR-036: a device has no room for more than it was told. The command follows with the next answer.
+    [Fact]
+    public async Task AnAnswer_IsNeverLargerThanTheDeviceWasTold() {
+        await using var host = await DeviceProtocolHost.StartAsync();
+        var (device, bearer) = await host.PairAsync();
+        await using var caller = new DeviceCaller(host.Services);
+        caller.Contents.Set(device.Id, new string('x', DeviceConfigurationLimits.MaxBytes - 100));
+        var command = await caller.SendAsync(device.Id, new OpenValve { Note = new string('y', DeviceCommandLimits.MaxBytes - 100) });
+
+        var hello = await host.CallAsync("""{"jsonrpc":"2.0","id":1,"method":"devices.hello","params":{}}""", bearer);
+        hello.ToJsonString().Length.Should().BeLessThanOrEqualTo(hello["result"]!["maxMessageBytes"]!.GetValue<int>());
+        hello["result"]!["configuration"].Should().NotBeNull();
+        hello["result"]!["command"].Should().BeNull();
+
+        var report = await host.CallAsync(
+            """{"jsonrpc":"2.0","id":2,"method":"devices.report","params":{"configuration":{"version":1}}}""", bearer);
+        report["result"]!["command"]!["id"]!.GetValue<string>().Should().Be(command.ToString());
     }
 
     // FR-036.
