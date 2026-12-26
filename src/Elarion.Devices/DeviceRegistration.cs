@@ -45,7 +45,7 @@ internal static class DeviceRegistration {
         services.RemoveAll<IDeviceCommands>();
         services.AddScoped<IDeviceCommands, DeviceCommandService>();
         services.TryAddScoped<DeviceOpenWorkReader>();
-        services.TryAddSingleton<DeviceCommandCatalog>();
+        AddDeclarations(services);
         services.TryAddSingleton<DeviceLinkWakes>();
         services.TryAddSingleton<DeviceLinks>();
         services.TryAddSingleton<IDeviceLinks>(static provider => provider.GetRequiredService<DeviceLinks>());
@@ -53,8 +53,6 @@ internal static class DeviceRegistration {
             static provider => provider.GetRequiredService<DeviceLinks>()));
         services.TryAddSingleton<DeviceContacts>();
         services.TryAddSingleton<DeviceChangeFeed>();
-        services.TryAddSingleton<DeviceKinds>(static provider => new DeviceKinds(
-            provider.GetServices<DeviceKindDescriptor>(), provider.GetService<IConfiguration>()));
         services.TryAddSingleton<HmacChallengeVerifier>(static provider => new HmacChallengeVerifier(
             provider.GetRequiredService<IDeviceCredentials>(), provider.GetService<ClaimsCurrentUserOptions>(),
             provider.GetService<TenantScopingOptions>()) {
@@ -63,6 +61,13 @@ internal static class DeviceRegistration {
         services.TryAddSingleton<DevicePresenceService>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, DevicePresenceService>(
             static provider => provider.GetRequiredService<DevicePresenceService>()));
+    }
+
+    /// <summary>What the application's modules declare: device kinds and commands. It needs no store.</summary>
+    public static void AddDeclarations(IServiceCollection services) {
+        services.TryAddSingleton<DeviceCommandCatalog>();
+        services.TryAddSingleton<DeviceKinds>(static provider => new DeviceKinds(
+            provider.GetServices<DeviceKindDescriptor>(), provider.GetService<IConfiguration>()));
     }
 
     /// <summary>The options an earlier call registered, or null.</summary>

@@ -35,7 +35,7 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
     private const string Viewer = "viewer";
 
     private static readonly string[] Reads = [
-        DevicesModule.List, DevicesModule.Get, DevicesModule.History, DevicesModule.ListCommands
+        DevicesModule.List, DevicesModule.Get, DevicesModule.History, DevicesModule.Kinds, DevicesModule.ListCommands
     ];
 
     private static readonly string[] Changes = [
@@ -121,6 +121,23 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
             .HaveCount(8).And.OnlyContain(record => record.ResourceId == created.Id && record.Module == "Devices");
         records.SelectMany(static record => record.Details.Values.Concat(record.Changes.Select(static change => change.ToString())))
             .Should().NotContain(text => text.Contains(code.Code));
+    }
+
+    // Spec 0130, FR-001.
+    [Fact]
+    public async Task TheKinds_AreThoseTheApplicationDeclares_WithTheirLimitAndTheirCommands() {
+        await using var host = await HostAsync();
+
+        var kinds = (await OkAsync<ListDeviceKinds, DeviceKindList>(host, new ListDeviceKinds())).Kinds;
+
+        kinds.Select(static kind => kind.Name).Should().BeInAscendingOrder(StringComparer.Ordinal);
+        var configured = kinds.Single(static kind => kind.Name == DeviceKindsUnderTest.Configured);
+        configured.IsConfigured.Should().BeTrue();
+        configured.Commands.Should().Contain(["blink", "open"]).And.BeInAscendingOrder(StringComparer.Ordinal);
+        var limited = kinds.Single(static kind => kind.Name == DeviceKindsUnderTest.Limited);
+        limited.OfflineAfter.Should().NotBeNull();
+        limited.IsConfigured.Should().BeFalse();
+        limited.Commands.Should().BeEmpty();
     }
 
     [Fact]
@@ -214,6 +231,7 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
             await KindAsync<ListDevices, DevicePage>(new ListDevices()),
             await KindAsync<GetDevice, DeviceDetails>(new GetDevice { Id = id }),
             await KindAsync<GetDeviceHistory, DeviceHistoryPage>(new GetDeviceHistory { Id = id }),
+            await KindAsync<ListDeviceKinds, DeviceKindList>(new ListDeviceKinds()),
             await KindAsync<CreateDevice, Device>(new CreateDevice { Kind = "k", Name = "n" }),
             await KindAsync<RenameDevice, Device>(new RenameDevice { Id = id, Name = "n" }),
             await KindAsync<AssignDeviceKind, Device>(new AssignDeviceKind { Id = id, Kind = "k" }),

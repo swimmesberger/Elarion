@@ -2,6 +2,7 @@
 
 ## 2026-12-26
 
+* **Update**: [Devices](capabilities/devices.mdx) shows the operator's page and how an application adds what it knows about a kind; the [direction page](devices.md) says that five slices are built.
 * **Update**: [Devices](capabilities/devices.mdx) says how a device is written in .NET and how many links one node holds, as measured; [the direction page](devices.md) says that slices 1 to 4 are built
 * **Update**: the [device protocol](reference/device-protocol.mdx) is published, with test vectors, and [devices](capabilities/devices.mdx) says how a host serves it
 * **Update**: [Devices](capabilities/devices.mdx) describes the configuration and the commands of a device, and how one that polls or stays connected is told; the attribute, diagnostic and package pages follow

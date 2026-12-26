@@ -493,6 +493,7 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
 | `devices.list` | The devices by kind, state, presence, software version and text, at most 100 a page | both |
 | `devices.get` | One device, with its newest status as the JSON it reported and the versions of its configuration | both |
 | `devices.history` | What happened to it, newest first | both |
+| `devices.kinds` | The kinds you [declared](#declare-a-kind), with how long each may be silent and the names of its commands | both |
 | `devices.commands.list` | The commands sent to it with their outcome, newest first | both |
 | `devices.commands.cancel` | Cancels a command that waits | `devices:operate` |
 | `devices.create`, `.rename`, `.assignKind` | Creates a device; changes its name; sets the kind of one that [needs it](#upgrade-from-pairing-without-devices) | `devices:operate` |
@@ -513,6 +514,75 @@ with `Modules:Devices:Enabled`; the operations and the client event are gone, an
 
 ```csharp
 [assembly: SwitchableModules("Devices")]
+```
+
+### The page
+
+The package carries a page for operators, as the module's [UI package](/docs/concepts/frontend-modules/packaged-ui-modules)
+inside the NuGet package: the devices with their filter, and one device with its status, the state of its configuration, its
+commands, its history and its pairing. The application mounts it in its own shell:
+
+```tsx title="app.tsx"
+import {routes as devices} from "@swimmesberger/elarion-devices"
+
+const routeTree = rootRoute.addChildren([
+  // … the application's routes
+  ...devices(rootRoute),         // below /devices; a second argument names another path
+])
+```
+
+```ts title="labels.ts"
+import {labels as devicesLabels} from "@swimmesberger/elarion-devices"
+
+export const labels = createLabels({
+  ...devicesLabels,
+  "devices.nav.devices": "Valves",   // the application's own text replaces a label
+})
+```
+
+| Route | Shows | Needs |
+| --- | --- | --- |
+| `/devices` | The devices by kind, state, presence, software version and text; creates one | `devices.list` |
+| `/devices/$deviceId` | One device, and what the operator may do with it | `devices.get` |
+
+- **A control is offered only to a user who holds the permission of its operation**, and a part of the page only to one who may
+  read it. The operations check the permissions themselves.
+- **Pairing** shows the code, the same as a QR code, and until when it works. When the device has paired the page says so by
+  itself, and the code is gone. It is kept nowhere: whoever closes the dialog issues another one.
+- **The page follows `devices.changed`** when the host maps the client-event endpoint and the shell has the events client
+  (`createShell({ …, events })`). Without, it reads again after its own changes and on its refresh button, and asks for the
+  device every few seconds only while a pairing code is shown.
+- **It sends no command.** What one does is for a permission of yours; put the button on the panel of the kind.
+
+#### Show what you know about a kind
+
+Without your help the page shows a status as the names and values the device reported. A module of the application adds what it
+knows at one extension point, and its contribution shows for that kind alone:
+
+```ts title="greenhouse/module.ts"
+import {lazy} from "react"
+import {contribute, defineModule} from "@swimmesberger/elarion-contributions"
+import {deviceKinds} from "@swimmesberger/elarion-devices"
+
+export const manifest = defineModule({
+  name: "Greenhouse",
+  contributes: [
+    contribute(deviceKinds, [{
+      id: "greenhouse.valve",
+      kind: "greenhouse.valve",                       // as [DeviceKind] names it
+      label: "greenhouse.valve.name",                 // a label, instead of the name of the kind
+      panel: lazy(() => import("./ValvePanel.js")),   // in the place of the reported status
+      pairingText: ({code}) => `http://192.168.4.1/?code=${code}`,   // what the QR code holds, instead of the code
+    }]),
+  ],
+})
+```
+
+```tsx title="greenhouse/ValvePanel.tsx"
+export default function ValvePanel({device, status}: DevicePanelProps) {
+  const valve = status as ValveStatus | undefined          // undefined before the first report
+  return <><Moisture percent={valve?.moisture}/><WaterButton deviceId={device.id}/></>
+}
 ```
 
 ### Follow the changes

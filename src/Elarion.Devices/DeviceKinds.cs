@@ -44,6 +44,9 @@ internal sealed class DeviceKinds {
     /// <summary>The names of <see cref="Limits"/>.</summary>
     public string[] LimitedKinds { get; }
 
+    /// <summary>The kinds the application declares, by name.</summary>
+    public IEnumerable<DeviceKindDescriptor> Declared => _declared.Values.OrderBy(static kind => kind.Name, StringComparer.Ordinal);
+
     public DeviceKindDescriptor? Find(string kind) {
         return _declared.GetValueOrDefault(kind);
     }

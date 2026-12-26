@@ -40,6 +40,7 @@ public sealed class DevicesPackageDefaults : IElarionPackageDefaults {
         services.TryAddScoped(Missing);
         services.TryAddScoped<IDeviceConfigurations>(static _ => throw new InvalidOperationException(MissingStore));
         services.TryAddScoped<IDeviceCommands>(static _ => throw new InvalidOperationException(MissingStore));
+        DeviceRegistration.AddDeclarations(services);
         services.AddElarionAuditing();
         elarion.CheckAtStart(_ => ReferenceEquals(
             services.LastOrDefault(static descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == typeof(IDevices))
