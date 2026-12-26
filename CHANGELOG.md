@@ -1758,6 +1758,11 @@ minor releases may include breaking changes.
   it now closes when the promise succeeds. What users must do: return nothing from `onConfirm` where the dialog should not
   wait. Tests that press an option of a per-item `DecisionDialog` find it as a `radio` in the group named by its item, not as
   a `button`.
+- **A command form's validation messages are written for people** (`elarion-ui-headless`, `elarion-ui`, spec 0119): "Fill this
+  in." and "Use at most 200 characters." instead of "Too small: expected string to have >=1 characters". The texts are labels
+  under `elarion.validation.` with the limit as a parameter in the shell's locale, so an application translates or overrides
+  them with `createLabels`. A validation attribute's own `ErrorMessage` still wins. `createForm` takes `labels` and
+  `validateWithSchema` a third argument for the same texts outside a command form.
 - **A session section has its type in the client** (`Elarion`, `Elarion.Schema`, `elarion-client-generator`, spec 0119,
   ADR-0274) **[BREAKING]**. The exported schema lists each section of the capability snapshot with the JSON schema of its
   payload, `proxyIdentity` included, and the generated client types `getSection` with it. The wire does not change.

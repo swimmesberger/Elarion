@@ -1,8 +1,10 @@
 // Client validation and required marks from the generated request schema. The generated Zod schemas implement
 // Standard Schema (https://standardschema.dev), so validation goes through its one `validate` function and the
-// package depends on no schema library. Paths use the server's notation of ValidationErrorData.fieldErrors
+// package depends on no schema library; validation.ts words what a Zod schema reports. Paths use the server's notation of ValidationErrorData.fieldErrors
 // ("address.street", "items[1].name"; "" for the params object itself), so a client failure and a server
 // validation error land on the same field.
+import type {Labels} from "./labels.js"
+import {isWordedSchema, wordedIssues} from "./validation.js"
 
 /** The part of the Standard Schema interface this package reads. */
 export interface StandardSchemaLike {
@@ -54,8 +56,12 @@ export function issuesToFieldErrors(issues: readonly StandardIssue[]): FieldErro
   return Object.fromEntries(errors)
 }
 
-/** Validates `value` against `schema`: no errors is `{}`. */
-export async function validateWithSchema(schema: StandardSchemaLike, value: unknown): Promise<FieldErrors> {
+/**
+ * Validates `value` against `schema`: no errors is `{}`. With `labels`, the messages of a generated schema are the texts
+ * under `elarion.validation.`; without, and for a schema of another library, they are the schema's own.
+ */
+export async function validateWithSchema(schema: StandardSchemaLike, value: unknown, labels?: Labels): Promise<FieldErrors> {
+  if (labels !== undefined && isWordedSchema(schema)) return issuesToFieldErrors(await wordedIssues(schema, value, labels))
   const result = await schema["~standard"].validate(value)
   return result.issues === undefined ? {} : issuesToFieldErrors(result.issues)
 }

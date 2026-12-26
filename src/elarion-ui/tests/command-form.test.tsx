@@ -50,6 +50,9 @@ describe("CommandForm", () => {
     await userEvent.click(screen.getByRole("button", {name: "Create"}))
     await waitFor(() => expect(screen.getByLabelText(/Number/).getAttribute("aria-invalid")).toBe("true"))
     expect(screen.getByLabelText(/Amount/).getAttribute("aria-invalid")).toBe("true")
+    // Spec 0119: a text for the person, not the validation library's.
+    const message = document.getElementById(screen.getByLabelText(/Number/).getAttribute("aria-describedby") ?? "")
+    expect(message?.textContent).toBe("Fill this in.")
     expect(calls.filter((call) => call.method === "invoices.create")).toHaveLength(0)
   })
 
