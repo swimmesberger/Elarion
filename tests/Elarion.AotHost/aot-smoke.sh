@@ -159,6 +159,32 @@ equal "the repeated pairing" "$device_id" "$(json .id)"
 call 200 GET /whoami -H "Authorization: Bearer $device_id.$device_token"
 equal "the device" "[\"$device_id\",\"greenhouse.valve\",[\"device\",\"device:greenhouse.valve\"]]" \
   "$(jq -c '[.userId, .deviceKind, .roles]' "$work/body")"
+# It reports how it is; marked offline, its next contact brings it back, and the package's event reaches this host's
+# consumer over the outbox.
+device=(-H "Authorization: Bearer $device_id.$device_token")
+call 200 POST /devices/report "${device[@]}" "${as_json[@]}" \
+  --data '{"softwareVersion":"2.4.1","status":{"open":true,"battery":0.5},"entry":"sensor.failed"}'
+call 200 GET "/devices/show?id=$device_id" "${person[@]}"
+equal "the device's report" '["2.4.1",{"open":true,"battery":0.5},["sensor.failed","paired","created"]]' \
+  "$(jq -c '[.softwareVersion, .status, .history]' "$work/body")"
+for _ in $(seq 1 60); do # its first contact is written within seconds
+  call 200 GET "/devices/show?id=$device_id" "${person[@]}"
+  [[ $(json .presence) == Online ]] && break
+  sleep 0.5
+done
+equal "the device's presence" Online "$(json .presence)"
+call 200 POST /devices/silence "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$device_id" '{id: $id}')"
+equal "the marked devices" 1 "$(cat "$work/body")"
+call 200 GET "/devices/show?id=$device_id" "${person[@]}"
+equal "the silent device's presence" Offline "$(json .presence)"
+call 200 GET /whoami "${device[@]}"
+for _ in $(seq 1 100); do # a contact of a device that was heard moments ago is written with the others, within 30 seconds
+  call 200 GET "/devices/show?id=$device_id" "${person[@]}"
+  [[ $(json .cameBack) == true ]] && break
+  sleep 0.5
+done
+equal "the device that came back" '["Online",true,"online"]' "$(jq -c '[.presence, .cameBack, .history[0]]' "$work/body")"
+
 call 401 GET /whoami -H "Authorization: Bearer $device_id.${device_token}x"
 [[ $(header WWW-Authenticate) == 'Bearer error="invalid_token"' ]] || fail "the challenge of a refused device token: $(header WWW-Authenticate)"
 curl -fsS -X POST "$base/devices/block" "${person[@]}" "${as_json[@]}" \

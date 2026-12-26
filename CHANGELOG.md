@@ -17,6 +17,14 @@ minor releases may include breaking changes.
   that is already a device is refused, and the operator reads which one it is, or issues a code with `AdoptKnownHardware`
   that pairs it as that device. Handlers read the calling device with `ICurrentUser.GetDeviceId()` and `GetDeviceKind()`,
   and permissions can be granted to its roles, `device` and `device:{kind}`.
+- **What a device last said, and whether it is still there** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`, spec 0112,
+  ADR-0270). `[DeviceKind("greenhouse.valve", OfflineAfter = "3m")]` on a class that implements `IDeviceKind<TStatus>` declares
+  a kind of device, the type of its status and how long it may be silent. `IDevices.ReportAsync` takes the versions a device runs, its
+  uptime, its status and what happened to it; `GetStatusAsync<TStatus>` and `ListHistoryAsync` read them back. `Device` has
+  `LastSeenAt` and `Presence`, and a device that is silent for too long is marked offline once, with the integration events
+  `DeviceWentOffline` and `DeviceCameBack`. An outage of the server marks nobody. The list also narrows by presence,
+  software version and a text. During a rolling deployment a node of the earlier version notes no contacts, so a device that
+  moves to one can be marked offline until that node is gone.
 - **A device signs in on every endpoint** (`Elarion.Devices.AspNetCore`, new, spec 0111, ADR-0269): `AddElarionDevices()` is
   the authentication scheme for `Authorization: Bearer {deviceId}.{token}`, on operations, uploads, downloads and WebSocket
   upgrades. It leaves other bearer credentials to other schemes, and `ForwardWithoutCredentialTo` lets people and devices call the
@@ -1731,7 +1739,8 @@ minor releases may include breaking changes.
 - **The connection contracts say how a connection ended** (spec 0110, ADR-0268) **[BREAKING]**. Write instead:
   `IClientConnectionProtocol.OnClosedAsync(connection, ClientConnectionEnd end, ct)` for `(connection, Exception? reason, ct)`,
   where `end.Failure` is the former `reason`; `IClientConnectionObserver.OnDisconnectedAsync(connection, end, ct)`;
-  `IClientConnectionRegistry.UnregisterAsync(id, end, ct)`. A sink of your own implements `CloseAsync`.
+  `IClientConnectionRegistry.UnregisterAsync(id, end, ct)`. A sink of your own implements `CloseAsync`, and `LastHeardAt`: when
+  the server last had a sign of the client (spec 0112).
   `WebSocketClientConnection.CloseAsync(ct)` and `TcpClientConnection.CloseAsync()` are now `CloseAsync(reason, ct)`.
   An `IClientConnectionRegistry` of your own implements `RegisterAsync(connection, ClientConnectionRegistration, ct)`. In
   tests, `SimulatedClientConnection.Close()` is `CloseAsync()`, and `AwaitableConnectionObserver.Disconnected` completes with

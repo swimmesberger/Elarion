@@ -141,8 +141,8 @@ History:
   of at most 4 KB. An entry that breaks these limits MUST fail the report with `device.report_invalid`.
 - FR-027: An entry's kind MUST NOT need a declaration, so that newer firmware can send one the server does not know.
 - FR-028: An entry with a `Key` the device chose, at most 64 characters, MUST be stored once per device and key.
-- FR-029: Of the entries a device sends, at most 100 an hour MUST be stored. Beyond that the report MUST succeed and say how
-  many were dropped, and the history MUST have one entry per hour that says so.
+- FR-029: A device's reports MUST add at most 100 entries an hour, those of FR-025 included. Beyond that the report MUST
+  succeed and say how many of the device's entries were dropped, and the history MUST have one entry per hour that says so.
 - FR-030: Entries MUST be deleted after 90 days, or the time the host sets, without the application doing anything.
 - FR-031: `IDevices.ListHistoryAsync` MUST return a device's entries, newest first, in pages.
 

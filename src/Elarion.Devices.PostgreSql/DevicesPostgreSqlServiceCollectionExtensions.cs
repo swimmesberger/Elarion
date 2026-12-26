@@ -39,6 +39,7 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
         DeviceRegistration.AddCore(services, configure);
         services.AddScoped<IDeviceStore, PostgreSqlDeviceStore>();
         services.AddSingleton<IDeviceCredentialStore, PostgreSqlDeviceCredentialStore>();
+        services.AddSingleton<IDevicePresenceStore, PostgreSqlDevicePresenceStore>();
         services.TryAddSingleton<DeviceKeyCiphers>();
         services.TryAddScoped<DeviceChangeNotice>();
 
@@ -46,6 +47,7 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
         services.AddCodeMigration<DeviceIdentityTablesMigration>();
         services.AddCodeMigration<DeviceKeyProtectionMigration>();
         services.AddCodeMigration<DevicesTableMigration>();
+        services.AddCodeMigration<DeviceStatusTablesMigration>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, DeviceKeyProtectionStart>());
         // One object: what it checks at an interval and what it checks when a device connects are the same thing.
         services.TryAddSingleton<DeviceConnectionGuard>();

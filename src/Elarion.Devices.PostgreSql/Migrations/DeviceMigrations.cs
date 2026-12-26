@@ -148,3 +148,63 @@ internal sealed class DevicesTableMigration : ICodeMigration {
         await context.ExecuteSqlAsync(DeviceAdoption.EveryIssuedDevice, cancellationToken).ConfigureAwait(false);
     }
 }
+
+/// <summary>
+/// Version 4 of the device stream (spec 0112, ADR-0270): the contacts and reports of devices, and their history. It adds no
+/// rows, so nobody knows whether a device is there until its next contact.
+/// </summary>
+internal sealed class DeviceStatusTablesMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "4";
+
+    /// <inheritdoc />
+    public string Description => "Create the tables of device status and history";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion device store");
+        // No index has last_seen_at or offline_since: with room in each page the frequent update then touches no index.
+        // The documents are json, not jsonb: a device may send a \u0000, which jsonb refuses.
+        return context.ExecuteSqlAsync(
+            """
+            CREATE TABLE elarion_device_status (
+                device_id character varying(128) NOT NULL,
+                last_seen_at timestamp with time zone,
+                watched_from timestamp with time zone,
+                offline_since timestamp with time zone,
+                software_version character varying(64),
+                hardware_model character varying(64),
+                protocol_version character varying(64),
+                started_at timestamp with time zone,
+                restart_reason character varying(200),
+                uptime_at timestamp with time zone,
+                status json,
+                status_at timestamp with time zone,
+                CONSTRAINT "PK_elarion_device_status" PRIMARY KEY (device_id),
+                CONSTRAINT "FK_elarion_device_status_device_id" FOREIGN KEY (device_id)
+                    REFERENCES elarion_devices (device_id) ON DELETE CASCADE
+            ) WITH (fillfactor = 70);
+
+            CREATE TABLE elarion_device_history (
+                id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
+                device_id character varying(128) NOT NULL,
+                source smallint NOT NULL,
+                kind character varying(64) NOT NULL,
+                at timestamp with time zone NOT NULL,
+                device_at timestamp with time zone,
+                message character varying(500),
+                data json,
+                entry_key character varying(64),
+                CONSTRAINT "PK_elarion_device_history" PRIMARY KEY (id),
+                CONSTRAINT "FK_elarion_device_history_device_id" FOREIGN KEY (device_id)
+                    REFERENCES elarion_devices (device_id) ON DELETE CASCADE
+            );
+            CREATE INDEX "IX_elarion_device_history_device_id_id" ON elarion_device_history (device_id, id DESC);
+            CREATE INDEX "IX_elarion_device_history_at" ON elarion_device_history (at);
+            CREATE UNIQUE INDEX "UX_elarion_device_history_entry_key"
+                ON elarion_device_history (device_id, entry_key) WHERE entry_key IS NOT NULL;
+            """,
+            cancellationToken);
+    }
+}

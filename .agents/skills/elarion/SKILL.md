@@ -430,6 +430,12 @@ was lost. `device.hardware_known` means the chip is already another device; the 
 `.AddElarionDevices(o => o.ForwardWithoutCredentialTo = …)` (`Elarion.Devices.AspNetCore`) signs it in on operations, uploads and
 WebSocket upgrades alike, beside cookies and API tokens; rate-limit by `DeviceRateLimit.PartitionKey(context)`.
 Blocking, retiring or pairing a device again ends its open connections on every node as `Revoked`; do not close them yourself.
+Don't keep a "last seen", a status or an error log of a device in a table of yours, and write no timer that looks for silence
+(ADR-0270): declare `[DeviceKind("greenhouse.valve", OfflineAfter = "3m")] class Valve : IDeviceKind<ValveStatus>;`, let your
+operation call `ReportAsync(user.GetDeviceId()!, new DeviceReport { SoftwareVersion, Uptime, RestartReason, Status, Entries })`,
+and read `Device.Presence`, `LastSeenAt`, `GetStatusAsync<ValveStatus>(id)` and `ListHistoryAsync(id)`. Consume
+`DeviceWentOffline` and `DeviceCameBack` with `[ConsumeEvent]` to tell somebody. Every signed-in request is a contact; on a
+WebSocket set `KeepAliveTimeout`, or a device that sends nothing counts as silent.
 Only a device that must not send
 its secret (no TLS) gets a device key: set `AllowDeviceKeys`, reference `Elarion.DataProtection` and call
 `AddElarionColumnProtection()` with a persisted key ring, pair with `DeviceCredentialKind.Key`, and check it in the socket

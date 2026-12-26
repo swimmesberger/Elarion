@@ -141,7 +141,7 @@ internal static class TcpConnectionRunner {
                 stream, framer, sendBufferBytes, maxOutboundMessageBytes, maxPendingSends,
                 identity.ConnectionId, transportTag, lifetime, sendTimeout, timeProvider);
             lifetime.AttachWriter(writer);
-            var connection = new TcpClientConnection(identity, writer, lifetime, defaultInvokeTimeout);
+            var connection = new TcpClientConnection(identity, writer, lifetime, defaultInvokeTimeout, timeProvider);
             connection.AttachProtocol(session.CreateProtocol(connection));
 
             var registration = new ClientConnectionRegistration {
@@ -387,6 +387,8 @@ internal static class TcpConnectionRunner {
                 : await reader.ReadAsync(lifetime.ReceiveToken);
             // A message that was already buffered when the connection began to close is dropped with the rest.
             if (message is null || lifetime.CloseRequested) return;
+
+            connection.Heard();
 
             // Bytes are bytes on TCP: every message is a raw slice on the binary leg; a text protocol's
             // codec decodes it — the string is paid for only where it is wanted.

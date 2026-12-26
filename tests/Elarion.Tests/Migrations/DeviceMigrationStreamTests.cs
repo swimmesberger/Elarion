@@ -59,14 +59,16 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
         applied.Select(result => (result.Step.Stream, result.Step.Version, result.Outcome))
             .Should().Equal(("Elarion.Devices", "1", MigrationOutcome.Applied),
                 ("Elarion.Devices", "2", MigrationOutcome.Applied),
-                ("Elarion.Devices", "3", MigrationOutcome.Applied));
+                ("Elarion.Devices", "3", MigrationOutcome.Applied),
+                ("Elarion.Devices", "4", MigrationOutcome.Applied));
         (await ScalarAsync<long>(connectionString,
                 "SELECT count(*) FROM information_schema.tables "
-                + "WHERE table_name IN ('elarion_devices', 'elarion_device_keys', 'elarion_device_pairing_codes')"))
-            .Should().Be(3);
+                + "WHERE table_name IN ('elarion_devices', 'elarion_device_keys', 'elarion_device_pairing_codes', "
+                + "'elarion_device_status', 'elarion_device_history')"))
+            .Should().Be(5);
         (await ScalarAsync<string>(connectionString,
                 "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_devices_schema_history"))
-            .Should().Be("1,2,3");
+            .Should().Be("1,2,3,4");
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_schema_history")).Should().Be(0);
     }
 
@@ -110,7 +112,7 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
         }
 
         await using var host = BuildHost(connectionString);
-        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(3);
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(4);
 
         // No second copy of an index the EF Core model created, and the one version 3 adds.
         (await ScalarAsync<long>(connectionString,
@@ -135,12 +137,13 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
         await IssueAsAnOlderNodeAsync(connectionString, "PENDING2", "waiting");
         await IssueAsAnOlderNodeAsync(connectionString, "ROTATE22", "meter-1");
         await using var host = BuildHost(connectionString, protector);
-        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().ContainSingle();
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(2);
         await using var caller = new DeviceCaller(host);
 
         var devices = (await caller.Devices.ListAsync(cancellationToken: Ct)).Items;
         devices.Should().HaveCount(21).And.OnlyContain(static device =>
-            device.NeedsKind && device.Kind == Device.UnassignedKind && device.Name == device.Id);
+            device.NeedsKind && device.Kind == Device.UnassignedKind && device.Name == device.Id
+            && device.LastSeenAt == null && device.Presence == DevicePresence.Unknown); // spec 0112, FR-040
         devices.Where(static device => device.State == DeviceState.Pending).Should().ContainSingle()
             .Which.Id.Should().Be("waiting");
         foreach (var (id, key) in keys) (await caller.SignsInWithKeyAsync(id, key)).Should().BeTrue();
@@ -196,12 +199,13 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
             await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
         }
 
-        await ExecuteAsync(connectionString, "DROP TABLE elarion_devices");
+        await ExecuteAsync(connectionString,
+            "DROP TABLE elarion_device_status, elarion_device_history, elarion_devices");
         await ExecuteAsync(connectionString, """
             ALTER TABLE elarion_device_pairing_codes
                 DROP COLUMN adopt, DROP COLUMN used_token_hash, DROP COLUMN paired_device_id, DROP COLUMN repeat_until
             """);
-        await ExecuteAsync(connectionString, "DELETE FROM elarion_devices_schema_history WHERE version = '3'");
+        await ExecuteAsync(connectionString, "DELETE FROM elarion_devices_schema_history WHERE version IN ('3', '4')");
         return connectionString;
     }
 

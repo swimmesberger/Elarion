@@ -15,11 +15,14 @@ The plan for [spec 0112](0112-device-registry.md). The decisions and the rejecte
 - `Elarion.Devices`: `IDeviceKind<TStatus>`, `[DeviceKind]`, the report and history records, the two events, the in-memory
   store, and the module with its operations. The operations need `IDevices` only, so they run on either store. The package
   gains `Elarion.ClientEvents` and, as a build tool, `Elarion.Generators`, as `Elarion.Jobs` has them.
-- `Elarion.Devices.PostgreSql`: the tables, `DeviceContactWriter`, `DeviceSilenceCheck`, the purge.
+- `Elarion.Devices` also holds `DevicePresenceService`, the one hosted service that writes contacts, looks for silence and purges
+  the history. It knows no database: `IDevicePresenceStore` has one implementation per store, so the rules of FR-008 to FR-014
+  are the same on both.
+- `Elarion.Devices.PostgreSql`: the tables and its `IDevicePresenceStore`.
 - `Elarion.Devices.AspNetCore`: nothing new. A contact by token is noted where the credential is checked, so a credential
   checked without the scheme counts as well.
 - `Elarion.Connections` and its adapters: `LastHeardAt`.
-- `Elarion.Generators`: device kinds, with diagnostics `ELDEV001` and following.
+- `Elarion.Generators`: device kinds, with the diagnostic `ELDEV001`, whose message names the reason.
 - `ClientEventFeed` moves from `Elarion.Jobs` to `src/Shared`, because the module needs the same window and limits.
 
 ## Tables
@@ -37,9 +40,8 @@ CREATE TABLE elarion_device_status (
     protocol_version varchar(64),
     started_at       timestamptz,
     restart_reason   varchar(200),
-    reported_at      timestamptz,
     uptime_at        timestamptz,                    -- when the last report with an uptime arrived
-    status           jsonb,
+    status           json,                           -- not jsonb, which refuses the \u0000 a device may send
     status_at        timestamptz
 ) WITH (fillfactor = 70);
 
@@ -71,8 +73,8 @@ moves to an old one can be marked offline until the old node is gone. The change
 
 - `DeviceContacts`, a singleton: device id → time heard, and the time written last. `VerifyTokenAsync` and the HMAC verifier
   note a contact after a credential matched an `Active` device; `ReportAsync` and pairing note one as well.
-- `DeviceContactWriter`, a hosted service, writes what is due: every 30 seconds, and within one second when a device
-  has a contact that this node has not written for longer than that. Before each write it adds `LastHeardAt` of every connection
+- `DevicePresenceService` looks every two seconds and writes what is due: every 25 seconds everything, and at once a device whose
+  last written contact is older than 30 seconds. Before each write it adds `LastHeardAt` of every connection
   whose principal is a device, so no message has to be noted by itself.
 - One statement per write, over `unnest` of ids and times:
   1. lock the rows in the order of their ids with `FOR UPDATE SKIP LOCKED`, insert the missing ones,
@@ -84,7 +86,7 @@ moves to an old one can be marked offline until the old node is gone. The change
 
 ## Silence
 
-`DeviceSilenceCheck` runs on each node every 30 seconds, over the kinds that have a limit:
+The same service checks after each full write, over the kinds that have a limit:
 
 ```sql
 UPDATE elarion_device_status s SET offline_since = $now
@@ -96,18 +98,19 @@ RETURNING …
 ```
 
 - The limit it passes is `OfflineAfter` plus 40 seconds: the 30 of the batch, and ten for a slow write and clocks that differ.
-  With the interval of 30 seconds this stays inside the 90 of FR-011.
+  With the interval of 25 seconds this stays inside the 90 of FR-011.
 - PostgreSQL evaluates the condition again on a row another transaction changed meanwhile, so a contact that commits first
   wins, and two nodes mark a device once.
 - **FR-012**: the node keeps the time since when it could listen: its start, or the first write that worked after one that
   failed. A kind is passed only when that is longer ago than the same limit, the 40 seconds included, so that a first contact
-  in the last moment is written before anybody judges. The writer writes at least every 30 seconds,
-  an empty write being a `SELECT 1`, so a lost database is noticed when no device is connected.
+  in the last moment is written before anybody judges. The check itself runs with no kind while none is due, so a lost
+  database is noticed when no device is connected.
 - **Events**: `IIntegrationEventBus` is resolved as an optional service in the scope of the device's tenant. On one database
   the bus writes in this transaction. Under a store per tenant the check only reads what is due, and then for each active
-  tenant publishes in the tenant's store, commits, and marks the devices in the catalog (FR-041).
-- Until now no package publishes an integration event. That the two event types reach a `[ConsumeEvent]` of an application,
-  under Native AOT too, is the first thing to try in pull request 2. The pull request that delivers events as jobs
+  tenant publishes in the tenant's store, commits, and marks the devices in the catalog (FR-041). A device without a tenant
+  has no store to publish in and is marked without an event.
+- Until now no package published an integration event. The generated JSON metadata of a module has the events the module
+  declares, so `Elarion.Devices` contributes a JSON context with its two; `Elarion.AotHost` proves the way over the outbox. The pull request that delivers events as jobs
   (swimmesberger/Elarion#351) changes the package that delivers, not the bus, so either order works.
 
 ## Connections
@@ -118,8 +121,8 @@ aborts it when a ping stayed unanswered. The adapters write one `long` per messa
 
 ## Reports
 
-- One round trip: the row is locked, the entries are counted and written, and the facts are updated in one statement batch
-  (ADR-0263).
+- The row is locked, the entries are counted and written, and the facts are updated, in the caller's transaction. That is a few
+  round trips: what a statement writes depends on what the one before read, so a statement batch (ADR-0263) does not fit.
 - The status is serialized with the JSON contracts of the host, by the type the kind declares; the kind's generated
   registration carries it.
 - **Restart** (FR-025): `started = now - uptime`. It is one when `started` is later than `uptime_at` and more than ten seconds
@@ -170,10 +173,9 @@ Times are driven by the test clock, which never shows whole microseconds.
 
 ## Order
 
-1. `LastHeardAt`, the tables, contacts, presence without events, `Device` and `DeviceQuery` (FR-004 to FR-015, FR-032, FR-040).
-2. Device kinds, the events (FR-001 to FR-003, FR-016, FR-017, FR-041).
-3. Reports and history (FR-018 to FR-031).
-4. The module and its client event (FR-033 to FR-039).
+1. `LastHeardAt`, device kinds, the tables, contacts, presence with its events, reports and history (FR-001 to FR-032, FR-040 to
+   FR-042). They share the two tables and one migration, so they are one pull request.
+2. The module and its client event (FR-033 to FR-039).
 
 Each is a pull request that can ship alone. The in-memory store follows in each (FR-042).
 

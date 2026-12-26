@@ -2,6 +2,7 @@
 
 ## 2026-12-26
 
+* **Update**: [Devices](capabilities/devices.mdx) describes device kinds, reports, presence, history and finding devices (spec 0112, first pull request); [ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md) is what it rests on.
 * **Update**: approved [spec 0112](../specs/0112-device-registry.md) and accepted [ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md)
 * **Creation**: the draft [spec 0112](../specs/0112-device-registry.md) with its plan and the proposed [ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md): last contact, presence, reports, history and the operations on devices. [Devices](devices.md) no longer computes presence at each read, because after an outage of the server the whole fleet would look dead
 * **Update**: [ADR-0254](decisions/0254-postgresql-blob-content-is-stored-in-rows-of-a-fixed-size.md) says that a streaming read takes the metadata on the connection it reads the content on: taken on the scope's session, a download held one connection while it waited for another, and enough downloads at once waited for each other

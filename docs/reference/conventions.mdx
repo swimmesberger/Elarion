@@ -154,7 +154,8 @@ validation metadata, node timers, event consumers, and other generated module co
   {ModuleType}ElarionModuleServices` with `ConfigureDefaultServices(IServiceCollection)` that calls one
   `static partial void` hook per category (`AddHandlers`, `AddStreamHandlers`, `AddServices`,
   `AddVariantServices`, `AddValidators`, `AddNodeTimers`, `AddEventConsumers`, `AddAuthorizationPolicies`,
-  `AddPermissions`, `AddModuleApi`, `AddActors`, `AddClientEvents`, `AddJsonTypeInfoResolver`).
+  `AddPermissions`, `AddModuleApi`, `AddActors`, `AddClientEvents`, `AddJsonTypeInfoResolver`,
+  `AddSettingDefinitions`, `AddDeviceKinds`).
 - Each category generator contributes a filler partial implementing its hook; unimplemented hooks elide to
   no-ops, so a module pays nothing for categories it does not use.
 - The generated host bootstrapper calls `{Module}.ConfigureDefaultServices(services)` gated by

@@ -19,6 +19,8 @@
 
   <ItemGroup>
     <!-- The job store provides the completion seam the generated pipeline calls (ADR-0221). -->
+    <!-- The duration format of a device kind's OfflineAfter. -->
+    <InternalsVisibleTo Include="Elarion.Devices"/>
     <InternalsVisibleTo Include="Elarion.Jobs"/>
     <InternalsVisibleTo Include="Elarion.Messaging.InMemory"/>
     <!-- The loop across tenants refuses to run inside a schedule's job in a tenant's store (spec 0069, FR-023). -->

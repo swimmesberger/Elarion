@@ -386,6 +386,17 @@ See [Proxy identity](/docs/capabilities/proxy-identity).
 
 See [Current user](/docs/capabilities/current-user).
 
+## Devices
+
+One section per [device kind](/docs/capabilities/devices#declare-a-kind), whether an application declares it or not:
+
+| Key | Default |
+| --- | --- |
+| `Elarion:Devices:Kinds:{kind}:OfflineAfter` | what `[DeviceKind]` declares, or none: `s`, `m`, `h` or `d` after a number, or `TimeSpan` text, from one minute to 90 days |
+
+The rest are options of `AddElarionPostgreSqlDevices(options => …)`: `CodeTimeToLive` (`10 minutes`), `AllowDeviceKeys` (`false`), and `HistoryRetention`
+(`90 days`).
+
 ## Authorization messages (options, not config)
 
 `UseAuthorization(o => …)` in `builder.AddElarion(…)` registers `AuthorizationOptions`, the grants included, as a
@@ -609,7 +620,7 @@ overrides come from the session's `Settings` returning `WebSocketConnectionSetti
 | `HandshakeTimeout` | `10 seconds` |
 | `CloseTimeout` | `3 seconds` (how long a closing connection may take before the socket is aborted; must be positive and finite) |
 | `SingleConnectionPerPrincipal` | `false` (a new connection of a principal ends its older one on this endpoint of this node) |
-| `KeepAliveInterval` | `null` (the server's default ping interval) |
+| `KeepAliveInterval` | `null` (the server's default ping interval; `30 seconds` when `KeepAliveTimeout` is set) |
 | `KeepAliveTimeout` | `null` (how long a ping may stay unanswered before the connection ends with a failure) |
 | `MaxPendingSends` | `256` (admitted sends per connection, the one in progress included; at capacity a send throws `ClientConnectionSendQueueFullException`) |
 | `SendTimeout` | `30 seconds` (how long the client may take to accept one send before the connection ends) |
