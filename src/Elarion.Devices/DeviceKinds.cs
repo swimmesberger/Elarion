@@ -30,7 +30,8 @@ internal sealed class DeviceKinds {
 
         foreach (var section in configuration?.GetSection(Section).GetChildren() ?? [])
             if (section["OfflineAfter"] is { Length: > 0 } text)
-                limits[section.Key] = ReadLimit(section.Path, text);
+                // The keys of a configuration have no case, and a kind is lowercase.
+                limits[section.Key.ToLowerInvariant()] = ReadLimit(section.Path, text);
 
         _declared = kinds.ToFrozenDictionary(StringComparer.Ordinal);
         _limits = limits.ToFrozenDictionary(StringComparer.Ordinal);

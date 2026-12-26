@@ -4,6 +4,7 @@ import {jsonSchemaToTypeScript} from './json-schema-to-ts.js'
 import {jsonSchemaToZod} from './json-schema-to-zod.js'
 import {collectFilePaths, collectUploadPaths, stripNullable, type SchemaContext} from './json-schema.js'
 import {generateHttpClientSource} from './http-client-source.js'
+import {generateModuleClientSource} from './module-client-source.js'
 import {
   generateRpcClientSource,
   moduleSpecifier,
@@ -29,6 +30,7 @@ const DEFAULT_CLIENT_FILE = 'rpc-client.ts'
 const DEFAULT_SESSION_CLIENT_FILE = 'session-client.ts'
 const DEFAULT_SESSION_OPERATION = 'elarion.session'
 const DEFAULT_START_ADAPTER_FILE = 'start-adapter.ts'
+const DEFAULT_MODULE_CLIENT_FILE = 'module-client.ts'
 const DEFAULT_EVENTS_CLIENT_FILE = 'events-client.ts'
 const DEFAULT_HTTP_CLIENT_FILE = 'http-client.ts'
 const DEFAULT_VOCABULARY_FILE = 'vocabulary.ts'
@@ -343,12 +345,17 @@ export function generateRpcClientFiles(
   const sessionOperationName = options.sessionOperationName ?? DEFAULT_SESSION_OPERATION
   const sessionClientFileName = options.sessionClientFileName ?? DEFAULT_SESSION_CLIENT_FILE
   const hasSession = Object.prototype.hasOwnProperty.call(schema.methods, sessionOperationName)
+  const sectionTypes = Object.entries(schema.capabilities?.sections ?? {}).map(([name, section]) => [
+    name,
+    jsonSchemaToTypeScript(stripNullable(section), createContext(section, `capabilities.sections.${name}`), 1),
+  ] as const)
   const sessionClientSource = hasSession
     ? generateSessionClientSource({
       generatedBy,
       sourceLabel,
       operationName: sessionOperationName,
       capabilities: schema.capabilities,
+      sectionTypes,
     })
     : undefined
 
@@ -373,10 +380,22 @@ export function generateRpcClientFiles(
 
   // The framework adapter (ADR-boundary: kept opt-in so the core client stays framework-neutral) is emitted only
   // when a framework is requested, so an unopted schema produces byte-identical output.
-  const frameworkAdapterFileName = options.frameworkAdapterFileName ?? DEFAULT_START_ADAPTER_FILE
-  const frameworkAdapterSource = options.framework === 'tanstack-start'
-    ? generateStartAdapterSource({generatedBy, sourceLabel, clientFileName})
-    : undefined
+  const frameworkAdapterFileName = options.frameworkAdapterFileName
+    ?? (options.framework === 'elarion-ui' ? DEFAULT_MODULE_CLIENT_FILE : DEFAULT_START_ADAPTER_FILE)
+  const schemasSource = schemasLines.join('\n')
+  let frameworkAdapterSource: string | undefined
+  if (options.framework === 'tanstack-start') {
+    frameworkAdapterSource = generateStartAdapterSource({generatedBy, sourceLabel, clientFileName})
+  } else if (options.framework === 'elarion-ui') {
+    if (schema.module === undefined) {
+      throw new Error(
+        "--framework elarion-ui writes the client hook of a module's UI package, and this schema names no module. "
+        + "Export the module's own schema, or bind a host's client with defineElarionClient.")
+    }
+    frameworkAdapterSource = generateModuleClientSource({
+      generatedBy, sourceLabel, module: schema.module, typesFileName, schemasFileName, clientFileName, schemasSource, clientSource,
+    })
+  }
 
   // The sources import each other with `.js` specifiers; `importExtension: 'ts'` names the `.ts` files instead.
   const withImports = (source: string): string =>
@@ -390,7 +409,7 @@ export function generateRpcClientFiles(
     schemasFileName,
     clientFileName,
     typesSource: withImports(typesLines.join('\n')),
-    schemasSource: withImports(schemasLines.join('\n')),
+    schemasSource: withImports(schemasSource),
     clientSource: withImports(clientSource),
     sessionClientFileName: sessionClientSource === undefined ? undefined : sessionClientFileName,
     sessionClientSource: withOptionalImports(sessionClientSource),

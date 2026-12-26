@@ -260,7 +260,8 @@ report; for any other the call fails with `device.state`. A text that is too lon
 Each of these is a contact: pairing, a request it signs in for, a report, a message on its
 [connection](/docs/capabilities/connections), and an open WebSocket on an endpoint with
 [`KeepAliveTimeout`](/docs/capabilities/connections/websocket#clients-that-do-not-read-or-are-gone). An open connection alone
-is none, because a device without power leaves one behind. A refused credential is none either.
+is none, because a device without power leaves one behind. A refused credential is none either. An idle connection proves
+itself only as often as it is pinged, so keep `KeepAliveInterval` and `KeepAliveTimeout` together well below `OfflineAfter`.
 
 A device that is silent for too long is marked once, by one node, and the application is told:
 
@@ -312,6 +313,8 @@ await configurations.ChangedAsync(deviceIds, ct);   // IDeviceConfigurations
 
 - **A device needs only the newest version.** Three changes while it slept are one configuration when it wakes. A device that is
   paired gets version 1 without anybody asking.
+- **Call `ChangedAsync` last** when one handler also renames, blocks or pairs the device. A report of the device takes the same
+  locks in that order, and the other order can end one of the two in a deadlock.
 - **`FindAsync(deviceId)`** returns the version wanted, the version applied and when, and the version that failed with the error of
   the device. A failure is also in the [history](#history), as `configuration.failed`. A version that failed is offered again when
   the device starts, or as the next version after another change.
@@ -347,7 +350,7 @@ command is in one of these states:
 | `Expired` | Its time was over. |
 | `Cancelled` | Somebody cancelled it, or a newer one replaced it. |
 
-- **It always expires**, after two minutes unless the declaration (`Expires`) or the call says otherwise, from one second to 30 days.
+- **It always expires**, after two minutes unless the declaration (`Expires`) or the call says otherwise, from five seconds to 30 days.
   A valve that was offline for an hour does not open an hour late. Once the device says `Running`, it has the time of `RunsFor`, ten
   minutes unless set.
 - **One at a time, in order.** The next command is sent after the one before ended.
@@ -550,7 +553,8 @@ export const labels = createLabels({
 - **Pairing** shows the code, the same as a QR code, and until when it works. When the device has paired the page says so by
   itself, and the code is gone. It is kept nowhere: whoever closes the dialog issues another one.
 - **The page follows `devices.changed`** when the host maps the client-event endpoint and the shell has the events client
-  (`createShell({ …, events })`). Without, it reads again after its own changes and on its refresh button, and asks for the
+  (`createShell({ …, events })`). A contact alone sends no event, so an open page also reads once a minute, which keeps "last
+  heard" true. Without events it reads after its own changes, once a minute and on its refresh button, and asks for the
   device every few seconds only while a pairing code is shown.
 - **It sends no command.** What one does is for a permission of yours; put the button on the panel of the kind.
 

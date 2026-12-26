@@ -45,6 +45,7 @@ public sealed class DeviceClient : IAsyncDisposable {
     private readonly SemaphoreSlim _commandGate = new(1, 1);
     private volatile string? _executing;
     private volatile DeviceClientLink? _link;
+    private volatile string? _knownToRun;
     private int _maxMessageBytes = DeviceProtocolNames.MaxMessageBytes;
     private int _running;
     private DeviceClientState? _state;
@@ -98,18 +99,32 @@ public sealed class DeviceClient : IAsyncDisposable {
     /// <summary>Renews the token. The one before stays good until the new one signed in, so a lost answer locks nobody out.</summary>
     /// <exception cref="DeviceClientException">The server could not be reached; the next call finds out which token is good.</exception>
     public async Task<Result<Unit>> ReplaceTokenAsync(CancellationToken cancellationToken = default) {
-        var before = await StateAsync(cancellationToken).ConfigureAwait(false);
-        var token = NewToken();
-        var authorization = Authorization(before, before.Token);
-        await ChangeAsync(state => state with { Token = token, PreviousToken = state.Token }, cancellationToken)
-            .ConfigureAwait(false);
-        var answer = await PostAsync(DeviceProtocolNames.ReplaceToken, new DeviceReplaceTokenMessage { Token = token },
-            DeviceProtocolJsonContext.Default.DeviceReplaceTokenMessage,
-            DeviceProtocolJsonContext.Default.DeviceCredentialAnswer, authorization, cancellationToken).ConfigureAwait(false);
-        if (answer.IsSuccess) return Unit.Value;
-        await ChangeAsync(state => state with { Token = before.Token, PreviousToken = null }, cancellationToken)
-            .ConfigureAwait(false);
-        return answer.Error;
+        while (true) {
+            var isRepeated = (await StateAsync(cancellationToken).ConfigureAwait(false)).PreviousToken is not null;
+            // A token that did not sign in yet is asked for again: the request that named it may be what was lost, and then the one
+            // before is the only one the server knows.
+            var state = await ChangeAsync(static state => state.PreviousToken is null
+                ? state with { Token = NewToken(), PreviousToken = state.Token }
+                : state, cancellationToken).ConfigureAwait(false);
+            Result<DeviceCredentialAnswer> answer;
+            try {
+                answer = await PostAsync(DeviceProtocolNames.ReplaceToken, new DeviceReplaceTokenMessage { Token = state.Token! },
+                    DeviceProtocolJsonContext.Default.DeviceReplaceTokenMessage,
+                    DeviceProtocolJsonContext.Default.DeviceCredentialAnswer, Authorization(state, state.PreviousToken),
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (DeviceClientException ex) when (ex.Status == 401 && isRepeated) {
+                // The new one signed in since, which ended the one before. It is renewed itself then.
+                await ChangeAsync(now => now.Token == state.Token ? now with { PreviousToken = null } : now, cancellationToken)
+                    .ConfigureAwait(false);
+                continue;
+            }
+
+            if (answer.IsSuccess) return Unit.Value;
+            await ChangeAsync(now => now.Token == state.Token ? now with { Token = state.PreviousToken, PreviousToken = null } : now,
+                cancellationToken).ConfigureAwait(false);
+            return answer.Error;
+        }
     }
 
     /// <summary>
@@ -284,19 +299,23 @@ public sealed class DeviceClient : IAsyncDisposable {
 
     // What the server says on links, in its order. A command does not hold up the configuration after it.
     private async Task WorkAsync(ChannelReader<(string Method, JsonElement Parameters)> told, CancellationToken cancellationToken) {
-        var command = Task.CompletedTask;
+        var begun = Task.CompletedTask;
+        var newest = 0L;
         try {
             await foreach (var (method, parameters) in told.ReadAllAsync(cancellationToken).ConfigureAwait(false))
                 await TryAsync(async () => {
                     if (method == DeviceProtocolNames.Configure
                         && parameters.Deserialize(DeviceProtocolJsonContext.Default.DeviceConfigurationMessage) is { } configuration
-                        && await ApplyAsync(configuration, cancellationToken).ConfigureAwait(false) is { } applied)
-                        await SendReportAsync(new DeviceReportMessage { Configuration = applied }, cancellationToken)
-                            .ConfigureAwait(false);
+                        && await ApplyAsync(configuration, cancellationToken).ConfigureAwait(false) is { } applied) {
+                        Volatile.Write(ref newest, applied.Version);
+                        // Not waited for: a newer version may be next, and then this one is not said any more.
+                        Begin(TryAsync(() => ReportUntilStoredAsync(new DeviceReportMessage { Configuration = applied },
+                            () => Volatile.Read(ref newest) == applied.Version, cancellationToken)));
+                    }
+
                     if (method == DeviceProtocolNames.Command
                         && parameters.Deserialize(DeviceProtocolJsonContext.Default.DeviceCommandMessage) is { } next) {
-                        var running = TryAsync(() => ExecuteAndReportAsync(next, cancellationToken));
-                        command = command.IsCompleted ? running : Task.WhenAll(command, running);
+                        Begin(TryAsync(() => ExecuteAndReportAsync(next, cancellationToken)));
                     }
                 }).ConfigureAwait(false);
         }
@@ -304,12 +323,30 @@ public sealed class DeviceClient : IAsyncDisposable {
             // The device stops.
         }
 
-        await command.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await begun.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+        void Begin(Task work) {
+            begun = begun.IsCompleted ? work : Task.WhenAll(begun, work);
+        }
     }
 
     private async Task ExecuteAndReportAsync(DeviceCommandMessage command, CancellationToken cancellationToken) {
         if (await ExecuteAsync(command, cancellationToken).ConfigureAwait(false) is { } outcome)
-            await ReportOutcomeAsync(new DeviceReportMessage { Command = outcome }, cancellationToken).ConfigureAwait(false);
+            await ReportUntilStoredAsync(new DeviceReportMessage { Command = outcome }, static () => true, cancellationToken)
+                .ConfigureAwait(false);
+    }
+
+    // The server asks again only on the next link. A link can hold for weeks, so what it failed to store is said again on this one.
+    private async Task ReportUntilStoredAsync(DeviceReportMessage report, Func<bool> isStillTrue,
+        CancellationToken cancellationToken) {
+        for (var failures = 1; isStillTrue(); failures++) {
+            var answer = await ReportOutcomeAsync(report, cancellationToken).ConfigureAwait(false);
+            if (answer.IsSuccess) return;
+            // Any other refusal would be the same the next time.
+            if (answer.Error.Kind != ErrorKind.Internal) throw Refused(answer.Error);
+            _options.OnProblem?.Invoke(Refused(answer.Error));
+            await Task.Delay(DelayOf(failures, TimeSpan.Zero, null), _options.Time, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     // For a device that asks: one thing after the other until nothing is open.
@@ -331,7 +368,14 @@ public sealed class DeviceClient : IAsyncDisposable {
     // A result the server does not take, one that is too large for example, must not leave the command without an end.
     private async Task<Result<DeviceReportAnswer>> ReportOutcomeAsync(DeviceReportMessage report,
         CancellationToken cancellationToken) {
-        var answer = await SendReportAsync(report, cancellationToken).ConfigureAwait(false);
+        Result<DeviceReportAnswer> answer;
+        try {
+            answer = await SendReportAsync(report, cancellationToken).ConfigureAwait(false);
+        }
+        catch (DeviceClientException ex) when (ex.Status == 413 && report.Command is { Result: not null }) {
+            answer = AppError.Validation(ex.Message);
+        }
+
         if (answer.IsSuccess || answer.Error.Kind != ErrorKind.Validation || report.Command is not { Result: not null } outcome)
             return answer;
         var refused = await EndAsync(outcome.Id, false, null, $"The server refused the result: {answer.Error.Message}",
@@ -361,9 +405,14 @@ public sealed class DeviceClient : IAsyncDisposable {
         return new DeviceAppliedMessage { Version = configuration.Version };
     }
 
-    // Null when it is running already, or came too late to begin.
+    // Null when it came too late to begin.
     private async Task<DeviceOutcomeMessage?> ExecuteAsync(DeviceCommandMessage command, CancellationToken cancellationToken) {
-        if (_executing == command.Id) return null;
+        // It arrives again when the server does not know that it runs: what was said of it may be lost.
+        if (_executing == command.Id) {
+            _knownToRun = command.Id;
+            return Running(command.Id);
+        }
+
         var receivedAt = _options.Time.GetTimestamp();
         // The server can give one up that still runs here and send the next.
         await _commandGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -397,10 +446,10 @@ public sealed class DeviceClient : IAsyncDisposable {
             using var either = CancellationTokenSource.CreateLinkedTokenSource(late.Token, cancellationToken);
             try {
                 var ended = run(command.Arguments, either.Token).AsTask();
-                if (await Task.WhenAny(ended, Task.Delay(RunningAfter, _options.Time, either.Token)).ConfigureAwait(false) != ended)
-                    await TryAsync(() => SendReportAsync(new DeviceReportMessage {
-                        Command = new DeviceOutcomeMessage { Id = command.Id, State = DeviceProtocolNames.Running }
-                    }, cancellationToken)).ConfigureAwait(false);
+                if (await Task.WhenAny(ended, Task.Delay(RunningAfter, _options.Time, either.Token)).ConfigureAwait(false) != ended
+                    && _knownToRun != command.Id)
+                    await TryAsync(() => SendReportAsync(new DeviceReportMessage { Command = Running(command.Id) },
+                        cancellationToken)).ConfigureAwait(false);
                 var result = await ended.ConfigureAwait(false);
                 return await EndAsync(command.Id, true, result, null, cancellationToken).ConfigureAwait(false);
             }
@@ -424,6 +473,10 @@ public sealed class DeviceClient : IAsyncDisposable {
         };
         await ChangeAsync(state => state with { LastCommand = ended }, cancellationToken).ConfigureAwait(false);
         return Outcome(ended);
+    }
+
+    private static DeviceOutcomeMessage Running(string id) {
+        return new DeviceOutcomeMessage { Id = id, State = DeviceProtocolNames.Running };
     }
 
     private static DeviceOutcomeMessage Outcome(DeviceClientCommand command) {

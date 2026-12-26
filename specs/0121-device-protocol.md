@@ -98,7 +98,7 @@ Configuration:
 - FR-005: A device that applied a version lower than the one wanted, or none, MUST get the newest one: on a link after its
   hello and after each change, over HTTP in the answer.
 - FR-006: When a device says it applied a version higher than the one wanted, as after a restored backup, the version wanted
-  MUST become higher than it.
+  MUST become higher than it. A version above 2^53 - 1 MUST be refused.
 - FR-007: The state of a configuration MUST be readable: the version wanted, the version applied and when, and the version that
   failed with its error. A failed version MUST add an entry to the device history, and MUST NOT be sent again on the same link.
 - FR-008: A source that fails, or answers more than 48 KB of JSON or no JSON object, MUST NOT end the link or fail the
@@ -113,8 +113,8 @@ Commands:
 - FR-011: `IDeviceCommands.SendAsync` MUST store the command in the caller's unit of work and answer its id. It MUST fail with
   `device.not_found`, with `device.state` for a device that is not `Active`, with `device.command_unsupported` for a device of
   another kind, and with `device.commands_full` when 100 commands of the device are open.
-- FR-012: Every command MUST expire: after two minutes unless its declaration or the call says otherwise, from one second to 30
-  days. An expired command MUST NOT be sent.
+- FR-012: Every command MUST expire: after two minutes unless its declaration or the call says otherwise, from five seconds to 30
+  days. An expired command MUST NOT be sent, nor one with less than a second left, which expires then.
 - FR-013: A command MUST be in one of the states `Waiting`, `Sent`, `Running`, `Succeeded`, `Failed`, `Expired` and
   `Cancelled`, and MUST NOT leave one of the last four.
 - FR-014: A device MUST get its commands one at a time in the order they were sent: the next one after the one before ended.

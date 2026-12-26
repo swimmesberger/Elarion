@@ -24,6 +24,11 @@ namespace Elarion.Tests.AspNetCore;
 public sealed class WebUiEndToEndTests {
     private const string Navigation = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
     private const string Immutable = "public, max-age=31536000, immutable";
+
+    private const string DefaultPolicy =
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+        + "font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'";
+
     private static readonly string Script = string.Concat(Enumerable.Repeat("export const answer = 42;\n", 8000));
 
     private static readonly Dictionary<string, byte[]> Files = new() {
@@ -298,6 +303,70 @@ public sealed class WebUiEndToEndTests {
     }
 
     [Fact]
+    public async Task EveryPage_CarriesTheContentSecurityPolicy_AndNoOtherAnswerDoes() {
+        await using var host = await Host.StartAsync(before: static app => app.MapGet("/api/x", static () => "x"));
+
+        var page = await host.SendAsync("GET", "/");
+        Policy(page).Should().Be(DefaultPolicy);
+        page.Headers.Contains("X-Frame-Options").Should().BeFalse("frame-ancestors says it");
+        page.Headers.GetValues("X-Content-Type-Options").Should().Equal("nosniff");
+        Policy(await host.SendAsync("GET", "/read/x", ("Accept", Navigation))).Should().Be(DefaultPolicy);
+        Policy(await host.SendAsync("HEAD", "/docs/")).Should().Be(DefaultPolicy);
+
+        var part = await host.SendAsync("GET", "/", ("Range", "bytes=0-3"));
+        part.StatusCode.Should().Be(HttpStatusCode.PartialContent);
+        Policy(part).Should().Be(DefaultPolicy);
+        var unchanged = await host.SendAsync("GET", "/", ("If-None-Match", page.Headers.ETag!.ToString()));
+        unchanged.StatusCode.Should().Be(HttpStatusCode.NotModified);
+        Policy(unchanged).Should().Be(DefaultPolicy);
+
+        Policy(await host.SendAsync("GET", "/assets/app-1a2b3c.js")).Should().BeNull();
+        Policy(await host.SendAsync("GET", "/manifest.webmanifest")).Should().BeNull();
+        Policy(await host.SendAsync("GET", "/api/x")).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task TheApplication_ChangesSingleDirectives() {
+        await using var host = await Host.StartAsync(options: static options => {
+            options.ContentSecurityPolicy["connect-src"] = "'self' https://storage.example.com";
+            options.ContentSecurityPolicy["Style-Src"] = "'self'";
+            options.ContentSecurityPolicy["upgrade-insecure-requests"] = "";
+            options.ContentSecurityPolicy.Remove("base-uri");
+        });
+
+        Policy(await host.SendAsync("GET", "/")).Should().Be(
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; "
+            + "object-src 'none'; form-action 'self'; frame-ancestors 'self'; "
+            + "connect-src 'self' https://storage.example.com; upgrade-insecure-requests");
+    }
+
+    [Fact]
+    public async Task TheApplication_SendsNoPolicy_OrOneOfItsOwn() {
+        await using var none = await Host.StartAsync(options: static options => options.ContentSecurityPolicy.Clear());
+        Policy(await none.SendAsync("GET", "/")).Should().BeNull();
+
+        await using var own = await Host.StartAsync(before: static app => app.Use(static (context, next) => {
+            context.Response.Headers.ContentSecurityPolicy = "default-src 'none'";
+            return next(context);
+        }));
+        Policy(await own.SendAsync("GET", "/")).Should().Be("default-src 'none'");
+    }
+
+    [Theory]
+    [InlineData("connect-src", "https://a.example; script-src *")]
+    [InlineData("connect-src", "https://a.example, default-src *")]
+    [InlineData("connect-src", "https://a.example\r\nX-Other: 1")]
+    [InlineData("connect-src", "https://ä.example")]
+    [InlineData("script src", "'self'")]
+    [InlineData("script-src;", "'self'")]
+    [InlineData("", "'self'")]
+    public async Task ADirectiveThatWouldBreakThePolicy_IsRefusedWhenTheWebUiIsMapped(string name, string value) {
+        var act = () => Host.StartAsync(options: options => options.ContentSecurityPolicy[name] = value);
+
+        await act.Should().ThrowAsync<ArgumentException>().WithMessage("*content security policy*");
+    }
+
+    [Fact]
     public async Task AFolder_IsReadAnewForEachRequest_WithTheSameRules() {
         var folder = Directory.CreateTempSubdirectory("elarion-web-ui-").FullName;
         try {
@@ -374,6 +443,10 @@ public sealed class WebUiEndToEndTests {
             Directory.Delete(folder, true);
             File.Delete(pack);
         }
+    }
+
+    private static string? Policy(HttpResponseMessage response) {
+        return response.Headers.TryGetValues("Content-Security-Policy", out var values) ? values.Single() : null;
     }
 
     private sealed class Host(WebApplication app, HttpClient client, WarningCollector warnings) : IAsyncDisposable {

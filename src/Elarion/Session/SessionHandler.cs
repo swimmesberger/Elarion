@@ -19,7 +19,7 @@ namespace Elarion.Session;
 /// <see cref="IFeatureFlagService"/> and one <see cref="FeatureEvaluationContext"/> as the handler gates, so the
 /// snapshot cannot disagree with the gate. A flag is reported as a variant only when its owner allocates one;
 /// otherwise it appears as a boolean flag, so a pure UI flag is first-class.
-/// Registered <see cref="IClientSnapshotContributor"/> instances add named application sections on top of that fixed
+/// Registered <see cref="IClientSnapshotContributor{TSection}"/> instances add named application sections on top of that fixed
 /// shape; they run as the application's code (ADR-0246). The user's permissions are the principal's permission claims plus every catalog permission the
 /// <see cref="IPermissionChecker"/> grants, so a host whose checker grants more than the claims (administrators
 /// holding everything) projects the same answer the gate gives.
@@ -30,7 +30,7 @@ public sealed class SessionHandler(
     AuthorizationOptions? authorizationOptions = null,
     IFeatureFlagCatalog? catalog = null,
     IFeatureFlagService? featureFlags = null,
-    IEnumerable<IClientSnapshotContributor>? contributors = null,
+    IEnumerable<ClientSnapshotSectionReader>? sectionReaders = null,
     IPermissionChecker? permissionChecker = null,
     IPermissionCatalog? permissionCatalog = null)
     : IHandler<SessionRequest, Result<SessionResponse>> {
@@ -106,28 +106,15 @@ public sealed class SessionHandler(
     /// original wire shape (<c>sections</c> omitted) and pays nothing.
     /// </summary>
     private async ValueTask<IReadOnlyDictionary<string, object?>?> BuildSectionsAsync(CancellationToken ct) {
-        if (contributors is null) return null;
+        if (sectionReaders is null) return null;
 
-        HashSet<string>? names = null;
         Dictionary<string, object?>? sections = null;
-        foreach (var contributor in contributors) {
-            // Names are checked before the payload is consulted, so a duplicate registration fails on every
-            // request rather than only when both contributors happen to produce a payload: a wire key that
-            // silently drops one contributor's data (or hands the frontend the wrong payload under a name it
-            // trusts) is a wiring bug, and it should fail the same way every time.
-            names ??= new HashSet<string>(StringComparer.Ordinal);
-            if (!names.Add(contributor.SectionName)) {
-                throw new InvalidOperationException(
-                    $"Two client snapshot contributors declare the section '{contributor.SectionName}'. " +
-                    "Section names are wire keys and must be unique across registered IClientSnapshotContributor " +
-                    "instances.");
-            }
+        foreach (var reader in sectionReaders) {
+            if (await reader.ReadAsync(ct).ConfigureAwait(false) is not { } payload) continue;
 
-            var payload = await contributor.GetSectionAsync(ct).ConfigureAwait(false);
-            if (payload is null) continue;
-
+            // Names are unique: the registration refuses a second contributor for one.
             sections ??= new Dictionary<string, object?>(StringComparer.Ordinal);
-            sections[contributor.SectionName] = payload;
+            sections.Add(reader.Name, payload);
         }
 
         return sections;

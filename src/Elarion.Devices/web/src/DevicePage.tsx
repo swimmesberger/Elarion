@@ -1,17 +1,18 @@
 // One device: what it is and whether it is there, what its kind's panel shows or its status as it was reported, the state
 // of its configuration, its commands and its history. Each part shows to a caller who may read it.
-import {useState} from "react"
+import {Suspense, useCallback, useRef, useState} from "react"
 import {useQuery} from "@tanstack/react-query"
 import {Alert, Fact, Facts, PageHeader, QueryState} from "@swimmesberger/elarion-ui"
-import {ShellErrorBoundary, ShellLink, useCanCall, useLabels} from "@swimmesberger/elarion-ui-headless/react"
-import {useDevicesClient, type DeviceConfiguration, type DeviceDetails} from "./client.js"
+import {ShellLink, useCanCall, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
+import {useDevicesClient} from "./generated/module-client.js"
+import type {DeviceConfiguration, DeviceDetails} from "./types.js"
 import {CommandList} from "./CommandList.js"
 import {DeviceActions} from "./DeviceActions.js"
-import {useDeviceEvents, useFollowDevice} from "./follow.js"
+import {READ_EVERY_MS, useDeviceEvents, useFollowDevice, useReadDevice} from "./follow.js"
 import {Modules} from "./generated/vocabulary.js"
 import {HistoryList} from "./HistoryList.js"
 import {useKindContributions, useKindName} from "./kinds.js"
-import {PairingDialog, type OpenCode} from "./PairingDialog.js"
+import {hasPaired, PairingDialog, type OpenCode} from "./PairingDialog.js"
 import {Part} from "./Part.js"
 import {devicesErrorText, DeviceTime, has, isMissing, Json, PresenceBadge, Refresh, StateBadge} from "./parts.js"
 
@@ -23,15 +24,23 @@ export function DevicePage({deviceId}: { readonly deviceId: string }) {
   const labels = useLabels()
   const [pairing, setPairing] = useState(false)
   const [issued, setIssued] = useState<OpenCode | undefined>(undefined)
-  const waits = pairing && issued !== undefined
   const events = useDeviceEvents()
   const params = {id: deviceId}
   const query = useQuery({
     queryKey: ["devices.get", params],
     queryFn: ({signal}) => client.call("devices.get", params, {signal}),
-    refetchInterval: waits && events === undefined ? PAIRING_READ_MS : false,
+    // Only while the code can still be used.
+    refetchInterval: ({state}) => pairing && events === undefined && issued !== undefined && isMissing(state.error) === false
+      && !hasPaired(issued, state.data?.device) && Date.parse(issued.code.expiresAt) > Date.now() ? PAIRING_READ_MS : READ_EVERY_MS,
   })
-  useFollowDevice(deviceId, waits)
+  useFollowDevice(deviceId, pairing && issued !== undefined && !hasPaired(issued, query.data?.device))
+  const read = useReadDevice(deviceId)
+  // A code that arrives after the dialog closed belongs to nobody: it would greet the next one who opens it.
+  const isOpen = useRef(false)
+  isOpen.current = pairing
+  const takeCode = useCallback((code: OpenCode | undefined) => {
+    if (code === undefined || isOpen.current) setIssued(code)
+  }, [])
   const mayHistory = useCanCall(client, "devices.history").allowed
   const mayCommands = useCanCall(client, "devices.commands.list").allowed
   const device = query.data?.device
@@ -44,7 +53,7 @@ export function DevicePage({deviceId}: { readonly deviceId: string }) {
         description={<span className="font-mono text-xs wrap-anywhere">{deviceId}</span>}
         actions={
           <>
-            <Refresh fetching={query.isFetching} onClick={() => void query.refetch()}/>
+            <Refresh fetching={query.isFetching} onClick={() => void read()}/>
             {device !== undefined && <DeviceActions device={device} onPair={() => setPairing(true)}/>}
           </>
         }
@@ -62,7 +71,7 @@ export function DevicePage({deviceId}: { readonly deviceId: string }) {
         )}
       </QueryState>
       {device !== undefined && (
-        <PairingDialog device={device} isGone={isMissing(query.error)} open={pairing} onOpenChange={setPairing} issued={issued} onIssued={setIssued}/>
+        <PairingDialog device={device} isGone={isMissing(query.error)} open={pairing} onOpenChange={setPairing} issued={issued} onIssued={takeCode}/>
       )}
     </section>
   )
@@ -139,13 +148,17 @@ function Configuration({configuration}: { readonly configuration: DeviceConfigur
 function Status({details}: { readonly details: DeviceDetails }) {
   const {device, status, statusReportedAt, configuration} = details
   const labels = useLabels()
+  const {ErrorBoundary} = useShell()
   const panels = useKindContributions(device.kind).filter((contribution) => contribution.panel !== undefined)
   if (panels.length > 0) return (
     <>
       {panels.map(({id, panel: Panel}) => Panel !== undefined && (
-        <ShellErrorBoundary key={id}>
-          <Panel device={device} status={status ?? undefined} statusReportedAt={statusReportedAt ?? undefined} configuration={configuration ?? undefined}/>
-        </ShellErrorBoundary>
+        // A panel that is loaded when it is first shown must not take the page away while it loads.
+        <ErrorBoundary key={id}>
+          <Suspense fallback={null}>
+            <Panel device={device} status={status ?? undefined} statusReportedAt={statusReportedAt ?? undefined} configuration={configuration ?? undefined}/>
+          </Suspense>
+        </ErrorBoundary>
       ))}
     </>
   )
