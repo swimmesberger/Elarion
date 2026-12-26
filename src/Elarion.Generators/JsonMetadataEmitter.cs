@@ -194,6 +194,93 @@ internal static class JsonMetadataEmitter {
         }
     }
 
+    /// <summary>
+    /// The methods that set init-only and non-public properties. A generic type's stand in a generic class that repeats
+    /// the parameters of its definition, one class per definition: the runtime matches an accessor of a generic type by
+    /// the definition's signature, so one written for the closed type throws an <c>InvalidProgramException</c>.
+    /// </summary>
+    private sealed class SetterAccessors {
+        private const string Attribute =
+            "[global::System.Runtime.CompilerServices.UnsafeAccessorAttribute(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = \"set_";
+
+        private readonly StringBuilder _methods = new();
+        private readonly List<Holder> _holders = [];
+        private readonly Dictionary<INamedTypeSymbol, Holder> _byDefinition = new(SymbolEqualityComparer.Default);
+
+        /// <summary>Adds the setter of a property of a type that is not generic; returns the call's target.</summary>
+        public string Add(string name, PropertyShape property) {
+            _methods.AppendLine();
+            _methods.Append("    ").Append(Attribute).Append(property.Name).AppendLine("\")]");
+            _methods.Append("    private static extern void ").Append(name).Append('(').Append(Fqn(property.DeclaringType))
+                .Append(" obj, ").Append(Fqn(property.Property.Type)).AppendLine(" value);");
+            return name;
+        }
+
+        /// <summary>Adds the setter of a property of a generic type, once per definition; returns the call's target.</summary>
+        public string AddGeneric(PropertyShape property) {
+            var definition = property.DeclaringType.OriginalDefinition;
+            if (!_byDefinition.TryGetValue(definition, out var holder)) {
+                holder = new Holder("Setters_" + _holders.Count, definition);
+                _byDefinition[definition] = holder;
+                _holders.Add(holder);
+            }
+
+            if (holder.Properties.Add(property.Name)) {
+                holder.Methods.AppendLine();
+                holder.Methods.Append("        ").Append(Attribute).Append(property.Name).AppendLine("\")]");
+                holder.Methods.Append("        public static extern void ").Append(property.Name).Append('(')
+                    .Append(Fqn(definition)).Append(" obj, ").Append(Fqn(property.Property.OriginalDefinition.Type))
+                    .AppendLine(" value);");
+            }
+
+            return holder.Name + "<" + string.Join(", ", TypeArgumentsOf(property.DeclaringType).Select(Fqn)) + ">."
+                   + property.Name;
+        }
+
+        public void AppendTo(StringBuilder sb) {
+            sb.Append(_methods);
+            foreach (var holder in _holders) {
+                var parameters = TypeParametersOf(holder.Definition);
+                sb.AppendLine();
+                sb.Append("    private static class ").Append(holder.Name).Append('<')
+                    .Append(string.Join(", ", parameters.Select(static p => p.Name))).Append('>');
+                foreach (var parameter in parameters) {
+                    var constraints = Constraints(parameter);
+                    if (constraints.Length > 0)
+                        sb.AppendLine().Append("        where ").Append(parameter.Name).Append(" : ").Append(constraints);
+                }
+
+                sb.AppendLine().Append("    {");
+                sb.Append(holder.Methods).AppendLine("    }");
+            }
+        }
+
+        private static string Constraints(ITypeParameterSymbol parameter) {
+            var constraints = new List<string>();
+            if (parameter.HasUnmanagedTypeConstraint)
+                constraints.Add("unmanaged");
+            else if (parameter.HasValueTypeConstraint)
+                constraints.Add("struct");
+            else if (parameter.HasReferenceTypeConstraint)
+                constraints.Add(parameter.ReferenceTypeConstraintNullableAnnotation == NullableAnnotation.Annotated
+                    ? "class?"
+                    : "class");
+            else if (parameter.HasNotNullConstraint)
+                constraints.Add("notnull");
+            constraints.AddRange(parameter.ConstraintTypes.Select(Fqn));
+            if (parameter.HasConstructorConstraint)
+                constraints.Add("new()");
+            return string.Join(", ", constraints);
+        }
+
+        private sealed class Holder(string name, INamedTypeSymbol definition) {
+            public string Name { get; } = name;
+            public INamedTypeSymbol Definition { get; } = definition;
+            public HashSet<string> Properties { get; } = new(StringComparer.Ordinal);
+            public StringBuilder Methods { get; } = new();
+        }
+    }
+
     private static string Fqn(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
     /// <param name="namespace">The namespace of the class.</param>
@@ -279,11 +366,11 @@ internal static class JsonMetadataEmitter {
         EmitMemberInitializers(sb, types);
         EmitHelpers(sb);
 
-        var accessors = new StringBuilder();
+        var accessors = new SetterAccessors();
         for (var i = 0; i < types.Count; i++)
             EmitType(sb, accessors, i, types[i].Name, types[i].Shape);
 
-        sb.Append(accessors);
+        accessors.AppendTo(sb);
         sb.AppendLine("}");
         return sb.ToString();
     }
@@ -353,7 +440,7 @@ internal static class JsonMetadataEmitter {
         sb.AppendLine("    }");
     }
 
-    private static void EmitType(StringBuilder sb, StringBuilder accessors, int index, string type, TypeShape shape) {
+    private static void EmitType(StringBuilder sb, SetterAccessors accessors, int index, string type, TypeShape shape) {
         sb.AppendLine();
         sb.Append("    private ").Append(Metadata).Append("JsonTypeInfo<").Append(type).Append("> Create_").Append(index)
             .Append('(').Append(Options).AppendLine(" options)");
@@ -434,7 +521,7 @@ internal static class JsonMetadataEmitter {
         sb.AppendLine("            jsonTypeInfo.NumberHandling = null;");
     }
 
-    private static void EmitObject(StringBuilder sb, StringBuilder accessors, int index, string type, ObjectShapeData data) {
+    private static void EmitObject(StringBuilder sb, SetterAccessors accessors, int index, string type, ObjectShapeData data) {
         var constructor = data.Constructor;
         var parameterized = constructor is not null
                             && (constructor.Parameters.Length > 0 || data.MemberInitializers.Count > 0);
@@ -522,7 +609,7 @@ internal static class JsonMetadataEmitter {
     }
 
     private static void EmitObjectMembers(
-        StringBuilder sb, StringBuilder accessors, int index, string type, ObjectShapeData data) {
+        StringBuilder sb, SetterAccessors accessors, int index, string type, ObjectShapeData data) {
         sb.AppendLine();
         sb.Append("    private static ").Append(Metadata).Append("JsonPropertyInfo[] PropInit_").Append(index).Append('(')
             .Append(Options).AppendLine(" options)");
@@ -560,14 +647,11 @@ internal static class JsonMetadataEmitter {
                         .AppendLine(" = value!,");
                     break;
                 case SetterKind.Accessor:
-                    var accessor = $"__set_{index}_{property.Name}";
+                    var accessor = property.DeclaringType.IsGenericType
+                        ? accessors.AddGeneric(property)
+                        : accessors.Add($"__set_{index}_{property.Name}", property);
                     sb.Append("static (obj, value) => ").Append(accessor).Append("((").Append(declaring)
                         .AppendLine(")obj, value!),");
-                    accessors.AppendLine();
-                    accessors.Append("    [global::System.Runtime.CompilerServices.UnsafeAccessorAttribute(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = \"set_")
-                        .Append(property.Name).AppendLine("\")]");
-                    accessors.Append("    private static extern void ").Append(accessor).Append('(').Append(declaring)
-                        .Append(" obj, ").Append(propertyType).AppendLine(" value);");
                     break;
                 default:
                     sb.AppendLine("null,");
@@ -624,7 +708,7 @@ internal static class JsonMetadataEmitter {
             sb.Append("            HasDefaultValue = ").Append(parameter.HasExplicitDefaultValue ? "true" : "false").AppendLine(",");
             sb.Append("            DefaultValue = ").Append(JsonMetadataPlanner.DefaultLiteral(parameter)).AppendLine(",");
             sb.Append("            IsNullable = ")
-                .Append(JsonMetadataPlanner.IsParameterNullable(parameter.Type, parameter.NullableAnnotation, parameter.GetAttributes())
+                .Append(JsonMetadataPlanner.IsParameterNullable(parameter)
                     ? "true"
                     : "false").AppendLine(",");
             sb.AppendLine("        },");

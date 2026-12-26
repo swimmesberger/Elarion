@@ -43,6 +43,10 @@ minor releases may include breaking changes.
   `notify` and shows the notifications, so an application needs no toast library for them. `QueryState` shows a query that
   loads, failed or has data, and keeps the data when a later query fails. `SecretInput` and `SecretField` hide a value until
   the person asks to see it, and copy it without showing it.
+- **A page needs no `JsonSerializerContext`** (`Elarion.Generators`, spec 0119, ADR-0149): the generated JSON metadata of a
+  module now covers closed generic classes and records, `OffsetPage<T>`, `Page<T>` and your own such as `Batch<Item>`,
+  read and written under Native AOT too. Delete the context a module held for its pages alone; one that stays keeps working.
+  `ELRPC016` still names a page whose item the generator does not describe, with the item's reason.
 - **A device is a row Elarion knows** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`, spec 0111, ADR-0269). `IDevices`
   creates, lists, renames, blocks, unblocks and retires devices, each with an id, a kind and a name, in the caller's unit
   of work. A code pairs a device in one transaction with the application's own rows, and a device that made its own token

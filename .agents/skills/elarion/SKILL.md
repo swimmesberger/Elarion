@@ -117,8 +117,8 @@ by what they inject, and the host refuses to start when an enabled module depend
 **JSON metadata is generated per module.** Do not write a `JsonSerializerContext` for a module's contract types: the
 generators write the metadata of its handlers' requests and responses, stream items, events, actor state and
 `[SqlJson]` properties into `{ModuleClass}ElarionJsonMetadata`, and the module's registration contributes it. Records
-and classes over primitives, enums, collections and nested records are covered. Only a shape the generator does not
-describe (a struct, a generic object type, a field, extension data) needs a context under the module's namespace;
+and classes over primitives, enums, collections and nested records are covered, closed generic ones such as
+`OffsetPage<Item>` included. Only a shape the generator does not describe (a struct, a field, extension data) needs a context under the module's namespace;
 build error `ELRPC016` names such a type and why, and its code fix adds the line or creates the context. A test or
 client that wants the module's wire format uses `{ModuleClass}ElarionJsonMetadata.Default` as its resolver. Types
 many modules reach (formatted text, money) belong in a shared-kernel assembly marked `[assembly: SharedJsonMetadata]`:
