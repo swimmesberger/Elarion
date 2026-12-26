@@ -308,6 +308,28 @@ var kind = user.GetDeviceKind();
 
 An id is never the only gate: put the same authorization attributes on an operation a device calls as on any other.
 
+### "Signed in" includes devices
+
+A device is a signed-in caller like a person, so a rule that asks only for a signed-in caller lets every active device in:
+
+| Rule | Does a device pass? |
+| --- | --- |
+| An operation without an authorization attribute | Only with the operation's permission, [granted](/docs/concepts/authorization#granting-permissions) to one of its roles |
+| `[RequireAuthenticated]` | Yes |
+| `GrantAllToAuthenticated()` and `GrantToAuthenticated(…)` | Yes, a device holds these permissions too |
+| `RequireAuthorization()` on an endpoint | Yes; an operation behind it still checks its own rule |
+
+Before you let the first device in, look for these in your application. Give an operation that is only for people a permission or
+a role that no device has, and grant permissions to roles instead of to every signed-in caller. An endpoint of your own can
+refuse devices with a policy:
+
+```csharp
+app.MapGet("/account", ShowAccount)
+    .RequireAuthorization(policy => policy
+        .RequireAuthenticatedUser()
+        .RequireAssertion(context => !DevicePrincipal.IsDevice(context.User)));
+```
+
 ## Upgrade from pairing without devices
 
 Earlier versions had `IDevicePairingService` and stored a key per device id. The migration makes a row of each:
