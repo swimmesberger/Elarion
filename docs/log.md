@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-27
+
+* **Update**: [spec 0120](../specs/0120-device-registry.md) counts an uptime that got shorter as a restart, so a device that starts again every few seconds is seen; its [plan](../specs/0120-device-registry.plan.md) lists the tests as they are.
+
 ## 2026-12-26
 
 * **Creation**: [spec 0121](../specs/0121-device-protocol.md) with its plan and [ADR-0280](decisions/0280-a-device-is-told-by-rows-over-one-address.md): device configuration, commands, the device protocol and a .NET client, slice 4 of [Devices](devices.md). [Consolidation](consolidation.md) says why `Elarion.Devices.PostgreSql` no longer stands apart.

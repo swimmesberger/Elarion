@@ -103,6 +103,56 @@ public sealed class ConnectionBoundsTests {
         alive.Abort();
     }
 
+    // Spec 0120, FR-007: what an open connection knows about a client that says nothing.
+    [Theory]
+    [InlineData(20, 10, 30)]
+    [InlineData(20, null, null)]
+    [InlineData(0, 10, null)]
+    public async Task WebSocket_LastHeardAt_IsTheLastMessage_OrWhatThePingsProve(int interval, int? timeout, int? silence) {
+        var time = new FakeTimeProvider(DateTimeOffset.UnixEpoch.AddYears(50));
+        await using var host = await WebSocketTestHost.StartAsync<SocketHandler>("/ws", Ct, services => {
+            AddKernel(services);
+            services.AddSingleton<TimeProvider>(time);
+            services.AddSingleton(new SocketHandler());
+        }, options => {
+            options.KeepAliveInterval = TimeSpan.FromSeconds(interval);
+            options.KeepAliveTimeout = timeout is { } seconds ? TimeSpan.FromSeconds(seconds) : null;
+        });
+        using var client = await host.ConnectAsync(Ct);
+        var connection = await Connected(host.Services);
+        var opened = time.GetUtcNow();
+        connection.LastHeardAt.Should().Be(opened);
+
+        time.Advance(TimeSpan.FromMinutes(10));
+        connection.LastHeardAt.Should().Be(silence is { } known ? time.GetUtcNow().AddSeconds(-known) : opened);
+
+        await client.SendAsync(Encoding.UTF8.GetBytes("here"), WebSocketMessageType.Text, true, Ct);
+        await HeardAsync(connection, time.GetUtcNow());
+        client.Abort();
+    }
+
+    [Fact]
+    public async Task Tcp_LastHeardAt_IsTheLastMessage() {
+        var time = new FakeTimeProvider(DateTimeOffset.UnixEpoch.AddYears(50));
+        await using var provider = AddKernel(new ServiceCollection()).AddSingleton<TimeProvider>(time).BuildServiceProvider();
+        await using var link = InMemoryTcpLink.Start(new TcpHandler(null),
+            provider.GetRequiredService<IClientConnectionRegistry>(),
+            options => options.Framer = new LengthPrefixedTcpFramer(), timeProvider: time);
+        var connection = await link.ServerConnection.WaitAsync(Ct);
+        var opened = time.GetUtcNow();
+        time.Advance(TimeSpan.FromMinutes(10));
+        connection.LastHeardAt.Should().Be(opened, "an open connection says nothing about its client");
+
+        await link.Client.SendTextAsync("here", Ct);
+
+        await HeardAsync(connection, time.GetUtcNow());
+    }
+
+    private static async Task HeardAsync(IClientConnectionSink connection, DateTimeOffset at) {
+        for (var wait = 0; connection.LastHeardAt != at && wait < 400; wait++) await Task.Delay(25, Ct);
+        connection.LastHeardAt.Should().Be(at);
+    }
+
     [Fact]
     public async Task WebSocket_BoundsThatMeanNothing_FailAtTheMapping() {
         Action<ElarionConnectionSocketOptions>[] wrong = [

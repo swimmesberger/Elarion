@@ -16,6 +16,9 @@ namespace Elarion.Devices.PostgreSql;
 /// <remarks>
 /// Under a store per tenant the event is written in the tenant's store and the mark in the catalog. The device's row stays
 /// locked in between and the event commits first, so a crash can repeat it and never lose it.
+/// <para>A history entry needs the row of its device as well, which handlers lock before the status. So both rows are locked
+/// here before anything is written, and a device somebody holds is left for the next round: waiting for one would hold up the
+/// others, or end in a deadlock.</para>
 /// </remarks>
 internal sealed class PostgreSqlDevicePresenceStore(
     IServiceScopeFactory scopeFactory,
@@ -121,7 +124,7 @@ internal sealed class PostgreSqlDevicePresenceStore(
                          JOIN unnest({SqlArray.Of(kindNames)}, {SqlArray.Of(before)}) AS k (kind, before) ON k.kind = d.kind
                          WHERE s.device_id = ANY({SqlArray.Of(mine)}) AND d.state = 1 AND s.offline_since IS NULL
                          AND s.last_seen_at IS NOT NULL AND GREATEST(s.last_seen_at, s.watched_from) < k.before
-                         ORDER BY s.device_id FOR UPDATE OF s SKIP LOCKED)
+                         ORDER BY s.device_id FOR UPDATE OF s SKIP LOCKED FOR KEY SHARE OF d SKIP LOCKED)
                      UPDATE {DeviceStatusRow.Table} s SET offline_since = {now}
                      FROM silent, {DeviceRow.Table} d
                      WHERE s.device_id = silent.device_id AND d.device_id = s.device_id
@@ -175,8 +178,9 @@ internal sealed class PostgreSqlDevicePresenceStore(
                 $"""
                  WITH was AS (
                      SELECT s.device_id, s.offline_since, h.at FROM {DeviceStatusRow.Table} s
+                     JOIN {DeviceRow.Table} d ON d.device_id = s.device_id
                      JOIN unnest({SqlArray.Of(mine)}, {SqlArray.Of(times)}) AS h (device_id, at) ON h.device_id = s.device_id
-                     ORDER BY s.device_id FOR UPDATE OF s SKIP LOCKED)
+                     ORDER BY s.device_id FOR UPDATE OF s SKIP LOCKED FOR KEY SHARE OF d SKIP LOCKED)
                  UPDATE {DeviceStatusRow.Table} s SET last_seen_at = GREATEST(s.last_seen_at, was.at),
                      offline_since = CASE WHEN was.at > was.offline_since - {margin} THEN NULL ELSE s.offline_since END
                  FROM was, {DeviceRow.Table} d

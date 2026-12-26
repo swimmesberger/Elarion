@@ -317,8 +317,10 @@ internal sealed class PostgreSqlDeviceStore(
         /// <inheritdoc />
         public async ValueTask<IReadOnlyList<(DeviceHistorySource Source, string Kind)>> ListRecentHistoryAsync(
             string deviceId, DateTimeOffset since, int limit, CancellationToken cancellationToken) {
-            var rows = await on.QueryAsync<DeviceHistoryRow>(
-                    $"{DeviceHistoryRow.Select} WHERE device_id = {deviceId} ORDER BY id DESC LIMIT {limit}", cancellationToken)
+            // Not their messages and data, which may be megabytes.
+            var rows = await on.QueryAsync<DeviceHistoryMark>(
+                    $"SELECT source, kind, at FROM {DeviceHistoryRow.Table} WHERE device_id = {deviceId} ORDER BY id DESC LIMIT {limit}",
+                    cancellationToken)
                 .ConfigureAwait(false);
             return rows.Where(row => row.At > since)
                 .Select(static row => ((DeviceHistorySource)row.Source, row.Kind)).ToArray();
