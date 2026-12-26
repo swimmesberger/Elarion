@@ -12,6 +12,8 @@ status: stable
   [ADR-0148](0148-ui-state-lives-in-the-headless-package.md))
 - Amends: [ADR-0032](0032-frontend-contribution-model.md) (its non-goal "a UI kit", and "point payload shapes stay
   app-owned" for the shell's own points)
+- Amended by: [ADR-0271](0271-what-two-consumers-build-enters-the-styled-ui-package.md)
+  (what two consumers build may enter the styled package; the tones `--success` and `--warning`)
 - Related: [packaged modules](../packaged-modules.md) (the concept this serves),
   [ADR-0030](0030-client-capability-bootstrap.md), [ADR-0043](0043-client-events.md),
   [ADR-0080](0080-errors-are-a-declared-contract-with-a-stable-code.md),
