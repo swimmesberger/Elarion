@@ -582,6 +582,9 @@ internal sealed record OpenValve : IDeviceCommand<OtherState, ValveOpened> {
 
 internal sealed record ValveOpened {
     public required int Percent { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Log { get; init; }
 }
 
 internal sealed record Blink : IDeviceCommand<OtherState>;
