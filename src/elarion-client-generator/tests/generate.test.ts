@@ -1948,7 +1948,7 @@ describe('RPC client generator', () => {
       sourceLabel: 'session.json',
     })
     const source = generated.sessionClientSource as string
-    expect(source).toContain('getSection<T = unknown>(name: string): T | undefined')
+    expect(source).toContain('getSection<K extends keyof ClientSnapshotSections>(name: K): ClientSnapshotSections[K] | undefined')
     expect(source).not.toContain('import ')
 
     const sessionModule = await loadGeneratedSessionClient(source)
@@ -1972,6 +1972,64 @@ describe('RPC client generator', () => {
 
     // A host with no contributors omits `sections` entirely — every read is undefined.
     expect(sessionModule.createSessionCapabilities(base).getSection('tenant')).toBeUndefined()
+  })
+
+  // Spec 0119: a section's type and name come from the schema.
+  it('spec 0119, sections: types getSection by the sections of the schema, and takes no other name or type', () => {
+    const schema = sessionSchema()
+    schema.capabilities = {
+      sections: {
+        proxyIdentity: {
+          type: 'object',
+          properties: {email: {type: ['string', 'null']}, isDevelopmentIdentity: {type: 'boolean'}},
+          required: ['isDevelopmentIdentity'],
+        },
+        tenant: {type: 'object', properties: {name: {type: 'string'}}, required: ['name']},
+      },
+    }
+    schema.methods['elarion.session'].result = {
+      type: 'object',
+      properties: {sections: {type: ['object', 'null'], additionalProperties: true}},
+    }
+    const generated = generateRpcClientFiles(schema)
+    const usage = (lines: string[]) => typeCheck({
+      'rpc-types.ts': generated.typesSource,
+      'session-client.ts': generated.sessionClientSource as string,
+      'usage.ts': [
+        "import { createSessionCapabilitiesStore, type ClientSnapshot, type SessionCapabilities } from './session-client.js'",
+        "import type { RpcMethods } from './rpc-types.js'",
+        'declare const capabilities: SessionCapabilities',
+        ...lines,
+        '',
+      ].join('\n'),
+    })
+
+    expect(usage([
+      "export const email: string | null | undefined = capabilities.getSection('proxyIdentity')?.email",
+      "export const name: string | undefined = capabilities.getSection('tenant')?.name",
+      "declare function fetchSession(): Promise<RpcMethods['elarion.session']['result']>",
+      'export const store = createSessionCapabilitiesStore(async () => (await fetchSession()) as unknown as ClientSnapshot)',
+      "export const live: boolean | undefined = store.getSection('proxyIdentity')?.isDevelopmentIdentity",
+      '// @ts-expect-error -- no contributor declares it',
+      "capabilities.getSection('tenent')",
+      '// @ts-expect-error -- the type comes from the schema',
+      "capabilities.getSection<{ slug: string }>('tenant')",
+    ])).toEqual([])
+  })
+
+  it('spec 0119, sections: a schema without sections has no name to read', () => {
+    const generated = generateRpcClientFiles(sessionSchema())
+    expect(generated.sessionClientSource).toContain('export type ClientSnapshotSections = Record<never, never>')
+    expect(typeCheck({
+      'session-client.ts': generated.sessionClientSource as string,
+      'usage.ts': [
+        "import type { SessionCapabilities } from './session-client.js'",
+        'declare const capabilities: SessionCapabilities',
+        '// @ts-expect-error -- the host registers no contributor',
+        "capabilities.getSection('tenant')",
+        '',
+      ].join('\n'),
+    })).toEqual([])
   })
 
   it('emits a refreshable session capabilities store that fails closed before the first refresh', async () => {

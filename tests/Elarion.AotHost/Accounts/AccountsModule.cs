@@ -2,6 +2,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Modules;
+using Elarion.Abstractions.Paging;
 using Elarion.AppPasswords;
 using Elarion.Devices;
 
@@ -60,6 +61,22 @@ public sealed class ListTokens(IAppPasswords appPasswords, ICurrentUser user)
         var list = await appPasswords.ListAsync(user.UserId, ct);
         return list.Select(static info =>
             new Token(info.Id, info.Name, info.LastUsedAt is not null, info.ReplacedAt is not null)).ToArray();
+    }
+}
+
+/// <summary>
+/// Reads a page and answers it, so the generated metadata of a generic contract type is read and written without a JIT
+/// compiler.
+/// </summary>
+[Operation("accounts.echoPage")]
+[HttpEndpoint("pages/echo")]
+public sealed class EchoPage : IHandler<EchoPage.Command, Result<OffsetPage<EchoPage.Row>>> {
+    public sealed record Command(OffsetPage<Row> Page) : ICommand;
+
+    public sealed record Row(Guid Id, string Name);
+
+    public ValueTask<Result<OffsetPage<Row>>> HandleAsync(Command command, CancellationToken ct) {
+        return ValueTask.FromResult<Result<OffsetPage<Row>>>(command.Page);
     }
 }
 

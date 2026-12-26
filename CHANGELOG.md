@@ -43,6 +43,15 @@ minor releases may include breaking changes.
   `notify` and shows the notifications, so an application needs no toast library for them. `QueryState` shows a query that
   loads, failed or has data, and keeps the data when a later query fails. `SecretInput` and `SecretField` hide a value until
   the person asks to see it, and copy it without showing it.
+- **A page needs no `JsonSerializerContext`** (`Elarion.Generators`, spec 0119, ADR-0149): the generated JSON metadata of a
+  module now covers closed generic classes and records, `OffsetPage<T>`, `Page<T>` and your own such as `Batch<Item>`,
+  read and written under Native AOT too. Delete the context a module held for its pages alone; one that stays keeps working.
+  `ELRPC016` still names a page whose item the generator does not describe, with the item's reason.
+- **The client hook of a module's UI package is generated** (`elarion-client-generator`, spec 0119): `--framework elarion-ui`
+  with a module's schema writes `module-client.ts`, whose `use{Module}Client()` binds the module's client to the shell's
+  transport for `@swimmesberger/elarion-ui-headless`, with the limits, sort keys, presets and decisions the schema has. Add the
+  option to the package's `gen:rpc` script, import the hook from `./generated/module-client.js` and delete `src/client.ts`. The
+  `elarion-ui-package` template does so from the start.
 - **A device is a row Elarion knows** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`, spec 0111, ADR-0269). `IDevices`
   creates, lists, renames, blocks, unblocks and retires devices, each with an id, a kind and a name, in the caller's unit
   of work. A code pairs a device in one transaction with the application's own rows, and a device that made its own token
@@ -1749,6 +1758,19 @@ minor releases may include breaking changes.
   it now closes when the promise succeeds. What users must do: return nothing from `onConfirm` where the dialog should not
   wait. Tests that press an option of a per-item `DecisionDialog` find it as a `radio` in the group named by its item, not as
   a `button`.
+- **A command form's validation messages are written for people** (`elarion-ui-headless`, `elarion-ui`, spec 0119): "Fill this
+  in." and "Use at most 200 characters." instead of "Too small: expected string to have >=1 characters". The texts are labels
+  under `elarion.validation.` with the limit as a parameter in the shell's locale, so an application translates or overrides
+  them with `createLabels`. A validation attribute's own `ErrorMessage` still wins. `createForm` takes `labels` and
+  `validateWithSchema` a third argument for the same texts outside a command form.
+- **A session section has its type in the client** (`Elarion`, `Elarion.Schema`, `elarion-client-generator`, spec 0119,
+  ADR-0274) **[BREAKING]**. The exported schema lists each section of the capability snapshot with the JSON schema of its
+  payload, `proxyIdentity` included, and the generated client types `getSection` with it. The wire does not change.
+  - A contributor implements `IClientSnapshotContributor<TSection>`: `SectionName` is `static`, and `GetSectionAsync`
+    answers `ValueTask<TSection?>`. Register it with `AddElarionClientSnapshotContributor<TContributor, TSection>(resolver)`,
+    which throws for a second contributor of a section name.
+  - `getSection('tenant')` replaces `getSection<Tenant>('tenant')` and takes only the names the schema lists. Export the
+    schema again, regenerate the client and delete the types you kept for the sections; `ClientSnapshotSections` has them.
 - **Devices take the place of the device pairing services** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`,
   spec 0111, ADR-0269) **[BREAKING]**. The migration makes a device of every stored key and every outstanding
   code; no device is paired again.

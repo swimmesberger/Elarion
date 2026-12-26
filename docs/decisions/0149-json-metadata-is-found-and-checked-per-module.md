@@ -91,7 +91,7 @@ annotations, recorded as System.Text.Json's generator records them. A non-public
 `[JsonInclude]` property is reached through an `[UnsafeAccessor]`, as System.Text.Json's generator does, so nothing
 reflects.
 
-**A root that reaches anything else is not described at all.** Structs, generic object types, interfaces, unions,
+**A root that reaches anything else is not described at all.** Structs, interfaces, unions,
 public fields, `[JsonExtensionData]`, `[JsonUnmappedMemberHandling]`, `[JsonObjectCreationHandling]`, a type the module
 cannot name, a framework type System.Text.Json has no built-in converter for, and `[JsonInclude]` on a type from
 another assembly (whose non-public accessor metadata import hides) stay a hand-written context's to list. Describing a
@@ -129,9 +129,13 @@ unchanged.
 - **Generate the context.** System.Text.Json's generator does not see attributes another generator emits, so a
   generated `[JsonSerializable]` produces nothing. A build task that writes the context before compilation is a
   second discovery path beside the generators (rejected in decision 11).
-- **Describe every shape.** Structs, generic types, fields and extension data need converter paths
-  (`JsonMetadataServices` overloads for each struct shape, generic instantiation per closed type, field getters) that
-  none of the samples' contracts use. They stay a context's; the planner grows when a contract needs one.
+- **Describe every shape.** Structs, fields and extension data need converter paths (`JsonMetadataServices` overloads
+  for each struct shape, field getters) that none of the samples' contracts use. They stay a context's; the planner
+  grows when a contract needs one. It grew once: closed generic classes were on this list, until every module that
+  returned `OffsetPage<T>` had to write a context for it
+  ([spec 0119](../../specs/0119-what-a-module-no-longer-writes.md)). Their init-only setters stand in a generated
+  generic class with the definition's type parameters, because the runtime refuses an accessor whose signature names
+  the closed type.
 - **Describe a root partly.** A root whose closure holds one unsupported type could be described except for that type,
   served by the next resolver. Its metadata would then come from two resolvers with two option snapshots; the root
   goes whole to the context instead.

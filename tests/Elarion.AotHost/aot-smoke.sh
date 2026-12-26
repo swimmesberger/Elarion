@@ -207,5 +207,10 @@ equal "the form upload" "form notes" "$(cat "$work/body")"
 call 204 DELETE "$notes" "${person[@]}"
 call 404 GET "$notes" "${person[@]}"
 
+# A generic contract type: the generated metadata sets the init-only members of a page and writes them again.
+page='{"items":[{"id":"0199a1c4-0000-7000-8000-000000000001","name":"North"}],"page":2,"size":1,"total":3,"hasNext":true,"hasPrevious":true}'
+call 200 POST /pages/echo "${person[@]}" "${as_json[@]}" --data "{\"page\":$page}"
+equal "the page" "$(jq -cS . <<<"$page")" "$(jq -cS . "$work/body")"
+
 if grep -E '^(fail|crit):|Exception' "$log" >/dev/null; then fail "the binary logged an error"; fi
 echo "Elarion.AotHost smoke test passed against $binary"

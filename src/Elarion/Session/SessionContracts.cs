@@ -27,7 +27,7 @@ public sealed record SessionResponse {
     public required IReadOnlyDictionary<string, string> Variants { get; init; }
 
     /// <summary>
-    /// Application-contributed sections, keyed by <see cref="IClientSnapshotContributor.SectionName"/> — the seam
+    /// Application-contributed sections, keyed by <see cref="IClientSnapshotContributor{TSection}.SectionName"/> — the seam
     /// for bootstrap data the framework does not own (tenant, branding, onboarding state). <see langword="null"/>
     /// when no contributor produced a payload, and omitted from the wire entirely in that case, so a host with no
     /// contributors serializes byte-identically to before the seam existed.

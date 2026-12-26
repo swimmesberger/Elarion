@@ -33,7 +33,6 @@ public sealed class UiPackageTemplateTests : IDisposable {
             "package.json",
             "tsconfig.json",
             "src/TimeSheetsPage.tsx",
-            "src/client.ts",
             "src/index.ts",
             "src/kit.ts",
             "src/labels.ts",
@@ -50,7 +49,7 @@ public sealed class UiPackageTemplateTests : IDisposable {
             root.GetProperty("exports").GetProperty(".").GetString().Should().Be("./src/index.ts");
             var scripts = root.GetProperty("scripts");
             scripts.GetProperty("gen:rpc").GetString().Should().Be(
-                "elarion-client-generator --schema rpc-schema.json --out src/generated --source-label \"TimeSheets module (rpc-schema.json)\"");
+                "elarion-client-generator --schema rpc-schema.json --out src/generated --framework elarion-ui --source-label \"TimeSheets module (rpc-schema.json)\"");
             scripts.GetProperty("build").GetString().Should().Be("npm run gen:rpc && tsc -b");
             scripts.GetProperty("typecheck").GetString().Should().Be("tsc -b");
             root.GetProperty("peerDependencies").EnumerateObject().Select(static d => d.Name).Should().BeEquivalentTo(
@@ -70,13 +69,11 @@ public sealed class UiPackageTemplateTests : IDisposable {
         Read(package, ".gitignore").Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Should().BeEquivalentTo("node_modules", "src/generated", ".tsbuild");
 
-        // Its own client, over the shell's transport.
-        Read(package, "src/client.ts").Should().Contain("export function useTimeSheetsClient(): ElarionClient<RpcMethods>")
-            .And.Contain("const {transport} = useShell()")
-            .And.Contain("createRpcClient({url: transport.rpcUrl, headers: transport.headers, fetch: transport.fetch})")
-            .And.Contain("}, [transport])")
-            // A new module's schema declares no limit, so the generator writes no rpcLimits to import.
-            .And.NotContain("import {rpcLimits");
+        // The client hook is generated with the client, so the package holds no binding of its own.
+        foreach (var file in Files(package))
+            Read(package, file).Should().NotContain("defineElarionClient", "{0} leaves the binding to the generator", file);
+        Read(package, "src/TimeSheetsPage.tsx").Should()
+            .Contain("useTimeSheetsClient() from ./generated/module-client.js");
         Read(package, "src/kit.ts").Should()
             .Contain("export const {defineModule, defineExtensionPoint, contribute} = createContributionKit<ModuleVocabulary>()")
             .And.Contain("export const {redirectUnless} = createRouteFactoryGuards<ModuleVocabulary>()")
@@ -99,7 +96,7 @@ public sealed class UiPackageTemplateTests : IDisposable {
             .And.Contain("when: {module: Modules.TimeSheets}")
             .And.Contain("contribute(shellNavigation, [")
             .And.Contain("{id: \"time-sheets\", label: \"timeSheets.nav\", to: \"~/\", order: 100}")
-            .And.NotContain("./client.js");
+            .And.NotContain("module-client.js");
 
         foreach (var file in Files(package))
             Read(package, file).Should().NotContainAny(Tokens, "the template replaces its tokens in {0}", file);
