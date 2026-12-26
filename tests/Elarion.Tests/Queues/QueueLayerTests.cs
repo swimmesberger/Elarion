@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Elarion.Tests.Queues;
 
-/// <summary>What a package that builds a layer on the queue can ask of it (spec 0112, FR-015, FR-024, FR-031 to FR-034).</summary>
+/// <summary>What a package that builds a layer on the queue can ask of it (spec 0112, FR-015, FR-024, FR-031 to FR-036).</summary>
 [Trait("Category", "Integration")]
 public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueFixture> {
     private const string Name = "layer.work";
@@ -174,6 +174,109 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
         Assert.Empty(await store.FindAsync([id], Ct));
     }
 
+    [Fact]
+    public async Task Spec0112_FR035_AMessageThatFailedAlready_WaitsForItsNextAttempt_WithTheOnesBehindIt() {
+        var layer = new Layer(static _ => null) { RetryDelay = static failures => TimeSpan.FromHours(failures) };
+        await using var test = await StartAsync(layer);
+        var (failed, later) = (InOrder("k") with { Failure = AppError.Internal("busy", "layer.busy"), FailedAttempts = 2 }, InOrder("k"));
+        await SendAllAsync(test, [failed, later]);
+
+        var info = await FindAsync(test, failed.Id);
+        Assert.Equal((MessageState.Waiting, 2, "layer.busy"), (info!.State, info.Attempts, info.Error!.Code));
+        Assert.InRange(info.DueAt - DateTimeOffset.UtcNow, TimeSpan.FromMinutes(119), TimeSpan.FromMinutes(121));
+        Assert.Equal(MessageState.Blocked, (await FindAsync(test, later.Id))!.State);
+        Assert.Empty(layer.Ends);
+
+        await using (var scope = test.Host.CreateScope()) await scope.Get<IQueueStore>().MoveAsync(failed.Id, DateTimeOffset.UtcNow, Ct);
+        await test.WaitAsync(async () => layer.Ends.Count == 2 && await FindAsync(test, later.Id) is null);
+        Assert.Equal([(failed.Id, 3), (later.Id, 1)], layer.Ends.Select(static end => (end.Id, end.Attempts)));
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    public async Task Spec0112_FR035_AMessageWhoseFailureIsFinal_IsDeadAtOnce_AndItsLayerIsTold(bool lastAttempt, bool goOn, bool keepDead) {
+        var layer = new Layer(static _ => null) { MaxAttempts = 3, KeepDead = keepDead };
+        await using var test = await StartAsync(layer);
+        var failed = InOrder("k") with {
+            Failure = lastAttempt ? AppError.Internal("no", "layer.no") : AppError.BusinessRule("no", "layer.no"),
+            FailedAttempts = lastAttempt ? 3 : 1, ContinueAfterFailure = goOn
+        };
+        var later = InOrder("k") with { ContinueAfterFailure = goOn };
+        await SendAllAsync(test, [failed, later]);
+
+        Assert.Equal((failed.Id, MessageOutcome.Dead, "layer.no"), (layer.Ends[0].Id, layer.Ends[0].Outcome, layer.Ends[0].Error!.Code));
+        Assert.Equal(keepDead ? MessageState.Dead : null, (await FindAsync(test, failed.Id))?.State);
+        if (keepDead && !goOn) {
+            Assert.Equal(MessageState.Blocked, (await FindAsync(test, later.Id))!.State);
+            return;
+        }
+
+        await test.WaitAsync(async () => await FindAsync(test, later.Id) is null);
+        Assert.Equal([failed.Id, later.Id], layer.Ends.Select(static end => end.Id));
+    }
+
+    [Fact]
+    public async Task Spec0112_FR036_TheKeysOfAName_AreFound_WhateverTheStateOfTheirMessages() {
+        await using var test = await StartAsync(new Layer(static _ => null), start: false);
+        await SendAsync(test, "waits");
+        await SendAsync(test, "former");
+        await SendAllAsync(test, [InOrder("dead") with { Failure = AppError.BusinessRule("no") }, InOrder("dead")]);
+        await test.SendAsync(new OrderedMessage("other", 1));
+        await using var scope = test.Host.CreateScope();
+        await scope.Session.ExecuteAsync($"UPDATE elarion_queue_messages SET name = 'layer.former' WHERE key = 'former'", Ct);
+
+        var found = await scope.Get<IQueueStore>().FindKeysAsync(Name, ["waits", "former", "dead", "other", "none"], Ct);
+        Assert.Equal(["dead", "former", "waits"], found.Order(StringComparer.Ordinal));
+        Assert.Empty(await scope.Get<IQueueStore>().FindKeysAsync(Name, [], Ct));
+    }
+
+    [Fact]
+    public async Task Spec0112_FR036_EveryMessageOfAName_IsRemoved_AndItsLayerIsTold() {
+        var layer = new Layer(static _ => null) { KeepDead = true };
+        await using var test = await StartAsync(layer, start: false);
+        await SendAsync(test);
+        await SendAllAsync(test, [InOrder("dead") with { Failure = AppError.BusinessRule("no") }, InOrder("dead")]);
+        await test.SendAsync(new OrderedMessage("other", 1));
+
+        await using (var scope = test.Host.CreateScope()) Assert.Equal(3, await scope.Get<IQueueStore>().RemoveAllAsync(Name, Ct));
+        Assert.Equal(3, layer.Ends.Count(static end => end.Outcome == MessageOutcome.Cancelled));
+        Assert.Equal(1, await test.Host.ScalarAsync<long>("SELECT count(*) FROM elarion_queue_messages"));
+    }
+
+    [Fact]
+    public async Task Spec0112_FR036_ARunningMessageThatIsRemoved_DoesNotCommit() {
+        var started = new TaskCompletionSource();
+        var goOn = new TaskCompletionSource();
+        await using var test = await fixture.StartAsync();
+        test.Script.Behavior = async call => {
+            await QueueTestHost.WriteAsync(call);
+            started.TrySetResult();
+            await goOn.Task;
+            return Result.Success();
+        };
+        await test.SendAsync(new SingleMessage("removed", 1));
+        await started.Task.WaitAsync(Ct);
+
+        await using (var scope = test.Host.CreateScope()) {
+            var name = await test.Host.ScalarAsync<string>("SELECT name FROM elarion_queue_messages");
+            Assert.Equal(1, await scope.Get<IQueueStore>().RemoveAllAsync(name, Ct));
+        }
+
+        goOn.SetResult();
+        await test.StopWorkerAsync();
+        Assert.Equal(0, await test.CountAsync("waiting", "running", "dead"));
+        Assert.Equal(0, await test.Host.CountBusinessRowsAsync("removed"));
+    }
+
+    private static StoredMessage InOrder(string key) => Message("x") with { Key = key, InOrder = true };
+
+    private static async Task SendAllAsync(QueueTestHost test, IReadOnlyList<StoredMessage> messages) {
+        await using var scope = test.Host.CreateScope();
+        await scope.Get<IQueueStore>().EnqueueManyAsync(messages, Ct);
+    }
+
     private Task<QueueTestHost> StartAsync(Layer layer, bool start = true) {
         return fixture.StartAsync(start: start, services: services => services.AddSingleton(layer.Describe()));
     }
@@ -200,6 +303,7 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
         }
 
         public int MaxAttempts { get; init; } = 10;
+        public bool KeepDead { get; init; }
         public Func<int, TimeSpan>? RetryDelay { get; init; }
         public TimeSpan? MaxPostponed { get; init; }
         public bool RunsAgainWhenLost { get; init; } = true;
@@ -208,7 +312,7 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
 
         public QueueHandlerDescriptor Describe() {
             return new QueueHandlerDescriptor {
-                Name = Name, KeepDead = false, MaxAttempts = MaxAttempts, RetryDelay = RetryDelay, MaxPostponed = MaxPostponed,
+                Name = Name, Aliases = ["layer.former"], KeepDead = KeepDead, MaxAttempts = MaxAttempts, RetryDelay = RetryDelay, MaxPostponed = MaxPostponed,
                 RunsAgainWhenLost = RunsAgainWhenLost,
                 OpenAsync = static (_, messages, _) => new ValueTask<object>(messages[0]),
                 DispatchAsync = async (services, _, ct) => await handle(services, ct),

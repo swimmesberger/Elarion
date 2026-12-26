@@ -36,6 +36,12 @@ public interface IQueueStore {
     /// </summary>
     ValueTask<IReadOnlyList<MessageInfo>> FindAsync(string name, string key, CancellationToken ct = default);
 
+    /// <summary>
+    /// Which of <paramref name="keys"/> have a message of <paramref name="name"/>, or of a former name of its consumer, that
+    /// waits, runs or is dead.
+    /// </summary>
+    ValueTask<IReadOnlyCollection<string>> FindKeysAsync(string name, IReadOnlyCollection<string> keys, CancellationToken ct = default);
+
     /// <summary>The messages <paramref name="filter"/> names, the newest first: in the falling order of their ids.</summary>
     ValueTask<IReadOnlyList<MessageInfo>> ListAsync(MessageFilter filter, CancellationToken ct = default);
 
@@ -72,6 +78,13 @@ public interface IQueueStore {
     /// </summary>
     ValueTask<MessageChange> CancelWaitingAsync(Guid id, CancellationToken ct = default);
 
+    /// <summary>
+    /// Takes every message of <paramref name="name"/>, and of the former names of its consumer, out of the queue, whatever its
+    /// state. A handler that runs one goes on, but its transaction does not commit any more.
+    /// </summary>
+    /// <returns>How many there were.</returns>
+    ValueTask<int> RemoveAllAsync(string name, CancellationToken ct = default);
+
     /// <summary>Sends a dead message again, with all its attempts.</summary>
     ValueTask<MessageChange> RetryAsync(Guid id, CancellationToken ct = default);
 }
@@ -107,6 +120,16 @@ public sealed record StoredMessage {
 
     /// <summary>Whether it is the only one of its name and key that waits, and what the send does with another.</summary>
     public OneWaiting OneWaiting { get; init; }
+
+    /// <summary>
+    /// What the message failed with before it was sent, for a layer that tried it itself. By the rules an error of a handler
+    /// has, it waits for its next attempt (<see cref="DueAt"/> does not count) or is dead at once. Not together with
+    /// <see cref="OneWaiting"/>.
+    /// </summary>
+    public AppError? Failure { get; init; }
+
+    /// <summary>The attempts <see cref="Failure"/> took; with as many as its consumer allows the message is dead.</summary>
+    public int FailedAttempts { get; init; } = 1;
 }
 
 /// <summary>Which messages a list or a count is about; a part that is not set leaves none out.</summary>

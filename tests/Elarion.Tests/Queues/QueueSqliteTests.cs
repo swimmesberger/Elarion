@@ -64,6 +64,27 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task Spec0112_FR035_FR036_AMessageThatFailedAlready_HoldsItsKey_WhichIsFound_UntilTheNameIsEmptied() {
+        await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
+        await using var scope = host.CreateScope();
+        var store = scope.Get<IQueueStore>();
+        StoredMessage[] messages = [
+            Failed("dead", AppError.BusinessRule("no")), Failed("dead", null), Failed("waits", AppError.Internal("busy")), Failed("free", null)
+        ];
+        await store.EnqueueManyAsync(messages, Ct);
+
+        Assert.Equal([MessageState.Dead, MessageState.Blocked, MessageState.Waiting, MessageState.Waiting],
+            (await store.FindAsync([.. messages.Select(static message => message.Id)], Ct)).OrderBy(message => Array.FindIndex(messages, m => m.Id == message.Id))
+            .Select(static message => message.State));
+        Assert.Equal(["dead", "waits"], (await store.FindKeysAsync("layer.sqlite", ["dead", "waits", "none"], Ct)).Order(StringComparer.Ordinal));
+        Assert.Equal(4, await store.RemoveAllAsync("layer.sqlite", Ct));
+        Assert.Equal(0, await CountAsync(host));
+
+        static StoredMessage Failed(string key, AppError? failure) =>
+            new() { Id = Guid.CreateVersion7(), Name = "layer.sqlite", Body = "x", Key = key, InOrder = true, Failure = failure };
+    }
+
+    [Fact]
     public async Task Spec0112_FR018_AQueueThatGoesOn_LetsTheNextRun_AndADeadOneSentAgainGoesBehind() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
         var script = Script(host);

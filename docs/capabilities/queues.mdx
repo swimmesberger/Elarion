@@ -225,9 +225,12 @@ the answer is `MessageChange.Requested`. A handler that succeeds all the same en
 the message is cancelled and not tried again.
 
 A layer reads its messages with `ListAsync` and `CountAsync`, filtered by name, queue, key and state, and merges a new
-message into the one that waits with `MergeAsync`. Its descriptor sets what a plain queue leaves to the host: the retry
-delay (`RetryDelay`), how long a handler may postpone a message in all (`MaxPostponed`), and that a message whose call was
-cut off does not run again (`RunsAgainWhenLost = false`). `WaitsAgainAsync` is `EndedAsync` for a message that waits again.
+message into the one that waits with `MergeAsync`. `FindKeysAsync` says which of many keys have a message, and
+`RemoveAllAsync` takes out every message of a name. A layer that tried something itself first sends it with the error
+(`StoredMessage.Failure`), and the queue goes on from that attempt. Its descriptor sets what a plain queue leaves to the
+host: the retry delay (`RetryDelay`), how long a handler may postpone a message in all (`MaxPostponed`), and that a
+message whose call was cut off does not run again (`RunsAgainWhenLost = false`). `WaitsAgainAsync` is `EndedAsync` for a
+message that waits again.
 
 ## Testing
 

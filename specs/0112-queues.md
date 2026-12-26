@@ -149,6 +149,10 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
 - **FR-033**: It MUST be able to merge a message into the waiting one of its key, so that no concurrent merge is lost.
 - **FR-034**: It MUST be able to list messages by name, queue, key and state, the newest first and page by page, to count
   them, and to learn of each its attempts, when it began, its last error with kind and code, and how it was postponed.
+- **FR-035**: It MUST be able to send a message it tried itself with the error and the number of attempts that took. By the
+  rules an error of a handler has, the message waits for its next attempt or is dead at once, and holds its key either way.
+- **FR-036**: It MUST be able to ask which of many keys have a message of a name, in any state, and to remove every message
+  of a name at once. The transaction of one that runs meanwhile MUST NOT commit.
 
 ### Composition
 

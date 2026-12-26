@@ -74,7 +74,7 @@ public sealed class QueueDeadMessageTests(QueueFixture fixture) : IClassFixture<
     public async Task ATransactionThatStaysOpen_IsLoggedOnce_WithItsSession() {
         await using var test = await fixture.StartAsync(start: false);
         var logs = new JobLogs();
-        var store = StoreWorker(test, logs);
+        var store = await StoreWorkerAsync(test, logs);
         await store.WarnOfOldTransactionAsync(TimeSpan.Zero);
         Assert.Empty(logs.Entries);
 
@@ -95,7 +95,7 @@ public sealed class QueueDeadMessageTests(QueueFixture fixture) : IClassFixture<
     public async Task Spec0112_FR004_OverdueMessagesNobodyHandles_AreLoggedOnce_ByName() {
         await using var test = await fixture.StartAsync(start: false);
         var logs = new JobLogs();
-        var store = StoreWorker(test, logs);
+        var store = await StoreWorkerAsync(test, logs);
         var hourAgo = DateTimeOffset.UtcNow.AddHours(-1);
         await using (var scope = test.Host.CreateScope()) {
             foreach (var (name, due) in new[] { ("gone.old", hourAgo), ("gone.new", DateTimeOffset.UtcNow), ("gone.paused", hourAgo), ("tests.fragile-before", hourAgo) })
@@ -111,9 +111,11 @@ public sealed class QueueDeadMessageTests(QueueFixture fixture) : IClassFixture<
         Assert.Contains("untouched: gone.old. ", message);
     }
 
-    private static QueueStoreWorker StoreWorker(QueueTestHost test, JobLogs logs) {
+    private static async Task<QueueStoreWorker> StoreWorkerAsync(QueueTestHost test, JobLogs logs) {
         var services = test.Host.Services;
-        return new QueueStoreWorker("", services.GetRequiredService<IServiceScopeFactory>(), QueueDialect.PostgreSql, QueueTables.Default,
+        await using var scope = test.Host.CreateScope();
+        var dialect = await services.GetRequiredService<QueueDatabase>().DialectAsync(scope.Session, Ct);
+        return new QueueStoreWorker("", services.GetRequiredService<IServiceScopeFactory>(), dialect, QueueTables.Default,
             services.GetRequiredService<QueueCatalog>(), services.GetRequiredService<IOptionsMonitor<QueuesOptions>>(), TimeProvider.System,
             services.GetRequiredService<QueueHints>(), logs.CreateLogger("queues"), []);
     }

@@ -1,4 +1,5 @@
 using Elarion.Sql;
+using Elarion.WorkerStores;
 
 namespace Elarion.Queues;
 
@@ -16,7 +17,7 @@ internal static class MessageOrder {
     /// appears, and the first one stays the first until it ends. The walk visits each key with a place once, over the index
     /// of the places, whatever else the table holds.
     /// </remarks>
-    public static Task<int> FreeBlockedAsync(ISqlStatementSession session, QueueDialect sql, QueueTables tables, CancellationToken ct) {
+    public static Task<int> FreeBlockedAsync(ISqlStatementSession session, StoreDialect sql, QueueTables tables, CancellationToken ct) {
         return session.ExecuteAsync(
             $"""
              WITH RECURSIVE ordered(k) AS (

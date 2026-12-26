@@ -6,6 +6,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Sql;
 using Elarion.StoreLoop;
+using Elarion.WorkerStores;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -230,7 +231,7 @@ internal sealed class QueueWorker : BackgroundService {
             await StartDueAsync(store, ct).ConfigureAwait(false);
             store.Polls++;
         }
-        catch (Exception ex) when (QueueDialect.IsBusy(ex, _classifiers)) {
+        catch (Exception ex) when (StoreDialect.IsBusy(ex, _classifiers)) {
             _logger.LogDebug(ex, "The queue's claim waited for a busy database.");
         }
         finally {

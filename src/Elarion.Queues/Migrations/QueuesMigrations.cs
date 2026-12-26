@@ -1,4 +1,5 @@
 using Elarion.Migrations;
+using Elarion.WorkerStores;
 
 namespace Elarion.Queues.Migrations;
 
@@ -12,7 +13,7 @@ internal static class QueuesMigrations {
 
     /// <summary>The tables under these names, on the database of the step.</summary>
     public static string Tables(MigrationStepContext context, string messages, string workers, string states) {
-        return QueueDialect.Of(context.Connection).IsPostgreSql
+        return StoreDialect.Of(context.Connection, "The Elarion queue").IsPostgreSql
             ? PostgreSql(messages, workers, states)
             : Sqlite(messages, workers, states);
     }

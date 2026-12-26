@@ -4,50 +4,23 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.AmbientTenant;
+using Elarion.Retries;
 using Elarion.Sql;
+using Elarion.StoredErrorJson;
 using Elarion.Threading;
+using Elarion.WorkerStores;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Elarion.Retries;
-using Elarion.StoredErrorJson;
 
 namespace Elarion.Queues;
 
 /// <summary>Which messages a claim takes: by how many workers died with them.</summary>
 internal enum Losses { None, One, More }
 
-/// <summary>
-/// One registration of this node in a store. Its token ends when the registration may have been given up: another node took
-/// it over, or it was not renewed in time.
-/// </summary>
-/// <param name="expires">
-/// Whether it ends by itself when it is not renewed in time. Not on SQLite: there only a node that writes can take it over,
-/// and one that cannot renew because another transaction keeps the file busy would otherwise stop its own runs.
-/// </param>
-internal sealed class WorkerLease(bool expires) : IDisposable {
-    private readonly CancellationTokenSource _lost = new();
-
-    public Guid Id { get; } = Guid.CreateVersion7();
-    public CancellationToken Lost => _lost.Token;
-
-    // Counted from before the statement that renewed it, so it ends here before it ends in the database.
-    public void Renewed(TimeSpan leftOver) {
-        if (expires && !_lost.IsCancellationRequested) _lost.CancelAfter(leftOver > TimeSpan.Zero ? leftOver : TimeSpan.Zero);
-    }
-
-    public void Lose() {
-        _lost.Cancel();
-    }
-
-    public void Dispose() {
-        _lost.Dispose();
-    }
-}
-
 /// <summary>The worker's statements in one store of queues, and its lease there.</summary>
 internal sealed class QueueStoreWorker(
-    string key, IServiceScopeFactory scopes, QueueDialect sql, QueueTables tables, QueueCatalog catalog,
+    string key, IServiceScopeFactory scopes, StoreDialect sql, QueueTables tables, QueueCatalog catalog,
     IOptionsMonitor<QueuesOptions> options, TimeProvider time, QueueHints hints, ILogger logger,
     IConcurrencyFailureClassifier[] classifiers, IReadOnlyList<string>? only = null) {
     // A message whose worker died so often is dead, however many attempts it has left: each one cost a process.
@@ -105,19 +78,19 @@ internal sealed class QueueStoreWorker(
     public async Task<List<DueQueue>> DueAsync(IReadOnlyList<string> queues, IReadOnlyCollection<string> roles, CancellationToken ct) {
         var now = time.GetUtcNow();
         var due = new SqlStatement(
-            $"m.queue = n.queue AND m.state = 'waiting' AND m.due_on_utc <= {now} AND m.name {sql.In(_names)}{RoleIsHeld(roles)}");
+            $"m.queue = n.name AND m.state = 'waiting' AND m.due_on_utc <= {now} AND m.name {sql.In(_names)}{RoleIsHeld(roles)}");
         // The first one by the index's order and not EXISTS, for which PostgreSQL reads the whole table wherever a queue is empty.
         var first = SqlStatement.Verbatim("ORDER BY m.due_on_utc, m.id LIMIT 1");
         await using var scope = scopes.CreateAsyncScope();
         return await SessionOf(scope).QueryAsync<DueQueue>(
                 $"""
                  SELECT queue, fresh, suspect, alone FROM (
-                     SELECT n.queue,
+                     SELECT n.name AS queue,
                             (SELECT m.id FROM {tables.M} m WHERE {due} AND m.losses = 0 {first}) IS NOT NULL AS fresh,
                             (SELECT m.id FROM {tables.M} m WHERE {due} AND m.losses = 1 {first}) IS NOT NULL AS suspect,
                             (SELECT m.id FROM {tables.M} m WHERE {due} AND m.losses > 1 {first}) IS NOT NULL AS alone
                      FROM {sql.Rows(queues)}
-                     WHERE {IsOpen(SqlStatement.Verbatim("n.queue"), now)}) due
+                     WHERE {IsOpen(SqlStatement.Verbatim("n.name"), now)}) due
                  WHERE fresh OR suspect OR alone
                  """, ct)
             .ConfigureAwait(false);
@@ -593,16 +566,8 @@ internal sealed class QueueStoreWorker(
         count.Ended(row, outcome);
         if (catalog.Find(row.Name) is not { } consumer) return;
 
-        var dead = outcome is MessageOutcome.Dead or MessageOutcome.WorkerLost ? catalog.DeadConsumerOf(consumer) : null;
-        if (consumer.EndedAsync is null && dead is null) return;
-
-        using var tenant = TenantLabel.Enter(services, row.TenantId);
-        var end = row.ToEnd(outcome, error, count.Request);
-        if (consumer.EndedAsync is { } ended) await ended(services, end, ct).ConfigureAwait(false);
-        if (dead is not null)
-            await services.GetRequiredService<IQueueStore>()
-                .EnqueueAsync(new StoredMessage { Id = Guid.CreateVersion7(), Name = dead.Name, Body = DeadMessageBody.Write(end, row.Body) }, ct)
-                .ConfigureAwait(false);
+        await QueueEnds.TellAsync(services, catalog, consumer, row.ToEnd(outcome, error, count.Request), row.Body, row.TenantId, ct)
+            .ConfigureAwait(false);
     }
 
     internal static Task HoldAsync(ISqlStatementSession session, QueueTables tables, string queue, DateTimeOffset until, string? reason,
@@ -629,10 +594,10 @@ internal sealed class QueueStoreWorker(
                 count.Record();
                 return;
             }
-            catch (Exception ex) when (round < 3 && QueueDialect.IsUniqueViolation(ex)) {
+            catch (Exception ex) when (round < 3 && StoreDialect.IsUniqueViolation(ex)) {
                 // A message of the key was sent meanwhile; the next round sees it.
             }
-            catch (Exception ex) when (!_ended.IsCancellationRequested && QueueDialect.IsBusy(ex, classifiers)) {
+            catch (Exception ex) when (!_ended.IsCancellationRequested && StoreDialect.IsBusy(ex, classifiers)) {
                 // The driver waited already. What a handler did is done, so its end is written however long that takes.
                 logger.LogDebug(ex, "The queue waited for a busy database; trying again.");
                 round = 0;
@@ -695,7 +660,7 @@ internal sealed class QueueStoreWorker(
 
                 if (renewed) await CancelMissedAsync(lease).ConfigureAwait(false);
             }
-            catch (Exception ex) when (QueueDialect.IsBusy(ex, classifiers)) {
+            catch (Exception ex) when (StoreDialect.IsBusy(ex, classifiers)) {
                 logger.LogDebug(ex, "The renewal of the queue's lease waited for a busy database.");
             }
             catch (Exception ex) {
@@ -721,7 +686,7 @@ internal sealed class QueueStoreWorker(
                 await WarnOfUnconsumedAsync(Overdue).ConfigureAwait(false);
                 repaired = Stopwatch.GetTimestamp();
             }
-            catch (Exception ex) when (QueueDialect.IsBusy(ex, classifiers)) {
+            catch (Exception ex) when (StoreDialect.IsBusy(ex, classifiers)) {
                 logger.LogDebug(ex, "The queue's care for lost workers waited for a busy database.");
             }
             catch (Exception ex) {
@@ -745,7 +710,7 @@ internal sealed class QueueStoreWorker(
         try {
             await TakeOverAsync(null).ConfigureAwait(false);
         }
-        catch (Exception ex) when (!QueueDialect.IsBusy(ex, classifiers)) {
+        catch (Exception ex) when (!StoreDialect.IsBusy(ex, classifiers)) {
             // One of them held them all up: it waited for a command, or its layer threw. Each by itself, so the others go on.
             logger.LogDebug(ex, "The messages of lost workers could not be taken over together; trying one by one.");
             await TakeOverOneByOneAsync().ConfigureAwait(false);

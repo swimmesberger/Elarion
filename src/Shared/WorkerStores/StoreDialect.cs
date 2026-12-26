@@ -4,30 +4,35 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
 using Elarion.Sql.Stores;
 
-namespace Elarion.Queues;
+namespace Elarion.WorkerStores;
 
-/// <summary>Where the statements of the queue differ between PostgreSQL and SQLite, which has one writer and no arrays.</summary>
-internal sealed class QueueDialect {
-    public static readonly QueueDialect PostgreSql = new(true);
-    public static readonly QueueDialect Sqlite = new(false);
+/// <summary>
+/// Where the statements of the queue and of the journal differ between PostgreSQL and SQLite, which has one writer and no
+/// arrays; compiled into both packages.
+/// </summary>
+internal sealed class StoreDialect {
+    public static readonly StoreDialect PostgreSql = new(true);
+    public static readonly StoreDialect Sqlite = new(false);
 
-    private QueueDialect(bool isPostgreSql) {
+    private StoreDialect(bool isPostgreSql) {
         IsPostgreSql = isPostgreSql;
         if (!isPostgreSql) return;
 
         KeyShare = SqlStatement.Verbatim(" FOR KEY SHARE");
+        ForShare = SqlStatement.Verbatim(" FOR SHARE");
         ForUpdate = SqlStatement.Verbatim(" FOR UPDATE");
         SkipLocked = SqlStatement.Verbatim(" FOR UPDATE SKIP LOCKED");
         SkipLockedOfM = SqlStatement.Verbatim(" FOR UPDATE OF m SKIP LOCKED");
         SkipLockedNoKey = SqlStatement.Verbatim(" FOR NO KEY UPDATE SKIP LOCKED");
     }
 
-    public static QueueDialect Of(DbConnection connection) {
-        return StoreDatabase.PostgreSqlOrSqlite(connection, "The Elarion queue") == StoreProvider.PostgreSql ? PostgreSql : Sqlite;
+    public static StoreDialect Of(DbConnection connection, string store) {
+        return StoreDatabase.PostgreSqlOrSqlite(connection, store) == StoreProvider.PostgreSql ? PostgreSql : Sqlite;
     }
 
     public bool IsPostgreSql { get; }
     public SqlStatement KeyShare { get; } = SqlStatement.Empty;
+    public SqlStatement ForShare { get; } = SqlStatement.Empty;
     public SqlStatement ForUpdate { get; } = SqlStatement.Empty;
     public SqlStatement SkipLocked { get; } = SqlStatement.Empty;
     public SqlStatement SkipLockedOfM { get; } = SqlStatement.Empty;
@@ -43,12 +48,12 @@ internal sealed class QueueDialect {
         return IsPostgreSql ? new SqlStatement($"= ANY({SqlArray.Of(ids)})") : new SqlStatement($"IN {ids}");
     }
 
-    /// <summary><c>n(queue)</c>, a row for each of <paramref name="queues"/>.</summary>
-    public SqlStatement Rows(IReadOnlyList<string> queues) {
-        if (IsPostgreSql) return new SqlStatement($"unnest({SqlArray.Of(queues)}) AS n(queue)");
+    /// <summary><c>n(name)</c>, a row for each of <paramref name="names"/>.</summary>
+    public SqlStatement Rows(IReadOnlyList<string> names) {
+        if (IsPostgreSql) return new SqlStatement($"unnest({SqlArray.Of(names)}) AS n(name)");
 
-        var rows = new SqlStatement($"SELECT {queues[0]} AS queue");
-        for (var index = 1; index < queues.Count; index++) rows += new SqlStatement($" UNION ALL SELECT {queues[index]}");
+        var rows = new SqlStatement($"SELECT {names[0]} AS name");
+        for (var index = 1; index < names.Count; index++) rows += new SqlStatement($" UNION ALL SELECT {names[index]}");
         return new SqlStatement($"({rows}) AS n");
     }
 
@@ -62,7 +67,7 @@ internal sealed class QueueDialect {
 
     /// <summary>
     /// Whether the triggers of the order may not see in <paramref name="transaction"/> what committed while they waited for a
-    /// key (<see cref="MessageOrder"/>).
+    /// key (<c>MessageOrder</c>).
     /// </summary>
     public bool MayMissOrder(DbTransaction? transaction) {
         return IsPostgreSql && transaction is not null && transaction.IsolationLevel is not (IsolationLevel.ReadCommitted
@@ -89,14 +94,5 @@ internal sealed class QueueDialect {
     private static bool IsSqlite(Exception exception) {
         return exception is DbException
                && exception.GetType().FullName?.StartsWith("Microsoft.Data.Sqlite.", StringComparison.Ordinal) == true;
-    }
-}
-
-/// <summary>The dialect of the host's database, read from the first connection.</summary>
-internal sealed class QueueDatabase {
-    private volatile QueueDialect? _dialect;
-
-    public async ValueTask<QueueDialect> DialectAsync(ISqlStatementSession session, CancellationToken ct) {
-        return _dialect ??= QueueDialect.Of(await session.GetConnectionAsync(ct).ConfigureAwait(false));
     }
 }
