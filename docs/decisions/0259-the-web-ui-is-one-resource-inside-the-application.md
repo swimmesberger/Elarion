@@ -13,6 +13,8 @@ status: stable
   input of the web application's build),
   [ADR-0257](0257-a-blob-is-read-by-range-and-a-streamed-file-opens-the-part-it-answers.md) (how a request for a file is
   decided), [ADR-0017](0017-dependency-light-core.md) (a light core, opt-in siblings)
+- Amended by: [ADR-0273](0273-the-pages-of-the-web-ui-come-with-a-content-security-policy.md) (the pages come with a
+  content security policy)
 - Implemented by: [spec 0098](../../specs/0098-embedded-web-ui.md)
 
 ## Context

@@ -302,12 +302,11 @@ dotnet new elarion-ui-package --name Invoicing -o Modules/Invoicing/web    # --s
 
 | File | Holds |
 | --- | --- |
-| `package.json` | the marker `"elarion": { "module": "Invoicing" }`, `"private": true`, `exports` naming only `./src/index.ts`, Elarion's packages, React, the router, TanStack Query and Zod as peers, and `gen:rpc`, `typecheck` (`tsc -b`) and `build` |
+| `package.json` | the marker `"elarion": { "module": "Invoicing" }`, `"private": true`, `exports` naming only `./src/index.ts`, Elarion's packages, React, the router, TanStack Query and Zod as peers, and `gen:rpc`, `typecheck` (`tsc -b`) and `build`; `gen:rpc` writes the module's client and its [client hook](/docs/concepts/frontend-modules/packaged-ui-modules#its-own-client) |
 | `tsconfig.json` | a `composite` project with `bundler` resolution and declarations only, into `.tsbuild` |
 | `.gitignore` | `node_modules`, `src/generated` and `.tsbuild` |
 | `src/index.ts` | the public entry: the manifest, gated by the module, with a navigation item at `~/`, the route factory, the labels and the module's vocabulary; never the client |
 | `src/routes.tsx` | the route factory, its top route marked with the module and guarded by `redirectUnless` of `createRouteFactoryGuards`, and a lazy first page |
-| `src/client.ts` | the module's own client, over the shell's transport |
 | `src/kit.ts` | the contribution kit and the route guard, bound to the module's vocabulary |
 | `src/labels.ts` | the module's labels in its own namespace (`invoicing.*`) |
 

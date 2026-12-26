@@ -162,7 +162,7 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   `[SqlRecord]`: the generated `ReadingRowSqlMapper` carries ordinal-cached typed reads, typed
   `BindParameters`, and the `TableName`/`Columns` constants the handlers compose SQL from.
   `MetricBucket` shows that a `[SqlRecord]` needs no physical table — it binds the `time_bucket`
-  projection. The `[SqlJson]` meta column rides the module's `JsonSerializerContext`, which the
+  projection. The `[SqlJson]` meta column rides the module's generated JSON metadata, which the
   bootstrapper contributes to the canonical options (ADR-0023) — one JSON config for HTTP bodies,
   ProblemDetails, and the jsonb column. `DeviceRow` marks its key `[SqlKey]` and its version
   `[SqlVersion]`, so `RegisterDevice`, `GetDevice` and `RenameDevice` hold no SQL: `db.FindAsync(DeviceRow.ByKey(id))`,
@@ -171,8 +171,7 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   its name in a `text` column, the generator's default for an enum
   ([mapped types](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping), spec 0017).
   `ListDevices` and `ListReadings` page a statement they write without paging (`db.QueryOffsetPageAsync`,
-  `db.QueryKeysetPageAsync`); their `SqlSortMap` names the generated sortable columns (`DeviceRow.SortBy.Name`), and
-  `TelemetryJsonContext` lists the two generic page envelopes the generator does not describe.
+  `db.QueryKeysetPageAsync`); their `SqlSortMap` names the generated sortable columns (`DeviceRow.SortBy.Name`).
   `ProvisioningRow` declares nothing: `[SqlRecord("device_provisioning", FromSchema = true)]` takes its properties
   and its key from the table in the schema snapshot.
 - **`elarion-sql-schema.json`** — the schema snapshot (ADR-0150): every table the plan creates, the outbox's and the
