@@ -168,8 +168,8 @@ Times are driven by the test clock, which never shows whole microseconds.
 | FR-041 | a store per tenant, one of them not active; a crash between event and mark |
 | FR-042 | the contract suite |
 
-`Elarion.AotHost` gets a kind, a report and a call of `devices.get`. A benchmark compares a signed-in request before and after
-(FR-009), and one measures the check over 5,000 devices.
+`Elarion.AotHost` gets a kind, a report, a device that comes back and a consumer of its event over the outbox. There is no
+benchmark: a contact adds one write to a dictionary to a request, and the tests count the statements.
 
 ## Order
 
