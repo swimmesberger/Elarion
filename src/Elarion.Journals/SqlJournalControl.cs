@@ -17,7 +17,8 @@ internal sealed class SqlJournalControl(IServiceProvider services, JournalCatalo
                     (SELECT max(s.held_until) FROM {tables.S} s WHERE s.consumer = c.name) AS held_until,
                     (SELECT s.hold_reason FROM {tables.S} s WHERE s.consumer = c.name AND s.held_until IS NOT NULL
                      ORDER BY s.held_until DESC LIMIT 1) AS hold_reason
-             FROM {tables.C} c JOIN {tables.J} j ON j.name = c.journal ORDER BY c.journal, c.name
+             FROM {tables.C} c JOIN {tables.J} j ON j.name = c.journal
+             WHERE c.renamed_to IS NULL ORDER BY c.journal, c.name
              """);
     }
 
@@ -30,7 +31,7 @@ internal sealed class SqlJournalControl(IServiceProvider services, JournalCatalo
         var now = time.GetUtcNow();
         return [
             .. states.Select(state => {
-                var failed = counts.Where(count => count.Name == JournalPrivateQueues.NameOf(state.Name)).ToArray();
+                var failed = counts.Where(count => QueuesOf(state.Name).Contains(count.Name, StringComparer.Ordinal)).ToArray();
                 var held = state.HeldUntil > now;
                 return new JournalConsumerInfo {
                     Name = state.Name, Journal = state.Journal, IsConsumed = catalog.Consumer(state.Name) is not null, Position = state.Position,
@@ -49,7 +50,8 @@ internal sealed class SqlJournalControl(IServiceProvider services, JournalCatalo
         await using var store = JournalStoreCall.Open(services);
         var paused = await store.Session.ExecuteAsync(
                 $"""
-                 UPDATE {store.Tables.C} SET paused_on_utc = coalesce(paused_on_utc, {time.GetUtcNow()}), pause_note = {note} WHERE name = {consumer}
+                 UPDATE {store.Tables.C} SET paused_on_utc = coalesce(paused_on_utc, {time.GetUtcNow()}), pause_note = {note}
+                 WHERE name = {consumer} AND renamed_to IS NULL
                  """, ct)
             .ConfigureAwait(false) > 0;
         if (paused) Changed(store);
@@ -64,7 +66,7 @@ internal sealed class SqlJournalControl(IServiceProvider services, JournalCatalo
         var resumed = await store.Session.ExecuteAsync(
                 $"""
                  UPDATE {store.Tables.C} SET paused_on_utc = NULL, pause_note = NULL, lost_from = NULL, lost_to = NULL, revision = revision + 1
-                 WHERE name = {consumer}
+                 WHERE name = {consumer} AND renamed_to IS NULL
                  """, ct)
             .ConfigureAwait(false) > 0;
         if (!resumed) return false;
@@ -82,7 +84,7 @@ internal sealed class SqlJournalControl(IServiceProvider services, JournalCatalo
         ArgumentException.ThrowIfNullOrWhiteSpace(consumer);
         await using var store = JournalStoreCall.Open(services);
         await using var unit = await BeginAsync(store, ct).ConfigureAwait(false);
-        var journal = await store.Session.QueryValueOrDefaultAsync<string>($"SELECT journal FROM {store.Tables.C} WHERE name = {consumer}", ct)
+        var journal = await store.Session.QueryValueOrDefaultAsync<string>($"SELECT journal FROM {store.Tables.C} WHERE name = {consumer} AND renamed_to IS NULL", ct)
             .ConfigureAwait(false);
         if (journal is null) return false;
 
@@ -100,10 +102,15 @@ internal sealed class SqlJournalControl(IServiceProvider services, JournalCatalo
         await store.Session.ExecuteAsync(
                 $"UPDATE {store.Tables.C} SET lost_from = NULL, lost_to = NULL, revision = revision + 1 WHERE name = {consumer}", ct)
             .ConfigureAwait(false);
-        await store.Services.GetRequiredService<IQueueStore>().RemoveAllAsync(JournalPrivateQueues.NameOf(consumer), ct).ConfigureAwait(false);
+        var queue = store.Services.GetRequiredService<IQueueStore>();
+        foreach (var name in QueuesOf(consumer)) await queue.RemoveAllAsync(name, ct).ConfigureAwait(false);
         Changed(store);
         await unit.CommitAsync(ct).ConfigureAwait(false);
         return true;
+    }
+
+    private string[] QueuesOf(string consumer) {
+        return catalog.Consumer(consumer) is { } known ? JournalPrivateQueues.NamesOf(known) : [JournalPrivateQueues.NameOf(consumer)];
     }
 
     private static ValueTask<IUnitOfWorkScope> BeginAsync(JournalStoreCall store, CancellationToken ct) {

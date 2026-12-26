@@ -68,12 +68,19 @@ public sealed class JournalEntryAttribute(string name) : Attribute {
 /// </code>
 /// </example>
 /// <param name="name">
-/// The name its position is stored under, unique in the application. A consumer with a new name is a new consumer.
+/// The name its position is stored under, unique in the application. A consumer with a new name is a new consumer, unless
+/// <see cref="Aliases"/> has its former one.
 /// </param>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class ConsumeJournalAttribute(string name) : Attribute {
     /// <summary>The name its position is stored under.</summary>
     public string Name { get; } = name;
+
+    /// <summary>
+    /// The names it had before. The first host that knows the new name takes the position over, and hosts with the former one
+    /// stop reading. Keep a former name until no failed entry waits under it.
+    /// </summary>
+    public string[] Aliases { get; init; } = [];
 
     /// <summary>Where the consumer starts when the database does not know it yet.</summary>
     public JournalStart Start { get; init; }

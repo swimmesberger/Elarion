@@ -127,6 +127,10 @@ internal sealed class WatchedSlice(WatchedConsumer consumer, SliceRow row) {
     public long Seen { get; set; } = row.Position;
 
     public bool HasFailed { get; set; } = row.HasFailed;
+
+    /// <summary>The keys of the entries its run reads that have one in the private queue.</summary>
+    public HashSet<string> FailedKeys { get; set; } = [];
+
     public int Careful { get; set; } = row.Careful;
     public long? Trying { get; set; } = row.Trying;
     public int Losses { get; set; } = row.Losses;

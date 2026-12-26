@@ -277,7 +277,7 @@ The declaration of a [journal](/docs/capabilities/journals), its entries and its
 | ELJRN001 | Error | A `[Journal]` cannot be stored as it is declared: its name is empty, too long, malformed or taken, `KeepDays` is below 1, `Key` names no member that can be a key, the type is generic, is a queue's message too or derives from another journal, or it lies outside every module. | Correct what the message names. |
 | ELJRN002 | Error | A `[JournalEntry]` is on a type that derives from no journal or is abstract, or its name is malformed or taken in its journal. | Derive from the journal's type, and give each entry a name of its own. |
 | ELJRN003 | Error | A handler of a journal's entries has no `[ConsumeJournal]`, the attribute is on a handler of something else, or one of its values is out of range. | Add `[ConsumeJournal("name")]`, or put it on a handler of an entry or of a `Batch<T>` of entries. |
-| ELJRN004 | Error | Two handlers of one compilation are consumers of the same name, so they would share one position. | Give each a name of its own. |
+| ELJRN004 | Error | Two handlers of one compilation are consumers of the same name, or one lists the name of another as a former one, so they would share one position. | Give each a name of its own. |
 | ELJRN005 | Error | A concrete type derives from a journal's type and has no `[JournalEntry]`, so it could not be appended. | Add `[JournalEntry("name")]`, or make the type abstract. |
 
 ## ELJOB — Durable jobs

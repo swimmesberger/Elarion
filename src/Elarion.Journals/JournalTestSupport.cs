@@ -52,7 +52,7 @@ internal sealed class JournalTestSupport(IServiceProvider services, JournalCatal
         var logger = services.GetService<ILogger<JournalWorker>>() ?? NullLogger<JournalWorker>.Instance;
         var store = await StoreAsync(scopes, options, logger, ct).ConfigureAwait(false);
         var queues = services.GetRequiredService<IQueueTestSupport>();
-        string[] failed = [.. catalog.ConsumerNames.Select(JournalPrivateQueues.NameOf)];
+        string[] failed = [.. catalog.Consumers.SelectMany(JournalPrivateQueues.NamesOf)];
         List<JournalCallReport> reports = [];
         var runner = new JournalRunner(options, services.GetRequiredService<TimeProvider>(), logger, ct, reports.Add);
         try {

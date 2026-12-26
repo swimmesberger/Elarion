@@ -474,6 +474,7 @@ See [Queues](/docs/capabilities/queues).
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | `string` (ctor) → `Name` | required | The name its position is stored under, unique in the application. |
+| `Aliases` | `string[]` (init) | empty | Former names. The consumer goes on from the position stored under one of them. |
 | `Start` | `JournalStart` (init) | `End` | Where a new consumer starts: with what is appended from now on, or at the `Beginning` of what is kept. |
 | `BatchSize` | `int` (init) | `100` | The most entries one call of a `Batch<T>`'s handler gets. |
 | `MaxAttempts` | `int` (init) | `10` | How often an entry is tried before it is dead. |

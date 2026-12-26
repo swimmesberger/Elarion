@@ -168,7 +168,10 @@ internal sealed class JournalSteps(StoreDialect sql, JournalTables tables, Journ
 
         var known = await on.QueryValuesAsync<string>($"SELECT name FROM {tables.C} WHERE name {sql.In(catalog.ConsumerNames)}", ct)
             .ConfigureAwait(false);
-        foreach (var journal in catalog.Consumers.ExceptBy(known, static consumer => consumer.Name).GroupBy(static consumer => consumer.Journal)) {
+        var missing = catalog.Consumers.ExceptBy(known, static consumer => consumer.Name).ToList();
+        foreach (var renamed in missing.Where(static consumer => consumer.Aliases.Count > 0).ToArray())
+            if (await TakeOverAsync(on, renamed, ct).ConfigureAwait(false)) missing.Remove(renamed);
+        foreach (var journal in missing.GroupBy(static consumer => consumer.Journal)) {
             var last = await StepToEndAsync(on, journal.Key, ct).ConfigureAwait(false);
             foreach (var consumer in journal) {
                 var added = await on.ExecuteAsync(
@@ -191,6 +194,42 @@ internal sealed class JournalSteps(StoreDialect sql, JournalTables tables, Journ
                     .ConfigureAwait(false);
             }
         }
+    }
+
+    // The position of a consumer under its former name becomes this one's. Runs under the former name are at an end: their
+    // slices are gone, so none of them moves a position after this, and the row that stays tells hosts that know only the
+    // former name not to begin it anew.
+    private async Task<bool> TakeOverAsync(ISqlStatementSession on, JournalConsumerDescriptor consumer, CancellationToken ct) {
+        var former = await on.QueryValueOrDefaultAsync<string>(
+                $"""
+                 SELECT name FROM {tables.C} WHERE name {sql.In(consumer.Aliases)} AND journal = {consumer.Journal} AND renamed_to IS NULL
+                 ORDER BY created_on_utc LIMIT 1
+                 """, ct)
+            .ConfigureAwait(false);
+        if (former is null) return false;
+
+        // Its slices before its row, as whoever lets a consumer wait takes them; a run that moves a position goes first.
+        await on.ExecuteAsync($"UPDATE {tables.S} SET version = version + 1, worker_id = NULL WHERE consumer = {former}", ct).ConfigureAwait(false);
+        var added = await on.ExecuteAsync(
+                $"""
+                 INSERT INTO {tables.C} (name, journal, created_on_utc, paused_on_utc, pause_note, lost_from, lost_to, revision)
+                 SELECT {consumer.Name}, journal, created_on_utc, paused_on_utc, pause_note, lost_from, lost_to, 0
+                 FROM {tables.C} WHERE name = {former} AND renamed_to IS NULL ON CONFLICT (name) DO NOTHING
+                 """, ct)
+            .ConfigureAwait(false);
+        if (added == 0) return true; // Another node was first.
+
+        await on.ExecuteAsync(
+                $"""
+                 INSERT INTO {tables.S} (consumer, slice, position, version, has_failed, careful, trying, losses, held_until, hold_reason)
+                 SELECT {consumer.Name}, slice, position, 0, has_failed, careful, trying, losses, held_until, hold_reason
+                 FROM {tables.S} WHERE consumer = {former}
+                 """, ct)
+            .ConfigureAwait(false);
+        await on.ExecuteAsync($"DELETE FROM {tables.S} WHERE consumer = {former}", ct).ConfigureAwait(false);
+        await on.ExecuteAsync($"UPDATE {tables.C} SET renamed_to = {consumer.Name}, revision = revision + 1 WHERE name = {former}", ct)
+            .ConfigureAwait(false);
+        return true;
     }
 
     /// <summary>Numbers everything that committed, and keeps the journal's row until the transaction ends.</summary>

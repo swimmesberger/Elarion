@@ -79,6 +79,29 @@ public sealed class JournalLayerTests(JournalSqliteFixture fixture) : IClassFixt
     }
 
     [Fact]
+    public async Task Spec0113_FR032_OnSqlite_TheConsumerTakesThePositionUnderItsFormerNameOver() {
+        await using var node = await fixture.StartAsync(false, static services => {
+            for (var i = 0; i < services.Count; i++)
+                if (services[i].ImplementationInstance is JournalConsumerDescriptor { Name: "order-paid" } consumer)
+                    services[i] = ServiceDescriptor.Singleton(consumer with { Aliases = ["order-mail"] });
+        });
+        await node.AppendAsync(new OrderPaid("a", 1));
+        // As a build stored it that knew the consumer under its former name.
+        await using (var scope = node.Host.CreateScope()) {
+            await scope.Session.ExecuteAsync($"UPDATE elarion_journal_consumers SET name = 'order-mail', pause_note = 'kept' WHERE name = 'order-paid'", Ct);
+            await scope.Session.ExecuteAsync($"UPDATE elarion_journal_slices SET consumer = 'order-mail' WHERE consumer = 'order-paid'", Ct);
+        }
+
+        node.Host.Services.GetRequiredService<JournalDatabase>().Forget();
+        await node.AppendAsync(new OrderPaid("a", 2));
+        await node.StartAsync();
+        await node.DoneAsync("order-paid");
+        Assert.Equal([1, 2], node.Got("order-paid"));
+        Assert.Equal("kept", (await node.InfoAsync("order-paid")).PauseNote);
+        Assert.Equal(0, await node.ValueAsync<long>(new SqlStatement($"SELECT count(*) FROM elarion_journal_slices WHERE consumer = 'order-mail'")));
+    }
+
+    [Fact]
     public async Task Spec0113_FR031_AnIdleNode_AsksOnceAPoll_HoweverManyConsumersThereAre() {
         await using var node = await fixture.StartAsync(services: static services => {
             for (var i = 0; i < 30; i++)

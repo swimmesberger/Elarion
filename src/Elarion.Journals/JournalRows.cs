@@ -56,6 +56,9 @@ internal sealed partial record ConsumerRow {
     public long? LostFrom { get; init; }
     public long? LostTo { get; init; }
 
+    /// <summary>The consumer that took its position over: the same one under a new name.</summary>
+    public string? RenamedTo { get; init; }
+
     /// <summary>Counts what others change of its slices, so their worker reads them again.</summary>
     public required int Revision { get; init; }
 }
@@ -93,6 +96,7 @@ internal sealed partial record LookRow {
     public required string Consumer { get; init; }
     public required int Revision { get; init; }
     public required bool Stopped { get; init; }
+    public string? RenamedTo { get; init; }
     public required string Journal { get; init; }
     public required long LastNumber { get; init; }
 

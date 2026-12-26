@@ -75,6 +75,7 @@ internal static class JournalsMigrations {
                     pause_note text,
                     lost_from bigint,
                     lost_to bigint,
+                    renamed_to character varying(128),
                     revision integer NOT NULL,
                     CONSTRAINT pk_{t.Consumers} PRIMARY KEY (name)
                 );
@@ -162,6 +163,7 @@ internal static class JournalsMigrations {
                     pause_note TEXT,
                     lost_from INTEGER,
                     lost_to INTEGER,
+                    renamed_to TEXT,
                     revision INTEGER NOT NULL,
                     CONSTRAINT pk_{t.Consumers} PRIMARY KEY (name)
                 );

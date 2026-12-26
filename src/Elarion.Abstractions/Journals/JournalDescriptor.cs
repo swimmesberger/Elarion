@@ -53,6 +53,9 @@ public sealed record JournalConsumerDescriptor {
     /// <summary>The name its position is stored under.</summary>
     public required string Name { get; init; }
 
+    /// <summary>Former names, whose position it takes over (<see cref="ConsumeJournalAttribute.Aliases"/>).</summary>
+    public IReadOnlyList<string> Aliases { get; init; } = [];
+
     /// <summary>The journal it reads.</summary>
     public required string Journal { get; init; }
 

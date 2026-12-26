@@ -3,6 +3,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Queues;
 using Elarion.Sql;
 using Elarion.Sql.Sqlite;
 using Elarion.Tests.Jobs;
@@ -67,6 +68,36 @@ public sealed class JournalNodeTests(JournalFixture fixture) : IClassFixture<Jou
         for (var key = 0; key < keys; key++)
             foreach (var consumer in new[] { "order-state", "order-paid" })
                 Assert.Equal(Enumerable.Range(1, each), node.Got(consumer, $"k{key}"));
+    }
+
+    [Fact]
+    public async Task Spec0113_FR032_ARenamedConsumer_GoesOnWhereItWas_AlsoBehindWhatFailed_WhileTheOldBuildStillRuns() {
+        await using var old = await fixture.StartAsync();
+        old.Script.Behavior = static call => Task.FromResult<Result>(call.Keys[0] == "bad" ? AppError.BusinessRule("no") : Result.Success());
+        await old.AppendAsync(new OrderPaid("good", 1), new OrderPaid("bad", 1), new OrderPaid("bad", 2));
+        await old.WaitAsync(async () => await old.InfoAsync("order-paid") is { End: 3, Behind: 0, Dead: 1, Waiting: 1 });
+
+        await using var renamed = await fixture.JoinAsync(old, services: static services => {
+            for (var i = 0; i < services.Count; i++)
+                if (services[i].ImplementationInstance is JournalConsumerDescriptor { Name: "order-paid" } consumer)
+                    services[i] = ServiceDescriptor.Singleton(consumer with { Name = "order-paid-mail", Aliases = ["order-paid"] });
+        });
+        await renamed.AppendAsync(new OrderPaid("good", 2), new OrderPaid("bad", 3));
+        await old.AppendAsync(new OrderPaid("good", 3));
+        await renamed.WaitAsync(async () => await renamed.InfoAsync("order-paid-mail") is { End: 6, Behind: 0, Dead: 1, Waiting: 2 });
+
+        Assert.Equal([1, 2, 3], old.Got("order-paid", "good").Concat(renamed.Got("order-paid", "good")).Order());
+        Assert.Equal([1], old.Got("order-paid", "good"));
+        await using var scope = renamed.Host.CreateScope();
+        Assert.DoesNotContain(await scope.Get<IJournalControl>().ListAsync(Ct), static consumer => consumer.Name == "order-paid");
+
+        // Both builds may run what waits in the private queue, in the order of the key.
+        old.Script.Behavior = renamed.Script.Behavior = static _ => Task.FromResult(Result.Success());
+        var queue = scope.Get<IQueueStore>();
+        var dead = await queue.ListAsync(new MessageFilter { NamePrefix = "journal:order-paid", States = [MessageState.Dead] }, Ct);
+        Assert.Equal(MessageChange.Made, await queue.RetryAsync(dead.Single().Id, Ct));
+        await renamed.WaitAsync(async () => await renamed.InfoAsync("order-paid-mail") is { Dead: 0, Waiting: 0 });
+        Assert.Equal([1, 1, 2, 3], old.Got("order-paid", "bad").Concat(renamed.Got("order-paid", "bad")).Order());
     }
 
     [Fact]

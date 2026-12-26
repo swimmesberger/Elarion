@@ -118,6 +118,8 @@ public sealed class OrderState(ISqlSession db) : IHandler<Batch<OrderEntry>> { â
   different for each consumer. In a batch, `IdOf` answers it.
 - **FR-014**: A new consumer MUST start at the beginning or, by default, at the end; where the end was MUST be stored when the
   first node that knows it starts or appends.
+- **FR-032**: A consumer with a new name MUST go on where it was under a former one it lists, and behind what failed there. A
+  node that knows only the former name MUST stop reading for it.
 - **FR-015**: An entry MUST be handled in the tenant and under the trace it was appended in. A batch holds one tenant's.
 - **FR-016**: An appended entry SHOULD be consumed without waiting for a poll, on whatever node its consumer runs.
 

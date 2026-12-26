@@ -73,11 +73,12 @@ public sealed class JournalGeneratorTests {
     [Fact]
     public void Spec0113_FR002_TheTuning_IsInTheDescriptor_AndNoTransactionLeavesTheStagesOut() {
         var generated = Source(Orders + Consumer("Batch<OrderEntry>",
-            "[Elarion.Abstractions.Pipeline.NoTransaction, ConsumeJournal(\"subject\", Start = JournalStart.Beginning, BatchSize = 7, MaxAttempts = 3)]"),
+            "[Elarion.Abstractions.Pipeline.NoTransaction, ConsumeJournal(\"subject\", Aliases = [\"former\"], Start = JournalStart.Beginning, BatchSize = 7, MaxAttempts = 3)]"),
             "Sample_App_SubjectHandler.g.cs");
 
         Assert.Contains("Start = (global::Elarion.Abstractions.Journals.JournalStart)1,", generated);
         Assert.Contains("BatchSize = 7,", generated);
+        Assert.Contains("\"former\"", generated);
         Assert.Contains("MaxAttempts = 3,", generated);
         Assert.DoesNotContain(Transaction, generated);
         Assert.DoesNotContain(Completion, generated);
@@ -107,6 +108,7 @@ public sealed class JournalGeneratorTests {
     [InlineData("Plain", "[ConsumeJournal(\"subject\")]")]
     [InlineData("Batch<Plain>", "[ConsumeJournal(\"subject\")]")]
     [InlineData("OrderEntry", "[ConsumeJournal(\"not a name\")]")]
+    [InlineData("OrderEntry", "[ConsumeJournal(\"subject\", Aliases = [\"not a name\"])]")]
     [InlineData("OrderEntry", "[ConsumeJournal(\"subject\", BatchSize = 5)]")]
     [InlineData("Batch<OrderEntry>", "[ConsumeJournal(\"subject\", BatchSize = 0)]")]
     [InlineData("OrderEntry", "[ConsumeJournal(\"subject\", MaxAttempts = 0)]")]

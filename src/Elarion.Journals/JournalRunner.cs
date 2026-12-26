@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Queues;
 using Elarion.AmbientTenant;
 using Elarion.Queues;
@@ -50,7 +51,9 @@ internal sealed class JournalRunner(IOptionsMonitor<JournalsOptions> options, Ti
         var consumer = slice.Consumer;
         var entries = page.Entries;
         // Asked after the position was read, and nobody but this run adds one for the slice: see JournalStoreWorker.EndAsync.
-        var failed = slice.HasFailed ? await store.FailedKeysAsync(slice, entries, stopping).ConfigureAwait(false) : new HashSet<string>(StringComparer.Ordinal);
+        var failed = slice.FailedKeys = slice.HasFailed
+            ? await store.FailedKeysAsync(slice, entries, stopping).ConfigureAwait(false)
+            : new HashSet<string>(StringComparer.Ordinal);
         // Where the calls of a batch that failed end, the nearest on top.
         var ends = new Stack<int>();
         for (var from = 0; from < entries.Count;) {
@@ -60,9 +63,9 @@ internal sealed class JournalRunner(IOptionsMonitor<JournalsOptions> options, Ti
 
             var alone = slice.Careful > 0 || consumer.FailedInARow >= LoneFailuresBeforeWaiting;
             var size = alone ? 1 : consumer.Descriptor.BatchSize;
-            var to = ends.TryPop(out var nearest) ? nearest : EndOf(entries, from, size, consumer.Descriptor.Name, failed);
+            var to = ends.TryPop(out var nearest) ? nearest : EndOf(entries, from, size, consumer.Descriptor, failed);
             var all = entries.Skip(from).Take(to - from).ToArray();
-            var call = new EntryCall([.. all.Where(entry => !IsBehind(consumer.Descriptor.Name, entry, failed))], all,
+            var call = new EntryCall([.. all.Where(entry => !IsBehind(consumer.Descriptor, entry, failed))], all,
                 to == entries.Count ? page.UpTo : all[^1].Number);
             if (call.Handled.Count == 0) {
                 await store.EndAsync(lease, slice, call, null, 1).ConfigureAwait(false);
@@ -84,7 +87,7 @@ internal sealed class JournalRunner(IOptionsMonitor<JournalsOptions> options, Ti
             var (error, failures) = await CallAsync(store, lease, slice, call).ConfigureAwait(false);
             if (error is null) {
                 foreach (var index in failures?.Keys ?? [])
-                    if (JournalPrivateQueues.KeyOf(consumer.Descriptor.Name, call.Handled[index]) is { } key) failed.Add(key);
+                    if (JournalPrivateQueues.KeyOf(consumer.Descriptor, call.Handled[index], failed) is { } key) failed.Add(key);
                 from = to;
                 if (failures is null || failures.Count < call.Handled.Count) consumer.Succeeded();
                 else if (await WaitAfterFailureAsync(store, lease, slice, failures[0]).ConfigureAwait(false)) return;
@@ -121,7 +124,7 @@ internal sealed class JournalRunner(IOptionsMonitor<JournalsOptions> options, Ti
     }
 
     // The entries of one tenant from an index on, until the handler would get more than its size.
-    private static int EndOf(IReadOnlyList<EntryRow> entries, int from, int size, string consumer, HashSet<string> failed) {
+    private static int EndOf(IReadOnlyList<EntryRow> entries, int from, int size, JournalConsumerDescriptor consumer, HashSet<string> failed) {
         var tenant = entries[from].TenantId;
         var handled = 0;
         for (var at = from; at < entries.Count; at++) {
@@ -132,8 +135,8 @@ internal sealed class JournalRunner(IOptionsMonitor<JournalsOptions> options, Ti
         return entries.Count;
     }
 
-    private static bool IsBehind(string consumer, EntryRow entry, HashSet<string> failed) {
-        return failed.Count > 0 && JournalPrivateQueues.KeyOf(consumer, entry) is { } key && failed.Contains(key);
+    private static bool IsBehind(JournalConsumerDescriptor consumer, EntryRow entry, HashSet<string> failed) {
+        return failed.Count > 0 && JournalPrivateQueues.KeyOf(consumer, entry, failed) is { } key && failed.Contains(key);
     }
 
     // The entry goes to the private queue, which tries it again or keeps it as dead.
@@ -142,7 +145,7 @@ internal sealed class JournalRunner(IOptionsMonitor<JournalsOptions> options, Ti
         var failures = new Dictionary<int, AppError> { [0] = error };
         await store.EndAsync(lease, slice, call, failures, attempts).ConfigureAwait(false);
         JournalStoreWorker.Moved(slice, call, failures);
-        if (JournalPrivateQueues.KeyOf(slice.Consumer.Descriptor.Name, call.Handled[0]) is { } key) failed.Add(key);
+        if (JournalPrivateQueues.KeyOf(slice.Consumer.Descriptor, call.Handled[0], failed) is { } key) failed.Add(key);
     }
 
     // Whether the consumer waits now.

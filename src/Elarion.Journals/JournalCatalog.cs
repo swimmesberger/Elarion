@@ -56,6 +56,14 @@ internal sealed class JournalCatalog {
                     + "module of the type with [Journal], or register its JournalDescriptor.");
         }
 
+        var former = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var consumer in _consumers.Values)
+            foreach (var name in consumer.Aliases)
+                if (_consumers.ContainsKey(name) || !former.Add(name))
+                    throw new InvalidOperationException(
+                        $"The consumer '{consumer.Name}' of a journal lists the former name '{name}', which another consumer has or lists too. A "
+                        + "position goes to one consumer.");
+
         Consumers = [.. _consumers.Values.OrderBy(static consumer => consumer.Name, StringComparer.Ordinal)];
         ConsumerNames = [.. Consumers.Select(static consumer => consumer.Name)];
         Journals = [.. _byName.Values.OrderBy(static journal => journal.Descriptor.Name, StringComparer.Ordinal)];

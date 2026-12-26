@@ -17,6 +17,8 @@ internal sealed class JournalPrivateQueues(JournalCatalog catalog) : IQueueHandl
     public IReadOnlyList<QueueHandlerDescriptor> Handlers { get; } = [
         .. catalog.Consumers.Select(static consumer => new QueueHandlerDescriptor {
             Name = NameOf(consumer.Name),
+            Aliases = [.. consumer.Aliases.Select(NameOf)],
+            Queues = NamesOf(consumer),
             MaxAttempts = consumer.MaxAttempts,
             InOrder = true,
             OpenAsync = (services, messages, ct) => consumer.OpenAsync(services, [EntryBody.Read(messages[0])], ct),
@@ -28,17 +30,33 @@ internal sealed class JournalPrivateQueues(JournalCatalog catalog) : IQueueHandl
         return JournalConsumerDescriptor.PrivateQueuePrefix + consumer;
     }
 
-    /// <summary>The key of an entry in the queue; keys are told apart by their text in every queue.</summary>
-    public static string? KeyOf(string consumer, EntryRow entry) {
-        return entry.Key is null ? null : $"{NameOf(consumer)}:{JournalHash.InTenant(entry.TenantId, entry.Key)}";
+    /// <summary>The names of its queue, former ones too.</summary>
+    public static string[] NamesOf(JournalConsumerDescriptor consumer) {
+        return [NameOf(consumer.Name), .. consumer.Aliases.Select(NameOf)];
+    }
+
+    /// <summary>The key of an entry in the queue <paramref name="name"/>; keys are told apart by their text in every queue.</summary>
+    public static string? KeyIn(string name, EntryRow entry) {
+        return entry.Key is null ? null : $"{name}:{JournalHash.InTenant(entry.TenantId, entry.Key)}";
+    }
+
+    /// <summary>
+    /// The key an entry has behind the ones that <paramref name="failed"/> names: a former one while entries wait under it, so
+    /// it stands behind them.
+    /// </summary>
+    public static string? KeyOf(JournalConsumerDescriptor consumer, EntryRow entry, IReadOnlySet<string> failed) {
+        foreach (var former in consumer.Aliases)
+            if (KeyIn(NameOf(former), entry) is { } key && failed.Contains(key)) return key;
+
+        return KeyIn(NameOf(consumer.Name), entry);
     }
 
     /// <summary>
     /// Sends entries of one tenant, in which the scope is: those with an error failed, and the others stand behind one that
     /// did.
     /// </summary>
-    public static async ValueTask SendAsync(IServiceProvider services, string consumer, IReadOnlyList<(EntryRow Entry, AppError? Error, int Attempts)> entries,
-        CancellationToken ct) {
+    public static async ValueTask SendAsync(IServiceProvider services, JournalConsumerDescriptor consumer, IReadOnlySet<string> failed,
+        IReadOnlyList<(EntryRow Entry, AppError? Error, int Attempts)> entries, CancellationToken ct) {
         var queue = services.GetRequiredService<IQueueStore>();
         for (var first = 0; first < entries.Count;) {
             var trace = entries[first].Entry.TraceParent;
@@ -48,9 +66,9 @@ internal sealed class JournalPrivateQueues(JournalCatalog catalog) : IQueueHandl
             using var _ = trace is null ? null : new Activity(JournalTelemetry.ActivitySourceName).SetParentId(trace).Start();
             await queue.EnqueueManyAsync([
                     .. entries.Skip(first).Take(end - first).Select(entry => {
-                        var key = KeyOf(consumer, entry.Entry);
+                        var key = KeyOf(consumer, entry.Entry, failed);
                         return new StoredMessage {
-                            Id = JournalHash.MessageId(consumer, entry.Entry.Id), Name = NameOf(consumer), Body = EntryBody.Write(entry.Entry),
+                            Id = JournalHash.MessageId(consumer.Name, entry.Entry.Id), Name = NameOf(consumer.Name), Body = EntryBody.Write(entry.Entry),
                             Key = key, InOrder = key is not null, Failure = entry.Error, FailedAttempts = entry.Attempts
                         };
                     })

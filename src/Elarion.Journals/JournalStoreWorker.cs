@@ -150,7 +150,8 @@ internal sealed class JournalStoreWorker {
         await using (var scope = Scopes.CreateAsyncScope())
             rows = await SessionOf(scope).QueryAsync<LookRow>(
                     $"""
-                     SELECT c.name AS consumer, c.revision, (c.paused_on_utc IS NOT NULL OR c.lost_from IS NOT NULL) AS stopped,
+                     SELECT c.name AS consumer, c.revision, (c.paused_on_utc IS NOT NULL OR c.lost_from IS NOT NULL OR c.renamed_to IS NOT NULL) AS stopped,
+                            c.renamed_to,
                             j.name AS journal, j.last_number, j.part,
                             (SELECT i.seq FROM {_tables.I} i WHERE i.journal = j.name ORDER BY i.seq LIMIT 1) IS NOT NULL AS waits
                      FROM {_tables.C} c JOIN {_tables.J} j ON j.name = c.journal WHERE c.name {_sql.In(_catalog.ConsumerNames)}
@@ -163,6 +164,10 @@ internal sealed class JournalStoreWorker {
             }
 
             consumer.Stopped = row.Stopped;
+            if (row.RenamedTo is not null && consumer.Revision != row.Revision)
+                _logger.LogWarning(
+                    "A newer build renamed the journal consumer '{Consumer}' to '{Name}' and reads its entries, so this node does not any more.",
+                    row.Consumer, row.RenamedTo);
             if (consumer.Revision == row.Revision) continue;
 
             if (consumer.Revision is not null) Refresh(consumer);
@@ -350,7 +355,7 @@ internal sealed class JournalStoreWorker {
             .ConfigureAwait(false);
         if (_crashed || moved == 0) throw new SliceTakenOverException();
 
-        if (sent.Count > 0) await JournalPrivateQueues.SendAsync(services, slice.Consumer.Descriptor.Name, sent, ct).ConfigureAwait(false);
+        if (sent.Count > 0) await JournalPrivateQueues.SendAsync(services, slice.Consumer.Descriptor, slice.FailedKeys, sent, ct).ConfigureAwait(false);
     }
 
     /// <summary>As the other one, in a transaction of its own.</summary>
@@ -447,8 +452,9 @@ internal sealed class JournalStoreWorker {
             // The other workers read their slices again, and what failed before waits too.
             await session.ExecuteAsync($"UPDATE {_tables.C} SET revision = revision + 1 WHERE name = {consumer.Descriptor.Name}", CancellationToken.None)
                 .ConfigureAwait(false);
-            await services.GetRequiredService<IQueueControl>()
-                .HoldAsync(JournalPrivateQueues.NameOf(consumer.Descriptor.Name), until, reason, CancellationToken.None).ConfigureAwait(false);
+            var queues = services.GetRequiredService<IQueueControl>();
+            foreach (var name in JournalPrivateQueues.NamesOf(consumer.Descriptor))
+                await queues.HoldAsync(name, until, reason, CancellationToken.None).ConfigureAwait(false);
         }).ConfigureAwait(false);
         slice.HeldUntil = until;
         slice.Trying = null;
@@ -463,16 +469,15 @@ internal sealed class JournalStoreWorker {
 
     /// <summary>The keys of <paramref name="entries"/> that have an entry in the private queue, dead ones included.</summary>
     public async Task<HashSet<string>> FailedKeysAsync(WatchedSlice slice, IReadOnlyList<EntryRow> entries, CancellationToken ct) {
-        var consumer = slice.Consumer.Descriptor.Name;
-        string[] keys = [
-            .. entries.Select(entry => JournalPrivateQueues.KeyOf(consumer, entry)).OfType<string>().Distinct(StringComparer.Ordinal)
-        ];
-        if (keys.Length == 0) return new HashSet<string>(StringComparer.Ordinal);
-
+        var found = new HashSet<string>(StringComparer.Ordinal);
         await using var scope = Scopes.CreateAsyncScope();
-        var found = await scope.ServiceProvider.GetRequiredService<IQueueStore>()
-            .FindKeysAsync(JournalPrivateQueues.NameOf(consumer), keys, ct).ConfigureAwait(false);
-        return new HashSet<string>(found, StringComparer.Ordinal);
+        var queue = scope.ServiceProvider.GetRequiredService<IQueueStore>();
+        foreach (var name in JournalPrivateQueues.NamesOf(slice.Consumer.Descriptor)) {
+            string[] keys = [.. entries.Select(entry => JournalPrivateQueues.KeyIn(name, entry)).OfType<string>().Distinct(StringComparer.Ordinal)];
+            if (keys.Length > 0) found.UnionWith(await queue.FindKeysAsync(name, keys, ct).ConfigureAwait(false));
+        }
+
+        return found;
     }
 
     // Writes where the slices stand that only passed over entries of others, so a new worker does not read them again and
@@ -517,11 +522,11 @@ internal sealed class JournalStoreWorker {
 
     // Without an entry in the private queue nobody has to ask it for keys any more.
     private async Task ForgetFailuresAsync(WatchedConsumer consumer, CancellationToken ct) {
-        var name = JournalPrivateQueues.NameOf(consumer.Descriptor.Name);
+        var names = JournalPrivateQueues.NamesOf(consumer.Descriptor);
         await using var scope = Scopes.CreateAsyncScope();
         // The slices first: a run that is not over may still send one.
         var idle = consumer.Slices.Where(static slice => slice is { HasFailed: true, Busy: false, LetGo: false }).Select(static slice => slice!).ToArray();
-        if ((await scope.ServiceProvider.GetRequiredService<IQueueStore>().CountAsync(new MessageFilter { Names = [name] }, ct).ConfigureAwait(false))
+        if ((await scope.ServiceProvider.GetRequiredService<IQueueStore>().CountAsync(new MessageFilter { Names = names }, ct).ConfigureAwait(false))
             .Count > 0) return;
 
         foreach (var slice in idle)

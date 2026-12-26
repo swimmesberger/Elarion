@@ -15,6 +15,7 @@ public sealed partial class HandlerRegistrationGenerator {
     // it does not take every one, and its tuning.
     internal sealed record JournalInfo(
         string Name,
+        EquatableArray<string> Aliases,
         string Journal,
         string EntryFqn,
         EquatableArray<string>? EntryNames,
@@ -65,6 +66,9 @@ public sealed partial class HandlerRegistrationGenerator {
 
         var name = JournalRegistrationGenerator.NameOf(consume);
         if (JobNameProblem(name) is { } bad) return Problem($"its name '{name}' cannot be used: {bad}");
+        var aliases = JournalRegistrationGenerator.AliasesOf(consume);
+        foreach (var alias in aliases)
+            if (JobNameProblem(alias) is { } unusable) return Problem($"its former name '{alias}' cannot be used: {unusable}");
         if (JournalRegistrationGenerator.NameOf(JournalRegistrationGenerator.AttributeOf(journal, JournalRegistrationGenerator.JournalAttributeMetadataName)!)
             is not { } journalName) return null; // ELJRN001
 
@@ -98,7 +102,7 @@ public sealed partial class HandlerRegistrationGenerator {
                     break;
             }
 
-        return new JournalInfo(name!, journalName, entry.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), names, isBatch, batchSize,
+        return new JournalInfo(name!, aliases, journalName, entry.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), names, isBatch, batchSize,
             maxAttempts, start, LocationInfo.From(location));
 
         JournalInfo? Problem(string problem) {
@@ -114,7 +118,8 @@ public sealed partial class HandlerRegistrationGenerator {
     // ELJRN004: reported at each consumer of a name but the first.
     private static void ReportDuplicateConsumers(SourceProductionContext spc, EquatableArray<HandlerInfo> handlers) {
         foreach (var name in handlers.Where(static handler => handler.Journal is not null).OrderBy(static handler => handler.HandlerFqn, StringComparer.Ordinal)
-                     .GroupBy(static handler => handler.Journal!.Name, StringComparer.Ordinal))
+                     .SelectMany(static handler => handler.Journal!.Aliases.Prepend(handler.Journal.Name).Distinct(), static (handler, name) => (handler, name))
+                     .GroupBy(static pair => pair.name, static pair => pair.handler, StringComparer.Ordinal))
             foreach (var handler in name.Skip(1))
                 spc.ReportDiagnostic(DiagnosticInfo.Create(DuplicateConsumerDescriptor, handler.Journal!.Location, name.Key,
                     string.Join(", ", name.Select(static h => h.HandlerName))).ToDiagnostic());
@@ -128,6 +133,7 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine($"    internal static {journals}.JournalConsumerDescriptor __JournalDescriptor() => new()");
         sb.AppendLine("    {");
         sb.AppendLine($"        Name = {FormatStringLiteral(journal.Name)},");
+        if (journal.Aliases.Count > 0) sb.AppendLine($"        Aliases = {FormatStringArray(journal.Aliases.AsImmutableArray)},");
         sb.AppendLine($"        Journal = {FormatStringLiteral(journal.Journal)},");
         if (journal.EntryNames is { } names) sb.AppendLine($"        EntryNames = {FormatStringArray(names.AsImmutableArray)},");
         if (journal.StartValue != 0)
