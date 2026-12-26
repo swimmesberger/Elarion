@@ -59,6 +59,10 @@ minor releases may include breaking changes.
   address in the server's settings, and `--address` names another. `IDatabaseProbe` (`Elarion.Abstractions`) is the question
   behind it, answered by `Elarion.Sql`.
 - **A host waits for a PostgreSQL that comes up later** (`Elarion`, spec 0116, ADR-0272): see *Changed*.
+- **Tests run the published host** (`Elarion.Testing`, `Elarion.Testing.PostgreSql`, spec 0118). `ElarionHostProcess` starts
+  the executable on a port of its own, waits for its health or a line of its log, runs its commands and ends it.
+  `CallOperationAsync` calls an operation over any `HttpClient`, `TestIdentityProxy` signs people in as a reverse proxy does,
+  and `PostgreSqlTestRelay` cuts, freezes and restores an application's connection to its database.
 - **A device is a row Elarion knows** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`, spec 0111, ADR-0269). `IDevices`
   creates, lists, renames, blocks, unblocks and retires devices, each with an id, a kind and a name, in the caller's unit
   of work. A code pairs a device in one transaction with the application's own rows, and a device that made its own token

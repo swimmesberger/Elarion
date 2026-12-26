@@ -738,6 +738,11 @@ the Vite dev server and proxy the operations to the host.
 - **Test what concurrent commands get.** Reference `Elarion.Testing` in the test project and, against a real
   database, `await ConcurrentCalls.SendAsync(host.Services, command, count: 8)`; assert that one result succeeds and
   the others are `concurrency.conflict`. A test that sends one request at a time proves nothing about races.
+- **Test the published host as a process.** `ElarionHostProcess.Start(…)` (`Elarion.Testing`) starts the executable on a port
+  of its own; `WaitForHealthAsync`, `Client.CallOperationAsync(name, input)`, `RunCommandAsync(["health"])` and `Log` do the
+  rest, `TestIdentityProxy` signs people in for a host with proxy identity, and `PostgreSqlTestRelay`
+  (`Elarion.Testing.PostgreSql`) cuts or freezes its database. Keep it to what only the executable shows; handlers are
+  tested through the fixture.
 - **Test against the application's database, through the fixture.** Reference `Elarion.Testing.Sql` (and
   `Elarion.Testing.PostgreSql` for PostgreSQL) in the test project, subclass `ElarionTestFixture` once per
   application, start the real host in `StartHostAsync` with `database.ConnectionString` (or `database.Redirect(services)`
