@@ -79,15 +79,17 @@ Rollouts:
 
 - FR-007: A rollout MUST offer one release, and MUST have: how many devices come first or which, how many may update at once, how many
   failures stop it, and optionally a window of the day in a time zone. At most one rollout of a release MUST run at a time.
-- FR-008: Devices beyond the first MUST NOT be offered the release until all of the first returned with it.
+- FR-008: Devices beyond the first MUST NOT be offered the release until all of the first returned with it. A device that runs a higher
+  release MUST NOT be named to be first, and MUST NOT be waited for when it gets one later.
 - FR-009: No more devices than allowed at once MUST be updating. A device that was offered a release and is not back after an hour,
   unless the host says otherwise, MUST count as failed.
 - FR-010: Outside the window no device MUST begin; one that began MAY go on.
 - FR-011: A rollout MUST stop when the number of failures is reached or one of the first devices fails, and an operator MUST be able to stop it and to resume it.
-  A stopped rollout MUST offer nothing, not even the image. Resuming MUST give the devices that did not return with the release
-  another try and count failures anew.
+  A stopped rollout MUST offer nothing, not even the image. A device that reads the image at that moment MUST get no
+  more of it than it was sent already. Resuming MUST give the devices that failed another try and count failures anew; those that
+  were installing MUST go on and keep their places.
 - FR-012: A device MUST be offered the release of the newest running rollout that fits its kind and hardware model, unless it runs that
-  version, or runs a release with a higher number.
+  version, or runs a release with a higher number. An update to a lower release that it had begun is then over, and no failure.
 - FR-013: A blocked, retired or pending device MUST NOT be offered a release, nor its image.
 
 The device:
@@ -97,7 +99,8 @@ The device:
 - FR-015: The image MUST be downloadable with the device's token at `updates/{id}` under the address of the device protocol, in ranges, by a
   device it is offered to.
 - FR-016: A device MUST count as updated when it reports the release's version. It MUST count as failed when it reports the failure with
-  an error of at most 500 characters, or has started three times with the old version since it was offered the release.
+  an error of at most 500 characters, or has started three times with the old version since it was offered the release, or reports
+  another version after it had returned with the release.
 - FR-017: Success, failure and offer MUST be entries of the device history.
 - FR-018: The published protocol MUST say what a device checks: the signature with the key built into it, kind, model, that the number is
   higher than its own, size and digest; and that it keeps the new software only once a hello was answered.
@@ -115,7 +118,7 @@ The module:
 The client:
 
 - FR-023: `DeviceClient` MUST take a public key and a callback for updates, MUST check everything FR-018 names before the callback gets the
-  image, and MUST report a failure of either.
+  image, and MUST report a failure of either. An image it cannot fetch MUST NOT be reported as a failure of the release.
 
 Hosts:
 

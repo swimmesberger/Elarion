@@ -133,6 +133,13 @@ internal sealed partial record DeviceUpdateRow {
     public string? Error { get; init; }
 }
 
+/// <summary>The id of a release.</summary>
+[SqlRecord("elarion_device_releases")]
+internal sealed partial record DeviceReleaseIdRow {
+    [SqlKey]
+    public required Guid Id { get; init; }
+}
+
 /// <summary>The id of a device.</summary>
 [SqlRecord("elarion_devices")]
 internal sealed partial record DeviceIdRow {
@@ -162,7 +169,10 @@ internal sealed partial record DeviceSoftwareRow {
     /// <summary>Whether a rollout of its kind runs.</summary>
     public required bool HasRollout { get; init; }
 
-    /// <summary>Whether it was offered a release and did not return with it.</summary>
+    /// <summary>
+    /// Whether an update of it ends with what it runs: it runs the release it did not return with yet, or a higher one than it
+    /// was offered.
+    /// </summary>
     public required bool HasUpdate { get; init; }
 }
 
@@ -178,7 +188,10 @@ internal sealed partial record DeviceRolloutCountsRow {
 
     public required int Failed { get; init; }
 
-    /// <summary>The active devices it fits that run other software.</summary>
+    /// <summary>Of the failed, those that are not back in time and of which nothing was noted yet.</summary>
+    public required int Late { get; init; }
+
+    /// <summary>The active devices it fits that run other software; counted for the page alone.</summary>
     public required int Others { get; init; }
 
     /// <summary>Of the devices it named to be first, those that are active and run other software.</summary>

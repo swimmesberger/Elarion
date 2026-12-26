@@ -81,7 +81,7 @@ var rollout = await releases.StartAsync(releaseId, new DeviceRolloutOptions {
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `First` | 1 | So many devices get the release first. The others wait until all of them returned with it; 0 waits for nobody |
-| `FirstDevices` | none | Names the first devices instead, for example the ones on your desk |
+| `FirstDevices` | none | Names the first devices instead, for example the ones on your desk. One that runs a higher release is refused |
 | `AtOnce` | 10 | At most so many update at a time |
 | `StopAfter` | 3 | So many failures stop the rollout. Among the first devices, one is enough |
 | `Window` | none | Devices begin only at this time of the day. One that began goes on |
@@ -91,11 +91,12 @@ release with a higher number. A blocked device is offered nothing. A rollout has
 too, until you stop the rollout or start a newer one.
 
 **Success** is a device that reports the version of the release. **Failure** is a device that says so, that started three times with
-its old software since it was offered the release, or that is not back after an hour (`ReturnsWithin`). Each is an entry of the
+its old software since it was offered the release, that is not back after an hour (`ReturnsWithin`), or that returned with the
+release and went back to other software later. Each is an entry of the
 [device's history](/docs/capabilities/devices#history), and `ListFailuresAsync` names the devices and their reasons.
 
 A rollout that stopped offers nothing, not even an image that is half downloaded; a device that already has the whole image may
-still install it. `ResumeAsync` gives those that did not return another try, and counts failures from zero.
+still install it. `ResumeAsync` gives those that failed another try and counts failures from zero; a device that was in the middle of it goes on.
 
 **How long it takes** follows from the numbers: a device asks at each report. 500 devices, ten at once and three minutes each, are
 two and a half hours.
@@ -113,7 +114,8 @@ options.OnUpdate(new DeviceClientSoftware { Kind = "greenhouse.valve", Number = 
     });
 ```
 
-What the callback throws is reported as the reason why the update failed. Without `OnUpdate` the device ignores releases, and a
+What the callback throws is reported as the reason why the update failed. An image that cannot be fetched is no such failure: the
+client tries again with the next offer, and the rollout decides how long it waits. Without `OnUpdate` the device ignores releases, and a
 rollout counts it as failed after an hour.
 
 An application with a device protocol of its own asks `IDeviceUpdates.NextAsync(deviceId, failure)` after each report and serves the

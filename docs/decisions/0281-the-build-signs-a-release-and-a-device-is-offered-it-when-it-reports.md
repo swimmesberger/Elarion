@@ -31,10 +31,11 @@ devices that go next.
 4. **A rollout has no list of targets.** What it keeps is a row per device that began. A device that is off takes no place, one that was
    created yesterday gets the release too, and "the newest and none in between" needs no code.
 5. **A device has succeeded when it reports the new version.** Failure is what it says itself, or three starts with the old version since
-   the offer, or an hour without a word. The device keeps the new image only after a hello was answered, so an image that cannot reach
+   the offer, an hour without a word, or another version after it had returned with the new one. The device keeps the new image only after a hello was answered, so an image that cannot reach
    the server undoes itself.
-6. **The rollout decides under one lock.** An offer to begin and the end of an update lock the row of the rollout, count, and write. At one
-   report per device and few minutes, this lock is held a few times per second at most.
+6. **The rollout decides under one lock.** An offer to begin and the end of an update lock the row of the rollout, count, and write. A device
+   that has to wait, which most do most of the time, sees that without the lock: it counts first, and takes the lock only when it may begin
+   or something is to be noted. The counts look at the devices that began and at those named to be first, not at every device of the kind.
 7. **The image is a row beside its release.** An image of a microcontroller is one to four megabytes and there are tens of them. It commits
    and is deleted with its release, is in the same backup, and is read in ranges.
 

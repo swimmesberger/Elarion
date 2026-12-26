@@ -4,10 +4,21 @@ namespace Elarion.Devices.Updates;
 
 /// <summary>
 /// An image, read from its row in parts of 256 KB. Each part is a statement of its own, so a device on a slow network holds no
-/// connection to the database between them.
+/// connection to the database between them, and one that is offered the release no longer gets no further part.
 /// </summary>
-internal sealed class DeviceImageStream(ISqlCatalogSession session, Guid releaseId, int size) : Stream {
+internal sealed class DeviceImageStream(ISqlCatalogSession session, Guid releaseId, string deviceId, int size) : Stream {
     internal const int PartBytes = 256 * 1024;
+
+    /// <summary>Whether a device is offered a release: its rollout runs, and the device is active and has not ended the update.</summary>
+    public static SqlStatement IsOffered(Guid releaseId, string deviceId) {
+        return new SqlStatement(
+            $"""
+             EXISTS (SELECT 1 FROM {DeviceUpdateRow.Table} u
+                 JOIN {DeviceRolloutRow.Table} o ON o.id = u.rollout_id AND o.state = 0 AND o.release_id = {releaseId}
+                 JOIN elarion_devices d ON d.device_id = u.device_id AND d.state = 1
+                 WHERE u.device_id = {deviceId} AND u.state = 0)
+             """);
+    }
 
     private byte[] _part = [];
     private long _partStart;
@@ -34,10 +45,13 @@ internal sealed class DeviceImageStream(ISqlCatalogSession session, Guid release
         if (_position < _partStart || _position >= _partStart + _part.Length) {
             var from = (int)_position;
             var row = await session.QueryFirstOrDefaultAsync<DeviceImagePartRow>(
-                    $"SELECT id, substring(image FROM {from + 1} FOR {PartBytes}) AS part FROM {DeviceReleaseRow.Table} WHERE id = {releaseId}",
+                    $"""
+                     SELECT id, substring(image FROM {from + 1} FOR {PartBytes}) AS part FROM {DeviceReleaseRow.Table}
+                     WHERE id = {releaseId} AND {IsOffered(releaseId, deviceId)}
+                     """,
                     cancellationToken)
                 .ConfigureAwait(false);
-            if (row is not { Part.Length: > 0 }) throw new IOException("The release was deleted while its image was read.");
+            if (row is not { Part.Length: > 0 }) throw new IOException("The release is offered to this device no longer.");
             (_part, _partStart) = (row.Part, from);
         }
 

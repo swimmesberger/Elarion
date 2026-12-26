@@ -164,7 +164,7 @@ public sealed class DeviceUpdatesTests(DeviceUpdatesFixture fixture) : IClassFix
         (await fleet.ProgressAsync(rollout)).Updated.Should().Be(2, "it had the image already");
 
         (await fleet.Releases.ResumeAsync(rollout.Id, Ct)).Value.Progress
-            .Should().Be(new DeviceRolloutProgress { Updating = 0, Updated = 2, Failed = 0, Others = 4 });
+            .Should().Be(new DeviceRolloutProgress { Updating = 1, Updated = 2, Failed = 0, Others = 4 }, "one was installing when it stopped");
         (await fleet.NextAsync(devices[1])).Should().NotBeNull();
         await fleet.FailsAsync(devices[1], rollout, "still full");
         (await fleet.StateAsync(rollout)).Should().Be(DeviceRolloutState.Running);
@@ -202,6 +202,148 @@ public sealed class DeviceUpdatesTests(DeviceUpdatesFixture fixture) : IClassFix
         (await fleet.Releases.ListFailuresAsync(rollout.Id, Ct)).Value.Single().Error.Should().Contain("3 times").And.Contain("1.1.0");
     }
 
+    // FR-011: a device in the middle of an update loses neither its place nor the download when somebody stops for a moment.
+    [Fact]
+    public async Task StoppedAndResumed_WhoWasInstallingGoesOn_AndHoldsItsPlace() {
+        await using var fleet = await FleetAsync();
+        var (a, b) = (await fleet.DeviceAsync(), await fleet.DeviceAsync());
+        var rollout = await fleet.StartAsync(2, new DeviceRolloutOptions { First = 0, AtOnce = 1 });
+        await fleet.NextAsync(a);
+
+        await fleet.Releases.StopAsync(rollout.Id, Ct);
+        (await fleet.NextAsync(a)).Should().BeNull();
+        await fleet.Releases.ResumeAsync(rollout.Id, Ct);
+
+        (await fleet.NextAsync(b)).Should().BeNull("one at a time, and the first is still at it");
+        (await fleet.NextAsync(a)).Should().NotBeNull();
+        (await fleet.HistoryAsync(a)).Should().Equal("update.offered 1.2.0");
+    }
+
+    // FR-016: software that starts, reports and then fails for good is caught as well.
+    [Fact]
+    public async Task ADeviceThatGoesBackAfterItReturned_HasFailed() {
+        await using var fleet = await FleetAsync();
+        var (a, b) = (await fleet.DeviceAsync(), await fleet.DeviceAsync());
+        var rollout = await fleet.StartAsync(2);
+        await fleet.NextAsync(a);
+        await fleet.ReturnsAsync(a, "1.2.0");
+        await fleet.NextAsync(b);
+
+        (await fleet.ReturnsAsync(a, "1.1.0")).Should().BeNull();
+
+        (await fleet.StateAsync(rollout)).Should().Be(DeviceRolloutState.Failed);
+        (await fleet.Releases.ListFailuresAsync(rollout.Id, Ct)).Value.Single().Error.Should().Contain("went back").And.Contain("1.1.0");
+        (await fleet.HistoryAsync(a)).Should().HaveCount(3).And.HaveElementAt(2, "update.failed 1.2.0: It went back to other software (1.1.0).");
+    }
+
+    // FR-012: a device that is offered or runs a higher release has not failed with the lower one, and takes no place there.
+    [Fact]
+    public async Task ANewerRollout_EndsWhatADeviceHadBegun_WithoutAFailure() {
+        await using var fleet = await FleetAsync();
+        var (a, b) = (await fleet.DeviceAsync(), await fleet.DeviceAsync());
+        var older = await fleet.StartAsync(2, new DeviceRolloutOptions { First = 0, StopAfter = 1 });
+        await fleet.NextAsync(a);
+        await fleet.NextAsync(b);
+        await fleet.StartAsync(3, new DeviceRolloutOptions { First = 0 });
+
+        (await fleet.NextAsync(a))!.Manifest.Should().Contain("1.3.0");
+        await fleet.ReturnsAsync(b, "1.3.0");
+        fleet.Pass(TimeSpan.FromHours(2));
+
+        (await fleet.ProgressAsync(older)).Should().Be(new DeviceRolloutProgress { Updating = 0, Updated = 0, Failed = 0, Others = 2 });
+        (await fleet.StateAsync(older)).Should().Be(DeviceRolloutState.Running);
+    }
+
+    // FR-008: it would never return with this release, and everybody else would wait for it.
+    [Fact]
+    public async Task ADeviceWithAHigherRelease_CannotBeFirst_AndIsNotWaitedFor() {
+        await using var fleet = await FleetAsync();
+        var (a, b, c) = (await fleet.DeviceAsync(), await fleet.DeviceAsync(), await fleet.DeviceAsync());
+        await fleet.Releases.AddAsync(Build.Release(9), Ct);
+        await fleet.StartAsync(2, new DeviceRolloutOptions { FirstDevices = [a, b] });
+        await fleet.NextAsync(a);
+        await fleet.ReturnsAsync(a, "1.2.0");
+        (await fleet.NextAsync(c)).Should().BeNull();
+
+        await fleet.ReturnsAsync(b, "1.9.0");
+
+        (await fleet.NextAsync(c)).Should().NotBeNull();
+        (await fleet.TryStartAsync(3, new DeviceRolloutOptions { FirstDevices = [b] })).Error.Code.Should().Be(DeviceUpdateErrorCodes.RolloutInvalid);
+    }
+
+    // FR-011, FR-013: what is stopped ends for a device that reads the image at that moment, too.
+    [Fact]
+    public async Task ADownload_EndsWhenTheRolloutIsStopped() {
+        await using var fleet = await FleetAsync();
+        var device = await fleet.DeviceAsync();
+        var release = (await fleet.Releases.AddAsync(Build.Release(2, image: new byte[DeviceImageStream.PartBytes * 2]), Ct)).Value;
+        var rollout = (await fleet.Releases.StartAsync(release.Id, cancellationToken: Ct)).Value;
+        await fleet.NextAsync(device);
+        using var opened = await fleet.Updates.OpenImageAsync(device, release.Id, Ct);
+        await opened!.Content.ReadExactlyAsync(new byte[DeviceImageStream.PartBytes], Ct);
+
+        await fleet.Releases.StopAsync(rollout.Id, Ct);
+
+        var read = async () => await opened.Content.ReadExactlyAsync(new byte[1], Ct);
+        await read.Should().ThrowAsync<IOException>();
+    }
+
+    // FR-009: devices that wait look without the lock, so one that holds it does not hold them up.
+    [Fact]
+    public async Task ADeviceThatWaits_DoesNotWaitForTheLockOfTheRollout() {
+        await using var fleet = await FleetAsync();
+        var (a, b) = (await fleet.DeviceAsync(), await fleet.DeviceAsync());
+        var rollout = await fleet.StartAsync(2, new DeviceRolloutOptions { First = 0, AtOnce = 1 });
+        await fleet.NextAsync(a);
+        await using var connection = new NpgsqlConnection(fleet.Host.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        await using (var hold = new NpgsqlCommand($"SELECT 1 FROM elarion_device_rollouts WHERE id = '{rollout.Id}' FOR UPDATE", connection, transaction))
+            await hold.ExecuteNonQueryAsync(Ct);
+
+        var asks = Task.Run(() => fleet.NextAsync(b), Ct);
+        var ended = await Task.WhenAny(asks, Task.Delay(TimeSpan.FromSeconds(10), Ct));
+        await transaction.RollbackAsync(Ct);
+
+        ended.Should().BeSameAs(asks);
+        (await asks).Should().BeNull();
+    }
+
+    // FR-016: whatever a device says is stored, and cut between two characters.
+    [Fact]
+    public async Task WhatADeviceSaysOfItsFailure_IsStoredAsPostgreSqlCanKeepIt() {
+        await using var fleet = await FleetAsync();
+        var device = await fleet.DeviceAsync();
+        var rollout = await fleet.StartAsync(2);
+        await fleet.NextAsync(device);
+
+        await fleet.FailsAsync(device, rollout, "a\0" + new string('x', 498) + "\U0001F331");
+
+        (await fleet.Releases.ListFailuresAsync(rollout.Id, Ct)).Value.Single().Error.Should().Be("a" + new string('x', 498));
+    }
+
+    // FR-006, FR-007: a release is not deleted under a rollout that begins at the same moment.
+    [Fact]
+    public async Task DeletingAndStartingAtOnce_AnswersOneOfThem() {
+        await using var fleet = await FleetAsync();
+        for (var number = 2; number < 12; number++) {
+            var release = (await fleet.Releases.AddAsync(Build.Release(number), Ct)).Value;
+            var start = On(releases => releases.StartAsync(release.Id, cancellationToken: Ct));
+            var delete = On(releases => releases.DeleteAsync(release.Id, Ct));
+
+            var (started, deleted) = (await start, await delete);
+
+            started.IsSuccess.Should().NotBe(deleted.IsSuccess);
+            (await fleet.Releases.ListRolloutsAsync(cancellationToken: Ct)).Value.Any(rollout => rollout.Release.Id == release.Id)
+                .Should().Be(started.IsSuccess);
+        }
+
+        async Task<T> On<T>(Func<IDeviceReleases, ValueTask<T>> call) {
+            await using var caller = new DeviceCaller(fleet.Services);
+            return await call(caller.Services.GetRequiredService<IDeviceReleases>());
+        }
+    }
+
     // FR-009.
     [Fact]
     public async Task ADeviceThatIsNotBackInTime_HasFailed_AndCountsAsUpdatedWhenItComesLate() {
@@ -222,6 +364,29 @@ public sealed class DeviceUpdatesTests(DeviceUpdatesFixture fixture) : IClassFix
         (await fleet.HistoryAsync(b)).Should().HaveCount(2).And.HaveElementAt(1, "update.failed 1.2.0: It did not return with the release in time.");
         await fleet.ReturnsAsync(b, "1.2.0");
         (await fleet.ProgressAsync(rollout)).Should().Be(new DeviceRolloutProgress { Updating = 1, Updated = 2, Failed = 0, Others = 1 });
+    }
+
+    // FR-009.
+    [Fact]
+    public async Task HowLongADeviceMayTake_IsTheApplications() {
+        await using var fleet = await FleetAsync();
+        var options = fleet.Services.GetRequiredService<DeviceUpdateOptions>();
+        options.ReturnsWithin = TimeSpan.FromMinutes(10);
+        try {
+            var device = await fleet.DeviceAsync();
+            var rollout = await fleet.StartAsync(2);
+            await fleet.NextAsync(device);
+            fleet.Pass(TimeSpan.FromMinutes(9));
+            (await fleet.NextAsync(device)).Should().NotBeNull();
+
+            fleet.Pass(TimeSpan.FromMinutes(2));
+
+            (await fleet.NextAsync(device)).Should().BeNull();
+            (await fleet.StateAsync(rollout)).Should().Be(DeviceRolloutState.Failed);
+        }
+        finally {
+            options.ReturnsWithin = new DeviceUpdateOptions().ReturnsWithin;
+        }
     }
 
     // FR-010.
