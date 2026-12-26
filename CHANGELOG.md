@@ -89,7 +89,8 @@ minor releases may include breaking changes.
   devices first and then a number at once, in a window of the day if wanted, and the rollout stops by itself after failures.
   The device protocol offers the release with the answers to hellos and reports and serves the image in ranges. The device
   checks the signature with a key of its own, so the server cannot install software. `DeviceClient.OnUpdate` does the
-  device's part in .NET, and `tests/device-protocol/releases.json` has signed releases to test firmware with.
+  device's part in .NET, and `tests/device-protocol/releases.json` has signed releases to test firmware with. The NuGet package
+  carries the UI package `@swimmesberger/elarion-device-updates`, the page for operators: mount it with `...deviceUpdates(rootRoute)`.
 - **A device in .NET** (new package `Elarion.Devices.Client`, spec 0121). `DeviceClient` pairs, holds a link or polls, reports,
   applies configurations and runs commands by callbacks, returns after a lost link at a random moment, and answers a command that
   comes twice from memory. For devices that run .NET, for simulators and for tests, with no host and no database, also under

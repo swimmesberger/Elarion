@@ -157,6 +157,7 @@ public sealed class DeviceUpdatesTests(DeviceUpdatesFixture fixture) : IClassFix
         var failures = (await fleet.Releases.ListFailuresAsync(rollout.Id, Ct)).Value;
         failures.Should().HaveCount(2).And.Contain(failure => failure.DeviceId == devices[1] && failure.Error == "flash is full");
         failures.Should().Contain(failure => failure.DeviceId == devices[2] && failure.Error.Length == 500);
+        failures[0].DeviceName.Should().Be((await fleet.Caller.Devices.FindAsync(failures[0].DeviceId, Ct))!.Name);
         (await fleet.HistoryAsync(devices[1])).Should().Equal("update.offered 1.2.0", "update.failed 1.2.0: flash is full");
         (await fleet.NextAsync(devices[3])).Should().BeNull("not even one that began");
         (await fleet.NextAsync(devices[5])).Should().BeNull();

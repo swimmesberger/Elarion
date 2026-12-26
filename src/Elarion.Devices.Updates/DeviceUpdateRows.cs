@@ -133,6 +133,20 @@ internal sealed partial record DeviceUpdateRow {
     public string? Error { get; init; }
 }
 
+/// <summary>An update that failed, or whose device did not return in time, with the device's name.</summary>
+[SqlRecord]
+internal sealed partial record FailedDeviceUpdateRow {
+    public required string DeviceId { get; init; }
+
+    public required string DeviceName { get; init; }
+
+    public required DateTimeOffset OfferedAt { get; init; }
+
+    public DateTimeOffset? EndedAt { get; init; }
+
+    public string? Error { get; init; }
+}
+
 /// <summary>The id of a device.</summary>
 [SqlRecord("elarion_devices")]
 internal sealed partial record DeviceIdRow {

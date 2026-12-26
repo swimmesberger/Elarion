@@ -138,6 +138,24 @@ grants
 They refuse a caller that is a device, and a caller in a [tenant](/docs/capabilities/multi-tenancy): releases and rollouts are the whole
 application's. `deviceUpdates.releases.add` is on the operation wire alone; the others are on MCP too.
 
+### The page
+
+The package carries a page for operators, as the module's [UI package](/docs/concepts/frontend-modules/packaged-ui-modules) inside
+the NuGet package: the rollouts with their progress and why devices failed, the releases, and adding one from the three files of
+a build. The application mounts it beside [the devices' page](/docs/capabilities/devices#the-page), and merges its labels the same way:
+
+```tsx title="app.tsx"
+import {routes as deviceUpdates} from "@swimmesberger/elarion-device-updates"
+
+const routeTree = rootRoute.addChildren([
+  // … the application's routes
+  ...deviceUpdates(rootRoute),   // below /device-updates; a second argument names another path
+])
+```
+
+A control is offered only to a user who holds the permission of its operation. While a rollout runs the page reads it again every
+ten seconds.
+
 ## Limits
 
 - **PostgreSQL alone**, and no store in memory: a test of a rollout needs a database, a test of the device's side does not.

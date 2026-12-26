@@ -146,6 +146,9 @@ public sealed record FailedDeviceUpdate {
     /// <summary>The device.</summary>
     public required string DeviceId { get; init; }
 
+    /// <summary>The device's name.</summary>
+    public required string DeviceName { get; init; }
+
     /// <summary>What went wrong.</summary>
     public required string Error { get; init; }
 

@@ -107,7 +107,7 @@ The module:
 - FR-019: The package MUST have the module `DeviceUpdates` with operations to add, list and delete releases, and to start, list, stop and
   resume rollouts, each with a permission, and the sets `deviceUpdates:read` and `deviceUpdates:operate`. They MUST refuse devices.
 - FR-020: A rollout MUST be answered with how many devices are updating, updated and failed, and how many run something else, and its
-  failures with device and error.
+  failures with the device, its name and the error.
 - FR-021: Releases and rollouts MUST be the whole application's: a caller in a tenant MUST be refused.
 - FR-022: The module MUST ship a page as a UI package: the releases with their rollouts, their progress and failures, starting, stopping
   and resuming, and adding a release from its three files.

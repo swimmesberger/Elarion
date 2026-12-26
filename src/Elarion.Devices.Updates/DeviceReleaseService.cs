@@ -147,15 +147,17 @@ internal sealed class DeviceReleaseService(
         if (await session.FindAsync(DeviceRolloutRow.ByKey(rolloutId), cancellationToken).ConfigureAwait(false) is null)
             return DeviceUpdateErrors.RolloutNotFound;
         var late = DeviceTimes.Now(time) - options.ReturnsWithin;
-        var rows = await session.QueryAsync<DeviceUpdateRow>(
+        var rows = await session.QueryAsync<FailedDeviceUpdateRow>(
                 $"""
-                 {DeviceUpdateRow.Select} WHERE rollout_id = {rolloutId} AND (state = 2 OR (state = 0 AND offered_at < {late}))
-                 ORDER BY COALESCE(ended_at, offered_at) DESC, device_id LIMIT {MostFailures}
+                 SELECT u.device_id, COALESCE(d.name, u.device_id) AS device_name, u.offered_at, u.ended_at, u.error
+                 FROM {DeviceUpdateRow.Table} u LEFT JOIN elarion_devices d ON d.device_id = u.device_id
+                 WHERE u.rollout_id = {rolloutId} AND (u.state = 2 OR (u.state = 0 AND u.offered_at < {late}))
+                 ORDER BY COALESCE(u.ended_at, u.offered_at) DESC, u.device_id LIMIT {MostFailures}
                  """,
                 cancellationToken)
             .ConfigureAwait(false);
         return Result<IReadOnlyList<FailedDeviceUpdate>>.Success(rows.Select(row => new FailedDeviceUpdate {
-            DeviceId = row.DeviceId, Error = row.Error ?? DeviceUpdateService.NotBack,
+            DeviceId = row.DeviceId, DeviceName = row.DeviceName, Error = row.Error ?? DeviceUpdateService.NotBack,
             At = row.EndedAt ?? row.OfferedAt + options.ReturnsWithin
         }).ToArray());
     }
