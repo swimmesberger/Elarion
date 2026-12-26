@@ -128,10 +128,20 @@ public abstract class JournalScenarios {
     }
 
     [Fact]
+    public async Task Spec0113_FR002_ConsumersOfOneType_EachRunTheirOwnHandler() {
+        await using var node = await StartAsync();
+        await using (var scope = node.Host.CreateScope())
+            await scope.Get<IJournal<NoteEntry>>().AppendManyAsync([.. Enumerable.Range(1, 5).Select(static number => new NoteEntry("n", number))], Ct);
+        await node.DoneAsync("note-outside", "note-copy");
+        Assert.Equal([1, 2, 3, 4, 5], node.Got("note-outside").Order());
+        Assert.Equal([1, 2, 3, 4, 5], node.Got("note-copy").Order());
+    }
+
+    [Fact]
     public async Task Spec0113_FR002_AConsumerWithoutATransaction_MovesItsPositionAfterItsCall() {
         await using var node = await StartAsync();
         node.Script.Behavior = static call => Task.FromResult<Result>(
-            call.Services.GetRequiredService<ISqlSession>().CurrentTransaction is null ? Result.Success() : AppError.BusinessRule("a transaction"));
+            call.Consumer != "note-outside" || call.Services.GetRequiredService<ISqlSession>().CurrentTransaction is null ? Result.Success() : AppError.BusinessRule("a transaction"));
         await using (var scope = node.Host.CreateScope())
             await scope.Get<IJournal<NoteEntry>>().AppendManyAsync([.. Enumerable.Range(1, 40).Select(static number => new NoteEntry("n", number))], Ct);
         await node.DoneAsync("note-outside");

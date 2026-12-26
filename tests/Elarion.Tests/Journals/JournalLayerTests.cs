@@ -111,7 +111,7 @@ public sealed class JournalLayerTests(JournalSqliteFixture fixture) : IClassFixt
                     DispatchAsync = static (_, _, _) => new ValueTask<AppError?>((AppError?)null)
                 });
         });
-        await node.WaitAsync(() => Task.FromResult(node.Worker.SliceCount == 33 * 16));
+        await node.WaitAsync(() => Task.FromResult(node.Worker.SliceCount == 34 * 16));
         // Its lease and the assignment have a rhythm of their own.
         node.Options.LeaseDuration = TimeSpan.FromMinutes(10);
         await Task.Delay(300, Ct);

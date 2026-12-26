@@ -77,3 +77,11 @@ public sealed class NoteOutside(JournalScript script, IMessageContext message, I
         return script.RunAsync(new JournalCall("note-outside", [entry.Text], [entry.Number], [message.Id], message.Attempt, services, null, ct));
     }
 }
+
+/// <summary>A second reader of the same type.</summary>
+[ConsumeJournal("note-copy")]
+public sealed class NoteCopy(JournalScript script, IMessageContext message, IServiceProvider services) : IHandler<NoteEntry> {
+    public ValueTask<Result> HandleAsync(NoteEntry entry, CancellationToken ct) {
+        return script.RunAsync(new JournalCall("note-copy", [entry.Text], [entry.Number], [message.Id], message.Attempt, services, null, ct));
+    }
+}

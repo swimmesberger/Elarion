@@ -257,7 +257,7 @@ public sealed partial class HandlerRegistrationGenerator {
     // The stage that ends a queue's messages in the handler's transaction. A job is a message of a queue below it, and so is the
     // delivery of an event to its consumer (spec 0104), so their handlers have the stage too.
     private static void AppendMessageCompletionDecorator(StringBuilder sb, HandlerInfo handler, string indent) {
-        if (handler.Queue is null && handler.Journal is null && handler.Job is not { RunsInTransaction: true } && handler.EventConsumerKey is null
+        if (handler.Queue is null && handler.Journal is null && handler.Job is not { RunsInTransaction: true } && handler.ConsumerKey is null
             && handler.Idempotent?.Owner is null)
             return;
 
@@ -360,13 +360,17 @@ public sealed partial class HandlerRegistrationGenerator {
 
     // Sends an opened request to the handler and answers its error, as the descriptor of a queue or a journal asks for it.
     private static void AppendDispatchMember(StringBuilder sb, HandlerInfo handler, string name) {
+        var service = $"global::Elarion.Abstractions.IHandler<{handler.RequestFqn}, {handler.ResponseFqn}>";
+        var resolve = handler.ConsumerKey is { } key
+            ? $"GetRequiredKeyedService<{service}>({FormatStringLiteral(key)})"
+            : $"GetRequiredService<{service}>()";
         sb.AppendLine(
             $"    private static async global::System.Threading.Tasks.ValueTask<global::Elarion.Abstractions.AppError?> {name}(");
         sb.AppendLine(
             "        global::System.IServiceProvider services, object request, global::System.Threading.CancellationToken ct)");
         sb.AppendLine("    {");
         sb.AppendLine(
-            $"        var response = await services.GetRequiredService<global::Elarion.Abstractions.IHandler<{handler.RequestFqn}, {handler.ResponseFqn}>>()");
+            $"        var response = await services.{resolve}");
         sb.AppendLine($"            .HandleAsync(({handler.RequestFqn})request, ct).ConfigureAwait(false);");
         sb.AppendLine(
             "        return global::Elarion.Abstractions.ResultInspection.TryGetError(response, out var error) ? error : null;");

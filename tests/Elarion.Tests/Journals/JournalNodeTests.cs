@@ -106,7 +106,7 @@ public sealed class JournalNodeTests(JournalFixture fixture) : IClassFixture<Jou
         await using var second = await fixture.JoinAsync(first);
         await using var writer = await fixture.JoinAsync(first, false);
         await first.WaitAsync(() => Task.FromResult(first.Worker.SliceCount > 0 && second.Worker.SliceCount > 0
-                                                    && first.Worker.SliceCount + second.Worker.SliceCount == 48));
+                                                    && first.Worker.SliceCount + second.Worker.SliceCount == 64));
         // No poll helps from here on.
         first.Options.PollingInterval = second.Options.PollingInterval = TimeSpan.FromMinutes(5);
         await Task.Delay(300, Ct);
@@ -128,7 +128,7 @@ public sealed class JournalNodeTests(JournalFixture fixture) : IClassFixture<Jou
         await first.StopAsync();
         await second.AppendAsync(JournalNode.Paid("a", 20, 21));
         await second.DoneAsync("order-state", "order-paid");
-        Assert.Equal(48, second.Worker.SliceCount);
+        Assert.Equal(64, second.Worker.SliceCount);
         Assert.Equal(Enumerable.Range(1, 40), first.Got("order-paid").Concat(second.Got("order-paid")));
     }
 
@@ -138,7 +138,7 @@ public sealed class JournalNodeTests(JournalFixture fixture) : IClassFixture<Jou
     public async Task Spec0113_FR012_WorkersThatDiedSoonAfterTheirStart_TakeNoSliceFromTheOneThatLives(bool older) {
         // What a node in a crash loop leaves: one lease after another that nobody renews.
         await using var node = await fixture.StartAsync();
-        await node.WaitAsync(() => Task.FromResult(node.Worker.SliceCount == 48));
+        await node.WaitAsync(() => Task.FromResult(node.Worker.SliceCount == 64));
         await using (var scope = node.Host.CreateScope())
             for (var ghost = 0; ghost < 20; ghost++) {
                 var id = older ? Guid.CreateVersion7(DateTimeOffset.UtcNow.AddHours(-1)) : Guid.CreateVersion7();
@@ -154,7 +154,7 @@ public sealed class JournalNodeTests(JournalFixture fixture) : IClassFixture<Jou
         node.Worker.Reassign("");
         await node.AppendAsync([.. Enumerable.Range(1, 100).Select(static number => new OrderPaid($"k{number}", number))]);
         await node.DoneAsync("order-state", "order-paid");
-        Assert.Equal(48, node.Worker.SliceCount);
+        Assert.Equal(64, node.Worker.SliceCount);
     }
 
     [Fact]
@@ -248,7 +248,7 @@ public sealed class JournalNodeTests(JournalFixture fixture) : IClassFixture<Jou
         await old.AppendAsync(new OrderPaid("a", 1));
         await old.DoneAsync("order-state");
         await using var next = await fixture.JoinAsync(old);
-        await next.WaitAsync(async () => await next.ValueAsync<long>(new SqlStatement($"SELECT count(*) FROM elarion_journal_consumers")) == 3);
+        await next.WaitAsync(async () => await next.ValueAsync<long>(new SqlStatement($"SELECT count(*) FROM elarion_journal_consumers")) == 4);
         await old.AppendAsync(new OrderPaid("a", 2));
         await next.DoneAsync("order-paid");
         Assert.Empty(old.Got("order-paid"));

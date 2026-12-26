@@ -314,7 +314,7 @@ public sealed partial class HandlerRegistrationGenerator {
             variantContractDeps,
             // Event consumers register keyed by their own FQN so N of them coexist for one event; a command/query
             // stays unkeyed (exactly one handler per request, resolvable typed-direct).
-            isEventConsumer ? handlerFqn : null,
+            isEventConsumer || journal is not null ? handlerFqn : null,
             // [HandlerTelemetry] leveled resolution (ADR-0066): None means no observability decorator at all.
             ResolveTelemetryMode(classSymbol, compilation, moduleTelemetryDefaults) == 0,
             scopeValue,

@@ -70,6 +70,18 @@ public sealed class JournalGeneratorTests {
         Assert.DoesNotContain("QueueDescriptor", generated);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData(" : Elarion.Abstractions.Messaging.IIntegrationEvent")]
+    public void Spec0113_FR002_AConsumer_IsResolvedByAKeyOfItsOwn(string isEvent) {
+        var note = $"[Journal(\"notes\")] public sealed record Note(string Text){isEvent};";
+        var generated = Source(note + Consumer("Note") + Consumer("Note", "[ConsumeJournal(\"second\")]", "SecondHandler"), "Sample_App_SecondHandler.g.cs");
+
+        const string key = "\"global::Sample.App.SecondHandler\"";
+        Assert.Contains($"GetRequiredKeyedService<global::Elarion.Abstractions.IHandler<global::Sample.App.Note, global::Elarion.Abstractions.Result<global::Elarion.Abstractions.Results.Unit>>>({key})", generated);
+        Assert.Contains($"            {key},\n", generated);
+    }
+
     [Fact]
     public void Spec0113_FR002_TheTuning_IsInTheDescriptor_AndNoTransactionLeavesTheStagesOut() {
         var generated = Source(Orders + Consumer("Batch<OrderEntry>",

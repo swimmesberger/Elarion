@@ -176,7 +176,7 @@ public sealed partial class HandlerRegistrationGenerator {
         // its pipeline is wrapped where it is registered.
         if (handler.ErrorUnion is { } union) {
             var edge = $"new global::Elarion.Pipeline.ErrorUnionHandler<{handler.RequestFqn}, {union.ValueFqn}, {union.ResultFqn}>";
-            if (handler.EventConsumerKey is null) {
+            if (handler.ConsumerKey is null) {
                 sb.AppendLine("        services.Add(new ServiceDescriptor(");
                 sb.AppendLine($"            typeof(global::Elarion.Abstractions.IHandler<{handler.RequestFqn}, {union.ResultFqn}>),");
                 sb.AppendLine($"            sp => {factory},");
@@ -188,7 +188,7 @@ public sealed partial class HandlerRegistrationGenerator {
             }
         }
 
-        if (handler.EventConsumerKey is null) {
+        if (handler.ConsumerKey is null) {
             // Command/query: exactly one handler per request, resolvable typed-direct as IHandler<TReq, TResp>.
             sb.AppendLine("        services.Add(new ServiceDescriptor(");
             sb.AppendLine($"            typeof({interfaceType}),");
@@ -197,17 +197,17 @@ public sealed partial class HandlerRegistrationGenerator {
             AppendWayInRegistration(sb, handler);
         }
         else {
-            // Event consumer (ADR-0046): keyed by the handler's identity so any number of consumers — hand-written
-            // or generated actor relays — coexist for one event without colliding on the shared interface. The
-            // event-subscription descriptor resolves this exact consumer via GetRequiredKeyedService(key).
+            // A consumer of an event (ADR-0046) or of a journal's entries: keyed by the handler's identity so any number of
+            // consumers — hand-written or generated actor relays — coexist for one type without colliding on the shared
+            // interface. The consumer's descriptor resolves this exact one via GetRequiredKeyedService(key).
             sb.AppendLine("        services.Add(new ServiceDescriptor(");
             sb.AppendLine($"            typeof({interfaceType}),");
-            sb.AppendLine($"            {FormatStringLiteral(handler.EventConsumerKey)},");
+            sb.AppendLine($"            {FormatStringLiteral(handler.ConsumerKey)},");
             sb.AppendLine($"            (sp, __key) => {factory},");
             sb.AppendLine("            __handlerLifetime));");
         }
 
-        if (handler.EventConsumerKey is null) {
+        if (handler.ConsumerKey is null) {
             // The pipeline metadata singleton, resolvable by request type without building the chain: the
             // per-connection dispatch scope mode reads it to warn once when a pipeline that assumes
             // per-message scoping (transaction/idempotency) is dispatched under a reused connection scope.
@@ -228,7 +228,7 @@ public sealed partial class HandlerRegistrationGenerator {
     // operation gets none, so no caller can reach it. An event consumer is registered by its key only, and has none
     // either: no transport resolves a consumer.
     internal static bool HasWayIn(HandlerInfo handler) {
-        return handler.IsOperation && handler.EventConsumerKey is null;
+        return handler.IsOperation && handler.ConsumerKey is null;
     }
 
     private static void AppendWayInRegistration(StringBuilder sb, HandlerInfo handler) {

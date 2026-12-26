@@ -74,10 +74,10 @@ public sealed partial class HandlerRegistrationGenerator {
         IdempotentInfo? Idempotent,
         AuditInfo? Audit,
         EquatableArray<string> VariantContractDeps,
-        // The DI service key for event-consumer handlers (their FQN); null for commands/queries, which stay
-        // registered unkeyed so exactly one handler resolves per request. Keying event consumers lets multiple
-        // consumers (incl. actor relays) coexist for one event without colliding on IHandler<TEvent, Result<Unit>>.
-        string? EventConsumerKey,
+        // The DI service key of a consumer of events or of a journal (its FQN); null for commands/queries, which stay
+        // registered unkeyed so exactly one handler resolves per request. The key lets any number of consumers (incl. actor
+        // relays) take one event or entry type without colliding on IHandler<T, Result<Unit>>.
+        string? ConsumerKey,
         // The effective [HandlerTelemetry] resolution (handler over module over assembly, default Full): false
         // means the observability decorator is not generated at all for this handler (ADR-0066).
         bool EmitObservability,
