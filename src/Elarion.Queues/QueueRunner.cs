@@ -29,6 +29,9 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
             logger.LogError(ex, "The queue '{Queue}' could not end {Count} message(s); they run again.", claimed[0].Queue, claimed.Count);
             await store.ReleaseAsync(lease, queue, claimed, stopping).ConfigureAwait(false);
         }
+        finally {
+            store.LetGo(claimed);
+        }
     }
 
     private async Task HalveAsync(QueueStoreWorker store, WorkerLease lease, QueueHandlerDescriptor queue, IReadOnlyList<MessageRow> claimed) {
@@ -50,7 +53,7 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
                 continue;
             }
 
-            var error = await CallAsync(store, lease, queue, messages).ConfigureAwait(false);
+            var (request, error) = await CallAsync(store, lease, queue, messages).ConfigureAwait(false);
             if (lease.Lost.IsCancellationRequested) return; // Another node has them, or will.
 
             if (error is null) {
@@ -60,13 +63,14 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
 
             // What the handler answered counts also when the host stopped meanwhile.
             if (AppError.TryGetRetryAfter(error, out var delay)) {
-                await store.PostponeAsync(lease, queue, messages, delay, error).ConfigureAwait(false);
+                await store.PostponeAsync(lease, queue, messages, delay, error, request).ConfigureAwait(false);
                 continue;
             }
 
             if (stopping.IsCancellationRequested) {
                 if (queue.RunsAgainWhenLost) todo.Push(messages);
-                else await store.LoseAsync(lease, queue, messages, "The call was cut off by the end of its host.").ConfigureAwait(false);
+                else await store.LoseAsync(lease, queue, messages, "The call was cut off by the end of its host.", request)
+                    .ConfigureAwait(false);
                 break;
             }
 
@@ -77,7 +81,7 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
                 continue;
             }
 
-            await store.FailAsync(lease, queue, messages[0], error).ConfigureAwait(false);
+            await store.FailAsync(lease, queue, messages[0], error, request).ConfigureAwait(false);
             if (++loneFailures < LoneFailuresBeforeWaiting || todo.Count == 0) continue;
 
             var rest = todo.SelectMany(static segment => segment).ToArray();
@@ -92,15 +96,16 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
             await store.GiveBackAsync(lease, [.. todo.SelectMany(static segment => segment)], TimeSpan.Zero, null).ConfigureAwait(false);
     }
 
-    private async Task<AppError?> CallAsync(
+    private async Task<(object? Request, AppError? Error)> CallAsync(
         QueueStoreWorker store, WorkerLease lease, QueueHandlerDescriptor queue, ArraySegment<MessageRow> messages) {
         var started = Stopwatch.GetTimestamp();
         using var activity = QueueTelemetry.StartCall(messages);
         var (request, error) = await TryAsync(store, lease, queue, messages).ConfigureAwait(false);
-        report?.Invoke(new QueueCallReport(queue.Name, messages[0].Queue, [.. messages.Select(static row => row.Id)], request,
+        report?.Invoke(new QueueCallReport(queue.Name, messages[0].Queue, [.. messages.Select(static row => row.Id)],
+            request is IRequestEnvelope envelope ? envelope.Request : request,
             messages.Max(static row => row.Attempt), error));
         QueueTelemetry.EndCall(activity, messages[0].Queue, Stopwatch.GetElapsedTime(started), error?.Message);
-        return error;
+        return (request, error);
     }
 
     // No error when the messages ended: done, or failed one by one as the batch said.
@@ -115,7 +120,7 @@ internal sealed class QueueRunner(QueueRoles roles, IOptionsMonitor<QueuesOption
             using var cancellable = messages.Count == 1 ? store.MayCancel(messages[0].Id, stop) : default;
             request = await queue.OpenAsync(services, [.. messages.Select(static row => row.ToStored())], stop.Token).ConfigureAwait(false);
             var opened = request;
-            var count = new MessageTally();
+            var count = new MessageTally(request);
             var run = services.GetRequiredService<MessageRun>();
             run.Begin(request, messages.Count == 1 && queue.BatchSize == 1 ? messages[0].Id : null,
                 messages.Max(static row => row.Attempt), token => store.EndAsync(services, lease, queue, messages, opened, count, token),

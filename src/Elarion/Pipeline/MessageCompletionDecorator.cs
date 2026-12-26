@@ -29,7 +29,11 @@ public sealed class MessageCompletionDecorator<TRequest, TResponse>(
         run.StartTransactionRun();
         var response = await inner.HandleAsync(request, ct).ConfigureAwait(false);
         // Uncancellable, as the commit that follows: a cancellation that arrives now must not throw away finished work.
-        if (ResultInspection.IsSuccess(response)) await run.CompleteAsync(CancellationToken.None).ConfigureAwait(false);
+        if (ResultInspection.IsSuccess(response)) {
+            run.Responses?.Answered(response);
+            await run.CompleteAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
 
         return response;
     }

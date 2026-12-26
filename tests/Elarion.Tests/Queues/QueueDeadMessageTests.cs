@@ -115,6 +115,6 @@ public sealed class QueueDeadMessageTests(QueueFixture fixture) : IClassFixture<
         var services = test.Host.Services;
         return new QueueStoreWorker("", services.GetRequiredService<IServiceScopeFactory>(), QueueDialect.PostgreSql, QueueTables.Default,
             services.GetRequiredService<QueueCatalog>(), services.GetRequiredService<IOptionsMonitor<QueuesOptions>>(), TimeProvider.System,
-            services.GetRequiredService<QueueHints>(), logs.CreateLogger("queues"));
+            services.GetRequiredService<QueueHints>(), logs.CreateLogger("queues"), []);
     }
 }

@@ -200,7 +200,7 @@ public class DurableObjectAlarmBenchmarks {
                 .DialectAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), CancellationToken.None).AsTask().GetAwaiter().GetResult();
             _worker = new QueueStoreWorker("", services.GetRequiredService<IServiceScopeFactory>(), dialect, QueueTables.Default,
                 services.GetRequiredService<QueueCatalog>(), services.GetRequiredService<IOptionsMonitor<QueuesOptions>>(),
-                TimeProvider.System, services.GetRequiredService<QueueHints>(), NullLogger.Instance);
+                TimeProvider.System, services.GetRequiredService<QueueHints>(), NullLogger.Instance, []);
         }
 
         if (!Moving) return;

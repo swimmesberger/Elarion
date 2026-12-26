@@ -429,7 +429,8 @@ framework uses — so two `(scope, key)` pairs only meet when their hashes colli
 
 | Scope | Key | Taken by |
 | --- | --- | --- |
-| `elarion.jobs.claim` | empty, or `own` for the application's own store | a [job worker's](/docs/capabilities/jobs) claim |
+| `elarion.queue.claim` | the key of a message | a worker's claim of a message with a key, from a [queue](/docs/capabilities/queues) |
+| `elarion.queue.limit` | the table of the messages and the queue's name | a claim from a queue with a limit across nodes (`AcrossNodes`) |
 | `elarion.devices.pairing` | the device id | reissuing a device's pairing code |
 | `elarion.auditing.seal` | `chain` | sealing and purging a [sealed audit trail](/docs/concepts/auditing#sealing-the-trail) |
 

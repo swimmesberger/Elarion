@@ -1,7 +1,9 @@
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Queues;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,29 +40,11 @@ public abstract class JobKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(f
     }
 
     [Fact]
-    public async Task Spec0068_FR019_TheDatabaseRefusesASecondRunningJobOfAKey() {
-        // The second line behind the claim's lock: a unique index on the key of running jobs.
-        var host = await HostAsync();
-        var first = await host.EnqueueAsync(new KeyedJob(Tag(), "same"));
-        var second = await host.EnqueueAsync(new KeyedJob(Tag(), "same"));
-        await host.ExecuteAsync($"UPDATE elarion_jobs SET state = {"running"} WHERE id = {first.Id}");
-
-        var act = async () => await host.ExecuteAsync($"UPDATE elarion_jobs SET state = {"running"} WHERE id = {second.Id}");
-
-        await act.Should().ThrowAsync<System.Data.Common.DbException>();
-    }
-
-    [Fact]
     public async Task Spec0068_FR020_AWorkerLeavesAJobAloneWhoseNameItDoesNotKnow_AndWarnsOnceItIsOverdue() {
         var host = await HostAsync();
         var id = Guid.CreateVersion7();
-        await host.ExecuteAsync(
-            $"""
-             INSERT INTO elarion_jobs (id, name, queue, command, state, single_waiting, due_on_utc, attempt, failures,
-                                       losses, cancel_requested, enqueued_on_utc)
-             VALUES ({id}, {"test.from-a-newer-version"}, {"default"}, {"{}"}, {"waiting"}, {false},
-                     {DateTimeOffset.UtcNow.AddHours(-1)}, 0, 0, 0, {false}, {DateTimeOffset.UtcNow.AddHours(-1)})
-             """);
+        await StoredJobs.AddAsync(host,
+            new StoredJob(id, "waiting", DateTimeOffset.UtcNow.AddHours(-1)) { Name = "test.from-a-newer-version" });
         await host.StartWorkerAsync();
 
         await Wait.UntilAsync(() => host.Logs.Has(LogLevel.Warning, "test.from-a-newer-version"));
@@ -91,13 +75,8 @@ public abstract class JobKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(f
         var tag = Tag();
         var id = Guid.CreateVersion7();
         var command = System.Text.Json.JsonSerializer.Serialize(new PlainJob(tag), TestJobsJsonContext.Default.PlainJob);
-        await host.ExecuteAsync(
-            $"""
-             INSERT INTO elarion_jobs (id, name, queue, command, state, single_waiting, due_on_utc, attempt, failures,
-                                       losses, cancel_requested, enqueued_on_utc)
-             VALUES ({id}, {"test.plain-former"}, {"default"}, {command}, {"waiting"}, {false},
-                     {DateTimeOffset.UtcNow}, 0, 0, 0, {false}, {DateTimeOffset.UtcNow})
-             """);
+        await StoredJobs.AddAsync(host,
+            new StoredJob(id, "waiting", DateTimeOffset.UtcNow) { Name = "test.plain-former", Command = command });
         await host.StartWorkerAsync();
 
         await host.WaitForStateAsync(id, JobState.Succeeded);
@@ -106,7 +85,7 @@ public abstract class JobKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(f
 
     [Fact]
     public async Task Spec0068_FR024_WaitingJobsOfAQueue_StartInTheOrderOfTheirDueTimes() {
-        var host = await HostAsync(configure: services => services.Configure<JobsOptions>(o => o.MaxConcurrentJobs = 1));
+        var host = await HostAsync(configure: services => services.Configure<QueuesOptions>(o => o.MaxConcurrency = 1));
         var order = new List<string>();
         Script.Default = call => {
             lock (order) order.Add(call.Command.Tag);
@@ -124,7 +103,7 @@ public abstract class JobKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(f
     [Fact]
     public async Task Spec0068_FR025_AQueueLimitedToOnePerNode_RunsOne_AndOtherQueuesAreNotHeldUp() {
         var host = await RunningHostAsync(configure: services =>
-            services.Configure<JobsOptions>(o => o.Queues["reports"] = new JobQueueOptions { PerNode = 1 }));
+            services.Configure<QueuesOptions>(o => o.ByName["reports"] = new QueueOptions { PerNode = 1 }));
         var tags = Enumerable.Range(0, 3).Select(_ => Tag()).ToArray();
         foreach (var tag in tags)
             Script.On(tag, async call => {
@@ -148,7 +127,7 @@ public abstract class JobKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(f
     [Fact]
     public async Task Spec0068_FR025_AQueueLimitedAcrossNodes_RunsNoMoreThanItsLimit_OnAllNodes() {
         void Limit(IServiceCollection services) {
-            services.Configure<JobsOptions>(o => o.Queues["reports"] = new JobQueueOptions { AcrossNodes = 1 });
+            services.Configure<QueuesOptions>(o => o.ByName["reports"] = new QueueOptions { AcrossNodes = 1 });
         }
 
         var host = await RunningHostAsync(configure: Limit);
@@ -171,9 +150,9 @@ public abstract class JobKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(f
     [Fact]
     public async Task Spec0068_FR025_AChangedLimit_AppliesWithoutARestart() {
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Elarion:Jobs:Queues:reports:PerNode"] = "1" })
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Elarion:Queues:ByName:reports:PerNode"] = "1" })
             .Build();
-        var host = await RunningHostAsync(configure: services => services.AddElarionJobs(configuration));
+        var host = await RunningHostAsync(configure: services => services.AddElarionQueues(configuration));
         var tags = Enumerable.Range(0, 3).Select(_ => Tag()).ToArray();
         foreach (var tag in tags)
             Script.On(tag, async call => {
@@ -186,7 +165,7 @@ public abstract class JobKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(f
         await Wait.UntilAsync(() => host.Worker.Polls > claims + 3);
         (await RunningAsync(host, "reports")).Should().Be(1);
 
-        configuration["Elarion:Jobs:Queues:reports:PerNode"] = "3";
+        configuration["Elarion:Queues:ByName:reports:PerNode"] = "3";
         configuration.Reload();
 
         await Wait.UntilAsync(async () => await RunningAsync(host, "reports") == 3);
@@ -195,7 +174,7 @@ public abstract class JobKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(f
     [Fact]
     public async Task Spec0068_FR026_ANodeThatRunsNoWorker_Enqueues_AndAnotherNodeRunsTheJob() {
         var host = await HostAsync();
-        var enqueuer = Peer(host, services => services.AddElarionJobs(configure: o => o.RunWorker = false));
+        var enqueuer = Peer(host, static services => services.AddElarionQueues(configure: static o => o.RunWorker = false));
         var tag = Tag();
 
         var job = await enqueuer.EnqueueAsync(new PlainJob(tag));
@@ -206,23 +185,24 @@ public abstract class JobKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(f
 
     [Fact]
     public void Spec0068_FR026_RunWorkerFalse_RegistersNoWorker_FromCodeOrConfiguration() {
-        var fromCode = new ServiceCollection().AddElarionJobs(configure: o => o.RunWorker = false);
+        var fromCode = new ServiceCollection().AddElarionQueues(configure: o => o.RunWorker = false).AddElarionJobs();
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Elarion:Jobs:RunWorker"] = "false" })
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Elarion:Queues:RunWorker"] = "false" })
             .Build();
         var fromConfiguration = new ServiceCollection().AddElarionJobs(configuration);
         var running = new ServiceCollection().AddElarionJobs();
 
-        fromCode.Should().NotContain(d => d.ServiceType == typeof(JobWorker));
-        fromConfiguration.Should().NotContain(d => d.ServiceType == typeof(JobWorker));
+        fromCode.Should().NotContain(d => d.ServiceType == typeof(QueueWorker));
+        fromConfiguration.Should().NotContain(d => d.ServiceType == typeof(QueueWorker));
         fromCode.Should().Contain(d => d.ServiceType == typeof(IJobs));
-        running.Should().Contain(d => d.ServiceType == typeof(JobWorker));
+        running.Should().Contain(d => d.ServiceType == typeof(QueueWorker));
     }
 
     [Fact]
     public async Task Spec0068_FR027_AJobThatHoldsItsTransactionTooLong_IsLoggedAsAWarning() {
-        var host = await RunningHostAsync(configure: services =>
-            services.AddSingleton(TestTimings.Short with { LongTransaction = TimeSpan.FromMilliseconds(200) }));
+        var host = await HostAsync();
+        host.Services.GetServices<IQueueHandlerSource>().OfType<JobConsumers>().Single().LongTransaction = TimeSpan.FromMilliseconds(200);
+        await host.StartWorkerAsync();
         var tag = Tag();
         Script.On(tag, async call => {
             await Wait.UntilAsync(() => host.Logs.Has(LogLevel.Warning, "held its command transaction"));
@@ -255,7 +235,7 @@ public abstract class JobKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(f
     }
 
     private static Task<long> RunningAsync(JobTestHost host, string queue) {
-        return host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"running"} AND queue = {queue}");
+        return host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_messages WHERE state = {"running"} AND queue = {queue}");
     }
 
     // FR-017: on a database that several tenants share, a run enters the tenant the job was enqueued in.

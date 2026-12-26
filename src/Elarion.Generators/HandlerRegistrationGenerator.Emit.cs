@@ -439,7 +439,6 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine($"{indent}{{");
         // The completion stage of a job (ADR-0221) sits directly inside the transaction stage.
         AppendMessageCompletionDecorator(sb, handler, indent + "    ");
-        AppendJobCompletionDecorator(sb, handler, indent + "    ");
         sb.AppendLine(
             $"{indent}    handler = new global::Elarion.Pipeline.TransactionDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
         sb.AppendLine($"{indent}        handler,");

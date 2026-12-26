@@ -119,7 +119,8 @@ await jobs.EnqueueAsync(new DeployStack.Command { StackId = id }, ct);
   or merged.
 - **FR-014**: `WhenWaiting.Keep`, `Replace` and `Merge` MUST leave at most one waiting job per tenant, name and key, also
   under concurrent enqueues; without a `[JobKey]` the rule holds for the tenant and the job name. A job that waits under
-  a former name of the job counts as one of that job, here and in FR-032 and FR-042. A job of one tenant MUST NOT be kept
+  a former name of the job counts as one of that job, here and in FR-032 and FR-042, and MAY wait under the present name
+  from then on. A job of one tenant MUST NOT be kept
   for, replaced by or merged into a job of another.
 - **FR-015**: `Keep` MUST keep the waiting job's command and give it the earlier of the two due times.
 - **FR-016**: `Replace` and `Merge` MUST give the waiting job the newer due time and a fresh number of attempts.
@@ -176,7 +177,8 @@ await jobs.EnqueueAsync(new DeployStack.Command { StackId = id }, ct);
   cancelled or superseded), attempts, due time, start, end and last error, on every node.
 - **FR-041**: `IJobs.CancelAsync(id)` MUST answer whether the job was cancelled, asked to stop, or had already ended.
 - **FR-042**: `IJobs.RetryAsync(id)` MUST let a failed, interrupted or cancelled job wait again with a fresh number of
-  attempts, and MUST refuse when a newer one waits under `Keep`, `Replace` or `Merge`.
+  attempts, whose number in `IJobContext.Attempt` starts at 1 again, and MUST refuse when a newer one waits under `Keep`,
+  `Replace` or `Merge`.
 - **FR-051**: Called in a tenant, `GetAsync`, `CancelAsync` and `RetryAsync` MUST answer for a job of another tenant, or
   of none, as for an id that does not exist, also when all tenants share one database.
 - **FR-043**: Cancelling and retrying inside a unit of work MUST take effect when it commits.
@@ -190,8 +192,8 @@ await jobs.EnqueueAsync(new DeployStack.Command { StackId = id }, ct);
 - **FR-046**: Referencing `Elarion.Jobs` in a host with a SQL database MUST be enough to enqueue and run jobs.
 - **FR-047**: A host that composes a job without `Elarion.Jobs` or without a SQL database MUST refuse to start, naming
   the job.
-- **FR-048**: Each attempt MUST be recorded as a trace span, and the counts of waiting, started, failed and
-  interrupted jobs and their delay as metrics, by job name.
+- **FR-048**: Each attempt MUST be recorded as a trace span, the counts of ended and retried jobs and the duration of
+  their attempts as metrics by job name, and the counts of waiting and started ones and their delay by queue.
 - **FR-049**: The test support MUST list enqueued jobs and run the due ones on request, with the test's clock.
 - **FR-050**: `IJobScheduler.EnqueueAsync`, `ScheduleAsync` and `CancelJobAsync`, `IScheduledJob<TPayload>` and
   `ScheduledJobOptions` MUST be removed; recurring jobs and the cancellation of one run MUST keep working unchanged.

@@ -6,7 +6,7 @@ status: stable
 ---
 # ADR-0268: A queue and a journal are the primitives everything durable is composed of
 
-- Status: Accepted (2026-12-25), not built yet
+- Status: Accepted (2026-12-25). The queue is built, and jobs, durable objects and workflows stand on it; the journal is not built yet
 - Date: 2026-12-25
 - Related: [ADR-0147](0147-transaction-declaration-and-repeated-runs.md),
   [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md) (durable jobs),
@@ -349,6 +349,32 @@ One queue, a batch handler and a small job layer were built through .NET on 2026
 A job as message and record ran at 90 % of the job store's rate on three nodes (3,464 against 3,832 a second) and at the
 same rate on one. The slice did less than the job store does, so this is an upper bound. Batches of 64 reached 79,130 a
 second on one node.
+
+## What moving the jobs answered
+
+The job store was moved onto the queue's public API on 2026-12-26, and its own claim, lease, order and limits went.
+
+- **The bar.** The old and the new store ran in turn on one laptop, two rounds of 10,000 jobs without work, `fsync` on:
+
+  | Jobs a second | Before, 1 node | After | Before, 3 nodes | After |
+  |---|---|---|---|---|
+  | In a transaction | 2,825 and 2,983 | 2,948 and 2,889 | 4,193 and 4,392 | 4,097 and 4,091 |
+  | `[NoTransaction]` | 3,264 and 3,546 | 3,351 and 3,403 | 5,025 and 5,158 | 4,707 and 4,619 |
+  | Deliveries of events | 2,941 and 2,916 | 3,001 and 2,931 | 4,413 and 4,414 | 3,974 and 4,093 |
+  | In order per key | 2,528 and 2,423 | 2,687 and 2,807 | 3,771 and 3,730 | 3,684 and 3,819 |
+
+- **What it costs.** An enqueue outside a transaction fell from about 9,000 a second to about 5,000: it writes a message
+  and a record, in a transaction of their own. Inside the caller's transaction it is one more statement.
+- **What a node does for the others has a loop of its own.** Taking over the messages of a dead worker may wait for a
+  command that holds one of them. In the loop that renews the lease, that wait cost the healthy node its own lease.
+- **A claim whose answer is lost** leaves messages with a node that does not know them. Each node compares what the table
+  says it runs with what it runs, and gives the difference back without counting a loss.
+- **SQLite cannot renew a lease while a handler's transaction holds the file.** So a worker does not stop its runs by the
+  clock there; it asks the store whether it was taken over, and a takeover looks twice before it believes that a node is
+  gone.
+- **A former name ends at the next chance.** A message stored under one takes the present name when it is enqueued into or
+  waits again, so at most one waits per key without a second index.
+- **A postponed start is no attempt,** in what a handler reads as well. The number of postponements says how often.
 
 ## Open questions
 

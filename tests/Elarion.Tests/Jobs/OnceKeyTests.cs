@@ -284,20 +284,20 @@ public abstract class OnceKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(
         (await JobCountAsync(host)).Should().Be(0);
     }
 
-    // An enqueue without a once-key sends the statements it sent before the once-key existed: one for Add, Keep and
-    // Replace, two for the first Merge. A new once-key adds one; a repeated one is a single statement on PostgreSQL,
+    // An enqueue without a once-key sends two statements, its message and its record,
+    // and a Merge first reads what waits. A new once-key adds one; a repeated one is a single statement on PostgreSQL,
     // which reads the key in the statement that tries to write it, and two on SQLite, and writes no job.
     [Fact]
     public async Task Spec0073_FR001_TheStatementsOfAnEnqueue_WithoutAndWithAOnceKey() {
         var host = await HostAsync();
 
-        (await StatementsOfAsync(host, jobs => jobs.EnqueueAsync(new PlainJob(Tag()), Ct))).Should().Be(1);
-        (await StatementsOfAsync(host, jobs => jobs.EnqueueAsync(new KeepJob(Tag(), Tag()), Ct))).Should().Be(1);
-        (await StatementsOfAsync(host, jobs => jobs.EnqueueAsync(new ReplaceJob(Tag(), Tag()), Ct))).Should().Be(1);
-        (await StatementsOfAsync(host, jobs => jobs.EnqueueAsync(new MergeJob(Tag(), Tag(), []), Ct))).Should().Be(2);
+        (await StatementsOfAsync(host, jobs => jobs.EnqueueAsync(new PlainJob(Tag()), Ct))).Should().Be(2);
+        (await StatementsOfAsync(host, jobs => jobs.EnqueueAsync(new KeepJob(Tag(), Tag()), Ct))).Should().Be(2);
+        (await StatementsOfAsync(host, jobs => jobs.EnqueueAsync(new ReplaceJob(Tag(), Tag()), Ct))).Should().Be(2);
+        (await StatementsOfAsync(host, jobs => jobs.EnqueueAsync(new MergeJob(Tag(), Tag(), []), Ct))).Should().Be(3);
 
         var key = Tag();
-        (await StatementsOfAsync(host, jobs => jobs.EnqueueAsync(new PlainJob(Tag()), Once(key), Ct))).Should().Be(2);
+        (await StatementsOfAsync(host, jobs => jobs.EnqueueAsync(new PlainJob(Tag()), Once(key), Ct))).Should().Be(3);
         (await StatementsOfAsync(host, jobs => jobs.EnqueueAsync(new PlainJob(Tag()), Once(key), Ct)))
             .Should().Be(IsPostgreSql ? 1 : 2);
     }
@@ -348,13 +348,6 @@ public abstract class OnceKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(
 
     private static Task<string> CommandOfAsync(JobTestHost host, Guid id) {
         return host.ValueAsync<string>($"SELECT command FROM elarion_jobs WHERE id = {id}");
-    }
-
-    private static async Task<int> PurgeAsync(JobTestHost host, DateTimeOffset now) {
-        await using var scope = host.CreateScope();
-        var provider = await Elarion.Jobs.JobStatements.ProviderOfAsync(scope.Get<ISqlSession>(), Ct);
-        var store = new Elarion.Jobs.JobStoreWorker("", scope.Get<IServiceScopeFactory>(), provider);
-        return await store.PurgeAsync(now, TimeSpan.FromDays(7), TimeSpan.FromDays(90), Ct);
     }
 
     // The statements one enqueue sends, counted on the connection of the unit of work it runs in.

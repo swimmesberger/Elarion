@@ -9,15 +9,17 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Description>Durable jobs for Elarion (ADR-0221): a command handler marked [Job] is enqueued in the caller's unit of work, runs once at a time per key on any node, is retried, survives a restart, and can be followed, cancelled and run again. The store is written once on the SQL session, with or without EF Core, on PostgreSQL and SQLite; its tables are a migration stream of their own, and its worker leases per process.</Description>
+    <Description>Durable jobs for Elarion (ADR-0221): a command handler marked [Job] is enqueued in the caller's unit of work, runs once at a time per key on any node, is retried, survives a restart, and can be followed, cancelled and run again. The store is written once on the SQL session, with or without EF Core, on PostgreSQL and SQLite; a job is a message of Elarion.Queues, whose worker runs it, and its record is in a migration stream of its own.</Description>
     <PackageTags>elarion;jobs;queue;durable;retry;postgresql;sqlite;dotnet</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
-    <!-- The job context, the catalog and the completion seam the generated pipeline calls live in core. -->
+    <!-- The job context, the catalog and the run of a job live in core. -->
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+    <!-- A job is a message and a record (ADR-0268, point 12): the queue claims, retries, orders and limits it. -->
+    <ProjectReference Include="..\Elarion.Queues\Elarion.Queues.csproj"/>
     <!-- The store is written once against the SQL session (ADR-0145); its row is a generated [SqlRecord] mapper. -->
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
     <!-- Its tables are a step of the host's migration plan, in a stream of its own (ADR-0143). -->

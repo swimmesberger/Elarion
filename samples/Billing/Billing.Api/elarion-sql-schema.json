@@ -32,52 +32,7 @@
         {
           "kind": "code",
           "version": "1",
-          "name": "JobsTableMigration"
-        },
-        {
-          "kind": "code",
-          "version": "2",
-          "name": "JobSchedulesMigration"
-        },
-        {
-          "kind": "code",
-          "version": "3",
-          "name": "JobOnceMigration"
-        },
-        {
-          "kind": "code",
-          "version": "4",
-          "name": "JobStateIndexMigration"
-        },
-        {
-          "kind": "code",
-          "version": "5",
-          "name": "JobQueuePausesMigration"
-        },
-        {
-          "kind": "code",
-          "version": "6",
-          "name": "JobProgressMigration"
-        },
-        {
-          "kind": "code",
-          "version": "7",
-          "name": "JobParentMigration"
-        },
-        {
-          "kind": "code",
-          "version": "8",
-          "name": "JobPostponementMigration"
-        },
-        {
-          "kind": "code",
-          "version": "9",
-          "name": "JobRoleMigration"
-        },
-        {
-          "kind": "code",
-          "version": "10",
-          "name": "JobOrderMigration"
+          "name": "JobTablesMigration"
         }
       ]
     },
@@ -481,74 +436,6 @@
     },
     {
       "schema": "public",
-      "name": "elarion_job_queue_holds",
-      "stream": "Elarion.Jobs",
-      "columns": [
-        {
-          "name": "queue",
-          "type": "varchar",
-          "nullable": false
-        },
-        {
-          "name": "held_until",
-          "type": "timestamptz",
-          "nullable": false
-        },
-        {
-          "name": "reason",
-          "type": "text",
-          "nullable": true
-        }
-      ],
-      "primaryKey": [
-        "queue"
-      ],
-      "uniqueConstraints": [
-        {
-          "name": "pk_elarion_job_queue_holds",
-          "columns": [
-            "queue"
-          ],
-          "primary": true
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "name": "elarion_job_queue_pauses",
-      "stream": "Elarion.Jobs",
-      "columns": [
-        {
-          "name": "queue",
-          "type": "varchar",
-          "nullable": false
-        },
-        {
-          "name": "paused_on_utc",
-          "type": "timestamptz",
-          "nullable": false
-        },
-        {
-          "name": "pause_note",
-          "type": "text",
-          "nullable": true
-        }
-      ],
-      "primaryKey": [
-        "queue"
-      ],
-      "uniqueConstraints": [
-        {
-          "name": "pk_elarion_job_queue_pauses",
-          "columns": [
-            "queue"
-          ],
-          "primary": true
-        }
-      ]
-    },
-    {
-      "schema": "public",
       "name": "elarion_job_schedules",
       "stream": "Elarion.Jobs",
       "columns": [
@@ -598,50 +485,6 @@
     },
     {
       "schema": "public",
-      "name": "elarion_job_workers",
-      "stream": "Elarion.Jobs",
-      "columns": [
-        {
-          "name": "id",
-          "type": "uuid",
-          "nullable": false
-        },
-        {
-          "name": "node",
-          "type": "text",
-          "nullable": false
-        },
-        {
-          "name": "started_on_utc",
-          "type": "timestamptz",
-          "nullable": false
-        },
-        {
-          "name": "lease_until",
-          "type": "timestamptz",
-          "nullable": false
-        },
-        {
-          "name": "suspected_on",
-          "type": "timestamptz",
-          "nullable": true
-        }
-      ],
-      "primaryKey": [
-        "id"
-      ],
-      "uniqueConstraints": [
-        {
-          "name": "pk_elarion_job_workers",
-          "columns": [
-            "id"
-          ],
-          "primary": true
-        }
-      ]
-    },
-    {
-      "schema": "public",
       "name": "elarion_jobs",
       "stream": "Elarion.Jobs",
       "columns": [
@@ -666,6 +509,11 @@
           "nullable": false
         },
         {
+          "name": "role",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
           "name": "command",
           "type": "text",
           "nullable": false
@@ -676,64 +524,9 @@
           "nullable": false
         },
         {
-          "name": "single_waiting",
-          "type": "bool",
-          "nullable": false
-        },
-        {
-          "name": "due_on_utc",
-          "type": "timestamptz",
-          "nullable": false
-        },
-        {
-          "name": "attempt",
-          "type": "int4",
-          "nullable": false
-        },
-        {
-          "name": "failures",
-          "type": "int4",
-          "nullable": false
-        },
-        {
-          "name": "losses",
-          "type": "int4",
-          "nullable": false
-        },
-        {
-          "name": "worker_id",
-          "type": "uuid",
-          "nullable": true
-        },
-        {
-          "name": "cancel_requested",
-          "type": "bool",
-          "nullable": false
-        },
-        {
           "name": "enqueued_on_utc",
           "type": "timestamptz",
           "nullable": false
-        },
-        {
-          "name": "started_on_utc",
-          "type": "timestamptz",
-          "nullable": true
-        },
-        {
-          "name": "ended_on_utc",
-          "type": "timestamptz",
-          "nullable": true
-        },
-        {
-          "name": "error",
-          "type": "text",
-          "nullable": true
-        },
-        {
-          "name": "trace_parent",
-          "type": "varchar",
-          "nullable": true
         },
         {
           "name": "enqueued_by",
@@ -743,6 +536,11 @@
         {
           "name": "tenant_id",
           "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "parent_id",
+          "type": "uuid",
           "nullable": true
         },
         {
@@ -762,7 +560,7 @@
         },
         {
           "name": "progress_text",
-          "type": "text",
+          "type": "varchar",
           "nullable": true
         },
         {
@@ -776,27 +574,40 @@
           "nullable": true
         },
         {
-          "name": "parent_id",
-          "type": "uuid",
-          "nullable": true
-        },
-        {
-          "name": "postponed",
-          "type": "bool",
-          "nullable": false,
-          "default": "false"
-        },
-        {
-          "name": "postponed_count",
+          "name": "attempts",
           "type": "int4",
           "nullable": false,
           "default": "0"
         },
         {
+          "name": "due_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "started_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "ended_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "error",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "postponed_count",
+          "type": "int4",
+          "nullable": true
+        },
+        {
           "name": "postponed_ms",
           "type": "int8",
-          "nullable": false,
-          "default": "0"
+          "nullable": true
         },
         {
           "name": "postponed_reason",
@@ -804,25 +615,10 @@
           "nullable": true
         },
         {
-          "name": "role",
-          "type": "varchar",
-          "nullable": true
-        },
-        {
-          "name": "order_no",
-          "type": "int8",
-          "nullable": true
-        },
-        {
-          "name": "order_continues",
+          "name": "holds_key",
           "type": "bool",
           "nullable": false,
           "default": "false"
-        },
-        {
-          "name": "blocked_due_on_utc",
-          "type": "timestamptz",
-          "nullable": true
         }
       ],
       "primaryKey": [
@@ -835,25 +631,6 @@
             "id"
           ],
           "primary": true
-        },
-        {
-          "name": "ux_elarion_jobs_order",
-          "columns": [
-            "job_key",
-            "order_no"
-          ],
-          "partial": true
-        },
-        {
-          "name": "ux_elarion_jobs_running_key",
-          "columns": [
-            "job_key"
-          ],
-          "partial": true
-        },
-        {
-          "name": "ux_elarion_jobs_single_waiting",
-          "partial": true
         }
       ]
     },
@@ -947,6 +724,26 @@
           "type": "bool",
           "nullable": false,
           "default": "false"
+        },
+        {
+          "name": "started_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "postponed_count",
+          "type": "int4",
+          "nullable": true
+        },
+        {
+          "name": "postponed_ms",
+          "type": "int8",
+          "nullable": true
+        },
+        {
+          "name": "postponed_reason",
+          "type": "text",
+          "nullable": true
         },
         {
           "name": "role",

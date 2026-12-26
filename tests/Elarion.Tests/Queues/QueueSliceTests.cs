@@ -280,6 +280,49 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
     }
 
     [Fact]
+    public async Task Spec0112_FR015_AnOpenCommandThatHoldsALostMessage_HoldsBackNoOther_AndTheNodeKeepsItsLease() {
+        await using var test = await fixture.StartAsync(start: false, configure: static options => options.LeaseDuration = TimeSpan.FromSeconds(1));
+        var held = await test.SendAsync(new SingleMessage("lost", 1));
+        await test.SendAsync(new SingleMessage("lost", 2));
+        await test.Host.ScalarAsync<int>(
+            """
+            WITH w AS (INSERT INTO elarion_queue_workers VALUES (gen_random_uuid(), 'gone', now() - interval '1 second') RETURNING id)
+            UPDATE elarion_queue_messages SET state = 'running', attempt = 1, worker_id = (SELECT id FROM w) RETURNING 1
+            """);
+        await using (var scope = test.Host.CreateScope()) {
+            await using var command = await scope.UnitOfWork.BeginAsync(default, Ct);
+            await scope.Session.ExecuteAsync($"SELECT 1 FROM elarion_queue_messages WHERE id = {held.Id} FOR UPDATE", Ct);
+            await test.StartWorkerAsync();
+            await test.WaitAsync(() => Task.FromResult(test.Script.Calls.Count == 1));
+            var worker = Assert.Single(test.WorkerIds);
+            // Longer than a lease: a round that waited for the command would have lost it.
+            await Task.Delay(TimeSpan.FromSeconds(2), Ct);
+            Assert.Equal(worker, Assert.Single(test.WorkerIds));
+            Assert.Equal([2], test.Numbers("lost"));
+        }
+
+        await test.EmptyAsync();
+        Assert.Equal([2, 1], test.Numbers("lost"));
+    }
+
+    [Fact]
+    public async Task Spec0112_FR015_AMessageItsNodeNeverGotToKnow_WaitsAgain_WithoutALoss() {
+        await using var test = await fixture.StartAsync(configure: static options => options.LeaseDuration = TimeSpan.FromSeconds(1));
+        await test.WaitAsync(() => Task.FromResult(test.WorkerIds.Count == 1));
+        var sent = await test.SendAsync(new SingleMessage("unknown", 1), DateTimeOffset.UtcNow.AddHours(1));
+        // As a claim leaves it whose answer was lost on the way.
+        await using (var scope = test.Host.CreateScope())
+            await scope.Session.ExecuteAsync(
+                $"""
+                 UPDATE elarion_queue_messages SET state = 'running', attempt = 1, due_on_utc = now(), worker_id = {test.WorkerIds.Single()}
+                 WHERE id = {sent.Id}
+                 """, Ct);
+
+        await test.EmptyAsync();
+        Assert.Equal(1, Assert.Single(test.Script.Calls).Attempt);
+    }
+
+    [Fact]
     public async Task ANodeThatWasTakenOver_ClaimsNothing_UntilItRegistersAnew() {
         await using var test = await fixture.StartAsync();
         await test.WaitAsync(async () => await test.Host.ScalarAsync<long>("SELECT count(*) FROM elarion_queue_workers") == 1);

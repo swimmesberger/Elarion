@@ -1,6 +1,7 @@
 using System.Collections;
 using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.AmbientTenant;
 using Elarion.Sql;
@@ -34,8 +35,11 @@ internal sealed class QueueTestSupport(IServiceProvider services, QueueCatalog c
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<QueueCallReport>> RunDueAsync(IServiceScopeFactory scopes, int maxCalls, CancellationToken ct) {
+    public async Task<IReadOnlyList<QueueCallReport>> RunDueAsync(IServiceScopeFactory scopes, int maxCalls, CancellationToken ct,
+        IReadOnlyList<string>? only = null, Func<QueueCallReport, Task>? ended = null) {
         ArgumentNullException.ThrowIfNull(scopes);
+        if (only is { Count: 0 }) return [];
+
         if (services.GetService<QueueWorker>() is not null)
             throw new InvalidOperationException(
                 "The due messages cannot run on the test: the host runs its own queue worker, which would race the test for them. Set "
@@ -43,7 +47,7 @@ internal sealed class QueueTestSupport(IServiceProvider services, QueueCatalog c
 
         var options = services.GetRequiredService<IOptionsMonitor<QueuesOptions>>();
         var logger = services.GetService<ILogger<QueueWorker>>() ?? NullLogger<QueueWorker>.Instance;
-        var store = await StoreAsync(scopes, options, logger, ct).ConfigureAwait(false);
+        var store = await StoreAsync(scopes, options, logger, only, ct).ConfigureAwait(false);
         var roles = new QueueRoles(services.GetService<IRoleLeaseRegistry>());
         List<QueueCallReport> reports = [];
         var runner = new QueueRunner(roles, options, logger, ct, reports.Add);
@@ -59,10 +63,14 @@ internal sealed class QueueTestSupport(IServiceProvider services, QueueCatalog c
                 if (reports.Count >= maxCalls) {
                     await store.GiveBackAsync(store.Lease, messages, TimeSpan.Zero, null).ConfigureAwait(false);
                     throw new InvalidOperationException(
-                        $"After {maxCalls} calls a message of the queue '{messages[0].Queue}' is still due. Does its handler send the same message again?");
+                        $"After {maxCalls} calls the message '{messages[0].Name}' of the queue '{messages[0].Queue}' is still due. Does its handler send the same message again?");
                 }
 
+                var before = reports.Count;
                 await runner.RunAsync(store, store.Lease, catalog.Find(messages[0].Name)!, messages).ConfigureAwait(false);
+                if (ended is not null)
+                    foreach (var call in reports[before..])
+                        await ended(call).ConfigureAwait(false);
             }
         }
         finally {
@@ -91,13 +99,16 @@ internal sealed class QueueTestSupport(IServiceProvider services, QueueCatalog c
     }
 
     private async Task<QueueStoreWorker> StoreAsync(IServiceScopeFactory scopes, IOptionsMonitor<QueuesOptions> options, ILogger logger,
-        CancellationToken ct) {
-        await using var scope = scopes.CreateAsyncScope();
-        var tenant = scope.ServiceProvider.GetService<ITenantContext>()?.TenantId;
+        IReadOnlyList<string>? only, CancellationToken ct) {
+        string? tenant;
+        await using (var asked = scopes.CreateAsyncScope()) tenant = asked.ServiceProvider.GetService<ITenantContext>()?.TenantId;
+        // In no tenant, where the host keeps stores apart, a session opens on the application's own store only.
         var own = services.GetService<IStoreLoop>() is { } loop && tenant is null ? loop.OwnStore : null;
+        await using var scope = (own ?? scopes).CreateAsyncScope();
         var dialect = await services.GetRequiredService<QueueDatabase>()
             .DialectAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), ct).ConfigureAwait(false);
         return new QueueStoreWorker(tenant ?? "", own ?? scopes, dialect, own is null ? QueueTables.Default : QueueTables.Own, catalog, options,
-            services.GetRequiredService<TimeProvider>(), services.GetRequiredService<QueueHints>(), logger);
+            services.GetRequiredService<TimeProvider>(), services.GetRequiredService<QueueHints>(), logger,
+            [.. services.GetServices<IConcurrencyFailureClassifier>()], only);
     }
 }

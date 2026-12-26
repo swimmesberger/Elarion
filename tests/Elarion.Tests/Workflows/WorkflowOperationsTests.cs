@@ -352,9 +352,9 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         var stepJob = StepIds.Of(start.RunId, "mail");
 
         var waiting = await CallAsync<RetryRunFrom, RepairedRun>(host, new RetryRunFrom { Id = start.RunId, Step = "mail" });
-        await host.ExecuteAsync($"UPDATE elarion_jobs SET state = {"running"} WHERE id = {stepJob}");
+        await host.ExecuteAsync($"UPDATE elarion_queue_messages SET state = {"running"} WHERE id = {stepJob}");
         var running = await CallAsync<RetryRunFrom, RepairedRun>(host, new RetryRunFrom { Id = start.RunId, Step = "mail" });
-        await host.ExecuteAsync($"UPDATE elarion_jobs SET state = {"waiting"} WHERE id = {stepJob}");
+        await host.ExecuteAsync($"UPDATE elarion_queue_messages SET state = {"waiting"} WHERE id = {stepJob}");
 
         waiting.Error.Code.Should().Be(WorkflowOperationErrors.StepJobOpen);
         waiting.Error.Kind.Should().Be(ErrorKind.Conflict);

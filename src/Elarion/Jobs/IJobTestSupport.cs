@@ -6,8 +6,7 @@ namespace Elarion.Jobs;
 
 /// <summary>
 /// What the test support asks of the job store (spec 0068, FR-049): the jobs of a command as a session sees them, and a
-/// run of the due ones on the calling test. The job store implements and registers it, as it does
-/// <see cref="IJobCompletion"/>, so the test support needs no reference to the store's package: a host without it has
+/// run of the due ones on the calling test. The job store implements and registers it, so the test support needs no reference to the store's package: a host without it has
 /// no implementation, and the test support says what to reference.
 /// </summary>
 internal interface IJobTestSupport {

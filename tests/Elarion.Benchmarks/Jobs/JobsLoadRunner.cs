@@ -7,11 +7,12 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Results;
 using Elarion.Abstractions.Serialization;
-using Elarion.Jobs;
 using Elarion.Migrations;
 using Elarion.Pipeline;
+using Elarion.Queues;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -23,7 +24,7 @@ namespace Elarion.Benchmarks.Jobs;
 /// <summary>
 /// The load of the job store with its real worker (spec 0068; not BenchmarkDotNet; Testcontainers, requires a
 /// Docker-compatible runtime). Every node is a service provider of its own on one PostgreSQL database, with the hosted
-/// <c>JobWorker</c> and the package's default options.
+/// <c>QueueWorker</c> and the package's default options.
 /// <para>
 /// Each run has two parts. The drain: a backlog is enqueued through <see cref="IJobs.EnqueueAsync{TCommand}(TCommand, CancellationToken)"/>
 /// (or published through <see cref="IIntegrationEventBus"/>, one consumer) while no worker runs, then the workers start
@@ -32,10 +33,9 @@ namespace Elarion.Benchmarks.Jobs;
 /// nodes in turn, and the time from the enqueue's return to the handler's first line is taken.
 /// </para>
 /// <para>
-/// The claims are counted without a change to the package: the worker counts its claim transactions
-/// (<c>JobWorker.Claims</c>), and the jobs of one claim share their worker and start time in <c>elarion_jobs</c>. The
-/// transactional job runs through the transaction and job-completion stages as a generated pipeline composes them, and
-/// so does the consumer of the arm <c>Events</c>. What the outbox reached before it was removed is in ADR-0260.
+/// The transactional job runs through the transaction and message-completion stages as a generated pipeline composes them,
+/// and so does the consumer of the arm <c>Events</c>. What the outbox reached before it was removed is in ADR-0260, and what
+/// the job store reached before it moved onto the queue in ADR-0268.
 /// </para>
 /// <para>
 /// The nodes share one process, its thread pool and its cores, and the database runs in the container runtime's
@@ -62,11 +62,12 @@ namespace Elarion.Benchmarks.Jobs;
 /// </para>
 /// <para>
 /// The arm <c>Ordered</c> enqueues transactional jobs whose keys run in order (spec 0104, SC-002), spread over
-/// <c>--keys</c> keys (100 unless set), and reports every job that started before the one before it in its key ended.
+/// <c>--keys</c> keys (100 unless set), each enqueued one after another, and reports every job that started before the one
+/// before it in its key ended.
 /// </para>
 /// <para>
 /// With <c>--open-transaction</c> another connection holds a transaction with a snapshot open while the jobs drain, as a
-/// report or a forgotten session does: PostgreSQL then keeps the index entries of every job started since (ADR-0260).
+/// report or a forgotten session does: PostgreSQL then keeps the index entries of every message started since (ADR-0260).
 /// </para>
 /// </summary>
 public static class JobsLoadRunner {
@@ -142,7 +143,7 @@ public static class JobsLoadRunner {
     private static async Task<Measurement> RunJobsAsync(
         string connectionString, Scenario scenario, int count, int paced, int rate, TimeSpan timeout, int[] weights,
         bool openTransaction, int eventsPerNode) {
-        await ExecuteAsync(connectionString, "TRUNCATE elarion_jobs, elarion_job_workers CASCADE");
+        await ExecuteAsync(connectionString, "TRUNCATE elarion_jobs, elarion_queue_messages, elarion_queue_workers CASCADE");
         var recorder = new LoadRecorder(count + paced);
         var problems = new ProblemLog();
         await using var enqueuer = JobNode(connectionString, scenario, recorder, problems, runWorker: false, weights, eventsPerNode);
@@ -150,7 +151,14 @@ public static class JobsLoadRunner {
             .Select(_ => JobNode(connectionString, scenario, recorder, problems, runWorker: true, weights, eventsPerNode)).ToArray();
         try {
             var enqueueStarted = Stopwatch.GetTimestamp();
-            await Parallel.ForAsync(0, count, new ParallelOptions { MaxDegreeOfParallelism = Enqueuers }, async (sequence, ct) => {
+            // The jobs of one key one after another, so the order they run in can be checked.
+            var lanes = scenario.Arm == Arm.OrderedJob ? scenario.Keys : count;
+            await Parallel.ForAsync(0, lanes, new ParallelOptions { MaxDegreeOfParallelism = Enqueuers }, async (lane, ct) => {
+                for (var sequence = lane; sequence < count; sequence += lanes) await EnqueueAsync(sequence, ct);
+            });
+            var enqueueRate = count / Stopwatch.GetElapsedTime(enqueueStarted).TotalSeconds;
+
+            async ValueTask EnqueueAsync(int sequence, CancellationToken ct) {
                 if (scenario.Arm == Arm.Event) {
                     await PublishAsync(enqueuer, sequence);
                     return;
@@ -159,20 +167,20 @@ public static class JobsLoadRunner {
                 await using var scope = enqueuer.CreateAsyncScope();
                 await scope.ServiceProvider.GetRequiredService<IJobs>().EnqueueAsync(new JobsLoadCommand(sequence),
                     new JobOptions { Queue = weights.Length == 0 ? null : QueueOf(sequence % weights.Length) }, ct);
-            });
-            var enqueueRate = count / Stopwatch.GetElapsedTime(enqueueStarted).TotalSeconds;
+            }
+
             // The planner's statistics of a table that holds a backlog, as autovacuum gives them to one that has it for long.
-            await ExecuteAsync(connectionString, "ANALYZE elarion_jobs");
+            await ExecuteAsync(connectionString, "ANALYZE elarion_jobs, elarion_queue_messages");
 
             await using var beside = new NpgsqlConnection(connectionString);
             if (openTransaction) {
                 await beside.OpenAsync();
                 await using var open = new NpgsqlCommand(
-                    "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) FROM elarion_job_workers", beside);
+                    "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) FROM elarion_queue_workers", beside);
                 await open.ExecuteNonQueryAsync();
             }
 
-            var workers = nodes.Select(static node => node.GetRequiredService<JobWorker>()).ToArray();
+            var workers = nodes.Select(static node => node.GetRequiredService<QueueWorker>()).ToArray();
             await Task.WhenAll(workers.Select(static worker => worker.StartAsync(CancellationToken.None)));
             await WaitAsync(() => recorder.Ran >= count, timeout, () => $"{recorder.Ran:N0} of {count:N0} jobs ran");
             // A handler that returned has not ended its job yet: the commit, or the worker's write of the end, follows.
@@ -180,10 +188,9 @@ public static class JobsLoadRunner {
                 async () => await ScalarAsync<long>(connectionString,
                     "SELECT count(*) FROM elarion_jobs WHERE state <> 'succeeded'") == 0,
                 timeout, () => "jobs that ran did not all end as succeeded");
-            var claims = workers.Sum(static worker => (long)worker.Claims);
             var drain = await DrainOfJobsAsync(connectionString);
             await beside.CloseAsync();
-            if (scenario.Arm == Arm.OrderedJob && await OutOfOrderAsync(connectionString) is > 0 and var early)
+            if (scenario.Arm == Arm.OrderedJob && recorder.OutOfOrder(count, scenario.Keys) is > 0 and var early)
                 problems.Add($"{early:N0} job(s) started before the one before them in their key ended");
             for (var index = 0; index < weights.Length; index++) {
                 var starts = await ScalarAsync<long>(connectionString,
@@ -206,8 +213,7 @@ public static class JobsLoadRunner {
             await Task.WhenAll(workers.Select(static worker => worker.StopAsync(CancellationToken.None)));
             if (drain.Reruns > 0) problems.Add($"{drain.Reruns:N0} job(s) ran more than once");
             return new Measurement(
-                scenario, count, drain.Elapsed, enqueueRate, claims, drain.WorkingClaims, drain.ClaimsOfOne,
-                drain.LargestClaim, Percentile(delays, 0.50), Percentile(delays, 0.99), problems.Lines());
+                scenario, count, drain.Elapsed, enqueueRate, Percentile(delays, 0.50), Percentile(delays, 0.99), problems.Lines());
         }
         finally {
             foreach (var node in nodes) await node.DisposeAsync();
@@ -252,12 +258,13 @@ public static class JobsLoadRunner {
         var work = TimeSpan.FromMilliseconds(scenario.WorkMilliseconds);
         var services = Node(connectionString, problems);
         // The default options, but for the node that only enqueues the backlog.
-        services.AddElarionJobs(configure: options => {
+        services.AddElarionQueues(configure: options => {
             options.RunWorker = runWorker;
             for (var index = 0; index < weights.Length; index++)
-                options.Queues[QueueOf(index)] = new JobQueueOptions { Weight = weights[index] };
-            if (eventsPerNode > 0) options.Queues["events"] = new JobQueueOptions { PerNode = eventsPerNode };
+                options.ByName[QueueOf(index)] = new QueueOptions { Weight = weights[index] };
+            if (eventsPerNode > 0) options.ByName["events"] = new QueueOptions { PerNode = eventsPerNode };
         });
+        services.AddElarionJobs();
         if (scenario.Arm == Arm.Event) {
             AddEventConsumer(services, recorder, work);
             return services.BuildServiceProvider();
@@ -289,10 +296,10 @@ public static class JobsLoadRunner {
             var handler = new JobsLoadHandler(recorder, work);
             if (!transactional) return handler;
 
-            // The two stages that make a job transactional, in the generated pipeline's order: the job is marked done
-            // in the transaction the stage around it commits.
+            // The two stages that make a job transactional, in the generated pipeline's order: its message ends in
+            // the transaction the stage around it commits.
             return new TransactionDecorator<JobsLoadCommand, Result>(
-                new JobCompletionDecorator<JobsLoadCommand, Result>(handler, sp.GetService<IJobContext>()),
+                new MessageCompletionDecorator<JobsLoadCommand, Result>(handler, sp.GetService<IMessageContext>()),
                 sp.GetRequiredService<IUnitOfWork>(),
                 sp.GetServices<IUnitOfWorkFailureTranslator>(),
                 sp.GetServices<IConcurrencyFailureClassifier>(),
@@ -318,7 +325,7 @@ public static class JobsLoadRunner {
             }
         });
         services.AddScoped<IHandler<JobsLoadEvent, Result<Unit>>>(sp => new TransactionDecorator<JobsLoadEvent, Result<Unit>>(
-            new JobCompletionDecorator<JobsLoadEvent, Result<Unit>>(new JobsLoadConsumer(recorder, work), sp.GetService<IJobContext>()),
+            new MessageCompletionDecorator<JobsLoadEvent, Result<Unit>>(new JobsLoadConsumer(recorder, work), sp.GetService<IMessageContext>()),
             sp.GetRequiredService<IUnitOfWork>(),
             sp.GetServices<IUnitOfWorkFailureTranslator>(),
             sp.GetServices<IConcurrencyFailureClassifier>(),
@@ -341,39 +348,21 @@ public static class JobsLoadRunner {
 
     private static async Task MigrateAsync(string connectionString) {
         var services = Node(connectionString, new ProblemLog());
-        services.AddElarionJobs(configure: static options => options.RunWorker = false);
+        services.AddElarionQueues(configure: static options => options.RunWorker = false);
+        services.AddElarionJobs();
         await using var provider = services.BuildServiceProvider();
         await provider.GetRequiredService<IMigrationRunner>().MigrateAsync();
     }
 
-    // The claim's clock is each claimed job's start time, taken once per claim under the claim lock, so the jobs of one
-    // start time are one claim; a job's end time is its completion.
+    // From the first start to the last end.
     private static async Task<JobDrain> DrainOfJobsAsync(string connectionString) {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(
-            """
-            SELECT (SELECT min(started_on_utc) FROM elarion_jobs), (SELECT max(ended_on_utc) FROM elarion_jobs),
-                   (SELECT count(*) FROM elarion_jobs WHERE attempt > 1),
-                   count(*), count(*) FILTER (WHERE jobs = 1), coalesce(max(jobs), 0)
-            FROM (SELECT count(*) AS jobs FROM elarion_jobs GROUP BY worker_id, started_on_utc) claims
-            """, connection);
+            "SELECT max(ended_on_utc) - min(started_on_utc), count(*) FILTER (WHERE attempts > 1) FROM elarion_jobs", connection);
         await using var reader = await command.ExecuteReaderAsync();
         await reader.ReadAsync();
-        return new JobDrain(
-            reader.GetDateTime(1) - reader.GetDateTime(0), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4),
-            reader.GetInt64(5));
-    }
-
-    // By the places the store gave: a job's start, and the end of the job before it in its key.
-    private static Task<long> OutOfOrderAsync(string connectionString) {
-        return ScalarAsync<long>(connectionString,
-            """
-            SELECT count(*) FROM (
-                SELECT started_on_utc, lag(ended_on_utc) OVER (PARTITION BY job_key ORDER BY abs(order_no)) AS before
-                FROM elarion_jobs) o
-            WHERE started_on_utc < before
-            """);
+        return new JobDrain(reader.GetTimeSpan(0), reader.GetInt64(1));
     }
 
     private static async Task<string> ServerAsync(string connectionString) {
@@ -454,16 +443,13 @@ public static class JobsLoadRunner {
     // One line per row, with the lowest and the highest of its runs.
     private static string Table(List<Scenario> scenarios, List<Measurement> results) {
         var text = new StringBuilder();
-        text.AppendLine("| Arm | Work | Nodes | Per second | Claims | Per claim | Claims of one | Empty claims | "
-                        + "Largest claim | Start p50 ms | Start p99 ms |");
-        text.AppendLine("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+        text.AppendLine("| Arm | Work | Nodes | Per second | Start p50 ms | Start p99 ms |");
+        text.AppendLine("| --- | --- | ---: | ---: | ---: | ---: |");
         foreach (var scenario in scenarios) {
             var runs = results.Where(r => r.Scenario == scenario).ToList();
             text.AppendLine(CultureInfo.InvariantCulture,
                 $"| {scenario.ArmName} | {scenario.WorkName} | {scenario.Nodes} | {Range(runs, static r => r.PerSecond, "N0")} | "
-                + $"{Range(runs, static r => r.Claims, "N0")} | {Range(runs, static r => r.PerClaim, "N1")} | "
-                + $"{Range(runs, static r => r.ShareOfOne, "P0")} | {Range(runs, static r => r.EmptyClaims, "N0")} | "
-                + $"{Range(runs, static r => r.LargestClaim, "N0")} | {Range(runs, static r => r.StartP50, "N1")} | "
+                + $"{Range(runs, static r => r.StartP50, "N1")} | "
                 + $"{Range(runs, static r => r.StartP99, "N1")} |");
         }
 
@@ -494,24 +480,15 @@ public static class JobsLoadRunner {
         public string WorkName => WorkMilliseconds == 0 ? "none" : $"{WorkMilliseconds} ms";
     }
 
-    private sealed record JobDrain(TimeSpan Elapsed, long Reruns, long WorkingClaims, long ClaimsOfOne, long LargestClaim);
+    private sealed record JobDrain(TimeSpan Elapsed, long Reruns);
 
-    // Claims counts every claim, WorkingClaims those that took at least one job or event; the average per claim is over
-    // every claim.
     private sealed record Measurement(
-        Scenario Scenario, int Count, TimeSpan Elapsed, double EnqueuedPerSecond, long Claims, long WorkingClaims,
-        long ClaimsOfOne, long LargestClaim, double StartP50, double StartP99, IReadOnlyList<string> Problems) {
+        Scenario Scenario, int Count, TimeSpan Elapsed, double EnqueuedPerSecond, double StartP50, double StartP99,
+        IReadOnlyList<string> Problems) {
         public double PerSecond => Count / Elapsed.TotalSeconds;
-
-        public double PerClaim => Claims == 0 ? 0 : Count / (double)Claims;
-
-        public double ShareOfOne => WorkingClaims == 0 ? 0 : ClaimsOfOne / (double)WorkingClaims;
-
-        public double EmptyClaims => Math.Max(0, Claims - WorkingClaims);
 
         public string ToRow(int round) => string.Create(CultureInfo.InvariantCulture,
             $"{round}  {Scenario.ArmName,-26} {Scenario.WorkName,-5} {Scenario.Nodes,2} node(s)  {PerSecond,8:N0}/s  "
-            + $"{Claims,7:N0} claims  {PerClaim,6:N1} per claim  {ShareOfOne,4:P0} of one  largest {LargestClaim,3}  "
             + $"start p50 {StartP50,7:N1} ms  p99 {StartP99,7:N1} ms  (enqueued at {EnqueuedPerSecond:N0}/s)");
     }
 }
@@ -520,6 +497,7 @@ public static class JobsLoadRunner {
 internal sealed class LoadRecorder(int capacity) {
     private readonly long[] _enqueued = new long[capacity];
     private readonly long[] _started = new long[capacity];
+    private readonly long[] _returned = new long[capacity];
     private int _ran;
 
     /// <summary>How many handlers started.</summary>
@@ -532,6 +510,16 @@ internal sealed class LoadRecorder(int capacity) {
     public void Started(int sequence) {
         Volatile.Write(ref _started[sequence], Stopwatch.GetTimestamp());
         Interlocked.Increment(ref _ran);
+    }
+
+    public void Returned(int sequence) {
+        Volatile.Write(ref _returned[sequence], Stopwatch.GetTimestamp());
+    }
+
+    /// <summary>How many of the first <paramref name="count"/> started before the handler before them in their key returned.</summary>
+    public int OutOfOrder(int count, int keys) {
+        return Enumerable.Range(keys, Math.Max(0, count - keys))
+            .Count(sequence => _returned[sequence - keys] == 0 || _started[sequence] < _returned[sequence - keys]);
     }
 
     /// <summary>From the enqueue's return to the handler's start; zero for a handler that started before the return.</summary>
@@ -590,6 +578,7 @@ internal sealed class JobsLoadHandler(LoadRecorder recorder, TimeSpan work) : IH
         recorder.Started(request.Sequence);
         if (work > TimeSpan.Zero) await Task.Delay(work, ct);
 
+        recorder.Returned(request.Sequence);
         return Result.Success();
     }
 }

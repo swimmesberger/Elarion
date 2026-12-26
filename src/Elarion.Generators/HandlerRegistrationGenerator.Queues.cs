@@ -247,10 +247,11 @@ public sealed partial class HandlerRegistrationGenerator {
                 .ToDiagnostic());
     }
 
-    // The stage that ends a queue's messages in the handler's transaction. A job is a message of a queue below it, so its
-    // handler has the stage too.
+    // The stage that ends a queue's messages in the handler's transaction. A job is a message of a queue below it, and so is the
+    // delivery of an event to its consumer (spec 0104), so their handlers have the stage too.
     private static void AppendMessageCompletionDecorator(StringBuilder sb, HandlerInfo handler, string indent) {
-        if (handler.Queue is null && handler.Job is not { RunsInTransaction: true })
+        if (handler.Queue is null && handler.Job is not { RunsInTransaction: true } && handler.EventConsumerKey is null
+            && handler.Idempotent?.Owner is null)
             return;
 
         sb.AppendLine(

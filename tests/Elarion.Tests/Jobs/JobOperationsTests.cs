@@ -245,7 +245,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
         var host = await OperatorHostAsync(tenants: true);
         var mine = await EnqueueInAsync(host, "acme", new PlainJob(Tag()));
         var theirs = await EnqueueInAsync(host, "globex", new PlainJob(Tag()));
-        await host.ExecuteAsync($"UPDATE elarion_jobs SET state = {"failed"}, ended_on_utc = {Outage}");
+        foreach (var job in new[] { mine, theirs }) await StoredJobs.EndAsync(host, job.Id, "failed");
 
         var listed = await OkAsync(await CallAsync<ListJobs, JobPage>(host, new ListJobs(), tenant: "acme"));
         var other = await CallAsync<GetJob, JobDetails>(host, new GetJob { Id = theirs.Id }, tenant: "acme");
@@ -572,11 +572,11 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     private static Task StepAsync(JobTestHost host) {
-        return host.Worker.StartDueSchedulesAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), Ct);
+        return JobDrain.StartSchedulesAsync(host.Services);
     }
 
     private static Task DrainAsync(JobTestHost host) {
-        return host.Worker.DrainAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+        return JobDrain.RunAsync(host.Services);
     }
 
     private static Task<long> RunsAsync(JobTestHost host, string schedule) {
@@ -617,35 +617,16 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     private static async Task<List<Guid>> StoreAsync(JobTestHost host, int count, string name, string state,
         DateTimeOffset firstEnqueued, DateTimeOffset? ended, string? key = null, string queue = "default",
         bool singleWaiting = false, bool oneEach = false) {
-        var ids = new List<Guid>(count);
-        var error = state == "failed" ? Error() : null;
-        var attempt = state == "waiting" ? 0 : 1;
-        for (var from = 0; from < count; from += 100) {
-            var rows = SqlStatement.Empty;
-            for (var index = from; index < Math.Min(count, from + 100); index++) {
-                var enqueued = firstEnqueued.AddSeconds(index);
-                var id = Guid.CreateVersion7(enqueued);
-                ids.Add(id);
-                var jobKey = oneEach ? $"{key}{index}" : key;
-                var command = JsonSerializer.Serialize(new PlainJob("stored"), TestJobsJsonContext.Default.PlainJob);
-                if (index > from) rows += SqlStatement.Verbatim(", ");
-                rows += new SqlStatement(
-                    $"""
-                     ({id}, {name}, {jobKey}, {queue}, {command}, {state}, {singleWaiting}, {enqueued}, {attempt}, 0, 0,
-                      {false}, {enqueued}, {ended}, {error})
-                     """);
-            }
-
-            await host.ExecuteAsync(SqlStatement.Verbatim(
-                                        """
-                                        INSERT INTO elarion_jobs (id, name, job_key, queue, command, state, single_waiting,
-                                            due_on_utc, attempt, failures, losses, cancel_requested, enqueued_on_utc,
-                                            ended_on_utc, error)
-                                        VALUES
-                                        """) + rows);
-        }
-
-        return ids;
+        var command = JsonSerializer.Serialize(new PlainJob("stored"), TestJobsJsonContext.Default.PlainJob);
+        var stored = Enumerable.Range(0, count).Select(index => {
+            var enqueued = firstEnqueued.AddSeconds(index);
+            return new StoredJob(Guid.CreateVersion7(enqueued), state, enqueued) {
+                Name = name, Key = oneEach ? $"{key}{index}" : key, Queue = queue, Command = command, OneWaiting = singleWaiting,
+                EndedAt = ended, Error = state == "failed" ? Error() : null
+            };
+        }).ToList();
+        await StoredJobs.AddAsync(host, stored);
+        return [.. stored.Select(static job => job.Id)];
     }
 
     /// <summary>The caller of one call: a signed-in user of the role the test names.</summary>

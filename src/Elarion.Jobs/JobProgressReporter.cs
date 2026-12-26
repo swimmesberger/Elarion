@@ -9,7 +9,7 @@ namespace Elarion.Jobs;
 /// <remarks>
 /// <para>
 /// The interval counts from the last write that was tried, not the last that went through: a write the store could not
-/// make (the run's own transaction holds the row, see <see cref="SqlJobRun"/>) is tried again an interval later, never at
+/// make (the run's own transaction holds the row, see <see cref="JobRunStore"/>) is tried again an interval later, never at
 /// every report. A report inside the interval is kept as the latest and written by a timer when the interval has passed,
 /// so a report followed by a long silent step is seen; the timer runs on the application's clock, which a test moves.
 /// </para>

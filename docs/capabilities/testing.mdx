@@ -332,7 +332,7 @@ runs.Should().OnlyContain(run => run.Succeeded);
 - A job's handler without `[Operation]` is [no operation](/docs/concepts/authorization#handlers-that-are-no-operation):
   `scope.SendAsync` refuses it, since no caller reaches it. Enqueue the job and run it with `RunDueAsync()`, or send it
   with `scope.SendAsApplicationAsync`.
-- Turn the host's own worker off (`Elarion:Jobs:RunWorker` set to `false`). With the worker on, `RunDueAsync` throws,
+- Turn the host's own worker off (`Elarion:Queues:RunWorker` set to `false`). With the worker on, `RunDueAsync` throws,
   because the worker would race the test for the jobs.
 - `EnqueuedAsync<TCommand>()` lists the committed jobs of a command, oldest first, whatever their state, each with its
   command read back as the worker would dispatch it.

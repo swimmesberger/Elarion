@@ -92,7 +92,7 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
         var consumer = Generated(Run(Preamble + "namespace Sample.App {\n" + Handlers + "\n}"), "OnShipped");
 
         const string job = "if (sp.GetService<global::Elarion.Abstractions.Jobs.IJobContext>() is { IsJob: true })";
-        const string completion = "new global::Elarion.Pipeline.JobCompletionDecorator<";
+        const string completion = "new global::Elarion.Pipeline.MessageCompletionDecorator<";
         const string inbox = "else if (sp.GetService<global::Elarion.Abstractions.Idempotency.IIdempotencyStore>() is { } __inboxStore)";
         consumer.Should().Contain(job).And.Contain(completion).And.Contain(inbox);
         var order = new[] { job, completion, TransactionStage, inbox }
@@ -111,7 +111,7 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
         }
         """);
 
-        Generated(result, "CallCarrier").Should().NotContain("TransactionDecorator").And.NotContain("JobCompletionDecorator")
+        Generated(result, "CallCarrier").Should().NotContain("TransactionDecorator").And.NotContain("MessageCompletionDecorator")
             .And.Contain("IdempotencyDecorator");
     }
 

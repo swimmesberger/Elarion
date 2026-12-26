@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Text.Json;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
-using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -49,15 +49,9 @@ internal static class JobWakeUpLatencyRunner {
         var workers = Enumerable.Range(0, nodeCount).Select(_ => Node(connectionString, wakeUp, runWorker: true, started))
             .ToList();
         try {
-            foreach (var worker in workers) await worker.GetRequiredService<JobWorker>().StartAsync(CancellationToken.None);
-            if (wakeUp) {
-                var deadline = Stopwatch.StartNew();
-                while (workers.Any(static w => w.GetRequiredService<JobWorker>().Listenings == 0)
-                       && deadline.Elapsed < TimeSpan.FromSeconds(30))
-                    await Task.Delay(50);
-            }
-
-            await Task.Delay(TimeSpan.FromSeconds(1));
+            foreach (var worker in workers) await worker.GetRequiredService<QueueWorker>().StartAsync(CancellationToken.None);
+            // Until every node listens.
+            await Task.Delay(TimeSpan.FromSeconds(3));
             var delays = new List<double>(jobs);
             for (var index = 0; index < jobs; index++) {
                 var start = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -75,7 +69,7 @@ internal static class JobWakeUpLatencyRunner {
             return delays;
         }
         finally {
-            foreach (var worker in workers) await worker.GetRequiredService<JobWorker>().StopAsync(CancellationToken.None);
+            foreach (var worker in workers) await worker.GetRequiredService<QueueWorker>().StopAsync(CancellationToken.None);
             foreach (var worker in workers) await worker.DisposeAsync();
             await web.DisposeAsync();
         }
@@ -88,10 +82,11 @@ internal static class JobWakeUpLatencyRunner {
         services.AddElarionPostgreSql(connectionString);
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
         services.ConfigureElarionJson(options => options.TypeInfoResolvers.Add(JobBenchmarkJsonContext.Default));
-        services.AddElarionJobs(configure: options => {
+        services.AddElarionQueues(configure: options => {
             options.RunWorker = runWorker;
             options.WakeOtherNodes = wakeUp;
         });
+        services.AddElarionJobs();
         services.AddSingleton(new JobDescriptor {
             Name = "bench.wake-up",
             Module = "Bench",

@@ -59,13 +59,11 @@ public sealed record JobPage {
 [Operation(JobsModule.List, Transports = JobsModule.Transports)]
 [Description("Lists the durable jobs that match a filter (name, queue, state, key, enqueue and end time), newest first, a page at a time.")]
 [ProducesError(JobsErrors.MalformedCursor, ErrorKind.Validation)]
-internal sealed class ListJobsHandler(JobBrowser jobs, JobCatalog catalog) : IHandler<ListJobs, Result<JobPage>> {
+internal sealed class ListJobsHandler(JobBrowser jobs) : IHandler<ListJobs, Result<JobPage>> {
     /// <inheritdoc />
     public async ValueTask<Result<JobPage>> HandleAsync(ListJobs query, CancellationToken ct) {
         try {
-            var page = await jobs.ListAsync(query.Filter, query, JobsModule.MaxPageSize, ct).ConfigureAwait(false);
-            var items = new JobInfo[page.Items.Count];
-            for (var i = 0; i < items.Length; i++) items[i] = page.Items[i].ToInfo(catalog);
+            var (page, items) = await jobs.ListAsync(query.Filter, query, JobsModule.MaxPageSize, ct).ConfigureAwait(false);
 
             return new JobPage {
                 Items = items, StartCursor = page.StartCursor, EndCursor = page.EndCursor, HasNext = page.HasNext,
@@ -114,21 +112,21 @@ public sealed record JobDetails {
 [Operation(JobsModule.Get, Transports = JobsModule.Transports)]
 [Description("Reads one durable job by its id: its state, attempts, times, last error, postponement, progress, the command it runs and the state it saved.")]
 [ProducesError(JobsErrors.NotFound, ErrorKind.NotFound)]
-internal sealed class GetJobHandler(JobBrowser jobs, JobCatalog catalog) : IHandler<GetJob, Result<JobDetails>> {
+internal sealed class GetJobHandler(JobBrowser jobs) : IHandler<GetJob, Result<JobDetails>> {
     /// <inheritdoc />
     public async ValueTask<Result<JobDetails>> HandleAsync(GetJob query, CancellationToken ct) {
         if (await jobs.FindAsync(query.Id, ct).ConfigureAwait(false) is not { } found)
             return AppError.NotFound($"No job has the id {query.Id}.", JobsErrors.NotFound);
 
-        var (row, savedState) = found;
-        using var command = JsonDocument.Parse(row.Command);
+        var (job, stored, savedState) = found;
+        using var command = JsonDocument.Parse(stored);
         JsonElement? state = null;
         if (savedState is not null) {
             using var saved = JsonDocument.Parse(savedState);
             state = saved.RootElement.Clone();
         }
 
-        return new JobDetails { Job = row.ToInfo(catalog), Command = command.RootElement.Clone(), SavedState = state };
+        return new JobDetails { Job = job, Command = command.RootElement.Clone(), SavedState = state };
     }
 }
 
@@ -368,7 +366,7 @@ internal sealed class CancelJobsHandler(JobBrowser browser, IJobs jobs, IAuditSc
 
         command.Filter.AddTo(audit);
         var (ids, more) = await browser.MatchingAsync(command.Filter, JobBrowser.Cancellable, after,
-                JobsModule.MaxJobsPerChange, ct, JobBrowser.CancellableOnly)
+                JobsModule.MaxJobsPerChange, ct)
             .ConfigureAwait(false);
         if (command.CountOnly) {
             ChangeByFilter.RecordCount(audit, ids.Count, more);

@@ -227,7 +227,7 @@ public sealed record JobOptions {
     /// </para>
     /// <para>
     /// The queue decides when the job starts beside other work: a node serves a queue of a higher priority first
-    /// (<c>Elarion:Jobs:Queues:{name}:Priority</c>), and a queue below waits for as long as the queues above have due work
+    /// (<c>Elarion:Queues:ByName:{name}:Priority</c>), and a queue below waits for as long as the queues above have due work
     /// they may start. A <c>PerNode</c> limit on the higher queue keeps the remaining places for the queues below.
     /// </para>
     /// </remarks>
@@ -350,7 +350,10 @@ public sealed record JobInfo {
     /// <summary>Where the job stands.</summary>
     public required JobState State { get; init; }
 
-    /// <summary>How often a worker started it, an interrupted run included.</summary>
+    /// <summary>
+    /// How often a worker started it, an interrupted run included. A postponed start is none: <see cref="Postponement"/> says
+    /// how often there was one.
+    /// </summary>
     public required int Attempts { get; init; }
 
     /// <summary>When the job was enqueued.</summary>

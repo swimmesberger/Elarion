@@ -29,13 +29,18 @@ examples, the signs of a wrong choice and a pattern for each common case. In sho
 
 ## Setting it up
 
-Reference `Elarion.Jobs` in the host. A host that names a SQL database gets the job store and its worker from
-`builder.AddElarion(…)`; there is nothing to register.
+Reference `Elarion.Jobs` in the host. A host that names a SQL database gets the job store from
+`builder.AddElarion(…)`, with the [queues](/docs/capabilities/queues) and the worker it runs on; there is nothing to
+register.
 
 ```csharp
 builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 builder.Services.AddElarionMigrations();
 ```
+
+A job is a message of a queue and a record. The message waits, runs and is tried again, as every message does, and is
+gone when the job has ended. The record keeps the command, the progress and the end for whoever asks later. Limits,
+priorities and pauses are therefore the queues' own.
 
 The job store's tables, `elarion_jobs` and those beside it, are a migration stream of their own (`Elarion.Jobs`), which
 the host's [migration plan](/docs/capabilities/migrations) applies. Jobs work with and without Entity Framework Core,
@@ -448,9 +453,9 @@ nodes, so a few slow jobs in a queue of their own do not hold up the others:
 ```json
 {
   "Elarion": {
-    "Jobs": {
-      "MaxConcurrentJobs": 4,
-      "Queues": {
+    "Queues": {
+      "MaxConcurrency": 4,
+      "ByName": {
         "deploy": { "PerNode": 1, "AcrossNodes": 2 }
       }
     }
@@ -459,7 +464,7 @@ nodes, so a few slow jobs in a queue of their own do not hold up the others:
 ```
 
 The worker reads the limits at every claim, so a changed limit applies without a restart. The
-[configuration reference](/docs/reference/configuration#durable-jobs) lists every setting.
+[configuration reference](/docs/reference/configuration#queues) lists every setting.
 
 A node that should run none of a queue's jobs sets the queue's `PerNode` to `0`. It still enqueues into the queue, and
 the other nodes run the jobs. This is how a few nodes take a heavy kind of work, such as OCR, while the others serve
@@ -469,24 +474,25 @@ An operator can [pause a queue](/docs/capabilities/operating-jobs#pausing-a-queu
 is resumed, while enqueues are still accepted. A job whose service is busy can
 [hold its queue](#when-another-system-is-busy) for the time the service named.
 
-A node that should only enqueue sets `Elarion:Jobs:RunWorker` to `false`. It still enqueues, follows, cancels and
-retries jobs.
+A node that should only enqueue sets `Elarion:Queues:RunWorker` to `false`. It still enqueues, follows, cancels and
+retries jobs. The setting covers everything that waits in a queue: jobs, the deliveries of events, the advances of
+workflows and the application's own messages.
 
 ### Limits in code
 
-The same options can be set in code. Call `AddElarionJobs` before `AddElarion`, which registers the jobs with the
+The same options can be set in code. Call `AddElarionQueues` before `AddElarion`, which registers the queues with the
 configuration alone when nothing registered them:
 
 ```csharp
-builder.Services.AddElarionJobs(builder.Configuration, options => {
-    options.MaxConcurrentJobs = 4;
-    options.Queues["deploy"] = new JobQueueOptions { PerNode = 1, AcrossNodes = 2 };
+builder.Services.AddElarionQueues(builder.Configuration, options => {
+    options.MaxConcurrency = 4;
+    options.ByName["deploy"] = new QueueOptions { PerNode = 1, AcrossNodes = 2 };
 });
 
 builder.AddElarion(/* … */);
 ```
 
-The configuration is read on top, value by value: with `Elarion:Jobs:Queues:deploy:PerNode` set to `0` on one node,
+The configuration is read on top, value by value: with `Elarion:Queues:ByName:deploy:PerNode` set to `0` on one node,
 that node runs no deployments, and `AcrossNodes` stays `2`. So the code holds the application's defaults, and a node
 overrides what it needs without a release. Pass the configuration: without it, the section is not read.
 
@@ -550,9 +556,9 @@ Without a priority the queues of a node take turns, one start each. A priority p
 ```json
 {
   "Elarion": {
-    "Jobs": {
-      "MaxConcurrentJobs": 8,
-      "Queues": {
+    "Queues": {
+      "MaxConcurrency": 8,
+      "ByName": {
         "ocr-premium": { "Priority": 10, "PerNode": 6 },
         "ocr": {}
       }
@@ -578,13 +584,13 @@ above:
 - **No job is stopped.** A running job of a lower queue finishes; the next free place goes to the higher queue.
 - **Inside a queue** the jobs start in the order of their due times, whatever their customer.
 - **It is configuration, read at every claim,** like the limits: a changed priority applies without a restart. The
-  worker warns at start about a priority for a queue that no job declares, which is usually a misspelt name.
+  worker warns at start about a priority for a queue that nothing consumes, which is usually a misspelt name.
 - **It costs the claim nothing:** the worker asks its queues in another order and sends no further statement.
 
 <Callout type="warn">
   A queue below another can wait for as long as the one above has due work. With no `PerNode` limit on the higher
   queue and a steady stream of its jobs, the lower queue starts nothing. Give the higher queue a limit below
-  `MaxConcurrentJobs`, give both queues the same priority and a
+  `MaxConcurrency`, give both queues the same priority and a
   [weight](#a-weight-among-the-queues-of-one-priority) each, or accept that the lower tier only runs when the higher
   one is idle.
 </Callout>
@@ -598,9 +604,9 @@ different shares:
 ```json
 {
   "Elarion": {
-    "Jobs": {
-      "MaxConcurrentJobs": 12,
-      "Queues": {
+    "Queues": {
+      "MaxConcurrency": 12,
+      "ByName": {
         "ocr-premium": { "Weight": 8 },
         "ocr-normal": { "Weight": 3 },
         "ocr": { "Weight": 1 }
@@ -632,7 +638,7 @@ different shares:
 - **Each node shares its own places,** and forgets what it started when it restarts. Nodes that all have work of every
   tier give the ratio together.
 - **It is configuration, read at every claim,** like the priority. The worker warns at start about a weight for a
-  queue that no job declares. The weights add no statement to a claim.
+  queue that nothing consumes. The weights add no statement to a claim.
 
 <Callout type="warn">
   A weight shares the starts, not the running time. When a premium job takes ten times as long as the others, 8 of
@@ -659,9 +665,9 @@ node tells the others instead, and one of them starts the job within millisecond
   through the catalog and names the tenant's store.
 - **A hint may be lost:** it is not stored. A hint that is lost, such as one sent while a node's listening connection
   was down, costs a polling interval and no job. A node whose connection comes back looks into every store once.
-- **Turning it off:** set `Elarion:Jobs:WakeOtherNodes` to `false`. Jobs are then found by polling only.
+- **Turning it off:** set `Elarion:Queues:WakeOtherNodes` to `false`. Jobs are then found by polling only.
 
-The hint names the store and the queue on the channel `elarion_jobs`. Every role that may `LISTEN` on the database can
+The hint names the store and the queue on the channel `elarion_queues`. Every role that may `LISTEN` on the database can
 read it, so do not put anything secret into a queue's name or a tenant's id.
 
 ## Failures and retries
@@ -718,7 +724,7 @@ public sealed class RecognizeDocument(IOcrClient ocr, /* … */) : IHandler<Reco
 ```
 
 ```json
-{ "Elarion": { "Jobs": { "Queues": { "ocr": { "PerNode": 1, "AcrossNodes": 2 } } } } }
+{ "Elarion": { "Queues": { "ByName": { "ocr": { "PerNode": 1, "AcrossNodes": 2 } } } } }
 ```
 
 - **A queue of its own** for the jobs that call the service, with a limit across nodes no higher than what the service
@@ -733,7 +739,8 @@ public sealed class RecognizeDocument(IOcrClient ocr, /* … */) : IHandler<Reco
 
 **What a postponement leaves alone.** The job keeps the failures it had, so a real error afterwards is counted as it
 always is. `JobInfo.LastError` stays the last failure, or empty; `JobInfo.Postponement` says how often and how long the
-job was postponed, its limit, and the reason. `Attempts` counts every start, a postponed one too. A crash keeps the
+job was postponed, its limit, and the reason. A postponed start is no attempt, so `JobInfo.Attempts` and
+`IJobContext.Attempt` leave it out. A crash keeps the
 postponed time. `RetryAsync`, and a new command under `Replace` or `Merge`, start it afresh.
 
 **How long a delay is.** A delay below one second waits one second, so a service that answers "0 seconds" is not called
@@ -762,8 +769,9 @@ when to hold the queue and when to pause it.
 
 ## Crashes and shutdown
 
-Each worker holds a lease that it renews every ten seconds. When a process dies, any other process that knows the
-job, or the same application after its restart, takes the job over **within two minutes**. A run that was taken over
+Each worker holds a lease of 30 seconds that it keeps renewing (`Elarion:Queues:LeaseDuration`). When a process dies,
+any other process that knows the job, or the same application after its restart, takes the job over **within a
+minute**. A run that was taken over
 cannot change the job afterwards.
 
 `OnInterrupted` says what happens to the run that was cut off:
@@ -774,7 +782,7 @@ cannot change the job afterwards.
 | `Fail` | The job ends as `Interrupted` and does not start again unasked. For work that must not run twice when nobody knows how far the first run got: a deployment, a migration of a customer's data. Someone looks at it and calls `IJobs.RetryAsync`. |
 
 At shutdown the worker starts no further job and waits for the running ones for a grace period, ten seconds by
-default (`ShutdownGrace`), before it cancels their tokens. A job that still waits when its process stops is not
+default (`Elarion:Queues:ShutdownGrace`), before it cancels their tokens. A job that still waits when its process stops is not
 interrupted and runs after the restart.
 
 A worker leaves a job alone whose name its application does not know, and logs a warning once such jobs are overdue.
@@ -880,7 +888,8 @@ JobRetryOutcome retried = await jobs.RetryAsync(id, ct);
   stops for it. A failed or interrupted job that blocks its [ordered key](#jobs-of-a-key-in-order) is skipped and answers
   `Cancelled` too. Any other job that had ended answers `AlreadyEnded`.
 - **`RetryAsync`** lets a failed, interrupted or cancelled job wait again, due now and with a fresh number of
-  attempts. The job keeps its saved state, so it goes on where it stopped. It answers `NotRetryable` for a job that has not ended, succeeded or was superseded, and `NewerWaits` when
+  attempts: `IJobContext.Attempt` starts at 1 again, while `JobInfo.Attempts` goes on counting. The job keeps its saved
+  state, so it goes on where it stopped. It answers `NotRetryable` for a job that has not ended, succeeded or was superseded, and `NewerWaits` when
   a newer job of its tenant, name and key waits under `Keep`, `Replace` or `Merge`.
 
 Cancelling and retrying inside a unit of work take effect when it commits.
@@ -898,30 +907,28 @@ filter and changes to many jobs at once.
 
 ## Telemetry
 
-Register the activity source and the meter `Elarion.Jobs` (`JobTelemetry.ActivitySourceName`,
-`JobTelemetry.MeterName`) with the host's OpenTelemetry providers. Each attempt is one span, under the trace that
-enqueued the job.
+Register the meter `Elarion.Jobs` (`JobTelemetry.MeterName`) with the host's OpenTelemetry providers, and the
+activity source and the meter of the [queues](/docs/capabilities/queues#operating-it) (`QueueTelemetry.ActivitySourceName`,
+`QueueTelemetry.MeterName`).
+
+Each attempt is one span of the queue, `queue job:{name}`, under the trace that enqueued the job. How many jobs wait, how
+long they waited and how many attempts started is counted by queue (`elarion.queues.waiting`, `.start_delay`,
+`.started`). What became of the jobs is counted by their name:
 
 | Instrument | Kind | Meaning |
 | --- | --- | --- |
-| `elarion.jobs.started` | Counter | Attempts that started. |
 | `elarion.jobs.ended` | Counter | Jobs that ended, with the outcome `succeeded`, `failed`, `cancelled`, `superseded` or `interrupted`. |
 | `elarion.jobs.retried` | Counter | Attempts that failed and whose job waits for a retry. |
 | `elarion.jobs.postponed` | Counter | Attempts whose handler [postponed](#when-another-system-is-busy) the job. They are not counted as retried. |
-| `elarion.jobs.start_delay` | Histogram, seconds | The delay between a job's due time and the start of its attempt. |
-| `elarion.jobs.attempt.duration` | Histogram, seconds | The duration of an attempt, with its outcome; `postponed` is one, and its span has no error status. |
-| `elarion.jobs.waiting` | Gauge | The jobs that wait, as the database counts them. |
+| `elarion.jobs.attempt.duration` | Histogram, seconds | The duration of an attempt, with its outcome; `postponed` is one. |
 
 The tags are the job's name (`elarion.job.name`), its queue (`elarion.job.queue`) and an outcome
-(`elarion.job.outcome`); never the key, the command, the tenant or the id, which the span carries.
-
-`elarion.jobs.waiting` is a count of the database, not of the node: every node reports the same number, so do not sum
-it across nodes. Each node reads it every 15 seconds, and only while a listener records the instrument.
+(`elarion.job.outcome`); never the key, the command, the tenant or the id. The span carries the id.
 
 ## Testing
 
 `Elarion.Testing.Sql` lists the enqueued jobs and runs the due ones on the calling test, so a test neither starts a
-worker nor waits for one. Turn the host's own worker off (`Elarion:Jobs:RunWorker` set to `false`), or it would race
+worker nor waits for one. Turn the host's own worker off (`Elarion:Queues:RunWorker` set to `false`), or it would race
 the test for the jobs.
 
 ```csharp
@@ -956,8 +963,10 @@ Jobs are designed for PostgreSQL and also work on SQLite, with these differences
 
 - SQLite has one writer. A transactional job blocks every other write until it ends, so keep such jobs short or make
   them `[NoTransaction]`.
-- On PostgreSQL, moving a job whose process died never waits long for a transaction of the application that still
-  holds the job's row: the job stays as it is and is tried at the next poll. SQLite has no such case.
+- On PostgreSQL, taking over a job whose process died never waits long for a transaction of the application that still
+  holds it: the job stays as it is and is tried again a few seconds later. SQLite has no such case.
+- On SQLite a process cannot renew its lease while another transaction holds the file, so its jobs are taken over only
+  when the lease stays over for a while longer.
 - Nodes wake each other on PostgreSQL only. On SQLite the workers poll; all processes on one file are on one machine.
 - The order of a key holds on both. SQLite's one writer gives enqueues their order, so none waits for a lock of the key.
 - A once-key and the waiting job of a key work on both. On SQLite the keys of a deleted job go by a trigger as well,
@@ -974,11 +983,12 @@ Jobs are designed for PostgreSQL and also work on SQLite, with these differences
   already runs, which sets the ceiling: in the
   [measurement behind the design](https://github.com/swimmesberger/Elarion/blob/main/specs/0068-durable-jobs.plan.md),
   one PostgreSQL on a developer machine started about 5,500 jobs per second with ten nodes and handlers that do nothing.
-  Nodes take jobs side by side, except where a start is checked against what every node runs: jobs with a `[JobKey]`, and
-  queues with a limit across nodes (`AcrossNodes`), are taken by one node at a time. Where many starts per second matter,
-  give jobs with a key a queue of their own.
+  Nodes take jobs side by side, except from a queue with a limit across nodes (`AcrossNodes`), which one node at a time
+  takes from.
   Everything that runs as a job shares that ceiling: a [schedule](/docs/capabilities/schedules-and-timers)'s runs, and each
   step of a [workflow](/docs/capabilities/workflows) that is a job. Beyond that tier, run a dedicated job engine beside Elarion.
 
 The design and its rejected alternatives are in
-[ADR-0221](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0221-a-durable-job-is-a-command-that-runs-later.md).
+[ADR-0221](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0221-a-durable-job-is-a-command-that-runs-later.md),
+and why it stands on a queue in
+[ADR-0268](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md).

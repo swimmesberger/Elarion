@@ -3,6 +3,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Workflows;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Jobs.Operations;
 using Elarion.Sql;
 using Elarion.Sql.Sqlite;
@@ -178,8 +179,7 @@ public abstract class WorkflowScheduleTests(IJobStoreFixture fixture) : JobStore
     }
 
     private static Task<IReadOnlyList<Guid>> StartDueAsync(JobTestHost host) {
-        return host.Services.GetRequiredService<IJobTestSupport>()
-            .StartDueSchedulesAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), Ct);
+        return JobDrain.StartSchedulesAsync(host.Services);
     }
 
     private static Task<IReadOnlyList<DrainReport>> DrainAsync(JobTestHost host) {
@@ -261,8 +261,7 @@ public sealed class WorkflowTenantScheduleTests(SqliteMigrationsFixture fixture)
         await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
         await host.Stores.ProvisionAsync("globex", cancellationToken: Ct);
 
-        var worker = host.Services.GetRequiredService<JobWorker>();
-        await worker.StartAsync(Ct);
+        var worker = await JobNode.StartAsync(host.Services);
         try {
             await Wait.UntilAsync(async () => await RunsAsync(host, "acme") == 1 && await RunsAsync(host, "globex") == 1);
             // A few more polls of every store: an interval of an hour fires once now, and not again.
@@ -270,7 +269,7 @@ public sealed class WorkflowTenantScheduleTests(SqliteMigrationsFixture fixture)
             await Wait.UntilAsync(() => worker.Polls > polls + 10);
         }
         finally {
-            await worker.StopAsync(CancellationToken.None);
+            await JobNode.StopAsync(host.Services);
         }
 
         foreach (var tenant in new[] { "acme", "globex" }) {

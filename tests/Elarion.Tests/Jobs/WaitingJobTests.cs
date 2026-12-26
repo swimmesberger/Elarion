@@ -30,8 +30,7 @@ public abstract class WaitingJobTests(IJobStoreFixture fixture) : JobStoreTestBa
         outcome.Should().Be(CancelWaitingOutcome.Cancelled);
         (await host.GetAsync(deadline.Id)).State.Should().Be(JobState.Cancelled);
         (await host.GetAsync(other.Id)).State.Should().Be(JobState.Waiting);
-        var claimed = await ClaimOnceAsync(host);
-        claimed.Claimed.Select(static job => job.Id).Should().Equal(other.Id);
+        (await JobDrain.RunAsync(host.Services)).Select(static run => run.Job.Id).Should().Equal(other.Id);
         (await FindAsync<DeadlineJob>(host, orderId)).Should().BeNull();
     }
 

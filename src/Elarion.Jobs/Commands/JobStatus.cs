@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Queues;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -12,14 +13,14 @@ namespace Elarion.Jobs;
 /// It reads only, in a scope of the store; it starts no worker, takes no lease and writes nothing (FR-021).
 /// </summary>
 /// <remarks>
-/// <para>Three reads per store:</para>
+/// <para>What it reads per store:</para>
 /// <list type="number">
-/// <item>The counts by queue (<see cref="JobQueues.ReadAsync"/>): <c>WHERE state IN ('waiting', 'running', 'failed',
-/// 'interrupted') GROUP BY queue</c>, which the index <c>(state, id)</c> serves without visiting a succeeded or cancelled
-/// row; the queue pauses; and the queue holds.</item>
-/// <item>The stored names the build does not know: <c>WHERE name NOT IN (…) GROUP BY name, state</c>. No index holds the
-/// name, so it scans the jobs table once, comparing a column per row and answering a row per unknown name and state; no
-/// job row is read into the process.</item>
+/// <item>The queues (<see cref="JobQueues.ReadAsync"/>): the waiting and running jobs, the pauses and the holds, which the
+/// queue counts and keeps; and the jobs that ended without a success, counted from the records by the index on their
+/// state.</item>
+/// <item>The stored names the build does not know, of the waiting jobs from the queue and of the ended ones from the
+/// records. No index holds a record's name, so that read scans the ended jobs once, comparing a column per row and
+/// answering a row per unknown name and state; no job is read into the process.</item>
 /// <item>The schedule rows (<see cref="ScheduleRows.ReadAllAsync"/>), with the state of each one's last job.</item>
 /// </list>
 /// <para>
@@ -39,41 +40,59 @@ internal static class JobStatusReader {
         CancellationToken ct) {
         var catalog = services.GetRequiredService<JobCatalog>();
         var now = (services.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
-        await using var store = JobStores.OpenForCaller(services, services.GetRequiredService<ISqlSession>(),
-            services.GetRequiredService<ISqlDatabase>());
-
+        await using var store = JobStores.OpenForCaller(services);
         // Every job of the store, whatever its label: the command speaks for the store, not for a caller.
-        var queues = await JobQueues.ReadAsync(store, catalog, services, tenant: null, only: null, ended: true, now, ct)
+        var queues = await JobQueues.ReadAsync(store, catalog, services, null, ct).ConfigureAwait(false);
+        var ended = await store.Session.QueryAsync<JobEndCount>(
+                $"""
+                 SELECT queue, sum(CASE WHEN state = {JobStates.Failed} THEN 1 ELSE 0 END) AS failed,
+                     sum(CASE WHEN state = {JobStates.Interrupted} THEN 1 ELSE 0 END) AS interrupted
+                 FROM {store.Tables.Jobs} WHERE state IN ('failed', 'interrupted') GROUP BY queue
+                 """, ct)
             .ConfigureAwait(false);
-
+        // One that no job declares any more is told of too, as long as it holds jobs that want an operator.
+        var allQueues = queues.Concat(ended.Where(count => queues.All(queue => queue.Name != count.Queue))
+                .Select(static count => new QueueState(count.Queue, 0, 0, null, null)))
+            .OrderBy(static queue => queue.Name, StringComparer.Ordinal);
         var apart = services.GetService<IStoreLoop>() is not null;
         var jobs = new JobStoreKind(catalog.All, apart ? JobStores.ReadsOwnStore(services) : null);
         var notKnown = jobs.Known.Length == 0
             ? SqlStatement.Empty
             : new SqlStatement($" AND name NOT IN {jobs.Known}");
         var unknown = await store.Session.QueryAsync<JobNameStateCount>(
-                $"SELECT name, state, count(*) AS jobs FROM {store.Tables.Jobs} WHERE 1 = 1{notKnown} GROUP BY name, state",
-                ct)
+                $"""
+                 SELECT name, state, count(*) AS jobs FROM {store.Tables.Jobs}
+                 WHERE state <> {JobStates.Open}{notKnown} GROUP BY name, state
+                 """, ct)
             .ConfigureAwait(false);
-
-        var rows = await ScheduleRows.ReadAllAsync(store.Session, store.Tables, ct).ConfigureAwait(false);
+        // What waits and what runs the queue knows.
+        var known = jobs.Known.ToHashSet(StringComparer.Ordinal);
+        unknown.AddRange((await store.Queue.CountAsync(new MessageFilter {
+                NamePrefix = JobMessages.Prefix, States = [MessageState.Waiting, MessageState.Blocked, MessageState.Running]
+            }, ct).ConfigureAwait(false))
+            .Select(static count => new JobNameStateCount {
+                Name = JobMessages.JobOf(count.Name), State = count.State == MessageState.Running ? RunningState : JobStates.Open,
+                Jobs = count.Messages
+            })
+            .Where(count => !known.Contains(count.Name)));
+        var rows = await ScheduleRows.ReadAllAsync(store, ct).ConfigureAwait(false);
         var schedules = services.GetRequiredService<SqlSchedules>().Describe(rows, now);
 
         return new JobStoreStatus {
             Kind = kind,
             TenantId = tenantId,
             Queues = [
-                .. queues.Select(static queue => new JobQueueStatus {
+                .. allQueues.Select(queue => new JobQueueStatus {
                     Name = queue.Name,
-                    Waiting = queue.Count.Waiting,
-                    Running = queue.Count.Running,
-                    Failed = queue.Count.Failed,
-                    Interrupted = queue.Count.Interrupted,
-                    OldestOverdueAt = queue.Count.OldestOverdue,
-                    PausedAt = queue.Pause?.PausedOnUtc,
-                    PauseNote = queue.Pause?.PauseNote,
-                    HeldUntil = queue.Hold?.HeldUntil,
-                    HoldReason = queue.Hold?.Reason
+                    Waiting = queue.Waiting,
+                    Running = queue.Running,
+                    Failed = ended.Find(count => count.Queue == queue.Name)?.Failed ?? 0,
+                    Interrupted = ended.Find(count => count.Queue == queue.Name)?.Interrupted ?? 0,
+                    OldestOverdueAt = queue.OldestOverdue,
+                    PausedAt = queue.State?.PausedAt,
+                    PauseNote = queue.State?.PauseNote,
+                    HeldUntil = queue.State?.HeldUntil,
+                    HoldReason = queue.State?.HoldReason
                 })
             ],
             Schedules = [
@@ -90,13 +109,16 @@ internal static class JobStatusReader {
         };
     }
 
+    // A count of messages, not a state of the record.
+    private const string RunningState = "running";
+
     private static List<UnknownJobName> UnknownJobs(IEnumerable<JobNameStateCount> counts) {
         var byName = new SortedDictionary<string, JobStateCounts>(StringComparer.Ordinal);
         foreach (var count in counts) {
             var jobs = byName.GetValueOrDefault(count.Name) ?? new JobStateCounts();
             byName[count.Name] = count.State switch {
-                JobStates.Waiting => jobs with { Waiting = jobs.Waiting + count.Jobs },
-                JobStates.Running => jobs with { Running = jobs.Running + count.Jobs },
+                JobStates.Open => jobs with { Waiting = jobs.Waiting + count.Jobs },
+                RunningState => jobs with { Running = jobs.Running + count.Jobs },
                 JobStates.Succeeded => jobs with { Succeeded = jobs.Succeeded + count.Jobs },
                 JobStates.Failed => jobs with { Failed = jobs.Failed + count.Jobs },
                 JobStates.Interrupted => jobs with { Interrupted = jobs.Interrupted + count.Jobs },
@@ -136,6 +158,16 @@ internal static class JobStatusReader {
             return false;
         }
     }
+}
+
+/// <summary>The jobs of a queue that ended and want an operator.</summary>
+[SqlRecord("elarion_jobs")]
+internal sealed partial record JobEndCount {
+    public required string Queue { get; init; }
+
+    public required long Failed { get; init; }
+
+    public required long Interrupted { get; init; }
 }
 
 /// <summary>How many jobs of a stored name are in a state.</summary>

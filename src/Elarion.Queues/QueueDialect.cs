@@ -81,6 +81,11 @@ internal sealed class QueueDialect {
                && classifiers.Any(classifier => classifier.Classify(exception) == ConcurrencyFailureKind.LockNotAvailable);
     }
 
+    /// <summary>Whether a statement gave up waiting for a lock that another PostgreSQL transaction holds.</summary>
+    public bool IsLockTimeout(Exception exception) {
+        return IsPostgreSql && exception is DbException { SqlState: "55P03" };
+    }
+
     private static bool IsSqlite(Exception exception) {
         return exception is DbException
                && exception.GetType().FullName?.StartsWith("Microsoft.Data.Sqlite.", StringComparison.Ordinal) == true;

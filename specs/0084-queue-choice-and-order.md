@@ -29,9 +29,9 @@ await jobs.EnqueueAsync(new OcrDocument.Command { DocumentId = id }, new JobOpti
 ```json
 {
   "Elarion": {
-    "Jobs": {
-      "MaxConcurrentJobs": 4,
-      "Queues": {
+    "Queues": {
+      "MaxConcurrency": 4,
+      "ByName": {
         "ocr-premium": { "Priority": 10, "PerNode": 3 },
         "ocr": {}
       }
@@ -107,7 +107,7 @@ premium tier is busy.
 
 ### The order among queues
 
-- **FR-009**: `Elarion:Jobs:Queues:{name}:Priority` MUST give a queue a priority, a whole number that defaults to 0;
+- **FR-009**: `Elarion:Queues:ByName:{name}:Priority` MUST give a queue a priority, a whole number that defaults to 0;
   the worker MUST read it at every claim, as it reads the limits.
 - **FR-010**: A node MUST offer its free places to the queues in the order of their priorities, highest first; a queue
   MUST get no place while a queue of a higher priority has a due job that the node may start.

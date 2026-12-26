@@ -116,6 +116,8 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
 - **FR-015**: A message whose worker died MUST run again, alone in its call, and MUST be dead after the third death.
   A death MUST NOT count as a failed attempt. A consumer MAY say that a message whose call was cut off, by a death or by
   the end of the host, does not run again; it then ends as lost.
+  An open transaction that holds one lost message MUST NOT hold back the others, nor cost a healthy node its lease. A message
+  a node claimed without learning of it MUST run again, without counting a death.
 - **FR-016**: A message whose process lives but could not write its end MUST run again once the database answers.
 - **FR-017**: Two messages of one key MUST NOT run at the same time, on any node, and one batch MUST NOT hold two of them.
 - **FR-018**: Messages of a key in order MUST be handled in the order in which their transactions committed. One keeps its

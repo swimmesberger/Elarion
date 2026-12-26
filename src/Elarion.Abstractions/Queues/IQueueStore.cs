@@ -13,6 +13,12 @@ public interface IQueueStore {
     ValueTask<EnqueuedMessage> EnqueueAsync(StoredMessage message, CancellationToken ct = default);
 
     /// <summary>
+    /// Writes several messages in one statement; not for messages of which one waits at most
+    /// (<see cref="StoredMessage.OneWaiting"/>).
+    /// </summary>
+    ValueTask EnqueueManyAsync(IReadOnlyList<StoredMessage> messages, CancellationToken ct = default);
+
+    /// <summary>
     /// Writes a message of which one waits at most (<see cref="StoredMessage.OneWaiting"/>), or merges it into the waiting
     /// one, which takes the new due time and all its attempts.
     /// </summary>
@@ -35,6 +41,14 @@ public interface IQueueStore {
 
     /// <summary>How many messages <paramref name="filter"/> names, by name, queue and state.</summary>
     ValueTask<IReadOnlyList<MessageCount>> CountAsync(MessageFilter filter, CancellationToken ct = default);
+
+    /// <summary>
+    /// Changes the body of a waiting message and nothing else of it.
+    /// </summary>
+    /// <param name="id">The message.</param>
+    /// <param name="change">Makes the new body from the one that waits.</param>
+    /// <param name="ct">A token to cancel the call.</param>
+    ValueTask<MessageChange> RewriteAsync(Guid id, Func<string, string> change, CancellationToken ct = default);
 
     /// <summary>Changes when a waiting message is due.</summary>
     ValueTask<MessageChange> MoveAsync(Guid id, DateTimeOffset dueAt, CancellationToken ct = default);
@@ -241,6 +255,9 @@ public sealed record MessageEnd {
     /// <summary>The attempts it took.</summary>
     public required int Attempts { get; init; }
 
+    /// <summary>When it was due the last time.</summary>
+    public required DateTimeOffset DueAt { get; init; }
+
     /// <summary>When its last attempt began, or <see langword="null"/> when it had none.</summary>
     public DateTimeOffset? StartedAt { get; init; }
 
@@ -249,6 +266,12 @@ public sealed record MessageEnd {
 
     /// <summary>How it was postponed, or <see langword="null"/>.</summary>
     public MessagePostponement? Postponement { get; init; }
+
+    /// <summary>
+    /// What <see cref="QueueHandlerDescriptor.OpenAsync"/> answered, when a call of this process ended the message: a layer
+    /// keeps there what its call learned. <see langword="null"/> after a cancel, or when another process ran the message.
+    /// </summary>
+    public object? Request { get; init; }
 }
 
 /// <summary>That a message waits again after a call, as <see cref="QueueHandlerDescriptor.WaitsAgainAsync"/> gets it.</summary>
@@ -273,6 +296,12 @@ public sealed record MessageWait {
 
     /// <summary>Whether the handler asked to wait, so the call did not fail.</summary>
     public required bool Postponed { get; init; }
+
+    /// <summary>
+    /// What <see cref="QueueHandlerDescriptor.OpenAsync"/> answered, when a call of this process ended the message: a layer
+    /// keeps there what its call learned. <see langword="null"/> after a cancel, or when another process ran the message.
+    /// </summary>
+    public object? Request { get; init; }
 }
 
 /// <summary>How a message ended.</summary>

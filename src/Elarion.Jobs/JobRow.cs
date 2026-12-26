@@ -1,173 +1,89 @@
+using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Queues;
 using Elarion.Sql;
 using Elarion.StoredErrorJson;
 
 namespace Elarion.Jobs;
 
 /// <summary>
-/// One job as the store keeps it: a row of <c>elarion_jobs</c>, which the package's migration stream creates (ADR-0221).
+/// The record of a job: what a caller enqueued and what an operator sees (ADR-0268, point 12). Its message, which has the
+/// same id, says whether it waits or runs, when it is due and which attempt it is; the record gets that when the job ends.
 /// </summary>
-/// <remarks>
-/// <see cref="Attempt"/> counts starts and is the fence: every write of a running job after its claim is guarded by
-/// <see cref="Id"/>, <see cref="WorkerId"/> and <see cref="Attempt"/>, so a run that was taken over changes nothing.
-/// <see cref="Failures"/> is compared with the job's number of attempts and <see cref="Losses"/> with three, so a lost
-/// worker uses up no attempt.
-/// <para>
-/// The job's saved state (<c>saved_state</c>, spec 0082) is a column of the table but no member of the record: the claim
-/// and every list read the record's columns, and a state of up to 64 KB is read only when a run loads it
-/// (<see cref="SqlJobRun"/>) or an operator reads one job.
-/// </para>
-/// </remarks>
 [SqlRecord("elarion_jobs")]
 internal sealed partial record JobRow {
-    /// <summary>The job's id, the same in every attempt.</summary>
     [SqlKey]
     public required Guid Id { get; init; }
-
-    /// <summary>The job's name when it was enqueued: its current name, or a former one after a rename.</summary>
     public required string Name { get; init; }
-
-    /// <summary>The key (<c>scope:value</c>, or the scope alone), or <see langword="null"/> without <c>[JobKey]</c>.</summary>
     public string? JobKey { get; init; }
-
-    /// <summary>The queue the job waits in.</summary>
     public required string Queue { get; init; }
-
-    /// <summary>The command as JSON.</summary>
+    public string? Role { get; init; }
     public required string Command { get; init; }
 
-    /// <summary>The state, one of <see cref="JobStates"/>.</summary>
+    /// <summary>One of <see cref="JobStates"/>, <see cref="JobStates.Open"/> until the job ends.</summary>
     public required string State { get; init; }
-
-    /// <summary>Whether at most one job of the tenant, name and key may wait (<c>Keep</c>, <c>Replace</c> or <c>Merge</c>).</summary>
-    public required bool SingleWaiting { get; init; }
-
-    /// <summary>The time before which the job does not start; the application's clock.</summary>
-    public required DateTimeOffset DueOnUtc { get; init; }
-
-    /// <summary>How often a worker started the job; the fence of its writes.</summary>
-    public required int Attempt { get; init; }
-
-    /// <summary>The failed attempts, compared with the job's number of attempts.</summary>
-    public required int Failures { get; init; }
-
-    /// <summary>The runs a dead worker lost, compared with three.</summary>
-    public required int Losses { get; init; }
-
-    /// <summary>The worker that runs or last ran the job.</summary>
-    public Guid? WorkerId { get; init; }
-
-    /// <summary>Whether someone asked a running job to stop.</summary>
-    public required bool CancelRequested { get; init; }
-
-    /// <summary>When the job was enqueued.</summary>
     public required DateTimeOffset EnqueuedOnUtc { get; init; }
-
-    /// <summary>When the last attempt started.</summary>
-    public DateTimeOffset? StartedOnUtc { get; init; }
-
-    /// <summary>When the job ended.</summary>
-    public DateTimeOffset? EndedOnUtc { get; init; }
-
-    /// <summary>The error of the last failed attempt, as <see cref="StoredError"/> writes it.</summary>
-    public string? Error { get; init; }
-
-    /// <summary>The W3C <c>traceparent</c> of the enqueue, which every attempt continues.</summary>
-    public string? TraceParent { get; init; }
-
-    /// <summary>The user whose command enqueued the job, for the audit trail; the job never runs as that user.</summary>
     public string? EnqueuedBy { get; init; }
-
-    /// <summary>The tenant the job was enqueued in; its runs enter it.</summary>
     public string? TenantId { get; init; }
-
-    /// <summary>
-    /// The time a schedule's run was planned for, the latest of the times it covers (spec 0069, FR-016); <see langword="null"/>
-    /// for a job enqueued otherwise.
-    /// </summary>
-    public DateTimeOffset? PlannedFor { get; init; }
-
-    /// <summary>The schedule that enqueued the job, by its row's name; <see langword="null"/> for a job a caller enqueued.</summary>
-    public string? ScheduleName { get; init; }
-
-    /// <summary>The percentage of the latest progress report (spec 0082, FR-022), from 0 to 100, or <see langword="null"/>.</summary>
-    public int? ProgressPercent { get; init; }
-
-    /// <summary>The text of the latest progress report, or <see langword="null"/>.</summary>
-    public string? ProgressText { get; init; }
-
-    /// <summary>When the job reported its latest progress, on the application's clock; <see langword="null"/> before the first report.</summary>
-    public DateTimeOffset? ProgressOnUtc { get; init; }
-
-    /// <summary>
-    /// What a package built on jobs enqueued the job for (<see cref="IJobStore.EnqueueAsync"/>), such as the workflow run
-    /// whose step it runs; <see langword="null"/> for every other job. <see cref="JobEnds"/> tells of the end.
-    /// </summary>
     public Guid? ParentId { get; init; }
 
-    /// <summary>
-    /// Whether the job waits because its handler postponed it last (spec 0092); set with that end and cleared by the claim,
-    /// so it says nothing of a job that does not wait.
-    /// </summary>
-    public bool Postponed { get; init; }
+    /// <summary>The planned time of a scheduled run (spec 0069), and the schedule's name.</summary>
+    public DateTimeOffset? PlannedFor { get; init; }
+    public string? ScheduleName { get; init; }
 
-    /// <summary>How often the job was postponed since it was enqueued, retried by an operator or given a new command.</summary>
-    public int PostponedCount { get; init; }
+    public int? ProgressPercent { get; init; }
+    public string? ProgressText { get; init; }
+    public DateTimeOffset? ProgressOnUtc { get; init; }
 
-    /// <summary>How long it was postponed in all, in milliseconds, compared with the job's <c>MaxPostponed</c>.</summary>
-    public long PostponedMs { get; init; }
-
-    /// <summary>What the handler said when it postponed the job last.</summary>
+    /// <summary>The attempts of the ends the record has seen: an operator who retries a job starts a new message.</summary>
+    public int Attempts { get; init; }
+    public DateTimeOffset? DueOnUtc { get; init; }
+    public DateTimeOffset? StartedOnUtc { get; init; }
+    public DateTimeOffset? EndedOnUtc { get; init; }
+    public string? Error { get; init; }
+    public int? PostponedCount { get; init; }
+    public long? PostponedMs { get; init; }
     public string? PostponedReason { get; init; }
 
-    /// <summary>The role whose holder alone runs the job (spec 0104), or <see langword="null"/>.</summary>
-    public string? Role { get; init; }
+    /// <summary>Whether the job ended and the later ones of its ordered key wait until someone retries or cancels it.</summary>
+    public bool HoldsKey { get; init; }
 
-    /// <summary>
-    /// The job's place among the jobs of its key (spec 0104): <see langword="null"/> where the key has no order, more than
-    /// zero while the job holds the place, negative once it gave it up. Zero, which only a statement writes, asks for one
-    /// (<see cref="JobOrder.AskForPlace"/>).
-    /// </summary>
-    public long? OrderNo { get; init; }
+    public bool IsOpen => State == JobStates.Open;
 
-    /// <summary>Whether a final failure of the job gives its place up (<c>ContinueAfterFailure</c>).</summary>
-    public bool OrderContinues { get; init; }
-
-    /// <summary>
-    /// The time the job is due once no job of its key is before it; <see langword="null"/> for a job that is not blocked.
-    /// <see cref="DueOnUtc"/> is <see cref="JobStatements.NotDue"/> meanwhile.
-    /// </summary>
-    public DateTimeOffset? BlockedDueOnUtc { get; init; }
-
-    /// <summary>
-    /// The row as <see cref="IJobs.GetAsync"/> answers it; the limit of its postponement is the one the job of
-    /// <paramref name="catalog"/> declares.
-    /// </summary>
-    public JobInfo ToInfo(JobCatalog catalog) {
+    /// <summary>The job as a caller sees it.</summary>
+    /// <param name="catalog">Names the limit of its postponement.</param>
+    /// <param name="message">What the queue knows of an open job.</param>
+    public JobInfo ToInfo(JobCatalog catalog, MessageInfo? message) {
+        var postponement = IsOpen
+            ? message?.Postponement
+            : PostponedCount is { } count
+                ? new MessagePostponement { Count = count, Total = TimeSpan.FromMilliseconds(PostponedMs ?? 0), Reason = PostponedReason }
+                : null;
+        var state = StateOf(message);
         return new JobInfo {
             Id = Id,
             Name = Name,
             Key = JobKey,
             Queue = Queue,
             Role = Role,
-            State = JobStates.Parse(State),
-            Attempts = Attempt,
+            State = state,
+            Attempts = Attempts + (IsOpen ? message?.Attempts ?? 0 : 0),
             EnqueuedAt = EnqueuedOnUtc,
-            DueAt = BlockedDueOnUtc ?? DueOnUtc,
-            Blocked = BlockedDueOnUtc is not null,
-            HoldsKey = OrderNo > 0 && State is JobStates.Failed or JobStates.Interrupted,
-            StartedAt = StartedOnUtc,
+            DueAt = message?.DueAt ?? DueOnUtc ?? EnqueuedOnUtc,
+            Blocked = message?.State == MessageState.Blocked,
+            HoldsKey = HoldsKey,
+            StartedAt = message?.StartedAt ?? StartedOnUtc,
             EndedAt = EndedOnUtc,
             PlannedFor = PlannedFor,
-            LastError = StoredError.Read(Error),
-            Postponement = PostponedCount == 0
+            LastError = IsOpen ? JobErrors.Of(message?.Error) : StoredError.Read(Error),
+            Postponement = postponement is null
                 ? null
                 : new JobPostponement {
-                    Waits = Postponed && State == JobStates.Waiting,
-                    Count = PostponedCount,
-                    Total = TimeSpan.FromMilliseconds(PostponedMs),
+                    Waits = state == JobState.Waiting && postponement.Reason is not null,
+                    Count = postponement.Count,
+                    Total = postponement.Total,
                     Limit = catalog.TryGetByName(Name, out var descriptor) ? descriptor.MaxPostponed : null,
-                    Reason = PostponedReason
+                    Reason = postponement.Reason
                 },
             Progress = ProgressOnUtc is { } reportedAt
                 ? new JobProgress { Percent = ProgressPercent, Text = ProgressText, ReportedAt = reportedAt }
@@ -175,12 +91,24 @@ internal sealed partial record JobRow {
             ParentId = ParentId
         };
     }
+
+    // An open job without a message is one whose message is gone from a queue store that was emptied by hand.
+    private JobState StateOf(MessageInfo? message) {
+        if (!IsOpen) return JobStates.Parse(State);
+
+        return message?.State switch {
+            MessageState.Running => JobState.Running,
+            MessageState.Waiting or MessageState.Blocked => JobState.Waiting,
+            MessageState.Dead => JobState.Failed,
+            _ => JobState.Interrupted
+        };
+    }
 }
 
-/// <summary>The states as the store writes them: text, so an operator reads the table as the API names it.</summary>
+/// <summary>The states as the record keeps them, and as the job's client event names them.</summary>
 internal static class JobStates {
-    public const string Waiting = "waiting";
-    public const string Running = "running";
+    /// <summary>The job waits or runs; its message says which.</summary>
+    public const string Open = "open";
     public const string Succeeded = "succeeded";
     public const string Failed = "failed";
     public const string Interrupted = "interrupted";
@@ -189,8 +117,6 @@ internal static class JobStates {
 
     public static JobState Parse(string state) {
         return state switch {
-            Waiting => JobState.Waiting,
-            Running => JobState.Running,
             Succeeded => JobState.Succeeded,
             Failed => JobState.Failed,
             Interrupted => JobState.Interrupted,
@@ -202,8 +128,7 @@ internal static class JobStates {
 
     public static string Of(JobState state) {
         return state switch {
-            JobState.Waiting => Waiting,
-            JobState.Running => Running,
+            JobState.Waiting or JobState.Running => Open,
             JobState.Succeeded => Succeeded,
             JobState.Failed => Failed,
             JobState.Interrupted => Interrupted,
@@ -211,5 +136,38 @@ internal static class JobStates {
             JobState.Superseded => Superseded,
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, null)
         };
+    }
+
+    public static string Of(MessageOutcome outcome) {
+        return outcome switch {
+            MessageOutcome.Done => Succeeded,
+            MessageOutcome.Dead => Failed,
+            MessageOutcome.WorkerLost => Interrupted,
+            MessageOutcome.Cancelled => Cancelled,
+            _ => Superseded
+        };
+    }
+}
+
+/// <summary>The errors of a job, where the queue below it has a word of its own for the same thing.</summary>
+internal static class JobErrors {
+    public const string Exception = "job.exception";
+    public const string Interrupted = "job.interrupted";
+    public const string Timeout = "job.timeout";
+    public const string Unreadable = "job.unreadable";
+    public const string MergeFailed = "job.merge_failed";
+    public const string Overtaken = "job.overtaken";
+
+    public static AppError? Of(AppError? error) {
+        // The attempt answers it as an error no retry can heal; what is wrong is the application's, not the caller's.
+        if (error is { Code: Unreadable }) return AppError.Internal(error.Message, Unreadable);
+
+        var code = error?.Code switch {
+            QueueErrors.Exception => Exception,
+            QueueErrors.Lost => Interrupted,
+            QueueErrors.PostponedTooLong => JobError.PostponedTooLongCode,
+            _ => null
+        };
+        return code is null ? error : AppError.Create(error!.Kind, error.Message, code);
     }
 }

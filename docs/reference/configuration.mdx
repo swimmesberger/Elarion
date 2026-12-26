@@ -64,56 +64,31 @@ is read once, when the host starts.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `Elarion:Queues:RunWorker` | `true` | Whether this node runs messages. A node with `false` still sends them. |
-| `Elarion:Queues:MaxConcurrency` | `10` | How many calls of handlers run at once on this node, across its queues. A batch is one call. |
+| `Elarion:Queues:RunWorker` | `true` | Whether this node runs messages: [jobs](/docs/capabilities/jobs), deliveries of integration events, advances of workflows and the application's own. A node with `false` still sends them. |
+| `Elarion:Queues:MaxConcurrency` | `10` | How many calls of handlers run at once on this node, across its queues. A batch is one call. The deliveries of integration events, the queue `events`, are not among them: they have places of their own. |
 | `Elarion:Queues:PollingInterval` | `00:00:01` | How often an idle node looks for due messages nobody told it of. |
 | `Elarion:Queues:WakeOtherNodes` | `true` | PostgreSQL only. Whether a node that cannot start a message at once wakes the workers of the others. |
 | `Elarion:Queues:LeaseDuration` | `00:00:30` | How long the messages of a node that stopped renewing its lease stay with it. |
 | `Elarion:Queues:ShutdownGrace` | `00:00:10` | How long a stopping node lets its running handlers go on before it cancels them. |
-| `Elarion:Queues:ByName:{queue}:PerNode` | none | How many calls of the queue one node runs at once. `0` keeps the node out of the queue. |
+| `Elarion:Queues:ByName:{queue}:PerNode` | none | How many calls of the queue one node runs at once. `0` keeps the node out of the queue. The queue `events`, in which the [deliveries of integration events](/docs/capabilities/events/backends#places-of-their-own) wait, has `10` unless set. |
 | `Elarion:Queues:ByName:{queue}:AcrossNodes` | none | How many calls of the queue run at once across all nodes. |
-| `Elarion:Queues:ByName:{queue}:Priority` | `0` | A whole number that may be negative: free places go to the highest first. |
-| `Elarion:Queues:ByName:{queue}:Weight` | `1` | A whole number from 1 to 1000: the queues of one priority share the starts of a node in proportion. |
+| `Elarion:Queues:ByName:{queue}:Priority` | `0` | The queue's [priority](/docs/capabilities/jobs#a-priority-among-queues), a whole number that may be negative: free places go to the highest first. |
+| `Elarion:Queues:ByName:{queue}:Weight` | `1` | The queue's [weight](/docs/capabilities/jobs#a-weight-among-the-queues-of-one-priority), a whole number from 1 to 1000: the queues of one priority share the starts of a node in proportion. |
 
 A value that cannot be read stops the host and names the key. `QueuesOptions` sets the same in code, and also the delay
 before a retry (`RetryDelay`). See [Queues](/docs/capabilities/queues).
 
 ## Durable jobs
 
-Read by the job store and its worker (`Elarion.Jobs`), which `builder.AddElarion(…)` registers for a host with a SQL
-database. The worker reads the section again at every claim, so a changed limit applies without a restart;
-`RunWorker` is read once, when the host starts.
-
-```json
-{
-  "Elarion": {
-    "Jobs": {
-      "MaxConcurrentJobs": 4,
-      "Queues": {
-        "deploy": { "PerNode": 1, "AcrossNodes": 2 }
-      }
-    }
-  }
-}
-```
+Read by the job store (`Elarion.Jobs`), once an hour. How jobs run is configured on the [queues](#queues) they wait in,
+by the name of the job's queue: `Elarion:Queues:ByName:deploy:PerNode`.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `Elarion:Jobs:RunWorker` | `true` | Whether this node runs jobs. A node with `false` still enqueues, follows, cancels and retries them. |
-| `Elarion:Jobs:MaxConcurrentJobs` | `10` | How many jobs this node runs at once, across its queues. The deliveries of integration events, the queue `events`, are not among them: they have places of their own. |
-| `Elarion:Jobs:PollingInterval` | `00:00:01` | How long the worker waits between claims when nothing woke it. A job enqueued on this node wakes it after the commit; one enqueued on another node waits up to this long, unless that node woke this one (`WakeOtherNodes`). |
-| `Elarion:Jobs:WakeOtherNodes` | `true` | PostgreSQL only. Whether a node that commits a due job it cannot start itself tells the other nodes with a `NOTIFY`, and whether a node that runs jobs listens for it on one connection. With `false` jobs are found by polling. See [Waking other nodes](/docs/capabilities/jobs#waking-other-nodes). |
 | `Elarion:Jobs:SucceededRetention` | `7.00:00:00` | How long a job that succeeded, was cancelled or was superseded is kept. |
 | `Elarion:Jobs:FailedRetention` | `90.00:00:00` | How long a job that failed or was interrupted is kept. |
-| `Elarion:Jobs:ShutdownGrace` | `00:00:10` | How long a shutdown waits for the running jobs before it cancels their tokens. |
-| `Elarion:Jobs:Queues:{name}:PerNode` | none | How many jobs of the queue one node runs at once. `0` keeps the node out of the queue. The queue `events`, in which the [deliveries of integration events](/docs/capabilities/events/backends#places-of-their-own) wait, has `10` unless set. |
-| `Elarion:Jobs:Queues:{name}:AcrossNodes` | none | How many jobs of the queue run at once across all nodes. |
-| `Elarion:Jobs:Queues:{name}:Priority` | `0` | The queue's [priority](/docs/capabilities/jobs#a-priority-among-queues), a whole number that may be negative: a node offers its free places to the highest first. Read at every claim. |
-| `Elarion:Jobs:Queues:{name}:Weight` | `1` | The queue's [weight](/docs/capabilities/jobs#a-weight-among-the-queues-of-one-priority), a whole number from 1 to 1000: the queues of one priority share the jobs a node starts in proportion to their weights. Read at every claim. |
 
-Time spans are written as `TimeSpan` text and must be positive; counts are positive integers, and `PerNode` may also be
-`0`. A value that cannot be read stops the host and names the key. The options can also be
-[set in code](/docs/capabilities/jobs#limits-in-code); the configuration section is read on top of them.
+A value that is no positive `TimeSpan` stops the host and names the key.
 
 See [Durable jobs](/docs/capabilities/jobs).
 
@@ -140,7 +115,7 @@ refuses to start with a value that cannot be used:
 | `${Reports:Every}` | Resolve the key. A missing key stands for a value that is not declared: `Enabled` is then on, and a schedule left with neither `Cron` nor `Every` refuses the host at start. |
 | `${Reports:Every:-15m}` | Resolve the key; fall back to `15m` if missing or blank. |
 
-There is no configuration section for schedules: they run on the nodes that run jobs (`Elarion:Jobs:RunWorker`).
+There is no configuration section for schedules: they start on the nodes that run jobs (`Elarion:Queues:RunWorker`).
 See [Schedules and node timers](/docs/capabilities/schedules-and-timers).
 
 ## Feature flags

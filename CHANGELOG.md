@@ -18,7 +18,8 @@ minor releases may include breaking changes.
   priorities, weights and `IQueueControl` (pause, resume, list) work per queue; settings are in `Elarion:Queues`. A
   message that is done is deleted. On PostgreSQL and SQLite, with and without EF Core, with a store per tenant and with
   Native AOT. `host.Queues` lists and runs messages in tests. A package builds a layer of its own on `IQueueStore` and
-  `QueueHandlerDescriptor`. The build reports `ELQUE001` to `ELQUE005`. See
+  `QueueHandlerDescriptor`, with its own retry delay, lists, merges and a record it writes in the transaction of each end;
+  jobs, workflows and durable objects are such layers. The build reports `ELQUE001` to `ELQUE005`. See
   [Queues](https://elarion.wimmesberger.dev/docs/capabilities/queues).
 - **A package builds on jobs without their tables** (`Elarion.Abstractions`, `Elarion.Jobs`, ADR-0268).
   `IJobStore.EnqueueAsync(command, id, parentId, ct)` enqueues a job under an id and for a parent of the caller's,
@@ -32,12 +33,11 @@ minor releases may include breaking changes.
   behind another one and `JobInfo.HoldsKey` the ended one that stands in the way; the operator page shows both.
   `jobs.cancel` and `jobs.cancelMany` skip such a job. Two enqueues for one key wait for each other's commit, so keep the
   enqueuing transaction short. `ELJOB006` also reports `InOrder` beside another `WhenWaiting` than `Add`, and
-  `ContinueAfterFailure` without `InOrder`. The order is version 10 of the migration stream `Elarion.Jobs` and 8 of
-  `Elarion.Jobs.Catalog`; keys without `InOrder` behave as before.
+  `ContinueAfterFailure` without `InOrder`.
+  Keys without `InOrder` behave as before.
 - **A job bound to a role** (`Elarion.Jobs`, `Elarion.Abstractions`, spec 0104, ADR-0232). `JobOptions.Role` names the
   role whose holder alone runs the job (`IRoleLease`). While nobody holds the role, the job waits without using up an
-  attempt and without holding up another job; `JobInfo.Role` tells it. It is version 9 of the migration stream
-  `Elarion.Jobs` and 7 of `Elarion.Jobs.Catalog`.
+  attempt and without holding up another job; `JobInfo.Role` tells it.
 - **A new app password secret ends in a checksum** (`Elarion.AppPasswords`, ADR-0267, spec 0108): the prefix, 43 random
   characters as before, and six characters computed from both, so a scanner for leaked secrets tells a real one from text
   that looks like one without a request. `AppPasswordSecrets.HasValidChecksum(text)` checks it; the published page gives the
@@ -161,7 +161,7 @@ minor releases may include breaking changes.
   (7 days) or `FailedRetention` (90 days). A transactional step commits its record with its writes.
   `host.Workflows.RunDueAsync()` and `AdvanceAsync(time)` advance runs in a test and fail it when the method no longer
   replays its record. A step whose handler is a `[Job]` runs as that job, with its queue, key and retries, and the run
-  goes on when it ends (the column `parent_id`, migration 7 of `Elarion.Jobs`, 5 of `Elarion.Jobs.Catalog`). A run waits for a signal with a required timeout
+  goes on when it ends. A run waits for a signal with a required timeout
   (`public static readonly Signal<Approval> Approved = new("approval")`, `run.WaitAsync(Approved, timeout)`,
   `IWorkflows.SignalAsync(signal, key, value)`) or for a time (`DelayAsync`, `DelayUntilAsync`), holding nothing in
   memory; a signal sent before the wait is kept. A step takes an `undo` that makes a command from its answer; a run
@@ -194,8 +194,10 @@ minor releases may include breaking changes.
   handler of a command makes the command enqueueable. `IJobs.EnqueueAsync` stores it in the application's own
   PostgreSQL or SQLite database, in the caller's transaction, so the job exists exactly when the caller's data does; a
   worker in every process runs it through the handler's whole pipeline, in the tenant and under the trace that
-  enqueued it. A host with a SQL database that references `Elarion.Jobs` gets the store and the worker from
-  `builder.AddElarion(…)`; the tables are the migration stream `Elarion.Jobs`.
+  enqueued it. A job is a message of a [queue](https://elarion.wimmesberger.dev/docs/capabilities/queues) and a record
+  that keeps what people see of it (ADR-0268). A host with a SQL database that references `Elarion.Jobs` gets the store,
+  the queues and the worker from `builder.AddElarion(…)`; the tables are the migration streams `Elarion.Jobs` and
+  `Elarion.Queues`.
   - **Once or at least once:** a job that runs in the command transaction is marked done in that transaction, so its
     database work takes effect exactly once; a `[NoTransaction]` job runs at least once, with the same
     `IJobContext.JobId` in every attempt.
@@ -204,11 +206,12 @@ minor releases may include breaking changes.
     key.
   - **Failures:** ten attempts with growing delays, or the attempts, delays and timeout of the resilience policy that
     `[Job(Retry = …)]` names; `AppError.RetryAfter(delay)` lets the handler set the next attempt. A job of a dead
-    process is taken over within two minutes; `OnInterrupted.Fail` ends such a job as interrupted instead.
+    process is taken over within a minute; `OnInterrupted.Fail` ends such a job as interrupted instead.
   - **Following:** `IJobs.GetAsync`, `CancelAsync` and `RetryAsync`. Called in a tenant, they find only that tenant's
     jobs.
-  - **Operating:** queues with a limit per node and across nodes (`Elarion:Jobs:Queues`), retention of ended jobs, a
-    span per attempt and the metrics `elarion.jobs.*` of the source and meter `Elarion.Jobs`.
+  - **Operating:** queues with a limit per node and across nodes (`Elarion:Queues:ByName`), retention of ended jobs
+    (`Elarion:Jobs`), a span per attempt of the source `Elarion.Queues`, and the metrics `elarion.jobs.*` of the meter
+    `Elarion.Jobs`.
   - **Testing:** `host.Jobs.EnqueuedAsync<TCommand>()` and `host.Jobs.RunDueAsync()` list the enqueued jobs and run
     the due ones on the test, with the test's clock.
 
@@ -218,8 +221,7 @@ minor releases may include breaking changes.
   `Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0221, spec 0069).
   `[Schedule(Cron = "0 0 8 * * *", TimeZone = "Europe/Vienna")]` or `[Schedule(Every = "15m")]` beside `[Job]` enqueues
   the job's command when its time comes. What runs is a job, with its retries, its key and its place in `IJobs`. The
-  schedules are rows of the migration stream `Elarion.Jobs` (version 2: `elarion_job_schedules`, and `planned_for` and
-  `schedule_name` on `elarion_jobs`).
+  schedules are rows of the table `elarion_job_schedules`.
   - **Once, and not lost:** a time enqueues the job once, however many nodes run. Times missed while no node ran lead
     to one run. A schedule seen for the first time starts at its next cron time, or at once with `Every`.
   - **No pile-up:** a job with a schedule and without a `[JobKey]` gets its own name as key, so no two of its runs overlap. A
@@ -263,7 +265,7 @@ minor releases may include breaking changes.
   - **Once:** `JobOptions.OnceKey` adds at most one job for the same job, tenant and key, also when several nodes
     enqueue at the same moment. A repeat answers the first job's id with `EnqueueOutcome.AlreadyEnqueued` and changes
     nothing. A rollback frees the key. The key is kept with its job and ends with the job's retention. The keys are the
-    table `elarion_job_once`, version 3 of the migration stream `Elarion.Jobs`.
+    table `elarion_job_once`.
   - **The waiting job of a key:** `IJobs.FindWaitingAsync<TCommand>(key)` reads it without a lock, and
     `IJobs.CancelWaitingAsync<TCommand>(key)` cancels it when the caller's unit of work commits and answers
     `Cancelled`, `Running` or `NotFound`. Nobody has to store a job's id to move or drop a deadline. Both need a job
@@ -276,7 +278,7 @@ minor releases may include breaking changes.
 - **Jobs: a node that cannot start a job wakes the others** (`Elarion.Jobs`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`,
   ADR-0225, spec 0073). On PostgreSQL a node that commits a due job and runs no jobs, not that queue, or has no free
   place sends a `NOTIFY` after the commit, and a node with room starts the job without waiting for its polling
-  interval. A host on PostgreSQL has it without registering anything; `Elarion:Jobs:WakeOtherNodes` set to `false`
+  interval. A host on PostgreSQL has it without registering anything; `Elarion:Queues:WakeOtherNodes` set to `false`
   turns it off. A node that runs jobs holds one more connection of the host's pool, to listen. A lost hint costs a
   polling interval and no job. SQLite keeps polling. The seam is `ISqlHints` in `Elarion.Sql`. See
   [Waking other nodes](https://elarion.wimmesberger.dev/docs/capabilities/jobs#waking-other-nodes).
@@ -329,9 +331,8 @@ minor releases may include breaking changes.
   used). With `holdQueue: true` no node starts a job of the queue until the delay has passed; the hold ends by itself,
   and `jobs.queues.resume` ends it earlier. `JobInfo.Postponement`, `heldUntil` and `holdReason` in `jobs.queues.list`,
   `postponed` in `jobs.changed`, the operator page and `jobs status` show both; `elarion.jobs.postponed` counts such
-  attempts, which `elarion.jobs.retried` leaves out; `TestJobRun.Postponed` tells one from a failure. Migration 8 of
-  `Elarion.Jobs` and 6 of `Elarion.Jobs.Catalog`: run the migrations before the nodes of the new version start. Until
-  the last node of an earlier build is replaced, that node ignores a hold and counts `RetryAfter` as a failure. See
+  attempts, which `elarion.jobs.retried` leaves out; `TestJobRun.Postponed` tells one from a failure. A
+  postponed start is no attempt in `JobInfo.Attempts` and `IJobContext.Attempt` either. See
   [When another system is busy](https://elarion.wimmesberger.dev/docs/capabilities/jobs#when-another-system-is-busy).
 - **Following a job: the client event `jobs.changed`** (`Elarion.Jobs`, `Elarion.Schema`,
   `@swimmesberger/elarion-client-generator`, spec 0082). Every change of a job's state and every stored progress
@@ -357,13 +358,13 @@ minor releases may include breaking changes.
   `[Job(…, OtherQueues = ["ocr-premium"])]` declares further queues a job may wait in, and
   `JobOptions.Queue` names one at the enqueue (`TenantJobsOptions.Queue` for a hand-out to every tenant). A queue the
   job does not declare is refused before anything is stored, and by the build where it is a constant (`ELJOB013`).
-  `Elarion:Jobs:Queues:{name}:Priority` orders the queues of a node: the highest is offered the free places first, a
+  `Elarion:Queues:ByName:{name}:Priority` orders the queues of a node: the highest is offered the free places first, a
   queue below gets what is left, and a `PerNode` limit on the higher queue keeps a share for the others. A queue below
   can wait for as long as the one above has due work. Without a priority the queues take turns (see the weights below),
   and a claim sends no further statement. `jobs.queues.list` answers each queue's priority. No migration. See
   [A priority among queues](https://elarion.wimmesberger.dev/docs/capabilities/jobs#a-priority-among-queues).
 - **A weight among the queues of one priority** (`Elarion.Jobs`, ADR-0253, spec 0093).
-  `Elarion:Jobs:Queues:{name}:Weight`, or `JobQueueOptions.Weight` in code, is a whole number from 1 to 1000, 1 by
+  `Elarion:Queues:ByName:{name}:Weight`, or `QueueOptions.Weight` in code, is a whole number from 1 to 1000, 1 by
   default. While several queues of one priority have due work, a node starts their jobs in proportion to their weights:
   with 1, 3 and 8, of every 12 starts. A queue that is alone uses every place, none starves, and a queue without work
   saves nothing up. A weight shares starts, not running time. Queues without a weight now take turns by start, no
@@ -378,8 +379,7 @@ minor releases may include breaking changes.
   value of at most 64 KB for the job, and `LoadAsync<T>()` answers it after a failure, after a takeover when the
   process died, and after an operator's retry; saved inside a step's transaction, the cursor commits with the step's
   work. `jobs.get` answers the saved state beside the stored command. A new command under `WhenWaiting.Replace` or
-  `Merge` clears state and progress. Outside a job the three calls do nothing. The job store's migration stream goes
-  to version 6 (the catalog's to 4): four nullable columns on the job table. See
+  `Merge` clears state and progress. Outside a job the three calls do nothing. See
   [Long jobs](https://elarion.wimmesberger.dev/docs/capabilities/jobs#long-jobs-progress-and-saved-state).
 - **`jobs status`: a deployment asks the job store what waits before it rolls out** (`Elarion.Jobs`,
   `Elarion.Abstractions`, spec 0082). `dotnet run -- jobs status` lists every queue with its waiting, running, failed
@@ -1678,6 +1678,23 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **Jobs run on the queues** (`Elarion.Jobs`, `Elarion.Queues`, `Elarion.Abstractions`, ADR-0268) **[BREAKING]** for an
+  application that runs a build of `main` from before this change; no release had jobs. Handlers, `[Job]`, `IJobs`,
+  `ISchedules`, the operations and the page stay as they are.
+  - **Settings:** how jobs run is configured on the queues: `Elarion:Jobs:RunWorker`, `PollingInterval`, `WakeOtherNodes`
+    and `ShutdownGrace` move to `Elarion:Queues`, `MaxConcurrentJobs` becomes `Elarion:Queues:MaxConcurrency`, and
+    `Elarion:Jobs:Queues:{name}` becomes `Elarion:Queues:ByName:{name}`. In code, `AddElarionQueues` takes them, with
+    `QueuesOptions` and `QueueOptions` in place of `JobsOptions` and `JobQueueOptions`. `Elarion:Jobs` keeps
+    `SucceededRetention` and `FailedRetention`. An old key is not read any more.
+  - **Telemetry:** the span of an attempt is `queue job:{name}` of the source `Elarion.Queues`;
+    `JobTelemetry.ActivitySourceName` is gone. `elarion.jobs.started`, `.start_delay` and `.waiting` are gone:
+    `elarion.queues.started`, `.start_delay` and `.waiting` count them by queue.
+  - **Tables:** the migration streams `Elarion.Jobs` and `Elarion.Jobs.Catalog` start again at version 1 with other tables. Let the
+    old build finish its jobs, then drop `elarion_jobs`, `elarion_job_workers`, `elarion_job_schedules`, `elarion_job_once`,
+    `elarion_job_queue_pauses`, `elarion_job_queue_holds` and `elarion_jobs_schema_history` (under a store per tenant in every tenant's store, and those
+    that begin with `elarion_catalog_job` in the catalog) before the new build starts.
+  - **Attempts:** a postponed start does not count in `JobInfo.Attempts` and `IJobContext.Attempt`, and
+    `IJobContext.Attempt` starts at 1 again after an operator's retry.
 - **Integration events are delivered as durable jobs, one per consumer** (`Elarion.Jobs`, `Elarion.Abstractions`,
   `Elarion.Generators`, `Elarion.Messaging.InMemory`, spec 0104, ADR-0232) **[BREAKING]**. A host that references
   `Elarion.Jobs` has a durable `IIntegrationEventBus` without registering one: a publish writes one job per consumer in the
@@ -1691,7 +1708,7 @@ minor releases may include breaking changes.
     530 ms), and on the machine of the measurements one node delivers 3,628 to 3,675 events per second to a
     transactional consumer instead of 700 to 723, ten nodes 6,541 to 6,691 instead of 1,939 to 2,261.
   - **Places of their own:** a node runs ten deliveries at once beside its other jobs;
-    `Elarion:Jobs:Queues:events:PerNode` sets another number.
+    `Elarion:Queues:ByName:events:PerNode` sets another number.
   - **Events are durable on SQLite too.**
   - **`[ConsumeEvent(Name = …, Aliases = …)]`** names a consumer of integration events. A waiting delivery finds its
     consumer by this name, so name a consumer, or list its former name, before you rename or move its class
@@ -2708,10 +2725,10 @@ minor releases may include breaking changes.
   `SELECT count(*) FROM elarion_outbox_messages WHERE processed_on_utc IS NULL` answers `0`: a row that is left is
   delivered by nothing afterwards. Then reference `Elarion.Jobs` in place of `Elarion.Messaging.Outbox` and remove
   `AddElarionOutbox` with its options and the section `Outbox`. Write instead:
-  - `RunDeliveryWorker = false`: `Elarion:Jobs:RunWorker` set to `false`, or `Elarion:Jobs:Queues:events:PerNode` set to
+  - `RunDeliveryWorker = false`: `Elarion:Queues:RunWorker` set to `false`, or `Elarion:Queues:ByName:events:PerNode` set to
     `0` for the deliveries alone.
   - The attempts and delays of the options: those of jobs.
-  - The instruments `messaging.delivery.count` and `messaging.delivery.duration`: those of the meter `Elarion.Jobs`.
+  - The instruments `messaging.delivery.count` and `messaging.delivery.duration`: those of the meters `Elarion.Jobs` and `Elarion.Queues`.
 
   Drop `elarion_outbox_messages` and `elarion_outbox_schema_history` when no older version runs any more.
 - **BREAKING: `[ScheduledJob]` and the in-memory scheduler** (`Elarion.Abstractions`, `Elarion`,
@@ -2742,8 +2759,8 @@ minor releases may include breaking changes.
   | `[Resilient]` on the method | `[Job(Retry = …)]`: each retry is a later run |
   | `IScheduledJobContext` | `IJobContext`; the planned time is `PlannedFor` |
   | `IJobSchedulerInspector.GetSnapshot`, `CancelRunAsync`, the job references | `ISchedules` (`ListAsync`, `PauseAsync`, `ResumeAsync`, `RunNowAsync`) and `IJobs` for the runs |
-  | `Scheduler:Enabled = false` on a node | `Elarion:Jobs:RunWorker = false`; a node timer has its own `Enabled` |
-  | `Scheduler:MaxConcurrentExecutions` | `Elarion:Jobs:MaxConcurrentJobs`, or a queue's limit |
+  | `Scheduler:Enabled = false` on a node | `Elarion:Queues:RunWorker = false`; a node timer has its own `Enabled` |
+  | `Scheduler:MaxConcurrentExecutions` | `Elarion:Queues:MaxConcurrency`, or a queue's limit |
   | polling a table for work every few seconds | a `[Job]` enqueued by whoever writes the row |
   | `InitialDelay` alone, once after the start | a hosted service |
   | a loop with one transaction per row (`RunEachInTransactionAsync`) | a job per row with `[JobKey]` and `WhenWaiting.Keep`, or `[NoTransaction]` on the job that keeps the loop |
@@ -2753,7 +2770,7 @@ minor releases may include breaking changes.
   and its command has no required member. A schedule needs the job store, which a host with a SQL database and
   `Elarion.Jobs` has; a host without a database keeps node timers only. To upgrade: remove the package reference and
   the call `AddElarionPostgreSqlSchedulerClaims()`, and remove `SchedulerTelemetry` from the OpenTelemetry
-  registration (add `JobTelemetry` and `NodeTimerTelemetry`). The table `elarion_scheduler_claims` and its history
+  registration (add `JobTelemetry`, `QueueTelemetry` and `NodeTimerTelemetry`). The table `elarion_scheduler_claims` and its history
   table `elarion_scheduler_schema_history` are no longer read or written, and no migration drops them; drop them when
   the last node runs the new version. In `elarion-composition.json`, still format 1, `jobs` now lists every durable
   job, where it listed the scheduled methods, and the new `schedules` and `nodeTimers` list the jobs a schedule starts

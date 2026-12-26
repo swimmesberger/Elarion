@@ -27,10 +27,13 @@ public interface IQueueTestSupport {
     /// <param name="scopes">The store's scopes: the application's, or one tenant's under a store per tenant.</param>
     /// <param name="maxCalls">How many calls it makes before it gives up on a message that keeps sending itself.</param>
     /// <param name="ct">Cancels the claims and the calls' tokens.</param>
+    /// <param name="only">The names whose messages it runs, or <see langword="null"/> for every name.</param>
+    /// <param name="ended">Told of each call once its end is written.</param>
     /// <exception cref="InvalidOperationException">
     /// The host runs its own worker, which would race the call; or something is still due after <paramref name="maxCalls"/>.
     /// </exception>
-    Task<IReadOnlyList<QueueCallReport>> RunDueAsync(IServiceScopeFactory scopes, int maxCalls, CancellationToken ct);
+    Task<IReadOnlyList<QueueCallReport>> RunDueAsync(IServiceScopeFactory scopes, int maxCalls, CancellationToken ct,
+        IReadOnlyList<string>? only = null, Func<QueueCallReport, Task>? ended = null);
 }
 
 /// <summary>A stored message as <see cref="IQueueTestSupport.ListAsync"/> lists it.</summary>

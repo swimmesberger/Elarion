@@ -16,7 +16,7 @@ namespace Elarion.Testing.Sql;
 /// <remarks>
 /// <para>
 /// The jobs are those of the job store of the package <c>Elarion.Jobs</c>, which the host under test composes; without
-/// it every call throws and says so. The host's own worker must be off (<c>Elarion:Jobs:RunWorker</c> set to
+/// it every call throws and says so. The host's own worker must be off (<c>Elarion:Queues:RunWorker</c> set to
 /// <see langword="false"/>), or it would race the test for the jobs.
 /// </para>
 /// <para>
@@ -98,7 +98,7 @@ public sealed class ElarionTestJobs {
 
     /// <summary>
     /// Runs the due jobs on the calling test until none is due, one at a time in the order the job worker's claim takes
-    /// them: the queue of the highest priority that has a due job first (<c>JobQueueOptions.Priority</c>, spec 0084), and
+    /// them: the queue of the highest priority that has a due job first (<c>QueueOptions.Priority</c>, spec 0084), and
     /// inside it, and between queues of one priority, the job due first. Each runs through the job worker's own claim,
     /// scope, tenant, pipeline and end, and the call returns every attempt with how it ended. A
     /// handler's failure does not throw: it is an attempt with an <see cref="TestJobRun.Error"/>, and its job waits for a

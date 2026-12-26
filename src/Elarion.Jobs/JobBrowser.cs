@@ -1,5 +1,6 @@
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Paging;
+using Elarion.Abstractions.Queues;
 using Elarion.AmbientTenant;
 using Elarion.Jobs.Operations;
 using Elarion.Paging;
@@ -20,75 +21,67 @@ namespace Elarion.Jobs;
 /// page before it (keyset paging), so the first page of a large table costs what it costs in a small one.
 /// </para>
 /// <para>
-/// A filter by state is served by <c>ix_elarion_jobs_state</c> (state, id), version 4 of the job stream, in the same
-/// order. The other parts of a filter narrow the rows that index or the primary key gives.
+/// A filter by state is served by <c>ix_elarion_jobs_state</c> (state, id) in the same order; a job that succeeded is not in
+/// that index, and most jobs did, so the primary key finds a page of them. Whether an open job waits or runs only the queue
+/// knows: the filter takes the running ones from it, which are few. The other parts of a filter narrow the rows.
 /// </para>
 /// </remarks>
-internal sealed class JobBrowser(ISqlSession session, ISqlDatabase database, JobCatalog catalog, IServiceProvider services) {
+internal sealed class JobBrowser(JobCatalog catalog, IServiceProvider services) {
     // Newest first, by the id alone: unique, so a keyset page visits every row once.
     private static readonly SqlSortMap<JobRow> NewestFirst = SqlSortMap<JobRow>
         .CreateBuilder("newest", JobRow.SortBy.Id, SortDirection.Descending)
         .Build();
 
-    /// <summary>The states a retry changes: <see cref="IJobs.RetryAsync"/> refuses every other.</summary>
-    public static readonly string[] Retryable = [JobStates.Failed, JobStates.Interrupted, JobStates.Cancelled];
+    /// <summary>What a retry changes: <see cref="IJobs.RetryAsync"/> refuses every other job.</summary>
+    public static readonly SqlStatement Retryable = SqlStatement.Verbatim(" AND state IN ('failed', 'interrupted', 'cancelled')");
 
     /// <summary>
-    /// The states a cancel changes: <see cref="IJobs.CancelAsync"/> answers every other as already ended, and of a failed or
-    /// interrupted job every one that does not hold up the jobs behind it (<see cref="CancellableOnly"/>).
+    /// What a cancel changes: <see cref="IJobs.CancelAsync"/> answers every other job as already ended. Of the failed and
+    /// interrupted jobs those that hold up the jobs behind them (spec 0104, FR-025).
     /// </summary>
-    public static readonly string[] Cancellable =
-        [JobStates.Waiting, JobStates.Running, JobStates.Failed, JobStates.Interrupted];
-
-    /// <summary>
-    /// Of the <see cref="Cancellable"/> states' jobs those a cancel changes, as more of a <c>WHERE</c> (spec 0104, FR-025).
-    /// </summary>
-    public static readonly SqlStatement CancellableOnly = SqlStatement.Verbatim(
-        " AND (state NOT IN ('failed', 'interrupted') OR order_no > 0)");
+    public static readonly SqlStatement Cancellable = SqlStatement.Verbatim(
+        " AND (state = 'open' OR state IN ('failed', 'interrupted') AND holds_key)");
 
     /// <summary>One page of the jobs that match <paramref name="filter"/>, newest first.</summary>
     /// <exception cref="Elarion.Paging.MalformedCursorException">The request's cursor is not one of this list.</exception>
-    public async Task<Page<JobRow>> ListAsync(JobFilter? filter, IKeysetPageRequest page, int maxSize, CancellationToken ct) {
-        var tenant = TenantLabel.Read(services);
-        await using var store = JobStores.OpenForCaller(services, session, database);
-        return await store.Session.QueryKeysetPageAsync(
-                $"SELECT {JobStatements.Columns} FROM {store.Tables.Jobs} WHERE {Matching(filter, tenant, null)}",
-                page, NewestFirst, null, maxSize, ct)
+    public async Task<(Page<JobRow> Page, JobInfo[] Jobs)> ListAsync(JobFilter? filter, IKeysetPageRequest page, int maxSize,
+        CancellationToken ct) {
+        await using var store = JobStores.OpenForCaller(services);
+        var where = await MatchingAsync(store, filter, ct).ConfigureAwait(false);
+        var found = await store.Session.QueryKeysetPageAsync(
+                $"SELECT {JobTables.Columns} FROM {store.Tables.Jobs} WHERE {where}", page, NewestFirst, null, maxSize, ct)
             .ConfigureAwait(false);
+        return (found, await JobRecords.DescribeAsync(store, catalog, found.Items, ct).ConfigureAwait(false));
     }
 
-    /// <summary>
-    /// The job with <paramref name="id"/>, with its stored command, if the caller sees it, and the state it saved (spec
-    /// 0082), read by a second statement by the primary key: the record leaves the state out, so no list reads it.
-    /// </summary>
-    public async Task<(JobRow Row, string? SavedState)?> FindAsync(Guid id, CancellationToken ct) {
-        await using var store = JobStores.OpenForCaller(services, session, database);
-        if (await SqlJobs.FindAsync(store, id, TenantLabel.Read(services), ct).ConfigureAwait(false) is not { } row)
+    /// <summary>One job with its stored command and the state it saved, or <see langword="null"/> when the caller sees none.</summary>
+    public async Task<(JobInfo Job, string Command, string? SavedState)?> FindAsync(Guid id, CancellationToken ct) {
+        await using var store = JobStores.OpenForCaller(services);
+        if (await JobRecords.FindAsync(store, id, TenantLabel.Read(services), ct).ConfigureAwait(false) is not { } row)
             return null;
 
         var state = await store.Session.QueryValueOrDefaultAsync<string?>(
                 $"SELECT saved_state FROM {store.Tables.Jobs} WHERE id = {id}", ct)
             .ConfigureAwait(false);
-        return (row, state);
+        return ((await JobRecords.DescribeAsync(store, catalog, [row], ct).ConfigureAwait(false))[0], row.Command, state);
     }
 
     /// <summary>
-    /// The ids of at most <paramref name="limit"/> jobs that match <paramref name="filter"/> and are in one of
-    /// <paramref name="states"/> and meet <paramref name="only"/>, newest first, after <paramref name="after"/> when it is set; and whether more match.
+    /// The ids of the jobs that match <paramref name="filter"/> and that a change applies to, newest first, at most
+    /// <paramref name="limit"/>, and whether more match.
     /// </summary>
-    public async Task<(IReadOnlyList<Guid> Ids, bool More)> MatchingAsync(JobFilter filter, string[] states, Guid? after,
-        int limit, CancellationToken ct, SqlStatement? only = null) {
-        var tenant = TenantLabel.Read(services);
-        await using var store = JobStores.OpenForCaller(services, session, database);
+    /// <param name="filter">Which jobs.</param>
+    /// <param name="only">What the change applies to: <see cref="Retryable"/> or <see cref="Cancellable"/>.</param>
+    /// <param name="after">The last id of the call before.</param>
+    /// <param name="limit">The most ids to answer.</param>
+    /// <param name="ct">Cancels the read.</param>
+    public async Task<(IReadOnlyList<Guid> Ids, bool More)> MatchingAsync(JobFilter filter, SqlStatement only, Guid? after,
+        int limit, CancellationToken ct) {
+        await using var store = JobStores.OpenForCaller(services);
+        var where = await MatchingAsync(store, filter, ct).ConfigureAwait(false);
         var seek = after is { } last ? new SqlStatement($" AND id < {last}") : SqlStatement.Empty;
         var ids = await store.Session.QueryValuesAsync<Guid>(
-                $"""
-                 SELECT id FROM {store.Tables.Jobs}
-                 WHERE {Matching(filter, tenant, states)}{only ?? SqlStatement.Empty}{seek}
-                 ORDER BY id DESC
-                 LIMIT {limit + 1}
-                 """,
-                ct)
+                $"SELECT id FROM {store.Tables.Jobs} WHERE {where}{only}{seek} ORDER BY id DESC LIMIT {limit + 1}", ct)
             .ConfigureAwait(false);
         var more = ids.Count > limit;
         if (more) ids.RemoveRange(limit, ids.Count - limit);
@@ -96,29 +89,32 @@ internal sealed class JobBrowser(ISqlSession session, ISqlDatabase database, Job
     }
 
     // The condition of a filter: the caller's label first, as every call of IJobs adds it (FR-012), then each part the
-    // filter sets. A state outside the states a change takes matches nothing.
-    private SqlStatement Matching(JobFilter? filter, string? tenant, string[]? states) {
-        var where = new SqlStatement($"1 = 1{TenantLabel.Matches(tenant)}");
-        if (states is not null) {
-            string[] taken = filter?.State is { } only
-                ? states.Contains(JobStates.Of(only)) ? [JobStates.Of(only)] : []
-                : states;
-            where += taken.Length == 0
-                ? SqlStatement.Verbatim(" AND 1 = 0")
-                : taken.Length == 1
-                    ? new SqlStatement($" AND state = {taken[0]}")
-                    : new SqlStatement($" AND state IN {taken}");
-        }
-        else if (filter?.State is { } state) {
-            where += new SqlStatement($" AND state = {JobStates.Of(state)}");
-        }
-
+    // filter sets.
+    private async Task<SqlStatement> MatchingAsync(JobStoreCall store, JobFilter? filter, CancellationToken ct) {
+        var where = new SqlStatement($"1 = 1{TenantLabel.Matches(TenantLabel.Read(services))}");
         if (filter is null) return where;
+
+        if (filter.State is { } state) {
+            where += new SqlStatement($" AND state = {JobStates.Of(state)}");
+            if (state is JobState.Waiting or JobState.Running) {
+                Guid[] running = [
+                    .. (await store.Queue.ListAsync(new MessageFilter {
+                        NamePrefix = JobMessages.Prefix, States = [MessageState.Running], Limit = int.MaxValue
+                    }, ct).ConfigureAwait(false)).Select(static message => message.Id)
+                ];
+                where += (state, running.Length) switch {
+                    (JobState.Running, 0) => SqlStatement.Verbatim(" AND 1 = 0"),
+                    (JobState.Running, _) => new SqlStatement($" AND id IN {running}"),
+                    (_, 0) => SqlStatement.Empty,
+                    _ => new SqlStatement($" AND id NOT IN {running}")
+                };
+            }
+        }
 
         if (filter.Name is { } name) {
             // A job's name finds its jobs under its former names too, as ISchedules finds a schedule by either.
             catalog.TryGetByName(name, out var descriptor);
-            var names = JobStatements.NamesOf(descriptor, name);
+            var names = JobRecords.NamesOf(descriptor, name);
             where += names.Count == 1
                 ? new SqlStatement($" AND name = {name}")
                 : new SqlStatement($" AND name IN {names}");

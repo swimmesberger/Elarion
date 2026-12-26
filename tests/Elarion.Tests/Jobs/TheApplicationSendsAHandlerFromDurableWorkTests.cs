@@ -62,7 +62,7 @@ public abstract class TheApplicationSendsAHandlerFromDurableWorkTests(IJobStoreF
             return Result.Success();
         });
 
-        await host.Worker.StartDueSchedulesAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), Ct);
+        await JobDrain.StartSchedulesAsync(host.Services);
         await DrainAsync(host);
 
         Script.CallsOf(ScheduledJob.Scheduled).Should().ContainSingle().Which.PlannedFor.Should().NotBeNull(
@@ -106,7 +106,7 @@ public abstract class TheApplicationSendsAHandlerFromDurableWorkTests(IJobStoreF
     }
 
     private static Task DrainAsync(JobTestHost host) {
-        return host.Worker.DrainAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+        return JobDrain.RunAsync(host.Services);
     }
 
     private static string Answer(Result<string> result) {

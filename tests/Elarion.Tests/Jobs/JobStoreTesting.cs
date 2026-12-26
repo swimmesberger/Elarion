@@ -7,6 +7,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Resilience;
 using Elarion.Jobs;
 using Microsoft.Extensions.Hosting;
@@ -36,20 +37,6 @@ public interface IJobStoreFixture {
     JobTestHost CreatePeer(JobTestHost host, Action<IServiceCollection>? configure = null);
 }
 
-/// <summary>The lease timings of the tests: short, so a takeover is a matter of seconds, never of fixed sleeps.</summary>
-internal static class TestTimings {
-    public static readonly JobTimings Short = new() {
-        RenewInterval = TimeSpan.FromMilliseconds(150),
-        LeaseDuration = TimeSpan.FromSeconds(1.5),
-        SuspectWait = TimeSpan.FromSeconds(1),
-        LongTransaction = TimeSpan.FromSeconds(30),
-        UnknownCheckInterval = TimeSpan.FromMinutes(5),
-        Overdue = TimeSpan.FromMinutes(1),
-        PurgeInterval = TimeSpan.FromHours(1),
-        EndRetryDelay = TimeSpan.FromMilliseconds(50)
-    };
-}
-
 /// <summary>The registrations every job-store host gets: the store, the test jobs, short timings.</summary>
 internal static class JobStoreRegistration {
     public const string QuickRetry = "jobs-test-quick";
@@ -61,7 +48,6 @@ internal static class JobStoreRegistration {
     public static void Add(IServiceCollection services, StoreHost kind, JobScript script, bool runWorker = true) {
         services.AddSingleton(script);
         services.AddSingleton(new JobHostKind(kind));
-        services.AddSingleton(TestTimings.Short);
         services.AddSingleton(new ResiliencePolicyMetadataRegistration {
             Metadata = new ResiliencePolicyMetadata {
                 Name = QuickRetry,
@@ -84,11 +70,13 @@ internal static class JobStoreRegistration {
         var logs = new JobLogs();
         services.AddSingleton(logs);
         services.AddSingleton<ILoggerProvider>(logs);
-        services.AddElarionJobs(configure: options => {
+        services.AddElarionQueues(configure: options => {
             options.PollingInterval = TimeSpan.FromMilliseconds(50);
+            options.LeaseDuration = TimeSpan.FromSeconds(2);
             options.ShutdownGrace = TimeSpan.FromSeconds(5);
             options.RunWorker = runWorker;
         });
+        services.AddElarionJobs();
         TestJobs.AddAll(services);
         // The states the test jobs save (spec 0082), as an application contributes its context.
         services.ConfigureElarionJson(static options => options.TypeInfoResolvers.Add(JobStateJsonContext.Default));
@@ -185,7 +173,9 @@ public sealed class JobTestHost : IAsyncDisposable {
 
     public IServiceProvider Services => _view.Services;
 
-    internal JobWorker Worker => Services.GetRequiredService<JobWorker>();
+    internal QueueWorker Worker => Services.GetRequiredService<QueueWorker>();
+
+    internal JobUpkeep Upkeep => Services.GetRequiredService<JobUpkeep>();
 
     public JobLogs Logs => Services.GetRequiredService<JobLogs>();
 
@@ -212,7 +202,7 @@ public sealed class JobTestHost : IAsyncDisposable {
     }
 
     private List<IHostedService> Workers() {
-        IHostedService?[] workers = [Worker, Services.GetService<QueueWorker>(), Services.GetService<WorkflowUpkeep>()];
+        IHostedService?[] workers = [Worker, Upkeep, Services.GetService<WorkflowUpkeep>()];
         return [.. workers.OfType<IHostedService>()];
     }
 
@@ -220,7 +210,6 @@ public sealed class JobTestHost : IAsyncDisposable {
     public void Crash() {
         _crashed = true;
         Worker.Crash();
-        Services.GetService<QueueWorker>()?.Crash();
     }
 
     /// <summary>Enqueues on a scope of its own, outside a unit of work.</summary>
@@ -741,7 +730,7 @@ internal static class TestJobs {
             if (!transactional) return handler;
 
             return new TransactionDecorator<TCommand, Result>(
-                new JobCompletionDecorator<TCommand, Result>(handler, sp.GetService<IJobContext>()),
+                new MessageCompletionDecorator<TCommand, Result>(handler, sp.GetService<IMessageContext>()),
                 sp.GetRequiredService<IUnitOfWork>(),
                 sp.GetServices<IUnitOfWorkFailureTranslator>(),
                 sp.GetServices<IConcurrencyFailureClassifier>(),

@@ -74,7 +74,7 @@ public sealed class JobAttribute : Attribute {
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A queue's priority (<c>Elarion:Jobs:Queues:{name}:Priority</c>) puts it ahead of the queues below: a node offers
+    /// A queue's priority (<c>Elarion:Queues:ByName:{name}:Priority</c>) puts it ahead of the queues below: a node offers
     /// its free places to the higher queue first, and a queue below gets a place only when the queues above have no due
     /// job they may start. Under a steady load in the higher queue the lower one waits for as long as that load lasts. A
     /// <c>PerNode</c> limit on the higher queue below the node's places keeps the remaining places for the queues below.

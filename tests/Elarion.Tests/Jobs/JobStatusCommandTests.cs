@@ -80,7 +80,7 @@ public abstract class JobStatusCommandTests(IJobStoreFixture fixture) : JobStore
         var (host, services) = await CommandHostAsync();
         var until = new DateTimeOffset(DateTime.UtcNow.Year + 1, 1, 1, 6, 0, 0, TimeSpan.Zero);
         await host.ExecuteAsync(
-            $"INSERT INTO elarion_job_queue_holds (queue, held_until, reason) VALUES ({"reports"}, {until}, {"The service is busy."})");
+            $"INSERT INTO elarion_queue_states (queue, held_until, hold_reason) VALUES ({"reports"}, {until}, {"The service is busy."})");
 
         var text = await RunAsync(services, "status");
         var json = await RunAsync(services, "status", "--json");
@@ -192,7 +192,6 @@ public abstract class JobStatusCommandTests(IJobStoreFixture fixture) : JobStore
         var (host, services) = await CommandHostAsync();
         // As on a database the job stream never ran on; the once-keys first, whose key refers to the jobs.
         await host.ExecuteAsync($"DROP TABLE elarion_job_once");
-        await host.ExecuteAsync($"DROP TABLE elarion_job_queue_pauses");
         await host.ExecuteAsync($"DROP TABLE elarion_jobs");
         await host.ExecuteAsync($"DROP TABLE elarion_jobs_schema_history");
 
@@ -270,9 +269,9 @@ public abstract class JobStatusCommandTests(IJobStoreFixture fixture) : JobStore
     }
 
     private static async Task<(long Workers, long Schedules, long Waiting, long Jobs)> SnapshotAsync(JobTestHost host) {
-        return (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_job_workers"),
+        return (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_workers"),
             await host.ValueAsync<long>($"SELECT count(*) FROM elarion_job_schedules"),
-            await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"waiting"}"),
+            await host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_messages WHERE state = {"waiting"}"),
             await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs"));
     }
 
@@ -298,21 +297,14 @@ public abstract class JobStatusCommandTests(IJobStoreFixture fixture) : JobStore
     }
 
     // Stores jobs of a queue in a state as a node leaves them, each due when it was enqueued.
-    private static async Task StoreAsync(JobTestHost host, string queue, string state, DateTimeOffset due, int count,
+    private static Task StoreAsync(JobTestHost host, string queue, string state, DateTimeOffset due, int count,
         string name = "test.plain") {
         var command = JsonSerializer.Serialize(new PlainJob("stored"), TestJobsJsonContext.Default.PlainJob);
-        var attempt = state == "waiting" ? 0 : 1;
-        for (var index = 0; index < count; index++) {
-            var enqueued = due.AddSeconds(index);
-            DateTimeOffset? ended = state is "waiting" or "running" ? null : enqueued;
-            await host.ExecuteAsync(
-                $"""
-                 INSERT INTO elarion_jobs (id, name, job_key, queue, command, state, single_waiting, due_on_utc, attempt,
-                     failures, losses, cancel_requested, enqueued_on_utc, ended_on_utc)
-                 VALUES ({Guid.CreateVersion7()}, {name}, NULL, {queue}, {command}, {state}, {false}, {enqueued}, {attempt},
-                     0, 0, {false}, {enqueued}, {ended})
-                 """);
-        }
+        return StoredJobs.AddAsync(host, [
+            .. Enumerable.Range(0, count).Select(index => new StoredJob(Guid.CreateVersion7(), state, due.AddSeconds(index)) {
+                Name = name, Queue = queue, Command = command
+            })
+        ]);
     }
 
     internal sealed class CommandEnvironment : IHostEnvironment {
@@ -355,13 +347,8 @@ public sealed class JobStatusTenantStoreCommandTests(SqliteMigrationsFixture fix
             await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
             await host.Stores.ProvisionAsync("globex", cancellationToken: Ct);
             await using var scope = host.Enter("acme");
-            await scope.ServiceProvider.GetRequiredService<ISqlSession>().ExecuteAsync(
-                $"""
-                 INSERT INTO elarion_jobs (id, name, job_key, queue, command, state, single_waiting, due_on_utc, attempt,
-                     failures, losses, cancel_requested, enqueued_on_utc, tenant_id)
-                 VALUES ({Guid.CreateVersion7()}, {"reports.build"}, NULL, {"default"}, {"{}"}, {"waiting"}, {false},
-                     {DateTimeOffset.UtcNow}, 0, 0, 0, {false}, {DateTimeOffset.UtcNow}, {"acme"})
-                 """, Ct);
+            await StoredJobs.AddAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(),
+                new StoredJob(Guid.CreateVersion7(), "waiting", DateTimeOffset.UtcNow) { Name = "reports.build", TenantId = "acme" });
         }
 
         var all = await JobStatusCommandTests.RunAsync(services, "status");

@@ -8,8 +8,8 @@ using Microsoft.Extensions.Logging;
 namespace Elarion.Jobs;
 
 /// <summary>
-/// The columns of a job that its client event carries (spec 0082, FR-029, FR-043): never the key, the last error, the
-/// command or the saved state. A statement that changes jobs returns them when it has no row of the job in hand.
+/// The columns of a job that its end needs beside those it writes: what its client event carries (spec 0082, FR-029,
+/// FR-043), never the key, the last error, the command or the saved state, and who waits for it.
 /// </summary>
 [SqlRecord("elarion_jobs")]
 internal sealed partial record JobChangeRow {
@@ -20,11 +20,15 @@ internal sealed partial record JobChangeRow {
 
     public required string Queue { get; init; }
 
-    public required string State { get; init; }
-
-    public required int Attempt { get; init; }
+    public required int Attempts { get; init; }
 
     public string? TenantId { get; init; }
+
+    public Guid? ParentId { get; init; }
+
+    public DateTimeOffset? PlannedFor { get; init; }
+
+    public string? ScheduleName { get; init; }
 
     public int? ProgressPercent { get; init; }
 
@@ -33,8 +37,6 @@ internal sealed partial record JobChangeRow {
     public DateTimeOffset? ProgressOnUtc { get; init; }
 
     public DateTimeOffset? EndedOnUtc { get; init; }
-
-    public bool Postponed { get; init; }
 
     /// <summary>The columns, for a <c>SELECT</c> or a <c>RETURNING</c>.</summary>
     public static readonly SqlStatement Columns = SqlStatement.Verbatim(JobChangeRowSqlMapper.Columns.All);
@@ -47,8 +49,8 @@ internal sealed partial record JobChangeRow {
 /// <param name="Id">The job's id.</param>
 /// <param name="Name">Its stored name.</param>
 /// <param name="Queue">Its queue.</param>
-/// <param name="State">Its state as the store writes it (<see cref="JobStates"/>).</param>
-/// <param name="Attempt">How often a worker started it.</param>
+/// <param name="State">Its state.</param>
+/// <param name="Attempts">How often a worker started it.</param>
 /// <param name="Progress">Its latest progress report, or <see langword="null"/>.</param>
 /// <param name="EndedAt">When it ended, or <see langword="null"/> while it waits or runs.</param>
 /// <param name="Tenant">The tenant it is published for, or <see langword="null"/> for none.</param>
@@ -58,45 +60,25 @@ internal sealed record JobChange(
     Guid Id,
     string Name,
     string Queue,
-    string State,
-    int Attempt,
+    JobState State,
+    int Attempts,
     JobProgressValue? Progress,
     DateTimeOffset? EndedAt,
     string? Tenant,
     bool NoTenant,
     bool Postponed = false) {
-    /// <summary>The change <paramref name="row"/> stands for, of the store <paramref name="storeKey"/>.</summary>
-    public static JobChange Of(JobRow row, string storeKey) {
+    /// <summary>A job that waits from now on, of the store <paramref name="storeKey"/>.</summary>
+    public static JobChange Waiting(JobRow row, string storeKey) {
         var (tenant, noTenant) = Audience(storeKey, row.TenantId);
-        return new JobChange(row.Id, row.Name, row.Queue, row.State, row.Attempt, ProgressOf(row.ProgressPercent,
-            row.ProgressText, row.ProgressOnUtc), row.EndedOnUtc, tenant, noTenant,
-            row.Postponed && row.State == JobStates.Waiting);
+        return new JobChange(row.Id, row.Name, row.Queue, JobState.Waiting, row.Attempts, ProgressOf(row.ProgressPercent,
+            row.ProgressText, row.ProgressOnUtc), null, tenant, noTenant);
     }
 
-    /// <summary>The change <paramref name="row"/> stands for, of the store <paramref name="storeKey"/>.</summary>
-    public static JobChange Of(JobChangeRow row, string storeKey) {
+    /// <summary>The job of <paramref name="row"/> in the state it has now.</summary>
+    public static JobChange Of(JobChangeRow row, JobState state, string storeKey) {
         var (tenant, noTenant) = Audience(storeKey, row.TenantId);
-        return new JobChange(row.Id, row.Name, row.Queue, row.State, row.Attempt, ProgressOf(row.ProgressPercent,
-            row.ProgressText, row.ProgressOnUtc), row.EndedOnUtc, tenant, noTenant,
-            row.Postponed && row.State == JobStates.Waiting);
-    }
-
-    /// <summary>
-    /// The change of a running <paramref name="job"/> whose attempt ended as <paramref name="state"/> at
-    /// <paramref name="now"/>, as <see cref="JobRules.EndAsync"/> wrote it: a job that waits again under <c>Keep</c>,
-    /// <c>Replace</c> or <c>Merge</c> takes the current name <paramref name="current"/>; a report the throttle held back
-    /// (<paramref name="progress"/>) is the job's progress; <paramref name="postponed"/> says that the end postponed it.
-    /// </summary>
-    public static JobChange Ended(JobRow job, string state, string storeKey, DateTimeOffset now, string current,
-        JobProgressValue? progress, bool postponed = false) {
-        var waits = state == JobStates.Waiting;
-        return Of(job, storeKey) with {
-            Name = waits && job.SingleWaiting ? current : job.Name,
-            State = state,
-            EndedAt = waits ? null : now,
-            Postponed = waits && postponed,
-            Progress = progress ?? ProgressOf(job.ProgressPercent, job.ProgressText, job.ProgressOnUtc)
-        };
+        return new JobChange(row.Id, row.Name, row.Queue, state, row.Attempts, ProgressOf(row.ProgressPercent,
+            row.ProgressText, row.ProgressOnUtc), row.EndedOnUtc, tenant, noTenant);
     }
 
     /// <summary>
@@ -117,8 +99,8 @@ internal sealed record JobChange(
             Id = Id,
             Name = Name,
             Queue = Queue,
-            State = JobStates.Parse(State),
-            Attempts = Attempt,
+            State = State,
+            Attempts = Attempts,
             Progress = Progress is { } p
                 ? new JobProgress { Percent = p.Percent, Text = p.Text, ReportedAt = p.ReportedAt }
                 : null,
@@ -161,22 +143,4 @@ internal sealed class JobChangeFeed(IServiceProvider services, TimeProvider time
 
     /// <inheritdoc />
     protected override JobChanged ToEvent(JobChange change) => change.ToEvent();
-
-    /// <summary>
-    /// Hands <paramref name="change"/> to the feed of <paramref name="services"/> once the transaction of
-    /// <paramref name="session"/> committed, or now outside one. A transaction that rolls back, also to a savepoint before
-    /// the change, publishes nothing; so does one the store cannot follow.
-    /// </summary>
-    public static void AfterCommit(ISqlSession session, IServiceProvider services, JobChange change) {
-        if (services.GetService(typeof(JobChangeFeed)) is not JobChangeFeed { IsActive: true } feed) return;
-
-        if (session.CurrentTransaction is null) {
-            feed.Changed(change);
-            return;
-        }
-
-        if (services.GetService(typeof(ISqlSessionEnlistment)) is ISqlSessionEnlistment enlistment
-            && services.GetService(typeof(JobsCommitted)) is JobsCommitted committed)
-            committed.AddChange(enlistment, change);
-    }
 }

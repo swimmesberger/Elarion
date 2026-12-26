@@ -21,7 +21,7 @@ internal sealed class EventJobs : IJobDescriptorSource {
     public const string Queue = "events";
 
     /// <summary>How many deliveries a node runs at once unless the options of the queue say otherwise.</summary>
-    public const int DefaultPerNode = 10;
+    public const int OwnPlaces = 10;
 
     private static readonly EventConsumerJob[] None = [];
 

@@ -5,6 +5,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Workflows;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Elarion.Tests.Services;
@@ -106,7 +107,7 @@ public abstract class WorkflowTelemetryTests(IJobStoreFixture fixture) : JobStor
 
     [Fact]
     public async Task Spec0083_FR048_AStepThatRunsAsAJob_IsASpanForItsEnqueueAndOneForItsAnswer_AndItsJobJoinsTheTrace() {
-        using var spans = new ActivityCollector(WorkflowTelemetry.ActivitySourceName, JobTelemetry.ActivitySourceName);
+        using var spans = new ActivityCollector(WorkflowTelemetry.ActivitySourceName, QueueTelemetry.ActivitySourceName);
         var host = await DrainedHostAsync();
         var tag = Tag();
         WorkflowScripts.On(tag, static async (input, run) => {
@@ -128,7 +129,7 @@ public abstract class WorkflowTelemetryTests(IJobStoreFixture fixture) : JobStor
         jobSpans.Should().OnlyContain(a => a.TraceId == trace && Equals(a.GetTag(WorkflowTelemetry.StepTag), "build"));
         // The collector hears every test that runs at the same time, and the variant of this class on the other store
         // runs the same step job: the span of this test's job is the one in its trace.
-        var stepJob = spans.Activities.Should().ContainSingle(a => a.DisplayName == $"job {WorkflowTestRegistration.StepJob}"
+        var stepJob = spans.Activities.Should().ContainSingle(a => a.DisplayName == $"queue job:{WorkflowTestRegistration.StepJob}"
                                                                    && a.TraceId == trace,
             "the step's job was enqueued under the step's span").Which;
         stepJob.ParentSpanId.Should().Be(jobSpans[0].SpanId);
@@ -240,7 +241,7 @@ public abstract class WorkflowTelemetryTests(IJobStoreFixture fixture) : JobStor
             services.AddSingleton(PlainJobNamed(_name));
         });
         var plain = await HostAsync(configure: services => {
-            services.RemoveAll<JobWorker>();
+            services.RemoveAll<QueueWorker>();
             services.AddSingleton(PlainJobNamed(_name));
         });
 
@@ -252,9 +253,7 @@ public abstract class WorkflowTelemetryTests(IJobStoreFixture fixture) : JobStor
         await plain.EnqueueAsync(new NamedPlainJob());
         await DrainAsync(first);
         await DrainAsync(second);
-        (await plain.Services.GetRequiredService<IJobTestSupport>()
-                .RunDueAsync(plain.Services.GetRequiredService<IServiceScopeFactory>(), 10, Ct))
-            .Should().ContainSingle("the host without workflows ran its job");
+        (await JobDrain.RunAsync(plain.Services)).Should().ContainSingle("the host without workflows ran its job");
 
         Outcomes(meters, "elarion.workflows.runs.ended").Should().Equal(["succeeded"],
             "the first host's run ended once; the jobs of its name on the other hosts are no runs");

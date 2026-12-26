@@ -46,6 +46,8 @@ public sealed class QueueTestHost(StoreTestHost host) : IAsyncDisposable {
     public QueueScript Script => host.Services.GetRequiredService<QueueScript>();
     private QueueWorker Worker => host.Services.GetRequiredService<QueueWorker>();
 
+    public IReadOnlyCollection<Guid> WorkerIds => [.. Worker.WorkerIds.Values];
+
     public async Task StartWorkerAsync() {
         await Worker.StartAsync(Ct);
         _started = true;

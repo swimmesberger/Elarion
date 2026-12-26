@@ -123,14 +123,14 @@ consumer. A delivery finds its consumer by a stored name, so read
 ### Places of their own
 
 Deliveries wait in the queue `events`. Each node runs ten of them at once, in places of their own: they take none of the
-places for other jobs (`MaxConcurrentJobs`), and long jobs never keep an event waiting. `PerNode` of the queue sets
+places for other jobs (`MaxConcurrency`), and long jobs never keep an event waiting. `PerNode` of the queue sets
 another number:
 
 ```json title="appsettings.json"
 {
   "Elarion": {
-    "Jobs": {
-      "Queues": { "events": { "PerNode": 20 } }
+    "Queues": {
+      "ByName": { "events": { "PerNode": 20 } }
     }
   }
 }
@@ -141,7 +141,7 @@ A consumer that works for minutes keeps one of these places for that long. Let i
 
 ### Where deliveries run
 
-Every node that runs the job worker delivers events. A node that should only publish sets `Elarion:Jobs:RunWorker` to
+Every node that runs the job worker delivers events. A node that should only publish sets `Elarion:Queues:RunWorker` to
 `false`; it then runs no jobs at all. To keep a node out of the deliveries alone, set `PerNode` of the queue `events`
 to `0` there. On PostgreSQL such a node wakes the others after its commit, so the event does not wait for their next poll.
 
@@ -154,7 +154,7 @@ A delivery runs inside the [tenant](/docs/capabilities/multi-tenancy) of the pub
 
 ### Tracing across the commit
 
-A delivery is an attempt of a job, so it is a span of the source `Elarion.Jobs` under the trace that published the event,
+A delivery is an attempt of a job, so it is a span of the source `Elarion.Queues` under the trace that published the event,
 also on another node or after a restart, and the [instruments of the jobs](/docs/capabilities/jobs#telemetry) count,
 time and retry it under the consumer's name. The meter `Elarion.Messaging` counts the publish and each call of a consumer.
 See [Telemetry](/docs/capabilities/telemetry).
@@ -173,7 +173,7 @@ they are.
 
    Groups that used up their attempts stay in the count. Look at them and decide what to do with each.
 2. Reference `Elarion.Jobs` in place of `Elarion.Messaging.Outbox`, and remove the call of `AddElarionOutbox` with its
-   options. `RunDeliveryWorker = false` becomes `Elarion:Jobs:RunWorker` set to `false`.
+   options. `RunDeliveryWorker = false` becomes `Elarion:Queues:RunWorker` set to `false`.
 3. A host that called `AddElarionInMemoryEventBus()` beside the outbox for the domain plane calls
    `AddElarionDomainEventBus()` now. The in-memory call would take the integration events too.
 4. Drop the two tables when no older version runs any more:

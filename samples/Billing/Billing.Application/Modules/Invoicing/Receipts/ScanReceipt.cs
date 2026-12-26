@@ -15,7 +15,7 @@ namespace Billing.Application.Modules.Invoicing.Receipts;
 /// <para>
 /// <b>Why queues of their own.</b> Reading is slow and CPU-bound. In the default queue a burst of scans would take every
 /// place of a node and hold up the invoice mails behind them. The host's configuration
-/// (<c>Elarion:Jobs:Queues</c> in appsettings.json) gives the premium queue a priority, so a node offers a free place
+/// (<c>Elarion:Queues:ByName</c> in appsettings.json) gives the premium queue a priority, so a node offers a free place
 /// to a premium scan first, and limits both queues per node, so scans never take every place. With the sample's
 /// settings a node of eight places runs at most three premium and two free scans at once, and the mails, the reminders
 /// and the exports keep the other places. A free scan starts only when no premium scan is due or the premium queue is at

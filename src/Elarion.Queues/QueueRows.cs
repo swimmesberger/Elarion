@@ -60,10 +60,11 @@ internal sealed partial record MessageRow {
     }
 
     /// <summary>The end of the message, as it was read.</summary>
-    public MessageEnd ToEnd(MessageOutcome outcome, AppError? error) {
+    public MessageEnd ToEnd(MessageOutcome outcome, AppError? error, object? request = null) {
         return new MessageEnd {
-            Id = Id, Name = Name, Queue = Queue, Key = Key, Outcome = outcome, Attempts = Attempt, StartedAt = StartedOnUtc,
-            Error = error ?? StoredError.Read(Error), Postponement = Postponement
+            Id = Id, Name = Name, Queue = Queue, Key = Key, Outcome = outcome, Attempts = Attempt, DueAt = DueOnUtc,
+            StartedAt = StartedOnUtc,
+            Error = error ?? StoredError.Read(Error), Postponement = Postponement, Request = request
         };
     }
 

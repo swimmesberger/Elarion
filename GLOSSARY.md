@@ -643,13 +643,14 @@ _Avoid_: single-homed flag, clustering, distribution mode
 
 **Job**:
 A command whose handler declares `[Job("name")]`, stored in the caller's unit of work and run later by a worker of any
-node, whoever enqueued it: a command, a schedule or an operator (ADR-0221). Its handler is no operation unless it also
+node, whoever enqueued it: a command, a schedule or an operator (ADR-0221). It is a message of a queue and a record with
+the same id, which keeps what people see of it (ADR-0268). Its handler is no operation unless it also
 carries `[Operation]`, which lets callers run it now (ADR-0245).
 _Avoid_: task, background job, message, ticker
 
 **Worker lease**:
-The row one running process renews to show that it lives; its jobs go to others when the renewal stops. A job has no
-lease of its own: its attempt number keeps a worker that was given up from finishing it.
+The row one running process renews to show that it lives; its messages go to others when the renewal stops. A message has
+no lease of its own: the worker and the attempt it was claimed with keep a worker that was given up from finishing it.
 _Avoid_: heartbeat, visibility timeout, job lease
 
 **Job across tenants**:
@@ -679,25 +680,19 @@ well: the `Queue` of its `[Job]` (`"default"` otherwise), or one of its `OtherQu
 no node starts anything of a paused queue until it is resumed, while sends are accepted.
 _Avoid_: topic, channel, lane
 
-**Shared claim**:
-A worker's claim of due jobs that runs beside the claims of other nodes, used where the jobs due first have no key and
-their queues no limit across nodes. An **exclusive claim** runs alone in its store, because it checks a key or such a
-limit, or does more than start due jobs (ADR-0260).
-_Avoid_: lock-free claim (it takes the store's lock, shared), parallel claim
-
 **Blocked job**:
 A job that waits behind an earlier one of its key, whose jobs run in order (`[JobKey(…, InOrder = true)]`), and is not due
 until that one gives its place up: when it succeeds, is cancelled or is skipped (`JobInfo.Blocked`, ADR-0260).
 _Avoid_: pending job, stuck job, queued job
 
 **Queue priority**:
-A whole number in the configuration of a queue (`Elarion:Jobs:Queues:{name}:Priority`, `0` when unset). A node offers
+A whole number in the configuration of a queue (`Elarion:Queues:ByName:{name}:Priority`, `0` when unset). A node offers
 its free places to the queue of the highest priority first; a queue below gets what the queues above did not take.
 It belongs to the queue, never to a single job.
 _Avoid_: job priority, weight (which shares places among queues of one priority), share
 
 **Queue weight**:
-A whole number in the configuration of a queue (`Elarion:Jobs:Queues:{name}:Weight`, `1` when unset). The queues of one
+A whole number in the configuration of a queue (`Elarion:Queues:ByName:{name}:Weight`, `1` when unset). The queues of one
 priority share the jobs a node starts in proportion to their weights while they have due work; a queue alone takes every
 place. It counts starts, not running time, and belongs to the queue, never to a single job (ADR-0253).
 _Avoid_: share, quota, tier priority, job weight

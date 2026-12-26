@@ -29,9 +29,9 @@ public sealed class ReadDocument(…) : IHandler<ReadDocument.Command> { … }
 ```json
 {
   "Elarion": {
-    "Jobs": {
-      "MaxConcurrentJobs": 12,
-      "Queues": {
+    "Queues": {
+      "MaxConcurrency": 12,
+      "ByName": {
         "ocr-premium": { "Weight": 8 },
         "ocr-normal": { "Weight": 3 },
         "ocr": {}
@@ -105,9 +105,9 @@ The basic tier has no entry and takes the weight 1. The three queues have the sa
 
 ### The weight
 
-- **FR-001**: `Elarion:Jobs:Queues:{name}:Weight` MUST give a queue a weight, a whole number from 1 to 1000 that
+- **FR-001**: `Elarion:Queues:ByName:{name}:Weight` MUST give a queue a weight, a whole number from 1 to 1000 that
   defaults to 1; the worker MUST read it at every claim, as it reads the priority and the limits.
-- **FR-002**: `JobQueueOptions.Weight` MUST set the weight in code, and a weight in the section `Elarion:Jobs` MUST
+- **FR-002**: `QueueOptions.Weight` MUST set the weight in code, and a weight in the section `Elarion:Queues` MUST
   be read on top of it, as the priority is; a section that sets no weight MUST keep the weight the code gave.
 - **FR-003**: A weight that is not a whole number from 1 to 1000 MUST be refused as an invalid limit is refused, with a
   message that names the setting, a lower priority for a queue that is served only when the others have no work, and a

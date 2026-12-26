@@ -1,5 +1,7 @@
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Queues;
 using Elarion.AmbientTenant;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
@@ -42,27 +44,29 @@ internal static class JobStores {
     }
 
     /// <summary>
-    /// The store a call in the scope of <paramref name="services"/> works on, with <paramref name="session"/> and
-    /// <paramref name="database"/> the scope's: the scope's own store, or the application's own store when
-    /// <paramref name="ownStore"/> asks for it and the host keeps stores apart. There, a scope whose session holds an open
+    /// The store a call in the scope of <paramref name="services"/> works on: the scope's own store, or the application's own
+    /// store when <paramref name="ownStore"/> asks for it and the host keeps stores apart. There, a scope whose session holds an open
     /// transaction without a label is on the own store already and works in its transaction; any other scope gets a scope
     /// of its own on the own store, whose statements commit when they return.
     /// </summary>
     /// <param name="services">The services of the caller's scope.</param>
-    /// <param name="session">The scope's SQL session.</param>
-    /// <param name="database">The scope's database.</param>
     /// <param name="ownStore">Whether the call works on the application's own store.</param>
     /// <param name="refuseIn">
     /// The job of an enqueue, which is refused where it would be written to another store than the caller's: one of the
     /// own store in an open transaction of a tenant's store (spec 0070, FR-005), one of a tenant's store in a scope without
     /// a tenant; <see langword="null"/> for a call that reads or changes jobs.
     /// </param>
-    public static JobStoreCall Open(IServiceProvider services, ISqlSession session, ISqlDatabase database, bool ownStore,
-        JobDescriptor? refuseIn = null) {
-        if (services.GetService(typeof(IStoreLoop)) is not IStoreLoop loop)
-            return new JobStoreCall(session, database, JobTables.Default, OwnKey, services, null);
-
+    /// <param name="noTenant">
+    /// Whether what the call writes belongs to no tenant where the host has one database, as the schedules do: the call then
+    /// works in the system scope there. A job of the application's own store always does.
+    /// </param>
+    public static JobStoreCall Open(IServiceProvider services, bool ownStore, JobDescriptor? refuseIn = null, bool noTenant = false) {
         var label = TenantLabel.Read(services);
+        if (services.GetService(typeof(IStoreLoop)) is not IStoreLoop loop)
+            return new JobStoreCall(services, JobTables.Default, OwnKey, label is not null && (ownStore || noTenant)
+                ? services.GetRequiredService<ITenantContext>().SystemScope()
+                : null);
+
         if (ownStore && services.GetService(typeof(JobsOwnStoreTables)) is null)
             throw new InvalidOperationException(OwnTablesMissing(refuseIn is null
                 ? "The jobs of the application's own store cannot be read or changed."
@@ -77,10 +81,10 @@ internal static class JobStores {
                     + "is kept in the store of the tenant it is enqueued in, and the scope is in none. Enter the tenant "
                     + "first (ITenantContext.Scope, or the scope ITenantLoop hands out).");
 
-            return new JobStoreCall(session, database, JobTables.Default, SqlJobs.StoreKeyOf(services), services, null);
+            return new JobStoreCall(services, JobTables.Default, label ?? OwnKey, null);
         }
 
-        if (session.CurrentTransaction is not null) {
+        if (services.GetRequiredService<ISqlSession>().CurrentTransaction is not null) {
             if (label is not null && refuseIn is not null)
                 throw new InvalidOperationException(
                     $"The job '{refuseIn.Name}' cannot be enqueued in this unit of work: the job belongs to the "
@@ -88,14 +92,22 @@ internal static class JobStores {
                     + "work writes to, so the job could not commit with it. Enqueue it from a [NoTransaction] handler or "
                     + "after the unit of work committed.");
 
-            if (label is null)
-                return new JobStoreCall(session, database, JobTables.Own, OwnKey, services, null);
+            if (label is null) return new JobStoreCall(services, JobTables.Own, OwnKey, null);
         }
 
         var scope = loop.OwnStore.CreateAsyncScope();
-        var provider = scope.ServiceProvider;
-        return new JobStoreCall(provider.GetRequiredService<ISqlSession>(), provider.GetRequiredService<ISqlDatabase>(),
-            JobTables.Own, OwnKey, provider, scope);
+        return new JobStoreCall(scope.ServiceProvider, JobTables.Own, OwnKey, scope);
+    }
+
+    /// <summary>
+    /// The store of the scope a job runs or ends in: the queue opened it on the store its message is in, and entered the
+    /// job's tenant.
+    /// </summary>
+    public static JobStoreCall OpenForRun(IServiceProvider services) {
+        if (services.GetService(typeof(IStoreLoop)) is null) return new JobStoreCall(services, JobTables.Default, OwnKey, null);
+
+        var label = TenantLabel.Read(services);
+        return new JobStoreCall(services, label is null ? JobTables.Own : JobTables.Default, label ?? OwnKey, null);
     }
 
     /// <summary>
@@ -103,8 +115,8 @@ internal static class JobStores {
     /// stores apart, the application's own (spec 0070, FR-006). <see cref="SqlJobs"/> and the Jobs module's reads open it
     /// alike, so the operations see the jobs <see cref="IJobs"/> sees (spec 0082, FR-012).
     /// </summary>
-    public static JobStoreCall OpenForCaller(IServiceProvider services, ISqlSession session, ISqlDatabase database) {
-        return Open(services, session, database, ReadsOwnStore(services));
+    public static JobStoreCall OpenForCaller(IServiceProvider services) {
+        return Open(services, ReadsOwnStore(services));
     }
 
     /// <summary>
@@ -125,38 +137,63 @@ internal static class JobStores {
 }
 
 /// <summary>
-/// The store one call works on: its session, its database and tables, its key as the worker and the hints name it, and
-/// the services of its scope, which a call in a scope of its own disposes at the end.
+/// The store one call works on: the services of its scope, with their session and their queue, and its tables and key.
 /// </summary>
-internal sealed class JobStoreCall(
-    ISqlSession session,
-    ISqlDatabase database,
-    JobTables tables,
-    string key,
-    IServiceProvider services,
-    AsyncServiceScope? owned) : IAsyncDisposable {
-    public ISqlSession Session { get; } = session;
+/// <param name="services">The services of the scope the call works in.</param>
+/// <param name="tables">The store's tables.</param>
+/// <param name="key">The store's key: its tenant under a store per tenant, empty otherwise.</param>
+/// <param name="owned">What the call entered and leaves at its end: a scope of its own, or the system scope.</param>
+internal sealed class JobStoreCall(IServiceProvider services, JobTables tables, string key, object? owned) : IAsyncDisposable {
+    public IServiceProvider Services { get; } = services;
 
-    public ISqlDatabase Database { get; } = database;
+    public ISqlSession Session { get; } = services.GetRequiredService<ISqlSession>();
+
+    public IQueueStore Queue => field ??= Services.GetRequiredService<IQueueStore>();
 
     public JobTables Tables { get; } = tables;
 
     /// <summary>The store's key: its tenant under a store per tenant, empty for the application's own store.</summary>
     public string Key { get; } = key;
 
-    /// <summary>The services of the scope the session belongs to.</summary>
-    public IServiceProvider Services { get; } = services;
+    /// <summary>
+    /// The transaction a change of a job's message and its record commits in: the one that is open, with nothing to pay for a
+    /// savepoint, or one of its own.
+    /// </summary>
+    public async ValueTask<JobStoreUnit> BeginAsync(CancellationToken ct) {
+        return new JobStoreUnit(Session.CurrentTransaction is not null
+            ? null
+            : await Services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>Tells the client event of a change once it committed.</summary>
+    public void Changed(JobChange change) {
+        JobsCommitted.Changed(Session, Services, change);
+    }
 
     /// <inheritdoc />
     public ValueTask DisposeAsync() {
-        return owned?.DisposeAsync() ?? ValueTask.CompletedTask;
+        switch (owned) {
+            case IAsyncDisposable scope:
+                return scope.DisposeAsync();
+            case IDisposable entered:
+                entered.Dispose();
+                break;
+        }
+
+        return ValueTask.CompletedTask;
     }
 }
 
+/// <summary>The transaction of <see cref="JobStoreCall.BeginAsync"/>.</summary>
+internal readonly struct JobStoreUnit(IUnitOfWorkScope? owned) : IAsyncDisposable {
+    public ValueTask CommitAsync(CancellationToken ct) => owned?.CommitAsync(ct) ?? ValueTask.CompletedTask;
+
+    public ValueTask DisposeAsync() => owned?.DisposeAsync() ?? ValueTask.CompletedTask;
+}
+
 /// <summary>
-/// What the worker looks for in one kind of store (spec 0070): the names and queues of the jobs kept there, and their
-/// tables. A host with one database has one kind, with every job; one that keeps stores apart has the tenants' stores and
-/// the application's own, each with its jobs only, so a claim considers only the jobs that belong in its store.
+/// The jobs of one kind of store (spec 0070). A host with one database has one kind, with every job; one that keeps stores
+/// apart has the tenants' stores and the application's own, each with its jobs only.
 /// </summary>
 internal sealed class JobStoreKind {
     private readonly bool? _own;
@@ -170,8 +207,6 @@ internal sealed class JobStoreKind {
         _own = own;
         Jobs = [.. jobs.Where(Holds)];
         Known = Jobs.SelectMany(static job => job.Aliases.Prepend(job.Name)).Distinct(StringComparer.Ordinal).ToArray();
-        Queues = DeclaredQueues.All(Jobs);
-        Tables = own == true ? JobTables.Own : JobTables.Default;
     }
 
     /// <summary>The jobs kept in this kind of store.</summary>
@@ -179,12 +214,6 @@ internal sealed class JobStoreKind {
 
     /// <summary>Their names and former names.</summary>
     public string[] Known { get; }
-
-    /// <summary>Every queue they declare (spec 0084, FR-008), in ordinal order.</summary>
-    public string[] Queues { get; }
-
-    /// <summary>The store's tables.</summary>
-    public JobTables Tables { get; }
 
     /// <summary>Whether no job is kept in this kind of store: the worker then does not look into it.</summary>
     public bool IsEmpty => Jobs.Count == 0;

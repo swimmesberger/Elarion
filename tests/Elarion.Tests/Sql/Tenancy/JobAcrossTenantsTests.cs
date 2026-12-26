@@ -5,6 +5,7 @@ using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Sqlite;
@@ -54,8 +55,7 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
         foreach (var tenant in tenants) await first.Stores.ProvisionAsync(tenant, cancellationToken: Ct);
         var second = Node(catalog, withSchedules: true);
 
-        var workers = new[] { Worker(first), Worker(second) };
-        foreach (var worker in workers) await worker.StartAsync(Ct);
+        var workers = new[] { await JobNode.StartAsync(first.Services), await JobNode.StartAsync(second.Services) };
         try {
             // Eleven stores and two workers: more time than one store needs, on a loaded database server.
             var timeout = TimeSpan.FromMinutes(2);
@@ -84,7 +84,8 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
             workers[0].PollsByStore.Keys.Should().Contain("").And.Contain(tenants);
         }
         finally {
-            foreach (var worker in workers) await worker.StopAsync(CancellationToken.None);
+            await JobNode.StopAsync(first.Services);
+            await JobNode.StopAsync(second.Services);
         }
     }
 
@@ -167,13 +168,12 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
             return Result.Success();
         });
         var host = await ProvisionedAsync(true, "acme");
-        var worker = Worker(host);
-        await worker.StartAsync(Ct);
+        await JobNode.StartAsync(host.Services);
         try {
             await Wait.UntilAsync(() => !refusals.IsEmpty);
         }
         finally {
-            await worker.StopAsync(CancellationToken.None);
+            await JobNode.StopAsync(host.Services);
         }
 
         refusals.Should().AllSatisfy(static message => message.Should().Contain("[AcrossTenants]"));
@@ -211,7 +211,7 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
     public async Task Spec0070_FR009_JobsAddedBeforeTheStores_WithAJobAcrossTenants_TheWorkerRefusesToStart_SayingWhy() {
         var (host, _) = await JobsFirstAsync(across: true);
 
-        var start = () => Worker(host).StartAsync(Ct);
+        var start = () => JobNode.StartAsync(host.Services);
 
         (await start.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
             .Contain("The job worker cannot start").And.Contain($"'{Across}'").And.Contain(OwnTablesMissing);
@@ -242,6 +242,7 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
 
             await Wait.UntilAsync(async () => (await InfoAsync(host, "acme", job.Id))?.State == JobState.Succeeded);
             Script.CallsOf(tag).Should().ContainSingle().Which.TenantId.Should().Be("acme");
+            Worker(host).PollsByStore.Keys.Should().BeEquivalentTo(["acme"], "the application's own store has no tables");
         }
         finally {
             await Worker(host).StopAsync(CancellationToken.None);
@@ -389,8 +390,8 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
 
     [Fact]
     public async Task Spec0070_FR007_TheLimitOfANode_CountsTheRunsOfEveryStore() {
-        var host = await ProvisionedAsync(services => services.PostConfigure<JobsOptions>(static options =>
-            options.MaxConcurrentJobs = 1), false, "acme");
+        var host = await ProvisionedAsync(services => services.PostConfigure<QueuesOptions>(static options =>
+            options.MaxConcurrency = 1), false, "acme");
         var tenantTag = Tag();
         var acrossTag = Tag();
         Script.On(tenantTag, async _ => {
@@ -427,12 +428,8 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
         await DrainOwnAsync(host);
 
         var loop = host.Services.GetRequiredService<IStoreLoop>();
-        JobStoreWorker store;
-        await using (var scope = loop.OwnStore.CreateAsyncScope())
-            store = new JobStoreWorker("", loop.OwnStore,
-                await JobStatements.ProviderOfAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), Ct),
-                JobTables.Own);
-        var purged = await store.PurgeAsync(DateTimeOffset.UtcNow.AddDays(1), TimeSpan.Zero, TimeSpan.Zero, Ct);
+        var purged = await host.Services.GetRequiredService<JobUpkeep>().PurgeAsync(loop.OwnStore, DateTimeOffset.UtcNow.AddDays(1),
+            new JobsOptions { SucceededRetention = TimeSpan.Zero, FailedRetention = TimeSpan.Zero }, Ct);
 
         purged.Should().BeGreaterThan(0);
         (await InfoAsync(host, null, job.Id)).Should().BeNull();
@@ -450,16 +447,13 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
         await EnqueueAsync(host, "acme", new NoTransactionJob(Tag()));
 
         // The application's own store is the empty store, which no tenant's id can be.
-        hints.Sent.Should().Equal($"{JobHints.Channel}:/default", $"{JobHints.Channel}:acme/default");
-        JobHints.TryRead(JobHints.Name("", "default"), out var store, out var queue).Should().BeTrue();
-        store.Should().BeEmpty();
-        queue.Should().Be("default");
+        hints.Sent.Should().Equal($"{QueueHints.Channel}:/default", $"{QueueHints.Channel}:acme/default");
     }
 
     [Fact]
     public async Task Spec0070_AWorkerWokenForTheApplicationsOwnStore_LooksIntoThatStoreOnly() {
         // No poll by the clock, and no listening for hints, whose start would look into every store once more.
-        var host = await ProvisionedAsync(services => services.PostConfigure<JobsOptions>(static options => {
+        var host = await ProvisionedAsync(services => services.PostConfigure<QueuesOptions>(static options => {
             options.PollingInterval = TimeSpan.FromHours(1);
             options.WakeOtherNodes = false;
         }), false, "acme", "globex");
@@ -470,7 +464,7 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
             await Wait.UntilAsync(() => worker.PollsByStore.Count == 3);
             var before = worker.PollsByStore;
 
-            worker.Hinted(JobHints.Name("", "default"));
+            host.Services.GetRequiredService<QueueWakeUp>().Signal("");
             await Wait.UntilAsync(() => worker.PollsByStore[""] > before[""]);
 
             var after = worker.PollsByStore;
@@ -628,8 +622,8 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
         "The application's own store has no job tables: the job store adds them when the host keeps a store per tenant, "
         + "and it was added before the stores. Add the stores first";
 
-    private static JobWorker Worker(TenantHost host) {
-        return host.Services.GetRequiredService<JobWorker>();
+    private static QueueWorker Worker(TenantHost host) {
+        return host.Services.GetRequiredService<QueueWorker>();
     }
 
     private static string Tag() {
@@ -671,7 +665,7 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
     // The due jobs of the application's own store, run by the drain of the test support on the host's worker, which is
     // not started: the host's scopes, in no tenant, reach that store.
     private static Task<IReadOnlyList<JobAttemptReport>> DrainOwnAsync(TenantHost host) {
-        return Worker(host).DrainAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 20, Ct);
+        return JobDrain.RunAsync(host.Services);
     }
 
     private static async Task<long> OwnCountAsync(TenantHost host, string name) {

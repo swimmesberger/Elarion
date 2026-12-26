@@ -566,23 +566,6 @@ public sealed partial class HandlerRegistrationGenerator {
         }
     }
 
-    // The completion stage (ADR-0221): directly inside the transaction stage, so a repeated run of the transaction
-    // (ADR-0147) repeats it; attached when the host registers the job context, which the composition entry does.
-    private static void AppendJobCompletionDecorator(StringBuilder sb, HandlerInfo handler, string indent) {
-        // An integration-event consumer is a job too where the job store delivers events (spec 0104).
-        if (handler.Job is not { RunsInTransaction: true } && handler.EventConsumerKey is null
-            && handler.Idempotent?.Owner is null)
-            return;
-
-        sb.AppendLine(
-            $"{indent}if (sp.GetService<global::Elarion.Abstractions.Jobs.IJobContext>() is {{ }} __jobContext)");
-        sb.AppendLine($"{indent}{{");
-        sb.AppendLine(
-            $"{indent}    handler = new global::Elarion.Pipeline.JobCompletionDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(handler, __jobContext);");
-        AppendPipelineStep(sb, indent + "    ", "global::Elarion.Pipeline.JobCompletionDecorator<,>", true);
-        sb.AppendLine($"{indent}}}");
-    }
-
     // The descriptor and the code it points at: the key, the merge, the JSON round trip through the canonical options'
     // generated metadata (so it works under NativeAOT), and the dispatch through the handler's registered pipeline, which
     // the worker resolves as the application does: the handler, never the way in (ADR-0246).

@@ -494,10 +494,10 @@ public abstract class HandOutTests : IAsyncDisposable {
         var job = await EnqueueAsync(host, null, new AcrossRetryJob(tag));
         await RunOwnAsync(host, job.Id, JobState.Succeeded);
 
-        // As an enqueue with a once-key outside a unit of work sends them (spec 0073): the key and the job when it is new,
+        // As an enqueue with a once-key outside a unit of work sends them (spec 0073): the key, the message and the record when it is new,
         // the key alone on PostgreSQL and the key and the read of its job on SQLite when it is repeated. Nothing more.
         counted.Should().HaveCount(2);
-        counted[0].Should().BeEquivalentTo(new Dictionary<string, int> { ["t0"] = 2, ["t1"] = 2 });
+        counted[0].Should().BeEquivalentTo(new Dictionary<string, int> { ["t0"] = 3, ["t1"] = 3 });
         var repeated = IsPostgreSql ? 1 : 2;
         counted[1].Should().BeEquivalentTo(new Dictionary<string, int> { ["t0"] = repeated, ["t1"] = repeated });
     }
@@ -603,8 +603,7 @@ public abstract class HandOutTests : IAsyncDisposable {
     private static async Task<JobInfo> RunOwnAsync(TenantHost host, Guid id, JobState state) {
         JobInfo? info = null;
         await Wait.UntilAsync(async () => {
-            await host.Services.GetRequiredService<JobWorker>()
-                .DrainAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 20, Ct);
+            await JobDrain.RunAsync(host.Services);
             info = await InfoAsync(host, null, id);
             return info?.State == state;
         }, TimeSpan.FromMinutes(1), () => $"the job is {info?.State} after {info?.Attempts} attempt(s): {info?.LastError?.Message}");
@@ -612,8 +611,7 @@ public abstract class HandOutTests : IAsyncDisposable {
     }
 
     private static Task DrainTenantAsync(TenantHost host, string tenant) {
-        return host.Services.GetRequiredService<JobWorker>()
-            .DrainAsync(new TenantScopedServices(host.Services, tenant, null), 20, Ct);
+        return JobDrain.RunAsync(host.Services, new TenantScopedServices(host.Services, tenant, null));
     }
 
     private static async Task<long> TenantCountAsync(TenantHost host, string tenant, string name) {

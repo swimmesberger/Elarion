@@ -192,9 +192,9 @@ public sealed class DescribeImage(IAiGateway gateway) : IHandler<DescribeImage.C
   held queue with the end and the reason of its hold on the page of the queues. Every new text MUST be a label under
   `jobs.*`.
 - **FR-028**: `jobs status` SHOULD show a held queue with the end of its hold.
-- **FR-029**: A postponed attempt MUST be recorded with the outcome `postponed` on its span and on
-  `elarion.jobs.attempt.duration`, without an error status, and MUST NOT be counted by `elarion.jobs.retried`; the
-  attempts that postpone their job MUST be counted by name and queue.
+- **FR-029**: A postponed attempt MUST be recorded with the outcome `postponed` on
+  `elarion.jobs.attempt.duration`, its span MUST NOT have an error status, and it MUST NOT be counted by
+  `elarion.jobs.retried`; the attempts that postpone their job MUST be counted by name and queue.
 - **FR-030**: The test support MUST report a postponed attempt as postponed, and its run of the due jobs MUST follow
   postponements and holds by the test's clock.
 

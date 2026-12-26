@@ -85,6 +85,30 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
         await SentAsync(store, queue.Name, null, null, null, queue.InOrder, ct).ConfigureAwait(false);
     }
 
+    public async ValueTask EnqueueManyAsync(IReadOnlyList<StoredMessage> messages, CancellationToken ct = default) {
+        ArgumentNullException.ThrowIfNull(messages);
+        if (messages.Count == 0) return;
+
+        if (messages.Any(static message => message.OneWaiting != OneWaiting.No || message.InOrder && message.Key is null))
+            throw new ArgumentException(
+                "Several messages are written at once only when any number of a key may wait; one in order needs a key.", nameof(messages));
+
+        await using var store = QueueStoreCall.Open(services);
+        var now = time.GetUtcNow();
+        var values = SqlStatement.Empty;
+        var written = 0;
+        // Key by key, so two sends take the locks of their keys in one order.
+        foreach (var message in messages.OrderBy(static message => message.Key, StringComparer.Ordinal)) {
+            long? order = message.InOrder ? MessageOrder.AskForPlace : null;
+            if (written++ > 0) values += SqlStatement.Verbatim(", ");
+            values += Values(store, message, message.DueAt ?? now, now, order, false);
+        }
+
+        await store.Session.ExecuteAsync($"INSERT INTO {store.Tables.M} ({Columns}) VALUES {values}", ct).ConfigureAwait(false);
+        foreach (var message in messages.DistinctBy(static message => (message.Name, message.Queue, message.DueAt, message.Role)))
+            await SentAsync(store, message.Name, message.Queue, message.DueAt, message.Role, message.InOrder, ct).ConfigureAwait(false);
+    }
+
     private Task InsertAsync(QueueStoreCall store, StoredMessage message, DateTimeOffset now, CancellationToken ct) {
         long? order = message.InOrder ? MessageOrder.AskForPlace : null;
         return store.Session.ExecuteAsync(
@@ -117,10 +141,12 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
     private async ValueTask<EnqueuedMessage[]> EnqueueOneWaitingAsync(QueueStoreCall store, string name, OneWaiting rule, StoredMessage[] messages,
         CancellationToken ct) {
         var now = time.GetUtcNow();
+        await using var alone = await OneWriterAsync(store, ct).ConfigureAwait(false);
         await RenameWaitingAsync(store, name, ct).ConfigureAwait(false);
-        // What a waiting message takes over from the new one.
+        // What a waiting message takes over from the new one. One whose handler asked to wait keeps its time.
         var takes = rule == OneWaiting.Keep
-            ? SqlStatement.Verbatim("due_on_utc = CASE WHEN excluded.due_on_utc < m.due_on_utc THEN excluded.due_on_utc ELSE m.due_on_utc END")
+            ? SqlStatement.Verbatim("due_on_utc = CASE WHEN m.postponed_reason IS NULL AND excluded.due_on_utc < m.due_on_utc "
+                                    + "THEN excluded.due_on_utc ELSE m.due_on_utc END")
             : SqlStatement.Verbatim(
                 "due_on_utc = excluded.due_on_utc, body = excluded.body, attempt = 0, losses = 0, error = NULL, "
                 + "postponed_count = NULL, postponed_ms = NULL, postponed_reason = NULL, queue = excluded.queue, "
@@ -140,6 +166,7 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
             await SentAsync(store, name, message.Queue, message.DueAt, message.Role, false, ct).ConfigureAwait(false);
         }
 
+        if (alone is not null) await alone.CommitAsync(ct).ConfigureAwait(false);
         return outcomes;
     }
 
@@ -268,6 +295,7 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
         var names = NamesOf(name);
         await using var store = QueueStoreCall.Open(services);
         var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
+        await using var alone = await OneWriterAsync(store, ct).ConfigureAwait(false);
         var found = await store.Session.QueryAsync<MessageRow>(
                 $"""
                  UPDATE {store.Tables.M} SET due_on_utc = CASE WHEN due_on_utc < {dueAt} THEN due_on_utc ELSE {dueAt} END
@@ -276,6 +304,7 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
                  """, ct)
             .ConfigureAwait(false);
         Woken(store, found);
+        if (alone is not null) await alone.CommitAsync(ct).ConfigureAwait(false);
         return found.Count > 0;
     }
 
@@ -311,9 +340,27 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
         return [.. rows.Select(static row => row.ToInfo())];
     }
 
+    public async ValueTask<MessageChange> RewriteAsync(Guid id, Func<string, string> change, CancellationToken ct = default) {
+        ArgumentNullException.ThrowIfNull(change);
+        await using var store = QueueStoreCall.Open(services);
+        await using var unit = await store.Services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct)
+            .ConfigureAwait(false);
+        var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
+        var row = await store.Session.QueryFirstOrDefaultAsync<MessageRow>(
+                $"SELECT * FROM {store.Tables.M} WHERE id = {id}{TenantLabel.Matches(store.Tenant)}{sql.ForUpdate}", ct)
+            .ConfigureAwait(false);
+        if (row?.State == MessageStates.Running) return MessageChange.Running;
+        if (row is not { State: MessageStates.Waiting or MessageStates.Blocked }) return MessageChange.NotApplicable;
+
+        await store.Session.ExecuteAsync($"UPDATE {store.Tables.M} SET body = {change(row.Body)} WHERE id = {id}", ct).ConfigureAwait(false);
+        await unit.CommitAsync(ct).ConfigureAwait(false);
+        return MessageChange.Made;
+    }
+
     /// <inheritdoc />
     public async ValueTask<MessageChange> MoveAsync(Guid id, DateTimeOffset dueAt, CancellationToken ct = default) {
         await using var store = QueueStoreCall.Open(services);
+        await using var alone = await OneWriterAsync(store, ct).ConfigureAwait(false);
         var moved = await store.Session.QueryAsync<MessageRow>(
                 $"""
                  UPDATE {store.Tables.M} SET due_on_utc = {dueAt}
@@ -321,6 +368,7 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
                  """, ct)
             .ConfigureAwait(false);
         Woken(store, moved);
+        if (alone is not null) await alone.CommitAsync(ct).ConfigureAwait(false);
         return moved.Count > 0 ? MessageChange.Made : await WhyNotAsync(store, id, ct).ConfigureAwait(false);
     }
 
@@ -329,7 +377,8 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
         await using var store = QueueStoreCall.Open(services);
         // One that gave its place up goes behind the messages of its key that wait; one that kept it is still the first.
         List<MessageRow> retried = [];
-        var alone = await TryUniqueAsync(store.Session, async token => retried = await store.Session.QueryAsync<MessageRow>(
+        await using var alone = await OneWriterAsync(store, ct).ConfigureAwait(false);
+        var unique = await TryUniqueAsync(store.Session, async token => retried = await store.Session.QueryAsync<MessageRow>(
                     $"""
                      UPDATE {store.Tables.M} SET state = 'waiting', due_on_utc = {time.GetUtcNow()}, attempt = 0, losses = 0,
                          postponed_count = NULL, postponed_ms = NULL, postponed_reason = NULL,
@@ -338,10 +387,21 @@ internal sealed class SqlQueueStore(IServiceProvider services, QueueDatabase dat
                      """, token)
                 .ConfigureAwait(false), ct)
             .ConfigureAwait(false);
-        if (!alone) return MessageChange.AnotherWaits;
+        if (!unique) return MessageChange.AnotherWaits;
 
         Woken(store, retried);
+        if (alone is not null) await alone.CommitAsync(ct).ConfigureAwait(false);
         return retried.Count > 0 ? MessageChange.Made : await WhyNotAsync(store, id, ct).ConfigureAwait(false);
+    }
+
+    // SQLite waits for another writer only where a transaction begins: a statement that changes rows and answers them, sent on
+    // its own, fails at once. Null in the caller's transaction and on PostgreSQL, which need none.
+    private async ValueTask<IUnitOfWorkScope?> OneWriterAsync(QueueStoreCall store, CancellationToken ct) {
+        if (store.Session.CurrentTransaction is not null
+            || (await database.DialectAsync(store.Session, ct).ConfigureAwait(false)).IsPostgreSql)
+            return null;
+
+        return await store.Services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
     }
 
     private void Woken(QueueStoreCall store, List<MessageRow> messages) {

@@ -15,15 +15,15 @@ using Testcontainers.PostgreSql;
 namespace Elarion.Benchmarks.Queues;
 
 /// <summary>
-/// The slice of the queue (ADR-0268) with real workers on a PostgreSQL that syncs its commits: its rate beside the job
-/// store's with the same generated handler, and what is left after nodes die (not BenchmarkDotNet; Testcontainers).
+/// The queue (ADR-0268) with real workers on a PostgreSQL that syncs its commits: its rate beside that of jobs, which are a
+/// layer on it, with the same work, and what is left after nodes die (not BenchmarkDotNet; Testcontainers).
 /// <code>
-///   dotnet run --project tests/Elarion.Benchmarks -c Release -- queue-slice load [count] [repeats] [nodes]
-///   dotnet run --project tests/Elarion.Benchmarks -c Release -- queue-slice crash [count] [poison] [kill every ms, 0 for never] [handler ms]
+///   dotnet run --project tests/Elarion.Benchmarks -c Release -- queue-run load [count] [repeats] [nodes]
+///   dotnet run --project tests/Elarion.Benchmarks -c Release -- queue-run crash [count] [poison] [kill every ms, 0 for never] [handler ms]
 /// </code>
 /// </summary>
-internal static class QueueSliceRunner {
-    private enum Arm { JobStore, JobOnQueue, Queue, Batch }
+internal static class QueueLoadRunner {
+    private enum Arm { Job, Queue, Batch }
 
     public static async Task<int> RunAsync(string[] args) {
         if (args is ["node", var connection, var work]) return await RunNodeAsync(connection, int.Parse(work, CultureInfo.InvariantCulture));
@@ -34,9 +34,9 @@ internal static class QueueSliceRunner {
             .Build();
         await container.StartAsync();
         var connectionString = container.GetConnectionString();
-        await using (var node = Node(connectionString, false, false)) {
+        await using (var node = Node(connectionString, false)) {
             await node.GetRequiredService<IMigrationRunner>().MigrateAsync();
-            await ExecuteAsync(connectionString, MiniJobs.CreateTable + "; CREATE TABLE effects (number integer NOT NULL)");
+            await ExecuteAsync(connectionString, "CREATE TABLE effects (number integer NOT NULL)");
         }
 
         return args[0] == "crash"
@@ -68,20 +68,19 @@ internal static class QueueSliceRunner {
             }
         }
 
-        var store = Median(rates[Arm.JobStore]);
+        var jobs = Median(rates[Arm.Job]);
         foreach (var (arm, values) in rates)
             Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"{arm,-10} median {Median(values),7:N0}/s  ({values.Min():N0} to {values.Max():N0})  {Median(values) / store:P0} of the job store"));
+                $"{arm,-10} median {Median(values),7:N0}/s  ({values.Min():N0} to {values.Max():N0})  {Median(values) / jobs:P0} of the jobs"));
         Console.WriteLine($"load average at the end {LoadAverage()}");
         return 0;
     }
 
     private static async Task<(double Sent, double Drained)> DrainAsync(string connectionString, Arm arm, int count, int nodes) {
         await ExecuteAsync(connectionString,
-            "TRUNCATE elarion_jobs CASCADE; TRUNCATE elarion_queue_messages; TRUNCATE mini_jobs; TRUNCATE effects; CHECKPOINT");
-        var jobStore = arm == Arm.JobStore;
+            "TRUNCATE elarion_jobs CASCADE; TRUNCATE elarion_queue_messages; TRUNCATE effects; CHECKPOINT");
         var begin = Stopwatch.GetTimestamp();
-        await using (var sender = Node(connectionString, jobStore, false)) {
+        await using (var sender = Node(connectionString, false)) {
             if (arm == Arm.Batch) {
                 foreach (var chunk in Enumerable.Range(0, count).Chunk(1000)) {
                     await using var scope = sender.CreateAsyncScope();
@@ -93,10 +92,8 @@ internal static class QueueSliceRunner {
                 await Parallel.ForAsync(0, count, new ParallelOptions { MaxDegreeOfParallelism = 16 }, async (number, ct) => {
                     await using var scope = sender.CreateAsyncScope();
                     var services = scope.ServiceProvider;
-                    if (arm == Arm.JobStore)
+                    if (arm == Arm.Job)
                         await services.GetRequiredService<IJobs>().EnqueueAsync(new SettleInvoice.Command("load", number), ct);
-                    else if (arm == Arm.JobOnQueue)
-                        await services.GetRequiredService<MiniJobs>().EnqueueAsync(new SettleInvoice.Command("load", number), null, ct);
                     else await services.GetRequiredService<IQueue<SingleMessage>>().EnqueueAsync(new SingleMessage("load", number), ct);
                 });
             }
@@ -106,7 +103,7 @@ internal static class QueueSliceRunner {
         await ExecuteAsync(connectionString, "ANALYZE");
         var handled = 0;
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var workers = Enumerable.Range(0, nodes).Select(_ => Node(connectionString, jobStore, true)).ToArray();
+        var workers = Enumerable.Range(0, nodes).Select(_ => Node(connectionString, true)).ToArray();
         foreach (var worker in workers)
             worker.GetRequiredService<QueueScript>().Behavior = async call => {
                 await WriteAsync(call);
@@ -136,7 +133,7 @@ internal static class QueueSliceRunner {
         await ExecuteAsync(connectionString, "CREATE TABLE poisoned (number integer PRIMARY KEY)");
         await ExecuteAsync(connectionString,
             string.Create(CultureInfo.InvariantCulture, $"INSERT INTO poisoned SELECT (n * {count} / {poison + 1}) FROM generate_series(1, {poison}) n"));
-        await using (var sender = Node(connectionString, false, false))
+        await using (var sender = Node(connectionString, false))
         await using (var scope = sender.CreateAsyncScope())
             await scope.ServiceProvider.GetRequiredService<IQueue<BatchMessage>>()
                 .EnqueueManyAsync([.. Enumerable.Range(0, count).Select(static number => new BatchMessage("crash", number))]);
@@ -189,13 +186,13 @@ internal static class QueueSliceRunner {
     }
 
     private static Process StartNode(string connectionString, int work) {
-        return Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["queue-slice", "node", connectionString, work.ToString(CultureInfo.InvariantCulture)]) {
+        return Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["queue-run", "node", connectionString, work.ToString(CultureInfo.InvariantCulture)]) {
             RedirectStandardError = false
         })!;
     }
 
     private static async Task<int> RunNodeAsync(string connectionString, int work) {
-        await using var services = Node(connectionString, false, true);
+        await using var services = Node(connectionString, true);
         var poisoned = new HashSet<int>();
         await using (var connection = new NpgsqlConnection(connectionString)) {
             await connection.OpenAsync();
@@ -241,24 +238,19 @@ internal static class QueueSliceRunner {
             : session.ExecuteAsync($"INSERT INTO effects (number) SELECT unnest({SqlArray.Of(call.Numbers)})", CancellationToken.None);
     }
 
-    // The job store and the queue in one database, but only the one that is measured in a node.
-    private static ServiceProvider Node(string connectionString, bool jobStore, bool runWorker) {
+    private static ServiceProvider Node(string connectionString, bool runWorker) {
         var services = new ServiceCollection();
         services.AddLogging(static logging => logging.AddSimpleConsole().SetMinimumLevel(LogLevel.Error));
         services.AddElarionPostgreSql(connectionString);
         services.AddElarionMigrations(static options => options.ApplyOnStartup = false);
         services.AddSingleton<QueueScript>();
         QueueTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
-        if (jobStore || !runWorker) services.AddElarionJobs(configure: options => options.RunWorker = runWorker);
-        if (!jobStore || !runWorker) {
-            MiniJobs.Add(services);
-            services.AddElarionQueues(configure: options => {
-                options.RunWorker = runWorker;
-                options.LeaseDuration = TimeSpan.FromSeconds(2);
-                options.RetryDelay = static _ => TimeSpan.FromMilliseconds(100);
-            });
-        }
-
+        services.AddElarionQueues(configure: options => {
+            options.RunWorker = runWorker;
+            options.LeaseDuration = TimeSpan.FromSeconds(2);
+            options.RetryDelay = static _ => TimeSpan.FromMilliseconds(100);
+        });
+        services.AddElarionJobs();
         return services.BuildServiceProvider();
     }
 

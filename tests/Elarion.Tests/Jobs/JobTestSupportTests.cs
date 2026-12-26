@@ -5,6 +5,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Resilience;
 using Elarion.Hosting;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Migrations;
 using Elarion.Pipeline;
 using Elarion.Sql;
@@ -170,7 +171,8 @@ public abstract class JobTestSupportScenarios {
     public async Task Spec0092_FR030_APostponedAttempt_IsReportedAsPostponed_AndIsDueOnceTheClockMoved() {
         await using var host = await StartAsync(new JobsHost(this));
         var tag = Tag();
-        _script.On(tag, static call => Task.FromResult(call.Attempt == 1
+        var busy = true;
+        _script.On(tag, call => Task.FromResult(busy
             ? Result.Failure(AppError.RetryAfter(TimeSpan.FromMinutes(5), "Busy."))
             : Result.Success()));
         await EnqueueAsync(host, new PlainJob(tag));
@@ -178,6 +180,7 @@ public abstract class JobTestSupportScenarios {
         var postponed = (await host.Jobs.RunDueAsync(Ct)).Should().ContainSingle().Which;
         (await host.Jobs.RunDueAsync(Ct)).Should().BeEmpty();
         _clock.Advance(TimeSpan.FromMinutes(5));
+        busy = false;
         var second = (await host.Jobs.RunDueAsync(Ct)).Should().ContainSingle().Which;
 
         postponed.Postponed.Should().BeTrue();
@@ -200,7 +203,7 @@ public abstract class JobTestSupportScenarios {
         var run = async () => await host.Jobs.RunDueAsync(maxRuns: 20, Ct);
 
         (await run.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
-            .Contain("after 20 runs").And.Contain("the job 'test.plain' is still due");
+            .Contain("After 20 calls").And.Contain("'job:test.plain'").And.Contain("is still due");
         _script.CallsOf(tag).Should().HaveCount(20);
         (await WorkerRowsAsync(host)).Should().Be(0);
     }
@@ -252,8 +255,8 @@ public abstract class JobTestSupportScenarios {
     [Fact]
     public async Task Spec0084_FR049_TheDueJobs_RunInTheOrderTheClaimTakesThem_TheQueueOfTheHighestPriorityFirst() {
         await using var host = await StartAsync(new JobsHost(this, configure: static services =>
-            services.Configure<JobsOptions>(static options =>
-                options.Queues["reports"] = new JobQueueOptions { Priority = 10 })));
+            services.Configure<QueuesOptions>(static options =>
+                options.ByName["reports"] = new QueueOptions { Priority = 10 })));
         var tag = Tag();
         var order = new List<string>();
         _script.Default = call => {
@@ -277,8 +280,8 @@ public abstract class JobTestSupportScenarios {
     [Fact]
     public async Task Spec0093_FR019_AWeight_ChangesNothingInTheOrderOfTheDrain() {
         await using var host = await StartAsync(new JobsHost(this, configure: static services =>
-            services.Configure<JobsOptions>(static options =>
-                options.Queues["reports"] = new JobQueueOptions { Weight = 1000 })));
+            services.Configure<QueuesOptions>(static options =>
+                options.ByName["reports"] = new QueueOptions { Weight = 1000 })));
         var tag = Tag();
         _script.Default = static _ => Task.FromResult(Result.Success());
         await EnqueueAsync(host, new PlainJob(tag), TimeSpan.FromMinutes(1));
@@ -330,7 +333,7 @@ public abstract class JobTestSupportScenarios {
         var run = async () => await host.Jobs.RunDueAsync(Ct);
 
         (await run.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
-            .Contain("Elarion:Jobs:RunWorker").And.Contain("race");
+            .Contain("Elarion:Queues:RunWorker").And.Contain("race");
         (await host.Jobs.EnqueuedAsync<PlainJob>(Ct)).Should().ContainSingle()
             .Which.State.Should().Be(JobState.Waiting, "the list still works, and nothing ran");
     }
@@ -431,7 +434,7 @@ public abstract class JobTestSupportScenarios {
 
     private static Task<long> WorkerRowsAsync(ElarionTestFixture host) {
         return host.RunInScopeAsync(async (services, ct) => await services.GetRequiredService<ISqlSession>()
-            .QueryValueAsync<long>($"SELECT count(*) FROM elarion_job_workers", ct), cancellationToken: Ct);
+            .QueryValueAsync<long>($"SELECT count(*) FROM elarion_queue_workers", ct), cancellationToken: Ct);
     }
 
     private static async Task<T> StartAsync<T>(T host) where T : ElarionTestFixture {
@@ -528,7 +531,7 @@ public abstract class JobTestSupportScenarios {
             var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings {
                 EnvironmentName = Environments.Production
             });
-            builder.Configuration["Elarion:Jobs:RunWorker"] = "false";
+            builder.Configuration["Elarion:Queues:RunWorker"] = "false";
             builder.Configuration["Jobs:Scheduled:Every"] = "30m";
             builder.Services.AddLogging();
             builder.Services.AddElarionMigrations(options => options.ApplyOnStartup = false);

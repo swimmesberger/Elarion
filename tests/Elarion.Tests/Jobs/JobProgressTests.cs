@@ -158,7 +158,7 @@ public abstract class JobProgressTests(IJobStoreFixture fixture) : JobStoreTestB
         Script.On(tag, async call => {
             loaded.Enqueue(await call.Context.LoadAsync<JobCursor>(call.Token));
             seen.Enqueue((await call.Services.GetRequiredService<IJobs>().GetAsync(call.JobId!.Value, call.Token))!.Progress);
-            if (call.Attempt > 1) return Result.Success();
+            if (loaded.Count > 1) return Result.Success();
 
             await call.Context.SaveAsync(new JobCursor(7), call.Token);
             await call.Context.ReportAsync(70, "page 7 of 10", call.Token);

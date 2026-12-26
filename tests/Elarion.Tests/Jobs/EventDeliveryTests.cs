@@ -9,6 +9,7 @@ using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Pipeline;
 using Elarion.Sql;
 using Elarion.Tests.Events;
@@ -51,7 +52,7 @@ public abstract class EventDeliveryTests(IJobStoreFixture fixture) : JobStoreTes
         rows.Select(static row => row.Name).Should().BeEquivalentTo(ProjectOrderName, ShipOrderName, OrderMailsName);
         rows.Should().AllSatisfy(static row => {
             row.Queue.Should().Be("events");
-            row.State.Should().Be(JobStates.Waiting);
+            row.State.Should().Be(JobStates.Open);
             row.JobKey.Should().BeNull();
         });
 
@@ -120,16 +121,16 @@ public abstract class EventDeliveryTests(IJobStoreFixture fixture) : JobStoreTes
         await PublishAsync(node, new OrderPlaced(tag, 1));
 
         var ship = await RowOfAsync(node, ShipOrderName, JobStates.Succeeded);
-        ship.Attempt.Should().Be(1);
+        ship.Attempts.Should().Be(1);
         // An error a retry cannot heal ends the delivery, and an operator finds it among the failed jobs.
         var mail = await RowOfAsync(node, OrderMailsName, JobStates.Failed);
-        mail.Attempt.Should().Be(1);
+        mail.Attempts.Should().Be(1);
         (await node.GetAsync(mail.Id)).LastError!.Code.Should().Be("test.gone");
         // The other one waits for its next attempt.
         await Wait.UntilAsync(async () => (await node.GetAsync(await IdOfAsync(node, ProjectOrderName))).LastError is not null);
-        var project = await RowOfAsync(node, ProjectOrderName, JobStates.Waiting);
-        project.Failures.Should().Be(1);
-        project.DueOnUtc.Should().BeAfter(DateTimeOffset.UtcNow.AddSeconds(-1));
+        var project = await node.GetAsync(await IdOfAsync(node, ProjectOrderName));
+        project.State.Should().Be(JobState.Waiting);
+        project.Attempts.Should().Be(1);
 
         _script.Behavior = static _ => Task.FromResult(Result.Success());
         await using (var scope = node.CreateScope())
@@ -189,7 +190,7 @@ public abstract class EventDeliveryTests(IJobStoreFixture fixture) : JobStoreTes
         await RunningPeerAsync(node, Module);
 
         var row = await RowOfAsync(node, name, JobStates.Succeeded);
-        row.Attempt.Should().Be(2);
+        row.Attempts.Should().Be(2);
         _script.CallsOf(consumer, tag).Should().HaveCount(2);
     }
 
@@ -241,7 +242,7 @@ public abstract class EventDeliveryTests(IJobStoreFixture fixture) : JobStoreTes
     public async Task Spec0104_FR005_AnEvent_DoesNotWaitForAPlaceOfAJob() {
         var node = await RunningHostAsync(configure: services => {
             Module(services);
-            services.Configure<JobsOptions>(static options => options.MaxConcurrentJobs = 1);
+            services.Configure<QueuesOptions>(static options => options.MaxConcurrency = 1);
         });
         var tag = Tag();
         Script.On(tag, async call => {
@@ -263,9 +264,9 @@ public abstract class EventDeliveryTests(IJobStoreFixture fixture) : JobStoreTes
     public async Task Spec0104_FR005_TheQueuesLimit_HoldsForEvents_AndWaitingEventsKeepNoJobFromStarting() {
         var node = await HostAsync(configure: services => {
             Module(services);
-            services.Configure<JobsOptions>(static options => {
-                options.MaxConcurrentJobs = 1;
-                options.Queues["events"] = new JobQueueOptions { PerNode = 2 };
+            services.Configure<QueuesOptions>(static options => {
+                options.MaxConcurrency = 1;
+                options.ByName["events"] = new QueueOptions { PerNode = 2 };
             });
         });
         var tag = Tag();
@@ -288,7 +289,7 @@ public abstract class EventDeliveryTests(IJobStoreFixture fixture) : JobStoreTes
             await node.WaitForStateAsync(job.Id, JobState.Succeeded);
         }
 
-        node.Worker.CanStart("events").Should().Be(Volatile.Read(ref running) < 2);
+        node.Worker.CanStart("events", null).Should().Be(Volatile.Read(ref running) < 2);
         Script.Release(tag);
         await EndedAsync(node, 18);
         most.Should().BeLessThanOrEqualTo(2);
@@ -298,7 +299,7 @@ public abstract class EventDeliveryTests(IJobStoreFixture fixture) : JobStoreTes
     public async Task Spec0104_FR005_ANodeWithoutAWorker_OnlyPublishes() {
         var node = await HostAsync(configure: services => {
             Module(services);
-            services.RemoveAll<JobWorker>();
+            services.RemoveAll<QueueWorker>();
         });
         var tag = Tag();
         await PublishAsync(node, new OrderPaid(tag));
@@ -357,9 +358,9 @@ public abstract class EventDeliveryTests(IJobStoreFixture fixture) : JobStoreTes
 
         await RowOfAsync(node, ProjectOrderName, JobStates.Succeeded);
         await RowOfAsync(node, OrderMailsName, JobStates.Succeeded);
-        var bound = await RowOfAsync(node, ShipOrderName, JobStates.Waiting);
+        var bound = await RowOfAsync(node, ShipOrderName, JobStates.Open);
         bound.Role.Should().Be("gateway");
-        bound.Attempt.Should().Be(0);
+        bound.Attempts.Should().Be(0);
 
         lease.IsHeld = true;
         await node.WaitForStateAsync(bound.Id, JobState.Succeeded);
@@ -441,7 +442,7 @@ public abstract class EventDeliveryTests(IJobStoreFixture fixture) : JobStoreTes
     private static async Task<List<JobRow>> DeliveriesAsync(JobTestHost node) {
         await using var scope = node.CreateScope();
         return await scope.Session.QueryAsync<JobRow>(
-            $"SELECT {JobStatements.Columns} FROM elarion_jobs WHERE queue = 'events' ORDER BY enqueued_on_utc, id", Ct);
+            $"SELECT {JobTables.Columns} FROM elarion_jobs WHERE queue = 'events' ORDER BY enqueued_on_utc, id", Ct);
     }
 
     private static async Task<Guid> IdOfAsync(JobTestHost node, string name) {
@@ -454,7 +455,7 @@ public abstract class EventDeliveryTests(IJobStoreFixture fixture) : JobStoreTes
         await Wait.UntilAsync(async () => {
             found = (await DeliveriesAsync(node)).SingleOrDefault(row => row.Name == name);
             return found?.State == state;
-        }, describe: () => $"{name} is {found?.State ?? "not there"} after {found?.Attempt} attempt(s): {found?.Error}");
+        }, describe: () => $"{name} is {found?.State ?? "not there"} after {found?.Attempts} attempt(s): {found?.Error}");
         return found!;
     }
 

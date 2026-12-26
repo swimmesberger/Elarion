@@ -107,18 +107,18 @@ public sealed class JobGeneratorTests {
         var handler = Generated(Run(Handler("[Job(\"stacks.deploy\"), Exclusive(\"stack\", nameof(Deploy.StackId))]")));
 
         handler.Should()
-            .Contain("if (sp.GetService<global::Elarion.Abstractions.Jobs.IJobContext>() is { } __jobContext)")
-            .And.Contain("handler = new global::Elarion.Pipeline.JobCompletionDecorator<global::Sample.App.Deploy, global::Elarion.Abstractions.Result<int>>(handler, __jobContext);")
-            .And.Contain("PipelineStep(typeof(global::Elarion.Pipeline.JobCompletionDecorator<,>), true)");
+            .Contain("if (sp.GetService<global::Elarion.Abstractions.Queues.IMessageContext>() is { } __messageContext)")
+            .And.Contain("handler = new global::Elarion.Pipeline.MessageCompletionDecorator<global::Sample.App.Deploy, global::Elarion.Abstractions.Result<int>>(handler, __messageContext);")
+            .And.Contain("PipelineStep(typeof(global::Elarion.Pipeline.MessageCompletionDecorator<,>), true)");
         // Emitted innermost first: the exclusive stage, then the completion stage, then the transaction stage, so the
         // completion runs inside the transaction and the lock stays its first statement.
         var exclusive = handler.IndexOf("ExclusiveDecorator<", StringComparison.Ordinal);
-        var completion = handler.IndexOf("JobCompletionDecorator<", StringComparison.Ordinal);
+        var completion = handler.IndexOf("MessageCompletionDecorator<", StringComparison.Ordinal);
         var transaction = handler.IndexOf("handler = new global::Elarion.Pipeline.TransactionDecorator<", StringComparison.Ordinal);
         exclusive.Should().BeLessThan(completion);
         completion.Should().BeLessThan(transaction);
         // No other stage between the two.
-        var after = completion + "JobCompletionDecorator<".Length;
+        var after = completion + "MessageCompletionDecorator<".Length;
         handler.Substring(after, transaction - after).Should().NotContain("handler = new");
     }
 
@@ -126,7 +126,7 @@ public sealed class JobGeneratorTests {
     public void Spec0068_FR022_ANoTransactionJob_HasNoCompletionStage_AndSaysSo() {
         var handler = Generated(Run(Handler("[Job(\"stacks.deploy\"), NoTransaction]")));
 
-        handler.Should().NotContain("JobCompletionDecorator<").And.Contain("RunsInTransaction = false,");
+        handler.Should().NotContain("MessageCompletionDecorator<").And.Contain("RunsInTransaction = false,");
     }
 
     [Fact]
@@ -162,7 +162,7 @@ public sealed class JobGeneratorTests {
     public void AHandlerWithoutJob_HasNeitherDescriptorNorStage() {
         var result = Run(Handler(""));
 
-        Generated(result).Should().NotContain("JobCompletionDecorator<").And.NotContain("__JobDescriptor");
+        Generated(result).Should().NotContain("MessageCompletionDecorator<").And.NotContain("__JobDescriptor");
         Module(result).Should().NotContain("__JobDescriptor").And.NotContain("ElarionCapability.Jobs");
     }
 

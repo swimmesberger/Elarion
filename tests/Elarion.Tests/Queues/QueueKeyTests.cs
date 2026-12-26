@@ -266,6 +266,28 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
     }
 
     [Fact]
+    public async Task Spec0112_FR008_AMessageOfAFormerNameThatWouldWaitAgain_EndsWhileANewerOneWaits() {
+        await using var test = await fixture.StartAsync();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        test.Script.Behavior = async call => {
+            if (call.Numbers[0] != 1) return Result.Success();
+
+            await release.Task.WaitAsync(call.Token);
+            throw new TimeoutException("fails once the newer one waits");
+        };
+        await using (var scope = test.Host.CreateScope())
+            await scope.Get<IQueueStore>().EnqueueAsync(new StoredMessage {
+                Id = Guid.CreateVersion7(), Name = "tests.keep-before", Key = "tests.keep:a", OneWaiting = OneWaiting.Keep,
+                Body = """{"Key":"a","Number":1}"""
+            }, Ct);
+        await test.WaitAsync(() => Task.FromResult(test.Script.Calls.Count == 1));
+        await test.SendAsync(new KeepMessage("a", 2));
+        release.SetResult();
+        await test.EmptyAsync();
+        Assert.Equal([1, 2], test.Numbers("a"));
+    }
+
+    [Fact]
     public async Task Spec0112_FR008_ADeadMessage_IsNotSentAgain_WhileANewerOneWaits() {
         await using var test = await fixture.StartAsync();
         test.Script.Behavior = static _ => Task.FromResult<Result>(AppError.BusinessRule("no"));

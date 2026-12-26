@@ -189,10 +189,7 @@ internal static class WorkflowTestRegistration {
             options.RetryDelay = static _ => RetryDelay;
         });
         services.AddElarionWorkflows();
-        if (drain) {
-            services.RemoveAll<JobWorker>();
-            services.RemoveAll<QueueWorker>();
-        }
+        if (drain) services.RemoveAll<QueueWorker>();
 
         services.AddSingleton(script);
         services.ConfigureElarionJson(static options => options.TypeInfoResolvers.Add(WorkflowTestsJsonContext.Default));
@@ -310,7 +307,7 @@ internal static class WorkflowTestRegistration {
             if (!transactional) return handler;
 
             return new TransactionDecorator<TCommand, Result<StepValue>>(
-                new JobCompletionDecorator<TCommand, Result<StepValue>>(handler, sp.GetService<IJobContext>()),
+                new MessageCompletionDecorator<TCommand, Result<StepValue>>(handler, sp.GetService<IMessageContext>()),
                 sp.GetRequiredService<IUnitOfWork>(),
                 sp.GetServices<IUnitOfWorkFailureTranslator>(),
                 sp.GetServices<IConcurrencyFailureClassifier>(),
@@ -407,15 +404,9 @@ internal static class WorkflowDrain {
     /// </summary>
     public static async Task<IReadOnlyList<DrainReport>> DrainDueAsync(this JobTestHost host) {
         var scopes = host.Services.GetRequiredService<IServiceScopeFactory>();
-        var reports = new List<DrainReport>();
-        while (true) {
-            var calls = await host.Services.GetRequiredService<IQueueTestSupport>().RunDueAsync(scopes, 100, Ct);
-            reports.AddRange(calls.Select(static call =>
-                new DrainReport(call.Name, (call.Request as WorkflowAdvanceRequest)?.RunId, call.Error)));
-            var jobs = await host.Services.GetRequiredService<IJobTestSupport>().RunDueAsync(scopes, 100, Ct);
-            reports.AddRange(jobs.Select(static job => new DrainReport(job.Job.Name, null, job.Error)));
-            if (calls.Count + jobs.Count == 0) break;
-        }
+        var reports = (await JobDrain.MessagesOf(host.Services).RunDueAsync(scopes, 200, Ct)).Select(static call => new DrainReport(
+            call.Name.StartsWith(JobMessages.Prefix, StringComparison.Ordinal) ? call.Name[JobMessages.Prefix.Length..] : call.Name,
+            (call.Request as WorkflowAdvanceRequest)?.RunId, call.Error)).ToList();
 
         // The error a run ended with is its method's or a step's answer, and no failure of the advance that wrote it.
         await using var scope = host.CreateScope();
@@ -430,8 +421,11 @@ internal static class WorkflowDrain {
 
     /// <summary>Runs the due messages only, so the jobs of the runs' steps still wait.</summary>
     public static Task AdvanceRunsAsync(this JobTestHost host) {
-        return host.Services.GetRequiredService<IQueueTestSupport>()
-            .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+        // Every message but those of the jobs.
+        var advances = host.Services.GetRequiredService<QueueCatalog>().Names
+            .Where(static name => !name.StartsWith(JobMessages.Prefix, StringComparison.Ordinal)).ToList();
+        return JobDrain.MessagesOf(host.Services)
+            .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct, advances);
     }
 
     /// <summary>When the run's next advance is due; <see langword="null"/> when none is.</summary>

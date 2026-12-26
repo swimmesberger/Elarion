@@ -140,7 +140,7 @@ public abstract class JobOrderTests(IJobStoreFixture fixture) : JobStoreTestBase
         await using (var scope = node.CreateScope()) {
             // The change by a filter takes the same jobs: the failed one that blocks, not the one that blocks nobody.
             var (ids, _) = await scope.Get<JobBrowser>().MatchingAsync(new JobFilter { State = JobState.Failed },
-                JobBrowser.Cancellable, null, 10, Ct, JobBrowser.CancellableOnly);
+                JobBrowser.Cancellable, null, 10, Ct);
             ids.Should().Equal(failed.Id);
             (await scope.Get<IJobs>().CancelAsync(unordered.Id, Ct)).Should().Be(JobCancelOutcome.AlreadyEnded);
             (await scope.Get<IJobs>().CancelAsync(failed.Id, Ct)).Should().Be(JobCancelOutcome.Cancelled);
@@ -194,14 +194,14 @@ public abstract class JobOrderTests(IJobStoreFixture fixture) : JobStoreTestBase
     }
 
     [Fact]
-    public async Task Spec0104_FR024_JobsCancelledInOneStatement_FreeTheFirstThatIsLeft() {
+    public async Task Spec0104_FR024_MessagesDeletedInOneStatement_FreeTheFirstThatIsLeft() {
         var node = await HostAsync(configure: TestJobs.AddOrdered);
         var key = Tag();
         var ids = new List<Guid>();
         for (var number = 0; number < 5; number++) ids.Add((await node.EnqueueAsync(new OrderedJob(Tag(), key))).Id);
 
         await node.ExecuteAsync(
-            $"UPDATE elarion_jobs SET state = 'cancelled', ended_on_utc = {DateTimeOffset.UtcNow} WHERE id IN ({ids[0]}, {ids[1]}, {ids[3]})");
+            $"DELETE FROM elarion_queue_messages WHERE id IN ({ids[0]}, {ids[1]}, {ids[3]})");
 
         (await node.GetAsync(ids[2])).Blocked.Should().BeFalse();
         (await node.GetAsync(ids[4])).Blocked.Should().BeTrue();
@@ -240,9 +240,7 @@ public abstract class JobOrderTests(IJobStoreFixture fixture) : JobStoreTestBase
         var first = await node.EnqueueAsync(new OrderedJob(Tag(), key));
         var later = DateTimeOffset.UtcNow.AddHours(1);
         var behind = await node.EnqueueAsync(new OrderedJob(Tag(), key), new JobOptions { DueAt = later });
-        // The text SQLite's trigger writes sorts and reads as the one the driver writes.
-        (await node.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE id = {behind.Id} AND due_on_utc = {JobStatements.NotDue}"))
-            .Should().Be(1);
+        (await node.GetAsync(behind.Id)).Blocked.Should().BeTrue();
 
         await using (var scope = node.CreateScope())
             (await scope.Get<IJobs>().CancelAsync(first.Id, Ct)).Should().Be(JobCancelOutcome.Cancelled);
@@ -250,8 +248,6 @@ public abstract class JobOrderTests(IJobStoreFixture fixture) : JobStoreTestBase
         var freed = await node.GetAsync(behind.Id);
         freed.Blocked.Should().BeFalse();
         freed.DueAt.Should().BeCloseTo(later, TimeSpan.FromMilliseconds(1));
-        (await node.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE id = {behind.Id} AND due_on_utc > {later.AddMinutes(-1)} AND due_on_utc < {later.AddMinutes(1)}"))
-            .Should().Be(1);
     }
 
     [Fact]
@@ -266,9 +262,7 @@ public abstract class JobOrderTests(IJobStoreFixture fixture) : JobStoreTestBase
         await node.StopWorkerAsync();
 
         await using var scope = node.CreateScope();
-        var store = new JobStoreWorker("", node.Services.GetRequiredService<IServiceScopeFactory>(),
-            await JobStatements.ProviderOfAsync(scope.Session, Ct), JobTables.Default);
-        await store.PurgeAsync(DateTimeOffset.UtcNow.AddDays(400), TimeSpan.Zero, TimeSpan.Zero, Ct);
+        await PurgeAsync(node, DateTimeOffset.UtcNow.AddDays(400), TimeSpan.Zero, TimeSpan.Zero);
 
         (await scope.Get<IJobs>().GetAsync(blocking.Id, Ct)).Should().NotBeNull();
         (await scope.Get<IJobs>().GetAsync(past.Id, Ct)).Should().BeNull();
@@ -282,17 +276,14 @@ public abstract class JobOrderTests(IJobStoreFixture fixture) : JobStoreTestBase
         var second = await node.EnqueueAsync(new KeyedJob(Tag(), key));
 
         (await node.GetAsync(second.Id)).Blocked.Should().BeFalse();
-        (await node.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE order_no IS NOT NULL")).Should().Be(0);
+        (await node.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_messages WHERE order_no IS NOT NULL")).Should().Be(0);
     }
 
     // A transaction above read committed reads one snapshot, so the triggers cannot see what committed meanwhile. The
     // worker is told and frees the job; SQLite has one writer and no such snapshot, and passes the same test.
     [Fact]
     public async Task Spec0104_FR024_EnqueuesInASerializableTransaction_RunInOrder_WithoutWaitingForTheInterval() {
-        var node = await RunningHostAsync(configure: static services => {
-            TestJobs.AddOrdered(services);
-            services.AddSingleton(TestTimings.Short with { OrderCheckInterval = TimeSpan.FromHours(1) });
-        });
+        var node = await RunningHostAsync(configure: TestJobs.AddOrdered);
         // The first poll's own look is over.
         await node.WaitForStateAsync((await node.EnqueueAsync(new OrderedJob(Tag(), Tag()))).Id, JobState.Succeeded);
         var key = Tag();
@@ -310,10 +301,7 @@ public abstract class JobOrderTests(IJobStoreFixture fixture) : JobStoreTestBase
 
     [Fact]
     public async Task Spec0104_FR024_AJobThatEndsInASerializableTransaction_FreesTheJobEnqueuedMeanwhile() {
-        var node = await RunningHostAsync(configure: static services => {
-            TestJobs.AddOrdered(services);
-            services.AddSingleton(TestTimings.Short with { OrderCheckInterval = TimeSpan.FromHours(1) });
-        });
+        var node = await RunningHostAsync(configure: TestJobs.AddOrdered);
         var (key, tag) = (Tag(), Tag());
         Script.On(tag, async call => {
             if (IsPostgreSql) {
@@ -333,25 +321,6 @@ public abstract class JobOrderTests(IJobStoreFixture fixture) : JobStoreTestBase
         await node.WaitForStateAsync(second.Id, JobState.Succeeded);
     }
 
-    [Fact]
-    public async Task Spec0104_FR024_TheRepair_FreesOnlyTheFirstJobOfAKey() {
-        var node = await HostAsync(configure: TestJobs.AddOrdered);
-        string[] keys = [Tag(), Tag(), Tag()];
-        var ids = new List<Guid>();
-        foreach (var key in keys)
-            for (var number = 0; number < 3; number++) ids.Add((await node.EnqueueAsync(new OrderedJob(Tag(), key))).Id);
-        // As a transaction with an old snapshot leaves them: the first job of two keys blocked.
-        await node.ExecuteAsync(
-            $"UPDATE elarion_jobs SET blocked_due_on_utc = due_on_utc, due_on_utc = {JobStatements.NotDue} WHERE id IN ({ids[0]}, {ids[6]})");
-
-        await using var scope = node.CreateScope();
-        var provider = await JobStatements.ProviderOfAsync(scope.Session, Ct);
-        (await JobOrder.FreeBlockedAsync(scope.Session, provider, JobTables.Default, Ct)).Should().Be(2);
-        (await JobOrder.FreeBlockedAsync(scope.Session, provider, JobTables.Default, Ct)).Should().Be(0);
-
-        for (var index = 0; index < ids.Count; index++)
-            (await node.GetAsync(ids[index])).Blocked.Should().Be(index % 3 != 0);
-    }
 }
 
 /// <summary>The order of a key on PostgreSQL.</summary>

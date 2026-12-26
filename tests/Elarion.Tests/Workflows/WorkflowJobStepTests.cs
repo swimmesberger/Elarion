@@ -380,10 +380,10 @@ public abstract class WorkflowJobStepTests(IJobStoreFixture fixture) : JobStoreT
 
     private static Task<int> PauseAsync(JobTestHost host, string queue) {
         return host.ExecuteAsync(
-            $"INSERT INTO elarion_job_queue_pauses (queue, paused_on_utc) VALUES ({queue}, {DateTimeOffset.UtcNow})");
+            $"INSERT INTO elarion_queue_states (queue, paused_on_utc) VALUES ({queue}, {DateTimeOffset.UtcNow})");
     }
 
     private static Task<int> ResumeAsync(JobTestHost host, string queue) {
-        return host.ExecuteAsync($"DELETE FROM elarion_job_queue_pauses WHERE queue = {queue}");
+        return host.ExecuteAsync($"DELETE FROM elarion_queue_states WHERE queue = {queue}");
     }
 }

@@ -32,6 +32,7 @@ internal sealed class QueueWorker : BackgroundService {
     private readonly QueueHints _hints;
     private readonly ILogger<QueueWorker> _logger;
     private readonly IStoreLoop? _storeLoop;
+    private readonly IServiceScopeFactory? _ownStore;
     private readonly IConcurrencyFailureClassifier[] _classifiers;
     private readonly QueueRoles _roles;
     private readonly NodePlaces _places = new();
@@ -46,7 +47,8 @@ internal sealed class QueueWorker : BackgroundService {
 
     public QueueWorker(IServiceScopeFactory scopes, QueueCatalog catalog, IOptionsMonitor<QueuesOptions> options, TimeProvider time,
         QueueDatabase database, QueueWakeUp wakeUp, QueueHints hints, ILogger<QueueWorker> logger,
-        IEnumerable<IConcurrencyFailureClassifier> classifiers, IStoreLoop? storeLoop = null, IRoleLeaseRegistry? roles = null) {
+        IEnumerable<IConcurrencyFailureClassifier> classifiers, IStoreLoop? storeLoop = null, IRoleLeaseRegistry? roles = null,
+        QueuesOwnStoreTables? ownTables = null) {
         _scopes = scopes;
         _catalog = catalog;
         _options = options;
@@ -56,10 +58,30 @@ internal sealed class QueueWorker : BackgroundService {
         _hints = hints;
         _logger = logger;
         _storeLoop = storeLoop;
+        // A host that added the queues before its stores has no tables there, and every send to them says so.
+        _ownStore = ownTables is null ? null : storeLoop?.OwnStore;
         _classifiers = [.. classifiers];
         _roles = new QueueRoles(roles);
         _runner = new QueueRunner(_roles, options, logger, _stopping.Token);
     }
+
+    /// <summary>How often this node looked into each store, for the tests that nothing more starts.</summary>
+    internal IReadOnlyDictionary<string, int> PollsByStore =>
+        _stores.ToDictionary(static store => store.Key, static store => store.Value.Polls, StringComparer.Ordinal);
+
+    /// <summary>How often this node looked into its stores.</summary>
+    internal int Polls => _stores.Values.Sum(static store => store.Polls);
+
+    /// <summary>How many calls run here.</summary>
+    internal int RunningCount => _running.Count;
+
+    /// <summary>The ids this node is registered under, by store.</summary>
+    internal IReadOnlyDictionary<string, Guid> WorkerIds =>
+        _stores.Where(static store => store.Value.IsRegistered)
+            .ToDictionary(static store => store.Key, static store => store.Value.Lease.Id, StringComparer.Ordinal);
+
+    /// <summary>Looks into every store once, for a test of a worker it did not start.</summary>
+    internal Task PollOnceAsync(CancellationToken ct) => EveryStoreAsync(PollAsync, ct);
 
     /// <summary>Whether a due message of the queue and the role would start here now.</summary>
     internal bool CanStart(string queue, string? role) {
@@ -81,7 +103,24 @@ internal sealed class QueueWorker : BackgroundService {
         _stopping = new CancellationTokenSource();
         _runner = new QueueRunner(_roles, _options, _logger, _stopping.Token);
         _stores.Clear();
+        WarnOfUndeclared();
         return base.StartAsync(cancellationToken);
+    }
+
+    // Specs 0084 and 0093: a priority or a weight of a queue nothing consumes orders nothing, which a misspelt name in the
+    // configuration would leave unnoticed. A limit of such a queue is left alone: another node may consume it.
+    private void WarnOfUndeclared() {
+        var undeclared = _options.CurrentValue.ByName
+            .Where(queue => (queue.Value.Priority != 0 || queue.Value.Weight != QueueOptions.DefaultWeight) && _catalog.Queue(queue.Key) is null)
+            .Select(static queue => $"'{queue.Key}'")
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        if (undeclared.Count > 0)
+            _logger.LogWarning(
+                "The configuration gives the queues {Queues} a priority or a weight (Elarion:Queues:ByName:{{name}}), but nothing in this "
+                + "application consumes them, so it orders nothing. The consumed queues are {Consumed}.",
+                string.Join(", ", undeclared),
+                string.Join(", ", _catalog.Queues.Select(static queue => $"'{queue.Name}'").Order(StringComparer.Ordinal)));
     }
 
     /// <inheritdoc />
@@ -110,7 +149,9 @@ internal sealed class QueueWorker : BackgroundService {
     public override async Task StopAsync(CancellationToken cancellationToken) {
         await base.StopAsync(cancellationToken).ConfigureAwait(false);
         var runs = Task.WhenAll(_running.Values);
-        await Task.WhenAny(runs, Task.Delay(_options.CurrentValue.ShutdownGrace, cancellationToken)).ConfigureAwait(false);
+        // Asked only when something runs: a host whose settings cannot be read stops too, and throws what it threw at its start.
+        if (!runs.IsCompleted)
+            await Task.WhenAny(runs, Task.Delay(_options.CurrentValue.ShutdownGrace, cancellationToken)).ConfigureAwait(false);
         await _stopping.CancelAsync().ConfigureAwait(false);
         await runs.ConfigureAwait(false);
         QueueTelemetry.ForgetWaiting(this);
@@ -161,7 +202,7 @@ internal sealed class QueueWorker : BackgroundService {
     // In each tenant's store and the application's own, or once on one database.
     private async Task EveryStoreAsync(Func<IServiceScopeFactory, CancellationToken, Task> work, CancellationToken ct) {
         await EveryStore.RunAsync(_storeLoop, _scopes, work, _logger, "The queue's claim", ct).ConfigureAwait(false);
-        if (_storeLoop is not null) await work(_storeLoop.OwnStore, ct).ConfigureAwait(false);
+        if (_ownStore is not null) await work(_ownStore, ct).ConfigureAwait(false);
     }
 
     private async Task<QueueStoreWorker> StoreAsync(IServiceScopeFactory scopes, CancellationToken ct) {
@@ -176,7 +217,8 @@ internal sealed class QueueWorker : BackgroundService {
         await using var scope = scopes.CreateAsyncScope();
         var dialect = await _database.DialectAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), ct).ConfigureAwait(false);
         var tables = _storeLoop is not null && key.Length == 0 ? QueueTables.Own : QueueTables.Default;
-        return _stores.GetOrAdd(key, new QueueStoreWorker(key, scopes, dialect, tables, _catalog, _options, _time, _hints, _logger));
+        return _stores.GetOrAdd(key, new QueueStoreWorker(key, scopes, dialect, tables, _catalog, _options, _time, _hints, _logger,
+            _classifiers));
     }
 
     private async Task PollAsync(IServiceScopeFactory scopes, CancellationToken ct) {
@@ -186,6 +228,7 @@ internal sealed class QueueWorker : BackgroundService {
             await store.RegisterAsync(ct).ConfigureAwait(false);
             await store.FreeMissedAsync().ConfigureAwait(false);
             await StartDueAsync(store, ct).ConfigureAwait(false);
+            store.Polls++;
         }
         catch (Exception ex) when (QueueDialect.IsBusy(ex, _classifiers)) {
             _logger.LogDebug(ex, "The queue's claim waited for a busy database.");

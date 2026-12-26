@@ -4,6 +4,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.Configuration;
@@ -19,7 +20,7 @@ namespace Elarion.Tests.Jobs;
 /// among the queues of one priority, by their weights (spec 0093).
 /// </summary>
 /// <remarks>
-/// The tests of the order drive one poll at a time on a node whose loop does not run (<c>JobWorker.PollOnceAsync</c>),
+/// The tests of the order drive one poll at a time on a node whose loop does not run (<c>QueueWorker.PollOnceAsync</c>),
 /// with every job due before the poll and held at a gate once it starts, so what one claim starts is exact.
 /// </remarks>
 public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestBase(fixture) {
@@ -138,8 +139,7 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
         var waiting = await host.GetAsync(job.Id);
         waiting.State.Should().Be(JobState.Waiting);
         waiting.Queue.Should().Be(Premium);
-        var claimed = await ClaimAsync(host, Premium);
-        claimed.Select(static row => row.Id).Should().Equal(job.Id);
+        (await QueueOfAsync(host, job.Id)).Should().Be(Premium, "the message waits there again, not in the job's default");
     }
 
     [Theory]
@@ -162,7 +162,7 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
         second.Outcome.Should().Be(rule switch {
             "replace" => EnqueueOutcome.Replaced, "merge" => EnqueueOutcome.Merged, _ => EnqueueOutcome.Kept
         });
-        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"waiting"}")).Should().Be(1);
+        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_messages WHERE state = {"waiting"}")).Should().Be(1);
         (await host.GetAsync(first.Id)).Queue.Should().Be(expected);
     }
 
@@ -189,9 +189,9 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
 
     [Fact]
     public async Task Spec0084_FR008_AQueueOnlyOtherQueuesDeclares_HasItsLimit() {
-        var host = await TierHostAsync(configure: static services => services.Configure<JobsOptions>(static options => {
-            options.MaxConcurrentJobs = 5;
-            options.Queues[Premium] = new JobQueueOptions { PerNode = 1 };
+        var host = await TierHostAsync(configure: static services => services.Configure<QueuesOptions>(static options => {
+            options.MaxConcurrency = 5;
+            options.ByName[Premium] = new QueueOptions { PerNode = 1 };
         }));
         var tags = await GatedAsync(host, Premium, 3);
 
@@ -209,15 +209,15 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
         var host = await TierHostAsync();
         var limited = Peer(host, static services => {
             TestJobs.AddTiers(services);
-            services.Configure<JobsOptions>(static options => options.Queues[Premium] = new JobQueueOptions { PerNode = 0 });
+            services.Configure<QueuesOptions>(static options => options.ByName[Premium] = new QueueOptions { PerNode = 0 });
         });
         await host.StartWorkerAsync();
         await limited.StartWorkerAsync();
 
-        host.Worker.CanStart(Premium).Should().BeTrue("the node serves the queue a job declares beside its own");
-        host.Worker.CanStart(Free).Should().BeTrue();
-        host.Worker.CanStart("ocr-premuim").Should().BeFalse("no job of the build declares it");
-        limited.Worker.CanStart(Premium).Should().BeFalse("its limit gives the queue no place on that node");
+        host.Worker.CanStart(Premium, null).Should().BeTrue("the node serves the queue a job declares beside its own");
+        host.Worker.CanStart(Free, null).Should().BeTrue();
+        host.Worker.CanStart("ocr-premuim", null).Should().BeFalse("no job of the build declares it");
+        limited.Worker.CanStart(Premium, null).Should().BeFalse("its limit gives the queue no place on that node");
     }
 
     // --- The order among queues --------------------------------------------------------------------------------------
@@ -292,10 +292,10 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
 
     [Fact]
     public async Task Spec0084_FR012_QueuesOfOnePriority_TakeTurns_AndAQueueBelowWaits() {
-        var host = await TierHostAsync(configure: services => services.Configure<JobsOptions>(options => {
-            options.MaxConcurrentJobs = 1;
-            options.Queues[Premium] = new JobQueueOptions { Priority = 5 };
-            options.Queues[BatchJob.Queue] = new JobQueueOptions { Priority = 5 };
+        var host = await TierHostAsync(configure: services => services.Configure<QueuesOptions>(options => {
+            options.MaxConcurrency = 1;
+            options.ByName[Premium] = new QueueOptions { Priority = 5 };
+            options.ByName[BatchJob.Queue] = new QueueOptions { Priority = 5 };
         }));
         var premium = await GatedAsync(host, Premium, 3);
         var batch = await GatedBatchAsync(host, 3);
@@ -344,10 +344,10 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
     public async Task Spec0084_FR009_AChangedPriority_IsUsedByTheNextClaim_WithoutARestart() {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> {
-                ["Elarion:Jobs:MaxConcurrentJobs"] = "1", ["Elarion:Jobs:Queues:ocr:Priority"] = "10"
+                ["Elarion:Queues:MaxConcurrency"] = "1", ["Elarion:Queues:ByName:ocr:Priority"] = "10"
             })
             .Build();
-        var host = await TierHostAsync(configure: services => services.AddElarionJobs(configuration));
+        var host = await TierHostAsync(configure: services => services.AddElarionQueues(configuration));
         var free = await GatedAsync(host, Free, 2);
         var premium = await GatedAsync(host, Premium, 2);
 
@@ -357,8 +357,8 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
         Script.Release(Script.Calls.Last().Command.Tag);
         await Wait.UntilAsync(() => host.Worker.RunningCount == 0);
 
-        configuration["Elarion:Jobs:Queues:ocr:Priority"] = "0";
-        configuration["Elarion:Jobs:Queues:ocr-premium:Priority"] = "10";
+        configuration["Elarion:Queues:ByName:ocr:Priority"] = "0";
+        configuration["Elarion:Queues:ByName:ocr-premium:Priority"] = "10";
         configuration.Reload();
         await host.Worker.PollOnceAsync(Ct);
 
@@ -387,10 +387,10 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
 
     [Fact]
     public async Task Spec0084_FR009_APriorityOfAQueueNoJobDeclares_IsNamedInAWarningAtStart() {
-        var host = await TierHostAsync(configure: static services => services.Configure<JobsOptions>(static options => {
-            options.Queues["ocr-premuim"] = new JobQueueOptions { Priority = 10 };
-            options.Queues[Premium] = new JobQueueOptions { Priority = 5 };
-            options.Queues["unknown-limited"] = new JobQueueOptions { PerNode = 1 };
+        var host = await TierHostAsync(configure: static services => services.Configure<QueuesOptions>(static options => {
+            options.ByName["ocr-premuim"] = new QueueOptions { Priority = 10 };
+            options.ByName[Premium] = new QueueOptions { Priority = 5 };
+            options.ByName["unknown-limited"] = new QueueOptions { PerNode = 1 };
         }));
 
         await host.StartWorkerAsync();
@@ -441,9 +441,9 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
     public async Task Spec0093_FR014_TheShareOfATierAtItsLimit_GoesToTheOthersByTheirWeights(int? perNode, int? acrossNodes) {
         var host = await TierHostAsync(configure: services => {
             Weighted(places: 12)(services);
-            services.Configure<JobsOptions>(options => {
-                options.Queues[Premium].PerNode = perNode;
-                options.Queues[Premium].AcrossNodes = acrossNodes;
+            services.Configure<QueuesOptions>(options => {
+                options.ByName[Premium].PerNode = perNode;
+                options.ByName[Premium].AcrossNodes = acrossNodes;
             });
         });
         var tiers = await GatedTiersAsync(host, 10);
@@ -462,6 +462,7 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
         await StartedAsync(tiers, 6, 18, 0);
 
         await using (var scope = host.CreateScope()) await scope.Get<JobQueues>().ResumeAsync(Premium, Ct);
+        await Task.Delay(DueIsFresh, Ct);
         for (var poll = 25; poll <= 36; poll++) await NextStartAsync(host, poll);
 
         await StartedAsync(tiers, 7, 21, 8);
@@ -477,11 +478,13 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
         await host.Worker.PollOnceAsync(Ct);
         await Wait.UntilAsync(() => Script.Calls.Count == 1 && host.Worker.RunningCount == 0, describe: Diagnostics);
         var tiers = await GatedTiersAsync(host, 40);
+        await Task.Delay(DueIsFresh, Ct);
 
         for (var poll = 1; poll <= 24; poll++) await NextStartAsync(host, 1 + poll);
         await StartedAsync(tiers, 6, 18, 0);
 
         await using (var scope = host.CreateScope()) await scope.Get<JobQueues>().ResumeAsync(Premium, Ct);
+        await Task.Delay(DueIsFresh, Ct);
         for (var poll = 25; poll <= 36; poll++) await NextStartAsync(host, 1 + poll);
 
         await StartedAsync(tiers, 7, 21, 8);
@@ -491,7 +494,7 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
     public async Task Spec0093_FR013_AQueueOfAHigherPriority_GoesBeforeAHeavyOneBelow() {
         var host = await TierHostAsync(configure: services => {
             Weighted(places: 12)(services);
-            services.Configure<JobsOptions>(static options => options.Queues[Free].Priority = 1);
+            services.Configure<QueuesOptions>(static options => options.ByName[Free].Priority = 1);
         });
         var tiers = await GatedTiersAsync(host, 8);
 
@@ -505,10 +508,10 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
     public async Task Spec0093_FR001_AChangedWeight_IsUsedByTheNextClaim_WithoutARestart() {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> {
-                ["Elarion:Jobs:MaxConcurrentJobs"] = "12", ["Elarion:Jobs:Queues:ocr:Weight"] = "11"
+                ["Elarion:Queues:MaxConcurrency"] = "12", ["Elarion:Queues:ByName:ocr:Weight"] = "11"
             })
             .Build();
-        var host = await TierHostAsync(configure: services => services.AddElarionJobs(configuration));
+        var host = await TierHostAsync(configure: services => services.AddElarionQueues(configuration));
         var free = await GatedAsync(host, Free, 30);
         var premium = await GatedAsync(host, Premium, 30);
         await host.Worker.PollOnceAsync(Ct);
@@ -516,8 +519,8 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
         foreach (var call in Script.Calls) Script.Release(call.Command.Tag);
         await Wait.UntilAsync(() => host.Worker.RunningCount == 0);
 
-        configuration["Elarion:Jobs:Queues:ocr:Weight"] = "1";
-        configuration["Elarion:Jobs:Queues:ocr-premium:Weight"] = "11";
+        configuration["Elarion:Queues:ByName:ocr:Weight"] = "1";
+        configuration["Elarion:Queues:ByName:ocr-premium:Weight"] = "11";
         configuration.Reload();
         await host.Worker.PollOnceAsync(Ct);
 
@@ -529,7 +532,7 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
         // The claim writes its starts at its end, so the key a job of one queue took must hold back the other queue's.
         var host = await HostAsync(configure: static services => {
             WithQueues<KeyedJob>(services);
-            services.Configure<JobsOptions>(static options => options.MaxConcurrentJobs = 5);
+            services.Configure<QueuesOptions>(static options => options.MaxConcurrency = 5);
         });
         var key = Tag();
         string[] tags = [Gate(), Gate()];
@@ -540,14 +543,14 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
 
         await Wait.UntilAsync(() => Started(tags) == 1);
         host.Worker.RunningCount.Should().Be(1);
-        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"running"}")).Should().Be(1);
+        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_messages WHERE state = {"running"}")).Should().Be(1);
     }
 
     [Fact]
     public async Task Spec0093_FR009_JobsWhoseKeyAnotherQueueTookInTheClaim_DoNotHideALaterJobOfTheirQueue() {
         var host = await HostAsync(configure: static services => {
             WithQueues<KeyedJob>(services);
-            services.Configure<JobsOptions>(static options => options.MaxConcurrentJobs = 2);
+            services.Configure<QueuesOptions>(static options => options.MaxConcurrency = 2);
         });
         var key = Tag();
         async Task<string> KeyedAsync(string queue, string of) {
@@ -572,7 +575,7 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
     public async Task Spec0093_FR014_AcrossNodes_ATierWhoseLimitOtherNodesReached_LeavesItsShareHere() {
         void Configure(IServiceCollection services) {
             Weighted(places: 12)(services);
-            services.Configure<JobsOptions>(static options => options.Queues[Premium].AcrossNodes = 4);
+            services.Configure<QueuesOptions>(static options => options.ByName[Premium].AcrossNodes = 4);
         }
 
         var host = await TierHostAsync(configure: Configure);
@@ -617,7 +620,12 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
             TestJobs.AddTiers(services);
             Weighted(places: 12)(services);
         });
-        Script.Default = static _ => Task.FromResult(Result.Success());
+        // Held until both nodes are full: a place that frees while a node claims is given again at once.
+        var round = 1;
+        Script.Default = async call => {
+            await Script.GateAsync($"round{round}", call.Token);
+            return Result.Success();
+        };
         for (var index = 0; index < 70; index++) {
             await host.EnqueueAsync(new TierJob("premium"), new JobOptions { Queue = Premium });
             if (index < 30) await host.EnqueueAsync(new BatchJob("normal"));
@@ -627,8 +635,9 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
         for (var claim = 1; claim <= 4; claim++) {
             await host.Worker.PollOnceAsync(Ct);
             await peer.Worker.PollOnceAsync(Ct);
+            await Wait.UntilAsync(() => Script.Calls.Count == claim * 24, describe: Diagnostics);
+            Script.Release($"round{round++}");
             await Wait.UntilAsync(() => host.Worker.RunningCount + peer.Worker.RunningCount == 0);
-            Script.Calls.Should().HaveCount(claim * 24);
         }
 
         Script.Calls.CountBy(static call => call.Command.Tag).Should().BeEquivalentTo(
@@ -638,16 +647,16 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
     [Fact]
     public async Task Spec0093_FR003_AHostWithAWeightOfZero_DoesNotStart_AndNamesTheSetting() {
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Elarion:Jobs:Queues:ocr:Weight"] = "0" })
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Elarion:Queues:ByName:ocr:Weight"] = "0" })
             .Build();
 
         var start = async () => {
-            var host = await TierHostAsync(configure: services => services.AddElarionJobs(configuration));
+            var host = await TierHostAsync(configure: services => services.AddElarionQueues(configuration));
             await host.StartWorkerAsync();
         };
 
         (await start.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
-            .Contain("'Elarion:Jobs:Queues:ocr:Weight'").And.Contain("lower Priority").And.Contain("pause");
+            .Contain("'Elarion:Queues:ByName:ocr:Weight'").And.Contain("lower Priority").And.Contain("pause");
     }
 
     [Fact]
@@ -657,18 +666,16 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
 
         with.Statements.Should().BeLessThanOrEqualTo(without.Statements);
         (without.Started, with.Started).Should().Be((1, 1));
-        (with.Reads, with.Updates).Should().Be((1, 1), "the premium queue has the first turn and a due job");
-        (with.Statements - with.Reads).Should().Be(without.Statements - without.Reads, "only the reads can differ");
+        (with.Reads, with.Claims).Should().Be((1, 1), "the premium queue has the first turn and a due job");
     }
 
     [Fact]
-    public async Task Spec0093_FR018_AClaimOfSeveralPlaces_ReadsEachQueueOnce_AndWritesAllItsStartsAtOnce() {
+    public async Task Spec0093_FR018_APollOfSeveralPlaces_ReadsOnce_AndClaimsPerQueue_NotPerJob() {
         var claim = await StatementsOfAPollAsync(Weighted(places: 12), jobs: 6);
 
         claim.Started.Should().Be(12);
-        // On PostgreSQL the poll's read names the two queues that have work, and the claim asks no other (ADR-0260).
-        (claim.Reads, claim.Updates).Should().Be((IsPostgreSql ? 2 : claim.Queues, 1),
-            "the places outlast the work, so every queue is asked once");
+        claim.Reads.Should().Be(1);
+        claim.Claims.Should().BeLessThanOrEqualTo(3, "one for each queue, and one for the places the shorter queue left");
     }
 
     [Fact]
@@ -677,15 +684,15 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
         var with = await StatementsOfAPollAsync(Weighted(places: 2), due: false);
 
         with.Statements.Should().Be(without.Statements);
-        with.Reads.Should().Be(0);
+        with.Claims.Should().Be(0);
     }
 
     [Fact]
     public async Task Spec0093_FR004_AWeightOfAQueueNoJobDeclares_IsNamedInAWarningAtStart() {
-        var host = await TierHostAsync(configure: static services => services.Configure<JobsOptions>(static options => {
-            options.Queues["ocr-premuim"] = new JobQueueOptions { Weight = 8 };
-            options.Queues[Premium] = new JobQueueOptions { Weight = 3 };
-            options.Queues["unknown-limited"] = new JobQueueOptions { PerNode = 1 };
+        var host = await TierHostAsync(configure: static services => services.Configure<QueuesOptions>(static options => {
+            options.ByName["ocr-premuim"] = new QueueOptions { Weight = 8 };
+            options.ByName[Premium] = new QueueOptions { Weight = 3 };
+            options.ByName["unknown-limited"] = new QueueOptions { PerNode = 1 };
         }));
 
         await host.StartWorkerAsync();
@@ -696,6 +703,9 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
         warnings.Should().ContainSingle().Which.Message.Should().Contain("'ocr-premuim'")
             .And.NotContain("'unknown-limited'").And.Contain($"'{Premium}'");
     }
+
+    // A full node goes on for this long with the queues it found due, before it asks again.
+    private static readonly TimeSpan DueIsFresh = TimeSpan.FromMilliseconds(300);
 
     // --- Support -----------------------------------------------------------------------------------------------------
 
@@ -708,20 +718,20 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
 
     // The tiers of the spec's example: the premium queue above, by default with a priority of 10.
     private static Action<IServiceCollection> Tiers(int places, int? premiumPerNode = null, int premiumPriority = 10) {
-        return services => services.Configure<JobsOptions>(options => {
-            options.MaxConcurrentJobs = places;
-            options.Queues[Premium] = new JobQueueOptions { Priority = premiumPriority, PerNode = premiumPerNode };
+        return services => services.Configure<QueuesOptions>(options => {
+            options.MaxConcurrency = places;
+            options.ByName[Premium] = new QueueOptions { Priority = premiumPriority, PerNode = premiumPerNode };
         });
     }
 
     // The three tiers of spec 0093, all of one priority: the free queue at 1, the batch queue as the normal tier at 3, the
     // premium queue at 8.
     private static Action<IServiceCollection> Weighted(int places) {
-        return services => services.Configure<JobsOptions>(options => {
-            options.MaxConcurrentJobs = places;
-            options.Queues[Free] = new JobQueueOptions();
-            options.Queues[BatchJob.Queue] = new JobQueueOptions { Weight = 3 };
-            options.Queues[Premium] = new JobQueueOptions { Weight = 8 };
+        return services => services.Configure<QueuesOptions>(options => {
+            options.MaxConcurrency = places;
+            options.ByName[Free] = new QueueOptions();
+            options.ByName[BatchJob.Queue] = new QueueOptions { Weight = 3 };
+            options.ByName[Premium] = new QueueOptions { Weight = 8 };
         });
     }
 
@@ -787,28 +797,11 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
     }
 
     private static Task<long> RunningInAsync(JobTestHost host, string queue) {
-        return host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"running"} AND queue = {queue}");
+        return host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_messages WHERE state = {"running"} AND queue = {queue}");
     }
 
     private static Task<string> QueueOfAsync(JobTestHost host, Guid id) {
-        return host.ValueAsync<string>($"SELECT queue FROM elarion_jobs WHERE id = {id}");
-    }
-
-    // One claim of a worker of its own on the store, with room in `queue` only.
-    private static async Task<IReadOnlyList<JobRow>> ClaimAsync(JobTestHost host, string queue) {
-        JobStoreWorker store;
-        await using (var scope = host.CreateScope()) {
-            var provider = await JobStatements.ProviderOfAsync(scope.Get<ISqlSession>(), Ct);
-            store = new JobStoreWorker("", scope.Get<IServiceScopeFactory>(), provider);
-        }
-
-        await store.RegisterAsync(TestTimings.Short, Ct);
-        var catalog = host.Services.GetRequiredService<JobCatalog>();
-        string[] known = [.. catalog.All.SelectMany(static job => job.Aliases.Prepend(job.Name))];
-        var json = host.Services.GetRequiredService<Elarion.Abstractions.Serialization.IElarionJsonSerialization>().Options;
-        var result = await store.ClaimAsync(known, [], catalog, () => new NodeRoom([new QueueRoom(queue, 10)], 10), static _ => null,
-            host.Services.GetRequiredService<TimeProvider>(), Random.Shared.NextDouble, json, TestTimings.Short, null, Ct);
-        return result.Claimed;
+        return host.ValueAsync<string>($"SELECT queue FROM elarion_queue_messages WHERE id = {id}");
     }
 
     private static Task<EnqueuedJob> EnqueueKeyedAsync(JobTestHost host, string rule, string key, string tag,
@@ -830,16 +823,14 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
     }
 
     // The statements of the second poll of a node whose loop does not run, with `jobs` jobs in each of two tiers, due or
-    // not, held once they start so they send nothing. Answers how many started, and how many of the statements read a
-    // queue's due jobs and wrote starts, and how many queues the jobs declare.
+    // not, held once they start so they send nothing. Answers how many started, and how many of the statements read what is
+    // due and claimed.
     private async Task<PollCost> StatementsOfAPollAsync(
         Action<IServiceCollection> configure, bool due = true, int jobs = 2) {
         var host = await TierHostAsync(configure: services => {
             configure(services);
-            // No renewal of the lease is due in the counted poll, which would make an idle poll a claim.
-            services.AddSingleton(TestTimings.Short with {
-                RenewInterval = TimeSpan.FromHours(1), LeaseDuration = TimeSpan.FromHours(3)
-            });
+            // No renewal and no look for dead workers falls into the counted poll.
+            services.Configure<QueuesOptions>(static options => options.LeaseDuration = TimeSpan.FromHours(3));
         });
         // The first poll registers the worker and looks for jobs of unknown names once; neither is counted.
         await host.Worker.PollOnceAsync(Ct);
@@ -859,13 +850,11 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
             await host.Worker.PollOnceAsync(Ct);
 
         if (due) await Wait.UntilAsync(() => Started(tags) == host.Worker.RunningCount && Started(tags) > 0);
-        return new PollCost(counter.Count, Started(tags), counter.Containing("SELECT j.id, j.job_key"),
-            counter.Containing("attempt = attempt + 1"),
-            host.Services.GetRequiredService<JobCatalog>().All
-                .SelectMany(static job => job.OtherQueues.Prepend(job.Queue)).Distinct().Count());
+        return new PollCost(counter.Count, Started(tags), counter.Containing("SELECT queue, fresh"),
+            counter.Containing("attempt = attempt + 1") + counter.Containing("attempt = m.attempt + 1"));
     }
 
-    private sealed record PollCost(int Statements, int Started, int Reads, int Updates, int Queues);
+    private sealed record PollCost(int Statements, int Started, int Reads, int Claims);
 
     private sealed class DatabaseStatements(string database) : ISqlCommandListener {
         private readonly ConcurrentQueue<string> _texts = new();
@@ -903,8 +892,15 @@ public sealed class ScheduledQueueTests {
             DispatchAsync = static (_, _, _) => ValueTask.FromResult<AppError?>(null)
         };
 
-        var row = SqlJobs.NewRow(descriptor, new TierJob("x"), new System.Text.Json.JsonSerializerOptions(),
-            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null, null, DateTimeOffset.UtcNow, "test.tier-scheduled");
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionJobs();
+        services.AddSingleton(descriptor);
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+
+        var row = ActivatorUtilities.CreateInstance<SqlJobs>(scope.ServiceProvider)
+            .NewRow(descriptor, new TierJob("x"), DateTimeOffset.UtcNow, null, null);
 
         row.Queue.Should().Be(TierJob.Queue);
     }

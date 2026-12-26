@@ -141,13 +141,14 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
             .ToDictionary(static stream => stream.Name, static stream => stream.Store);
         streams.Should().Contain(new Dictionary<string, MigrationStore> {
             ["Elarion.Jobs"] = MigrationStore.Tenant,
+            ["Elarion.Queues"] = MigrationStore.Tenant,
             ["Elarion.Idempotency"] = MigrationStore.Tenant,
             ["Elarion.Auditing"] = MigrationStore.Tenant,
             ["Elarion.Actors"] = MigrationStore.Catalog
         });
         if (tenantStores) {
             streams.Where(static stream => stream.Value == MigrationStore.Catalog).Select(static stream => stream.Key)
-                .Should().BeEquivalentTo(["Elarion.Tenancy", "Elarion.Actors", "Elarion.Jobs.Catalog"],
+                .Should().BeEquivalentTo(["Elarion.Tenancy", "Elarion.Actors", "Elarion.Jobs.Catalog", "Elarion.Queues.Catalog"],
                     "only the tenant catalog, the actor snapshots and the jobs of the whole application belong to no tenant here");
             builder.Services.Should().NotContain(static d => d.ServiceType == typeof(IDistributedCache),
                 "a tenant's cached results do not belong in the catalog");

@@ -4,6 +4,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Jobs;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -78,7 +79,6 @@ public abstract class JobRoleTests(IJobStoreFixture fixture) : JobStoreTestBase(
         waiting.DueAt.Should().BeOnOrBefore(DateTimeOffset.UtcNow);
         waiting.LastError.Should().BeNull();
         runs.Should().Be(0);
-        (await FailuresAsync(node, job.Id)).Should().Be(0);
         (await LossesAsync(node, job.Id)).Should().Be(0);
 
         lease.IsHeld = true;
@@ -90,7 +90,7 @@ public abstract class JobRoleTests(IJobStoreFixture fixture) : JobStoreTestBase(
 
     [Fact]
     public async Task Spec0104_FR012_ManyJobsOfARoleNobodyHolds_DoNotKeepAnotherJobFromStarting() {
-        var node = await HostAsync(configure: static services => services.Configure<JobsOptions>(static o => o.MaxConcurrentJobs = 1));
+        var node = await HostAsync(configure: static services => services.Configure<QueuesOptions>(static o => o.MaxConcurrency = 1));
         for (var index = 0; index < 30; index++)
             await node.EnqueueAsync(new PlainJob(Tag()), new JobOptions { Role = Gateway });
         // With a key too: that claim takes its lock alone and reads several candidates at once.
@@ -147,14 +147,13 @@ public sealed class PostgreSqlJobRoleTests(PostgreSqlJobStoreFixture fixture)
         var web = await RunningHostAsync();
         var holder = await RunningPeerAsync(web, services => {
             Holding(new MutableRoleLease { Role = "gateway", IsHeld = true })(services);
-            services.Configure<JobsOptions>(static o => o.PollingInterval = TimeSpan.FromMinutes(1));
+            services.Configure<QueuesOptions>(static o => o.PollingInterval = TimeSpan.FromMinutes(1));
         });
-        await Wait.UntilAsync(() => holder.Worker.Listenings >= 1 && holder.Worker.Polls >= 2);
+        await Wait.UntilAsync(() => holder.Worker.Polls >= 2);
 
         var job = await web.EnqueueAsync(new PlainJob(Tag()), new JobOptions { Role = "gateway" });
 
         await holder.WaitForStateAsync(job.Id, JobState.Succeeded, TimeSpan.FromSeconds(20));
-        web.Services.GetRequiredService<JobHints>().Sent.Should().Be(1);
     }
 }
 

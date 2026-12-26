@@ -142,9 +142,12 @@ public static class QueueTelemetry {
 }
 
 /// <summary>What one transaction does to messages, counted once it committed.</summary>
-internal sealed class MessageTally {
+internal sealed class MessageTally(object? request = null) {
     private readonly Dictionary<(string Queue, MessageOutcome Outcome), int> _ended = [];
     private readonly Dictionary<string, int> _retried = new(StringComparer.Ordinal);
+
+    /// <summary>What the consumer opened for the call that ends the messages, or null without one.</summary>
+    public object? Request => request;
 
     public void Ended(MessageRow row, MessageOutcome outcome) {
         if (!QueueTelemetry.Ended.Enabled) return;

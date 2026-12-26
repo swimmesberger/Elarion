@@ -99,12 +99,7 @@ public abstract class JobControlTests(IJobStoreFixture fixture) : JobStoreTestBa
         var host = await HostAsync();
         var tag = Tag();
         var job = await host.EnqueueAsync(new PlainJob(tag));
-        await host.ExecuteAsync(
-            $"""
-             UPDATE elarion_jobs SET state = {Elarion.Jobs.JobStates.Of(ended)}, attempt = 3, failures = 3, losses = 1,
-                    error = {"{\"kind\":\"Internal\",\"code\":\"x\",\"message\":\"m\"}"}, ended_on_utc = {DateTimeOffset.UtcNow}
-             WHERE id = {job.Id}
-             """);
+        await StoredJobs.EndAsync(host, job.Id, Elarion.Jobs.JobStates.Of(ended), "{\"kind\":\"Internal\",\"code\":\"x\",\"message\":\"m\"}");
 
         await using (var scope = host.CreateScope())
             (await scope.Get<IJobs>().RetryAsync(job.Id, Ct)).Should().Be(JobRetryOutcome.Waiting);
@@ -113,7 +108,6 @@ public abstract class JobControlTests(IJobStoreFixture fixture) : JobStoreTestBa
         waiting.State.Should().Be(JobState.Waiting);
         waiting.LastError.Should().BeNull();
         waiting.EndedAt.Should().BeNull();
-        (await FailuresAsync(host, job.Id)).Should().Be(0);
         (await LossesAsync(host, job.Id)).Should().Be(0);
         await host.StartWorkerAsync();
         await host.WaitForStateAsync(job.Id, JobState.Succeeded);
@@ -144,6 +138,7 @@ public abstract class JobControlTests(IJobStoreFixture fixture) : JobStoreTestBa
     public async Task Spec0068_FR042_ARetry_ThatAnEnqueueOfItsKeyOvertakes_IsRefusedAsNewerWaits() {
         // The race the unique index of waiting jobs decides: the enqueue commits after the retry looked for a newer job
         // and before its write, which then violates the index and must answer as the look would have.
+        Assert.SkipUnless(IsPostgreSql, "On SQLite the retry's transaction is the one writer: no enqueue comes between.");
         var host = await RunningHostAsync();
         var key = Tag();
         var tag = Tag();
@@ -172,8 +167,7 @@ public abstract class JobControlTests(IJobStoreFixture fixture) : JobStoreTestBa
         var host = await HostAsync();
         var waiting = await host.EnqueueAsync(new PlainJob(Tag()));
         var failed = await host.EnqueueAsync(new PlainJob(Tag()));
-        await host.ExecuteAsync(
-            $"UPDATE elarion_jobs SET state = {"failed"}, attempt = 1, failures = 1, ended_on_utc = {DateTimeOffset.UtcNow} WHERE id = {failed.Id}");
+        await StoredJobs.EndAsync(host, failed.Id, "failed");
 
         await using (var scope = host.CreateScope()) {
             await using var unit = await scope.UnitOfWork.BeginAsync(new UnitOfWorkOptions(), Ct);
@@ -262,7 +256,7 @@ public abstract class JobControlTests(IJobStoreFixture fixture) : JobStoreTestBa
 
         outcome.Should().Be(running ? JobCancelOutcome.StopRequested : JobCancelOutcome.Cancelled);
         if (running)
-            (await host.ValueAsync<bool>($"SELECT cancel_requested FROM elarion_jobs WHERE id = {job.Id}")).Should().BeTrue();
+            (await host.ValueAsync<bool>($"SELECT cancel_requested FROM elarion_queue_messages WHERE id = {job.Id}")).Should().BeTrue();
         else
             (await host.GetAsync(job.Id)).State.Should().Be(JobState.Cancelled);
     }
@@ -273,11 +267,10 @@ public abstract class JobControlTests(IJobStoreFixture fixture) : JobStoreTestBa
 
         options.SucceededRetention.Should().Be(TimeSpan.FromDays(7));
         options.FailedRetention.Should().Be(TimeSpan.FromDays(90));
-        options.ShutdownGrace.Should().Be(TimeSpan.FromSeconds(10));
     }
 
     // Enqueues once, on a connection of its own, just before the retry's write runs on the caller's connection: the
-    // statement that sets a job waiting again with its counts cleared.
+    // statement that sends its message again.
     private sealed class OvertakingEnqueue(DbConnection connection, Func<Task<EnqueuedJob>> enqueue) : ISqlCommandListener {
         private int _fired;
 
@@ -285,7 +278,7 @@ public abstract class JobControlTests(IJobStoreFixture fixture) : JobStoreTestBa
 
         public void OnCommand(DbCommand command) {
             if (!ReferenceEquals(command.Connection, connection)
-                || !command.CommandText.Contains("failures = 0, losses = 0", StringComparison.Ordinal)
+                || !command.CommandText.Contains("INSERT INTO elarion_queue_messages", StringComparison.Ordinal)
                 || Interlocked.Exchange(ref _fired, 1) == 1)
                 return;
 

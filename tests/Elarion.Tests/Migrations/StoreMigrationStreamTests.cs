@@ -84,13 +84,11 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
     // The job store's two streams (spec 0070, FR-009): under a store per tenant the jobs of the whole application are kept
     // in the catalog, with tables of their own, so the database commands can run both sets of steps on one database.
     private static readonly string[] JobTables = [
-        "elarion_jobs", "elarion_job_workers", "elarion_job_schedules", "elarion_job_once", "elarion_job_queue_pauses",
-        "elarion_job_queue_holds"
+        "elarion_jobs", "elarion_job_schedules", "elarion_job_once"
     ];
 
     private static readonly string[] CatalogJobTables = [
-        "elarion_catalog_jobs", "elarion_catalog_job_workers", "elarion_catalog_job_schedules", "elarion_catalog_job_once",
-        "elarion_catalog_job_queue_pauses", "elarion_catalog_job_queue_holds"
+        "elarion_catalog_jobs", "elarion_catalog_job_schedules", "elarion_catalog_job_once"
     ];
 
     [Fact]
@@ -100,7 +98,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
         services.AddLogging();
         services.AddElarionPostgreSqlTenantStores(connectionString);
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
-        services.AddElarionJobs(configure: static options => options.RunWorker = false);
+        services.AddElarionQueues(configure: static options => options.RunWorker = false).AddElarionJobs();
         // As the database commands build a throwaway database: the whole plan on one database.
         OneDatabaseRegistration.ApplyAll(services);
         await using var host = services.BuildServiceProvider();
@@ -111,23 +109,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
             .Select(static result => (result.Step.Stream, result.Step.Version, result.Outcome))
             .Should().BeEquivalentTo([
                 ("Elarion.Jobs", "1", MigrationOutcome.Applied),
-                ("Elarion.Jobs", "2", MigrationOutcome.Applied),
-                ("Elarion.Jobs", "3", MigrationOutcome.Applied),
-                ("Elarion.Jobs", "4", MigrationOutcome.Applied),
-                ("Elarion.Jobs", "5", MigrationOutcome.Applied),
-                ("Elarion.Jobs", "6", MigrationOutcome.Applied),
-                ("Elarion.Jobs", "7", MigrationOutcome.Applied),
-                ("Elarion.Jobs", "8", MigrationOutcome.Applied),
-                ("Elarion.Jobs", "9", MigrationOutcome.Applied),
-                ("Elarion.Jobs", "10", MigrationOutcome.Applied),
-                ("Elarion.Jobs.Catalog", "1", MigrationOutcome.Applied),
-                ("Elarion.Jobs.Catalog", "2", MigrationOutcome.Applied),
-                ("Elarion.Jobs.Catalog", "3", MigrationOutcome.Applied),
-                ("Elarion.Jobs.Catalog", "4", MigrationOutcome.Applied),
-                ("Elarion.Jobs.Catalog", "5", MigrationOutcome.Applied),
-                ("Elarion.Jobs.Catalog", "6", MigrationOutcome.Applied),
-                ("Elarion.Jobs.Catalog", "7", MigrationOutcome.Applied),
-                ("Elarion.Jobs.Catalog", "8", MigrationOutcome.Applied)
+                ("Elarion.Jobs.Catalog", "1", MigrationOutcome.Applied)
             ]);
         foreach (var table in JobTables.Concat(CatalogJobTables))
             (await ScalarAsync<long>(connectionString,
@@ -135,7 +117,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
                 .Should().Be(1, table);
         (await ScalarAsync<string>(connectionString,
                 "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_catalog_jobs_schema_history"))
-            .Should().Be("1,2,3,4,5,6,7,8");
+            .Should().Be("1");
         // Spec 0082: the progress and the saved state of a job, on the jobs of both kinds of store.
         foreach (var table in new[] { "elarion_jobs", "elarion_catalog_jobs" })
             (await ScalarAsync<long>(connectionString,
@@ -153,7 +135,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
         services.AddSingleton<ITenantResolver, NoTenantResolver>();
         services.AddElarionPostgreSqlTenantStores(catalog);
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
-        services.AddElarionJobs(configure: static options => options.RunWorker = false);
+        services.AddElarionQueues(configure: static options => options.RunWorker = false).AddElarionJobs();
         await using var host = services.BuildServiceProvider();
 
         await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
@@ -178,7 +160,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
         services.AddLogging();
         services.AddElarionPostgreSql(connectionString);
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
-        services.AddElarionJobs(configure: static options => options.RunWorker = false);
+        services.AddElarionQueues(configure: static options => options.RunWorker = false).AddElarionJobs();
         await using var host = services.BuildServiceProvider();
 
         host.GetServices<MigrationStream>().Select(static stream => stream.Name).Should().Contain("Elarion.Jobs")
@@ -264,7 +246,7 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
         services.AddElarionSqliteTenantStores(catalog,
             Path.Combine(Path.GetTempPath(), "elarion_job_streams_" + Guid.CreateVersion7().ToString("N")));
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
-        services.AddElarionJobs(configure: static options => options.RunWorker = false);
+        services.AddElarionQueues(configure: static options => options.RunWorker = false).AddElarionJobs();
         OneDatabaseRegistration.ApplyAll(services);
         await using var host = services.BuildServiceProvider();
 
@@ -272,13 +254,7 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
 
         applied.Where(static result => result.Step.Stream?.StartsWith("Elarion.Jobs", StringComparison.Ordinal) == true)
             .Select(static result => (result.Step.Stream, result.Step.Version))
-            .Should().BeEquivalentTo([
-                ("Elarion.Jobs", "1"), ("Elarion.Jobs", "2"), ("Elarion.Jobs", "3"), ("Elarion.Jobs", "4"),
-                ("Elarion.Jobs", "5"), ("Elarion.Jobs", "6"), ("Elarion.Jobs", "7"), ("Elarion.Jobs", "8"), ("Elarion.Jobs", "9"), ("Elarion.Jobs", "10"),
-                ("Elarion.Jobs.Catalog", "1"),
-                ("Elarion.Jobs.Catalog", "2"), ("Elarion.Jobs.Catalog", "3"), ("Elarion.Jobs.Catalog", "4"),
-                ("Elarion.Jobs.Catalog", "5"), ("Elarion.Jobs.Catalog", "6"), ("Elarion.Jobs.Catalog", "7"), ("Elarion.Jobs.Catalog", "8")
-            ]);
+            .Should().BeEquivalentTo([("Elarion.Jobs", "1"), ("Elarion.Jobs.Catalog", "1")]);
         await using var connection = new SqliteConnection(catalog);
         await connection.OpenAsync(Ct);
         await using var command = connection.CreateCommand();
@@ -289,9 +265,8 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
                 names.Add(reader.GetString(0));
 
         names.Should().Contain([
-            "elarion_jobs", "elarion_job_workers", "elarion_job_schedules", "elarion_job_once", "elarion_job_queue_pauses",
-            "elarion_job_queue_holds", "elarion_catalog_job_queue_holds", "elarion_catalog_jobs", "elarion_catalog_job_workers", "elarion_catalog_job_schedules",
-            "elarion_catalog_job_once", "elarion_catalog_job_queue_pauses", "tr_elarion_jobs_delete_once",
+            "elarion_jobs", "elarion_job_schedules", "elarion_job_once", "elarion_catalog_jobs", "elarion_catalog_job_schedules",
+            "elarion_catalog_job_once", "tr_elarion_jobs_delete_once",
             "tr_elarion_catalog_jobs_delete_once"
         ]);
 

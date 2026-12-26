@@ -336,6 +336,6 @@ public abstract class WorkflowCancelTests(IJobStoreFixture fixture) : JobStoreTe
 
     private static Task<int> PauseAsync(JobTestHost host, string queue) {
         return host.ExecuteAsync(
-            $"INSERT INTO elarion_job_queue_pauses (queue, paused_on_utc) VALUES ({queue}, {DateTimeOffset.UtcNow})");
+            $"INSERT INTO elarion_queue_states (queue, paused_on_utc) VALUES ({queue}, {DateTimeOffset.UtcNow})");
     }
 }

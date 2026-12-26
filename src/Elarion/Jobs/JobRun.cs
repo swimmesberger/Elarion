@@ -1,51 +1,45 @@
 using Elarion.Abstractions.Jobs;
+using Elarion.Queues;
 
 namespace Elarion.Jobs;
 
 /// <summary>
-/// The scoped <see cref="IJobContext"/> (ADR-0221): it answers "no job" until a worker starts a job's run in its scope,
-/// and then names the job, the attempt and the command instance the worker dispatched, which the completion stage
-/// recognises.
+/// The scoped <see cref="IJobContext"/> (ADR-0221): it answers "no job" until the job store starts a job's run in its
+/// scope. A job is a message of a queue (ADR-0268), so the attempt and the end of the run are the message's
+/// (<see cref="MessageRun"/>); this adds what only a job has.
 /// </summary>
 /// <remarks>
-/// A worker creates a scope per run, calls <see cref="Begin"/> with the command it deserialized, and dispatches that very
-/// instance. Every handler the job's handler calls in process shares the scope and so sees the same job, but only the
-/// handler that receives the dispatched instance completes it (<see cref="Pipeline.JobCompletionDecorator{TRequest,TResponse}"/>).
+/// Every handler the job's handler calls in process shares the scope and so sees the same job.
 /// </remarks>
-internal sealed class JobRun : IJobContext {
+internal sealed class JobRun : IJobContext, IResponseSink {
     private object? _command;
-    private IJobCompletion? _completion;
+    private MessageRun? _message;
     private IJobRunStore? _store;
-    private Guid? _jobId;
-    private Func<object, string?>? _answerOf;
 
     /// <inheritdoc />
     public bool IsJob => _command is not null;
 
     /// <inheritdoc />
-    public Guid? JobId => _jobId;
-
-    /// <summary>
-    /// The schedule whose job this scope runs in a tenant's store, or <see langword="null"/> (spec 0069, FR-023): set by
-    /// the worker before it dispatches. Such a job runs once per tenant already, so the loop across tenants, which is
-    /// resolved from this scope, refuses to start in it. A job in the application's own store is not marked.
-    /// </summary>
-    public string? ScheduleInTenant { get; set; }
-
-    /// <summary>Whether the job keeps its handler's answer, for who enqueued it for a parent (<see cref="IJobStore"/>).</summary>
-    public bool ExpectsAnswer => _answerOf is not null;
-
-    /// <summary>
-    /// The JSON of the success value of the dispatched command's response, for <see cref="IJobEndObserver"/>;
-    /// <see langword="null"/> before the handler succeeded, for a value without content, or for any other job.
-    /// </summary>
-    public string? Answer { get; private set; }
+    public Guid? JobId { get; private set; }
 
     /// <inheritdoc />
-    public int Attempt { get; private set; }
+    public int Attempt => _message?.Attempt ?? 0;
 
     /// <inheritdoc />
     public DateTimeOffset? PlannedFor { get; private set; }
+
+    /// <summary>
+    /// The schedule whose job this scope runs in a tenant's store, or <see langword="null"/> (spec 0069, FR-023). Such a
+    /// job runs once per tenant already, so the loop across tenants, which is resolved from this scope, refuses to start
+    /// in it. A job in the application's own store is not marked.
+    /// </summary>
+    public string? ScheduleInTenant { get; set; }
+
+    /// <summary>Whether someone may wait for the handler's answer (<see cref="IJobStore"/>).</summary>
+    public bool ExpectsAnswer { get; private set; }
+
+    /// <summary>The response of the dispatched command, once its handler succeeded and somebody may wait for it.</summary>
+    public object? Answer { get; private set; }
 
     /// <summary>
     /// The type of the command the scope's job runs, by which the <see cref="JobCatalog"/> names its job;
@@ -54,96 +48,33 @@ internal sealed class JobRun : IJobContext {
     /// </summary>
     public Type? CommandType => _command?.GetType();
 
-    /// <summary>
-    /// Whether the completion stage marked the job done in the handler's transaction in the last run of that
-    /// transaction. The worker reads it with the handler's outcome: a success without it was never marked done.
-    /// </summary>
-    public bool CompletedInTransaction { get; private set; }
-
-    /// <summary>Starts the run of a job in this scope.</summary>
-    /// <param name="command">The command instance the worker dispatches next; the completion stage compares by reference.</param>
-    /// <param name="jobId">The job's id.</param>
-    /// <param name="attempt">The attempt the claim counted, starting at 1.</param>
-    /// <param name="completion">Marks the job done in the handler's transaction, guarded by the attempt.</param>
-    /// <param name="plannedFor">The time a schedule's run was planned for; <see langword="null"/> for any other job.</param>
-    /// <param name="store">
-    /// Stores the run's progress and state (spec 0082); <see langword="null"/> for a run without a store, a test's, whose
-    /// reports and saves then do nothing and whose loads answer nothing.
-    /// </param>
-    /// <exception cref="InvalidOperationException">The scope already runs a job: a run has a scope of its own.</exception>
-    public void Begin(object command, Guid jobId, int attempt, IJobCompletion completion, DateTimeOffset? plannedFor = null,
-        IJobRunStore? store = null) {
+    /// <summary>Starts the run of a job in the scope of its message.</summary>
+    /// <param name="command">The command the job runs.</param>
+    /// <param name="jobId">The job's id, which is its message's.</param>
+    /// <param name="message">The run of its message.</param>
+    /// <param name="plannedFor">The time of the schedule that enqueued it, or <see langword="null"/>.</param>
+    /// <param name="store">Where its progress and state are kept.</param>
+    /// <param name="expectsAnswer">Whether the answer is kept for who waits for the job.</param>
+    /// <exception cref="InvalidOperationException">The scope already runs a job.</exception>
+    public void Begin(object command, Guid jobId, MessageRun message, DateTimeOffset? plannedFor = null, IJobRunStore? store = null,
+        bool expectsAnswer = false) {
         ArgumentNullException.ThrowIfNull(command);
-        ArgumentNullException.ThrowIfNull(completion);
-        ArgumentOutOfRangeException.ThrowIfLessThan(attempt, 1);
+        ArgumentNullException.ThrowIfNull(message);
         if (_command is not null)
-            throw new InvalidOperationException(
-                "This scope already runs a job; the run of a job needs a scope of its own.");
+            throw new InvalidOperationException("This scope already runs a job; the run of a job needs a scope of its own.");
 
         _command = command;
-        _completion = completion;
+        _message = message;
         _store = store;
-        _jobId = jobId;
-        Attempt = attempt;
+        JobId = jobId;
         PlannedFor = plannedFor;
+        ExpectsAnswer = expectsAnswer;
+        if (expectsAnswer) message.Responses = this;
     }
 
-    /// <summary>
-    /// Lets the job keep the answer of its handler, written by <paramref name="answerOf"/>: the worker calls it before the
-    /// dispatch for a job with a parent.
-    /// </summary>
-    public void ExpectAnswer(Func<object, string?> answerOf) {
-        ArgumentNullException.ThrowIfNull(answerOf);
-        _answerOf = answerOf;
-    }
-
-    /// <summary>
-    /// Keeps the answer of the dispatched command's successful <paramref name="response"/>, once: the completion stage
-    /// before it marks the job done, or the generated dispatch of a <c>[NoTransaction]</c> job.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">The answer cannot be written as JSON.</exception>
+    /// <summary>Keeps the response of the dispatched command; one of a repeated transaction takes the place of the first.</summary>
     public void Answered<TResponse>(TResponse response) {
-        if (_answerOf is not { } answerOf || Answer is not null || response is null) return;
-
-        try {
-            Answer = answerOf(response);
-        }
-        catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException or System.Text.Json.JsonException) {
-            throw new InvalidOperationException(
-                $"The answer of the job {_jobId} cannot be kept for who waits for it: {ex.Message} The "
-                + "answer's type needs JSON metadata in the composed host: make it a type of a composed module.", ex);
-        }
-    }
-
-    /// <summary>
-    /// Whether <paramref name="request"/> is the very command instance the worker dispatched in this scope, or the event a
-    /// delivery hands to its consumer. An event that is a struct has no instance the consumer's pipeline would keep, so it
-    /// is told by its value.
-    /// </summary>
-    public bool IsDispatched(object? request) {
-        if (_command is not EventDelivery { Event: var delivered }) return _command is not null && ReferenceEquals(_command, request);
-
-        return ReferenceEquals(delivered, request) || delivered is ValueType && delivered.Equals(request);
-    }
-
-    /// <summary>Forgets an earlier completion, when the stage starts a run of the handler's transaction.</summary>
-    public void StartTransactionRun() {
-        CompletedInTransaction = false;
-        // The handler runs again, and so answers again.
-        Answer = null;
-    }
-
-    /// <summary>
-    /// Marks the job done in the open transaction. Throws when the attempt was taken over, so the transaction rolls back
-    /// and nothing of the late run takes effect.
-    /// </summary>
-    /// <exception cref="JobTakenOverException">The job no longer belongs to this attempt.</exception>
-    public async ValueTask CompleteAsync(CancellationToken ct) {
-        var completion = _completion ?? throw new InvalidOperationException("This scope runs no job.");
-        if (!await completion.CompleteAsync(Answer, ct).ConfigureAwait(false))
-            throw new JobTakenOverException(_jobId!.Value, Attempt);
-
-        CompletedInTransaction = true;
+        if (ExpectsAnswer) Answer = response;
     }
 
     /// <inheritdoc />
@@ -152,7 +83,6 @@ internal sealed class JobRun : IJobContext {
         if (percent is < 0 or > 100)
             throw new ArgumentOutOfRangeException(nameof(percent), percent,
                 "A job's progress is a percentage from 0 to 100, or null when the job cannot tell.");
-
         if (text is { Length: > IJobContext.MaxProgressTextLength })
             throw new ArgumentOutOfRangeException(nameof(text), text.Length,
                 $"A job's progress text is at most {IJobContext.MaxProgressTextLength} characters, a status line such as "
@@ -173,29 +103,14 @@ internal sealed class JobRun : IJobContext {
     }
 }
 
-/// <summary>
-/// Stores the progress and the state of one run of a job (spec 0082, FR-022 to FR-024): the job store provides it per
-/// run, beside its <see cref="IJobCompletion"/>. <see cref="JobRun"/> checks the arguments and calls it only inside a job.
-/// </summary>
+/// <summary>Where the run of a job keeps its progress and its state: the job's record.</summary>
 internal interface IJobRunStore {
-    /// <summary>Stores the progress, throttled; the arguments are checked.</summary>
+    /// <summary>Keeps a progress report, now or a little later.</summary>
     ValueTask ReportAsync(int? percent, string? text, CancellationToken ct);
 
-    /// <summary>Stores the state on the scope's session.</summary>
+    /// <summary>Keeps the job's state, in the handler's transaction when it has one.</summary>
     ValueTask SaveAsync<T>(T state, CancellationToken ct) where T : class;
 
-    /// <summary>Reads the state on the scope's session.</summary>
+    /// <summary>Reads the job's state back.</summary>
     ValueTask<T?> LoadAsync<T>(CancellationToken ct) where T : class;
-}
-
-/// <summary>
-/// Marks the job of a run done in the open transaction of its handler (ADR-0221): one update of the job's row, guarded by
-/// its id, its worker and its attempt. The job store provides it per run; tests use a fake.
-/// </summary>
-internal interface IJobCompletion {
-    /// <summary>
-    /// Marks the job done, with the <paramref name="answer"/> of a job with a parent, or none; <see langword="false"/> when no
-    /// row of this id, worker and attempt is left, because another worker took the job over.
-    /// </summary>
-    ValueTask<bool> CompleteAsync(string? answer, CancellationToken ct);
 }

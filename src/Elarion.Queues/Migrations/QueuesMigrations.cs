@@ -22,7 +22,7 @@ internal static class QueuesMigrations {
         return $"""
                 CREATE TABLE IF NOT EXISTS {messages} (
                     id uuid NOT NULL,
-                    name character varying(128) NOT NULL,
+                    name character varying(160) NOT NULL,
                     queue character varying(128) NOT NULL,
                     body text NOT NULL,
                     state character varying(8) NOT NULL,

@@ -9,6 +9,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
 using Elarion.Generators;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.DependencyInjection;
@@ -134,8 +135,7 @@ public sealed class JobDescriptorEndToEndTests {
         using var scope = provider.CreateScope();
         var command = reminder.Deserialize(stored, CanonicalOptions);
         var completion = new FakeCompletion();
-        var run = scope.ServiceProvider.GetRequiredService<JobRun>();
-        run.Begin(command, Guid.CreateVersion7(), 2, completion);
+        Begin(scope, command, completion, attempt: 2);
 
         var error = await reminder.DispatchAsync(scope.ServiceProvider, command, Ct);
 
@@ -144,7 +144,7 @@ public sealed class JobDescriptorEndToEndTests {
         Static(assembly, "LastRecipient").Should().Be("a@example.com");
         Static(assembly, "LastAttempt").Should().Be(2);
         completion.Calls.Should().Be(1);
-        run.CompletedInTransaction.Should().BeTrue();
+        scope.ServiceProvider.GetRequiredService<MessageRun>().CompletedInTransaction.Should().BeTrue();
     }
 
     [Theory]
@@ -158,7 +158,7 @@ public sealed class JobDescriptorEndToEndTests {
         using var scope = provider.CreateScope();
         var command = Command(assembly, Guid.CreateVersion7(), "a@example.com", mode);
         var completion = new FakeCompletion();
-        scope.ServiceProvider.GetRequiredService<JobRun>().Begin(command, Guid.CreateVersion7(), 1, completion);
+        Begin(scope, command, completion);
 
         var error = await reminder.DispatchAsync(scope.ServiceProvider, command, Ct);
 
@@ -196,8 +196,7 @@ public sealed class JobDescriptorEndToEndTests {
         var dispatched = Command(assembly, Guid.CreateVersion7(), "worker@example.com", 0);
 
         using (var scope = provider.CreateScope()) {
-            scope.ServiceProvider.GetRequiredService<JobRun>()
-                .Begin(dispatched, Guid.CreateVersion7(), 1, new FakeCompletion());
+            Begin(scope, dispatched, new FakeCompletion());
 
             (await reminder.DispatchAsync(scope.ServiceProvider, dispatched, Ct)).Should().BeNull();
             Static(assembly, "LastRecipient").Should().Be("worker@example.com");
@@ -241,7 +240,7 @@ public sealed class JobDescriptorEndToEndTests {
         var command = Activator.CreateInstance(commandType, "from the worker")!;
 
         using var scope = provider.CreateScope();
-        scope.ServiceProvider.GetRequiredService<JobRun>().Begin(command, Guid.CreateVersion7(), 1, new FakeCompletion());
+        Begin(scope, command, new FakeCompletion());
 
         (await notice.DispatchAsync(scope.ServiceProvider, command, Ct)).Should().BeNull("the role concerns callers");
         Notice(assembly).Should().Be("from the worker");
@@ -256,7 +255,7 @@ public sealed class JobDescriptorEndToEndTests {
         using var scope = provider.CreateScope();
         var command = cleanup.Deserialize(cleanup.Serialize(Activator.CreateInstance(cleanup.CommandType, 30)!, CanonicalOptions), CanonicalOptions);
         var completion = new FakeCompletion();
-        scope.ServiceProvider.GetRequiredService<JobRun>().Begin(command, Guid.CreateVersion7(), 1, completion);
+        Begin(scope, command, completion);
 
         (await cleanup.DispatchAsync(scope.ServiceProvider, command, Ct)).Should().BeNull();
         completion.Calls.Should().Be(0);
@@ -346,12 +345,22 @@ public sealed class JobDescriptorEndToEndTests {
         public bool IsInRole(string candidate) => candidate == role;
     }
 
-    private sealed class FakeCompletion : IJobCompletion {
+    // What the queue and the job store do before they dispatch a job.
+    private static JobRun Begin(IServiceScope scope, object command, FakeCompletion completion, int attempt = 1) {
+        var id = Guid.CreateVersion7();
+        var message = scope.ServiceProvider.GetRequiredService<MessageRun>();
+        message.Begin(command, id, attempt, completion.CompleteAsync, static _ => ValueTask.CompletedTask);
+        var run = scope.ServiceProvider.GetRequiredService<JobRun>();
+        run.Begin(command, id, message);
+        return run;
+    }
+
+    private sealed class FakeCompletion {
         public int Calls { get; private set; }
 
-        public ValueTask<bool> CompleteAsync(string? answer, CancellationToken ct) {
+        public ValueTask CompleteAsync(CancellationToken ct) {
             Calls++;
-            return ValueTask.FromResult(true);
+            return ValueTask.CompletedTask;
         }
     }
 

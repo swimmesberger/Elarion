@@ -96,7 +96,7 @@ public abstract class DurableObjectTestBase(IJobStoreFixture fixture) : JobStore
 
     /// <summary>Runs what is due by the test's clock, without a worker (FR-031).</summary>
     internal static async Task<IReadOnlyList<QueueCallReport>> DrainAsync(JobTestHost host) {
-        return await host.Services.GetRequiredService<IQueueTestSupport>()
+        return await JobDrain.MessagesOf(host.Services)
             .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
     }
 }

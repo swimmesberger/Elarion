@@ -83,7 +83,7 @@ public abstract class JobEndObserverTests(IJobStoreFixture fixture) : JobStoreTe
         var host = await ObservedHostAsync();
         var (id, parent) = (Guid.CreateVersion7(), Guid.CreateVersion7());
         await EnqueueAsync(host, new FailOnInterruptJob(Tag()), id, parent);
-        await ClaimAsAsync(host, id, await DeadWorkerAsync(host, suspected: true));
+        await ClaimAsAsync(host, id, await DeadWorkerAsync(host));
 
         await host.StartWorkerAsync();
         await host.WaitForStateAsync(id, JobState.Interrupted);

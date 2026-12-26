@@ -762,7 +762,7 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   `ELAUTH019`; a user who should start the work gets an operation that enqueues the job, or `[Operation]` beside `[Job]`
   lets callers run it now (checked as at any operation) while the worker runs it later (not asked who may call). Send a job's handler in a test with `scope.SendAsApplicationAsync`. One piece of work with one handler → job; a fact several modules react
   to → integration event. In tests: `host.Jobs.EnqueuedAsync<TCommand>()` and
-  `host.Jobs.RunDueAsync()`, with `Elarion:Jobs:RunWorker` off.
+  `host.Jobs.RunDueAsync()`, with `Elarion:Queues:RunWorker` off.
 - **A lot of small work nobody follows one by one is a queue.** `[Queue("media.make-thumbnail")]` on a record, then
   `await queue.EnqueueAsync(new MakeThumbnail(id, 320), ct)` (`IQueue<MakeThumbnail>`) in the command's transaction. Its
   one handler is an `IHandler<MakeThumbnail>`, or an `IHandler<Batch<MakeThumbnail>>` for many in one call and one
