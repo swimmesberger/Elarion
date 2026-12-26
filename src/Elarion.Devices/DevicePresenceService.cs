@@ -110,8 +110,8 @@ internal sealed class DevicePresenceService(
                 due.Count);
             return false;
         }
-        catch (OperationCanceledException) {
-            return false;
+        catch (Exception) {
+            return false; // The host stops, whatever the database makes of that.
         }
     }
 
@@ -131,8 +131,8 @@ internal sealed class DevicePresenceService(
             logger.LogWarning(ex, "Silent devices could not be looked for; no device is marked offline until this works again.");
             return false;
         }
-        catch (OperationCanceledException) {
-            return false;
+        catch (Exception) {
+            return false; // The host stops, whatever the database makes of that.
         }
     }
 
@@ -143,8 +143,8 @@ internal sealed class DevicePresenceService(
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested) {
             logger.LogWarning(ex, "Old device history could not be deleted; it is tried again in {Interval}.", PurgeInterval);
         }
-        catch (OperationCanceledException) {
-            // The host stops.
+        catch (Exception) {
+            // The host stops, whatever the database makes of that.
         }
     }
 }

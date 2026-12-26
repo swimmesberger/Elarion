@@ -106,6 +106,9 @@ internal sealed class DeviceConnectionGuard(
             logger.LogWarning(ex,
                 "The state of connected devices could not be read; all of them are checked again within {Interval}.", Interval);
         }
+        catch (Exception) {
+            // The host stops, whatever the database makes of that.
+        }
     }
 
     private async ValueTask CheckAsync(List<Claimed> connected, CancellationToken cancellationToken) {
