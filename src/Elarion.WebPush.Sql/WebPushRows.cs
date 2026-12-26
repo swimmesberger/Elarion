@@ -38,9 +38,12 @@ internal sealed partial record PushSubscriptionRow {
     }
 }
 
-/// <summary>The owner column of <c>elarion_push_subscriptions</c> alone: the audience of a fan-out.</summary>
+/// <summary>A device and its owner, without the keys: what an enqueued notification is for.</summary>
 [SqlRecord("elarion_push_subscriptions")]
 internal sealed partial record PushSubscriptionOwnerRow {
+    [SqlKey]
+    public required Guid Id { get; init; }
+
     public required string UserId { get; init; }
 }
 

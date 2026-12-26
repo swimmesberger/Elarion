@@ -206,7 +206,7 @@ needs. None is measured.
 | Package | Today | With the primitives | Needs |
 |---|---|---|---|
 | Leased work rows | A package for queue tables of the application, with claim, lease, retry and giving up to put together by hand | **Removed.** A queue does it. Points 13 and 14 exist because this package can do both | Queue |
-| Web Push | One send goes to all devices of a user, a failed device is not retried, and a retry by the caller reaches the others twice | A message per device: only the failed one is retried, at the time the push service names | Queue |
+| Web Push | One send goes to all devices of a user, a failed device is not retried, and a retry by the caller reaches the others twice | **Built** ([spec 0123](../../specs/0123-web-push-per-device.md)). A message per device: only the failed one is retried, at the time the push service names | Queue |
 | Ordered streams over HTTP | The past is a ring in the memory of one node. Browsers must reach that node, and a restart begins a new sequence | A journal as the source: any node serves it, and a browser resumes from its position after a restart, as far as retention reaches | Journal |
 | Actors that consume events | Each event is delivered alone, so two events of one actor can arrive in the wrong order | The actor's key is the entry's key, and they arrive in order | Journal |
 | Work after the commit | Lost when the process stops; the durable way is a job with its record | The same contract, and a queue message as the cheap durable way | Queue |

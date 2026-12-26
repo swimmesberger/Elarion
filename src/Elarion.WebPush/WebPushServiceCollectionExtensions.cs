@@ -9,7 +9,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>Registers Web Push delivery (ADR-0076).</summary>
 public static class WebPushServiceCollectionExtensions {
     /// <summary>
-    /// Registers <see cref="IWebPushSender"/>, <see cref="WebPushSubscriptionService"/>,
+    /// Registers <see cref="IWebPushSender"/>, <see cref="IWebPushQueue"/>, <see cref="WebPushSubscriptionService"/>,
     /// <see cref="IVapidKeyProvider"/>, and the named <see cref="WebPushOptions.HttpClientName"/> client.
     /// Stores default to <see cref="InMemoryPushSubscriptionStore"/>/<see cref="InMemoryVapidKeyStore"/>
     /// (only where none is registered) — use <c>AddElarionSqlWebPush()</c> (Elarion.WebPush.Sql)
@@ -56,6 +56,7 @@ public static class WebPushServiceCollectionExtensions {
         services.TryAddSingleton<WebPushClient>();
         // Scoped: both read ICurrentUser, which is per request.
         services.TryAddScoped<IWebPushSender, WebPushSender>();
+        services.TryAddScoped<IWebPushQueue, DirectWebPushQueue>();
         services.TryAddScoped<WebPushSubscriptionService>();
 
         services.AddHttpClient(WebPushOptions.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(30))

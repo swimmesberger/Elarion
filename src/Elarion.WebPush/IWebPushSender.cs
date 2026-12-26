@@ -1,7 +1,4 @@
-using System.Buffers;
 using System.Collections.Concurrent;
-using System.Text.Encodings.Web;
-using System.Text.Json;
 using Elarion.Abstractions.Identity;
 
 namespace Elarion.WebPush;
@@ -9,9 +6,8 @@ namespace Elarion.WebPush;
 /// <summary>
 /// Delivers a <see cref="WebPushMessage"/> to every browser a user subscribed, whether or not the app is open.
 /// Subscriptions the push service reports gone (404/410), or whose keys are malformed, are deleted as part of
-/// the send; transient failures leave them in place. Delivery is best-effort and at-most-once per send — a
-/// failed send is not retried, so a caller that must not lose a notification sends it again from its own
-/// durable record (an integration event, a job).
+/// the send; transient failures leave them in place. It sends at once and tries nothing again. A notification that must
+/// not be lost, or that belongs to a change in the database, goes through <see cref="IWebPushQueue"/>.
 /// </summary>
 public interface IWebPushSender {
     /// <summary>Sends to every subscription owned by any of <paramref name="userIds"/>.</summary>
@@ -21,6 +17,17 @@ public interface IWebPushSender {
     /// <returns>How many subscriptions were attempted, delivered, removed, and failed.</returns>
     /// <exception cref="ArgumentException">The serialized message is larger than one push message can carry.</exception>
     ValueTask<WebPushResult> SendToUsersAsync(IReadOnlyCollection<string> userIds, WebPushMessage message,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends to one subscription and answers what the push service did. A subscription that can never be delivered to is
+    /// deleted, as by the other sends.
+    /// </summary>
+    /// <param name="subscription">The device, as <see cref="IPushSubscriptionStore"/> answers it.</param>
+    /// <param name="message">The notification.</param>
+    /// <param name="cancellationToken">Cancels the send.</param>
+    /// <exception cref="ArgumentException">The serialized message is larger than one push message can carry.</exception>
+    ValueTask<WebPushDelivery> SendToSubscriptionAsync(PushSubscription subscription, WebPushMessage message,
         CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -47,7 +54,7 @@ internal sealed class WebPushSender(
         ArgumentNullException.ThrowIfNull(userIds);
         ArgumentNullException.ThrowIfNull(message);
         // Serialize (and size-check) before touching the store, so an oversized message fails for every caller.
-        var payload = SerializePayload(message);
+        var payload = message.ToPayload();
         if (userIds.Count == 0) return WebPushResult.Empty;
 
         var subscriptions = await store.ListByUsersAsync(userIds, cancellationToken).ConfigureAwait(false);
@@ -61,11 +68,11 @@ internal sealed class WebPushSender(
                     MaxDegreeOfParallelism = options.MaxConcurrentSends, CancellationToken = cancellationToken
                 },
                 async (subscription, ct) => {
-                    switch (await client.SendAsync(subscription, payload, message, ct).ConfigureAwait(false)) {
-                        case WebPushDeliveryStatus.Delivered:
+                    switch ((await client.SendAsync(subscription, payload, message, ct).ConfigureAwait(false)).Outcome) {
+                        case WebPushDeliveryOutcome.Delivered:
                             Interlocked.Increment(ref delivered);
                             break;
-                        case WebPushDeliveryStatus.Dead:
+                        case WebPushDeliveryOutcome.Removed:
                             dead.Enqueue(subscription.Endpoint);
                             break;
                         default:
@@ -89,39 +96,21 @@ internal sealed class WebPushSender(
         };
     }
 
+    public async ValueTask<WebPushDelivery> SendToSubscriptionAsync(PushSubscription subscription, WebPushMessage message,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(subscription);
+        ArgumentNullException.ThrowIfNull(message);
+        var delivery = await client.SendAsync(subscription, message.ToPayload(), message, cancellationToken).ConfigureAwait(false);
+        if (delivery.Outcome == WebPushDeliveryOutcome.Removed)
+            await store.RemoveAsync(subscription.Endpoint, cancellationToken: cancellationToken).ConfigureAwait(false);
+        return delivery;
+    }
+
     public ValueTask<WebPushResult> SendToCurrentUserAsync(WebPushMessage message,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(message);
         if (currentUser is not { IsAuthenticated: true, UserId: { Length: > 0 } userId })
             return ValueTask.FromResult(WebPushResult.Empty);
         return SendToUsersAsync([userId], message, cancellationToken);
-    }
-
-    /// <summary>
-    /// The <c>{title, body, url, tag}</c> wire payload the service-worker module reads. Written directly
-    /// rather than through the canonical serializer: it is a fixed browser-facing contract, not an
-    /// application DTO, and must not change shape with the host's JSON configuration.
-    /// </summary>
-    internal static byte[] SerializePayload(WebPushMessage message) {
-        var buffer = new ArrayBufferWriter<byte>(256);
-        // Relaxed escaping: the payload is encrypted JSON read by JSON.parse, never embedded in HTML, and
-        // escaping every non-ASCII character would spend the 3993-byte budget on \uXXXX sequences.
-        using (var writer = new Utf8JsonWriter(buffer,
-                   new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping })) {
-            writer.WriteStartObject();
-            writer.WriteString("title", message.Title);
-            writer.WriteString("body", message.Body);
-            if (message.Url is not null) writer.WriteString("url", message.Url);
-            if (message.Tag is not null) writer.WriteString("tag", message.Tag);
-            writer.WriteEndObject();
-        }
-
-        if (buffer.WrittenCount > WebPushEncryption.MaxPlaintextLength)
-            throw new ArgumentException(
-                $"The Web Push message serializes to {buffer.WrittenCount} bytes; at most "
-                + $"{WebPushEncryption.MaxPlaintextLength} fit one push message. Shorten the text and let the "
-                + "notification's URL lead to the details.",
-                nameof(message));
-        return buffer.WrittenSpan.ToArray();
     }
 }

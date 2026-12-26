@@ -1,3 +1,7 @@
+using System.Buffers;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+
 namespace Elarion.WebPush;
 
 /// <summary>
@@ -46,6 +50,34 @@ public sealed record WebPushMessage {
     /// means "deliver now or drop".
     /// </summary>
     public TimeSpan? TimeToLive { get; init; }
+
+    /// <summary>
+    /// The <c>{title, body, url, tag}</c> JSON payload the service-worker module reads, before it is encrypted for a device.
+    /// </summary>
+    /// <exception cref="ArgumentException">It is larger than one push message can carry.</exception>
+    public byte[] ToPayload() {
+        // Written directly rather than through the canonical serializer: it is a fixed browser-facing contract, not an
+        // application DTO, and must not change shape with the host's JSON configuration.
+        var buffer = new ArrayBufferWriter<byte>(256);
+        // Relaxed escaping: the payload is encrypted JSON read by JSON.parse, never embedded in HTML, and
+        // escaping every non-ASCII character would spend the 3993-byte budget on \uXXXX sequences.
+        using (var writer = new Utf8JsonWriter(buffer,
+                   new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping })) {
+            writer.WriteStartObject();
+            writer.WriteString("title", Title);
+            writer.WriteString("body", Body);
+            if (Url is not null) writer.WriteString("url", Url);
+            if (Tag is not null) writer.WriteString("tag", Tag);
+            writer.WriteEndObject();
+        }
+
+        if (buffer.WrittenCount > WebPushEncryption.MaxPlaintextLength)
+            throw new ArgumentException(
+                $"The Web Push message serializes to {buffer.WrittenCount} bytes; at most "
+                + $"{WebPushEncryption.MaxPlaintextLength} fit one push message. Shorten the text and let the "
+                + "notification's URL lead to the details.");
+        return buffer.WrittenSpan.ToArray();
+    }
 }
 
 /// <summary>The RFC 8030 <c>Urgency</c> of a push message.</summary>

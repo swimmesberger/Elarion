@@ -31,6 +31,13 @@ minor releases may include breaking changes.
   dropped by partition on PostgreSQL. Settings are in `Elarion:Journals`; `host.Journals` lists entries and runs consumers
   in tests; the build reports `ELJRN001` to `ELJRN005`. On PostgreSQL and SQLite, with and without EF Core, with a store
   per tenant and with Native AOT. See [Journals](https://elarion.wimmesberger.dev/docs/capabilities/journals).
+- **A notification is sent per device, with a retry** (`Elarion.WebPush`, `Elarion.WebPush.Sql`, spec 0123).
+  `IWebPushQueue.EnqueueToUsersAsync` writes one message for each device of the recipients in the caller's transaction. A
+  device whose push service fails is tried again alone, at the time the service names, until the notification's time to live
+  has passed; a refusal that no retry heals is a dead message with the reason. `IWebPushSender` still sends at once, and
+  has `SendToSubscriptionAsync` for one device. `Elarion.WebPush.Sql` now brings `Elarion.Queues`. An implementation of
+  `IWebPushSender` of your own needs the new method. See
+  [Web Push](https://elarion.wimmesberger.dev/docs/capabilities/web-push#sending).
 - **Operators see the dead messages of every queue** (`Elarion.Jobs`, `Elarion.Abstractions`, `Elarion.Queues`, spec 0122).
   `jobs.deadMessages.list`, `get`, `retry`, `remove` and `retryMany` work on what failed for good in the application's queues
   and at its event and journal consumers; a failed job stays in `jobs.list`. The operator page has a section for them. The

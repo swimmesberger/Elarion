@@ -466,8 +466,10 @@ Don't hand-roll Web Push either — `Elarion.WebPush` owns notifying users whose
 from its migration stream, so nothing goes on the context), three `[Operation]`s delegating to `WebPushSubscriptionService` (subscribe, unsubscribe, public key — so your
 pipeline applies) that `app.MapElarionWebPush()` binds over HTTP (or call them as operations), plus `AddElarionSettingsDataProtection()`
 (the VAPID private key is protected at rest),
-then `IWebPushSender.SendToUsersAsync(userIds, new WebPushMessage { Title, Body, Url, Tag }, ct)` from the
-consumer/job that owns the trigger — dead subscriptions are cleaned up for you. Browser side:
+then `IWebPushQueue.EnqueueToUsersAsync(userIds, new WebPushMessage { Title, Body, Url, Tag }, ct)` in the command,
+consumer or job that owns the trigger: it commits with the transaction, and each device is sent to and retried alone. Dead
+subscriptions are cleaned up for you. `IWebPushSender` sends at once, for a "test notification" button; never call it in a
+transaction. Browser side:
 `@swimmesberger/elarion-webpush` (`pushAvailability()`, `enablePush(api)` straight from the click handler,
 `refreshOnStart(api)`) and `registerWebPushHandlers(self)` from its `/sw` export in the service worker. Live
 updates for users who have the app open stay client events.

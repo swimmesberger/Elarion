@@ -103,7 +103,7 @@ provider.
 | `Elarion.ClientEvents.PostgreSql` | Client-event hints must fan out across roughly 1–10 nodes over PostgreSQL `LISTEN/NOTIFY`. |
 | `Elarion.ClientEvents.AspNetCore` | Client events should stream to browsers over authorized Server-Sent Events. |
 | `Elarion.WebPush` | Users should be notified while the app is closed: Web Push (VAPID) delivery to their browsers/PWAs with dead-subscription cleanup, a subscription-store seam, and an in-memory default. |
-| `Elarion.WebPush.Sql` | Push subscriptions and the VAPID key pair need durable tables, on the SQL session (PostgreSQL or SQLite), in an EF Core host or an EF-free one. |
+| `Elarion.WebPush.Sql` | Push subscriptions and the VAPID key pair need durable tables, and a notification must not be lost: `IWebPushQueue` sends it over a queue, per device, with a retry. On the SQL session (PostgreSQL or SQLite), in an EF Core host or an EF-free one; it brings `Elarion.Queues`. |
 | `Elarion.WebPush.AspNetCore` | The browser package's default transport should call the `MapElarionWebPush` endpoints, which carry the three web push operations the application declares. |
 
 See [events and messaging](/docs/capabilities/events) for domain events, integration events,

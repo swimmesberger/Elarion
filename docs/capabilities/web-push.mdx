@@ -14,8 +14,8 @@ store, the send loop with cleanup, the subscribe endpoints, and the browser and 
 
 | Package | Role |
 | --- | --- |
-| `Elarion.WebPush` | `IWebPushSender`, `WebPushSubscriptionService`, VAPID keys, the store seams, in-memory defaults. |
-| `Elarion.WebPush.Sql` | Durable `elarion_push_subscriptions` and `elarion_vapid_keys` tables on the SQL session (PostgreSQL or SQLite). |
+| `Elarion.WebPush` | `IWebPushQueue`, `IWebPushSender`, `WebPushSubscriptionService`, VAPID keys, the store seams, in-memory defaults. |
+| `Elarion.WebPush.Sql` | Durable `elarion_push_subscriptions` and `elarion_vapid_keys` tables on the SQL session (PostgreSQL or SQLite), and the delivery per device over a [queue](/docs/capabilities/queues). |
 | `Elarion.WebPush.AspNetCore` | `MapElarionWebPush()` — HTTP bindings for the three subscription handlers your application declares. |
 | `@swimmesberger/elarion-webpush` | Availability detection, permission and subscription helpers, and the service-worker module. |
 
@@ -54,7 +54,8 @@ commits on its own. So the subscribe handlers below need no special pipeline, on
 second connection would wait for the handler's write lock.
 
 `AddElarionWebPush(...)` alone registers the same services over **in-memory** stores — fine for tests and a
-single-node demo, but both the subscriptions and the key pair vanish on restart.
+single-node demo, but both the subscriptions and the key pair vanish on restart, and an enqueued notification is sent
+within the call, without a retry.
 
 ### The VAPID key pair
 
@@ -93,15 +94,15 @@ nodes after an overwrite.
 
 ## Sending
 
-Resolve `IWebPushSender` (scoped) wherever the trigger lives — a handler, an integration-event consumer, a
-job:
+Enqueue a notification with `IWebPushQueue` (scoped) wherever the trigger lives: a command handler, a consumer of an
+integration event, a job.
 
 ```csharp
 [ConsumeEvent]
-public sealed class NotifyOnFailedDeploy(IWebPushSender push, AppDbContext db) : IHandler<DeployFailed> {
+public sealed class NotifyOnFailedDeploy(IWebPushQueue push, AppDbContext db) : IHandler<DeployFailed> {
     public async ValueTask<Result> HandleAsync(DeployFailed e, CancellationToken ct) {
         var operators = await db.Operators.Select(o => o.UserId).ToListAsync(ct);
-        await push.SendToUsersAsync(operators, new WebPushMessage {
+        await push.EnqueueToUsersAsync(operators, new WebPushMessage {
             Title = "Deploy failed",
             Body = $"{e.Service}@{e.Version} failed its health check.",
             Url = $"/deploys/{e.DeployId}",
@@ -113,24 +114,51 @@ public sealed class NotifyOnFailedDeploy(IWebPushSender push, AppDbContext db) :
 }
 ```
 
-The sender loads the users' subscriptions, encrypts the `{title, body, url, tag}` payload for each, and sends
-them with bounded concurrency (`MaxConcurrentSends`, default 8). The returned `WebPushResult` counts what
-happened:
+The call writes **one message for each device** into the queue `webpush.send`, in the handler's transaction, and answers
+how many devices there are. When the transaction rolls back, nothing is sent. A worker then encrypts the
+`{title, body, url, tag}` payload for the device and sends it, at most `MaxConcurrentSends` (default 8) at once on a node:
 
-| Push service answer | Outcome | Subscription |
+| Push service answer | The message | Subscription |
 | --- | --- | --- |
-| 2xx | `Delivered` | kept |
-| 404 / 410 | `Removed` | **deleted** — the browser unsubscribed or the subscription expired |
-| malformed keys, disallowed endpoint | `Removed` | **deleted** — it can never be delivered to |
-| 429, 5xx, timeout, network error, other 4xx | `Failed` | kept |
+| 2xx | is done | kept |
+| 404 / 410 | is done | **deleted** — the browser unsubscribed or the subscription expired |
+| malformed keys, disallowed endpoint | is done | **deleted** — it can never be delivered to |
+| 429, 5xx, timeout, network error | waits for its [next attempt](/docs/capabilities/queues#handling), at the time the push service names in `Retry-After` if it names one | kept |
+| any other 4xx, such as a wrong key pair | is a [dead message](/docs/capabilities/operating-jobs#dead-messages) with the reason | kept |
+
+- **A device is tried again alone.** The laptop that got the notification does not get it again because the phone's push
+  service was down.
+- **It ends with its time to live.** Once `TimeToLive` has passed, a notification is not tried again, also not when an
+  operator sends the dead message again, and every attempt tells the push service only the time that is left. A minute is
+  added, so that a notification for "now" survives a restart of the node.
+- **It is for the user, not for the device.** When another user signs in on the device before it is sent, it is dropped.
+- **It can come twice:** when the node dies between the push service's answer and the end of the message. A `Tag` lets the
+  second one replace the first.
+- **The host needs its queues.** A host composed with `AddElarion` on a SQL database has them; any other host calls
+  `services.AddElarionQueues()`. The queue has a limit, a priority and a pause like
+  [every queue](/docs/capabilities/queues#limits-priority-and-pause).
+- **A stored message** holds the text, the user and the id of the subscription, never the endpoint or the keys.
+
+### Sending at once
+
+`IWebPushSender` sends within the call and tries nothing again. Use it where the answer matters more than the delivery:
+
+- `SendToCurrentUserAsync(message)` sends to the caller's own devices, for the "send a test notification" button.
+- `SendToUsersAsync(userIds, message)` sends to every device of the users. Both answer a `WebPushResult` with the counts
+  `Attempted`, `Delivered`, `Removed` and `Failed`.
+- `SendToSubscriptionAsync(subscription, message)` sends to one device and answers a `WebPushDelivery`: `Delivered`,
+  `Removed`, `Refused` or `Failed`, with the status, the reason and the time to come back.
+
+Do not call it inside a transaction: the calls to the push services would hold the transaction open, and what was sent
+stays sent when it rolls back.
+
+### What a push service answers
 
 A refused message (any non-2xx other than 404/410) is logged as a warning with the push service's own reason
 from the response body — Apple answers with `{"reason":"…"}`, FCM and Mozilla with a sentence — capped at 256
 characters and flattened to one line. That reason is the only place a push service says *why*.
 
-Web Push is **best-effort**: "delivered" means the push service accepted the message, not that the device
-showed it, and a failed send is not retried. If a notification must not be lost, send it from a durable
-trigger (a consumer of an integration event, a job) so the retry is yours.
+"Delivered" means the push service accepted the message, not that the device showed it: Web Push has no receipt.
 
 Message fields map onto the protocol:
 
@@ -144,8 +172,6 @@ Message fields map onto the protocol:
   `options.DefaultTimeToLive` (one day). `TimeSpan.Zero` means "now or never".
 - The payload must fit one 4 KiB push message (about 3,990 bytes of JSON); a longer one throws. Put the details
   behind `Url`.
-
-`SendToCurrentUserAsync(message)` sends to the caller's own devices — the "send a test notification" button.
 
 To address an **audience**, ask the store rather than its table: `IPushSubscriptionStore.ListSubscribedUserIdsAsync()`
 returns the distinct ids of every user that owns a subscription, `ListSubscribedUserIdsAsync(candidates)` narrows

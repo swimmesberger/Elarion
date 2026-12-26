@@ -1,5 +1,7 @@
 using Elarion;
+using Elarion.Abstractions.Queues;
 using Elarion.Migrations;
+using Elarion.Sql;
 using Elarion.Sql.Stores;
 using Elarion.WebPush;
 using Elarion.WebPush.Sql;
@@ -17,7 +19,8 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class SqlWebPushServiceCollectionExtensions {
     /// <summary>
     /// Registers Web Push (<c>AddElarionWebPush</c>) with durable <see cref="IPushSubscriptionStore"/> and
-    /// <see cref="IVapidKeyStore"/> on the SQL session, replacing the in-memory defaults, and the migration streams
+    /// <see cref="IVapidKeyStore"/> on the SQL session, replacing the in-memory defaults, <see cref="IWebPushQueue"/> on the
+    /// host's queues (spec 0123), and the migration streams
     /// <c>Elarion.WebPush</c> and <c>Elarion.WebPush.Keys</c> that create their tables.
     /// </summary>
     /// <remarks>
@@ -49,7 +52,15 @@ public static class SqlWebPushServiceCollectionExtensions {
 
         services.AddElarionWebPush(configure);
         services.RemoveAll<IPushSubscriptionStore>();
-        services.AddScoped<IPushSubscriptionStore, SqlPushSubscriptionStore>();
+        services.TryAddScoped<SqlPushSubscriptionStore>();
+        services.AddScoped<IPushSubscriptionStore>(static sp => sp.GetRequiredService<SqlPushSubscriptionStore>());
+        services.RemoveAll<IWebPushQueue>();
+        services.AddScoped<IWebPushQueue>(static sp => new SqlWebPushQueue(sp.GetRequiredService<ISqlSession>(),
+            sp.GetService<IQueueStore>() ?? throw new InvalidOperationException(
+                "IWebPushQueue needs the queues, which this host has not registered. A host composed with AddElarion has them "
+                + "once it names its SQL database (UsePostgreSql or UseSqlite); any other host calls services.AddElarionQueues()."),
+            sp.GetRequiredService<WebPushOptions>(), sp.GetRequiredService<TimeProvider>()));
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IQueueHandlerSource, WebPushDeliveries>());
         services.RemoveAll<IVapidKeyStore>();
         services.AddSingleton<IVapidKeyStore, SqlVapidKeyStore>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, VapidKeyWarmUp>());
