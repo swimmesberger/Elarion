@@ -250,3 +250,8 @@ ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a
  ELQUE003   | Elarion.Generators                 | Error    | The key or order of a queue cannot be used
  ELQUE004   | Elarion.Generators                 | Error    | [ConsumeQueue] cannot be used
  ELQUE005   | Elarion.Generators                 | Error    | A handler takes messages of no queue
+ ELJRN001   | Elarion.Generators                 | Error    | [Journal] cannot be used
+ ELJRN002   | Elarion.Generators                 | Error    | A type cannot be an entry of a journal
+ ELJRN003   | Elarion.Generators                 | Error    | [ConsumeJournal] cannot be used
+ ELJRN004   | Elarion.Generators                 | Error    | Two consumers of a journal share a name
+ ELJRN005   | Elarion.Generators                 | Error    | A type that derives from a journal is no entry of it

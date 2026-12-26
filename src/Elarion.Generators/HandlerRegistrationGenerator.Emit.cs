@@ -58,6 +58,7 @@ public sealed partial class HandlerRegistrationGenerator {
         AppendExclusiveKeys(sb, pipeline);
         AppendJobMembers(sb, handler);
         AppendQueueMembers(sb, handler);
+        AppendJournalMembers(sb, handler);
 
         if (handler.Cacheable is not null)
             AppendCachePolicy(sb, pipeline);

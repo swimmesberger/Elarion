@@ -21,6 +21,7 @@
     <ProjectReference Include="../../src/Elarion.AppPasswords.PostgreSql/Elarion.AppPasswords.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords.AspNetCore/Elarion.AppPasswords.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.ProxyIdentity/Elarion.AspNetCore.ProxyIdentity.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Journals/Elarion.Journals.csproj"/>
     <ProjectReference Include="../../src/Elarion.Queues/Elarion.Queues.csproj"/>
   </ItemGroup>
 

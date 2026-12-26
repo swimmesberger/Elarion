@@ -42,6 +42,10 @@ if (args is ["jobs-wake-up", .. var wakeUpArgs]) return await Elarion.Benchmarks
 // Queues/QueueLoadRunner.cs.
 if (args is ["queue-run", .. var queueArgs]) return await Elarion.Benchmarks.Queues.QueueLoadRunner.RunAsync(queueArgs);
 
+// The journal after crashes, idle, and its rate and latency: journal-run crash | idle | load; see
+// Journals/JournalLoadRunner.cs.
+if (args is ["journal-run", .. var journalArgs]) return await Elarion.Benchmarks.Journals.JournalLoadRunner.RunAsync(journalArgs);
+
 if (args is ["jobs-load", .. var jobsLoadArgs])
     return await Elarion.Benchmarks.Jobs.JobsLoadRunner.RunAsync(jobsLoadArgs);
 

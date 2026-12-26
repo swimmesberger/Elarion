@@ -78,6 +78,25 @@ is read once, when the host starts.
 A value that cannot be read stops the host and names the key. `QueuesOptions` sets the same in code, and also the delay
 before a retry (`RetryDelay`). See [Queues](/docs/capabilities/queues).
 
+## Journals
+
+Read by the worker of the [journals](/docs/capabilities/journals) (`Elarion.Journals`), which `builder.AddElarion(…)`
+registers for a host with a SQL database. A changed value applies without a restart; `RunWorker` is read once, when the
+host starts.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Elarion:Journals:RunWorker` | `true` | Whether this node runs consumers of journals. A node with `false` still appends. |
+| `Elarion:Journals:MaxConcurrency` | `10` | How many calls of consumers run at once on this node. A batch is one call. |
+| `Elarion:Journals:PollingInterval` | `00:00:01` | How often an idle node looks for entries nobody told it of. |
+| `Elarion:Journals:WakeOtherNodes` | `true` | PostgreSQL only. Whether an append wakes the workers of the other nodes. |
+| `Elarion:Journals:LeaseDuration` | `00:00:30` | How long the consumers of a node that stopped renewing its lease stay with it. |
+| `Elarion:Journals:ShutdownGrace` | `00:00:10` | How long a stopping node lets its running handlers go on before it cancels them. |
+| `Elarion:Journals:ByName:{journal}:KeepDays` | the `KeepDays` of its `[Journal]` | How many days the journal's entries are kept. |
+
+What a consumer failed for is in its private queue, `journal:{consumer}`, which has the limits and the priority of any
+queue under `Elarion:Queues:ByName`.
+
 ## Durable jobs
 
 Read by the job store (`Elarion.Jobs`), once an hour. How jobs run is configured on the [queues](#queues) they wait in,

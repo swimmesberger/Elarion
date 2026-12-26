@@ -4,13 +4,14 @@ description: When to use a durable job, a queue, a schedule, a node timer, after
 icon: Signpost
 ---
 
-Elarion has six ways to run work outside the request that caused it. They differ in what starts the work, whether
+Elarion has seven ways to run work outside the request that caused it. They differ in what starts the work, whether
 it survives a crash, and how often it happens when several nodes run.
 
 | | Starts it | Survives a crash | With three nodes it runs |
 | --- | --- | --- | --- |
 | [Durable job](/docs/capabilities/jobs) | a call of `IJobs.EnqueueAsync` | yes | once |
 | [Queue](/docs/capabilities/queues) | a call of `IQueue<T>.EnqueueAsync` | yes | once |
+| [Journal](/docs/capabilities/journals) | an entry appended with `IJournal<T>.AppendAsync` | yes | once per consumer, in the order of the entry's key |
 | [Schedule](/docs/capabilities/schedules-and-timers) | the clock, which enqueues a job | yes | once |
 | [Integration event](/docs/capabilities/events) | a published fact, which enqueues a job per consumer | yes | once per consumer |
 | [Node timer](/docs/capabilities/schedules-and-timers#node-timers) | the clock, in each process | no | three times |
@@ -25,6 +26,8 @@ it survives a crash, and how often it happens when several nodes run.
   takes them one by one or in batches, and one that is done leaves nothing behind.
 - "This happened." Other parts of the application may react, now or in a later release, and the code that stores the
   data should not know them: publish an **integration event**.
+- "This is what happened to this thing, one after the other", and readers need that order, or the past again, for a read
+  model or a copy elsewhere: append to a **journal**.
 - "Do this every night", or "every fifteen minutes", once for the application: a job with a **schedule**.
 - "Each process keeps something of its own up to date": a **node timer**.
 - "Do this now if you can; nothing breaks if it never happens": **after-commit work**, for example dropping a cache

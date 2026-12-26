@@ -62,6 +62,7 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     private SqlStatementLog? _statements;
     private ElarionTestJobs? _jobs;
     private ElarionTestQueues? _queues;
+    private ElarionTestJournals? _journals;
     private ElarionTestWorkflows? _workflows;
     private bool _hostStarted;
     private bool _committed;
@@ -115,6 +116,13 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     /// <see cref="TenantStoreTestFixture.QueuesIn"/> gives them for one tenant.
     /// </summary>
     public ElarionTestQueues Queues => _queues ??= new ElarionTestQueues(this, null);
+
+    /// <summary>
+    /// The journals of the host (spec 0113, FR-030): the committed entries of one, and a run of its consumers on the test,
+    /// without a worker. Running them commits, so the next test scope starts from a reset. Under a store per tenant,
+    /// <see cref="TenantStoreTestFixture.JournalsIn"/> gives them for one tenant.
+    /// </summary>
+    public ElarionTestJournals Journals => _journals ??= new ElarionTestJournals(this, null);
 
     /// <summary>
     /// The workflow runs of the host (spec 0083, FR-040): a run with its steps, as committed, after

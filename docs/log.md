@@ -2,6 +2,7 @@
 
 ## 2026-12-26
 
+* **Update**: the journal is built with [spec 0113](../specs/0113-journals.md): [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) says what building it answered, among it the number of slices and why dead workers get none, and the glossary's journal terms hold
 * **Update**: [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) records what moving the jobs onto the queue answered, with the measured rates; the published pages of jobs, configuration and telemetry describe jobs as messages of a queue
 * **Update**: [ADR-0073](decisions/0073-leased-work-rows.md) and [ADR-0132](decisions/0132-a-request-brings-a-leased-work-rows-next-run-forward.md) are superseded by [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md): a queue replaces leased work rows, so [Concurrency](concurrency.md), [Consolidation](consolidation.md) and [Durable work](durable-work.md) point to it
 * **Update**: a workflow run is a row of its own that goes on by a message of a queue: [ADR-0241](decisions/0241-a-workflow-run-is-a-job-that-replays-its-recorded-steps.md) is amended by [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), and [Durable work](durable-work.md) follows

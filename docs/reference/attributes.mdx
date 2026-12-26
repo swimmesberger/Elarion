@@ -440,6 +440,48 @@ See [Modules](/docs/concepts/modules#declaring-the-hooks-outside-the-module-modu
 
 See [Queues](/docs/capabilities/queues).
 
+## Journals
+
+### `[Journal]`
+
+- **Package:** `Elarion.Abstractions` (Journals) · **Applies to:** class (single, not inherited)
+- **Triggers:** makes the type the base of a journal's entries: `IJournal<T>` appends them in the caller's unit of work, and
+  every handler with `[ConsumeJournal]` reads them. A type that is not abstract is an entry itself. Running it needs the
+  package `Elarion.Journals` and a SQL database in the host.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | `string` (ctor) → `Name` | required | The name its entries are stored under. It outlives the type's name. |
+| `Key` | `string?` (init) | `null` | The member whose value is the entry's key, written with `nameof`. Every consumer gets the entries of one key in the order of their commits. |
+| `KeepDays` | `int` (init) | `7` | How many days an entry is kept; twice as long while a consumer has not read it. |
+
+- Diagnostics: `ELJRN001`.
+
+### `[JournalEntry]`
+
+- **Package:** `Elarion.Abstractions` (Journals) · **Applies to:** class (single, not inherited)
+- **Triggers:** names an entry type of the journal its base type is.
+  - **`name`** (`string`, required): the name its entries are stored under.
+  - **`Aliases`** (`string[]`, none): former names, whose stored entries the type still reads.
+- Diagnostics: `ELJRN002`, and `ELJRN005` on a type that derives from a journal without it.
+
+### `[ConsumeJournal]`
+
+- **Package:** `Elarion.Abstractions` (Journals) · **Applies to:** class (single, not inherited)
+- **Triggers:** makes a handler of a journal's entries, an `IHandler<T>` or an `IHandler<Batch<T>>`, a consumer with a
+  position of its own. `T` is the journal's type or one of its entry types.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | `string` (ctor) → `Name` | required | The name its position is stored under, unique in the application. |
+| `Start` | `JournalStart` (init) | `End` | Where a new consumer starts: with what is appended from now on, or at the `Beginning` of what is kept. |
+| `BatchSize` | `int` (init) | `100` | The most entries one call of a `Batch<T>`'s handler gets. |
+| `MaxAttempts` | `int` (init) | `10` | How often an entry is tried before it is dead. |
+
+- Diagnostics: `ELJRN003`, `ELJRN004`.
+
+See [Journals](/docs/capabilities/journals).
+
 ## Durable jobs
 
 [Work that runs later](/docs/concepts/background-work) says when to use a job, a schedule, a node timer, after-commit

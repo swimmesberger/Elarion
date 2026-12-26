@@ -47,7 +47,7 @@ for the SQL tier. That is not a burden in itself. The cost is the question every
 | In-process integration events | delivered after the commit | the same since 2026-12-17; dropped before (below) |
 | Rules on rows: `[ResourceFilter]`, `WhereAuthorized`, the point check from the same rule | built, with composition, an inverse and analyzers | nothing but the grants table, or an `IResourceAuthorizer` written by hand per type |
 | One transaction per item in a background job | `RunEachInTransactionAsync` | nothing |
-| Queue tables of the application | nothing any more | `Elarion.Queues`, on both (**done**, [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)) |
+| Queue and log tables of the application | nothing any more | `Elarion.Queues` and `Elarion.Journals`, on both (**done**, [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)) |
 | Field-level change capture | from the change tracker | `IAuditScope.AddChange` by hand; decided, stays ([The SQL tier as the main path](sql-tier.md), 5.2) |
 | ASP.NET Core Identity | the Identity model | an EF Core context beside the session; stays (1.4) |
 

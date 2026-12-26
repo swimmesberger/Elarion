@@ -1,7 +1,8 @@
 using System.Security.Claims;
+using Elarion.Journals;
 using Elarion.Migrations;
-using Elarion.Sql;
 using Elarion.Sql.Tenancy;
+using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Testing.Sql;
@@ -127,6 +128,16 @@ public abstract class TenantStoreTestFixture : ElarionTestFixture {
     }
 
     /// <summary>
+    /// The journals in <paramref name="tenantId"/>'s store, as <see cref="ElarionTestFixture.Journals"/> gives them on a host
+    /// with one database.
+    /// </summary>
+    /// <param name="tenantId">The tenant whose store holds the entries.</param>
+    public ElarionTestJournals JournalsIn(string tenantId) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        return new ElarionTestJournals(this, tenantId);
+    }
+
+    /// <summary>
     /// The workflow runs in <paramref name="tenantId"/>'s store, as <see cref="ElarionTestFixture.Workflows"/> reads them on
     /// a host with one database: a run with its steps, read inside the tenant.
     /// </summary>
@@ -184,6 +195,8 @@ public abstract class TenantStoreTestFixture : ElarionTestFixture {
                 await store.Tools.EmptyTablesAsync(empty, cancellationToken);
             await store.Runner.RunRepeatableStepsAsync(cancellationToken);
         }
+
+        Services.GetService<IJournalTestSupport>()?.Forget();
     }
 
     // The store's tables are emptied over the store's own connection string, as ElarionTestDatabase.ResetAsync empties

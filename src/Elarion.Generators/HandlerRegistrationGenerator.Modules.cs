@@ -42,6 +42,7 @@ public sealed partial class HandlerRegistrationGenerator {
         if (handler.HasTransaction) yield return "Transactions";
         if (handler.Job is not null) yield return "Jobs";
         if (handler.Queue is not null) yield return "Queues";
+        if (handler.Journal is not null) yield return "Journals";
     }
 
     // Whether the handler works without the capability's provider: only an audit that does not require a trail.
@@ -109,6 +110,11 @@ public sealed partial class HandlerRegistrationGenerator {
         foreach (var handler in handlers.Where(static h => h.Queue is not null).OrderBy(x => x.HandlerName, StringComparer.Ordinal))
             sb.AppendLine(
                 $"        services.AddSingleton({handler.Namespace}.{handler.HandlerName}Registration.__QueueDescriptor());");
+
+        // The consumers of journals, of whatever module.
+        foreach (var handler in handlers.Where(static h => h.Journal is not null).OrderBy(x => x.HandlerName, StringComparer.Ordinal))
+            sb.AppendLine(
+                $"        services.AddSingleton({handler.Namespace}.{handler.HandlerName}Registration.__JournalDescriptor());");
 
         // The capabilities the module's handlers use (ADR-0152): the composition entry calls the default of every
         // referenced package one of them needs, and its start check names the handler whose capability has no provider.

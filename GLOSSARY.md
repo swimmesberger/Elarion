@@ -574,8 +574,9 @@ one.
 _Avoid_: channel, bus (which names the pub/sub mechanism), tier
 
 **Consumer**:
-Code that reacts to an event. The handler form runs the full handler pipeline; the method form is for a
-lightweight side effect that does not need it. A consumer never returns a reply.
+Code that reacts to an event, or a handler that reads a journal from a position of its own (`[ConsumeJournal]`). The
+handler form runs the full handler pipeline; the method form, for events only, is for a lightweight side effect that does
+not need it. A consumer never returns a reply.
 _Avoid_: subscriber, listener, event handler (which reads as a handler)
 
 **Delivery**:
@@ -610,18 +611,23 @@ _Avoid_: poison message, dead letter
 
 **Journal**:
 Entries of one kind in the order of their commits, kept for a time and read by any number of consumers, each with a
-position of its own. Reading takes nothing out (ADR-0268, not built yet). The change journal of a calendar collection is
+position of its own. Reading takes nothing out (ADR-0268). The change journal of a calendar collection is
 not one.
 _Avoid_: log, topic, event store, stream
 
 **Entry**:
-One fact in a journal. It gets its number after its commit and is never changed (ADR-0268, not built yet).
+One fact in a journal. It gets its number after its commit and is never changed (ADR-0268).
 _Avoid_: record, event (an integration event becomes an entry)
 
 **Position**:
 The number of the last entry a consumer of a journal is done with. It moves in the transaction of the consumer's writes
-(ADR-0268, not built yet).
+(ADR-0268).
 _Avoid_: offset, cursor, checkpoint
+
+**Private queue**:
+The queue of one consumer of a journal, `journal:{consumer}`: an entry it failed for waits there, and the later ones of its
+key behind it, while the consumer goes on with the others (ADR-0268).
+_Avoid_: retry queue, dead letter queue, error topic
 
 **Ordered stream**:
 A sequenced stream for a key that has one live sequencer, used only when a lost message makes the consumer

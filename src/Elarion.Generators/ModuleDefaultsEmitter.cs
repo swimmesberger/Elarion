@@ -43,6 +43,7 @@ internal static class ModuleDefaultsEmitter {
     public const string AddNodeTimersMethod = "AddNodeTimers";
     public const string AddWorkflowsMethod = "AddWorkflows";
     public const string AddDurableObjectsMethod = "AddDurableObjects";
+    public const string AddJournalsMethod = "AddJournals";
 
     public const string ServiceCollectionFqn =
         "global::Microsoft.Extensions.DependencyInjection.IServiceCollection";
@@ -71,7 +72,8 @@ internal static class ModuleDefaultsEmitter {
         AddPortsMethod,
         AddNodeTimersMethod,
         AddWorkflowsMethod,
-        AddDurableObjectsMethod
+        AddDurableObjectsMethod,
+        AddJournalsMethod
     ];
 
     public static string SiblingClassName(string moduleTypeName) {

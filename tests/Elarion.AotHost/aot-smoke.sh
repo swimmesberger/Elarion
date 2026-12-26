@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the published Elarion.AotHost binary against a PostgreSQL and calls it as its clients do: people behind a proxy that
-# forwards a JWT, scripts and machines with API tokens, uploads and downloads of blobs, messages of a queue. It proves that the packages the
+# forwards a JWT, scripts and machines with API tokens, uploads and downloads of blobs, messages of a queue, entries of a journal. It proves that the packages the
 # host combines work without a JIT compiler and without reflection:
 #
 #   dotnet publish tests/Elarion.AotHost -c Release -r linux-x64 -o artifacts/aot-host
@@ -190,14 +190,15 @@ equal "the form upload" "form notes" "$(cat "$work/body")"
 call 204 DELETE "$notes" "${person[@]}"
 call 404 GET "$notes" "${person[@]}"
 
-# Messages of a queue, handled in batches by the worker, and the one that is dead by the handler of the dead ones.
+# Messages of a queue, handled in batches by the worker, whose handler appends to a journal that another one reads; and the
+# message that is dead by the handler of the dead ones.
 call 204 POST /notes "${person[@]}" "${as_json[@]}" --data '{"texts":["one","two",""]}'
 for _ in $(seq 1 50); do
   call 200 GET /notes "${person[@]}"
   [[ $(json length) == 3 ]] && break
   sleep 0.2
 done
-equal "the queue's messages" '[true,"one x2","two x2"]' \
+equal "the queue's messages, by way of the journal" '[true,"one x2","two x2"]' \
   "$(jq -c '[(.[0] | test("^failed after 1: .*nothing to print$")), .[1], .[2]]' "$work/body")"
 
 if grep -E '^(fail|crit):|Exception' "$log" >/dev/null; then fail "the binary logged an error"; fi

@@ -312,10 +312,11 @@ runs often on the server ([per provider](/docs/capabilities/sql-mapping#what-the
 must keep prepared statements (PgBouncer 1.21 or later with `max_prepared_statements` above 0); otherwise add
 `Max Auto Prepare=0` to the connection string.
 
-The job worker uses every tenant's pool once a second, so on each node that runs it every tenant keeps a connection
-open: a hundred tenants on three nodes are three hundred connections. To hold fewer, raise
-`Elarion:Queues:PollingInterval`, run the worker on a few nodes only (`Elarion:Queues:RunWorker` set to `false` on the
-others, which still enqueue and publish), or put the pooler in front.
+The worker of the queues uses every tenant's pool once a second, and so does that of the journals where the host has
+them, so on each node that runs one every tenant keeps a connection open: a hundred tenants on three nodes are three
+hundred connections. To hold fewer, raise `Elarion:Queues:PollingInterval` and `Elarion:Journals:PollingInterval`, run the
+workers on a few nodes only (`RunWorker` in both sections set to `false` on the others, which still enqueue, append and
+publish), or put the pooler in front.
 
 ## Tests
 

@@ -126,7 +126,9 @@ public sealed partial class HandlerRegistrationGenerator {
         // worker writes its end (spec 0104). Every other handler says it with HasTransaction.
         bool HasNoTransaction = false,
         // The queue whose messages the handler takes (ADR-0268), alone or as a batch; null for every other handler.
-        QueueInfo? Queue = null
+        QueueInfo? Queue = null,
+        // The journal whose entries the handler consumes (ADR-0268); null for every other handler.
+        JournalInfo? Journal = null
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.

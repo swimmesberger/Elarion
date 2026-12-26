@@ -6,7 +6,8 @@ status: stable
 ---
 # ADR-0268: A queue and a journal are the primitives everything durable is composed of
 
-- Status: Accepted (2026-12-25). The queue is built, and jobs, durable objects and workflows stand on it; the journal is not built yet
+- Status: Accepted (2026-12-25). The queue is built, and jobs, durable objects and workflows stand on it; the journal is
+  built, and integration events do not use it yet
 - Date: 2026-12-25
 - Related: [ADR-0147](0147-transaction-declaration-and-repeated-runs.md),
   [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md) (durable jobs),
@@ -185,7 +186,7 @@ public sealed class OrderState(ISqlSession db) : IHandler<Batch<OrderEntry>> { â
 ### Boundaries
 
 21. **No broker protocol and no access for other languages.** A relay to a broker is a consumer in the application.
-22. **SQLite has both, without partitions.** It has one writer, so the append can number the entry itself (ADR-0226).
+22. **SQLite has both, without partitions** (ADR-0226). An old part is deleted there instead of dropped.
 
 ## When to use what
 
@@ -376,6 +377,28 @@ The job store was moved onto the queue's public API on 2026-12-26, and its own c
   waits again, so at most one waits per key without a second index.
 - **A postponed start is no attempt,** in what a handler reads as well. The number of postponements says how often.
 
-## Open questions
+## What building the journal answered
 
-1. How many slices by default? Ten idle nodes answer it.
+The journal was built on 2026-12-26 ([spec 0113](../../specs/0113-journals.md)).
+
+- **Sixteen slices.** An idle node asks one statement a poll for all consumers, so slices cost no statements. Ten idle nodes
+  with three consumers asked ten looks a second of 0.09 ms each, and had 4 to 6 of the 48 slices each. An entry stores one of
+  64 buckets, so the number of slices can change without touching entries.
+- **Crashes.** Two processes appended and consumed, with rollbacks and savepoints, and one was killed every three seconds.
+  After 19 kills, 20,016 committed entries were handled once by each of two consumers, in the order of their keys.
+- **Latency and rate.** From the commit to the consumer it took 6 ms in the median and 10 ms at the 95th percentile, on a
+  laptop with `fsync` on. A consumer that takes entries one by one, each in a transaction of its own, did about 2,000 a
+  second.
+- **Parts instead of ranges of numbers.** A range partition needs its upper end when it is created, and a quiet journal would
+  never fill one. A list partition per *part* needs none: the step begins a new part once the current one is a tenth of
+  `KeepDays` old.
+- **No transaction around the handler for the position.** The move names the old position, the version and the worker, and
+  fails when any of them changed. That gives the rule of point 17 without a row lock for the length of the call.
+- **Dead workers starved the living one.** Slices were first divided among all workers whose lease ran. With processes that
+  die faster than leases end, the oldest worker on the list was always a dead one, and nobody read the slices that fell to
+  it; a crash run stood still after 20 seconds. Now a worker that missed two renewals gets no slice, and a new one waits
+  for a fifth of the lease beside an older one, so a node in a crash loop takes no work from the healthy ones.
+- **When entry after entry fails, the consumer waits** before each next one, from the third on. It does not stop for good,
+  and `AppError.RetryAfter` says how long when the handler knows.
+- **SQLite uses the inbox and the step too.** Numbering in the append would have been a second way to do the same thing.
+

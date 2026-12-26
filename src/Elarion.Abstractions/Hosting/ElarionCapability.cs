@@ -72,7 +72,13 @@ public enum ElarionCapability {
     /// A handler takes the messages of a queue (<c>[Queue]</c>, ADR-0268): the queue and its worker, which
     /// <c>Elarion.Queues</c> registers on a SQL database.
     /// </summary>
-    Queues = 14
+    Queues = 14,
+
+    /// <summary>
+    /// A handler consumes a journal (<c>[ConsumeJournal]</c>, ADR-0268): the journals and their worker, which
+    /// <c>Elarion.Journals</c> registers on a SQL database.
+    /// </summary>
+    Journals = 15
 }
 
 /// <summary>

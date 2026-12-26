@@ -111,7 +111,9 @@ public sealed partial class HandlerRegistrationGenerator {
                 diagnostics.Add(DiagnosticInfo.Create(ConsumeQueueDescriptor, AttributeLocation(tuning, classDecl), handlerFqn,
                     $"its request '{Short(requestType)}' is no message of a queue; mark the message with [Queue(\"name\")], or "
                     + "remove [ConsumeQueue]"));
-            else if (!SymbolEqualityComparer.Default.Equals(message, requestType))
+            else if (!SymbolEqualityComparer.Default.Equals(message, requestType)
+                     && JournalRegistrationGenerator.JournalOf(Unwrap(requestType, BatchDisplay)) is null
+                     && FindAttribute(classSymbol, ConsumeJournalAttributeMetadataName) is null)
                 diagnostics.Add(DiagnosticInfo.Create(NoQueueDescriptor, classDecl.Identifier.GetLocation(), handlerFqn, Short(requestType),
                     Short(message)));
             return null;
@@ -150,11 +152,7 @@ public sealed partial class HandlerRegistrationGenerator {
 
         string? key = null;
         if (keyMember is not null) {
-            key = FindKeyMember(messageType, keyMember) switch {
-                IPropertySymbol property => KeyExpression(property.Type, property.Name),
-                IFieldSymbol field => KeyExpression(field.Type, field.Name),
-                _ => null
-            };
+            key = MemberKeyExpression(messageType, keyMember);
             if (key is null)
                 usable = KeyProblem(
                     $"'{keyMember}' is no readable member of a type a key can have; a key is a non-nullable string, Guid, integral "
@@ -223,6 +221,15 @@ public sealed partial class HandlerRegistrationGenerator {
         }
     }
 
+    /// <summary>The expression of a key's text from the member of <c>request</c>, or <see langword="null"/> when it cannot be one.</summary>
+    internal static string? MemberKeyExpression(INamedTypeSymbol type, string member) {
+        return FindKeyMember(type, member) switch {
+            IPropertySymbol property => KeyExpression(property.Type, property.Name),
+            IFieldSymbol field => KeyExpression(field.Type, field.Name),
+            _ => null
+        };
+    }
+
     // ELQUE002: a name or former name whose messages more than one handler of the compilation takes, reported at each but
     // the first.
     private static void ReportDuplicateQueues(SourceProductionContext spc, EquatableArray<HandlerInfo> handlers) {
@@ -250,7 +257,7 @@ public sealed partial class HandlerRegistrationGenerator {
     // The stage that ends a queue's messages in the handler's transaction. A job is a message of a queue below it, and so is the
     // delivery of an event to its consumer (spec 0104), so their handlers have the stage too.
     private static void AppendMessageCompletionDecorator(StringBuilder sb, HandlerInfo handler, string indent) {
-        if (handler.Queue is null && handler.Job is not { RunsInTransaction: true } && handler.EventConsumerKey is null
+        if (handler.Queue is null && handler.Journal is null && handler.Job is not { RunsInTransaction: true } && handler.EventConsumerKey is null
             && handler.Idempotent?.Owner is null)
             return;
 
@@ -348,8 +355,13 @@ public sealed partial class HandlerRegistrationGenerator {
         }
 
         sb.AppendLine();
+        AppendDispatchMember(sb, handler, "__QueueDispatchAsync");
+    }
+
+    // Sends an opened request to the handler and answers its error, as the descriptor of a queue or a journal asks for it.
+    private static void AppendDispatchMember(StringBuilder sb, HandlerInfo handler, string name) {
         sb.AppendLine(
-            "    private static async global::System.Threading.Tasks.ValueTask<global::Elarion.Abstractions.AppError?> __QueueDispatchAsync(");
+            $"    private static async global::System.Threading.Tasks.ValueTask<global::Elarion.Abstractions.AppError?> {name}(");
         sb.AppendLine(
             "        global::System.IServiceProvider services, object request, global::System.Threading.CancellationToken ct)");
         sb.AppendLine("    {");

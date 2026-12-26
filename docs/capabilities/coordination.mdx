@@ -12,6 +12,7 @@ being coordinated:
 | Run one piece of work once, or one at a time per thing | [Durable job](/docs/capabilities/jobs) | Job id, or job key |
 | Deliver an integration event to each of its consumers | [Durable job](/docs/capabilities/events/backends#the-job-store), one per consumer | Message + consumer |
 | Work through many small messages, each by one worker | [Queue](/docs/capabilities/queues) | Message id, or message key |
+| Let several handlers read what happened, in order | [Journal](/docs/capabilities/journals) | Consumer + slice of the entries' keys |
 | Serialize writers of one row or key inside a transaction | [Row and advisory locks](#row-and-advisory-locks) | Entity key, or scope + key |
 | Make exactly one instance hold a long-lived application role | **Role lease** | Role name |
 
@@ -431,6 +432,7 @@ framework uses — so two `(scope, key)` pairs only meet when their hashes colli
 | --- | --- | --- |
 | `elarion.queue.claim` | the key of a message | a worker's claim of a message with a key, from a [queue](/docs/capabilities/queues) |
 | `elarion.queue.limit` | the table of the messages and the queue's name | a claim from a queue with a limit across nodes (`AcrossNodes`) |
+| `elarion.journal.append` | the table of the journals, the journal's name and the entry's key; without the key, shared by appends with few keys and alone by one with many | an append to a [journal](/docs/capabilities/journals) |
 | `elarion.devices.pairing` | the device id | reissuing a device's pairing code |
 | `elarion.auditing.seal` | `chain` | sealing and purging a [sealed audit trail](/docs/concepts/auditing#sealing-the-trail) |
 

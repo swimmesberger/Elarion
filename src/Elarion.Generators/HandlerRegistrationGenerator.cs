@@ -135,6 +135,9 @@ public sealed partial class HandlerRegistrationGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(
             handlerProvider.WithTrackingName("QueueNameCheck"),
             static (spc, handlers) => ReportDuplicateQueues(spc, handlers));
+        context.RegisterSourceOutput(
+            handlerProvider.WithTrackingName("JournalConsumerCheck"),
+            static (spc, handlers) => ReportDuplicateConsumers(spc, handlers));
 
         // [Job] and [JobKey] on a class that is no handler (ELJOB003, ELJOB006); on a handler the discovery reads them.
         ReportJobSites(context, context.SyntaxProvider

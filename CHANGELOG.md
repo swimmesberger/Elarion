@@ -21,6 +21,16 @@ minor releases may include breaking changes.
   `QueueHandlerDescriptor`, with its own retry delay, lists, merges and a record it writes in the transaction of each end;
   jobs, workflows and durable objects are such layers. The build reports `ELQUE001` to `ELQUE005`. See
   [Queues](https://elarion.wimmesberger.dev/docs/capabilities/queues).
+- **Journals** (`Elarion.Journals`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0268, spec
+  0113). `[Journal("orders", Key = nameof(OrderId))]` on an abstract record and `[JournalEntry("paid")]` on the types that
+  derive from it make a journal: `IJournal<T>.AppendAsync` writes an entry in the caller's transaction, and every handler
+  with `[ConsumeJournal("name")]`, of an entry or of a `Batch<T>`, reads them from a position of its own that moves in its
+  transaction. Each consumer gets the entries of a key in the order of their commits, and none that committed late is
+  skipped. What fails goes to the consumer's private queue with the later entries of its key; the others go on. A
+  consumer may start at the beginning, be paused, and read again (`IJournalControl`). Entries are kept for `KeepDays` and
+  dropped by partition on PostgreSQL. Settings are in `Elarion:Journals`; `host.Journals` lists entries and runs consumers
+  in tests; the build reports `ELJRN001` to `ELJRN005`. On PostgreSQL and SQLite, with and without EF Core, with a store
+  per tenant and with Native AOT. See [Journals](https://elarion.wimmesberger.dev/docs/capabilities/journals).
 - **A package builds on jobs without their tables** (`Elarion.Abstractions`, `Elarion.Jobs`, ADR-0268).
   `IJobStore.EnqueueAsync(command, id, parentId, ct)` enqueues a job under an id and for a parent of the caller's,
   `IJobEndObserver.EndedAsync` is told of its end once, in the transaction that ends it, and `IJobStore.DeleteEndedAsync`

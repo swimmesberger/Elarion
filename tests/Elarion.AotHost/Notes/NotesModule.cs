@@ -1,11 +1,15 @@
 using System.Collections.Concurrent;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Queues;
 
 namespace Elarion.AotHost.Notes;
 
-/// <summary>A queue in a native binary: sent from a command, handled in batches, and what is dead by a handler of its own.</summary>
+/// <summary>
+/// A queue in a native binary: sent from a command, handled in batches, and what is dead by a handler of its own. What was
+/// printed goes to a journal, which another handler reads.
+/// </summary>
 [AppModule("Notes")]
 public static partial class NotesModule;
 
@@ -19,6 +23,12 @@ public sealed class PrintedNotes {
         _lines.Enqueue(line);
     }
 }
+
+[Journal("notes", Key = nameof(Text))]
+public abstract record NoteEntry(string Text);
+
+[JournalEntry("printed")]
+public sealed record NotePrinted(string Text, int Copies) : NoteEntry(Text);
 
 [Queue("notes.print", Key = nameof(Text))]
 public sealed record PrintNote(string Text, int Copies);
@@ -47,11 +57,22 @@ public sealed class ListNotes(PrintedNotes printed) : IHandler<ListNotes.Query, 
 }
 
 /// <summary>Prints notes in batches, and refuses an empty one alone.</summary>
-public sealed class NotePrinter(PrintedNotes printed) : IHandler<Batch<PrintNote>> {
-    public ValueTask<Result> HandleAsync(Batch<PrintNote> batch, CancellationToken ct) {
+public sealed class NotePrinter(IJournal<NoteEntry> journal) : IHandler<Batch<PrintNote>> {
+    public async ValueTask<Result> HandleAsync(Batch<PrintNote> batch, CancellationToken ct) {
+        List<NoteEntry> done = [];
         for (var i = 0; i < batch.Count; i++)
             if (batch[i].Text.Length == 0) batch.Fail(i, AppError.BusinessRule("nothing to print"));
-            else printed.Add($"{batch[i].Text} x{batch[i].Copies}");
+            else done.Add(new NotePrinted(batch[i].Text, batch[i].Copies));
+        await journal.AppendManyAsync(done, ct);
+        return Result.Success();
+    }
+}
+
+/// <summary>Reads the journal of what was printed.</summary>
+[ConsumeJournal("printed-notes", Start = JournalStart.Beginning)]
+public sealed class PrintedNotesReader(PrintedNotes printed) : IHandler<Batch<NoteEntry>> {
+    public ValueTask<Result> HandleAsync(Batch<NoteEntry> batch, CancellationToken ct) {
+        foreach (var entry in batch.OfType<NotePrinted>()) printed.Add($"{entry.Text} x{entry.Copies}");
         return ValueTask.FromResult(Result.Success());
     }
 }

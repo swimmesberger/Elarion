@@ -773,6 +773,17 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   `IMessageContext.Id` as idempotency key. Work with a state, progress, history or schedule somebody looks at is a job
   instead. In tests: `host.Queues.MessagesAsync<T>()` and `host.Queues.RunDueAsync()`, with `Elarion:Queues:RunWorker`
   off, which also runs the alarms of durable objects. See <https://elarion.wimmesberger.dev/docs/capabilities/queues>.
+- **Facts that several handlers read in order, or again, are a journal.** `[Journal("orders", Key = nameof(OrderId))]` on
+  an abstract record, `[JournalEntry("paid")]` on each entry type that derives from it, then
+  `await journal.AppendAsync(new OrderPaid(id), ct)` (`IJournal<OrderEntry>`) in the command's transaction. A reader is an
+  `IHandler<Batch<OrderEntry>>`, or an `IHandler<OrderPaid>` for one entry type, with `[ConsumeJournal("order-totals")]`;
+  nothing to register (`Elarion.Journals`, on the host's SQL database). Each has a position of its own, which moves in its
+  transaction, and gets the entries of a key in the order of their commits. `Start = JournalStart.Beginning` reads the
+  past that is kept (`KeepDays`, 7 by default); `IJournalControl.ResetAsync` reads it again. A journal is no store: the
+  tables stay the truth. Slow work per entry goes to a queue from the consumer. "Other modules may react" without order is
+  an integration event. In tests: `host.Journals.EntriesAsync<T>()` and `host.Journals.RunConsumersAsync()`, with
+  `Elarion:Journals:RunWorker` and `Elarion:Queues:RunWorker` off. See
+  <https://elarion.wimmesberger.dev/docs/capabilities/journals>.
 - **Work on a clock is a schedule or a node timer, never `[ScheduledJob]`** (removed; a use fails the build). Work
   the application does once, whatever the number of nodes: `[Schedule(Cron = "0 8 * * *", TimeZone = "Europe/Vienna")]`
   or `[Schedule(Every = "15m")]` beside `[Job]`, on a handler whose command has no required member. It enqueues the
