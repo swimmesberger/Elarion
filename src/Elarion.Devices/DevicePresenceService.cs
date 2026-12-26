@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 namespace Elarion.Devices;
 
 /// <summary>
-/// Writes the contacts of this node, marks devices that were silent for too long, and deletes old history (spec 0112,
+/// Writes the contacts of this node, marks devices that were silent for too long, and deletes old history (spec 0120,
 /// ADR-0270). It runs on every node; the row of a device lets one of them mark it.
 /// </summary>
 internal sealed class DevicePresenceService(

@@ -4,7 +4,7 @@ using Elarion.Abstractions.ClientEvents;
 namespace Elarion.Devices.Operations;
 
 /// <summary>
-/// The client event <c>devices.changed</c> (spec 0112, FR-039): a device was created or refused a chip, or changed its name,
+/// The client event <c>devices.changed</c> (spec 0120, FR-039): a device was created or refused a chip, or changed its name,
 /// kind, state, presence, versions or status. A page that shows the device reads it again; one that lists devices reads its
 /// list again.
 /// </summary>

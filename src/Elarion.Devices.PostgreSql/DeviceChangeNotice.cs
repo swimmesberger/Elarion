@@ -5,7 +5,7 @@ namespace Elarion.Devices.PostgreSql;
 
 /// <summary>
 /// Tells every node, once the transaction that changed a device is committed, to look at the connections of that device
-/// (spec 0111, FR-030), and the pages of people that it changed (<c>devices.changed</c>, spec 0112, FR-039).
+/// (spec 0111, FR-030), and the pages of people that it changed (<c>devices.changed</c>, spec 0120, FR-039).
 /// </summary>
 /// <remarks>
 /// The notice names the device and says nothing else: what became of it is read from its row, so a notice too many costs one

@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Elarion.Devices;
 
-/// <summary>One change of a device as <c>devices.changed</c> tells it (spec 0112, FR-039).</summary>
+/// <summary>One change of a device as <c>devices.changed</c> tells it (spec 0120, FR-039).</summary>
 /// <param name="Id">The device's id.</param>
 /// <param name="State">Its state after the change.</param>
 /// <param name="Presence">Its presence after the change.</param>

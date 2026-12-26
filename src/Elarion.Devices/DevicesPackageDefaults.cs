@@ -10,7 +10,7 @@ namespace Elarion.Devices;
 
 /// <summary>
 /// What <c>Elarion.Devices</c> adds to a host composed with <c>AddElarion</c> (ADR-0152): the start check that refuses a
-/// host which has the module <c>Devices</c> and no device store (spec 0112, FR-038). It registers no store: which one is
+/// host which has the module <c>Devices</c> and no device store (spec 0120, FR-038). It registers no store: which one is
 /// the host's choice.
 /// </summary>
 /// <remarks>Called by the generated composition of every host that references this package; an application does not

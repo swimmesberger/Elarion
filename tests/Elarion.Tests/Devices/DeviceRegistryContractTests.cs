@@ -13,7 +13,7 @@ using Xunit;
 
 namespace Elarion.Tests.Devices;
 
-/// <summary>What spec 0112 says of contacts, presence, reports and history, for every store (FR-042).</summary>
+/// <summary>What spec 0120 says of contacts, presence, reports and history, for every store (FR-042).</summary>
 public abstract class DeviceRegistryContractTests {
     protected static readonly TimeSpan Limit = TimeSpan.FromMinutes(3);
 

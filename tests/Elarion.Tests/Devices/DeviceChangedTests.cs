@@ -14,7 +14,7 @@ using Xunit;
 
 namespace Elarion.Tests.Devices;
 
-/// <summary>The client event <c>devices.changed</c> (spec 0112, FR-039), for every store (FR-042).</summary>
+/// <summary>The client event <c>devices.changed</c> (spec 0120, FR-039), for every store (FR-042).</summary>
 public abstract class DeviceChangedTests {
     protected static CancellationToken Ct => TestContext.Current.CancellationToken;
 

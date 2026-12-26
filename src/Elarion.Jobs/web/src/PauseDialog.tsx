@@ -1,6 +1,6 @@
 // The question a pause asks: a note that says why and until when, shown with the pause to every operator.
 import {useState, type FormEvent} from "react"
-import {Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Label, Textarea} from "@swimmesberger/elarion-ui"
+import {Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Field, Textarea} from "@swimmesberger/elarion-ui"
 import {useLabels} from "@swimmesberger/elarion-ui-headless/react"
 
 export function PauseDialog({title, description, open, onOpenChange, onPause, pending}: {
@@ -28,11 +28,12 @@ export function PauseDialog({title, description, open, onOpenChange, onPause, pe
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription>{description}</DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="jobs-pause-note">{labels.t("jobs.pause.note")}</Label>
-            <Textarea id="jobs-pause-note" value={note} maxLength={1000} placeholder={labels.t("jobs.pause.note.placeholder")}
-                      onChange={(event) => setNote(event.target.value)}/>
-          </div>
+          <Field label="jobs.pause.note">
+            {(control) => (
+              <Textarea {...control} value={note} maxLength={1000} placeholder={labels.t("jobs.pause.note.placeholder")}
+                        onChange={(event) => setNote(event.target.value)}/>
+            )}
+          </Field>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{labels.t("elarion.action.cancel")}</Button>
             <Button type="submit" disabled={pending}>{labels.t("jobs.pause.submit")}</Button>

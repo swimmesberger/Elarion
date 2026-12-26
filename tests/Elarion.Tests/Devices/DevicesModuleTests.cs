@@ -26,7 +26,7 @@ using DeviceSets = Elarion.Devices.ElarionPermissionSets.Devices;
 namespace Elarion.Tests.Devices;
 
 /// <summary>
-/// The module Devices (spec 0112, FR-033 to FR-038): its operations through their pipelines, so that the permission, the
+/// The module Devices (spec 0120, FR-033 to FR-038): its operations through their pipelines, so that the permission, the
 /// policy and the audit record are those of a host.
 /// </summary>
 [Trait("Category", "Integration")]

@@ -2,7 +2,6 @@ import {StrictMode} from "react"
 import {createRoot} from "react-dom/client"
 import {QueryClient, QueryClientProvider} from "@tanstack/react-query"
 import {RouterProvider} from "@tanstack/react-router"
-import {Toaster} from "sonner"
 import {createContributionRegistry, place} from "@swimmesberger/elarion-contributions"
 import {ContributionProvider} from "@swimmesberger/elarion-contributions/react"
 import {moduleMounts} from "@swimmesberger/elarion-contributions/tanstack-router"
@@ -38,7 +37,6 @@ createRoot(document.getElementById("root")!).render(
         <ShellRoot router={router} caps={caps}>
           <RouterProvider router={router} context={{caps}}/>
         </ShellRoot>
-        <Toaster position="bottom-right" richColors theme="system"/>
       </ContributionProvider>
     </QueryClientProvider>
   </StrictMode>

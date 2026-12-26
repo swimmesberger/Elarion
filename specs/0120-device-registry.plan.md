@@ -1,13 +1,13 @@
 ---
 type: Plan
-title: "Plan 0112: device registry"
-description: "How spec 0112 is built: two tables beside the device's row, contacts collected per node and written in batches, one statement that marks silent devices, a generator for device kinds, the module in Elarion.Devices, the test for each requirement, and the pages that change with the code."
+title: "Plan 0120: device registry"
+description: "How spec 0120 is built: two tables beside the device's row, contacts collected per node and written in batches, one statement that marks silent devices, a generator for device kinds, the module in Elarion.Devices, the test for each requirement, and the pages that change with the code."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-26T11:00:00Z }
 status: draft
 ---
-# Plan 0112: device registry
+# Plan 0120: device registry
 
-The plan for [spec 0112](0112-device-registry.md). The decisions and the rejected alternatives are in
+The plan for [spec 0120](0120-device-registry.md). The decisions and the rejected alternatives are in
 [ADR-0270](../docs/decisions/0270-a-silent-device-is-marked-offline-once.md).
 
 ## Packages

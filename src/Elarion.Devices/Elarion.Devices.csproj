@@ -8,12 +8,12 @@
   <ItemGroup>
     <!-- ClaimsCurrentUserOptions and TenantScopingOptions: the claim types a device's principal is built under. -->
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
-    <!-- The module declares the client event devices.changed (spec 0112, FR-039): the generated topic registration calls
+    <!-- The module declares the client event devices.changed (spec 0120, FR-039): the generated topic registration calls
          the client-event package, which depends on Abstractions alone. -->
     <ProjectReference Include="..\Elarion.ClientEvents\Elarion.ClientEvents.csproj"/>
   </ItemGroup>
 
-  <!-- The package declares the Devices module (its operations, spec 0112), so the Elarion generator runs on it, as on any
+  <!-- The package declares the Devices module (its operations, spec 0120), so the Elarion generator runs on it, as on any
        module assembly. A package consumer gets the generator from the Elarion package. -->
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Generators\Elarion.Generators.csproj"

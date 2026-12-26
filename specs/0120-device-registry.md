@@ -1,11 +1,11 @@
 ---
 type: Specification
-title: "Spec 0112: What a device last said, and whether it is still there"
+title: "Spec 0120: What a device last said, and whether it is still there"
 description: "Elarion keeps for each device when it was last heard from, the software it runs, its newest status and a history; a device that stays silent for longer than its kind allows is offline, once, with an event the application can act on; a module brings the operations, permissions and the client event a page for operators needs."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-26T11:00:00Z }
 status: stable
 ---
-# Spec 0112: What a device last said, and whether it is still there
+# Spec 0120: What a device last said, and whether it is still there
 
 ## Intent
 

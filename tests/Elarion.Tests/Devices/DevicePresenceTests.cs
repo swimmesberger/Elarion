@@ -19,7 +19,7 @@ using Xunit;
 
 namespace Elarion.Tests.Devices;
 
-/// <summary>What spec 0112 asks of contacts and presence on PostgreSQL beyond the contract: nodes, locks and events.</summary>
+/// <summary>What spec 0120 asks of contacts and presence on PostgreSQL beyond the contract: nodes, locks and events.</summary>
 [Trait("Category", "Integration")]
 public sealed class DevicePresenceTests(PostgreSqlDevicesFixture fixture) : IClassFixture<PostgreSqlDevicesFixture> {
     private static readonly TimeSpan Limit = TimeSpan.FromMinutes(3);

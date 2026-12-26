@@ -102,7 +102,7 @@ public sealed class DeviceEndToEndTests {
         body["tenant"]!.GetValue<string>().Should().Be("acme");
         (await GetPlanAsync(scale.Bearer)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await GetPlanAsync(null)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        // Spec 0112, FR-035: the module is composed, and holding its permission does not let a device in.
+        // Spec 0120, FR-035: the module is composed, and holding its permission does not let a device in.
         using var list = new HttpRequestMessage(HttpMethod.Post, "/api/rpc/devices.list");
         list.Headers.Add("Authorization", valve.Bearer);
         list.Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json");

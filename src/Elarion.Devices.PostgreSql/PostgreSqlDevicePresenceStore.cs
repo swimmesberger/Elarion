@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 namespace Elarion.Devices.PostgreSql;
 
 /// <summary>
-/// Contacts, the offline mark and the purge on the catalog (spec 0112, ADR-0270). Many contacts are one statement; a device
+/// Contacts, the offline mark and the purge on the catalog (spec 0120, ADR-0270). Many contacts are one statement; a device
 /// that is marked, or whose mark is cleared, gets a transaction with the others of its tenant, in which its history entry
 /// and its event are written.
 /// </summary>

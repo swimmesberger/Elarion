@@ -22,7 +22,7 @@ slice of section 9 a spec before code is written. Slices 1 and 2 are built, noth
 [spec 0111](../specs/0111-device-identity.md) with
 [ADR-0269](decisions/0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md). Where they say more than sections 3 and
 4, they win, and [the published page](capabilities/devices.mdx) says how devices are used today. Slice 3 is specified:
-[spec 0112](../specs/0112-device-registry.md) with
+[spec 0120](../specs/0120-device-registry.md) with
 [ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md).
 
 **In one paragraph.** A **device** is a row in the application's PostgreSQL with a kind, a credential and a state. The

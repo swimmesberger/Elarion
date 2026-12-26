@@ -77,7 +77,7 @@ internal static class CompiledWebApplication {
         // a part of that module (spec 0083) and needs the module composed. Without Elarion.DurableObjects, which brings the
         // job store, and without the tests' fixture modules, whose durable objects refuse a host without PostgreSQL
         // (spec 0074, FR-028). Without the devices' packages unless the host is about them: their module refuses a host
-        // without a device store (spec 0112, FR-038).
+        // without a device store (spec 0120, FR-038).
         var platform = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator)
             .Distinct(StringComparer.Ordinal)

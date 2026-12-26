@@ -5,7 +5,7 @@ using Elarion.Abstractions.Modules;
 namespace Elarion.Devices.Operations;
 
 /// <summary>
-/// The Devices module (spec 0112): the operations an operator, a page and an agent's MCP client call to look at the
+/// The Devices module (spec 0120): the operations an operator, a page and an agent's MCP client call to look at the
 /// application's devices and to change them. A host that references <c>Elarion.Devices</c> composes it; each operation
 /// requires the permission of its own name, which no role holds until the host grants it, alone or through the sets
 /// <c>devices:read</c> and <c>devices:operate</c> (<c>ElarionPermissionSets.Devices.Read</c>,
