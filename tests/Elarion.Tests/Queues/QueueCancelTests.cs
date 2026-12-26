@@ -20,18 +20,30 @@ public sealed class QueueCancelTests(QueueFixture fixture) : IClassFixture<Queue
         await using var test = await fixture.StartAsync();
         await using var peer = fixture.CreatePeer(test.Host);
         var started = new TaskCompletionSource();
+        var asked = new TaskCompletionSource();
         test.Script.Behavior = async call => {
             await QueueTestHost.WriteAsync(call);
             started.TrySetResult();
-            await Task.Delay(Timeout.Infinite, call.Token);
+            try {
+                await Task.Delay(Timeout.Infinite, call.Token);
+            }
+            finally {
+                // Still running until the test has asked for both changes, however fast the request to stop arrives.
+                await asked.Task;
+            }
+
             return Result.Success();
         };
         var id = await test.JobAsync(new SettleInvoice.Command("stopped", 1));
         await started.Task.WaitAsync(Ct);
 
-        await using (var scope = (fromAnotherNode ? peer : test.Host).CreateScope()) {
+        try {
+            await using var scope = (fromAnotherNode ? peer : test.Host).CreateScope();
             Assert.Equal(MessageChange.Requested, await scope.Get<IQueueStore>().CancelAsync(id, Ct));
             Assert.Equal(MessageChange.Running, await scope.Get<IQueueStore>().MoveAsync(id, DateTimeOffset.UtcNow, Ct));
+        }
+        finally {
+            asked.TrySetResult();
         }
 
         await test.EmptyAsync();
