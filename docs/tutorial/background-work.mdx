@@ -218,11 +218,11 @@ public sealed class InvoiceNotifications(
   shutdown token, not the create request's; by the time this runs, that request is long done.
 </Callout>
 
-`CreateInvoice` (next step) publishes this after it inserts the invoice, on the same SQL session, so its delivery
-is written in the same transaction as the invoice — commit them both, or neither. The consumer is a
+`CreateInvoice` (next step) publishes this after it inserts the invoice, on the same SQL session, so the event
+is written in the same transaction as the invoice: both commit, or neither. The consumer is a
 `[ConsumeEvent]` handler, so it is discovered, registered, and module-gated automatically like every
-other handler. The [job store](/docs/capabilities/events/backends#the-job-store) that keeps your jobs also delivers the
-event, as one job for this consumer, so it survives a crash between commit and delivery. The host gets it in
+other handler. The event is kept in a [journal](/docs/capabilities/events/backends#the-journal) of the
+same database and delivered to each consumer on its own, so it survives a crash between commit and delivery. The host gets it in
 [Host the API](/docs/tutorial/hosting).
 
 </Step>
@@ -314,7 +314,7 @@ auto-attached [validation gate](/docs/concepts/validation) before the transactio
 to the operation schema and the frontend's Zod client. The existence check on `ClientId` is a database
 question, so it stays in the handler, and a client of another account is as missing as one that does not exist.
 
-The insert, the delivery of the event and the email job are one transaction: the framework's transaction stage commits them when
+The insert, the event and the email job are one transaction: the framework's transaction stage commits them when
 the handler returns a success. There is no `SaveChanges` to call, because the insert ran when `InsertAsync`
 returned.
 

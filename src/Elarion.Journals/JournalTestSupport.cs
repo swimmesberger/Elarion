@@ -18,6 +18,14 @@ internal sealed class JournalTestSupport(IServiceProvider services, JournalCatal
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(journalType);
         var journal = catalog.For(journalType).Descriptor.Name;
+        var reader = scope.GetRequiredService<IJournalStore>();
+        return [.. (await ListAsync(scope, journal, ct).ConfigureAwait(false)).Select(entry => new JournalListing(entry, reader.Read(journal, entry)))];
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<StoredEntry>> ListAsync(IServiceProvider scope, string journal, CancellationToken ct) {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(journal);
         await using var store = JournalStoreCall.Open(scope);
         var tenant = TenantLabel.Matches(store.Tenant);
         var numbered = await store.Session.QueryAsync<EntryRow>(
@@ -31,15 +39,12 @@ internal sealed class JournalTestSupport(IServiceProvider services, JournalCatal
                  WHERE journal = {journal}{tenant} ORDER BY seq
                  """, ct)
             .ConfigureAwait(false);
-        var reader = scope.GetRequiredService<IJournalStore>();
-        return [
-            .. numbered.Select(static row => row.ToStored("")).Concat(waiting.Select(static row => row.ToStored("") with { Number = null }))
-                .Select(entry => new JournalListing(entry, reader.Read(journal, entry)))
-        ];
+        return [.. numbered.Select(static row => row.ToStored("")), .. waiting.Select(static row => row.ToStored("") with { Number = null })];
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<JournalCallReport>> RunAsync(IServiceScopeFactory scopes, int maxCalls, CancellationToken ct) {
+    public async Task<IReadOnlyList<JournalCallReport>> RunAsync(IServiceScopeFactory scopes, int maxCalls, CancellationToken ct,
+        IReadOnlyCollection<string>? only = null) {
         ArgumentNullException.ThrowIfNull(scopes);
         if (services.GetRequiredService<JournalWorker>().Runs)
             throw new InvalidOperationException(
@@ -52,17 +57,20 @@ internal sealed class JournalTestSupport(IServiceProvider services, JournalCatal
         var logger = services.GetService<ILogger<JournalWorker>>() ?? NullLogger<JournalWorker>.Instance;
         var store = await StoreAsync(scopes, options, logger, ct).ConfigureAwait(false);
         var queues = services.GetRequiredService<IQueueTestSupport>();
-        string[] failed = [.. catalog.Consumers.SelectMany(JournalPrivateQueues.NamesOf)];
+        string[] failed = [.. catalog.Consumers.Where(consumer => only?.Contains(consumer.Name) != false).SelectMany(JournalPrivateQueues.NamesOf)];
         List<JournalCallReport> reports = [];
         var runner = new JournalRunner(options, services.GetRequiredService<TimeProvider>(), logger, ct, reports.Add);
         try {
             while (true) {
                 ct.ThrowIfCancellationRequested();
                 List<(WatchedSlice Slice, EntryPage? Page)> due = [];
+                List<WatchedSlice> others = [];
                 await store.PollAsync((slice, page) => {
-                    due.Add((slice, page));
+                    if (only?.Contains(slice.Consumer.Descriptor.Name) != false) due.Add((slice, page));
+                    else others.Add(slice);
                     return true;
                 }, ct).ConfigureAwait(false);
+                foreach (var slice in others) store.Ended(slice, true);
                 foreach (var (slice, page) in due) await runner.RunAsync(store, store.Lease, slice, page).ConfigureAwait(false);
 
                 var calls = reports.Count >= maxCalls

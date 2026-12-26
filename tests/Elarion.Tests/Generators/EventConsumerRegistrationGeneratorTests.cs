@@ -617,8 +617,6 @@ public sealed class EventConsumerRegistrationGeneratorTests {
         generated.Should().Contain("Name = \"events.Sample.Events.Mails.OnCreated\"");
         generated.Should().Contain("ConsumerType = typeof(global::Sample.Events.ProjectInvoice)");
         generated.Should().Contain("ConsumerType = typeof(global::Sample.Events.Mails)");
-        // Only the handler commits the end of its delivery with its own unit of work.
-        generated.Split("RunsInTransaction = true").Should().HaveCount(2);
     }
 
     [Fact]

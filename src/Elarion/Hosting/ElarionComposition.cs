@@ -186,9 +186,9 @@ public static class ElarionComposition {
             ElarionCapability.Resilience => (typeof(IResiliencePipelineRunner), "reference Elarion.Resilience"),
             ElarionCapability.Idempotency => (typeof(IIdempotencyStore),
                 "reference Elarion.Idempotency.PostgreSql, or call UseInMemory()"),
-            // Where the job store delivers events no inbox is needed; ElarionHostRequirements asks for that first.
+            // With the durable bus no inbox is needed; ElarionHostRequirements asks for that first.
             ElarionCapability.EventConsumers => (typeof(IIdempotencyStore),
-                "reference Elarion.Jobs and name a SQL database, so the job store delivers the events, or give the host's "
+                "reference Elarion.Messaging.Journals and name a SQL database for durable events, or give the host's "
                 + "other event bus an inbox: reference Elarion.Idempotency.PostgreSql, or call UseInMemory()"),
             ElarionCapability.Auditing => (typeof(IAuditTrail), "reference Elarion.Auditing.PostgreSql"),
             ElarionCapability.FeatureFlags => (typeof(IFeatureFlagService), "declare the flag in a composed module"),

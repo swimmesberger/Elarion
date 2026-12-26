@@ -20,6 +20,7 @@ namespace Elarion.Generators;
 public sealed class JournalRegistrationGenerator : IIncrementalGenerator {
     internal const string JournalAttributeMetadataName = "Elarion.Abstractions.Journals.JournalAttribute";
     internal const string EntryAttributeMetadataName = "Elarion.Abstractions.Journals.JournalEntryAttribute";
+    private const string IntegrationEventMetadataName = "Elarion.Abstractions.Messaging.IIntegrationEvent";
     private const string Abstractions = "global::Elarion.Abstractions.Journals";
     private const int DefaultKeepDays = 7; // JournalAttribute.DefaultKeepDays
 
@@ -46,6 +47,7 @@ public sealed class JournalRegistrationGenerator : IIncrementalGenerator {
 
     private sealed record JournalResult(JournalInfo? Journal, DiagnosticInfo? Problem);
 
+    // Neither for an integration event without a journal of its own: its attribute only names it, for the durable bus.
     private sealed record EntryResult(EntryInfo? Entry, DiagnosticInfo? Problem);
 
     /// <inheritdoc />
@@ -138,7 +140,11 @@ public sealed class JournalRegistrationGenerator : IIncrementalGenerator {
         var problem = TypeProblem(type);
         foreach (var one in aliases.Insert(0, name ?? ""))
             if (HandlerRegistrationGenerator.JobNameProblem(one) is { } bad) problem ??= $"the name '{one}' cannot be used: {bad}";
-        if (journal is null) problem ??= "it derives from no type with [Journal]";
+        if (journal is null) {
+            if (!type.AllInterfaces.Any(static @interface => @interface.ToDisplayString() == IntegrationEventMetadataName))
+                problem ??= "it derives from no type with [Journal], and is no IIntegrationEvent";
+            else if (problem is null && !type.IsAbstract) return new EntryResult(null, null);
+        }
         else if (!SymbolEqualityComparer.Default.Equals(journal.ContainingAssembly, type.ContainingAssembly))
             problem ??= $"its journal '{Short(journal)}' is of another assembly, and a journal's entries are declared beside it, so everyone who reads "
                         + "the journal knows them";

@@ -18,9 +18,9 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// Registers the in-memory integration-event (Plane B) tier, commit-gated by the unit of work.
 /// </summary>
 /// <remarks>
-/// This is the simple, best-effort alternative to the delivery by the job store (<c>Elarion.Jobs</c>): an integration event published in a transaction
+/// This is the simple, best-effort alternative to the durable bus (<c>Elarion.Messaging.Journals</c>): an integration event published in a transaction
 /// is held per scope, handed to an in-process delivery pump after the commit and discarded on rollback; one published
-/// outside a transaction is handed over at once, as the job store writes its jobs at once. The buffer takes part in the
+/// outside a transaction is handed over at once, as the durable bus writes its entry at once. The buffer takes part in the
 /// scope's SQL session, so this works with or without EF Core; the EF Core interceptor adds the transactions a context
 /// runs itself, off the session. Events handed over but undelivered at process exit are lost; use the job
 /// store for durable delivery.
@@ -158,7 +158,7 @@ public static class InMemoryEventBusServiceCollectionExtensions {
             ServiceDescriptor.Singleton<IHostedService, EventDispatchPump>(sp =>
                 sp.GetRequiredService<EventDispatchPump>()));
         services.TryAddScoped<EventDispatchScope>();
-        // The host names this bus, so it takes the place of the job store's, which a host with Elarion.Jobs has by default,
+        // The host names this bus, so it takes the place of the durable one, which a host with Elarion.Messaging.Journals has by default,
         // whichever was registered first.
         services.Replace(ServiceDescriptor.Scoped<IIntegrationEventBus, InMemoryIntegrationEventBus>());
         services.TryAddEnumerable(

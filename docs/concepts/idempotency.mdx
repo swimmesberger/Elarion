@@ -298,8 +298,8 @@ transaction as the effect; skip if it already exists" — differing only in wher
 sources a client `Idempotency-Key`; an integration-event consumer sources the **delivered message id**
 (`IEventContext.MessageId`).
 
-**With the [job store](/docs/capabilities/events/backends#the-job-store) no inbox is needed, and none runs.** Each
-delivery is a job with a row of its own, and the consumer's transaction ends that row together with the consumer's
+**With the [journal](/docs/capabilities/events/backends#the-journal) no inbox is needed, and none runs.** Each
+delivery is a message with a row of its own, and the consumer's transaction ends that row together with the consumer's
 writes. The row does what an inbox claim would do.
 
 The inbox serves the other buses, the in-memory bus and a broker behind an `IIntegrationEventBus` of your own. There it
@@ -317,11 +317,11 @@ Rows share the idempotency table and purge loop under a `"consumer"` scope discr
 
 The single-transaction model protects **database** state. A non-rollback-able foreign side effect (charging a
 card, sending mail) does not belong inline — write a **[durable job](/docs/capabilities/jobs) or an integration event**
-in the same transaction as the key, and let the job store run it after commit. The database work of that job or
+in the same transaction as the key, and it runs after the commit. The database work of that job or
 consumer takes effect once, which leaves exactly one window: the foreign call itself re-runs if the
 process dies between the call and the commit. Closing it requires a **cooperative recipient service**
-that accepts an idempotency key and deduplicates — pass the **id of the job** (`IJobContext.Id`, the same in every
-attempt, also for a consumer the job store delivers to) as that key. For email, SendGrid does **not** accept idempotency
+that accepts an idempotency key and deduplicates — pass the **id of the job** (`IJobContext.Id`) or, in a consumer, that
+of the delivery (`IMessageContext.Id`), both the same in every attempt, as that key. For email, SendGrid does **not** accept idempotency
 keys, but newer providers — **Resend, Brevo, MailPace, Bird** — do; for payments use a keyed API (Stripe). A duplicate
 email is usually tolerable; a duplicate charge is not.
 

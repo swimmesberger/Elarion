@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Elarion.Abstractions;
@@ -57,25 +56,17 @@ internal sealed class JournalPrivateQueues(JournalCatalog catalog) : IQueueHandl
     /// </summary>
     public static async ValueTask SendAsync(IServiceProvider services, JournalConsumerDescriptor consumer, IReadOnlySet<string> failed,
         IReadOnlyList<(EntryRow Entry, AppError? Error, int Attempts)> entries, CancellationToken ct) {
-        var queue = services.GetRequiredService<IQueueStore>();
-        for (var first = 0; first < entries.Count;) {
-            var trace = entries[first].Entry.TraceParent;
-            var end = first + 1;
-            while (end < entries.Count && entries[end].Entry.TraceParent == trace) end++;
-            // The queue stores the trace it is called under: the one that appended the entry.
-            using var _ = trace is null ? null : new Activity(JournalTelemetry.ActivitySourceName).SetParentId(trace).Start();
-            await queue.EnqueueManyAsync([
-                    .. entries.Skip(first).Take(end - first).Select(entry => {
-                        var key = KeyOf(consumer, entry.Entry, failed);
-                        return new StoredMessage {
-                            Id = JournalHash.MessageId(consumer.Name, entry.Entry.Id), Name = NameOf(consumer.Name), Body = EntryBody.Write(entry.Entry),
-                            Key = key, InOrder = key is not null, Failure = entry.Error, FailedAttempts = entry.Attempts
-                        };
-                    })
-                ], ct)
-                .ConfigureAwait(false);
-            first = end;
-        }
+        await services.GetRequiredService<IQueueStore>().EnqueueManyAsync([
+                .. entries.Select(entry => {
+                    var key = KeyOf(consumer, entry.Entry, failed);
+                    return new StoredMessage {
+                        Id = JournalHash.MessageId(consumer.Name, entry.Entry.Id), Name = NameOf(consumer.Name), Body = EntryBody.Write(entry.Entry),
+                        Key = key, InOrder = key is not null, Failure = entry.Error, FailedAttempts = entry.Attempts,
+                        TraceParent = entry.Entry.TraceParent
+                    };
+                })
+            ], ct)
+            .ConfigureAwait(false);
     }
 
     /// <summary>An entry as a message holds it.</summary>

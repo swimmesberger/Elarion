@@ -41,7 +41,7 @@ internal sealed class JobQueues(JobCatalog catalog, IOptionsMonitor<QueuesOption
                     Waiting = (int)queue.Waiting,
                     Running = (int)queue.Running,
                     OldestOverdueAt = queue.OldestOverdue,
-                    PerNode = limit?.PerNode ?? (queue.Name == EventJobs.Queue ? EventJobs.OwnPlaces : null),
+                    PerNode = limit?.PerNode,
                     AcrossNodes = limit?.AcrossNodes,
                     Priority = limit?.Priority ?? 0,
                     Weight = limit?.Weight ?? 1,

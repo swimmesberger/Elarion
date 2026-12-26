@@ -10,6 +10,7 @@ namespace Elarion.Generators;
 // the completion stage as a queue's does, and a JournalConsumerDescriptor in its module's registration.
 public sealed partial class HandlerRegistrationGenerator {
     private const string ConsumeJournalAttributeMetadataName = "Elarion.Abstractions.Journals.ConsumeJournalAttribute";
+    private const string ConsumeEventAttributeMetadataName = "Elarion.Abstractions.Messaging.ConsumeEventAttribute";
 
     // The consumer as the generator emits it: its name, its journal, the type it takes, the names of the entries it gets when
     // it does not take every one, and its tuning.
@@ -55,12 +56,16 @@ public sealed partial class HandlerRegistrationGenerator {
         var consume = FindAttribute(classSymbol, ConsumeJournalAttributeMetadataName);
         var entry = Unwrap(requestType, BatchDisplay);
         var journal = JournalRegistrationGenerator.JournalOf(entry);
-        if (journal is null && consume is null) return null;
+        // An entry may be an integration event too, which the event bus hands to its consumers (spec 0114).
+        var consumesEvent = FindAttribute(classSymbol, ConsumeEventAttributeMetadataName) is not null;
+        if (consume is null && (journal is null || consumesEvent)) return null;
 
         var location = consume is null ? classDecl.Identifier.GetLocation() : AttributeLocation(consume, classDecl);
         if (consume is null)
             return Problem($"it takes '{Short(entry)}', an entry of the journal '{Short(journal!)}', and has no [ConsumeJournal], so nothing would "
                            + "ever call it; add [ConsumeJournal(\"name\")]");
+        if (consumesEvent)
+            return Problem("it has [ConsumeEvent] too, so it would get every event twice; [ConsumeJournal] reads in order, [ConsumeEvent] one by one");
         if (journal is null)
             return Problem($"'{Short(entry)}' is no entry of a journal; take the type with [Journal], or one of its types with [JournalEntry]");
 

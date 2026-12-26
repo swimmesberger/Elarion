@@ -459,8 +459,9 @@ See [Queues](/docs/capabilities/queues).
 
 ### `[JournalEntry]`
 
-- **Package:** `Elarion.Abstractions` (Journals) · **Applies to:** class (single, not inherited)
-- **Triggers:** names an entry type of the journal its base type is.
+- **Package:** `Elarion.Abstractions` (Journals) · **Applies to:** class, struct (single, not inherited)
+- **Triggers:** names an entry type of the journal its base type is, or an integration event without a journal of its own,
+  which is stored under its type's full name otherwise.
   - **`name`** (`string`, required): the name its entries are stored under.
   - **`Aliases`** (`string[]`, none): former names, whose stored entries the type still reads.
 - Diagnostics: `ELJRN002`, and `ELJRN005` on a type that derives from a journal without it.
@@ -616,8 +617,8 @@ See [Schedules and node timers](/docs/capabilities/schedules-and-timers) and
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `Order` | `int` (init) | `0` | Relative invocation order among the consumers of the same **domain** event, ascending. Equal orders run in a stable generator-determined sequence. No effect on an integration event, whose consumers get a delivery each (`ELEVT007`). |
-| `Name` | `string?` (init) | `events.` and the consumer's full type name, with the method's name for a method | The name the job store keeps the deliveries of an **integration** event to this consumer under, in the form of a job's name (`ELEVT008`). No effect on a domain event (`ELEVT007`). |
-| `Aliases` | `string[]` (init) | empty | The names the consumer had before. A stored delivery under one of them runs with this consumer, so a rename leaves none behind. See [The name of a consumer](/docs/capabilities/events/consuming-events#the-name-of-a-consumer). |
+| `Name` | `string?` (init) | `events.` and the consumer's full type name, with the method's name for a method | The name the position and the deliveries of this consumer of an **integration** event are stored under, in the form of a job's name (`ELEVT008`). No effect on a domain event (`ELEVT007`). |
+| `Aliases` | `string[]` (init) | empty | The names the consumer had before. It takes over the position and the waiting deliveries stored under them, so a rename misses and repeats nothing. See [The name of a consumer](/docs/capabilities/events/consuming-events#the-name-of-a-consumer). |
 
 See [Consuming events](/docs/capabilities/events/consuming-events) and [Backends](/docs/capabilities/events/backends).
 
@@ -853,7 +854,7 @@ See [Idempotency](/docs/concepts/idempotency).
 ### `[AllowDuplicates]`
 
 - **Package:** `Elarion.Abstractions` (Messaging) · **Applies to:** class (single, not inherited)
-- **Triggers:** declares that **duplicate deliveries are harmless** to this handler-form integration-event consumer, opting it out of the default-on **inbox** (ADR-0022), so the plain transaction stage returns. The inbox works where a bus other than the job store delivers the event (the in-memory bus, a broker): a `Consumer`-scoped `IdempotencyDecorator` claims *(consumer, message id)* inside the consumer's own transaction, so a redelivered message is acknowledged instead of re-run (claims expire after 24 h). Where the [job store](/docs/capabilities/events/backends#the-job-store) delivers, the end of the delivery commits with the consumer's writes, no inbox runs, and the attribute changes nothing. Inert on non-integration-event handlers (`ELINBX001`); domain-event consumers never have an inbox (exactly-once by atomicity); method-form consumers have no pipeline to attach to.
+- **Triggers:** declares that **duplicate deliveries are harmless** to this handler-form integration-event consumer, opting it out of the default-on **inbox** (ADR-0022), so the plain transaction stage returns. The inbox works where a bus other than the journal delivers the event (the in-memory bus, a broker): a `Consumer`-scoped `IdempotencyDecorator` claims *(consumer, message id)* inside the consumer's own transaction, so a redelivered message is acknowledged instead of re-run (claims expire after 24 h). Where the [journal](/docs/capabilities/events/backends#the-journal) delivers, the end of the delivery commits with the consumer's writes, no inbox runs, and the attribute changes nothing. Inert on non-integration-event handlers (`ELINBX001`); domain-event consumers never have an inbox (exactly-once by atomicity); method-form consumers have no pipeline to attach to.
 
 See [The inbox, on another bus](/docs/capabilities/events/consuming-events#the-inbox-on-another-bus).
 
@@ -862,7 +863,7 @@ See [The inbox, on another bus](/docs/capabilities/events/consuming-events#the-i
 ### `[NoTransaction]`
 
 - **Package:** `Elarion.Abstractions` (Pipeline) · **Applies to:** class (single, not inherited)
-- **Triggers:** keeps `TransactionDecorator` off a command handler, so the handler runs without a framework-owned unit of work and nothing holds a connection or a transaction for the whole call — for a command whose work is mostly outside the database (a test mail, a slow external call). The request stays an `ICommand`. Each `SaveChanges` commits on its own; the handler opens a transaction itself around writes that must commit together. No effect on `[Idempotent]` commands, which own their transaction. On an integration-event consumer the [job store](/docs/capabilities/events/backends#the-job-store) delivers to, it has the same effect as on a command, and the consumer then runs at least once; under the inbox of another bus it has none.
+- **Triggers:** keeps `TransactionDecorator` off a command handler, so the handler runs without a framework-owned unit of work and nothing holds a connection or a transaction for the whole call — for a command whose work is mostly outside the database (a test mail, a slow external call). The request stays an `ICommand`. Each `SaveChanges` commits on its own; the handler opens a transaction itself around writes that must commit together. No effect on `[Idempotent]` commands, which own their transaction. On an integration-event consumer the [journal](/docs/capabilities/events/backends#the-journal) delivers to, it has the same effect as on a command, and the consumer then runs at least once; under the inbox of another bus it has none.
 
 See [Persistence & transactions](/docs/concepts/persistence-and-transactions#commands-without-a-transaction).
 

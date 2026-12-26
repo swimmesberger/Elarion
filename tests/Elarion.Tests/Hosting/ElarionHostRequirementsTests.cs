@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Hosting;
+using Elarion.Abstractions.Messaging;
 using Elarion.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -145,35 +146,65 @@ public sealed class ElarionHostRequirementsTests {
     }
 
     [Fact]
-    public void Spec0104_FR008_AConsumerNeedsNoInbox_WhereTheJobStoreDelivers_AndOneWhereAnotherBusDoes() {
+    public void Spec0114_FR011_AConsumerNeedsNoInbox_WithTheDurableBus_AndOneWithAnother() {
         // The host names a SQL database, so no in-memory store stands in.
         var consumes = (IElarionBuilder elarion) => Use(elarion, ElarionCapability.EventConsumers, "ProjectInvoice");
-        var jobs = Compose(elarion => {
+        var durable = Compose(elarion => {
             consumes(elarion);
-            elarion.Services.AddElarionJobs();
+            elarion.Services.AddElarionDurableEvents();
         }, sql: true);
         var memory = Compose(elarion => {
             consumes(elarion);
-            elarion.Services.AddElarionJobs();
+            elarion.Services.AddElarionDurableEvents();
             elarion.Services.AddElarionInMemoryEventBus();
         }, sql: true);
-        var none = Compose(consumes, sql: true);
+        // Jobs know no events.
+        var none = Compose(elarion => {
+            consumes(elarion);
+            elarion.Services.AddElarionJobs();
+        }, sql: true);
 
-        var requirement = Requirement(jobs);
+        var requirement = Requirement(durable);
         requirement.IsProvided.Should().BeTrue();
         requirement.Reason.Should().Be("handlers that consume an integration event: ProjectInvoice");
-        requirement.Implementations.Should().Equal("JobIntegrationEventBus");
-        Requirement(memory).Implementations.Should().NotContain("JobIntegrationEventBus");
+        requirement.Implementations.Should().Equal("JournalIntegrationEventBus");
+        Requirement(memory).Implementations.Should().NotContain("JournalIntegrationEventBus");
         Requirement(none).IsProvided.Should().BeFalse();
         var act = () => none.Build();
         act.Should().Throw<InvalidOperationException>().WithMessage(
-            "*Handler ProjectInvoice of module Items consumes an integration event, and no IIdempotencyStore is registered: reference Elarion.Jobs*");
+            "*Handler ProjectInvoice of module Items consumes an integration event, and no IIdempotencyStore is registered: reference Elarion.Messaging.Journals*");
 
         static ElarionHostRequirement Requirement(HostApplicationBuilder builder) {
             return ElarionHostRequirements.Of(builder.Services, "Items")
                 .Single(static r => r.Capability == ElarionCapability.EventConsumers);
         }
     }
+
+    [Theory]
+    [InlineData("stacks.watch", "*event consumer 'stacks.watch' (Second of module Backups) and the event consumer 'stacks.watch' (First of module Stacks) share the name*")]
+    [InlineData("", "*The consumer Second of the integration event StackDeployed has no name its deliveries could be stored under*")]
+    public void Spec0114_FR003_AConsumerWithoutANameOfItsOwn_StopsTheHostFromStarting(string name, string message) {
+        var builder = Compose(elarion => {
+            elarion.Services.AddSingleton(Consumer<First>("stacks.watch", "Stacks"));
+            elarion.Services.AddSingleton(Consumer<Second>(name, "Backups"));
+            elarion.Services.AddElarionDurableEvents();
+        }, sql: true);
+        var act = () => builder.Build();
+        act.Should().Throw<InvalidOperationException>().WithMessage(message);
+
+        static EventSubscriptionDescriptor Consumer<TConsumer>(string name, string module) {
+            return new EventSubscriptionDescriptor {
+                EventType = typeof(StackDeployed), Plane = EventPlane.Integration, ServiceType = typeof(TConsumer), Module = module, Name = name,
+                InvokeAsync = static (_, _, _, _) => ValueTask.CompletedTask
+            };
+        }
+    }
+
+    private sealed record StackDeployed : IIntegrationEvent;
+
+    private sealed class First;
+
+    private sealed class Second;
 
     // What a module's generated registration records for a handler that uses a capability.
     private static void Use(IElarionBuilder elarion, ElarionCapability capability, string handler) {

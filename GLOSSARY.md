@@ -565,7 +565,8 @@ _Avoid_: internal event, in-process event, notification
 
 **Integration event**:
 An event recorded with the caller's unit of work and delivered after commit in an independent scope; the only
-broker-portable plane. The job store delivers it as one job per consumer (ADR-0232).
+broker-portable plane. The durable bus keeps it as an entry of a journal and
+delivers it to each consumer (ADR-0268).
 _Avoid_: external event, message (alone), domain event (a different plane)
 
 **Event plane**:
@@ -580,13 +581,13 @@ not need it. A consumer never returns a reply.
 _Avoid_: subscriber, listener, event handler (which reads as a handler)
 
 **Delivery**:
-One integration event on its way to one consumer. In the job store it is a job of the queue `events`, written with the
-publisher's unit of work, named after its consumer, retried and failed on its own.
+One integration event on its way to one consumer: a message of the queue `events`, written when the consumer's position in
+the journal passes the event, named after the consumer, retried and dead on its own.
 _Avoid_: outbox message, outbox row, dispatch, subscription
 
 **Inbox**:
-The idempotency store as it dedupes the handler-form integration consumers of a bus other than the job store (the
-in-memory bus, a broker). A delivery of the job store needs none: its job ends in the consumer's transaction.
+The idempotency store as it dedupes the handler-form integration consumers of a bus other than the journal (the
+in-memory bus, a broker). A delivery of the journal needs none: its message ends in the consumer's transaction.
 _Avoid_: dedupe table, processed-messages table
 
 **Client event**:

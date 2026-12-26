@@ -191,7 +191,7 @@ call 204 DELETE "$notes" "${person[@]}"
 call 404 GET "$notes" "${person[@]}"
 
 # Messages of a queue, handled in batches by the worker, whose handler appends to a journal that another one reads; and the
-# message that is dead by the handler of the dead ones.
+# message that is dead by the handler of the dead ones, which publishes an integration event with a consumer.
 call 204 POST /notes "${person[@]}" "${as_json[@]}" --data '{"texts":["one","two",""]}'
 for _ in $(seq 1 50); do
   call 200 GET /notes "${person[@]}"

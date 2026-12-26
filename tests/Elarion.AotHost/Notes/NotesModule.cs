@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Journals;
+using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Queues;
 
@@ -8,7 +9,7 @@ namespace Elarion.AotHost.Notes;
 
 /// <summary>
 /// A queue in a native binary: sent from a command, handled in batches, and what is dead by a handler of its own. What was
-/// printed goes to a journal, which another handler reads.
+/// printed goes to a journal, which another handler reads, and what was refused is published as an integration event.
 /// </summary>
 [AppModule("Notes")]
 public static partial class NotesModule;
@@ -29,6 +30,9 @@ public abstract record NoteEntry(string Text);
 
 [JournalEntry("printed")]
 public sealed record NotePrinted(string Text, int Copies) : NoteEntry(Text);
+
+[JournalEntry("note-refused")]
+public sealed record NoteRefused(int Attempts, string Reason) : IIntegrationEvent;
 
 [Queue("notes.print", Key = nameof(Text))]
 public sealed record PrintNote(string Text, int Copies);
@@ -77,10 +81,19 @@ public sealed class PrintedNotesReader(PrintedNotes printed) : IHandler<Batch<No
     }
 }
 
-/// <summary>Notes what could not be printed.</summary>
-public sealed class NoteNotPrinted(PrintedNotes printed) : IHandler<DeadMessage<PrintNote>> {
-    public ValueTask<Result> HandleAsync(DeadMessage<PrintNote> dead, CancellationToken ct) {
-        printed.Add($"failed after {dead.Attempts}: {dead.Error.Message}");
+/// <summary>Announces what could not be printed.</summary>
+public sealed class NoteNotPrinted(IIntegrationEventBus events) : IHandler<DeadMessage<PrintNote>> {
+    public async ValueTask<Result> HandleAsync(DeadMessage<PrintNote> dead, CancellationToken ct) {
+        await events.PublishAsync(new NoteRefused(dead.Attempts, dead.Error.Message), ct);
+        return Result.Success();
+    }
+}
+
+/// <summary>Notes what was refused.</summary>
+[ConsumeEvent]
+public sealed class RefusedNotes(PrintedNotes printed) : IHandler<NoteRefused> {
+    public ValueTask<Result> HandleAsync(NoteRefused refused, CancellationToken ct) {
+        printed.Add($"failed after {refused.Attempts}: {refused.Reason}");
         return ValueTask.FromResult(Result.Success());
     }
 }

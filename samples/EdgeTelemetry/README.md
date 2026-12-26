@@ -90,7 +90,7 @@ Every call carries the device key: each operation requires a signed-in caller ho
 host signs a device in from the `X-Device-Key` header (`Telemetry:DeviceKey` in `appsettings.json`) with the
 `device` role, which one line in `AddElarion` grants the Telemetry module's permissions:
 `UseAuthorization(grants => grants.Grant("device", ElarionPermissions.ByModule["Telemetry"]))`. The operations of the Jobs
-module, which comes with the job store that delivers the events, stay refused to a device.
+module, which comes with the job store, stay refused to a device.
 
 ```bash
 alias curl='curl -H "X-Device-Key: local-development-key"'

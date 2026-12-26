@@ -512,13 +512,16 @@ registers its stream and its steps in its registration call, so the host only ca
 streams keep their tables in the application's schema and name their history table instead
 (`MigrationStream.HistoryTableName`):
 
-The idempotency, actor-snapshot, audit-trail and job registrations are made by `builder.AddElarion(…)` when
+The idempotency, actor-snapshot, audit-trail, queue, journal and job registrations are made by `builder.AddElarion(…)` when
 their packages are referenced and the host names its database; the others are host calls.
 
 | Registration | Stream | History table | Tables |
 | --- | --- | --- | --- |
 | `AddElarionPostgreSqlIdempotency()` | `Elarion.Idempotency` | `elarion_idempotency_schema_history` | `elarion_idempotency_keys` |
+| `AddElarionQueues()` | `Elarion.Queues` | `elarion_queues_schema_history` | `elarion_queue_messages` and those beside it |
+| `AddElarionJournals()` | `Elarion.Journals` | `elarion_journals_schema_history` | `elarion_journal_entries` and those beside it |
 | `AddElarionJobs()` | `Elarion.Jobs` | `elarion_jobs_schema_history` | `elarion_jobs`, `elarion_job_schedules`, `elarion_job_once` |
+| `AddElarionQueues()`, `AddElarionJournals()`, under a store per tenant | `Elarion.Queues.Catalog`, `Elarion.Journals.Catalog` (catalog) | `elarion_catalog_queues_schema_history`, `elarion_catalog_journals_schema_history` | the same tables with the prefix `elarion_catalog_` |
 | `AddElarionJobs()`, under a store per tenant | `Elarion.Jobs.Catalog` (catalog) | `elarion_catalog_jobs_schema_history` | `elarion_catalog_jobs`, `elarion_catalog_job_schedules`, `elarion_catalog_job_once` |
 | `AddElarionPostgreSqlRoleLease(…)`, `AddElarionPostgreSqlRolePartition(…)` | `Elarion.Coordination` | `elarion_coordination_schema_history` | `elarion_role_leases` |
 | `AddElarionPostgreSqlActorSnapshots()` | `Elarion.Actors` | `elarion_actor_schema_history` | `elarion_actor_snapshots` |

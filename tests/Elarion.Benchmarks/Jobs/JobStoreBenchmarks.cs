@@ -43,6 +43,8 @@ public class JobStoreBenchmarks {
         });
         services.AddElarionQueues(configure: static options => options.RunWorker = false);
         services.AddElarionJobs();
+        services.AddElarionJournals(configure: static options => options.RunWorker = false);
+        services.AddElarionDurableEvents();
         services.AddSingleton(new JobDescriptor {
             Name = "bench.job",
             Module = "Bench",

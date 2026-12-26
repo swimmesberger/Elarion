@@ -139,7 +139,6 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
         string ConsumerTypeFqn,
         string Name,
         EquatableArray<string> Aliases,
-        bool RunsInTransaction,
         LocationInfo Location);
 
     /// <summary>A discovered consumer: either a registration model or the diagnostics that rejected it.</summary>
@@ -435,7 +434,6 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
             serviceFqn,
             name,
             aliases,
-            false,
             LocationInfo.From(location));
     }
 
@@ -526,7 +524,6 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
             typeFqn,
             name,
             aliases,
-            plane == "Integration" && !HandlerRegistrationGenerator.HasNoTransaction(type),
             LocationInfo.From(location));
     }
 
@@ -696,7 +693,6 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
             if (consumer.Aliases.Count > 0)
                 sb.AppendLine(
                     $"            Aliases = [{string.Join(", ", consumer.Aliases.Select(FormatStringLiteral))}],");
-            if (consumer.RunsInTransaction) sb.AppendLine("            RunsInTransaction = true,");
         }
 
         if (consumer.IsHandler)
@@ -801,7 +797,7 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
         return string.Join(", ", consumer.Parameters.Select(parameter => parameter switch {
             ParameterKind.Message => $"({consumer.EventTypeFqn}){messageVariable}",
             ParameterKind.Context => "context",
-            // The typed view, not a cast: a bus that knows the event type only at runtime (the job store) passes an
+            // The typed view, not a cast: a bus that knows the event type only at runtime (the durable one) passes an
             // untyped context, and building a typed one there would need reflection.
             ParameterKind.ContextGeneric =>
                 $"global::Elarion.Abstractions.Messaging.EventContextExtensions.AsTyped<{consumer.EventTypeFqn}>(context)",

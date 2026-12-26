@@ -249,13 +249,13 @@ because it is referenced. Some defaults also ask whether a module uses the capab
 | Store | Registered when |
 |---|---|
 | Audit trail | a handler is `[Auditable]` and the database is PostgreSQL |
-| Jobs, which deliver the integration events | the package is referenced and a SQL database is named |
+| Jobs | the package is referenced and a SQL database is named |
 | Idempotency | the package is referenced and the database is PostgreSQL |
 | Actor snapshots, agent sessions | the same |
 | Role leases, resource grants, app passwords, WebDAV, Web Push, settings | the host calls `Add…` |
 
-The outbox, which stood in this table when the page was written, is gone: the job store delivers the events
-([ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md)).
+The outbox, which stood in this table when the page was written, is gone. `Elarion.Messaging.Journals` keeps the events in a journal and delivers them through a queue
+([ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)).
 
 Merged as it is, idempotency would give every application a table and a purge worker it did not ask for. So the gate comes first: **a store registers when the application uses it.** The
 idempotency capability exists and its default does not read it. The delivery of events needs a new one, recorded for a
@@ -273,7 +273,7 @@ database brings.**
 | Move | Packages | Change |
 |---|---|---|
 | Idempotency, the audit trail, role leases and resource grants move into `Elarion.Sql.PostgreSql` | 4 → 0 | −4 |
-| `Elarion.Messaging.Outbox` goes, because `Elarion.Jobs` delivers the events (**done**, ADR-0232) | 1 → 0 | −1 |
+| `Elarion.Messaging.Outbox` goes; `Elarion.Messaging.Journals` delivers the events on the journal and the queue (**done**, ADR-0268) | 1 → 1 | 0 |
 | Agent sessions, app passwords, WebDAV, Web Push and the settings store move into `Elarion.Agents`, `Elarion.AppPasswords`, `Elarion.WebDav`, `Elarion.WebPush`, `Elarion.Settings` | 10 → 5 | −5 |
 | `Elarion.EntityFrameworkCore` takes in the unit of work, migrations, change capture and row rules; all need EF Core and nothing more | 5 → 1 | −4 |
 | `Elarion.BulkOperations.PostgreSql` goes into `Elarion.EntityFrameworkCore.BulkOperations` ([ADR-0249](decisions/0249-the-bulk-verbs-use-ef-core-s-words-in-a-shape-of-their-own-in-one-package-that-stands-alone.md)) | 2 → 1 | −1 |

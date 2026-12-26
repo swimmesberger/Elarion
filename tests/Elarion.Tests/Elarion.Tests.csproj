@@ -101,6 +101,7 @@
     <ProjectReference Include="../../src/Elarion.Paging/Elarion.Paging.csproj"/>
     <ProjectReference Include="../../src/Elarion.Jobs/Elarion.Jobs.csproj"/>
     <ProjectReference Include="../../src/Elarion.Journals/Elarion.Journals.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Messaging.Journals/Elarion.Messaging.Journals.csproj"/>
     <ProjectReference Include="../../src/Elarion.Queues/Elarion.Queues.csproj"/>
     <ProjectReference Include="../../src/Elarion.Workflows/Elarion.Workflows.csproj"/>
     <ProjectReference Include="../../src/Elarion.DurableObjects/Elarion.DurableObjects.csproj"/>

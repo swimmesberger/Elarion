@@ -104,9 +104,9 @@ internal sealed class ElarionStartCheck(
             .Distinct()
             .ToList();
         gaps.AddRange(WorkflowConflicts(jobs, workflows));
-        // Where the job store delivers the events, a consumer's deliveries are jobs stored under its name (spec 0104, FR-006).
-        if (ElarionHostRequirements.JobEventBus(services) is not null)
-            gaps.AddRange(ConsumerConflicts(jobs, workflows, services
+        // The durable bus stores a consumer's position and deliveries under its name (spec 0114, FR-003).
+        if (ElarionHostRequirements.TransactionalEventBus(services) is not null)
+            gaps.AddRange(ConsumerConflicts(services
                 .Where(static descriptor => !descriptor.IsKeyedService)
                 .Select(static descriptor => descriptor.ImplementationInstance)
                 .OfType<EventSubscriptionDescriptor>()
@@ -160,19 +160,9 @@ internal sealed class ElarionStartCheck(
         return conflicts;
     }
 
-    private static List<string> ConsumerConflicts(List<JobDescriptor> jobs, List<WorkflowDescriptor> workflows,
-        List<EventSubscriptionDescriptor> consumers) {
+    private static List<string> ConsumerConflicts(List<EventSubscriptionDescriptor> consumers) {
         var conflicts = new List<string>();
-        if (consumers.Count == 0) return conflicts;
-
         var taken = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var job in jobs)
-            foreach (var name in job.Aliases.Prepend(job.Name))
-                taken.TryAdd(name, $"job '{job.Name}' ({job.HandlerType.Name} of module {job.Module})");
-        foreach (var workflow in workflows)
-            foreach (var name in workflow.Aliases.Prepend(workflow.Name))
-                taken.TryAdd(name, $"workflow '{workflow.Name}' ({workflow.WorkflowType.Name} of module {workflow.Module})");
-
         foreach (var consumer in consumers) {
             var type = consumer.ConsumerType ?? consumer.ServiceType;
             if (string.IsNullOrWhiteSpace(consumer.Name)) {
@@ -186,9 +176,9 @@ internal sealed class ElarionStartCheck(
             foreach (var name in consumer.Aliases.Prepend(consumer.Name).Distinct(StringComparer.Ordinal))
                 if (!taken.TryAdd(name, describe))
                     conflicts.Add(
-                        $"The {describe} and the {taken[name]} share the name '{name}': the deliveries of an event are jobs "
-                        + "stored under their consumer's name, so a stored one would run with either. Rename one, and list a "
-                        + "former name in the Aliases of one of them only.");
+                        $"The {describe} and the {taken[name]} share the name '{name}': the events a consumer has handled are "
+                        + "remembered under its name, so one would miss what the other got. Rename one, and list a former "
+                        + "name in the Aliases of one of them only.");
         }
 
         return conflicts;

@@ -1,14 +1,16 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Serialization;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Queues;
 
 namespace Elarion.Tests.Events;
 
 /// <summary>
-/// The module of the integration events and consumers the tests of spec 0104 publish and deliver. Its generated
+/// The module of the integration events and consumers the tests of spec 0114 publish and deliver. Its generated
 /// registration (<c>ConfigureDefaultServices</c>) adds the consumers' pipelines and subscriptions and the JSON metadata of
 /// the events, as a host's bootstrapper does for an application's module.
 /// </summary>
@@ -61,7 +63,8 @@ public readonly record struct OrderTicked(string Tag) : ITaggedEvent;
 [JsonSerializable(typeof(OrderTicked))]
 internal sealed partial class EventTestsJsonContext : JsonSerializerContext;
 
-/// <summary>An event with one consumer.</summary>
+/// <summary>An event with one consumer, stored under a name of its own; <c>paid</c> is a former one.</summary>
+[JournalEntry("order-paid", Aliases = ["paid"])]
 public sealed record OrderPaid(string Tag) : ITaggedEvent;
 
 /// <summary>An event nobody consumes.</summary>
@@ -107,5 +110,34 @@ public sealed class CountTick(EventScript script, IServiceProvider services) : I
 public sealed class BookPayment(EventScript script, IServiceProvider services) : IHandler<OrderPaid> {
     public ValueTask<Result> HandleAsync(OrderPaid request, CancellationToken ct) {
         return script.RunAsync(new EventCall(nameof(BookPayment), request, services, null, ct));
+    }
+}
+
+/// <summary>Events with a journal of their own, so a reader may take those of a parcel in order.</summary>
+[Journal("parcels", Key = nameof(Tag))]
+public abstract record ParcelEvent(string Tag) : ITaggedEvent;
+
+/// <summary>A parcel was packed.</summary>
+[JournalEntry("packed")]
+public sealed record ParcelPacked(string Tag, int Number) : ParcelEvent(Tag);
+
+/// <summary>A parcel was sent.</summary>
+[JournalEntry("sent")]
+public sealed record ParcelSent(string Tag) : ParcelEvent(Tag);
+
+/// <summary>A consumer of one kind of event of a journal.</summary>
+[ConsumeEvent(Name = "parcels.label")]
+public sealed class LabelParcel(EventScript script, IServiceProvider services) : IHandler<ParcelPacked> {
+    public ValueTask<Result> HandleAsync(ParcelPacked request, CancellationToken ct) {
+        return script.RunAsync(new EventCall(nameof(LabelParcel), request, services, null, ct));
+    }
+}
+
+/// <summary>A reader of the same journal, in order.</summary>
+[ConsumeJournal("parcel-history", Start = JournalStart.Beginning)]
+public sealed class ParcelHistory(EventScript script, IServiceProvider services) : IHandler<Batch<ParcelEvent>> {
+    public async ValueTask<Result> HandleAsync(Batch<ParcelEvent> request, CancellationToken ct) {
+        foreach (var @event in request) await script.RunAsync(new EventCall(nameof(ParcelHistory), @event, services, null, ct));
+        return Result.Success();
     }
 }

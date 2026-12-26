@@ -37,6 +37,17 @@
       ]
     },
     {
+      "name": "Elarion.Journals",
+      "history": "elarion_journals_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "JournalTablesMigration"
+        }
+      ]
+    },
+    {
       "name": "Elarion.Queues",
       "history": "elarion_queues_schema_history",
       "steps": [
@@ -629,6 +640,432 @@
           "name": "pk_elarion_jobs",
           "columns": [
             "id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_journal_consumers",
+      "stream": "Elarion.Journals",
+      "columns": [
+        {
+          "name": "name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "journal",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "created_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "paused_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "pause_note",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "lost_from",
+          "type": "int8",
+          "nullable": true
+        },
+        {
+          "name": "lost_to",
+          "type": "int8",
+          "nullable": true
+        },
+        {
+          "name": "renamed_to",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "revision",
+          "type": "int4",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "name"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_journal_consumers",
+          "columns": [
+            "name"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_journal_entries",
+      "stream": "Elarion.Journals",
+      "columns": [
+        {
+          "name": "part",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "number",
+          "type": "int8",
+          "nullable": false
+        },
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "bucket",
+          "type": "int2",
+          "nullable": false
+        },
+        {
+          "name": "key",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "body",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "trace_parent",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "appended_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "part",
+        "number"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_journal_entries",
+          "columns": [
+            "part",
+            "number"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_journal_inbox",
+      "stream": "Elarion.Journals",
+      "columns": [
+        {
+          "name": "seq",
+          "type": "int8",
+          "nullable": false,
+          "identity": true
+        },
+        {
+          "name": "journal",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "bucket",
+          "type": "int2",
+          "nullable": false
+        },
+        {
+          "name": "key",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "body",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "trace_parent",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "appended_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "journal",
+        "seq"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_journal_inbox",
+          "columns": [
+            "journal",
+            "seq"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_journal_parts",
+      "stream": "Elarion.Journals",
+      "columns": [
+        {
+          "name": "part",
+          "type": "int4",
+          "nullable": false,
+          "identity": true
+        },
+        {
+          "name": "journal",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "first_number",
+          "type": "int8",
+          "nullable": false
+        },
+        {
+          "name": "last_number",
+          "type": "int8",
+          "nullable": true
+        },
+        {
+          "name": "ended_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "part"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_journal_parts",
+          "columns": [
+            "part"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_journal_slices",
+      "stream": "Elarion.Journals",
+      "columns": [
+        {
+          "name": "consumer",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "slice",
+          "type": "int2",
+          "nullable": false
+        },
+        {
+          "name": "position",
+          "type": "int8",
+          "nullable": false
+        },
+        {
+          "name": "version",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "worker_id",
+          "type": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "has_failed",
+          "type": "bool",
+          "nullable": false
+        },
+        {
+          "name": "careful",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "trying",
+          "type": "int8",
+          "nullable": true
+        },
+        {
+          "name": "losses",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "held_until",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "hold_reason",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "consumer",
+        "slice"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_journal_slices",
+          "columns": [
+            "consumer",
+            "slice"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_journal_workers",
+      "stream": "Elarion.Journals",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "node",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "consumers",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "started_on",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "counts_from",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "silent_from",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "lease_until",
+          "type": "timestamptz",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_journal_workers",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_journals",
+      "stream": "Elarion.Journals",
+      "columns": [
+        {
+          "name": "name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "keep_days",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "last_number",
+          "type": "int8",
+          "nullable": false
+        },
+        {
+          "name": "part",
+          "type": "int4",
+          "nullable": true
+        },
+        {
+          "name": "part_began_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "name"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_journals",
+          "columns": [
+            "name"
           ],
           "primary": true
         }

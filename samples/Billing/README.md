@@ -110,7 +110,7 @@ the module's `[RequiredPort]` `IBookingTargets`. Billing adopts it like any suit
 - **The port, in the module that owns the targets** — Clients implements `IBookingTargets`
   (`Modules/Clients/Services/ClientBookingTargets.cs`): a target is one of the caller's clients, searched with the same
   declared query `clients.list` uses. Without it the host refuses to start.
-- **Its event, consumed by the module that cares** — every booking publishes `TimeBooked`, and the job store delivers it as a job.
+- **Its event, consumed by the module that cares** — every booking publishes `TimeBooked`, and the durable bus delivers it after the commit.
   Invoicing consumes it (`Modules/Invoicing/Events/BookedTimeConsumer.cs`) into its own `booked_time` table, and
   `invoices.unbilledTime` answers a client's unbilled minutes, which the invoice form shows. Creating an invoice bills
   them: it marks the client's unbilled rows with the invoice, in the same unit of work (`BookedTime.BillAsync`). Invoicing

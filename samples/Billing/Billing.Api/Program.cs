@@ -26,7 +26,7 @@ builder.Services.AddElarionMigrations(
 // of every request; the connection string is injected by the Aspire AppHost ("billing"), and the build-time schema tool
 // builds the host without it and never connects. Handlers inject the session (ISqlSession), so their statements and the
 // framework stores commit together. Because the database is PostgreSQL and the packages are referenced, the entry also registers
-// what the composed modules use: the durable job store with its worker for the integration events, the invoice email, the
+// what the composed modules use: the durable bus of the integration events, the job store with its worker for the invoice email, the
 // morning's overdue run, the receipt scans and the exports, the workflow store of the invoices' dunning runs, the durable objects of the clients' dunning, the audit trail of the [Auditable] handlers (CreateClient,
 // CreateInvoice), the client events the Jobs page follows, across the nodes through PostgreSQL LISTEN/NOTIFY on the
 // same database (a job's change on the node that runs it reaches the Jobs page open on any node), the handler cache

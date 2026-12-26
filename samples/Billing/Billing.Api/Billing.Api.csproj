@@ -11,9 +11,11 @@
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore.OpenApi\Elarion.AspNetCore.OpenApi.csproj"/>
     <!-- Only for the name of the development roles switch the dev principal in Program.cs reads. -->
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore.ProxyIdentity\Elarion.AspNetCore.ProxyIdentity.csproj"/>
-    <!-- Durable jobs (ADR-0221): the store of the invoice email job and of the integration events, whose deliveries are
-         jobs (ADR-0232), with its worker, on the SQL session. -->
+    <!-- Durable jobs (ADR-0221): the store of the invoice email job, with its worker, on the SQL session. -->
     <ProjectReference Include="..\..\..\src\Elarion.Jobs\Elarion.Jobs.csproj"/>
+    <!-- The durable bus of the integration events (ADR-0268): a publish appends to a journal in the command's transaction,
+         and each consumer gets the event on its own. -->
+    <ProjectReference Include="..\..\..\src\Elarion.Messaging.Journals\Elarion.Messaging.Journals.csproj"/>
     <!-- Durable objects (ADR-0231): the store of the Invoicing module's per-client ClientDunning object. The module itself
          needs only Elarion.Abstractions; the host brings the runtime. -->
     <ProjectReference Include="..\..\..\src\Elarion.DurableObjects\Elarion.DurableObjects.csproj"/>

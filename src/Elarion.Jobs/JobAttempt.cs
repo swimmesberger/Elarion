@@ -38,12 +38,8 @@ internal sealed class JobAttempt(Guid id, JobDescriptor job, object? command, Ap
     /// <summary>Its progress, once its handler was called.</summary>
     public JobProgressReporter? Progress { get; set; }
 
-    /// <summary>What the handler gets: the event of a delivery, and otherwise the command.</summary>
-    object IRequestEnvelope.Request => Command switch {
-        EventDelivery delivery => delivery.Event,
-        null => this,
-        _ => Command
-    };
+    /// <summary>What the handler gets.</summary>
+    object IRequestEnvelope.Request => Command ?? this;
 }
 
 /// <summary>Where one run keeps its progress and its state: the record of its job (spec 0082).</summary>

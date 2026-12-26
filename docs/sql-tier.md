@@ -452,7 +452,7 @@ Moving between them is configuration. Moving to or from shared tables is a migra
   catalog as it happens; a view that asks every store on every request does not scale past a handful.
 - **The lifecycle.** Suspend, export and erase are operations on one store: a dump is the export, dropping the
   database or deleting the file is the erasure. This is the level's strongest argument for data protection.
-- **Each framework store says where it lives.** The job store with its events belongs to the tenant store, since it commits with
+- **Each framework store says where it lives.** The jobs, the queues and the journals with the integration events belong to the tenant store, since they commit with
   the data; schedules belong to the catalog. Decision 14 of [Next generation](next-gen.md) writes the stores
   once on the session, which is where this is decided for each.
 
@@ -479,7 +479,7 @@ notification from a tenant's store; a test fixture for a store per tenant; datab
 than one server.
 
 The framework's background work followed the same day ([ADR-0164](decisions/0164-the-framework-s-background-work-runs-in-every-store.md)):
-the workers whose store is in the tenant's store (the jobs and the events they deliver, the idempotency keys' purge, the
+the workers whose store is in the tenant's store (the queues with the jobs, the journals with the events, the idempotency keys' purge, the
 audit retention, the blob and staged-upload sweeps, the settings' re-protection) run each unit of their work through
 the loop across stores, `IStoreLoop`. A host with one database registers none, and a worker runs once as before; under
 a store per tenant the work runs in every tenant store the node serves, four at a time, with scopes inside the tenant.

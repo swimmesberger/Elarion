@@ -7,16 +7,17 @@ status: stable
 # ADR-0268: A queue and a journal are the primitives everything durable is composed of
 
 - Status: Accepted (2026-12-25). The queue is built, and jobs, durable objects and workflows stand on it; the journal is
-  built, and integration events do not use it yet
+  built, and integration events are kept in it
 - Date: 2026-12-25
 - Related: [ADR-0147](0147-transaction-declaration-and-repeated-runs.md),
   [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md) (durable jobs),
   [ADR-0226](0226-postgresql-first-sqlite-second.md) (PostgreSQL first),
   [ADR-0231](0231-a-durable-object-is-a-class-whose-calls-are-transactions.md) (durable objects)
 - Amends: [ADR-0260](0260-the-job-store-is-the-queue-and-its-claim-stops-waiting-for-the-store.md),
-  points 1, 2, 5, 9 and 10, which no longer hold, and
-  [ADR-0232](0232-an-integration-event-is-delivered-as-one-job-per-consumer.md), point 2.
-  The claim, lease, fence and order per key of ADR-0260 (points 3, 4 and 6 to 8) move into the queue
+  points 1, 2, 5, 9 and 10, which no longer hold; its claim, lease, fence and order per key (points 3, 4 and 6 to 8)
+  move into the queue. And [ADR-0195](0195-an-integration-event-without-a-consumer-is-published-to-no-one.md): a publish
+  without a consumer writes an entry
+- Supersedes: [ADR-0232](0232-an-integration-event-is-delivered-as-one-job-per-consumer.md)
 
 ## Context
 
@@ -402,3 +403,21 @@ The journal was built on 2026-12-26 ([spec 0113](../../specs/0113-journals.md)).
   and `AppError.RetryAfter` says how long when the handler knows.
 - **SQLite uses the inbox and the step too.** Numbering in the append would have been a second way to do the same thing.
 
+
+## What moving the events answered
+
+Integration events moved on 2026-12-26 ([spec 0114](../../specs/0114-integration-events-on-the-journal.md)).
+
+- **Latency and rate.** From the commit of a publish to the start of a `[ConsumeEvent]` consumer it took 5 to 6 ms in the
+  median on one node and 7 to 9 ms on three, with 100 events a second. The bar was 10 ms. A job of the same handler took
+  6 ms, so the way through both primitives (the reader of the journal writes one message, the queue delivers it) costs an
+  event little. One node delivered 2,100 to 2,400 events a second to a transactional consumer. Three runs each, on a laptop
+  with `fsync` on that did other work too: the 99th percentile was 10 to 90 ms and says little.
+- **The step in between is worth it.** A consumer that read the journal itself would hold back the later events of its slice
+  while it waits for a retry. As a message each event has attempts, a role and a place of its own, and a dead one is found
+  like any other.
+- **What ends a delivery is the message, not the job.** The pipeline asked whether a *job* runs before it let the handler's
+  transaction end the delivery. A consumer then ran in a transaction that did not end its message, and a crash after the
+  commit ran it again. It asks for the message now, which holds for every layer on the queue.
+- **An event nobody consumes is stored too.** The build wrote JSON metadata for consumed events only. It now does so for each
+  event a module declares, also in its contract assembly.

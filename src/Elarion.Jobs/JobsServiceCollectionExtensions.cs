@@ -1,6 +1,5 @@
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Jobs;
-using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
@@ -23,8 +22,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class JobsServiceCollectionExtensions {
     /// <summary>
     /// Registers <see cref="IJobs"/> on the scope's SQL session, the jobs as consumers of the queue, and the migration stream
-    /// that creates the job tables, and the <see cref="IIntegrationEventBus"/> that delivers an integration event as one job per consumer
-    /// unless the host registered another. A host with a SQL database that references <c>Elarion.Jobs</c> gets this from the composition entry.
+    /// that creates the job tables. A host with a SQL database that references <c>Elarion.Jobs</c> gets this from the composition entry.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="configuration">
@@ -71,11 +69,6 @@ public static class JobsServiceCollectionExtensions {
         services.TryAddScoped<IJobs>(static sp => sp.GetRequiredService<SqlJobs>());
         services.TryAddScoped<IJobStore>(static sp => sp.GetRequiredService<SqlJobs>());
         services.TryAddSingleton<JobEnds>();
-        // Spec 0104: an integration event is delivered as one job per consumer, unless the host registered another bus.
-        services.TryAddSingleton<EventJobs>();
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobDescriptorSource, EventJobs>(
-            static sp => sp.GetRequiredService<EventJobs>()));
-        services.TryAddScoped<IIntegrationEventBus, JobIntegrationEventBus>();
         // jobs status describes a store's schedules as ISchedules lists them, from rows it read itself.
         services.TryAddScoped<SqlSchedules>();
         services.TryAddScoped<ISchedules>(static sp => sp.GetRequiredService<SqlSchedules>());

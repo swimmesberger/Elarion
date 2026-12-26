@@ -56,19 +56,19 @@ public sealed class ConsumeEventAttribute : Attribute {
     public int Order { get; init; }
 
     /// <summary>
-    /// The stable name the deliveries of an <b>integration</b> event to this consumer are stored under, as the name of a
-    /// job: dot-separated segments of letters, digits, <c>_</c> and <c>-</c>. Unless set it is <c>events.</c> and the
+    /// The stable name under which the position of this consumer of an <b>integration</b> event and its deliveries are
+    /// stored: dot-separated segments of letters, digits, <c>_</c> and <c>-</c>. Unless set it is <c>events.</c> and the
     /// consumer's full type name, with the method's name for a consumer on a method.
     /// </summary>
     /// <remarks>
-    /// A stored delivery finds its consumer by this name. Give a name before the class moves or is renamed, or list the
-    /// former one in <see cref="Aliases"/>; else the deliveries that wait at that time wait untouched. A domain event is
+    /// A consumer goes on where the one of its name was. Give a name before the class moves or is renamed, or list the
+    /// former one in <see cref="Aliases"/>; else it starts anew, and what the former one had not handled waits untouched. A domain event is
     /// never stored, so a name has no effect there (<c>ELEVT007</c>).
     /// </remarks>
     public string? Name { get; init; }
 
     /// <summary>
-    /// The names the consumer had before; a stored delivery under one of them runs with this consumer. The name of a
+    /// The names the consumer had before: it takes over the position and the waiting deliveries stored under them. The name of a
     /// consumer that set none is <c>events.</c> and its former full type name.
     /// </summary>
     public string[] Aliases { get; init; } = [];

@@ -319,6 +319,32 @@ public sealed class JsonContextCoverageAnalyzerTests {
     }
 
     [Fact]
+    public async Task Spec0114_FR014_AnEventOfTheContractAssembly_IsReportedAtItsModule_WhenTheGeneratorCannotDescribeIt() {
+        var contract = CompileToImage(
+            """
+            [assembly: Elarion.Abstractions.Modules.ModuleContracts("Clients")]
+
+            namespace Clients.Contract {
+                public sealed record ClientAdded(int Id) : Elarion.Abstractions.Messaging.IIntegrationEvent;
+
+                public readonly record struct ClientSeen(int Id) : Elarion.Abstractions.Messaging.IIntegrationEvent;
+            }
+            """,
+            "Clients.Contract");
+
+        var diagnostics = await AnalyzeAsync(Usings +
+            """
+            namespace Clients {
+                [AppModule("Clients")]
+                public static class ClientsModule;
+            }
+            """,
+            contract);
+
+        diagnostics.Should().ContainSingle(d => d.Id == "ELRPC016").Which.GetMessage().Should().Contain("event type 'ClientSeen'");
+    }
+
+    [Fact]
     public async Task ATypeTheGeneratorDescribes_NeedsNoContext() {
         // Elarion's generator writes the metadata of these shapes into the module's registration (ADR-0149, stage two).
         var diagnostics = await AnalyzeAsync(Usings +

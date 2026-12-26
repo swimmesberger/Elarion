@@ -2,6 +2,7 @@
 
 ## 2026-12-26
 
+* **Update**: integration events are kept in a journal and delivered to each consumer through a queue: [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) supersedes [ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md) and amends [ADR-0195](decisions/0195-an-integration-event-without-a-consumer-is-published-to-no-one.md); the pages on events describe the package Elarion.Messaging.Journals.
 * **Update**: the journal is built with [spec 0113](../specs/0113-journals.md): [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) says what building it answered, among it the number of slices and why dead workers get none, and the glossary's journal terms hold
 * **Update**: [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) records what moving the jobs onto the queue answered, with the measured rates; the published pages of jobs, configuration and telemetry describe jobs as messages of a queue
 * **Update**: [ADR-0073](decisions/0073-leased-work-rows.md) and [ADR-0132](decisions/0132-a-request-brings-a-leased-work-rows-next-run-forward.md) are superseded by [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md): a queue replaces leased work rows, so [Concurrency](concurrency.md), [Consolidation](consolidation.md) and [Durable work](durable-work.md) point to it

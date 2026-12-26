@@ -194,7 +194,7 @@ They are written once against the [SQL session](/docs/capabilities/sql-mapping#t
 work the same in an EF Core host and an EF-free one, and each brings its tables as a
 [migration stream of its own](/docs/capabilities/migrations#module-migration-streams). Those that take part in a
 request write on the session your context is enlisted in, so their rows commit with what the handler saved: the
-[job store](/docs/capabilities/jobs) with its [integration events](/docs/capabilities/events/backends), [idempotency](/docs/concepts/idempotency),
+[job store](/docs/capabilities/jobs), the [integration events](/docs/capabilities/events/backends), [idempotency](/docs/concepts/idempotency),
 the [audit trail](/docs/concepts/auditing), the [resource grants](/docs/concepts/resource-authorization#sharing-with-users-and-roles),
 the [settings store](/docs/concepts/settings#the-database-store), the [Web Push stores](/docs/capabilities/web-push#wiring),
 the [WebDAV collection store](/docs/capabilities/caldav#the-published-collection-store), the

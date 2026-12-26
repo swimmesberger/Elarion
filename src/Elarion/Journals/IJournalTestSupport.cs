@@ -17,6 +17,9 @@ public interface IJournalTestSupport {
     /// </summary>
     Task<IReadOnlyList<JournalListing>> ListAsync(IServiceProvider services, Type journalType, CancellationToken ct);
 
+    /// <summary>The same for a layer's journal, whose entries only the layer can read back.</summary>
+    Task<IReadOnlyList<StoredEntry>> ListAsync(IServiceProvider services, string journal, CancellationToken ct);
+
     /// <summary>
     /// Runs the consumers of a store, and what is due in their private queues, one call at a time until none has an entry
     /// left that it may take now by the host's clock.
@@ -24,16 +27,18 @@ public interface IJournalTestSupport {
     /// <param name="scopes">The store's scopes: the application's, or one tenant's under a store per tenant.</param>
     /// <param name="maxCalls">How many calls it makes before it gives up on a consumer that keeps appending to its own journal.</param>
     /// <param name="ct">Cancels the reads and the calls' tokens.</param>
+    /// <param name="only">The names of the consumers it runs, or <see langword="null"/> for every one.</param>
     /// <exception cref="InvalidOperationException">
     /// The host runs its own worker, which would race the call; or something is left after <paramref name="maxCalls"/>.
     /// </exception>
-    Task<IReadOnlyList<JournalCallReport>> RunAsync(IServiceScopeFactory scopes, int maxCalls, CancellationToken ct);
+    Task<IReadOnlyList<JournalCallReport>> RunAsync(IServiceScopeFactory scopes, int maxCalls, CancellationToken ct,
+        IReadOnlyCollection<string>? only = null);
 
     /// <summary>A test emptied the tables: what the host remembers of them does not hold any more.</summary>
     void Forget();
 }
 
-/// <summary>An entry as <see cref="IJournalTestSupport.ListAsync"/> lists it.</summary>
+/// <summary>An entry as <see cref="IJournalTestSupport.ListAsync(IServiceProvider, Type, CancellationToken)"/> lists it.</summary>
 /// <param name="Entry">The entry; its number is <see langword="null"/> until a consumer looked for it.</param>
 /// <param name="Value">The entry, read back as a consumer would.</param>
 [EditorBrowsable(EditorBrowsableState.Never)]

@@ -11,8 +11,8 @@ namespace Billing.Tests;
 /// <summary>
 /// The application under test (ADR-0154): the Billing host with every module it composes, the TimeTracking packaged
 /// module included, started once per test class against a migrated PostgreSQL database of its own, leased from the test
-/// run's container. A test that runs handlers opens a test scope, which is rolled back. The host runs no job worker, so
-/// a test runs the jobs it enqueued itself (<c>Jobs.RunDueAsync</c>). The tests skip without a container runtime.
+/// run's container. A test that runs handlers opens a test scope, which is rolled back. The host runs no workers, so
+/// a test runs the jobs it enqueued and the events it published itself (<c>Jobs.RunDueAsync</c>, <c>Events.DeliverAsync</c>). The tests skip without a container runtime.
 /// </summary>
 public class BillingHost() : ElarionTestFixture(PostgreSqlTestServer.Default), IAsyncLifetime {
     private WebApplicationFactory<Program>? _factory;
@@ -36,7 +36,7 @@ public class BillingHost() : ElarionTestFixture(PostgreSqlTestServer.Default), I
     /// Another Billing host on this fixture's database, as a second process would be: started on first use, stopped
     /// when disposed.
     /// </summary>
-    /// <param name="runWorker">Whether the host runs the workers of jobs and queues.</param>
+    /// <param name="runWorker">Whether the host runs the workers of jobs, queues and journals.</param>
     /// <param name="configureServices">Replaces services of the host, after the application registered its own.</param>
     /// <param name="settings">Configuration values of the host, over those of its appsettings.json.</param>
     public WebApplicationFactory<Program> CreateHost(bool runWorker, Action<IServiceCollection>? configureServices = null,
@@ -49,6 +49,7 @@ public class BillingHost() : ElarionTestFixture(PostgreSqlTestServer.Default), I
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder => {
             builder.UseSetting("ConnectionStrings:billing", connectionString);
             builder.UseSetting("Elarion:Queues:RunWorker", runWorker ? "true" : "false");
+            builder.UseSetting("Elarion:Journals:RunWorker", runWorker ? "true" : "false");
             foreach (var (key, value) in settings ?? new Dictionary<string, string>()) builder.UseSetting(key, value);
             if (configureServices is not null) builder.ConfigureTestServices(configureServices);
         });

@@ -111,7 +111,7 @@ member does not refuse that caller's commit.
 
 The preview rolls back the **database transaction**. Everything enlisted in it goes: the handler's writes,
 [domain events](/docs/concepts/persistence-and-transactions#what-enlists-and-how) and their consumers' writes,
-jobs and integration events (in the job store, or buffered by the in-memory tier), PostgreSQL blob commits, settings
+jobs, messages and integration events (in the journal, or buffered by the in-memory tier), PostgreSQL blob commits, settings
 writes and the [audit](/docs/concepts/auditing) success record. Anything outside it stays done:
 
 - **Client events** are broadcast when they are published. They are re-query hints, so a preview's event only makes

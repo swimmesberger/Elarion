@@ -66,12 +66,11 @@ public sealed class TimeTrackingAdoptionTests(BillingHost host) : IClassFixture<
         var booked = await scope.SendAsync<BookTimeCommand, TimeEntry>(
             new BookTimeCommand { TargetId = acme.ToString(), Day = Monday, Minutes = 90, Note = "Kick-off" }, Ct);
         var listed = await scope.SendAsync<ListTimeEntriesQuery, OffsetPage<TimeEntry>>(new ListTimeEntriesQuery(), Ct);
-        var announced = await scope.GetRequiredService<ISqlSession>().QueryValueAsync<long>(
-            $"SELECT count(*) FROM elarion_jobs WHERE name = {"events." + typeof(BookedTimeConsumer).FullName}", Ct);
+        var announced = await scope.Events.PublishedAsync<TimeBooked>(Ct);
 
         booked.IsSuccess.Should().BeTrue();
         listed.Value.Items.Should().ContainSingle().Which.TargetName.Should().Be("Acme Corporation");
-        announced.Should().Be(1, "Invoicing consumes TimeBooked, so the booking writes a job for its consumer");
+        announced.Should().ContainSingle().Which.Event.Minutes.Should().Be(90);
     }
 
     [Fact]

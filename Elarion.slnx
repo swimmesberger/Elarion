@@ -50,6 +50,7 @@
     <Project Path="src/Elarion.Devices.PostgreSql/Elarion.Devices.PostgreSql.csproj"/>
     <Project Path="src/Elarion.EntityFrameworkCore.Generators/Elarion.EntityFrameworkCore.Generators.csproj"/>
     <Project Path="src/Elarion.Messaging.InMemory/Elarion.Messaging.InMemory.csproj"/>
+    <Project Path="src/Elarion.Messaging.Journals/Elarion.Messaging.Journals.csproj"/>
     <Project Path="src/Elarion.Migrations/Elarion.Migrations.csproj"/>
     <Project Path="src/Elarion.Migrations.EntityFrameworkCore/Elarion.Migrations.EntityFrameworkCore.csproj"/>
     <Project Path="src/Elarion.Jobs/Elarion.Jobs.csproj"/>

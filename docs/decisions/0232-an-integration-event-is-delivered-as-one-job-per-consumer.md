@@ -1,12 +1,19 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0232: An integration event is delivered as one job per consumer"
-description: "On a host with the job store, publishing an integration event writes one job per consumer in the publisher's unit of work and the job store delivers it; the outbox table and its worker go, and these consumers need no inbox. Built on 2026-12-23: it records what was read, measured and counted, and how the open questions were answered."
-status: stable
+description: "On a host with the job store, publishing an integration event writes one job per consumer in the publisher's unit of work and the job store delivers it; the outbox table and its worker go, and these consumers need no inbox. Built on 2026-12-23 and replaced by ADR-0268: it records what was read, measured and counted, and how the open questions were answered."
+status: deprecated
+superseded_by: 0268
 ---
 # ADR-0232: An integration event is delivered as one job per consumer
 
-- Status: Accepted (2026-12-19) and built (2026-12-23, [spec 0104](../../specs/0104-events-roles-and-order-in-the-job-store.md))
+> Superseded: an event is one entry of a journal, whoever listens, and each consumer gets a message of a queue for it
+> ([ADR-0268](0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 20). What stays is
+> that consumers fail and retry alone, that a delivery ends in the consumer's transaction, and that the outbox is gone.
+
+- Status: Superseded by [ADR-0268](0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md);
+  accepted on 2026-12-19 and built on 2026-12-23
+  ([spec 0104](../../specs/0104-events-roles-and-order-in-the-job-store.md))
 - Date: 2026-12-17
 - Related: [ADR-0022](0022-inbox-idempotent-event-consumers.md) (the inbox),
   [ADR-0145](0145-framework-stores-are-written-once-against-the-sql-session.md) (the outbox on the SQL session),
@@ -15,8 +22,7 @@ status: stable
   [ADR-0225](0225-the-job-row-is-the-one-durable-wake-up.md) (the job row is the one durable wake-up),
   [ADR-0231](0231-a-durable-object-is-a-class-whose-calls-are-transactions.md) (durable objects)
 - Amended by: [ADR-0260](0260-the-job-store-is-the-queue-and-its-claim-stops-waiting-for-the-store.md)
-  (open question 2: claims share the store's lock) and
-  [ADR-0268](0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) (point 2: an event becomes one journal entry)
+  (open question 2: claims share the store's lock)
 - Amends: ADR-0022 (a consumer on the job store needs no inbox), ADR-0145 (the outbox store is gone) and
   [ADR-0062](0062-role-affine-routing-and-outbox-delivery.md) (a delivery is bound to a role as a job, one per consumer
   instead of one per target role)

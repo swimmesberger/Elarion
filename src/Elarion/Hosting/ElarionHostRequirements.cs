@@ -1,7 +1,7 @@
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Settings;
-using Elarion.Jobs;
+using Elarion.Messaging;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Hosting;
@@ -197,8 +197,8 @@ public static class ElarionHostRequirements {
                 .Where(descriptor => !descriptor.IsKeyedService && Provides(descriptor, provider.Service))
                 .Select(DescribeImplementation)
                 .ToList();
-            // A delivery that is a job ends in its consumer's transaction, so the consumer needs no inbox (spec 0104).
-            if (group.Key.Capability == ElarionCapability.EventConsumers && JobEventBus(services) is { } bus)
+            // A delivery that ends in its consumer's transaction needs no inbox (spec 0114).
+            if (group.Key.Capability == ElarionCapability.EventConsumers && TransactionalEventBus(services) is { } bus)
                 implementations = [bus];
             requirements.Add(new ElarionHostRequirement {
                 Module = group.Key.Module,
@@ -369,11 +369,11 @@ public static class ElarionHostRequirements {
                ?? "a factory";
     }
 
-    /// <summary>The host's bus of integration events when it is the one of the job store (spec 0104).</summary>
-    internal static string? JobEventBus(IServiceCollection services) {
+    /// <summary>The host's bus of integration events when it is an <see cref="ITransactionalEventBus"/>.</summary>
+    internal static string? TransactionalEventBus(IServiceCollection services) {
         var bus = services.LastOrDefault(static descriptor =>
             !descriptor.IsKeyedService && descriptor.ServiceType == typeof(IIntegrationEventBus))?.ImplementationType;
-        return bus is not null && typeof(IJobEventBus).IsAssignableFrom(bus) ? bus.Name : null;
+        return bus is not null && typeof(ITransactionalEventBus).IsAssignableFrom(bus) ? bus.Name : null;
     }
 
     // An open generic registration provides every constructed form of its service.

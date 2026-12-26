@@ -54,7 +54,6 @@ internal sealed class JobConsumers : IQueueHandlerSource {
             Name = JobMessages.NameOf(job.Name),
             Aliases = [.. job.Aliases.Select(JobMessages.NameOf)],
             Queues = [.. DeclaredQueues.Of(job)],
-            OwnPlaces = job.Queue == EventJobs.Queue ? EventJobs.OwnPlaces : null,
             MaxAttempts = policy.Attempts,
             RetryDelay = failures => policy.DelayAfter(failures, Random.Shared.NextDouble),
             MaxPostponed = job.MaxPostponed,

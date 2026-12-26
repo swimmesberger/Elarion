@@ -16,7 +16,7 @@ namespace Elarion.Generators;
 /// actor of it takes, the state behind the <c>IDurableObjectContext&lt;TKey, TState&gt;</c> of each durable object of
 /// it, each <c>[SqlJson]</c> property of its <c>[SqlRecord]</c> types, and the value type of each
 /// <c>SettingDefinition&lt;T&gt;</c> its <c>[SettingDefinitions]</c> containers declare, which the settings manager
-/// stores as JSON. A job's saved state is a root too: the <c>T</c> of each <c>IJobContext.SaveAsync&lt;T&gt;</c> and
+/// stores as JSON. The module's contract assembly counts as its own (<see cref="ModuleMembership.ContractTypesOf"/>). A job's saved state is a root too: the <c>T</c> of each <c>IJobContext.SaveAsync&lt;T&gt;</c> and
 /// <c>LoadAsync&lt;T&gt;</c> call written in the module (spec 0082). A call is in a method body, not a declaration, so
 /// <see cref="RootsOf"/> does not see it: the generator finds the calls through a syntax provider and the coverage
 /// analyzer through their operations, and both take the type from <see cref="JobStateType"/>.

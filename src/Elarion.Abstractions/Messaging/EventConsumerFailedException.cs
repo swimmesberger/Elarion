@@ -5,7 +5,7 @@ namespace Elarion.Abstractions.Messaging;
 /// event) returns a failed <see cref="Result"/>. A handler subscriber has no return channel to the
 /// publisher, so the failure is surfaced as an exception, which each backend handles per its plane:
 /// the in-memory domain bus aggregates and rethrows (failing the command), the in-memory integration
-/// pump logs and isolates it, and the job store ends the delivery with the error, as that of any job.
+/// pump logs and isolates it, and the durable bus ends the delivery with the error, as a queue any message.
 /// </summary>
 public sealed class EventConsumerFailedException : Exception {
     /// <summary>The application error returned by the failing handler.</summary>

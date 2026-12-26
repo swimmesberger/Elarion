@@ -23,10 +23,11 @@
     <ProjectReference Include="..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
   </ItemGroup>
 
-  <!-- Integration events on the SQL session (ADR-0145): the job store delivers each to its consumers as a
-       job. It needs no EF Core and ships its tables as a migration stream of its own. -->
+  <!-- Integration events on the SQL session (ADR-0268): a publish appends to a journal, and each consumer gets the event
+       through a queue. Jobs for what must run later. Neither needs EF Core, and their tables are migration streams. -->
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Elarion.Jobs\Elarion.Jobs.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Messaging.Journals\Elarion.Messaging.Journals.csproj"/>
   </ItemGroup>
 
   <!-- Durable objects (spec 0074): DeviceSilence keeps each device's heartbeat and marks it silent with an alarm, a

@@ -440,7 +440,8 @@ commits the rest.*
    scanners open links; a module for tasks people claim; strict order per key; encrypted payloads.
 
 Slices 1 and 2 supersede ADR-0025 and amend ADR-0123 (which names the outbox and leased work as the durable ways).
-The outbox itself is gone since [ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md): the job store delivers integration events.
+The outbox itself is gone since [ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md). Integration events are kept in a journal and delivered through a queue
+([ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 20).
 [Leased work rows](decisions/0073-leased-work-rows.md) are gone: a queue of [ADR-0268](decisions/0268-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) does their work.
 
 ## 9. Rejected

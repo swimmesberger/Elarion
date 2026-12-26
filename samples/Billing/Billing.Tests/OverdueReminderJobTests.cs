@@ -39,9 +39,8 @@ public sealed class OverdueReminderJobTests(BillingHost host) : IClassFixture<Bi
         (await StatusAsync(db, due)).Should().Be(InvoiceStatus.Overdue);
         (await StatusAsync(db, notYetDue)).Should().Be(InvoiceStatus.Sent);
         (await StatusAsync(db, draft)).Should().Be(InvoiceStatus.Draft);
-        (await db.QueryValueAsync<long>(
-                $"SELECT count(*) FROM elarion_jobs WHERE name = {"events." + typeof(OverdueNotice).FullName}", Ct))
-            .Should().Be(1, "only the invoice it flagged is announced");
+        (await scope.Events.PublishedAsync<InvoiceOverdue>(Ct)).Should().ContainSingle("only the invoice it flagged is announced")
+            .Which.Event.InvoiceId.Should().Be(due);
     }
 
     private static async Task<Guid> InsertInvoiceAsync(ISqlSession db, Guid client, string number, InvoiceStatus status,

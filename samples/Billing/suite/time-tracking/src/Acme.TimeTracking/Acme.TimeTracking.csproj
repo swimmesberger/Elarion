@@ -11,7 +11,7 @@
        validation that enforces the DataAnnotations on its requests; never another module's
        implementation (ELMOD018). From NuGet these are the packages Elarion, Elarion.Sql and Elarion.Validation, which bring
        their generators with them. Its booking publishes an integration event through the contract; the application brings
-       the package that delivers it, Elarion.Jobs. -->
+       the package that delivers it, Elarion.Messaging.Journals. -->
   <ItemGroup>
     <ProjectReference Include="..\Acme.TimeTracking.Contract\Acme.TimeTracking.Contract.csproj"/>
     <ProjectReference Include="..\..\..\..\..\..\src\Elarion\Elarion.csproj"/>

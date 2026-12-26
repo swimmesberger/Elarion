@@ -10,11 +10,13 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Results;
 using Elarion.Abstractions.Serialization;
+using Elarion.Journals;
 using Elarion.Migrations;
 using Elarion.Pipeline;
 using Elarion.Queues;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Testcontainers.PostgreSql;
@@ -57,7 +59,8 @@ namespace Elarion.Benchmarks.Jobs;
 /// run prints how the first quarter of the starts, in which every queue has work, was shared.
 /// </para>
 /// <para>
-/// The arm <c>Events</c> publishes an event with one consumer, whose transaction ends its delivery (spec 0104);
+/// The arm <c>Events</c> publishes an event with one consumer, whose transaction ends its delivery (spec 0114): an entry of a
+/// journal, whose reader makes the message the consumer gets. It is no job and measured beside the jobs, as a comparison;
 /// <c>--events-per-node</c> sets how many a node delivers at once.
 /// </para>
 /// <para>
@@ -180,15 +183,19 @@ public static class JobsLoadRunner {
                 await open.ExecuteNonQueryAsync();
             }
 
-            var workers = nodes.Select(static node => node.GetRequiredService<QueueWorker>()).ToArray();
+            // An event is sent on by the worker of the journals and delivered by that of the queues.
+            IHostedService[] workers = [
+                .. nodes.Select(static node => node.GetRequiredService<QueueWorker>()),
+                .. scenario.Arm == Arm.Event ? nodes.Select(static node => node.GetRequiredService<JournalWorker>()) : []
+            ];
             await Task.WhenAll(workers.Select(static worker => worker.StartAsync(CancellationToken.None)));
             await WaitAsync(() => recorder.Ran >= count, timeout, () => $"{recorder.Ran:N0} of {count:N0} jobs ran");
             // A handler that returned has not ended its job yet: the commit, or the worker's write of the end, follows.
             await WaitAsync(
                 async () => await ScalarAsync<long>(connectionString,
-                    "SELECT count(*) FROM elarion_jobs WHERE state <> 'succeeded'") == 0,
+                    scenario.Arm == Arm.Event ? "SELECT count(*) FROM elarion_queue_messages" : "SELECT count(*) FROM elarion_jobs WHERE state <> 'succeeded'") == 0,
                 timeout, () => "jobs that ran did not all end as succeeded");
-            var drain = await DrainOfJobsAsync(connectionString);
+            var drain = scenario.Arm == Arm.Event ? new JobDrain(recorder.Elapsed(count), recorder.Ran - count) : await DrainOfJobsAsync(connectionString);
             await beside.CloseAsync();
             if (scenario.Arm == Arm.OrderedJob && recorder.OutOfOrder(count, scenario.Keys) is > 0 and var early)
                 problems.Add($"{early:N0} job(s) started before the one before them in their key ended");
@@ -266,6 +273,8 @@ public static class JobsLoadRunner {
         });
         services.AddElarionJobs();
         if (scenario.Arm == Arm.Event) {
+            services.AddElarionJournals(configure: options => options.RunWorker = runWorker);
+            services.AddElarionDurableEvents();
             AddEventConsumer(services, recorder, work);
             return services.BuildServiceProvider();
         }
@@ -314,7 +323,6 @@ public static class JobsLoadRunner {
         services.AddSingleton(new EventSubscriptionDescriptor {
             ConsumerId = "bench-load-consumer",
             Name = "bench.loadConsumer",
-            RunsInTransaction = true,
             EventType = typeof(JobsLoadEvent),
             Plane = EventPlane.Integration,
             ServiceType = typeof(JobsLoadConsumer),
@@ -350,6 +358,7 @@ public static class JobsLoadRunner {
         var services = Node(connectionString, new ProblemLog());
         services.AddElarionQueues(configure: static options => options.RunWorker = false);
         services.AddElarionJobs();
+        services.AddElarionJournals(configure: static options => options.RunWorker = false);
         await using var provider = services.BuildServiceProvider();
         await provider.GetRequiredService<IMigrationRunner>().MigrateAsync();
     }
@@ -516,6 +525,11 @@ internal sealed class LoadRecorder(int capacity) {
         Volatile.Write(ref _returned[sequence], Stopwatch.GetTimestamp());
     }
 
+    /// <summary>From the first start to the last return of the first <paramref name="count"/>.</summary>
+    public TimeSpan Elapsed(int count) {
+        return Stopwatch.GetElapsedTime(_started[..count].Min(), _returned[..count].Max());
+    }
+
     /// <summary>How many of the first <paramref name="count"/> started before the handler before them in their key returned.</summary>
     public int OutOfOrder(int count, int keys) {
         return Enumerable.Range(keys, Math.Max(0, count - keys))
@@ -589,6 +603,7 @@ internal sealed class JobsLoadConsumer(LoadRecorder recorder, TimeSpan work) : I
         recorder.Started(request.Sequence);
         if (work > TimeSpan.Zero) await Task.Delay(work, ct);
 
+        recorder.Returned(request.Sequence);
         return Result<Unit>.Success(Unit.Value);
     }
 }

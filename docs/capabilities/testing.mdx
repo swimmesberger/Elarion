@@ -124,7 +124,7 @@ service, the job worker, a second scope. Such a test calls `ResetAsync` first:
 
 ```csharp
 [Fact]
-public async Task RegisteringADevice_DeliversTheEventAsAJob() {
+public async Task RegisteringADevice_DeliversTheEvent() {
     await host.ResetAsync();
     using var client = host.CreateClient();
     // … requests that commit …
@@ -345,8 +345,6 @@ runs.Should().OnlyContain(run => run.Succeeded);
   and ends the hold of a queue.
 - Pass the test's cancellation token to `RunDueAsync`: cancelling it stops a running handler, so a handler that hangs
   ends with the test's timeout.
-- The deliveries of [integration events](/docs/capabilities/events/backends#the-job-store) are jobs too, one per
-  consumer, so `RunDueAsync` runs those that are due among the others.
 - After 1,000 runs with a job still due, `RunDueAsync` throws and names the job, such as one that enqueues itself
   again whenever it runs. `RunDueAsync(maxRuns)` sets another limit.
 
@@ -402,6 +400,27 @@ calls.Should().OnlyContain(call => call.Error == null);
 - A new consumer starts at the end of the journal, as in the application: it gets what is appended after the host first
   used the journal.
 - Under a [store per tenant](#a-store-per-tenant), `JournalsIn(tenant)` gives the same calls for one tenant's store.
+
+## The integration events
+
+`host.Events` lists the [integration events](/docs/capabilities/events) that were published and delivers them to their
+`[ConsumeEvent]` consumers on the calling test. Turn the host's workers off (`Elarion:Journals:RunWorker` and
+`Elarion:Queues:RunWorker` set to `false`).
+
+```csharp
+(await host.Events.PublishedAsync<InvoiceCreated>()).Should().ContainSingle();
+
+var deliveries = await host.Events.DeliverAsync();
+deliveries.Should().OnlyContain(delivery => delivery.Error == null);
+```
+
+- `PublishedAsync<T>()` lists the committed events of a type that are kept, delivered or not, oldest first, each with its
+  id. `scope.Events.PublishedAsync<T>()` lists what an open test scope published, which is enough to test a publisher.
+- `DeliverAsync()` makes one delivery at a time until none is due, those of events the consumers publish included, and
+  returns each with its consumer's name, the event, the attempt and the error. A failed one waits for its retry, which is
+  due by the host's `TimeProvider`.
+- A handler with `[ConsumeJournal]` runs with [`host.Journals`](#the-entries-of-a-journal).
+- Under a [store per tenant](#a-store-per-tenant), `EventsIn(tenant)` gives the same calls for one tenant's store.
 
 ## Concurrent commands
 

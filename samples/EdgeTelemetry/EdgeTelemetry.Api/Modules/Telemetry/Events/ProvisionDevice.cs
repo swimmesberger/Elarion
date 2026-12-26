@@ -7,7 +7,7 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Events;
 /// <summary>
 /// An integration-event consumer whose request <em>is</em> the event: it queues a newly registered device for
 /// provisioning. It runs on a fresh scope after the registration commits, so a failure here never undoes the
-/// registration. The delivery is a job that completes in the transaction of this insert, and the insert ignores a row that
+/// registration. The delivery is a message that ends in the transaction of this insert, and the insert ignores a row that
 /// is already there.
 /// </summary>
 [ConsumeEvent]

@@ -27,7 +27,7 @@ emitting handler's transaction and scope, while an actor has its own scope and s
 integration event after commit, or call the actor directly after the transaction.
 
 The generated relay is a consumer with a delivery of its own: if the actor call fails, the
-[job store](/docs/capabilities/events/backends#each-consumer-is-a-job-of-its-own) retries this relay alone. The actor's
+[durable bus](/docs/capabilities/events/backends#each-consumer-on-its-own) retries this relay alone. The actor's
 turn and the end of the delivery are not one transaction, so a crash between them runs the turn again: delivery is at
 least once, and the actor's method has to stand a repetition. Inside the actor, call sibling methods on
 `this`—calling the same actor through its facade re-enqueues and deadlocks a non-reentrant activation.

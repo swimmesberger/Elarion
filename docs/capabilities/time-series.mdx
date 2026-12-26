@@ -98,7 +98,7 @@ public sealed record SamplesIngested : IIntegrationEvent {
 ```
 
 The `COPY` runs on the context's own connection inside the handler's ambient transaction, so the batch
-and the [deliveries of the event](/docs/capabilities/events/backends) commit or roll back together. There is no
+and the [event](/docs/capabilities/events/backends) commit or roll back together. There is no
 `SaveChangesAsync` to call: the bulk insert never touches the change tracker, and publishing writes at once.
 
 ## 3. Query: `time_bucket` rollups and keyset feeds

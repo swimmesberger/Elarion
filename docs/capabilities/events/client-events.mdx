@@ -260,7 +260,7 @@ the element it will eventually not get. So the doctrine splits by what you actua
 - **Latest-wins state** (quotes, presence, progress): carry a monotonic version in the payload and apply
   through one stale-drop guard. After the guard, delivery order is unobservable — this is the payload
   tier's contract, and it holds on every deployment shape.
-- **Every element matters, machine consumer**: integration events in the job store (durable, retried
+- **Every element matters, machine consumer**: integration events in the journal (durable, retried
   per consumer) — not client events.
 - **Every element matters, browser**: publish the *hint* and let the re-query be the ordered, complete
   read — or, when a single live producer (a homed actor) owns the sequence, use the

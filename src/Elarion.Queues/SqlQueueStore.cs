@@ -131,7 +131,7 @@ internal sealed class SqlQueueStore(
         async Task WriteAsync() {
             if (written == 0) return;
 
-            await store.Session.ExecuteAsync($"INSERT INTO {store.Tables.M} ({Columns}) VALUES {values}", ct).ConfigureAwait(false);
+            await store.Session.ExecuteAsync($"INSERT INTO {store.Tables.M} ({Columns}) VALUES {values} ON CONFLICT (id) DO NOTHING", ct).ConfigureAwait(false);
             values = SqlStatement.Empty;
             written = 0;
         }
@@ -156,7 +156,7 @@ internal sealed class SqlQueueStore(
                      INSERT INTO {store.Tables.M} ({Columns}) VALUES
                          ({message.Id}, {message.Name}, {catalog.QueueOf(message.Name, message.Queue)}, {message.Body},
                           {(retried ? MessageStates.Waiting : MessageStates.Dead)}, {due}, {message.FailedAttempts}, 0, {now}, {message.Key}, {order},
-                          {message.ContinueAfterFailure}, false, {message.Role}, {store.Tenant}, {Trace()}, {StoredError.Write(error)})
+                          {message.ContinueAfterFailure}, false, {message.Role}, {store.Tenant}, {message.TraceParent ?? Trace()}, {StoredError.Write(error)})
                      """, ct)
                 .ConfigureAwait(false);
         if (retried) {
@@ -182,7 +182,7 @@ internal sealed class SqlQueueStore(
         return new SqlStatement(
             $"""
              ({message.Id}, {message.Name}, {catalog.QueueOf(message.Name, message.Queue)}, {message.Body}, 'waiting', {due}, 0, 0, {now},
-                 {message.Key}, {order}, {message.ContinueAfterFailure}, {oneWaiting}, {message.Role}, {store.Tenant}, {Trace()}, NULL)
+                 {message.Key}, {order}, {message.ContinueAfterFailure}, {oneWaiting}, {message.Role}, {store.Tenant}, {message.TraceParent ?? Trace()}, NULL)
              """);
     }
 
@@ -262,7 +262,7 @@ internal sealed class SqlQueueStore(
                         $"""
                          UPDATE {store.Tables.M}
                          SET body = {merge(waiting.Body)}, due_on_utc = {due}, queue = {catalog.QueueOf(message.Name, message.Queue)},
-                             role = {message.Role}, attempt = 0, losses = 0, error = NULL, trace_parent = {Trace()},
+                             role = {message.Role}, attempt = 0, losses = 0, error = NULL, trace_parent = {message.TraceParent ?? Trace()},
                              postponed_count = NULL, postponed_ms = NULL, postponed_reason = NULL
                          WHERE id = {waiting.Id} AND state = 'waiting'
                          RETURNING id

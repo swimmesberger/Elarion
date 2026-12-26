@@ -6,7 +6,7 @@ namespace Elarion.Messaging.InMemory;
 /// <remarks>
 /// These options affect only the current process. The in-memory integration-event tier does not
 /// persist buffered or in-flight events across restarts; events flushed but not yet delivered when
-/// the process exits are lost. Use the job store (<c>Elarion.Jobs</c>) for durable delivery.
+/// the process exits are lost. Use <c>Elarion.Messaging.Journals</c> for durable delivery.
 /// </remarks>
 public sealed record EventBusOptions {
     /// <summary>

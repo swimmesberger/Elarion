@@ -332,8 +332,8 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   `ActorNotHomedException` (for HTTP endpoints, bridge with the role-holder proxy —
   `app.UseElarionRoleHolderProxy("actors", "/live-prefixes…")` before routing + `AddElarionInstanceAddress()`
   on every instance; installs nothing without a lease, and the prefix list is the future ingress rule), and
-  event delivery follows the lease automatically: the delivery of an event to such an actor is a job bound to the
-  `"actors"` role, so only the holder runs it (the plain job store the host gets with `Elarion.Jobs`, no gate to wire).
+  event delivery follows the lease automatically: the delivery of an event to such an actor is a message bound to the
+  `"actors"` role, so only the holder runs it (no gate to wire).
   Keyed actors that need spread instead use `Placement = ActorPlacementMode.VirtualShards` +
   `AddElarionPostgreSqlActorSharding()` (fixed `actors:partition-N` role leases, ADR-0061).
   Reads from any instance use `IActorStateReader.ReadAsync<TState>(key)` (snapshot, no activation).
@@ -732,13 +732,16 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   a static helper under no module included).
 - **Two event planes.** Same-transaction reaction → domain event (inline, a failure rolls the
   command back). After-commit side effect → integration event. Pub/sub only — no request/reply over the bus.
-  With `Elarion.Jobs` referenced and the database named, each consumer of an integration event gets a durable job of its
-  own (queue `events`), written in the publisher's transaction, retried alone, visible on the Jobs page when it fails;
-  an event nobody consumes writes nothing. Write consumers as handlers (`[ConsumeEvent]` on an `IHandler<TEvent>`):
+  With `Elarion.Messaging.Journals` referenced and the database named, an integration event is one entry of a journal,
+  written in the publisher's transaction, and each consumer gets it as a message of its own (queue `events`), retried
+  alone and kept as a dead message when it fails for good. Write consumers as handlers (`[ConsumeEvent]` on an `IHandler<TEvent>`):
   their database work takes effect once, no inbox or `[AllowDuplicates]` needed. A `[NoTransaction]`, method or actor
-  consumer runs at least once. For a call to another system pass `IJobContext.Id` as its idempotency key. Before you rename or
-  move a consumer class, give it `[ConsumeEvent(Name = "…")]` or list its former name in `Aliases`: waiting deliveries are kept under
-  the name. `Order` works for domain events only (`ELEVT007`). `AddElarionInMemoryEventBus()` **replaces** the durable
+  consumer runs at least once. For a call to another system pass `IMessageContext.Id` as its idempotency key. Before you rename or
+  move a consumer class, give it `[ConsumeEvent(Name = "…")]` or list its former name in `Aliases`: its position and waiting
+  deliveries are kept under the name. Events whose order matters derive from a `[Journal]` type with a key; a
+  `[ConsumeJournal]` handler reads them in order, `[ConsumeEvent]` consumers still get them one by one. In tests:
+  `host.Events.PublishedAsync<TEvent>()` and `host.Events.DeliverAsync()`, with `Elarion:Journals:RunWorker` and
+  `Elarion:Queues:RunWorker` off. `Order` works for domain events only (`ELEVT007`). `AddElarionInMemoryEventBus()` **replaces** the durable
   bus; for domain events beside it call `AddElarionDomainEventBus()`.
   See <https://elarion.wimmesberger.dev/docs/capabilities/events/backends>.
 - **Work that must happen later is a durable job.** Which of job, schedule, node timer, after-commit work and

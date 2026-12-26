@@ -275,8 +275,8 @@ The declaration of a [journal](/docs/capabilities/journals), its entries and its
 | ID | Severity | Condition | Fix |
 | --- | --- | --- | --- |
 | ELJRN001 | Error | A `[Journal]` cannot be stored as it is declared: its name is empty, too long, malformed or taken, `KeepDays` is below 1, `Key` names no member that can be a key, the type is generic, is a queue's message too or derives from another journal, or it lies outside every module. | Correct what the message names. |
-| ELJRN002 | Error | A `[JournalEntry]` is on a type that derives from no journal or is abstract, or its name is malformed or taken in its journal. | Derive from the journal's type, and give each entry a name of its own. |
-| ELJRN003 | Error | A handler of a journal's entries has no `[ConsumeJournal]`, the attribute is on a handler of something else, or one of its values is out of range. | Add `[ConsumeJournal("name")]`, or put it on a handler of an entry or of a `Batch<T>` of entries. |
+| ELJRN002 | Error | A `[JournalEntry]` is on a type that derives from no journal and is no integration event, or is abstract, or its name is malformed or taken in its journal. | Derive from the journal's type, and give each entry a name of its own. |
+| ELJRN003 | Error | A handler of a journal's entries has no `[ConsumeJournal]`, the attribute is on a handler of something else or beside `[ConsumeEvent]`, or one of its values is out of range. A handler with `[ConsumeEvent]` alone may take an entry that is an integration event. | Add `[ConsumeJournal("name")]`, or put it on a handler of an entry or of a `Batch<T>` of entries. |
 | ELJRN004 | Error | Two handlers of one compilation are consumers of the same name, or one lists the name of another as a former one, so they would share one position. | Give each a name of its own. |
 | ELJRN005 | Error | A concrete type derives from a journal's type and has no `[JournalEntry]`, so it could not be appended. | Add `[JournalEntry("name")]`, or make the type abstract. |
 
@@ -329,7 +329,7 @@ Decorator attachment in handler registration. See [Decorator pipelines](/docs/co
 | --- | --- | --- | --- |
 | ELTX001 | Error | `[Transaction]` is on a handler without a unit of work of its own: a query, a domain-event consumer, a handler of a request that is no command, or a `[NoTransaction]` command. Nothing would apply the declaration. | Remove the attribute, or make the handler a command handler that owns its transaction. |
 | ELTX002 | Error | `LockTimeout` cannot be read. It is `0`, or a whole number followed by `ms`, `s` or `min`, at most `int.MaxValue` milliseconds. | Write the timeout as `"500ms"`, `"2s"`, `"1min"` or `"0"`. |
-| ELTX003 | Warning | `LockTimeout` is declared on an `[Idempotent]` command. Its transaction begins with the claim of the key, which sets a short lock timeout of its own and then returns to the database's setting, so the declared one is dropped; the isolation level and the retries apply. Not reported for an `[Exclusive]` command, whose wait for its keys the declared lock timeout bounds, nor for a consumer of an integration event, whose delivery as a job runs in a transaction that takes it. | Remove `LockTimeout`. |
+| ELTX003 | Warning | `LockTimeout` is declared on an `[Idempotent]` command. Its transaction begins with the claim of the key, which sets a short lock timeout of its own and then returns to the database's setting, so the declared one is dropped; the isolation level and the retries apply. Not reported for an `[Exclusive]` command, whose wait for its keys the declared lock timeout bounds, nor for a consumer of an integration event, whose delivery runs in a transaction that takes it. | Remove `LockTimeout`. |
 | ELTX004 | Error | `[Exclusive]` is on a handler without a unit of work of its own: a query, a domain-event consumer or a `[NoTransaction]` command. The lock would end with its own statement and exclude nothing. | Remove the attribute, or make the handler a command handler that owns its transaction. |
 | ELTX005 | Error | The scope of `[Exclusive]` is empty, contains `:` (which separates the scope from the key) or starts with the reserved `elarion.`. | Name what is serialized, such as `"settlement"`. |
 | ELTX006 | Error | A key member of `[Exclusive]` is not a readable instance property or field of the request, public or internal. | Name a member of the request with `nameof(Command.Member)`. |
@@ -486,7 +486,7 @@ Idempotency-decorator attachment for `[Idempotent]`. See [Idempotency](/docs/con
 
 ## ELINBX — Inbox (idempotent event consumers)
 
-The inbox of handler-form integration-event consumers on a bus other than the job store (on by default;
+The inbox of handler-form integration-event consumers on a bus other than the journal (on by default;
 `[AllowDuplicates]` opts out). See
 [The inbox, on another bus](/docs/capabilities/events/consuming-events#the-inbox-on-another-bus).
 

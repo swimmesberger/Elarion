@@ -110,6 +110,9 @@ public sealed class SyncOrder : IHandler<SyncOrder.Command> { … }           //
 
 ### Events
 
+[Spec 0114](0114-integration-events-on-the-journal.md) replaces FR-001 to FR-009 and FR-013: an event is kept in a journal
+and delivered through a queue, no longer as jobs.
+
 - **FR-001**: Publishing an integration event MUST write one job per consumer of the event in the caller's unit of work,
   and nothing when the event has no consumer.
 - **FR-002**: The delivery of an event to a consumer MUST follow the rules of jobs for its attempts, its end, its

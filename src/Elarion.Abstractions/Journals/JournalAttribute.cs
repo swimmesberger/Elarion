@@ -41,9 +41,12 @@ public sealed class JournalAttribute(string name) : Attribute {
     public int KeepDays { get; init; } = DefaultKeepDays;
 }
 
-/// <summary>Names an entry type of the journal its base type is (<see cref="JournalAttribute"/>).</summary>
+/// <summary>
+/// Names an entry type of the journal its base type is (<see cref="JournalAttribute"/>), or an integration event without a
+/// journal of its own, which the durable bus stores under this name instead of the type's full name.
+/// </summary>
 /// <param name="name">The name its entries are stored under in the journal. It outlives the type's name.</param>
-[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
 public sealed class JournalEntryAttribute(string name) : Attribute {
     /// <summary>The name its entries are stored under in the journal.</summary>
     public string Name { get; } = name;

@@ -204,7 +204,7 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
         register.StatusCode.Should().Be(HttpStatusCode.OK);
         var registered = await register.Content.ReadAsStringAsync(Ct);
         registered.Should().Contain("\"kind\":\"Gateway\"").And.Contain("\"version\":1");
-        await DeviceRegistered_IsDeliveredAsAJob("edge-7", "Roof sensor");
+        await DeviceRegistered_IsDelivered("edge-7", "Roof sensor");
 
         var renamed = await client.PostAsJsonAsync(
             "/devices/rename", new RenameDevice.Command("edge-7", "Roof sensor (north)", 1),
@@ -238,8 +238,8 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
     }
 
     // Part of the test above: the registration published DeviceRegistered in its transaction, with no EF Core in
-    // the host; the job worker delivers it after commit and the consumer queues the device.
-    private async Task DeviceRegistered_IsDeliveredAsAJob(string deviceId, string name) {
+    // the host; the workers deliver it after commit and the consumer queues the device.
+    private async Task DeviceRegistered_IsDelivered(string deviceId, string name) {
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (true) {
             await using (var scope = host.Services.CreateAsyncScope()) {
@@ -248,14 +248,11 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
                     $"SELECT name FROM device_provisioning WHERE device_id = {deviceId}", Ct);
                 if (queued is not null) {
                     queued.Should().Be(name);
-                    (await db.QueryValueAsync<long>(
-                            $"SELECT count(*) FROM elarion_jobs WHERE name = {"events." + typeof(ProvisionDevice).FullName} AND state = 'succeeded'", Ct))
-                        .Should().BeGreaterThanOrEqualTo(1);
                     return;
                 }
             }
 
-            DateTime.UtcNow.Should().BeBefore(deadline, "the job worker delivers the event within seconds");
+            DateTime.UtcNow.Should().BeBefore(deadline, "the workers deliver the event within seconds");
             await Task.Delay(100, Ct);
         }
     }

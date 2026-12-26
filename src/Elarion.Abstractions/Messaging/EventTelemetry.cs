@@ -8,11 +8,11 @@ namespace Elarion.Abstractions.Messaging;
 /// </summary>
 /// <remarks>
 /// Both planes and every delivery tier (inline domain dispatch, the in-memory integration pump, the
-/// job store) emit through this one source/meter, so a host registers
+/// durable bus) emit through this one source/meter, so a host registers
 /// <see cref="ActivitySourceName"/> and <see cref="MeterName"/> once. Publish-time trace context is
 /// carried across the commit boundary, so an after-commit consumer span stays parented to the
-/// operation that published the event; where the job store delivers, that span is the job's, of the source of the
-/// jobs. Tags are bounded: event type name, plane, consumer service
+/// operation that published the event; where the durable bus delivers, that span is the message's, of the source of the
+/// queues. Tags are bounded: event type name, plane, consumer service
 /// type name, and outcome — never event payloads. Runtime packages do not depend on the
 /// OpenTelemetry SDK.
 /// </remarks>

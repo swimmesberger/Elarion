@@ -88,20 +88,20 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
     }
 
     [Fact]
-    public void Spec0104_FR003_AConsumer_RunsInTheTransactionOfItsJob_AndInTheInboxOtherwise() {
+    public void Spec0114_FR004_AConsumer_RunsInTheTransactionOfItsMessage_AndInTheInboxOtherwise() {
         var consumer = Generated(Run(Preamble + "namespace Sample.App {\n" + Handlers + "\n}"), "OnShipped");
 
-        const string job = "if (sp.GetService<global::Elarion.Abstractions.Jobs.IJobContext>() is { IsJob: true })";
+        const string message = "if (sp.GetService<global::Elarion.Abstractions.Queues.IMessageContext>() is { MessageId: not null })";
         const string completion = "new global::Elarion.Pipeline.MessageCompletionDecorator<";
         const string inbox = "else if (sp.GetService<global::Elarion.Abstractions.Idempotency.IIdempotencyStore>() is { } __inboxStore)";
-        consumer.Should().Contain(job).And.Contain(completion).And.Contain(inbox);
-        var order = new[] { job, completion, TransactionStage, inbox }
+        consumer.Should().Contain(message).And.Contain(completion).And.Contain(inbox);
+        var order = new[] { message, completion, TransactionStage, inbox }
             .Select(part => consumer.IndexOf(part, StringComparison.Ordinal));
         order.Should().BeInAscendingOrder();
     }
 
     [Fact]
-    public void Spec0104_FR003_AConsumerWithoutATransaction_HasNoTransactionStage_AndKeepsItsInbox() {
+    public void Spec0114_FR004_AConsumerWithoutATransaction_HasNoTransactionStage_AndKeepsItsInbox() {
         var result = Run(Preamble + "namespace Sample.App {\n" + Handlers + """
 
             [NoTransaction]

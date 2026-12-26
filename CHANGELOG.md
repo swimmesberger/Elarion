@@ -1705,27 +1705,37 @@ minor releases may include breaking changes.
     that begin with `elarion_catalog_job` in the catalog) before the new build starts.
   - **Attempts:** a postponed start does not count in `JobInfo.Attempts` and `IJobContext.Attempt`, and
     `IJobContext.Attempt` starts at 1 again after an operator's retry.
-- **Integration events are delivered as durable jobs, one per consumer** (`Elarion.Jobs`, `Elarion.Abstractions`,
-  `Elarion.Generators`, `Elarion.Messaging.InMemory`, spec 0104, ADR-0232) **[BREAKING]**. A host that references
-  `Elarion.Jobs` has a durable `IIntegrationEventBus` without registering one: a publish writes one job per consumer in the
-  caller's transaction. No publisher and no consumer changes its code.
-  - **Each consumer fails, waits and is retried alone,** and by the rules of jobs: an error that a retry cannot heal fails
-    the delivery at once, where the outbox tried every error ten times. A failed delivery is a failed job in the queue
-    `events`, kept for ninety days, shown on the Jobs page and retried there.
+- **Integration events are kept in a journal and delivered to each consumer on its own** (`Elarion.Messaging.Journals`,
+  new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Messaging.InMemory`, `Elarion.Testing.Sql`, spec 0114,
+  ADR-0268) **[BREAKING]**. A host that references the package and has a SQL database has a durable `IIntegrationEventBus`
+  without registering one. A publish appends one entry in the caller's transaction, whoever listens; each `[ConsumeEvent]`
+  consumer reads it from a position of its own and gets it as a message of the queue `events`. No publisher and no consumer
+  changes its code.
+  - **Each consumer fails, waits and is retried alone.** An error that a retry cannot heal fails the delivery at once, where
+    the outbox tried every error ten times.
   - **A consumer in the handler form takes effect once** in its own transaction and needs no idempotency store. The method
     form, `[NoTransaction]` and an actor's method run at least once.
-  - **An event starts milliseconds after its commit** (3 ms in the median) instead of at the next poll of the outbox (about
-    530 ms), and on the machine of the measurements one node delivers 3,628 to 3,675 events per second to a
-    transactional consumer instead of 700 to 723, ten nodes 6,541 to 6,691 instead of 1,939 to 2,261.
-  - **Places of their own:** a node runs ten deliveries at once beside its other jobs;
+  - **An event starts milliseconds after its commit** (5 to 6 ms in the median on one node) instead of at the next poll of
+    the outbox (about 530 ms).
+  - **An event without a consumer is kept too,** for seven days, so an event published while an old build runs reaches a
+    consumer that only the new build has.
+  - **Events in order:** an event type of a `[Journal]` goes to that journal under its key. `[ConsumeJournal]` reads it in
+    order, `[ConsumeEvent]` as before.
+  - **`[JournalEntry("name", Aliases = …)]` on an event** gives it a stored name of its own; without one it is stored under
+    its full type name, so name an event, or list its former name, before you rename or move its type.
+  - **Places of their own:** a node runs ten deliveries at once beside its other messages;
     `Elarion:Queues:ByName:events:PerNode` sets another number.
   - **Events are durable on SQLite too.**
-  - **`[ConsumeEvent(Name = …, Aliases = …)]`** names a consumer of integration events. A waiting delivery finds its
-    consumer by this name, so name a consumer, or list its former name, before you rename or move its class
+  - **The build writes JSON metadata for every event a module declares,** also in its contract assembly, since an event
+    nobody consumes is stored too. `ELRPC016` reports one whose metadata is missing at the module's class.
+  - **`[ConsumeEvent(Name = …, Aliases = …)]`** names a consumer of integration events. Its position and its waiting
+    deliveries are found by this name, so name a consumer, or list its former name, before you rename or move its class
     (`ELEVT008` reports a name that cannot be used).
-  - **What to change:** `Order` on a consumer of integration events has no effect any more, and `ELEVT007` reports it. A
-    host that has the job store and wants its events in memory calls `AddElarionInMemoryEventBus()`; one that called it
-    only for the domain events calls `AddElarionDomainEventBus()`.
+  - **`host.Events`** lists the events a test published and delivers them.
+  - **What to change:** reference `Elarion.Messaging.Journals` in a host that publishes or consumes integration events; one
+    that composes a `[ConsumeEvent]` consumer and has no bus refuses to start and names the package. `Order` on a consumer of
+    integration events has no effect any more, and `ELEVT007` reports it. A host that wants its events in memory calls
+    `AddElarionInMemoryEventBus()`; one that called it only for the domain events calls `AddElarionDomainEventBus()`.
 - **Nodes take jobs side by side on PostgreSQL** (`Elarion.Jobs`, spec 0068, ADR-0260). A worker's claim no longer waits
   for the claims of the other nodes, unless a job with a `[JobKey]` is due first or a queue has a limit across nodes, and a
   claim of one queue is one round trip instead of four. On the machine of the measurements ten nodes with handlers that do
@@ -2210,8 +2220,7 @@ minor releases may include breaking changes.
 - **An integration event nobody consumes is published to no one** (`Elarion.Messaging.Outbox`, ADR-0195). The outbox
   failed the publishing command with `InvalidOperationException` when the application registered no consumer of the
   event's type, so a packaged module that announces an event broke every application that does not react to it, its
-  own reference host included. The publish now writes no row and the command goes on; a consumer without a stable id
-  still fails it. An application that relied on the exception to find a missing consumer finds it in that consumer's
+  own reference host included. The command now goes on. An application that relied on the exception to find a missing consumer finds it in that consumer's
   tests.
 - **The SQL tier sends its commands to PostgreSQL with positional parameters** (`Elarion.Sql`). Npgsql parses and
   rewrites a text with named parameters on every execution, and sends one whose parameters are all unnamed as written:
@@ -2730,15 +2739,15 @@ minor releases may include breaking changes.
     run in the transaction of this one. See [Queues](docs/capabilities/queues.mdx).
 
   Let the old worker empty the table first, or send a message for each row that is left.
-- **BREAKING: the transactional outbox** (`Elarion.Messaging.Outbox`, spec 0104, ADR-0232). The job store delivers
-  integration events now (see Changed). Before the upgrade, stop what publishes, keep the delivery running and wait until
+- **BREAKING: the transactional outbox** (`Elarion.Messaging.Outbox`, specs 0104 and 0114, ADR-0268).
+  `Elarion.Messaging.Journals` keeps and delivers integration events now (see Changed). Before the upgrade, stop what publishes, keep the delivery running and wait until
   `SELECT count(*) FROM elarion_outbox_messages WHERE processed_on_utc IS NULL` answers `0`: a row that is left is
-  delivered by nothing afterwards. Then reference `Elarion.Jobs` in place of `Elarion.Messaging.Outbox` and remove
+  delivered by nothing afterwards. Then reference `Elarion.Messaging.Journals` in place of `Elarion.Messaging.Outbox` and remove
   `AddElarionOutbox` with its options and the section `Outbox`. Write instead:
   - `RunDeliveryWorker = false`: `Elarion:Queues:RunWorker` set to `false`, or `Elarion:Queues:ByName:events:PerNode` set to
     `0` for the deliveries alone.
-  - The attempts and delays of the options: those of jobs.
-  - The instruments `messaging.delivery.count` and `messaging.delivery.duration`: those of the meters `Elarion.Jobs` and `Elarion.Queues`.
+  - The attempts and delays of the options: those of queues, ten attempts.
+  - The instruments `messaging.delivery.count` and `messaging.delivery.duration`: those of the meters `Elarion.Queues` and `Elarion.Journals`.
 
   Drop `elarion_outbox_messages` and `elarion_outbox_schema_history` when no older version runs any more.
 - **BREAKING: `[ScheduledJob]` and the in-memory scheduler** (`Elarion.Abstractions`, `Elarion`,

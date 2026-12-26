@@ -61,8 +61,8 @@ The event bus is **pub/sub-only**, so a handler-form consumer always returns `Re
 identity, so they never shadow one another), beside the method-form consumers.
 A failed `Result` has no return channel to the publisher, so it surfaces as an
 `EventConsumerFailedException`, which each backend handles per its plane: the domain bus
-aggregates and rethrows, failing the command; the job store ends or retries that consumer's delivery by the
-[kind of its error](/docs/capabilities/events/backends#each-consumer-is-a-job-of-its-own); the in-memory integration pump
+aggregates and rethrows, failing the command; the durable bus ends or retries that consumer's delivery by the
+[kind of its error](/docs/capabilities/events/backends#each-consumer-on-its-own); the in-memory integration pump
 logs and isolates.
 
 A consumer that returns a non-`Unit` `Result<T>` is rejected (`ELEVT005`) on either plane — the bus has no
@@ -84,7 +84,7 @@ pub/sub: call the target handler directly instead of publishing an event (see
 
 The framework gets the transaction right on its own: the pipeline's
 [transaction stage](/docs/concepts/decorator-pipelines#the-transaction-stage) never wraps a domain-event
-handler and wraps an integration consumer, whose delivery by the job store ends in the same transaction. On another bus
+handler and wraps an integration consumer, whose delivery by the durable bus ends in the same transaction. On another bus
 the [inbox](#the-inbox-on-another-bus) owns that unit of work. Nothing is declared per handler.
 
 ```csharp
@@ -160,8 +160,8 @@ with [`scope.SendAsApplicationAsync`](/docs/capabilities/testing#running-handler
 
 ## The name of a consumer
 
-The job store keeps a delivery under its consumer's name, as it keeps a job under the name of its `[Job]`, and finds the
-consumer by it when the delivery runs. The name also stands on the Jobs page and in the telemetry. Unless you declare one
+A consumer's position in the journal and its deliveries are stored under its name, and the worker finds the consumer by it
+when a delivery runs. The name also stands in the telemetry. Unless you declare one
 it is `events.` and the consumer's full type name, with the method's name for a method form or an actor:
 `events.Billing.Invoicing.Events.ProjectInvoice`.
 
@@ -174,18 +174,21 @@ public sealed class ProjectInvoice(ISqlSession sql) : IHandler<InvoiceCreated> {
 public sealed class InvoiceProjection(ISqlSession sql) : IHandler<InvoiceCreated> { /* … */ }
 ```
 
-- **Renaming or moving a class without a name changes its name.** Deliveries that wait at that moment, a retry among
-  them, then belong to a name no build knows. They are not lost and not run: the worker leaves them alone and logs a
-  warning, and `dotnet run -- jobs status` names them. List the former name in `Aliases`, and they run in the new class.
-- A name has the form of a job's name: dot-separated segments that start with a letter and hold letters, digits, `_` and
-  `-`. The build refuses another one (`ELEVT008`). A name that two consumers, jobs or workflows share refuses the start.
+- **Renaming or moving a class without a name changes its name**, and a new name is a new consumer: it begins with the
+  events published from its first start on. What the former one had not read, and its deliveries that wait, a retry among
+  them, stay under a name no build knows. They are not lost and not run. List the former name in `Aliases`, and the class
+  goes on where the former one was, with the deliveries that wait.
+- A name is dot-separated segments that start with a letter and hold letters, digits, `_` and `-`. The build refuses
+  another one (`ELEVT008`). A name that two consumers share refuses the start, also when one of them is a
+  `[ConsumeJournal]`.
 - A domain event is never stored, so `Name` and `Aliases` have no effect on its consumers (`ELEVT007`).
-- An event type is stored inside the delivery as JSON. Change it as you change a job's command: a delivery that waits was
-  written by the version before.
+- An event is stored as JSON under its type's full name. Change the type as you change a job's command: an event that is
+  kept was written by the version before. Before you rename or move the type, give it the stored name:
+  `[JournalEntry("Billing.Contracts.InvoiceCreated")]`, or a new one with the former in `Aliases`.
 
 ## Handling duplicates
 
-With the [job store](/docs/capabilities/events/backends#the-job-store), what a consumer has to do depends on its
+With the [journal](/docs/capabilities/events/backends#the-journal), what a consumer has to do depends on its
 transaction:
 
 | Consumer | Its database work | What you do |
@@ -198,22 +201,21 @@ run again when another one fails.
 
 There is no exactly-once *delivery*, and one case stays open for every consumer: an effect **outside the database**, such
 as a mail or a payment, repeats when the process dies between the effect and the commit. Close it with a key the other
-system collapses duplicates by. Inject `IJobContext`: `Id` is the id of this delivery, the same in every attempt, and
+system collapses duplicates by. Inject `IMessageContext`: `Id` is the id of this delivery, the same in every attempt, and
 another one for each consumer:
 
 ```csharp
 [ConsumeEvent]
-public sealed class ChargeInvoice(IPaymentGateway payments, IJobContext job) : IHandler<InvoiceCreated> {
+public sealed class ChargeInvoice(IPaymentGateway payments, IMessageContext message) : IHandler<InvoiceCreated> {
     public async ValueTask<Result> HandleAsync(InvoiceCreated e, CancellationToken ct) {
-        await payments.ChargeAsync(e.InvoiceId, idempotencyKey: job.Id.ToString("N"), ct);
+        await payments.ChargeAsync(e.InvoiceId, idempotencyKey: message.Id.ToString("N"), ct);
         return Result.Success();
     }
 }
 ```
 
 A method-form consumer reads `IEventContext.MessageId`, the id of the published message, which is the same for **every**
-consumer and every attempt (a handler-form consumer reads the same id from `IIdempotencyKeyAccessor`, where
-`AddElarionIdempotency` registered one); pair it with the consumer's name when several consumers call the same system.
+consumer and every attempt; pair it with the consumer's name when several consumers call the same system.
 (`CorrelationId` is a *tracing* identifier — don't key dedup on it.)
 
 A method-form consumer has no pipeline, so no transaction either. Convert it to the handler form when its work must not
@@ -232,13 +234,13 @@ public async ValueTask OnInvoiceCreated(InvoiceCreated e, IEventContext context,
 
 ### The inbox, on another bus
 
-A bus that is not the job store has no row the consumer could end in its transaction: the
+Another bus than the journal has no row the consumer could end in its transaction: the
 [in-memory bus](/docs/capabilities/events/backends#in-memory-integration-bus), or a broker behind an
 `IIntegrationEventBus` of your own. There a handler-form consumer is wrapped in an **inbox**: a decorator that claims the
 pair *(consumer, message id)* in the consumer's own transaction, so the claim commits with the consumer's writes. A
 redelivery finds the committed claim and is acknowledged without running the consumer; a failed `Result` rolls the claim
 back with the writes. When two workers race for one message, the loser waits for the winner's claim and then replays it.
-Nothing is declared for it, and where the job store delivers it does not run.
+Nothing is declared for it, and where the journal delivers it does not run.
 
 - **Durability follows the idempotency store.** The inbox keeps its claims in the
   [idempotency store](/docs/concepts/idempotency). The in-memory bus registers the in-memory one; a broker's bus wants
@@ -247,7 +249,7 @@ Nothing is declared for it, and where the job store delivers it does not run.
 - **Claims expire after 24 hours**, like idempotency keys. A broker that delivers a message again after that runs the
   consumer again.
 - **`[AllowDuplicates]` opts out.** It declares that a second delivery is harmless to this consumer and brings the plain
-  transaction back. It changes nothing where the job store delivers, so an application on the job store has no use for it.
+  transaction back. It changes nothing where the journal delivers, so an application with durable events has no use for it.
   It also changes nothing on a domain-event or method-form consumer (`ELINBX001`).
 
 ### What does my consumer need?
@@ -255,7 +257,7 @@ Nothing is declared for it, and where the job store delivers it does not run.
 | Consumer effect | Reach for | Why |
 |---|---|---|
 | Insert, increment, status change in the application's database | the handler form | The write and the end of the delivery are one commit, so even `total += amount` counts once. |
-| A call to another system that takes an idempotency key | the handler form, and pass `IJobContext.Id` | The other system collapses the repetition the crash window allows. |
+| A call to another system that takes an idempotency key | the handler form, and pass `IMessageContext.Id` | The other system collapses the repetition the crash window allows. |
 | A call to another system without a key (bare SMTP) | the handler form | A repetition is left only when the process dies between the send and the commit; accept it, or use a provider with keys. |
 | A slow call that should hold no transaction | `[NoTransaction]` and the key, or a [job](/docs/concepts/background-work#a-fact-that-leads-to-slow-work) enqueued by the consumer | The run repeats after a crash, and the key makes that harmless. |
 | Blob creation (`Elarion.Blobs`) | the handler form | The blob's commit shares the consumer's transaction; an upload cut off by a crash stays `Pending` and the blob collector removes it. |
@@ -281,14 +283,14 @@ public sealed class GenerateInvoicePdf(AppDbContext db, IBlobStore blobs) : IHan
 
 // A provider that takes a key gets the delivery's id, so a mail sent right before a crash is not sent again.
 [ConsumeEvent]
-public sealed class SendInvoiceEmail(IEmailSender email, IJobContext job) : IHandler<InvoiceCreated> { … }
+public sealed class SendInvoiceEmail(IEmailSender email, IMessageContext message) : IHandler<InvoiceCreated> { … }
 
 // An increment ("stats.Total += e.Amount") is safe too: it commits with the end of the delivery.
 [ConsumeEvent]
 public sealed class UpdateStatistics(StatsDbContext db) : IHandler<InvoiceCreated> { … }
 ```
 
-When the mail provider is down, `SendInvoiceEmail` alone is retried and ends among the failed jobs if it stays down; the
+When the mail provider is down, `SendInvoiceEmail` alone is retried and ends as a dead message if it stays down; the
 PDF and the statistics are done. On the command side, model a **natural key + unique constraint** first, and
 escalate to `[Idempotent]` only for a named reason — no natural key, replay-beats-rejection, money, or
 increments (see [when does a command need it](/docs/concepts/idempotency#when-does-a-command-need-it)).
@@ -309,7 +311,7 @@ using Microsoft.Extensions.DependencyInjection;
 builder.Services.AddScoped<InvoiceNotifications>();
 builder.Services.AddSingleton(new EventSubscriptionDescriptor {
     ConsumerId  = "MyApp.InvoiceNotifications.OnInvoiceCreated(MyApp.InvoiceCreated)",
-    Name        = "invoices.notify",               // integration events: the job store keeps the deliveries under it
+    Name        = "invoices.notify",               // integration events: its position and deliveries are stored under it
     EventType   = typeof(InvoiceCreated),
     Plane       = EventPlane.Integration,          // or EventPlane.Domain — same descriptor, either plane
     ServiceType = typeof(InvoiceNotifications),
@@ -331,7 +333,7 @@ hand-registered descriptor is also **always active** — module feature-gating h
 
 <Cards>
   <Card title="Event backends" href="/docs/capabilities/events/backends">
-    Where integration consumers run from: the durable job store or the in-memory pump.
+    Where integration consumers run from: the journal or the in-memory pump.
   </Card>
   <Card title="Decorator pipelines" href="/docs/concepts/decorator-pipelines">
     Which consumers the transaction stage wraps, and how `AppliesTo` keeps your own decorators off the wrong ones.

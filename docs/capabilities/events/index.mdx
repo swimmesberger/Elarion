@@ -89,17 +89,18 @@ await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id, client.Email
 ```
 
 `PublishAsync<TEvent> where TEvent : IIntegrationEvent` only **records** the event; the configured
-backend delivers it after commit. With the job store each consumer gets a [durable job](/docs/capabilities/jobs) of its
-own, which is retried alone and shown to the operator when it fails. An event nobody consumes writes nothing.
+backend delivers it after commit. The durable one keeps the event in a [journal](/docs/capabilities/journals), and each
+consumer gets a message of its own, which is retried alone and kept with its error when it fails for good.
 
-Integration consumers run **without an ordering guarantee**, so write them order-independent. Unlike a domain-event
+Integration consumers run **without an ordering guarantee**, so write them order-independent; events whose order matters get
+[a journal of their own](/docs/capabilities/events/backends#events-in-order). Unlike a domain-event
 handler, an integration-event handler runs on a **fresh post-commit scope** with its own `DbContext` and transaction, so
-the full pipeline is exactly right. Its delivery is marked done in that same transaction, so its database work takes
+the full pipeline is exactly right. Its delivery ends in that same transaction, so its database work takes
 effect once; a method-form consumer runs at least once. See
 [Handling duplicates](/docs/capabilities/events/consuming-events#handling-duplicates).
 
 This is the **only broker-portable plane**: an alternative backend implements *only*
-`IIntegrationEventBus`. Two backends ship — the durable job store and a best-effort in-memory tier.
+`IIntegrationEventBus`. Two backends ship — a durable journal and a best-effort in-memory tier.
 See [Event backends](/docs/capabilities/events/backends) for the choice and the wiring.
 
 ## Choosing a plane
@@ -141,7 +142,7 @@ whose namespace falls under no module is reported (`ELEVT003`, warning) so it is
     Declare consumers in the handler form or the method form, on either plane, name them, and keep them idempotent.
   </Card>
   <Card title="Event backends" href="/docs/capabilities/events/backends">
-    How the durable job store delivers events, and when to take the best-effort in-memory bus instead.
+    How the journal delivers events, and when to take the best-effort in-memory bus instead.
   </Card>
   <Card title="Client events (near-realtime)" href="/docs/capabilities/events/client-events">
     Push after-commit facts to connected browsers as invalidation hints over Server-Sent Events.
@@ -150,6 +151,6 @@ whose namespace falls under no module is reported (`ELEVT003`, warning) so it is
     Use an actor-owned sequence with completion, bounded replay, and reconnect resume when every item matters.
   </Card>
   <Card title="Tutorial: Background work" href="/docs/tutorial/background-work">
-    Publish an integration event on invoice creation and let the job store deliver it.
+    Publish an integration event on invoice creation and have it delivered after the commit.
   </Card>
 </Cards>

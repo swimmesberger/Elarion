@@ -109,12 +109,12 @@ The recommended authoritative shape uses the PostgreSQL-backed `"actors"` role l
 ```csharp
 builder.Services.AddElarionMigrations();     // creates elarion_role_leases and elarion_actor_snapshots
 builder.Services.AddElarionPostgreSqlActorHome();
-// The snapshot store and, with Elarion.Jobs referenced, the job store that delivers events come with the database:
+// The snapshot store and, with Elarion.Messaging.Journals referenced, the bus that delivers events come with the database:
 builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 ```
 
 Facade calls on a non-home instance fail with `ActorNotHomedException`; they are never silently
-forwarded. The delivery of an event to such an actor is a job bound to the `"actors"` role, so only the
+forwarded. The delivery of an event to such an actor is a message bound to the `"actors"` role, so only the
 holder runs it. HTTP/SSE routes that must execute on the home can use the
 [role-holder proxy](/docs/capabilities/coordination). During failover, deliveries wait until a home exists.
 

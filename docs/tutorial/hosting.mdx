@@ -39,7 +39,7 @@ tutorial uses the multi-project split because it is the shape that grows well.
 ### Install the remaining host packages
 
 The host adds authentication and OpenTelemetry on top of the Elarion packages from
-[the overview](/docs/tutorial#scaffold-the-solution). `Elarion.Jobs`, which you added there, also delivers the
+[the overview](/docs/tutorial#scaffold-the-solution). `Elarion.Messaging.Journals`, which you added there, delivers the
 integration events the invoicing module consumes; without a package that can, the host refuses to start and says so.
 
 ```bash
@@ -91,8 +91,8 @@ builder.Services.AddElarionMigrations(
 
 // The composition entry. The database is named once: PostgreSQL, whose scoped SQL session owns the connection and the
 // transaction of a request and is the unit of work behind every command's transaction stage. Because the modules use
-// them and their packages are referenced, this call also registers the job store with its worker, which delivers the events
-// too, the audit trail, the resilience runtime with the generated policies, the handler cache, the validator, the
+// them and their packages are referenced, this call also registers the job store with its worker, the durable bus of the
+// integration events, the audit trail, the resilience runtime with the generated policies, the handler cache, the validator, the
 // operation wire and MCP. MCP serves the operations of the modules the host names as tools.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("billing"))

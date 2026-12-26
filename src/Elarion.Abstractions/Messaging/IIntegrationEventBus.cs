@@ -12,7 +12,7 @@ namespace Elarion.Abstractions.Messaging;
 /// consumer failure never fails the command. If the command rolls back, the event is discarded.
 /// </para>
 /// <para>
-/// This is the only broker-portable plane: an alternative backend (for example, the job store
+/// This is the only broker-portable plane: an alternative backend (for example, the journal
 /// or a message broker) implements <em>only</em> this interface.
 /// </para>
 /// <example>

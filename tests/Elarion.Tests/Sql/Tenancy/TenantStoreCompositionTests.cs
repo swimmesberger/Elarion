@@ -13,6 +13,7 @@ using Elarion.Caching.PostgreSql;
 using Elarion.Hosting;
 using Elarion.Idempotency.PostgreSql;
 using Elarion.Jobs;
+using Elarion.Messaging.Journals;
 using Elarion.Migrations;
 using Elarion.Settings;
 using Elarion.Settings.DataProtection;
@@ -118,6 +119,7 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
                 Use(e, ElarionCapability.Idempotency);
                 Use(e, ElarionCapability.Transactions);
                 JobsPackageDefaults.Register(e);
+                MessagingJournalsPackageDefaults.Register(e);
                 PostgreSqlIdempotencyPackageDefaults.Register(e);
                 PostgreSqlAuditingPackageDefaults.Register(e);
                 PostgreSqlActorsPackageDefaults.Register(e);
@@ -142,14 +144,15 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
         streams.Should().Contain(new Dictionary<string, MigrationStore> {
             ["Elarion.Jobs"] = MigrationStore.Tenant,
             ["Elarion.Queues"] = MigrationStore.Tenant,
+            ["Elarion.Journals"] = MigrationStore.Tenant,
             ["Elarion.Idempotency"] = MigrationStore.Tenant,
             ["Elarion.Auditing"] = MigrationStore.Tenant,
             ["Elarion.Actors"] = MigrationStore.Catalog
         });
         if (tenantStores) {
             streams.Where(static stream => stream.Value == MigrationStore.Catalog).Select(static stream => stream.Key)
-                .Should().BeEquivalentTo(["Elarion.Tenancy", "Elarion.Actors", "Elarion.Jobs.Catalog", "Elarion.Queues.Catalog"],
-                    "only the tenant catalog, the actor snapshots and the jobs of the whole application belong to no tenant here");
+                .Should().BeEquivalentTo(["Elarion.Tenancy", "Elarion.Actors", "Elarion.Jobs.Catalog", "Elarion.Queues.Catalog", "Elarion.Journals.Catalog"],
+                    "only the tenant catalog, the actor snapshots and the jobs, messages and entries of the whole application belong to no tenant here");
             builder.Services.Should().NotContain(static d => d.ServiceType == typeof(IDistributedCache),
                 "a tenant's cached results do not belong in the catalog");
         }

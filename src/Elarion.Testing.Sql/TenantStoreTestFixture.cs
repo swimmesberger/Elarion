@@ -138,6 +138,16 @@ public abstract class TenantStoreTestFixture : ElarionTestFixture {
     }
 
     /// <summary>
+    /// The integration events in <paramref name="tenantId"/>'s store, as <see cref="ElarionTestFixture.Events"/> gives them on a
+    /// host with one database.
+    /// </summary>
+    /// <param name="tenantId">The tenant whose store holds the events.</param>
+    public ElarionTestEvents EventsIn(string tenantId) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        return new ElarionTestEvents(this, tenantId);
+    }
+
+    /// <summary>
     /// The workflow runs in <paramref name="tenantId"/>'s store, as <see cref="ElarionTestFixture.Workflows"/> reads them on
     /// a host with one database: a run with its steps, read inside the tenant.
     /// </summary>

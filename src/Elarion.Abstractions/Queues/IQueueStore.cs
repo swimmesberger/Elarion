@@ -14,7 +14,8 @@ public interface IQueueStore {
 
     /// <summary>
     /// Writes several messages in one statement; not for messages of which one waits at most
-    /// (<see cref="StoredMessage.OneWaiting"/>).
+    /// (<see cref="StoredMessage.OneWaiting"/>). One whose id a stored message has is passed over, so a layer that makes the
+    /// ids of what it sends on may send it twice.
     /// </summary>
     ValueTask EnqueueManyAsync(IReadOnlyList<StoredMessage> messages, CancellationToken ct = default);
 
@@ -120,6 +121,12 @@ public sealed record StoredMessage {
 
     /// <summary>Whether it is the only one of its name and key that waits, and what the send does with another.</summary>
     public OneWaiting OneWaiting { get; init; }
+
+    /// <summary>
+    /// The W3C trace parent its handling continues, for a layer that sends it on for someone else; the current activity when it
+    /// is <see langword="null"/>.
+    /// </summary>
+    public string? TraceParent { get; init; }
 
     /// <summary>
     /// What the message failed with before it was sent, for a layer that tried it itself. By the rules an error of a handler

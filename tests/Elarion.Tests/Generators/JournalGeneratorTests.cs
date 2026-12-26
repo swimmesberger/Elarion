@@ -117,6 +117,23 @@ public sealed class JournalGeneratorTests {
     }
 
     [Fact]
+    public void Spec0114_FR010_AnEntryThatIsAnEvent_HasConsumersOfBothKinds_ButOneHandlerIsOfOne() {
+        const string events = """
+                              [Journal("orders")] public abstract record OrderEvent : Elarion.Abstractions.Messaging.IIntegrationEvent;
+                              [JournalEntry("paid")] public sealed record OrderPaid : OrderEvent;
+                              """;
+        const string consumeEvent = "[Elarion.Abstractions.Messaging.ConsumeEvent]";
+        Assert.Empty(Run(events + Consumer("OrderPaid", consumeEvent) + Consumer("OrderEvent", name: "SecondHandler")).Diagnostics);
+        Assert.Equal(["ELJRN003"], Run(events + Consumer("OrderPaid", consumeEvent + "[ConsumeJournal(\"subject\")]")).Diagnostics.Select(static d => d.Id));
+    }
+
+    [Fact]
+    public void Spec0114_FR002_AnEventWithoutAJournal_MayHaveAStoredName_ItsFullTypeNameToo() {
+        Assert.Empty(Run("[JournalEntry(\"Billing.Contracts.OrderPaid\", Aliases = [\"paid\"])] public sealed record OrderPaid : "
+                         + "Elarion.Abstractions.Messaging.IIntegrationEvent;").Diagnostics);
+    }
+
+    [Fact]
     public void Spec0113_FR003_TwoConsumersOfOneName_FailTheBuild() {
         var diagnostic = Assert.Single(Run(Orders + Consumer("OrderPaid") + Consumer("OrderPlaced", name: "SecondHandler")).Diagnostics);
         Assert.Equal("ELJRN004", diagnostic.Id);

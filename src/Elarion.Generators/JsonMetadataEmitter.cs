@@ -77,6 +77,12 @@ internal static class JsonMetadataEmitter {
                 Describe(module.Name, root.Type);
         }
 
+        // Spec 0114, FR-014: what the module declares in its contract assembly, which has no generator that writes metadata.
+        foreach (var module in moduleList)
+        foreach (var type in ModuleMembership.ContractTypesOf(module.Name, compilation))
+        foreach (var root in planner.RootsOf(type))
+            Describe(module.Name, root.Type);
+
         // Spec 0082: a job's saved state, found at its SaveAsync<T> and LoadAsync<T> calls.
         foreach (var use in jobStates) {
             if (ModuleScanner.FindBest(use.Namespace, moduleList) is not { } module

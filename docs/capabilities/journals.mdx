@@ -44,7 +44,8 @@ with the module's others.
 
 A consumer of a journal that has slow or heavy work to do for an entry sends itself a message of a queue in its
 transaction. When something happened and other modules may react to it, publish an
-[integration event](/docs/capabilities/events).
+[integration event](/docs/capabilities/events). An event type can be an entry of a journal too, so that some consumers get
+it on their own and others [in order](/docs/capabilities/events/backends#events-in-order).
 
 A journal is not where the application keeps its state. Entries go after `KeepDays`, and the tables stay the truth.
 

@@ -13,7 +13,7 @@ it survives a crash, and how often it happens when several nodes run.
 | [Queue](/docs/capabilities/queues) | a call of `IQueue<T>.EnqueueAsync` | yes | once |
 | [Journal](/docs/capabilities/journals) | an entry appended with `IJournal<T>.AppendAsync` | yes | once per consumer, in the order of the entry's key |
 | [Schedule](/docs/capabilities/schedules-and-timers) | the clock, which enqueues a job | yes | once |
-| [Integration event](/docs/capabilities/events) | a published fact, which enqueues a job per consumer | yes | once per consumer |
+| [Integration event](/docs/capabilities/events) | a published fact, which every consumer gets as a message of its own | yes | once per consumer |
 | [Node timer](/docs/capabilities/schedules-and-timers#node-timers) | the clock, in each process | no | three times |
 | After-commit work (`IAfterCommit`) | the commit of a command | no | in the process that handled the request |
 
@@ -58,9 +58,9 @@ event would say it more naturally. In that case the event's consumer enqueues th
 
 ## Job, event or after-commit work
 
-Three of the five run work after a command, and two of those are durable. A durable job and an
-[integration event](/docs/capabilities/events/backends#the-job-store) are both written in the command's
-transaction, both survive a crash, and both are retried: the job store keeps both, an event as one job per consumer. For the simplest case, "after the invoice is stored, send
+Three of the seven run work after a command, and two of those are durable. A durable job and an
+[integration event](/docs/capabilities/events/backends#the-journal) are both written in the command's
+transaction, both survive a crash, and both are retried, an event for each consumer alone. For the simplest case, "after the invoice is stored, send
 the mail once", either works. They differ in who decides what happens, and in what you can do with the work
 afterwards.
 
@@ -74,7 +74,7 @@ afterwards.
 | One at a time per thing | `[JobKey]` | No | No |
 | Many requests, one run | `WhenWaiting.Keep`, `Replace`, `Merge` | No | No |
 | Limit of concurrent runs | Per queue, per node and across nodes | One limit for all events, that of the queue `events` | No |
-| Follow, cancel, retry by id | `IJobs.GetAsync`, `CancelAsync`, `RetryAsync` | By an operator, on the [Jobs page](/docs/capabilities/operating-jobs); the publisher gets no id | No |
+| Follow, cancel, retry by id | `IJobs.GetAsync`, `CancelAsync`, `RetryAsync` | By an operator, for one consumer's [dead message](/docs/capabilities/events/backends#each-consumer-on-its-own); the publisher gets no id | No |
 | Work of minutes or hours | Yes | Better not: a slow consumer keeps one of the ten places a node has for events. Let it enqueue a job | No |
 | SQLite | Yes | Yes | Yes |
 
@@ -295,7 +295,7 @@ loop, make it `[NoTransaction]`.
 ### A call to another system
 
 A payment or a mail cannot be rolled back. When the process dies after the call and before the job is marked done,
-the call is made again, and no framework can prevent that. Pass `IJobContext.JobId`, which is the same in every
+the call is made again, and no framework can prevent that. Pass `IJobContext.Id`, which is the same in every
 attempt, as the idempotency key, so that the other system recognises the second call.
 
 ```csharp

@@ -53,6 +53,12 @@ public sealed class ElarionTestScope : IAsyncDisposable {
     /// </summary>
     public ElarionTestScopeJournals Journals => new(Services);
 
+    /// <summary>
+    /// The integration events the scope's session sees: those its transaction published, which roll back with it, and those
+    /// that committed (spec 0114, FR-012). Delivering them is <see cref="ElarionTestFixture.Events"/>'s, after the test committed.
+    /// </summary>
+    public ElarionTestScopeEvents Events => new(Services);
+
     /// <summary>Resolves a required service from <see cref="Services"/>.</summary>
     /// <typeparam name="T">The service type.</typeparam>
     public T GetRequiredService<T>() where T : notnull {

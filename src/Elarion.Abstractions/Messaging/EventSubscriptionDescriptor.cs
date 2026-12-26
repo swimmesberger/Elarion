@@ -16,8 +16,8 @@ public delegate ValueTask EventSubscriberInvokeDelegate(
 
 /// <summary>Resolves the coarse role that must execute one durable consumer delivery.</summary>
 /// <remarks>
-/// A <see langword="null"/> result means any node may run the delivery. The resolver runs
-/// while publishing, in the publisher's dependency-injection scope, and must not perform remote I/O.
+/// A <see langword="null"/> result means any node may run the delivery. The resolver runs after the publish committed, when
+/// the delivery is written, in a scope of the publish's tenant, and must not perform remote I/O.
 /// </remarks>
 public delegate string? EventDeliveryRoleResolver(IServiceProvider serviceProvider, object @event);
 
@@ -37,12 +37,12 @@ public sealed record EventSubscriptionDescriptor {
     public string ConsumerId { get; init; } = string.Empty;
 
     /// <summary>
-    /// The name the job store keeps the deliveries of an integration event to this consumer under
+    /// The name the position of this consumer and its deliveries of an integration event are stored under
     /// (<see cref="ConsumeEventAttribute.Name"/>); empty for a consumer of domain events.
     /// </summary>
     public string Name { get; init; } = string.Empty;
 
-    /// <summary>The names the consumer had before; a stored delivery under one of them runs with it.</summary>
+    /// <summary>The names the consumer had before, whose position and deliveries it takes over.</summary>
     public IReadOnlyList<string> Aliases { get; init; } = [];
 
     /// <summary>The message type this consumer handles (the dispatch address).</summary>
@@ -59,13 +59,6 @@ public sealed record EventSubscriptionDescriptor {
 
     /// <summary>The class that declares the consumer; <see langword="null"/> in a descriptor written by hand.</summary>
     public Type? ConsumerType { get; init; }
-
-    /// <summary>
-    /// Whether the consumer runs in a transaction of its own, which marks a stored delivery done when it commits: a handler
-    /// of an integration event without <c>[NoTransaction]</c>. The end of any other delivery is written after the consumer
-    /// returned, so it may run again.
-    /// </summary>
-    public bool RunsInTransaction { get; init; }
 
     /// <summary>Ascending invocation order among the consumers of a domain event.</summary>
     public int Order { get; init; }

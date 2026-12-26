@@ -10,7 +10,7 @@ being coordinated:
 | --- | --- | --- |
 | Run recurring work once across the cluster | [Schedule](/docs/capabilities/schedules-and-timers) | Job + due time |
 | Run one piece of work once, or one at a time per thing | [Durable job](/docs/capabilities/jobs) | Job id, or job key |
-| Deliver an integration event to each of its consumers | [Durable job](/docs/capabilities/events/backends#the-job-store), one per consumer | Message + consumer |
+| Deliver an integration event to each of its consumers | [Journal and queue](/docs/capabilities/events/backends#the-journal), a message per consumer | Consumer + event |
 | Work through many small messages, each by one worker | [Queue](/docs/capabilities/queues) | Message id, or message key |
 | Let several handlers read what happened, in order | [Journal](/docs/capabilities/journals) | Consumer + slice of the entries' keys |
 | Serialize writers of one row or key inside a transaction | [Row and advisory locks](#row-and-advisory-locks) | Entity key, or scope + key |
