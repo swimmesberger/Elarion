@@ -853,6 +853,31 @@ The bearer credential of a paired device, `{deviceId}.{secret}`, made by the dev
 as a hash. It signs the device in on every endpoint and needs TLS (ADR-0269).
 _Avoid_: device key (which signs a challenge), API token (an app password's), access token
 
+**Contact**:
+Any sign that a device is there: a request it signed in for, a message on its connection, a report, or an open connection
+whose endpoint demands an answer to its pings. The time of the last one is kept in its row (ADR-0270).
+_Avoid_: heartbeat (one way a device makes contact), ping
+
+**Presence**:
+Whether a device is there, as the application shows it: `Online`, `Offline` or `Unknown`. A device is offline when its last
+contact is longer ago than its kind allows; that is marked once, by whichever node notices (ADR-0270).
+_Avoid_: connection state (a device that polls has none), device state (which says whether it may sign in)
+
+**Device report**:
+What a device says about itself, all of it optional: the versions it runs, how long it has been up, its device status and
+entries for its device history (ADR-0270).
+_Avoid_: telemetry (measurements, which are the application's), hello
+
+**Device status**:
+The newest document a device reported about how it is, in the type its kind declares. Each one replaces the one before
+(ADR-0270).
+_Avoid_: device state (which people change), shadow, twin
+
+**Device history**:
+What happened to one device, as entries by the device and by Elarion, kept for a limited time. It is no audit trail
+(ADR-0270).
+_Avoid_: device log, event log
+
 **SQL record**:
 A `partial` type marked `[SqlRecord]`, one row of a table or view: the SQL tier's generator writes its mapper and,
 when a property is marked `[SqlKey]`, its key statements, at build time and without reflection (ADR-0058, ADR-0137).
