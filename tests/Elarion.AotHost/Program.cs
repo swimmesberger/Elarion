@@ -50,6 +50,7 @@ var app = builder.Build();
 
 app.MapGet("/healthz", static () => Results.Text("ok"));
 
+app.UseWebSockets();
 app.UseAuthentication();
 app.UseElarion();
 app.UseAuthorization();
@@ -58,6 +59,7 @@ app.MapElarion().RequireAuthorization();
 app.MapElarionClientEvents().RequireAuthorization();
 app.MapElarionBlobUploads().RequireAuthorization();
 app.MapElarionBlobDownloads().RequireAuthorization();
+app.MapElarionDeviceProtocol("/device");
 StagedUploadEndpoints.Map(app);
 
 await app.RunAsync();

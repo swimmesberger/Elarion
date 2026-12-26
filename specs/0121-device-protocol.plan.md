@@ -73,7 +73,7 @@ be in another database. No configuration row means version 1 is wanted. Version 
 
 `GET` runs `MapElarionConnectionSocket` with a handler that admits a signed-in device, one connection per principal, pings with
 an answer demanded, and 64 KB. Its codec reads one JSON-RPC message, dispatches it in a scope of the connection, and writes the
-answer. `POST` does the same for one message in the scope of the request. Both use one dispatcher for the protocol's methods and,
+answer. `POST` does the same for one message in a scope of its own, because the middleware may have given the request's to somebody else. Both use one dispatcher for the protocol's methods and,
 for all others, one over the application's operations with the `Connection` transport.
 
 ## Tests

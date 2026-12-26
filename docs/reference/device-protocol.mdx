@@ -1,0 +1,175 @@
+---
+title: Device protocol
+description: What a device and an Elarion server say to each other, JSON-RPC 2.0 over a WebSocket or over HTTP, message by message, for whoever writes firmware.
+---
+
+This page is for whoever writes the firmware of a device. A host serves the protocol with
+`app.MapElarionDeviceProtocol("/device")`; what the application does with it is on
+[Devices](/docs/capabilities/devices).
+
+The protocol is JSON-RPC 2.0 with a few fixed methods. Its version is the WebSocket subprotocol, `elarion.device.v1`. Within
+`v1` fields are added, and none is removed or gets another meaning, so **ignore the fields you do not know**; the server does
+the same.
+
+## The two ways to call
+
+| | A link | Single requests |
+| --- | --- | --- |
+| For | A device with power | A device that sleeps on a battery |
+| How | WebSocket to `wss://host/device`, subprotocol `elarion.device.v1`, one JSON message in each text frame | `POST https://host/device`, one JSON message as the body |
+| The server speaks first | Yes: `device.configure`, `device.command` | No: the answers of `devices.hello` and `devices.report` hold `configuration` and `command` |
+
+Each request carries the credential of the device, the WebSocket's upgrade request as well:
+
+```http
+Authorization: Bearer {deviceId}.{token}
+```
+
+Only `devices.pair` needs none. The answers before any message:
+
+| Status | Meaning | What the device does |
+| --- | --- | --- |
+| `400` | The upgrade does not offer `elarion.device.v1` | A fault of the firmware |
+| `401` | No device with this token | Stop and wait for a new pairing code |
+| `403` | The device is blocked | Stop; try again after hours, or when somebody restarts it |
+| `413` | The message is larger than allowed | Send less at once |
+| `503` | The server cannot serve this device now | Return after the seconds in `Retry-After` |
+
+A batch is refused. A message without an `id` is a notification: it is executed and never answered (`204` over HTTP). Times are
+Unix milliseconds, durations whole seconds. A message has at most 64 KB unless the host says otherwise.
+
+## Pair
+
+An operator creates the device and gets a code, which is good once and for a short time. The device sends it together with a
+token it made itself: 32 random bytes as base64url without padding, 43 characters. Store the token **before** you send the
+request. If the answer is lost, send the same request again; it is answered the same.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"devices.pair","params":{"code":"K7QF-2M9D","token":"uB1…43 characters","hardwareId":"240ac4c0ffee"}}
+{"jsonrpc":"2.0","id":1,"result":{"deviceId":"0198c7e2f1a87c1c9d0b7a3e5f604b21"}}
+```
+
+`hardwareId` is optional and lets the server recognize a device that lost its memory. Without `token` the server makes one and
+answers it as `token`. By `POST` only.
+
+## Say hello
+
+The first message on each link, and the one a device that sleeps sends when it wakes. Everything in `params` is optional.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"devices.hello","params":{
+  "softwareVersion":"1.4.2","hardwareModel":"valve-r3","uptimeSeconds":4,"restartReason":"power-on",
+  "configuration":{"version":7}}}
+{"jsonrpc":"2.0","id":1,"result":{"time":1785000000000,"reportSeconds":60,"reconnectSeconds":30,"maxMessageBytes":65536}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `configuration.version` | The version the device runs with. Leave it out when it has none. |
+| `time` | The server's time; a device without a clock of its own sets it from here. |
+| `reportSeconds` | Report at least this often, even when nothing changed, or the device counts as offline. |
+| `reconnectSeconds` | After a lost link wait a random time up to this long before you return. |
+| `maxMessageBytes` | The largest message in either direction. |
+
+`params` may hold everything a report holds.
+
+## Report
+
+What changed since the last one. All of it is optional, and all of it is stored or none.
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"devices.report","params":{
+  "status":{"open":true,"battery":81},
+  "entries":[{"kind":"valve.stuck","message":"at 40 %","data":{"attempts":3},"at":1785000000000,"key":"4711"}]}}
+{"jsonrpc":"2.0","id":2,"result":{"time":1785000000100,"droppedEntries":0}}
+```
+
+`status` is the whole status, a JSON object of at most 16 KB, and replaces the last one. `entries` are things that happened, for
+the device's history. Give each a `key`, a counter for example: an entry that arrives twice under one key is stored once, so
+a report whose answer was lost can be sent again. Leave out `at` while the device does not know the time.
+
+## Get a configuration
+
+On a link the server sends it after the hello when the device has an older version, and at each change:
+
+```json
+{"jsonrpc":"2.0","method":"device.configure","params":{"version":8,"content":{"openAt":"06:30","minutes":20}}}
+```
+
+Apply it, store it, and report the version. When it cannot be applied, go on with the one before and say why, in at most 500
+characters; this version is then not sent again before the device says hello again:
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"devices.report","params":{"configuration":{"version":8}}}
+{"jsonrpc":"2.0","id":3,"method":"devices.report","params":{"configuration":{"version":8,"error":"pin 9 is in use"}}}
+```
+
+Versions can be skipped. A version lower than the one the device runs with never arrives.
+
+## Run a command
+
+```json
+{"jsonrpc":"2.0","method":"device.command","params":{
+  "id":"0198c7e3-0a4b-7d0e-8a51-6f0c2b9d1e44","name":"open","arguments":{"percent":40},
+  "expiresInSeconds":120,"runsForSeconds":600}}
+```
+
+Begin within `expiresInSeconds` or not at all. Report the outcome when it is done. A command that takes longer than that is first
+reported as `running`, and then has `runsForSeconds`:
+
+```json
+{"jsonrpc":"2.0","id":4,"method":"devices.report","params":{"command":{"id":"0198c7e3-…","state":"running"}}}
+{"jsonrpc":"2.0","id":5,"method":"devices.report","params":{"command":{"id":"0198c7e3-…","state":"succeeded","result":{"percent":39}}}}
+{"jsonrpc":"2.0","id":5,"method":"devices.report","params":{"command":{"id":"0198c7e3-…","state":"failed","error":"stuck"}}}
+```
+
+There is one command at a time; the next arrives after the outcome of this one.
+
+**The same command can arrive twice**, after a new link or a lost answer. Remember the id and the outcome of the last command, in
+memory that survives a restart when the command restarts the device. When the id is the one you know, do not run it again: report
+its outcome again. A device that restarted in the middle and does not know what became of it reports `failed`.
+
+## Replace the token
+
+```json
+{"jsonrpc":"2.0","id":6,"method":"devices.replaceToken","params":{"token":"the new one"}}
+{"jsonrpc":"2.0","id":6,"result":{"deviceId":"0198c7e2f1a87c1c9d0b7a3e5f604b21"}}
+```
+
+Store the new token beside the old one first. Both are good until the new one signed in once.
+
+## Call the application
+
+Any other method is an operation of the application, run as the device: those that are available
+[over connections](/docs/capabilities/transports) and that the role of the device's kind may call. Everything
+else is answered `-32601`.
+
+## Errors
+
+```json
+{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"…","data":{"code":"device.report_invalid"}}}
+```
+
+Decide by `error.data.code`; the number is the kind of the error, the message is for a person. A report that is refused as
+invalid is refused again: do not repeat it unchanged. `-32603` is a fault of the server: try again later.
+
+## Lose a link and return
+
+The server pings every 30 seconds and ends a link that does not answer within 15; a WebSocket library answers by itself. A device
+does the same: when it hears nothing for 60 seconds, the link is gone.
+
+| Close status | Meaning | What the device does |
+| --- | --- | --- |
+| `1000`, `1001`, or none | The link was lost | Return after a random time up to `reconnectSeconds` |
+| `1012` | The server restarts | The same |
+| `1009` | The message was too large | Send less at once |
+| `1008` | The device was blocked, retired or paired again | Return once; the status of the upgrade says which |
+| `4001` | Another link of the same device replaced this one | Do **not** return by yourself: two devices with one credential would end each other's links for ever |
+
+After each attempt that fails wait twice as long, up to five minutes, and always a random part of it.
+
+## Test vectors
+
+[`tests/device-protocol/vectors.json`](https://github.com/swimmesberger/Elarion/blob/main/tests/device-protocol/vectors.json)
+holds whole exchanges, one per situation on this page. The tests of the server and of the .NET client play them, and firmware
+can: let it speak to a fake that answers from the file.

@@ -20,10 +20,13 @@ internal sealed class DeviceAuthenticationHandler(
     UrlEncoder encoder,
     IDeviceCredentials credentials)
     : AuthenticationHandler<DeviceAuthenticationOptions>(options, logger, encoder) {
+    /// <summary>The property of the ticket that holds the <see cref="DeviceIdentity"/>, whatever claims the host kept.</summary>
+    internal const string DeviceParameter = "elarion.device";
+
     // One text for all of them: it reaches a log, and never which device it was.
     private static readonly AuthenticateResult Refused = AuthenticateResult.Fail("The device token is not valid.");
 
-    private static readonly AuthenticateResult Blocked = AuthenticateResult.Fail("The device is blocked.");
+    internal static readonly AuthenticateResult Blocked = AuthenticateResult.Fail("The device is blocked.");
 
     private new DeviceAuthenticationEvents Events => (DeviceAuthenticationEvents)base.Events!;
 
@@ -45,9 +48,10 @@ internal sealed class DeviceAuthenticationHandler(
         var principal = await Events
             .CreatePrincipal(new DevicePrincipalContext(Context, Scheme, Options, match.Device, made))
             .ConfigureAwait(false);
-        return principal is null
-            ? Refused
-            : AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name));
+        if (principal is null) return Refused;
+        var properties = new AuthenticationProperties();
+        properties.SetParameter(DeviceParameter, match.Device);
+        return AuthenticateResult.Success(new AuthenticationTicket(principal, properties, Scheme.Name));
     }
 
     protected override async Task HandleChallengeAsync(AuthenticationProperties properties) {

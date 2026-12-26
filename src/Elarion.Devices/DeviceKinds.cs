@@ -53,6 +53,11 @@ internal sealed class DeviceKinds {
         return _limits.ContainsKey(kind);
     }
 
+    /// <summary>For how long a device of the kind may be silent; null when it has no limit.</summary>
+    public TimeSpan? OfflineAfter(string kind) {
+        return _limits.TryGetValue(kind, out var limit) ? limit : null;
+    }
+
     /// <summary>Whether a device is there (ADR-0270): the mark in its row decides, never the clock of the one who asks.</summary>
     public DevicePresence PresenceOf(DeviceEntry device) {
         if (device.State != DeviceState.Active || device.Status is not { } status || !_limits.ContainsKey(device.Kind))

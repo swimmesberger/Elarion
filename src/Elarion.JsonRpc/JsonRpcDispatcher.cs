@@ -14,13 +14,15 @@ namespace Elarion.JsonRpc;
 /// bus). It owns the JSON-RPC concerns — envelope validation, JSON param deserialization, <see cref="Result{T}"/> →
 /// <see cref="RpcError"/> mapping, and OpenTelemetry spans (per the
 /// <see href="https://opentelemetry.io/docs/specs/semconv/rpc/json-rpc/">JSON-RPC semantic conventions</see>) —
-/// and serves only the operations flagged <see cref="OperationTransports.Rpc"/>. Routing and handler invocation
-/// (the full decorator pipeline) live in the shared registry, so MCP and other transports reuse the same routes.
+/// and serves only the operations of its transport, <see cref="OperationTransports.Rpc"/> unless a host
+/// says otherwise. Routing and handler invocation (the full decorator pipeline) live in the shared registry, so MCP and
+/// other transports reuse the same routes.
 /// </summary>
 public sealed class JsonRpcDispatcher {
     private readonly OperationDispatcher _registry;
     private readonly JsonSerializerOptions _jsonOptions;
     private readonly ILogger<JsonRpcDispatcher>? _logger;
+    private readonly OperationTransports _transport;
 
     /// <summary>
     /// Initializes a dispatcher over its own fresh <see cref="OperationDispatcher"/> — for manual wiring or tests.
@@ -31,9 +33,18 @@ public sealed class JsonRpcDispatcher {
     }
 
     /// <summary>Initializes a dispatcher over a shared <see cref="OperationDispatcher"/> (the host path).</summary>
+    /// <param name="registry">The operations.</param>
+    /// <param name="jsonOptions">The JSON of parameters and results.</param>
+    /// <param name="logger">The log.</param>
+    /// <param name="transport">
+    /// The transport whose operations are served: <see cref="OperationTransports.Connection"/> for a dispatcher behind a
+    /// socket.
+    /// </param>
     public JsonRpcDispatcher(
-        OperationDispatcher registry, JsonSerializerOptions jsonOptions, ILogger<JsonRpcDispatcher>? logger = null) {
+        OperationDispatcher registry, JsonSerializerOptions jsonOptions, ILogger<JsonRpcDispatcher>? logger = null,
+        OperationTransports transport = OperationTransports.Rpc) {
         ArgumentNullException.ThrowIfNull(registry);
+        _transport = transport;
         _registry = registry;
         _jsonOptions = jsonOptions;
         _logger = logger;
@@ -101,7 +112,7 @@ public sealed class JsonRpcDispatcher {
             return JsonRpcResponse.InvalidRequest(request);
         }
 
-        if (!_registry.TryGetRoute(request.Method, OperationTransports.Rpc, out var route)) {
+        if (!_registry.TryGetRoute(request.Method, _transport, out var route)) {
             using var unregisteredMethodActivity = StartRequestActivity(request, "_unregistered");
             RecordError(unregisteredMethodActivity, "_unregistered", "-32601", "Method not found", "method-not-found",
                 startTimestamp);
@@ -250,11 +261,11 @@ public sealed class JsonRpcDispatcher {
 
     /// <summary>Returns the JSON-RPC-exposed method names (for diagnostics/schema export).</summary>
     public IReadOnlyCollection<string> MethodNames =>
-        _registry.RoutesFor(OperationTransports.Rpc).Select(static route => route.Name).ToArray();
+        _registry.RoutesFor(_transport).Select(static route => route.Name).ToArray();
 
     /// <summary>Returns the request type for a given JSON-RPC method name (for schema export).</summary>
     public Type? GetRequestType(string methodName) {
-        return _registry.TryGetRoute(methodName, OperationTransports.Rpc, out var route) ? route.RequestType : null;
+        return _registry.TryGetRoute(methodName, _transport, out var route) ? route.RequestType : null;
     }
 
     /// <summary>
@@ -264,7 +275,7 @@ public sealed class JsonRpcDispatcher {
     public IReadOnlyList<(string MethodName, Type RequestType, Type ResponseType, bool Idempotent,
             IReadOnlyList<ErrorContract> Errors)>
         GetRegisteredMethods() {
-        return _registry.RoutesFor(OperationTransports.Rpc)
+        return _registry.RoutesFor(_transport)
             .OrderBy(static route => route.Name, StringComparer.Ordinal)
             .Select(static route => (route.Name, route.RequestType, route.ResponseType, route.Idempotent,
                 route.Errors ?? (IReadOnlyList<ErrorContract>)[]))
@@ -276,7 +287,7 @@ public sealed class JsonRpcDispatcher {
     /// full metadata. Used by schema export.
     /// </summary>
     public IReadOnlyList<OperationRoute> GetRegisteredRoutes() {
-        return _registry.RoutesFor(OperationTransports.Rpc)
+        return _registry.RoutesFor(_transport)
             .OrderBy(static route => route.Name, StringComparer.Ordinal)
             .ToList();
     }
