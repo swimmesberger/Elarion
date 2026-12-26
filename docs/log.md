@@ -2,6 +2,7 @@
 
 ## 2026-12-26
 
+* **Update**: [Devices](capabilities/devices.mdx) describes the configuration and the commands of a device, and how one that polls or stays connected is told; the attribute, diagnostic and package pages follow
 * **Creation**: [spec 0121](../specs/0121-device-protocol.md) with its plan and [ADR-0280](decisions/0280-a-device-is-told-by-rows-over-one-address.md): device configuration, commands, the device protocol and a .NET client, slice 4 of [Devices](devices.md). [Consolidation](consolidation.md) says why `Elarion.Devices.PostgreSql` no longer stands apart.
 * **Update**: [plan 0120](../specs/0120-device-registry.plan.md) says how the module Devices refuses devices (a policy, which client events can now require too) and a host without a store
 * **Update**: [Devices](capabilities/devices.mdx) describes device kinds, reports, presence, history and finding devices (spec 0120, first pull request); [ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md) is what it rests on.

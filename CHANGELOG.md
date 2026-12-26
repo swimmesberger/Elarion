@@ -66,6 +66,17 @@ minor releases may include breaking changes.
   whatever it is granted. A host that references the package has the module now, and does not start without a device store:
   register one, or name `Devices` in `[assembly: SwitchableModules(…)]` and set `Modules:Devices:Enabled` to `false`.
   The enums `DeviceState`, `DevicePresence`, `DeviceHistorySource` and `DeviceCredentialKind` are written to JSON by name.
+- **A device is told its configuration and its commands** (`Elarion.Devices`, spec 0121, ADR-0280). A kind that implements
+  `IConfiguredBy<TSource>` has a configuration, whose content the application answers and Elarion does not store;
+  `IDeviceConfigurations.ChangedAsync` raises the version wanted in the caller's unit of work, and the state says what the device
+  applied or why it could not. `[DeviceCommand("water")]` declares a command with typed arguments and result.
+  `IDeviceCommands.SendAsync` stores one in the caller's unit of work, a device gets them one at a time and in order, each expires,
+  and `DeviceCommandEnded` is published once. A device that polls asks with `IDevices.TakeOpenWorkAsync`; one that is connected is
+  told through `IDeviceLinks` on whichever node, and has one link in the whole application. New operations `devices.commands.list`
+  and `devices.commands.cancel`, both in the permission set `devices:operate` and the first in `devices:read`; `devices.get` shows
+  the state of the configuration. `State` and `Presence` of the client event `devices.changed` are absent when only the
+  configuration or a command changed. The tables come with the migration stream `Elarion.Devices.Work` and version 5 of
+  `Elarion.Devices`. New diagnostic `ELDEV002`.
 - **A client event can require a policy** (`Elarion.ClientEvents`, `Elarion.Generators`): `[RequirePolicy("…")]` on an
   `IClientEvent` contract, or `RequirePolicy("…")` on the topic options, is checked when a client subscribes, together with
   the permissions and roles. It had no effect on a contract before.

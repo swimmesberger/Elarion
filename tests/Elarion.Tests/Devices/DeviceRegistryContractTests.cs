@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AwesomeAssertions;
+using Elarion.Abstractions;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
 using Elarion.Devices;
@@ -503,7 +505,24 @@ internal static class DeviceKindsUnderTest {
     /// <summary>A kind whose devices may be silent for three minutes.</summary>
     public const string Limited = "test.limited";
 
+    /// <summary>A kind with a configuration, which <see cref="ValveSettingsSource"/> answers, and with commands.</summary>
+    public const string Configured = "test.configured";
+
     public static IServiceCollection Add(IServiceCollection services) {
+        services.AddSingleton(new DeviceKindDescriptor {
+            Name = Configured, Type = typeof(OtherState), StatusType = typeof(ValveState),
+            Configuration = DeviceConfigurationDescriptor.For<ValveSettingsSource, ValveSettings>()
+        });
+        services.AddScoped<ValveSettingsSource>();
+        services.AddSingleton<ValveContents>();
+        services.AddSingleton(new DeviceCommandDescriptor {
+            Name = "open", Kind = Configured, Type = typeof(OpenValve), Expires = TimeSpan.FromMinutes(2),
+            RunsFor = TimeSpan.FromMinutes(10)
+        });
+        services.AddSingleton(new DeviceCommandDescriptor {
+            Name = "blink", Kind = Configured, Type = typeof(Blink), Expires = TimeSpan.FromMinutes(2),
+            RunsFor = TimeSpan.FromMinutes(10), Replace = true
+        });
         services.AddSingleton(new DeviceKindDescriptor {
             Name = Limited, Type = typeof(ValveState), StatusType = typeof(ValveState), OfflineAfter = TimeSpan.FromMinutes(3)
         });
@@ -522,8 +541,52 @@ internal sealed record OtherState {
     public int Level { get; init; }
 }
 
+internal sealed record ValveSettings {
+    public required string Text { get; init; }
+}
+
+internal sealed record OpenValve : IDeviceCommand<OtherState, ValveOpened> {
+    public int Percent { get; init; }
+
+    public string? Note { get; init; }
+}
+
+internal sealed record ValveOpened {
+    public required int Percent { get; init; }
+}
+
+internal sealed record Blink : IDeviceCommand<OtherState>;
+
+/// <summary>What <see cref="ValveSettingsSource"/> answers, by the id of the device: "on" unless a test sets it.</summary>
+internal sealed class ValveContents {
+    private readonly ConcurrentDictionary<string, Func<IServiceProvider, Result<ValveSettings>>> _answers = new();
+
+    public void Set(string deviceId, Func<IServiceProvider, Result<ValveSettings>> answer) {
+        _answers[deviceId] = answer;
+    }
+
+    public void Set(string deviceId, string text) {
+        Set(deviceId, _ => new ValveSettings { Text = text });
+    }
+
+    public Result<ValveSettings> Get(IServiceProvider services, string deviceId) {
+        return _answers.TryGetValue(deviceId, out var answer) ? answer(services) : new ValveSettings { Text = "on" };
+    }
+}
+
+internal sealed class ValveSettingsSource(ValveContents contents, IServiceProvider services)
+    : IDeviceConfigurationSource<ValveSettings> {
+    public ValueTask<Result<ValveSettings>> GetAsync(DeviceIdentity device, CancellationToken ct) {
+        return ValueTask.FromResult(contents.Get(services, device.Id));
+    }
+}
+
 [JsonSerializable(typeof(ValveState))]
 [JsonSerializable(typeof(OtherState))]
+[JsonSerializable(typeof(ValveSettings))]
+[JsonSerializable(typeof(OpenValve))]
+[JsonSerializable(typeof(ValveOpened))]
+[JsonSerializable(typeof(Blink))]
 internal sealed partial class DeviceTestJsonContext : JsonSerializerContext;
 
 /// <summary>A node's presence loop, one tick after the other by the test's clock.</summary>

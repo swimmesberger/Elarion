@@ -5,7 +5,8 @@ namespace Elarion.Devices.Operations;
 
 /// <summary>
 /// The client event <c>devices.changed</c> (spec 0120, FR-039): a device was created or refused a chip, or changed its name,
-/// kind, state, presence, versions or status. A page that shows the device reads it again; one that lists devices reads its
+/// kind, state, presence, versions or status, its configuration was applied or failed, or a command of it was sent or changed
+/// its state (spec 0121, FR-041). A page that shows the device reads it again; one that lists devices reads its
 /// list again.
 /// </summary>
 /// <remarks>
@@ -33,10 +34,10 @@ public sealed record DeviceChanged : IClientEvent {
     /// <summary>The device's id; <see langword="null"/> on an event that tells to read again.</summary>
     public string? Id { get; init; }
 
-    /// <summary>Its state now; <see langword="null"/> on an event that tells to read again.</summary>
+    /// <summary>Its state now; <see langword="null"/> when its configuration or a command changed, or to read again.</summary>
     public DeviceState? State { get; init; }
 
-    /// <summary>Its presence now; <see langword="null"/> on an event that tells to read again.</summary>
+    /// <summary>Its presence now; <see langword="null"/> when its configuration or a command changed, or to read again.</summary>
     public DevicePresence? Presence { get; init; }
 
     /// <summary>

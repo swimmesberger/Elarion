@@ -34,6 +34,8 @@ public sealed class DeviceKindGenerator : IIncrementalGenerator {
         string Namespace,
         string TypeFqn,
         string StatusFqn,
+        string? SourceFqn,
+        string? ConfigurationFqn,
         long? OfflineAfterTicks,
         LocationInfo Location);
 
@@ -91,8 +93,10 @@ public sealed class DeviceKindGenerator : IIncrementalGenerator {
         var contracts = type.AllInterfaces
             .Where(static contract => IsKindInterface(contract))
             .ToList();
+        var configured = type.AllInterfaces.Where(static contract => IsConfiguredBy(contract)).ToList();
+        var configuration = configured.Count == 1 ? ConfigurationOf(configured[0]) : null;
         var limit = offlineAfter is null ? null : HandlerRegistrationGenerator.ParseDuration(offlineAfter.Trim());
-        var problem = NameProblem(name) ?? TypeProblem(type, contracts.Count) ?? LimitProblem(offlineAfter, limit);
+        var problem = NameProblem(name) ?? TypeProblem(type, contracts.Count) ?? SourceProblem(configured) ?? LimitProblem(offlineAfter, limit);
         if (problem is not null)
             return new KindResult(null,
                 ImmutableArray.Create(DiagnosticInfo.Create(InvalidDeviceKind, location, name ?? type.Name, problem)));
@@ -102,6 +106,10 @@ public sealed class DeviceKindGenerator : IIncrementalGenerator {
             type.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() : string.Empty,
             type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             contracts[0].TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+            configuration is null
+                ? null
+                : configured[0].TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+            configuration?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             limit?.Ticks,
             LocationInfo.From(location)), EquatableArray<DiagnosticInfo>.Empty);
     }
@@ -111,10 +119,49 @@ public sealed class DeviceKindGenerator : IIncrementalGenerator {
                && contract.ContainingNamespace.ToDisplayString() == "Elarion.Devices";
     }
 
-    // The form of spec 0111 FR-002, which DeviceService checks at run time.
+    internal static bool IsConfiguredBy(INamedTypeSymbol contract) {
+        return contract is { Name: "IConfiguredBy", Arity: 1, ContainingType: null }
+               && contract.ContainingNamespace.ToDisplayString() == "Elarion.Devices";
+    }
+
+    /// <summary>The type of the content the source of an <c>IConfiguredBy</c> answers; null when it cannot be used.</summary>
+    internal static ITypeSymbol? ConfigurationOf(INamedTypeSymbol configuredBy) {
+        if (configuredBy.TypeArguments[0] is not INamedTypeSymbol source) return null;
+        var answers = source.AllInterfaces
+            .Where(static contract => contract is { Name: "IDeviceConfigurationSource", Arity: 1, ContainingType: null }
+                                      && contract.ContainingNamespace.ToDisplayString() == "Elarion.Devices").ToList();
+        return answers.Count == 1 ? answers[0].TypeArguments[0] : null;
+    }
+
+    private static string? SourceProblem(IReadOnlyList<INamedTypeSymbol> configured) {
+        if (configured.Count == 0) return null;
+        if (configured.Count > 1) return "its class implements IConfiguredBy<TSource> more than once; a kind has one configuration";
+        var source = configured[0].TypeArguments[0];
+        if (ConfigurationOf(configured[0]) is null)
+            return $"{source.Name} does not implement IDeviceConfigurationSource<TConfiguration> once, which says the type of the "
+                   + "configuration";
+        return source is INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } type && IsNameable(type)
+            ? null
+            : $"{source.Name} is not a class the generated registration can create; make it public or internal and not abstract";
+    }
+
+    /// <summary>Whether <paramref name="name"/> has the form of spec 0111 FR-002, which <c>DeviceService</c> checks at run time.</summary>
+    internal static bool IsName(string? name) {
+        return name is { Length: > 0 and <= 64 } && name[0] is >= 'a' and <= 'z'
+               && name.All(static c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '.');
+    }
+
+    /// <summary>Whether generated code of the assembly can name the type.</summary>
+    internal static bool IsNameable(INamedTypeSymbol type) {
+        for (var current = type; current is not null; current = current.ContainingType)
+            if (current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal
+                or Accessibility.ProtectedOrInternal))
+                return false;
+        return true;
+    }
+
     private static string? NameProblem(string? name) {
-        if (name is null || name.Length == 0 || name.Length > 64 || name[0] < 'a' || name[0] > 'z'
-            || name.Any(static c => !(c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '.')))
+        if (!IsName(name))
             return "a kind is 1 to 64 lowercase letters, digits, '-' and '.', starting with a letter";
 
         return null;
@@ -123,10 +170,8 @@ public sealed class DeviceKindGenerator : IIncrementalGenerator {
     private static string? TypeProblem(INamedTypeSymbol type, int contracts) {
         if (type.TypeKind != TypeKind.Class || type.TypeParameters.Length > 0) return "it is not on a class without type parameters";
 
-        for (var current = type; current is not null; current = current.ContainingType)
-            if (current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal
-                or Accessibility.ProtectedOrInternal))
-                return "its class is private or protected; make it public or internal, so the generated registration can name it";
+        if (!IsNameable(type))
+            return "its class is private or protected; make it public or internal, so the generated registration can name it";
 
         return contracts switch {
             0 => "its class does not implement IDeviceKind<TStatus>, which says the type of its status",
@@ -219,7 +264,13 @@ public sealed class DeviceKindGenerator : IIncrementalGenerator {
             if (kind.OfflineAfterTicks is { } ticks)
                 sb.AppendLine(
                     $"            OfflineAfter = new global::System.TimeSpan({ticks.ToString(System.Globalization.CultureInfo.InvariantCulture)}L),");
+            if (kind.SourceFqn is not null)
+                sb.AppendLine(
+                    $"            Configuration = global::Elarion.Devices.DeviceConfigurationDescriptor.For<{kind.SourceFqn}, {kind.ConfigurationFqn}>(),");
             sb.AppendLine("        });");
+            if (kind.SourceFqn is not null)
+                sb.AppendLine(
+                    $"        global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddScoped<{kind.SourceFqn}>(services);");
         }
 
         sb.AppendLine("        return services;");

@@ -16,14 +16,14 @@ sources:
 Elarion can pair a device and keep a connection open. Everything between the two is left to the application: which
 devices exist, whether one is alive, what it should be configured to, whether it did what it was told, how it gets new
 firmware. This page is the plan for closing that gap. Each decision becomes an ADR and each
-slice of section 9 a spec before code is written. Slices 1 to 3 are built, nothing else is:
+slice of section 9 a spec before code is written. Slices 1 to 3 are built, and of slice 4 the configuration and the commands:
 [spec 0110](../specs/0110-controlled-connections.md) with
 [ADR-0268](decisions/0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md), and
 [spec 0111](../specs/0111-device-identity.md) with
 [ADR-0269](decisions/0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md). Where they say more than sections 3 and
 4, they win, and [the published page](capabilities/devices.mdx) says how devices are used today. Slice 3 is
 [spec 0120](../specs/0120-device-registry.md) with
-[ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md). Slice 4 is specified:
+[ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md). Slice 4 is
 [spec 0121](../specs/0121-device-protocol.md) with
 [ADR-0280](decisions/0280-a-device-is-told-by-rows-over-one-address.md).
 
@@ -43,11 +43,11 @@ public sealed record OpenValve(int Seconds) : IDeviceCommand<Valve, OpenValveRes
 
 // In a handler: the plan, the new configuration version and the command commit together, or not at all.
 await db.UpdateAsync(plan, ct);
-await devices.ConfigurationChangedAsync(plan.DeviceId, ct);
-await devices.SendAsync(plan.DeviceId, new OpenValve(Seconds: 30), ct);
+await configurations.ChangedAsync(plan.DeviceId, ct);
+await commands.SendAsync(plan.DeviceId, new OpenValve(Seconds: 30), cancellationToken: ct);
 ```
 
-The names in the examples are proposals; the specs settle them.
+The names in the examples of what is not built are proposals; the specs settle them.
 
 ## 1. Why
 
@@ -183,11 +183,11 @@ asked for:
 
 ```csharp
 public sealed class ValveConfigSource(ISqlSession db) : IDeviceConfigurationSource<ValveConfig> {
-    public ValueTask<Result<ValveConfig>> GetAsync(DeviceId device, CancellationToken ct) { … }
+    public ValueTask<Result<ValveConfig>> GetAsync(DeviceIdentity device, CancellationToken ct) { … }
 }
 ```
 
-`ConfigurationChangedAsync` raises the wanted version in the caller's unit of work. Elarion reads the version first and
+`IDeviceConfigurations.ChangedAsync` raises the wanted version in the caller's unit of work. Elarion reads the version first and
 the content after it, so the content is never older than its version, and sends one configuration at a time per device,
 so an old one never arrives last. The device compares the version in its hello, ignores a lower one, and reports what it
 applied. Storing the content in Elarion was rejected: it would copy the application's data, and put WLAN passwords into

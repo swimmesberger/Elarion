@@ -200,7 +200,8 @@ Existing hosts:
 
 - SC-001: An application with devices has no message format, no connection code and no table of pending wishes.
 - SC-002: A command to a connected device costs at most four statements beyond the caller's own, and an idle fleet of 1,000
-  links at most two statements per node and 30 seconds besides those of spec 0120.
+  links at most three statements per node and 30 seconds, for each store, besides those of spec 0120: the numbers of its links,
+  what is open for them, and the commands whose time is over.
 - SC-003: One node holds 5,000 links in the measurement of the plan, and answers all of them after a restart within two
   minutes.
 - SC-004: The firmware side of the protocol needs one stored number, one stored id with its outcome, and no response of its own

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Serialization;
+using Elarion.AmbientTenant;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Devices;
@@ -32,6 +33,10 @@ internal sealed partial class DeviceService {
         if (device is null) return DeviceErrors.NotFound;
         if (device.State != DeviceState.Active) return DeviceErrors.State(device.State);
 
+        var status = await work.LockStatusAsync(deviceId, cancellationToken).ConfigureAwait(false);
+        // Under the lock of the device, so that nothing of an older link is written after something of a newer one.
+        if (report.Link < status.Link) return DeviceErrors.LinkReplaced;
+
         contacts.Heard(deviceId);
         string? document = null;
         if (report.Status is { } reported) {
@@ -40,7 +45,6 @@ internal sealed partial class DeviceService {
         }
 
         var now = Now();
-        var status = await work.LockStatusAsync(deviceId, cancellationToken).ConfigureAwait(false);
         var drafts = new List<DeviceHistoryDraft>();
         if (report.Uptime is { } uptime) {
             var started = now - uptime;
@@ -53,6 +57,9 @@ internal sealed partial class DeviceService {
             status = status with { StartedAt = started, UptimeAt = now };
         }
 
+        using var inTenant = TenantLabel.Enter(services, device.TenantId);
+        if (await ReportConfigurationAsync(device, report.Configuration, now, cancellationToken).ConfigureAwait(false) is { } failure)
+            await work.AddHistoryAsync([failure], cancellationToken).ConfigureAwait(false);
         drafts.AddRange(await NewEntriesAsync(work, deviceId, report.Entries, now, cancellationToken).ConfigureAwait(false));
         var dropped = drafts.Count == 0
             ? 0
@@ -69,8 +76,56 @@ internal sealed partial class DeviceService {
                                  || reportedNow.HardwareModel != status.HardwareModel
                                  || reportedNow.ProtocolVersion != status.ProtocolVersion)
             work.Announce(DeviceChange.Of(device with { Status = reportedNow }, kinds));
+        await ReportCommandAsync(device, report.Command, now, cancellationToken).ConfigureAwait(false);
+        // Last: where the versions and commands are committed apart, a crash in between repeats this part and not theirs.
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new DeviceReportReceipt { DroppedEntries = dropped };
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<Result<DeviceOpenWork>> TakeOpenWorkAsync(string deviceId, bool started = false,
+        CancellationToken cancellationToken = default) {
+        ArgumentException.ThrowIfNullOrEmpty(deviceId);
+        var device = await store.FindAsync(deviceId, cancellationToken).ConfigureAwait(false);
+        if (device is null || !IsCallers(device)) return DeviceErrors.NotFound;
+        if (device.State != DeviceState.Active) return DeviceErrors.State(device.State);
+
+        using var inTenant = TenantLabel.Enter(services, device.TenantId);
+        long? known = null;
+        if (started && openWork.Serves(device.TenantId))
+            known = (await openWork.FindConfigurationAsync(deviceId, cancellationToken).ConfigureAwait(false)).Applied ?? 0;
+        return (await reader.ReadAsync(device.ToIdentity(), known, null, cancellationToken).ConfigureAwait(false)).Work;
+    }
+
+    // Answers the history entry of a version that failed anew.
+    private async ValueTask<DeviceHistoryDraft?> ReportConfigurationAsync(DeviceEntry device,
+        DeviceConfigurationReport? report, DateTimeOffset now, CancellationToken cancellationToken) {
+        if (report is null || kinds.Find(device.Kind)?.Configuration is null || !openWork.Serves(device.TenantId)) return null;
+
+        // Reports of a device come one after the other, under its lock, so only the version wanted can change in between.
+        var before = await openWork.FindConfigurationAsync(device.Id, cancellationToken).ConfigureAwait(false);
+        var after = before.After(report, now);
+        if (after == before) return null;
+
+        await openWork.PutConfigurationAsync(after, device.TenantId, cancellationToken).ConfigureAwait(false);
+        if (after.Failed is not { } failed || failed == before.Failed) return null;
+        var message = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{failed}: {report.Error}");
+        return new DeviceHistoryDraft {
+            DeviceId = device.Id, Kind = DeviceHistoryKinds.ConfigurationFailed, At = now,
+            Message = message.Length > DeviceReportEntry.MaxMessageLength ? message[..DeviceReportEntry.MaxMessageLength] : message
+        };
+    }
+
+    private async ValueTask ReportCommandAsync(DeviceEntry device, DeviceCommandReport? report, DateTimeOffset now,
+        CancellationToken cancellationToken) {
+        if (report is null || !openWork.Serves(device.TenantId)) return;
+        if (report.State == DeviceCommandState.Running)
+            await openWork.MarkRunningAsync(report.Id, device.Id, now, cancellationToken).ConfigureAwait(false);
+        else
+            await openWork.EndCommandAsync(report.Id, device.Id, report.State,
+                report.State == DeviceCommandState.Succeeded ? report.Result?.GetRawText() : null,
+                report.State == DeviceCommandState.Failed ? report.Error : null, now, false, cancellationToken)
+                .ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -181,6 +236,20 @@ internal sealed partial class DeviceService {
             return DeviceErrors.ReportInvalid("The restart reason of a device report is at most 200 characters.");
         if (report.Uptime is { } uptime && (uptime < TimeSpan.Zero || uptime > LongestUptime))
             return DeviceErrors.ReportInvalid("The uptime of a device report is not negative and at most 100 years.");
+
+        if (report.Configuration is { } configuration && (configuration.Applied < 0 || configuration.Failed < 1
+                                                          || !Fits(configuration.Error, DeviceConfigurationLimits.MaxErrorLength)))
+            return DeviceErrors.ReportInvalid(
+                "A configuration version is not negative, one that failed is at least 1, and its error at most 500 characters.");
+        if (report.Command is { } command) {
+            if (command.State is not (DeviceCommandState.Running or DeviceCommandState.Succeeded or DeviceCommandState.Failed))
+                return DeviceErrors.ReportInvalid("A device reports a command as Running, Succeeded or Failed.");
+            if (!Fits(command.Error, DeviceCommandLimits.MaxErrorLength))
+                return DeviceErrors.ReportInvalid("The error of a command is at most 500 characters.");
+            if (command.Result is { } result && (result.ValueKind == JsonValueKind.Undefined
+                                                 || Encoding.UTF8.GetByteCount(result.GetRawText()) > DeviceCommandLimits.MaxBytes))
+                return DeviceErrors.ReportInvalid("The result of a command is JSON of at most 16 KB.");
+        }
 
         foreach (var entry in report.Entries) {
             if (!IsKind(entry.Kind))

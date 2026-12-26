@@ -28,6 +28,12 @@ internal sealed class InMemoryDeviceStore(DeviceKinds kinds, DeviceChangeFeed fe
         return Find(deviceId);
     }
 
+    public async ValueTask<IReadOnlyCollection<DeviceEntry>> FindManyAsync(IReadOnlyCollection<string> deviceIds,
+        CancellationToken cancellationToken) {
+        await using var work = await BeginAsync(cancellationToken).ConfigureAwait(false);
+        return deviceIds.Select(Find).OfType<DeviceEntry>().ToArray();
+    }
+
     public async ValueTask<IReadOnlyList<DeviceEntry>> ListAsync(DeviceQuery query, string? tenant, int limit,
         CancellationToken cancellationToken) {
         await using var work = await BeginAsync(cancellationToken).ConfigureAwait(false);
@@ -135,6 +141,17 @@ internal sealed class InMemoryDeviceStore(DeviceKinds kinds, DeviceChangeFeed fe
         return _devices.TryGetValue(deviceId, out var device)
             ? device with { Status = _statuses.GetValueOrDefault(deviceId) }
             : null;
+    }
+
+    /// <summary>Counts a new link of a device that exists (spec 0121, FR-032).</summary>
+    public async ValueTask<long> NextLinkAsync(string deviceId, CancellationToken cancellationToken) {
+        await using var work = await BeginAsync(cancellationToken).ConfigureAwait(false);
+        if (Find(deviceId) is null)
+            throw new InvalidOperationException($"The device '{deviceId}' does not exist, so it has no link.");
+        var status = StatusOf(deviceId);
+        _statuses[deviceId] = status with { Link = status.Link + 1 };
+        await work.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return status.Link + 1;
     }
 
     private DeviceStatusEntry StatusOf(string deviceId) {

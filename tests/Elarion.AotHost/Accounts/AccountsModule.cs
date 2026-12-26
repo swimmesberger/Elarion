@@ -123,7 +123,60 @@ public sealed class DisableServiceAccount(IServiceAccounts accounts)
 
 /// <summary>The devices of this host. The smoke test does not wait for the limit; it marks its device itself.</summary>
 [DeviceKind("greenhouse.valve", OfflineAfter = "3m")]
-public sealed class Valve : IDeviceKind<ValveStatus>;
+public sealed class Valve : IDeviceKind<ValveStatus>, IConfiguredBy<ValveSettingsSource>;
+
+/// <summary>What a valve is set to.</summary>
+public sealed record ValveSettings(int WateringSeconds);
+
+/// <summary>Answers the settings of a valve.</summary>
+public sealed class ValveSettingsSource : IDeviceConfigurationSource<ValveSettings> {
+    public ValueTask<Result<ValveSettings>> GetAsync(DeviceIdentity device, CancellationToken ct) {
+        return ValueTask.FromResult<Result<ValveSettings>>(new ValveSettings(90));
+    }
+}
+
+/// <summary>Lets a valve water.</summary>
+[DeviceCommand("water", Expires = "10m")]
+public sealed record Water(int Seconds) : IDeviceCommand<Valve, Watered>;
+
+/// <summary>What a watering came to.</summary>
+public sealed record Watered(double Litres);
+
+/// <summary>Sends a valve the command to water.</summary>
+[Operation("accounts.waterDevice")]
+[HttpEndpoint("devices/water")]
+public sealed class WaterDevice(IDeviceCommands commands) : IHandler<WaterDevice.Command, Result<Guid>> {
+    public sealed record Command(string Id, int Seconds) : ICommand;
+
+    public async ValueTask<Result<Guid>> HandleAsync(Command command, CancellationToken ct) {
+        return await commands.SendAsync(command.Id, new Water(command.Seconds), cancellationToken: ct);
+    }
+}
+
+/// <summary>A device says what became of the last things it was told, and asks what is open.</summary>
+[Operation("accounts.askDevice")]
+[HttpEndpoint("devices/ask")]
+public sealed class AskDevice(IDevices devices, ICurrentUser user) : IHandler<AskDevice.Command, Result<DeviceOpenWork>> {
+    public sealed record Command(DeviceConfigurationReport? Configuration, DeviceCommandReport? Outcome) : ICommand;
+
+    public async ValueTask<Result<DeviceOpenWork>> HandleAsync(Command command, CancellationToken ct) {
+        var id = user.GetDeviceId()!;
+        var receipt = await devices.ReportAsync(id,
+            new DeviceReport { Configuration = command.Configuration, Command = command.Outcome }, ct);
+        return receipt.IsSuccess ? await devices.TakeOpenWorkAsync(id, cancellationToken: ct) : receipt.Error;
+    }
+}
+
+/// <summary>How much a watering came to, in the type its command declares.</summary>
+[Operation("accounts.watered")]
+[HttpEndpoint("devices/watered")]
+public sealed class ReadWatering(IDeviceCommands commands) : IHandler<ReadWatering.Query, Result<Watered>> {
+    public sealed record Query(Guid Command) : IQuery;
+
+    public ValueTask<Result<Watered>> HandleAsync(Query query, CancellationToken ct) {
+        return commands.GetResultAsync<Watered>(query.Command, ct);
+    }
+}
 
 /// <summary>How a valve is.</summary>
 public sealed record ValveStatus(bool Open, double Battery);

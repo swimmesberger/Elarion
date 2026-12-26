@@ -11,7 +11,7 @@ namespace Elarion.Devices.PostgreSql;
 /// The notice names the device and says nothing else: what became of it is read from its row, so a notice too many costs one
 /// read, and a rollback to a savepoint drops none. The event says what became of the device, so such a rollback drops it.
 /// </remarks>
-internal sealed class DeviceChangeNotice(DeviceChangeFeed feed, ISqlHints? hints = null) : ISqlSessionParticipant {
+internal class DeviceChangeNotice(DeviceChangeFeed feed, ISqlHints? hints = null) : ISqlSessionParticipant {
     /// <summary>The channel of the notices.</summary>
     public const string Channel = "elarion_devices";
 
@@ -42,8 +42,12 @@ internal sealed class DeviceChangeNotice(DeviceChangeFeed feed, ISqlHints? hints
 
     /// <summary>Sends the notices now: the changes are committed.</summary>
     public void Send(IEnumerable<string> deviceIds) {
-        if (hints is null) return;
-        foreach (var deviceId in deviceIds) hints.Send(Channel, deviceId);
+        foreach (var deviceId in deviceIds) Send(deviceId);
+    }
+
+    /// <summary>Sends one notice.</summary>
+    protected virtual void Send(string deviceId) {
+        hints?.Send(Channel, deviceId);
     }
 
     /// <inheritdoc />
@@ -99,5 +103,21 @@ internal sealed class DeviceChangeNotice(DeviceChangeFeed feed, ISqlHints? hints
         _changed.Clear();
         _announced.Clear();
         _savepoints.Clear();
+    }
+}
+
+/// <summary>
+/// The same for the configuration and the commands of a device, on the session of the store they are in: it wakes the link of
+/// the device, on whichever node it is.
+/// </summary>
+internal sealed class DeviceOpenWorkNotice(DeviceChangeFeed feed, DeviceLinkWakes wakes, ISqlHints? hints = null)
+    : DeviceChangeNotice(feed, hints) {
+    private readonly ISqlHints? _hints = hints;
+
+    /// <inheritdoc />
+    protected override void Send(string deviceId) {
+        // A hint reaches this node as well.
+        if (_hints is null) wakes.Wake(deviceId);
+        else _hints.Send(DeviceLinks.Channel, DeviceLinks.WakeHint(deviceId));
     }
 }

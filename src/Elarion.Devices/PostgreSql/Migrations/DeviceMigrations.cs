@@ -208,3 +208,20 @@ internal sealed class DeviceStatusTablesMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+/// <summary>Version 5 of the device stream (spec 0121, ADR-0280): the number of a device's newest link.</summary>
+internal sealed class DeviceLinkNumberMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "5";
+
+    /// <inheritdoc />
+    public string Description => "Add the number of the newest device link";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion device store");
+        return context.ExecuteSqlAsync(
+            "ALTER TABLE elarion_device_status ADD COLUMN link bigint NOT NULL DEFAULT 0;", cancellationToken);
+    }
+}

@@ -69,6 +69,11 @@ public static class DeviceHistoryKinds {
     /// <summary>The device reported a new start; the message is its reason.</summary>
     public const string Restarted = "restarted";
 
+    /// <summary>
+    /// The device could not apply a version of its configuration; the message is the version and the device's error.
+    /// </summary>
+    public const string ConfigurationFailed = "configuration.failed";
+
     /// <summary>The device sent more entries than are kept; at most once an hour.</summary>
     public const string EntriesDropped = "entries.dropped";
 }

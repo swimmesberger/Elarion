@@ -60,15 +60,21 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
             .Should().Equal(("Elarion.Devices", "1", MigrationOutcome.Applied),
                 ("Elarion.Devices", "2", MigrationOutcome.Applied),
                 ("Elarion.Devices", "3", MigrationOutcome.Applied),
-                ("Elarion.Devices", "4", MigrationOutcome.Applied));
+                ("Elarion.Devices", "4", MigrationOutcome.Applied),
+                ("Elarion.Devices", "5", MigrationOutcome.Applied),
+                ("Elarion.Devices.Work", "1", MigrationOutcome.Applied));
         (await ScalarAsync<long>(connectionString,
                 "SELECT count(*) FROM information_schema.tables "
                 + "WHERE table_name IN ('elarion_devices', 'elarion_device_keys', 'elarion_device_pairing_codes', "
-                + "'elarion_device_status', 'elarion_device_history')"))
-            .Should().Be(5);
+                + "'elarion_device_status', 'elarion_device_history', 'elarion_device_configurations', "
+                + "'elarion_device_commands')"))
+            .Should().Be(7);
         (await ScalarAsync<string>(connectionString,
                 "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_devices_schema_history"))
-            .Should().Be("1,2,3,4");
+            .Should().Be("1,2,3,4,5");
+        (await ScalarAsync<string>(connectionString,
+                "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_device_work_schema_history"))
+            .Should().Be("1");
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_schema_history")).Should().Be(0);
     }
 
@@ -112,7 +118,7 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
         }
 
         await using var host = BuildHost(connectionString);
-        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(4);
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(6);
 
         // No second copy of an index the EF Core model created, and the one version 3 adds.
         (await ScalarAsync<long>(connectionString,
@@ -137,7 +143,7 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
         await IssueAsAnOlderNodeAsync(connectionString, "PENDING2", "waiting");
         await IssueAsAnOlderNodeAsync(connectionString, "ROTATE22", "meter-1");
         await using var host = BuildHost(connectionString, protector);
-        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(2);
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(3);
         await using var caller = new DeviceCaller(host);
 
         var devices = (await caller.Devices.ListAsync(cancellationToken: Ct)).Items;
@@ -205,7 +211,7 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
             ALTER TABLE elarion_device_pairing_codes
                 DROP COLUMN adopt, DROP COLUMN used_token_hash, DROP COLUMN paired_device_id, DROP COLUMN repeat_until
             """);
-        await ExecuteAsync(connectionString, "DELETE FROM elarion_devices_schema_history WHERE version IN ('3', '4')");
+        await ExecuteAsync(connectionString, "DELETE FROM elarion_devices_schema_history WHERE version IN ('3', '4', '5')");
         return connectionString;
     }
 

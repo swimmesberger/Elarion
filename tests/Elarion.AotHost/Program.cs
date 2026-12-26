@@ -22,7 +22,7 @@ builder.Services.AddElarionProxyIdentitySessionSection();
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("Default"))
     .UseAuthorization(grants => grants.GrantAll("member").GrantAll("robot")
-        .Grant("device:greenhouse.valve", ElarionPermissions.Accounts.WhoAmI, ElarionPermissions.Accounts.ReportDevice)));
+        .Grant("device:greenhouse.valve", ElarionPermissions.Accounts.WhoAmI, ElarionPermissions.Accounts.ReportDevice, ElarionPermissions.Accounts.AskDevice)));
 
 builder.Services.AddElarionPostgreSqlAppPasswords(builder.Configuration.GetSection(AppPasswordOptions.SectionName));
 builder.Services.AddElarionPostgreSqlDevices();

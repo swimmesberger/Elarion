@@ -42,6 +42,21 @@ public sealed record DeviceReport {
 
     /// <summary>What happened to it.</summary>
     public IReadOnlyList<DeviceReportEntry> Entries { get; init; } = [];
+
+    /// <summary>Which configuration it has. Ignored for a kind without one.</summary>
+    public DeviceConfigurationReport? Configuration { get; init; }
+
+    /// <summary>
+    /// What became of a command. One about a command that has ended, or that is not the device's, changes nothing and does not
+    /// fail the report.
+    /// </summary>
+    public DeviceCommandReport? Command { get; init; }
+
+    /// <summary>
+    /// The number of the link it arrived over (<see cref="IDeviceLink.Number"/>). The report is refused with
+    /// <c>device.link_replaced</c> when the device has a newer one.
+    /// </summary>
+    public long? Link { get; init; }
 }
 
 /// <summary>One thing that happened to a device, in its own report.</summary>
