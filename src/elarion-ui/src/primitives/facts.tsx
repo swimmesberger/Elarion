@@ -28,9 +28,11 @@ export function Fact({label, action, className, children, ...props}: FactProps) 
   return (
     <div data-slot="fact" className={cn("grid min-w-0 gap-y-0.5 sm:col-span-2 sm:grid-cols-subgrid", className)} {...props}>
       <dt className="text-muted-foreground wrap-anywhere">{labels.t(label)}</dt>
-      <dd className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      {/* A bar alone is lower than a line of text: it stands in the middle of the label's line. */}
+      <dd className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2 has-[>div>[data-slot=progress]:only-child]:items-center">
         <div className="min-w-0 flex-1 wrap-anywhere">{children}</div>
-        {action}
+        {/* A button is higher than the line it belongs to, and must not push the next fact away. */}
+        {action !== undefined && <div className="-my-1.5">{action}</div>}
       </dd>
     </div>
   )

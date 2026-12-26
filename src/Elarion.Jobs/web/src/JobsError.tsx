@@ -13,7 +13,12 @@ const CODES: Readonly<Record<string, string>> = {
   "jobs.invalid_request": "jobs.error.invalidRequest",
 }
 
+/** The module's text for an error of its own; undefined for any other. */
+export function jobsErrorText(error: unknown): string | undefined {
+  return CODES[classifyError(error).code]
+}
+
 /** Elarion's error state with the module's text for the module's codes. */
 export function JobsError({error, ...props}: Omit<ErrorStateProps, "message">) {
-  return <ErrorState error={error} message={CODES[classifyError(error).code]} {...props}/>
+  return <ErrorState error={error} message={error === undefined ? undefined : jobsErrorText(error)} {...props}/>
 }

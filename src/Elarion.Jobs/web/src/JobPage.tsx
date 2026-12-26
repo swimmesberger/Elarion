@@ -5,14 +5,14 @@
 import {useState} from "react"
 import {useQuery} from "@tanstack/react-query"
 import {RefreshCw} from "lucide-react"
-import {Button, Fact, Facts, PageHeader, Progress, Skeleton, cn} from "@swimmesberger/elarion-ui"
+import {Button, Fact, Facts, PageHeader, Progress, QueryState, cn} from "@swimmesberger/elarion-ui"
 import type {ErrorView} from "@swimmesberger/elarion-ui-headless"
 import {ShellLink, useCommand, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {useJobsClient, type JobRow, type JobsMethods} from "./client.js"
 import {useFollowJob} from "./follow.js"
 import {durationText, formatJson, progressText} from "./format.js"
 import {Modules} from "./generated/vocabulary.js"
-import {JobsError} from "./JobsError.js"
+import {JobsError, jobsErrorText} from "./JobsError.js"
 import {JobTime} from "./JobTime.js"
 import {StateBadge} from "./StateBadge.js"
 
@@ -41,9 +41,7 @@ export function JobPage({jobId}: { readonly jobId: string }) {
           </Button>
         }
       />
-      {query.isPending && <Skeleton className="h-40 w-full"/>}
-      <JobsError error={query.error} onRetry={() => void query.refetch()}/>
-      {query.data !== undefined && <JobDetails details={query.data}/>}
+      <QueryState query={query} message={jobsErrorText}>{(details) => <JobDetails details={details}/>}</QueryState>
     </section>
   )
 }

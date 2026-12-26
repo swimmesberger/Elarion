@@ -12,7 +12,7 @@ Elarion's schema already describes all of it, so two npm packages bind it once
 | Package | What it holds |
 | --- | --- |
 | `@swimmesberger/elarion-ui-headless` | The state of lists, commands and forms, without markup. `/react`: the hooks on TanStack Query and the **shell contract**. `/tanstack-router`: the shell's navigation over a TanStack router. |
-| `@swimmesberger/elarion-ui` | Primitives with shadcn/ui's APIs on Radix, a copy button, a segmented control, alerts, facts and progress, the **bound components** (data table, command form, confirmation, decision and preview dialogs, page header, error states), and `theme.css`. |
+| `@swimmesberger/elarion-ui` | Primitives with shadcn/ui's APIs on Radix, a copy button, a segmented control, alerts, facts, progress and a secret input, the **bound components** (data table, command form, gated button, notifications, query states, confirmation, decision and preview dialogs, page header, error states), and `theme.css`. |
 
 Elarion owns the behaviour and the structure; the application owns the look. The application sets the token
 values, lays out its shell, and keeps its brand and its own components for its own pages.
@@ -88,26 +88,30 @@ implements them once; modules and the bound components ask for them with `useShe
 
 ```tsx title="src/platform/ShellRoot.tsx"
 import { useMemo } from "react"
-import { toast } from "sonner"
 import { createLabels } from "@swimmesberger/elarion-ui-headless"
 import { createShell, ShellProvider } from "@swimmesberger/elarion-ui-headless/react"
 import { createRouterNavigation } from "@swimmesberger/elarion-ui-headless/tanstack-router"
-import { useConfirmDialog } from "@swimmesberger/elarion-ui"
+import { useConfirmDialog, useToaster } from "@swimmesberger/elarion-ui"
 
 export function ShellRoot({ router, caps, children }) {
   const { confirm, dialog } = useConfirmDialog()
+  const { notify, toaster } = useToaster()
   const shell = useMemo(() => createShell({
     navigation: createRouterNavigation(router),
     capabilities: caps,                                   // the session snapshot
-    notify: ({ kind, title, description }) => toast[kind](title, { description }),
+    notify,
     confirm,
     labels: createLabels({ locale: "de-AT", timeZone: "Europe/Vienna", messages }),
     transport: { rpcUrl: "/rpc" },
     events,                                               // createElarionEvents({ url: "/events" }) from src/lib/rpc.ts
-  }), [router, caps, confirm])
-  return <ShellProvider value={shell}>{children}{dialog}</ShellProvider>
+  }), [router, caps, notify, confirm])
+  return <ShellProvider value={shell}>{children}{dialog}{toaster}</ShellProvider>
 }
 ```
+
+`useToaster` shows what `notify` is given: at the bottom right, at the top on a phone, the newest three. An error is
+announced at once and stays longer, and the time stands still while the person points at one. `useToaster({ className })`
+places the list. An application that has a toast library passes its own function as `notify` instead.
 
 `createShell` needs the capabilities and the transport. The rest has defaults for a first page: plain anchors and
 `location` for navigation, the console for notifications, `window.confirm`, English labels, and an error boundary
@@ -176,7 +180,8 @@ function InvoicesTable() {
       rowLink={(row) => `/invoices/${row.id}`}
       rowActions={[{ id: "void", label: "Void", method: "invoices.void", destructive: true,
                      confirm: { title: "Void the invoice?", destructive: true }, onSelect: voidInvoice }]}
-      selectable
+      bulkActions={[{ id: "send", label: "Send", method: "invoices.send",
+                      onSelect: (rows) => send.submit({ ids: rows.map((row) => row.id) }) }]}
       label="Invoices"
     />
   )
@@ -195,8 +200,25 @@ function InvoicesTable() {
   name.
 - **Row actions.** An action with a `method` is hidden when the caller may not call it. `confirm` asks through the
   shell first; `to` navigates through it. `actionsAs="buttons"` shows them inline, the default is a menu.
+  `refusedActions="explain"` shows what the caller may not call, closed and with the reason. `refusal: (row) => text`
+  closes an action on the rows that refuse it, and says why on each.
+- **Bulk actions.** `bulkActions` make the rows selectable and put a bar above the table: a hint first, then how many rows
+  are selected, the actions and a way to clear the selection. An action gets the selected rows of the page, and `confirm`
+  asks first. Return a command's `submit` or a promise from `onSelect`: the bar is blocked until it settles, then the
+  selection is cleared, or stays when it failed. A caller who may use none of them sees no bar. `selectable` alone gives the
+  selection to controls of the page's own.
 - **States.** Skeleton rows while the first page loads, the empty state, the error state with a retry where one
   can help. A changed page, sort or filter clears the selection.
+
+A page that shows one record rather than a list hands its query to `QueryState`: a placeholder while nothing is there
+yet, the error state with a retry, then the data. Data stays when a later query fails, with the error above it. `loading`
+replaces the placeholder, and `message` the text of an error.
+
+```tsx
+const query = useQuery({ queryKey: ["invoices.get", { id }], queryFn: () => api.call("invoices.get", { id }) })
+
+<QueryState query={query}>{(invoice) => <InvoiceDetails invoice={invoice} />}</QueryState>
+```
 
 `<PresetChips>` and `<Pager>` render parts of the same handle on their own, and the handle's state (`list.page`,
 `list.selection`, `list.toggleSort`, `list.setFilter`) is there for controls of the page's own.
@@ -228,7 +250,7 @@ function CreateClient({ onCreated }) {
 - A server validation error puts each message on the field its member path names; messages for the whole request
   appear above the buttons. Typing in a field clears its server message.
 - `TextField`, `TextareaField`, `NumberField` and `SelectField` cover the common controls; `ComboboxField`,
-  `DateField` and `DurationField` the pickers below; `FormField` renders any other control with the field's label,
+  `DateField` and `DurationField` the pickers below; `SecretField` a [secret](#secrets); `FormField` renders any other control with the field's label,
   message and ARIA wiring.
 
 ### Fields without a form
@@ -359,6 +381,25 @@ const remove = useCommand(api, "packages.remove", { notifyErrors: false, onError
 
 `message` replaces the text of the error's kind, for a code the page can say more about.
 
+## Actions a caller may not use
+
+`GatedButton` stays in its place when the caller may not call its method: it looks disabled, does nothing, and says what is
+missing to a pointer, a finger, the keyboard and a screen reader. `gate` is a command's `allowed`, or
+`useCanCall(client, method)`; `refusal` is a reason of the page's own, for something the caller may do but not now.
+
+```tsx
+const send = useCommand(api, "invoices.send")
+
+<GatedButton gate={send.allowed} refusal={invoice.isPaid ? "The invoice was paid." : undefined}
+             onClick={() => send.submit({ id: invoice.id })}>
+  Send
+</GatedButton>
+```
+
+The text names the permission by the label `permission.<name>` (`permission.invoices.send`), else by its own name, and a
+role by `role.<name>`. `refusalText(labels, decision)` gives the same text to a control of your own. The server authorizes
+every call, whatever the button shows.
+
 ## Messages in the page
 
 `Alert` says something in its place in the page. The variant (`default`, `success`, `warning`, `destructive`) brings the
@@ -446,6 +487,21 @@ node. The choices wrap when the row is too narrow.
 
 For many choices use a `Select`; for the parts of a page, `Tabs`.
 
+## Secrets
+
+`SecretInput` hides its value until the person asks to see it, and with `copy` it is copied without being shown. It asks
+the browser for no completion and no spell checking; pass `autoComplete="new-password"` or `"current-password"` for a
+password. `readOnly` shows a secret that cannot be changed, such as a token that was just created. `SecretField` is the
+same in a `CommandForm`.
+
+```tsx
+<Field label="Token" description="It is shown only once.">
+  {(control) => <SecretInput {...control} value={token} copy="the token" readOnly />}
+</Field>
+```
+
+The value is in the page either way: hiding it protects from a glance, not from a script.
+
 ## Labels
 
 Every text a component shows is a label under `elarion.` (`elarion.action.submit`, `elarion.pager.page-of`,
@@ -473,8 +529,8 @@ optimizeDeps: {
 
 ## What enters the styled package
 
-A component enters `@swimmesberger/elarion-ui` when a bound component uses it or when it binds a framework
-contract. A date range picker without a contract behind it, a rich-text editor or a chart stays with the
+A component enters `@swimmesberger/elarion-ui` when a bound component uses it, when it binds a framework
+contract, or when two consumers (applications, packaged modules) wrote it already and it needs no new dependency. A date range picker without a contract behind it, a rich-text editor or a chart stays with the
 application. An application that needs a look the tokens and `className` cannot reach renders the headless state
 with components of its own.
 

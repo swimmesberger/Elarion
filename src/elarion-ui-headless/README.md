@@ -76,7 +76,8 @@ form.field("number")   // value, error, required, onChange, onBlur
 
 The list's query key is `[method, params]`, the key of the generated `invalidationKeys`, so a successful command
 makes every page of the lists it touches stale. A command's `allowed` and a list's `canCall` read the method's
-requirements; they hide or disable, and the operation still enforces.
+requirements; they hide or disable, and the operation still enforces. `refusalText(labels, decision)` says what is
+missing.
 
 ## Vite
 

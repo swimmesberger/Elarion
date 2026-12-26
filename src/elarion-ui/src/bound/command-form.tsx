@@ -7,6 +7,7 @@ import {cn} from "../lib/cn.js"
 import {Alert} from "../primitives/alert.js"
 import {Button} from "../primitives/button.js"
 import {Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea} from "../primitives/form-controls.js"
+import {SecretInput, type SecretInputProps} from "../primitives/secret-input.js"
 import {FieldLayout, type FieldControlProps} from "./field.js"
 
 const FormContext = createContext<CommandFormHandle<unknown> | null>(null)
@@ -125,6 +126,13 @@ function inputProps(field: FieldBinding, control: FieldControl) {
   return {...rest, onBlur: field.onBlur}
 }
 
+// An emptied optional text is no value, which a nullable member takes; a required one stays "" so its message says it is
+// missing.
+function changeText(field: FieldBinding) {
+  return (event: ChangeEvent<HTMLInputElement>) =>
+    field.onChange(event.target.value === "" && !field.required ? undefined : event.target.value)
+}
+
 /** A text field. */
 export function TextField({type = "text", placeholder, autoComplete, ...props}: Omit<FormFieldProps, "children"> & {
   readonly type?: "text" | "email" | "password" | "tel" | "url" | "search" | "date" | "datetime-local" | "time"
@@ -140,10 +148,26 @@ export function TextField({type = "text", placeholder, autoComplete, ...props}: 
           placeholder={placeholder}
           autoComplete={autoComplete}
           value={textOf(field.value)}
-          // An emptied optional text is no value, which a nullable member takes; a required one stays "" so its
-          // message says it is missing.
-          onChange={(event: ChangeEvent<HTMLInputElement>) =>
-            field.onChange(event.target.value === "" && !field.required ? undefined : event.target.value)}
+          onChange={changeText(field)}
+        />
+      )}
+    </FormField>
+  )
+}
+
+/** A field for a secret: hidden until the person asks to see it. */
+export function SecretField({placeholder, autoComplete, copy, ...props}: Omit<FormFieldProps, "children">
+  & Pick<SecretInputProps, "placeholder" | "autoComplete" | "copy">) {
+  return (
+    <FormField {...props}>
+      {(field, control) => (
+        <SecretInput
+          {...inputProps(field, control)}
+          placeholder={placeholder}
+          autoComplete={autoComplete}
+          copy={copy}
+          value={textOf(field.value)}
+          onChange={changeText(field)}
         />
       )}
     </FormField>

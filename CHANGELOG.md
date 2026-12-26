@@ -33,6 +33,16 @@ minor releases may include breaking changes.
 - **`ErrorState` has a compact form and a `message`** (`@swimmesberger/elarion-ui`, spec 0114): a line or two beside other
   content, for the failure of an action outside a form, and a text of the page's own instead of the one for the error's
   kind. `classifyError` answers a classified error with itself.
+- **A closed action says why** (`@swimmesberger/elarion-ui`, `@swimmesberger/elarion-ui-headless`, spec 0115). `GatedButton`
+  stays in its place when the caller may not call its method and names the missing permission, also by touch and keyboard.
+  `DataTable` still hides such row actions; `refusedActions="explain"` shows them closed, and an action's `refusal` closes it
+  on the rows that refuse it. Label a permission with `permission.<name>`. `refusalText` gives the text to other controls.
+- **Bulk actions on a table's selection** (`@swimmesberger/elarion-ui`, spec 0115). `bulkActions` on `DataTable` make the rows
+  selectable and show a bar with the count and the actions. It waits for a promise and clears the selection when it succeeded.
+- **Notifications, query states and secrets** (`@swimmesberger/elarion-ui`, spec 0115). `useToaster` gives the shell its
+  `notify` and shows the notifications, so an application needs no toast library for them. `QueryState` shows a query that
+  loads, failed or has data, and keeps the data when a later query fails. `SecretInput` and `SecretField` hide a value until
+  the person asks to see it, and copy it without showing it.
 - **A device is a row Elarion knows** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`, spec 0111, ADR-0269). `IDevices`
   creates, lists, renames, blocks, unblocks and retires devices, each with an id, a kind and a name, in the caller's unit
   of work. A code pairs a device in one transaction with the application's own rows, and a device that made its own token

@@ -1,18 +1,25 @@
 // The data table over a list (useList): server paging, sorting from the method's sort keys, preset chips, row
-// actions gated by canCall, selection, and empty, loading and error states. The list queries again on the client
+// actions gated by canCall, selection with its actions, and empty, loading and error states. The list queries again on the client
 // events it names; the table only renders its state.
 import {useState, type ReactNode} from "react"
 import {ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, EllipsisIcon} from "lucide-react"
+import type {CallDecision} from "@swimmesberger/elarion-contributions"
+import {refusalText} from "@swimmesberger/elarion-ui-headless"
 import {ShellLink, useShell, type ConfirmRequest, type ListHandle, type ShellIcon} from "@swimmesberger/elarion-ui-headless/react"
 import {cn} from "../lib/cn.js"
 import {Button} from "../primitives/button.js"
 import {Checkbox, Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from "../primitives/form-controls.js"
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger} from "../primitives/overlays.js"
 import {Skeleton, Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from "../primitives/display.js"
+import {BulkActions, type BulkAction} from "./bulk-actions.js"
 import type {Column} from "./columns.js"
+import {GatedButton} from "./gated-button.js"
 import {EmptyState, ErrorState} from "./states.js"
 
-/** An action on a row. Gated by `method`'s requirements when it names one; hidden when the caller may not call it. */
+/**
+ * An action on a row. Gated by `method`'s requirements when it names one; hidden when the caller may not call it, unless
+ * the table's `refusedActions` explains it.
+ */
 export interface RowAction<Row> {
   readonly id: string
   /** A label key, or the text itself. */
@@ -22,6 +29,8 @@ export interface RowAction<Row> {
   readonly method?: string
   /** The params of that call, for a member-scoped permission. */
   readonly params?: (row: Row) => unknown
+  /** Why this row refuses the action, which then shows closed with the reason: a label key or a text, else undefined. */
+  readonly refusal?: (row: Row) => string | undefined
   /** Where the action goes; through the shell's navigation. */
   readonly to?: (row: Row) => string
   readonly onSelect?: (row: Row) => void
@@ -37,6 +46,10 @@ export interface DataTableProps<Row> {
   readonly rowActions?: readonly RowAction<Row>[]
   /** How row actions show: a menu per row, or a button each. Defaults to a menu. */
   readonly actionsAs?: "menu" | "buttons"
+  /** What happens to actions the caller may not call: they are hidden, or they show closed with the reason. */
+  readonly refusedActions?: "hide" | "explain"
+  /** The actions on the selected rows, in a bar above the table; they make the rows selectable. */
+  readonly bulkActions?: readonly BulkAction<Row>[]
   /** Where a row leads; its first cell becomes a link through the shell's navigation. */
   readonly rowLink?: (row: Row) => string
   /** Rows can be selected; the selection is the list's. */
@@ -56,8 +69,10 @@ export function DataTable<Row>({
   columns,
   rowActions = [],
   actionsAs = "menu",
+  refusedActions = "hide",
+  bulkActions = [],
   rowLink,
-  selectable = false,
+  selectable: selectableByPage = false,
   label,
   presetLabel,
   empty,
@@ -67,8 +82,15 @@ export function DataTable<Row>({
   const {labels} = shell
   const [running, setRunning] = useState(false)
   const rows = list.page.rows
+  const decide = (method: string | undefined, params?: unknown): CallDecision =>
+    method === undefined ? {allowed: true, serverChecks: false} : list.canCall(method, params)
+  const isShown = (decision: CallDecision) => decision.allowed || refusedActions === "explain"
   const actionsFor = (row: Row) =>
-    rowActions.filter((action) => action.method === undefined || list.canCall(action.method, action.params?.(row)).allowed)
+    rowActions
+      .map((action) => ({action, gate: decide(action.method, action.params?.(row)), refusal: action.refusal?.(row)}))
+      .filter(({gate}) => isShown(gate))
+  const shownBulkActions = bulkActions.filter((action) => isShown(decide(action.method)))
+  const selectable = selectableByPage || shownBulkActions.length > 0
   const showActions = rowActions.length > 0 && rows.some((row) => actionsFor(row).length > 0)
   const columnCount = columns.length + (selectable ? 1 : 0) + (showActions ? 1 : 0)
   const allSelected = rows.length > 0 && rows.every((row) => list.selection.has(list.rowKey(row)))
@@ -92,6 +114,14 @@ export function DataTable<Row>({
     <div data-slot="data-table" className={cn("flex flex-col gap-3", className)}>
       {list.presets.length > 0 && (
         <PresetChips list={list} presetLabel={presetLabel}/>
+      )}
+      {shownBulkActions.length > 0 && (
+        <BulkActions
+          list={list}
+          actions={shownBulkActions}
+          rows={rows.filter((row) => list.selection.has(list.rowKey(row)))}
+          decide={(action) => decide(action.method)}
+        />
       )}
       {list.error !== undefined && list.page.rows.length === 0 ? (
         <ErrorState error={list.error} onRetry={list.refetch}/>
@@ -165,12 +195,14 @@ export function DataTable<Row>({
                         {actions.length > 0 && (
                           actionsAs === "buttons" ? (
                             <div className="flex justify-end gap-1">
-                              {actions.map((action) => {
+                              {actions.map(({action, gate, refusal}) => {
                                 const Icon = action.icon
                                 const text = labels.t(action.label)
                                 return (
-                                  <Button
+                                  <GatedButton
                                     key={action.id}
+                                    gate={gate}
+                                    refusal={refusal}
                                     variant="ghost"
                                     size={Icon === undefined ? "sm" : "icon-sm"}
                                     title={text}
@@ -184,7 +216,7 @@ export function DataTable<Row>({
                                         <span className="sr-only">{text}</span>
                                       </>
                                     )}
-                                  </Button>
+                                  </GatedButton>
                                 )
                               })}
                             </div>
@@ -197,9 +229,20 @@ export function DataTable<Row>({
                                 </Button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end">
-                                {actions.map((action) => {
+                                {actions.map(({action, gate, refusal}) => {
                                   const Icon = action.icon
-                                  return (
+                                  const reason = refusalText(labels, gate) ?? (refusal === undefined ? undefined : labels.t(refusal))
+                                  // Not `disabled`, which the arrow keys skip: the reason could not be heard.
+                                  return reason !== undefined ? (
+                                    <DropdownMenuItem key={action.id} aria-disabled className="max-w-64 items-start" onSelect={(event) => event.preventDefault()}>
+                                      {Icon !== undefined && <Icon className="mt-0.5 opacity-50" aria-hidden/>}
+                                      <span className="flex min-w-0 flex-col">
+                                        <span className="opacity-50">{labels.t(action.label)}</span>
+                                        {" "}
+                                        <span className="text-xs text-muted-foreground">{reason}</span>
+                                      </span>
+                                    </DropdownMenuItem>
+                                  ) : (
                                     <DropdownMenuItem
                                       key={action.id}
                                       variant={action.destructive ? "destructive" : "default"}
@@ -224,7 +267,7 @@ export function DataTable<Row>({
         </Table>
       )}
       {list.page.rows.length > 0 && <ErrorState compact error={list.error} onRetry={list.refetch}/>}
-      <Pager list={list} selectable={selectable}/>
+      <Pager list={list} selectable={selectable && shownBulkActions.length === 0}/>
     </div>
   )
 }

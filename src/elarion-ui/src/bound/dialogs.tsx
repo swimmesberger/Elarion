@@ -5,7 +5,7 @@ import {useCallback, useEffect, useId, useRef, useState, type FormEvent, type Re
 import {LoaderCircleIcon} from "lucide-react"
 import type {CommandHandle, ConfirmRequest} from "@swimmesberger/elarion-ui-headless/react"
 import {useLabels} from "@swimmesberger/elarion-ui-headless/react"
-import {classifyError, isErrorView, type ErrorView, type PendingDecision} from "@swimmesberger/elarion-ui-headless"
+import type {ErrorView, PendingDecision} from "@swimmesberger/elarion-ui-headless"
 import {cn} from "../lib/cn.js"
 import {Button} from "../primitives/button.js"
 import {Input} from "../primitives/form-controls.js"
@@ -26,6 +26,7 @@ import {
 } from "../primitives/overlays.js"
 import {SegmentedControl} from "../primitives/segmented-control.js"
 import {Field} from "./field.js"
+import {failureOf, failureOfRejection, isPromise, type Failure} from "./outcome.js"
 import {ErrorState} from "./states.js"
 
 /** What a confirmation asks: the shell's request, and what only Elarion's dialog can show. */
@@ -183,29 +184,6 @@ function ConfirmationForm({request, onConfirm, confirmDisabled = false, running,
       <span role="status" className="sr-only">{pending ? labels.t("elarion.confirm.pending") : ""}</span>
     </form>
   )
-}
-
-function isPromise(value: unknown): value is PromiseLike<unknown> {
-  return typeof value === "object" && value !== null && "then" in value && typeof value.then === "function"
-}
-
-/** Why the action did not happen; without an error when the person cancelled it, in a decision dialog for example. */
-interface Failure {
-  readonly error: ErrorView | undefined
-}
-
-function failureOfRejection(reason: unknown): Failure {
-  const error = classifyError(reason)
-  return {error: error.kind === "cancelled" ? undefined : error}
-}
-
-// A command's `submit` resolves when it failed too (CommandOutcome). Its cancelled outcome is the status alone, which
-// tells it from a result that has a status of its own.
-function failureOf(value: unknown): Failure | undefined {
-  if (typeof value !== "object" || value === null || !("status" in value)) return undefined
-  if (value.status === "failed" && "error" in value && isErrorView(value.error)) return {error: value.error}
-  if (value.status === "cancelled" && Object.keys(value).length === 1) return {error: undefined}
-  return undefined
 }
 
 interface Question {
