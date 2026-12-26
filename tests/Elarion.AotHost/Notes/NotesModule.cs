@@ -59,7 +59,7 @@ public sealed class NotePrinter(PrintedNotes printed) : IHandler<Batch<PrintNote
 /// <summary>Notes what could not be printed.</summary>
 public sealed class NoteNotPrinted(PrintedNotes printed) : IHandler<DeadMessage<PrintNote>> {
     public ValueTask<Result> HandleAsync(DeadMessage<PrintNote> dead, CancellationToken ct) {
-        printed.Add($"failed after {dead.Attempts}: {dead.Error}");
+        printed.Add($"failed after {dead.Attempts}: {dead.Error.Message}");
         return ValueTask.FromResult(Result.Success());
     }
 }
