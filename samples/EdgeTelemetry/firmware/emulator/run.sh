@@ -78,14 +78,26 @@ becomes() { # becomes WHAT SECONDS FILTER METHOD PATH [curl arguments]: asks unt
 
 type_in() { printf '%s\r' "$1" >&3; }
 
+emulate() {
+  # Each restart of the device ends QEMU, and the next one starts from the flash alone. A restart inside QEMU keeps the
+  # interrupts of the timers, which a chip clears, and firmware that starts after a crash then crashes as well.
+  local running=''
+  trap 'kill "$running" 2>/dev/null || true; wait "$running" 2>/dev/null || true; exit 0' TERM
+  while true; do
+    "${qemu[@]}" -no-reboot -M esp32 -m 4M -nographic -serial stdio -monitor none -nic user,model=open_eth \
+      -drive "file=$work/flash.bin,if=mtd,format=raw" -drive "file=$work/efuse.bin,if=none,format=raw,id=efuse" \
+      -global driver=nvram.esp32.efuse,property=drive,value=efuse \
+      -global driver=timer.esp32.timg,property=wdt_disable,value=true <"$work/keyboard" &
+    running=$!
+    wait "$running"
+  done
+}
+
 start_host
 cp "$folder/flash.bin" "$folder/efuse.bin" "$work/"
 mkfifo "$work/keyboard"
 read -ra qemu <<<"${QEMU:-qemu-system-xtensa}"
-"${qemu[@]}" -M esp32 -m 4M -nographic -serial stdio -monitor none -nic user,model=open_eth \
-  -drive "file=$work/flash.bin,if=mtd,format=raw" -drive "file=$work/efuse.bin,if=none,format=raw,id=efuse" \
-  -global driver=nvram.esp32.efuse,property=drive,value=efuse \
-  -global driver=timer.esp32.timg,property=wdt_disable,value=true <"$work/keyboard" >"$console" 2>&1 &
+emulate >"$console" 2>&1 &
 emulator=$!
 exec 3>"$work/keyboard"
 
@@ -99,7 +111,7 @@ type_in "server http://10.0.2.2:$port/device"
 sleep 2
 type_in "pair $(jq -r .code <<<"$registered")"
 says "paired as $id"
-becomes "the device and its status" 60 '.device.softwareVersion == "1.0.0" and .device.presence == "Online" and .status.signal == -50' \
+becomes "the device and its status" 120 '.device.softwareVersion == "1.0.0" and .device.presence == "Online" and .status.signal == -50' \
   POST /rpc/devices.get --data "$this"
 becomes "its first readings" 60 '.readings >= 2' GET "/devices/$id/overview"
 
@@ -143,6 +155,6 @@ becomes "the old version" 60 '.device.softwareVersion == "1.1.0" and .device.pre
 
 echo "The device is blocked"
 call POST /rpc/devices.block --data "$this" >/dev/null
-says 'this device is blocked'
+says 'this device is blocked' 120
 
 echo "The firmware did all of it."
