@@ -112,6 +112,11 @@ minor releases may include breaking changes.
   applies configurations and runs commands by callbacks, returns after a lost link at a random moment, and answers a command that
   comes twice from memory. For devices that run .NET, for simulators and for tests, with no host and no database, also under
   Native AOT.
+- **The Devices module has its page** (`Elarion.Devices`, spec 0130). The NuGet package carries the UI package
+  `@swimmesberger/elarion-devices`: the devices with their filter, one device with its status, configuration, commands and
+  history, and pairing with a code and a QR code. Mount it with `...devices(rootRoute)`. The extension point `deviceKinds`
+  gives a kind its label, a panel of yours and the text of its QR code. The new operation `devices.kinds`, in both permission
+  sets, lists the declared kinds with the names of their commands. The page needs `uqr` beside the packages of the Jobs page.
 - **`JsonRpcDispatcher` serves the operations of the transport it is given** (`Elarion.JsonRpc`): a new last constructor
   parameter, `OperationTransports.Rpc` as before unless a host says otherwise. One behind a socket passes
   `OperationTransports.Connection`.

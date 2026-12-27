@@ -46,6 +46,7 @@ public sealed class DevicesPackageDefaults : IElarionPackageDefaults {
         services.TryAddScoped(Missing);
         services.TryAddScoped(MissingConfigurations);
         services.TryAddScoped(MissingCommands);
+        DeviceRegistration.AddDeclarations(services);
         services.AddElarionAuditing();
         // Each by itself: an application that brings its own IDevices has not brought the other two.
         elarion.CheckAtStart(_ => IsMissing<IDevices>(services, Missing)

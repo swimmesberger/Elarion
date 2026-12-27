@@ -43,12 +43,12 @@ namespace Elarion.Devices.Operations;
 [AppModule("Devices")]
 [PermissionSet("read", "Look at devices",
     Description = "List the devices, and read one with its status, its history and its commands. Changes nothing.",
-    Permissions = [DevicesModule.List, DevicesModule.Get, DevicesModule.History, DevicesModule.ListCommands])]
+    Permissions = [DevicesModule.List, DevicesModule.Get, DevicesModule.History, DevicesModule.Kinds, DevicesModule.ListCommands])]
 [PermissionSet("operate", "Operate devices",
     Description = "Look at the devices, create them, issue the codes they are paired with, rename them, block, unblock and "
                   + "retire them, and cancel a command that was not sent yet.",
     Permissions = [
-        DevicesModule.List, DevicesModule.Get, DevicesModule.History, DevicesModule.Create, DevicesModule.Rename,
+        DevicesModule.List, DevicesModule.Get, DevicesModule.History, DevicesModule.Kinds, DevicesModule.Create, DevicesModule.Rename,
         DevicesModule.AssignKind, DevicesModule.IssueCode, DevicesModule.RevokeCodes, DevicesModule.Block,
         DevicesModule.Unblock, DevicesModule.Retire, DevicesModule.ListCommands, DevicesModule.CancelCommand
     ])]
@@ -61,6 +61,9 @@ public static partial class DevicesModule {
 
     /// <summary>The operation <c>devices.history</c>, and its permission.</summary>
     public const string History = "devices.history";
+
+    /// <summary>The operation <c>devices.kinds</c>, and its permission.</summary>
+    public const string Kinds = "devices.kinds";
 
     /// <summary>The operation <c>devices.create</c>, and its permission.</summary>
     public const string Create = "devices.create";

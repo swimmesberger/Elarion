@@ -455,9 +455,11 @@ operations available over connections, by the published protocol
 <https://elarion.wimmesberger.dev/docs/reference/device-protocol>. Add a rate limit to it. Call the services above from code of
 your own only for firmware that already speaks something else. A device or a simulator in .NET is `DeviceClient`
 (`Elarion.Devices.Client`): give it `OnConfiguration` and `OnCommand` callbacks, then `RunAsync`.
-Write no list, rename or block handlers for operators: the package's module `Devices` has `devices.list`, `.get`, `.history`,
-`.commands.list`, `.commands.cancel`, `.create`, `.rename`, `.assignKind`, `.issueCode`, `.revokeCodes`, `.block`, `.unblock` and `.retire`; grant
-`ElarionPermissionSets.Devices.Read` or `.Operate`, and let a page follow the client event `devices.changed`. They refuse devices;
+Write no list, rename or block handlers and no device page for operators: the package's module `Devices` has `devices.list`, `.get`, `.history`,
+`.kinds`, `.commands.list`, `.commands.cancel`, `.create`, `.rename`, `.assignKind`, `.issueCode`, `.revokeCodes`, `.block`, `.unblock` and `.retire`; grant
+`ElarionPermissionSets.Devices.Read` or `.Operate`, and mount the module's page with
+`...devices(rootRoute)` (`routes as devices` of `@swimmesberger/elarion-devices`, in the NuGet package). What you know about a kind, its
+label, a panel with its status and command buttons, goes into `contribute(deviceKinds, …)`. The operations refuse devices;
 `[RequirePolicy(DevicesModule.PeoplePolicy)]` does the same on an operation of yours.
 Only a device that must not send
 its secret (no TLS) gets a device key: set `AllowDeviceKeys`, reference `Elarion.DataProtection` and call

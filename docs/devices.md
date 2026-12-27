@@ -1,7 +1,7 @@
 ---
 type: Concept
 title: "Devices: a fleet of an application's own hardware, managed on its database"
-description: "Direction, with its first four slices built: a device becomes a thing Elarion knows (a row with a kind, a credential, a state, a configuration, commands and a history), reachable over a link or by polling, with an operator's page and firmware updates; the decisions, the packages, what stays the application's, what was rejected, and the order to build it in."
+description: "Direction, with its first five slices built: a device becomes a thing Elarion knows (a row with a kind, a credential, a state, a configuration, commands and a history), reachable over a link or by polling, with an operator's page and firmware updates; the decisions, the packages, what stays the application's, what was rejected, and the order to build it in."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-25T12:00:00Z }
 status: draft
 stale_after: 2027-06-30
@@ -16,7 +16,7 @@ sources:
 Elarion can pair a device and keep a connection open. Everything between the two is left to the application: which
 devices exist, whether one is alive, what it should be configured to, whether it did what it was told, how it gets new
 firmware. This page is the plan for closing that gap. Each decision becomes an ADR and each
-slice of section 9 a spec before code is written. Slices 1 to 4 are built:
+slice of section 9 a spec before code is written. Slices 1 to 5 are built:
 [spec 0110](../specs/0110-controlled-connections.md) with
 [ADR-0268](decisions/0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md), and
 [spec 0111](../specs/0111-device-identity.md) with
@@ -25,7 +25,8 @@ slice of section 9 a spec before code is written. Slices 1 to 4 are built:
 [spec 0120](../specs/0120-device-registry.md) with
 [ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md). Slice 4 is
 [spec 0121](../specs/0121-device-protocol.md) with
-[ADR-0280](decisions/0280-a-device-is-told-by-rows-over-one-address.md).
+[ADR-0280](decisions/0280-a-device-is-told-by-rows-over-one-address.md). Slice 5 is
+[spec 0130](../specs/0130-devices-page.md).
 
 **In one paragraph.** A **device** is a row in the application's PostgreSQL with a kind, a credential and a state. The
 application declares the **device kind** in C#: the type of its configuration, of the status it reports, and of its

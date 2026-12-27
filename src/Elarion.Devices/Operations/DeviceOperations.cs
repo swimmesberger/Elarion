@@ -140,6 +140,48 @@ internal sealed class GetDeviceHistoryHandler(IDevices devices)
     }
 }
 
+/// <summary>Reads the device kinds the application declares: <c>devices.kinds</c>.</summary>
+public sealed record ListDeviceKinds : IQuery;
+
+/// <summary>What <c>devices.kinds</c> answers.</summary>
+public sealed record DeviceKindList {
+    /// <summary>The kinds, by name.</summary>
+    public required IReadOnlyList<DeclaredDeviceKind> Kinds { get; init; }
+}
+
+/// <summary>One device kind, as the application declares it.</summary>
+public sealed record DeclaredDeviceKind {
+    /// <summary>Its name, such as <c>greenhouse.valve</c>.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>How long a device of it may be silent until it counts as offline; null when that does not matter.</summary>
+    public TimeSpan? OfflineAfter { get; init; }
+
+    /// <summary>Whether its devices have a configuration.</summary>
+    public required bool IsConfigured { get; init; }
+
+    /// <summary>The names of the commands its devices know.</summary>
+    public required IReadOnlyList<string> Commands { get; init; }
+}
+
+[Operation(DevicesModule.Kinds, Transports = DevicesModule.Transports)]
+[RequirePermission(DevicesModule.Resource, "kinds")]
+[RequirePolicy(DevicesModule.PeoplePolicy)]
+[Description("Lists the kinds of devices the application declares, with how long each may be silent and the names of its commands.")]
+internal sealed class ListDeviceKindsHandler(DeviceKinds kinds, DeviceCommandCatalog commands)
+    : IHandler<ListDeviceKinds, Result<DeviceKindList>> {
+    public ValueTask<Result<DeviceKindList>> HandleAsync(ListDeviceKinds query, CancellationToken ct) {
+        return ValueTask.FromResult<Result<DeviceKindList>>(new DeviceKindList {
+            Kinds = [
+                .. kinds.Declared.Select(kind => new DeclaredDeviceKind {
+                    Name = kind.Name, OfflineAfter = kinds.OfflineAfter(kind.Name), IsConfigured = kind.Configuration is not null,
+                    Commands = commands.NamesOf(kind.Name)
+                })
+            ]
+        });
+    }
+}
+
 /// <summary>Creates a device, which is paired later.</summary>
 public sealed record CreateDevice : ICommand {
     /// <summary>The kind: 1 to 64 lowercase letters, digits, <c>-</c> and <c>.</c>, starting with a letter.</summary>

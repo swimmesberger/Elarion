@@ -11,6 +11,7 @@ namespace Elarion.Devices;
 /// <summary>The commands the application's modules declare.</summary>
 internal sealed class DeviceCommandCatalog {
     private readonly FrozenDictionary<Type, DeviceCommandDescriptor> _byType;
+    private readonly ILookup<string, string> _names;
 
     public DeviceCommandCatalog(IEnumerable<DeviceCommandDescriptor> declared) {
         var byType = new Dictionary<Type, DeviceCommandDescriptor>();
@@ -25,6 +26,12 @@ internal sealed class DeviceCommandCatalog {
         }
 
         _byType = byType.ToFrozenDictionary();
+        _names = byName.Keys.ToLookup(static key => key.Kind, static key => key.Name, StringComparer.Ordinal);
+    }
+
+    /// <summary>The names of the commands of a kind, in order.</summary>
+    public IReadOnlyList<string> NamesOf(string kind) {
+        return [.. _names[kind].Order(StringComparer.Ordinal)];
     }
 
     public DeviceCommandDescriptor Get(Type type) {

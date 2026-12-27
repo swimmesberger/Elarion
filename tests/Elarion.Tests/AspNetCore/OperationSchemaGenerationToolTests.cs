@@ -348,6 +348,22 @@ public sealed class OperationSchemaGenerationToolTests {
         File.Exists(schemaPath).Should().BeTrue();
     }
 
+    // The clients of the pages the packages carry are generated from committed schemas: each is its module's.
+    [Theory]
+    [InlineData("Elarion.Devices")]
+    public async Task TheSchemaOfAPackagesPage_IsTheModules(string package) {
+        var root = FindRepositoryRoot();
+        var directory = Directory.CreateTempSubdirectory("elarion-package-schema-").FullName;
+        var web = Path.Combine(root, "src", package, "web");
+
+        var result = await RunDotnetAsync(directory, GetToolPath(root), "--assembly",
+            Path.Combine(root, "tests", "Elarion.AotHost", "bin", TestConfiguration, CurrentTargetFramework, "Elarion.AotHost.dll"),
+            "--output", Path.Combine(directory, "rpc-schema.json"), "--check-ui-package", web);
+
+        result.ExitCode.Should().Be(0, result.ToString());
+        result.StandardOutput.Should().Contain($"Elarion UI package {web} matches module");
+    }
+
     [Theory]
     [InlineData("\"sample.ping\"", "\"sample.pong\"", "operation 'sample.ping' is in the host's schema and not in the UI package's")]
     [InlineData("\"$schema\":", "\"extra\": 1, \"$schema\":", "'extra' is in the UI package's schema and not in the host's")]
