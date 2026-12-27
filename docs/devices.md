@@ -1,7 +1,7 @@
 ---
 type: Concept
 title: "Devices: a fleet of an application's own hardware, managed on its database"
-description: "Direction, with its first three slices built: a device becomes a thing Elarion knows (a row with a kind, a credential, a state, a configuration, commands and a history), reachable over a link or by polling, with an operator's page and firmware updates; the decisions, the packages, what stays the application's, what was rejected, and the order to build it in."
+description: "Direction, with its first four slices built: a device becomes a thing Elarion knows (a row with a kind, a credential, a state, a configuration, commands and a history), reachable over a link or by polling, with an operator's page and firmware updates; the decisions, the packages, what stays the application's, what was rejected, and the order to build it in."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-25T12:00:00Z }
 status: draft
 stale_after: 2027-06-30
@@ -16,7 +16,7 @@ sources:
 Elarion can pair a device and keep a connection open. Everything between the two is left to the application: which
 devices exist, whether one is alive, what it should be configured to, whether it did what it was told, how it gets new
 firmware. This page is the plan for closing that gap. Each decision becomes an ADR and each
-slice of section 9 a spec before code is written. Slices 1 to 3 are built, and of slice 4 all but the .NET client:
+slice of section 9 a spec before code is written. Slices 1 to 4 are built:
 [spec 0110](../specs/0110-controlled-connections.md) with
 [ADR-0268](decisions/0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md), and
 [spec 0111](../specs/0111-device-identity.md) with
@@ -332,8 +332,9 @@ protocol with its next firmware.
 - **One link per device across nodes.** A device that changes nodes leaves an old link behind. A link number
   on the device's row, raised at connect, ends it: the older node hears of it, and late reports are refused. Tested with
   several nodes on one database, not in a deployment.
-- **How many links one node holds** has not been measured, nor how a fleet behaves that returns at once after a restart.
-  Slice 4 measures both.
+- **How many links one node holds** was measured with slice 4 (`device-links` of `tests/Elarion.Benchmarks`): 5,000 devices of
+  the .NET client on one node, everything on one machine. [Devices](capabilities/devices.mdx) has the figures. Not measured:
+  the same over a real network, behind a proxy, or on a database with other traffic.
 - **The ESP32 side**: whether its WebSocket client refuses a server that chooses no subprotocol, and what Espressif's
   update functions ask of a signed image without secure boot, was not checked.
 - **One application is the evidence** for most of the table in section 1. The gateway behind ADR-0054 is the second

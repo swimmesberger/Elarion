@@ -41,6 +41,11 @@ if (args is ["jobs-wake-up", .. var wakeUpArgs]) return await Elarion.Benchmarks
 if (args is ["jobs-load", .. var jobsLoadArgs])
     return await Elarion.Benchmarks.Jobs.JobsLoadRunner.RunAsync(jobsLoadArgs);
 
+// SC-003 of spec 0121, the links of 5,000 devices on one node, their commands and their return: see Devices/DeviceLinkLoadRunner.cs.
+//   dotnet run --project tests/Elarion.Benchmarks -c Release -- device-links
+if (args is ["device-links", .. var linkArgs])
+    return await Elarion.Benchmarks.Devices.DeviceLinkLoadRunner.RunAsync(linkArgs);
+
 // Large blobs through the PostgreSQL blob store (not BenchmarkDotNet): throughput and the database backend's peak memory
 // for a save and a read, a staged upload, a range read; needs a local server, see Blobs/BlobStoreLoadRunner.cs.
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- blob-store "<connection string>" --part memory

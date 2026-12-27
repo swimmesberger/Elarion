@@ -22,6 +22,7 @@
     <ProjectReference Include="../../src/Elarion.AppPasswords.AspNetCore/Elarion.AppPasswords.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Devices/Elarion.Devices.csproj"/>
     <ProjectReference Include="../../src/Elarion.Devices.AspNetCore/Elarion.Devices.AspNetCore.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Devices.Client/Elarion.Devices.Client.csproj"/>
     <ProjectReference Include="../../src/Elarion.ClientEvents.AspNetCore/Elarion.ClientEvents.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Messaging.Outbox/Elarion.Messaging.Outbox.csproj"/>
     <ProjectReference Include="../../src/Elarion.Idempotency.PostgreSql/Elarion.Idempotency.PostgreSql.csproj"/>

@@ -453,7 +453,8 @@ Write neither of these, nor a pairing or report operation, for new firmware: `ap
 `app.MapElarionDeviceProtocol("/device")` (`Elarion.Devices.AspNetCore`) serve pairing, reports, configuration, commands and your
 operations available over connections, by the published protocol
 <https://elarion.wimmesberger.dev/docs/reference/device-protocol>. Add a rate limit to it. Call the services above from code of
-your own only for firmware that already speaks something else.
+your own only for firmware that already speaks something else. A device or a simulator in .NET is `DeviceClient`
+(`Elarion.Devices.Client`): give it `OnConfiguration` and `OnCommand` callbacks, then `RunAsync`.
 Write no list, rename or block handlers for operators: the package's module `Devices` has `devices.list`, `.get`, `.history`,
 `.commands.list`, `.commands.cancel`, `.create`, `.rename`, `.assignKind`, `.issueCode`, `.revokeCodes`, `.block`, `.unblock` and `.retire`; grant
 `ElarionPermissionSets.Devices.Read` or `.Operate`, and let a page follow the client event `devices.changed`. They refuse devices;

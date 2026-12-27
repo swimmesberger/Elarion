@@ -11,6 +11,9 @@ using Elarion.Devices.AspNetCore;
 // with; blobs live in PostgreSQL. The script sets everything it configures (the ConnectionStrings, ProxyIdentity and
 // AppPasswords sections) through the environment.
 
+// The same binary is a device of the host, so that both ends of a link run without a JIT compiler.
+if (args is ["device", var address, var code, var memory]) return await SimulatedValve.RunAsync(new Uri(address), code, memory);
+
 var builder = WebApplication.CreateSlimBuilder(args);
 
 builder.Services.AddElarionMigrations();

@@ -75,6 +75,34 @@ public sealed class PostgreSqlDeviceOpenWorkStoreTests(PostgreSqlDevicesFixture 
         (await caller.Configurations.FindAsync(device.Id, Ct))!.Applied.Should().BeNull();
     }
 
+    // A scope that holds one connection and waits for a second stops the host when as many of them run as the pool has.
+    [Theory]
+    [InlineData(StoreHost.Sql)]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    public async Task ADevicesScope_NeedsOneConnection(StoreHost kind) {
+        await using var host = fixture.CreatePeer(await fixture.GetHostAsync(kind), poolSize: 1);
+        string id;
+        Guid command;
+        await using (var operators = new DeviceCaller(host.Services)) {
+            id = (await operators.ConfiguredAsync()).Id;
+            command = await operators.SendAsync(id, new OpenValve());
+            (await operators.Configurations.ChangedAsync(id, Ct)).IsSuccess.Should().BeTrue();
+        }
+
+        await using (var device = new DeviceCaller(host.Services)) {
+            (await device.Devices.TakeOpenWorkAsync(id, cancellationToken: Ct)).Value.Command!.Id.Should().Be(command);
+            await device.ReportAsync(id, new DeviceReport {
+                SoftwareVersion = "2", Configuration = new() { Applied = 2 },
+                Command = new() { Id = command, State = DeviceCommandState.Failed, Error = "stuck" }
+            });
+        }
+
+        await using var caller = new DeviceCaller(host.Services);
+        (await caller.StateAsync(command)).Should().Be(DeviceCommandState.Failed);
+        (await caller.Devices.BlockAsync(id, Ct)).IsSuccess.Should().BeTrue();
+        (await caller.Devices.FindAsync(id, Ct))!.State.Should().Be(DeviceState.Blocked);
+    }
+
     [Fact]
     public async Task FR018_EachEnd_PublishesItsEventOnce() {
         await using var host = await EventsHostAsync();

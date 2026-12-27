@@ -108,6 +108,10 @@ minor releases may include breaking changes.
   needs `UseWebSockets()`, and has no rate limit until the host adds one. The page
   [Device protocol](docs/reference/device-protocol.mdx) is for whoever writes firmware, with test vectors in
   `tests/device-protocol/vectors.json`.
+- **A device in .NET** (new package `Elarion.Devices.Client`, spec 0121). `DeviceClient` pairs, holds a link or polls, reports,
+  applies configurations and runs commands by callbacks, returns after a lost link at a random moment, and answers a command that
+  comes twice from memory. For devices that run .NET, for simulators and for tests, with no host and no database, also under
+  Native AOT.
 - **`JsonRpcDispatcher` serves the operations of the transport it is given** (`Elarion.JsonRpc`): a new last constructor
   parameter, `OperationTransports.Rpc` as before unless a host says otherwise. One behind a socket passes
   `OperationTransports.Connection`.

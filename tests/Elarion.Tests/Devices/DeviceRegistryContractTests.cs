@@ -582,6 +582,9 @@ internal sealed record OpenValve : IDeviceCommand<OtherState, ValveOpened> {
 
 internal sealed record ValveOpened {
     public required int Percent { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Log { get; init; }
 }
 
 internal sealed record Blink : IDeviceCommand<OtherState>;
@@ -610,6 +613,8 @@ internal sealed class ValveSettingsSource(ValveContents contents, IServiceProvid
     }
 }
 
+// Web: the .NET client uses this context as it is, and the wire is camel case.
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(ValveState))]
 [JsonSerializable(typeof(OtherState))]
 [JsonSerializable(typeof(ValveSettings))]

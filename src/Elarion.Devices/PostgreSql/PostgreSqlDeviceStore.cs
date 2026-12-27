@@ -1,4 +1,6 @@
+using System.Globalization;
 using Elarion.Abstractions.Coordination;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
 using Microsoft.Extensions.Logging;
 
@@ -7,7 +9,8 @@ namespace Elarion.Devices.PostgreSql;
 /// <summary>
 /// The devices on the scope's catalog session (ADR-0160, ADR-0269): inside a unit of work every statement is part of it;
 /// without one, and always under a store per tenant, where the catalog is a database of its own, each call opens a
-/// transaction and commits it.
+/// transaction on that session and commits it. A second connection is taken only to record a refusal beside the caller's
+/// unit of work.
 /// </summary>
 internal sealed class PostgreSqlDeviceStore(
     ISqlCatalogSession session,
@@ -16,6 +19,9 @@ internal sealed class PostgreSqlDeviceStore(
     DeviceKinds kinds,
     DeviceChangeNotice notice,
     ILogger<PostgreSqlDeviceStore> logger) : IDeviceStore {
+    // The caller's own unit of work may have locked the device, and it waits for the refusal to be recorded.
+    private static readonly TimeSpan RefusalLockTimeout = TimeSpan.FromSeconds(1);
+
     /// <summary>The text of the lock on one hardware id of one tenant.</summary>
     internal static string HardwareLockKey(string? tenant, string hardwareId) {
         // The length keeps two pairs of a tenant and an id from having one text.
@@ -99,34 +105,36 @@ internal sealed class PostgreSqlDeviceStore(
 
     /// <inheritdoc />
     public async ValueTask<IDeviceWork> BeginAsync(CancellationToken cancellationToken) {
-        if (session.CurrentTransaction is not null) return new Work(session, null, ciphers, notice);
-
-        var transaction = await database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        return new Work(transaction, transaction, ciphers, notice);
+        // On the session and not on a connection of its own: a scope that holds one connection and waits for another stops
+        // the host once as many of them run as the pool has connections.
+        var own = session.CurrentTransaction is null
+            ? await ((IUnitOfWork)session).BeginAsync(UnitOfWorkOptions.Default, cancellationToken).ConfigureAwait(false)
+            : null;
+        return new Work(session, own, ciphers, notice);
     }
 
     /// <inheritdoc />
     public async ValueTask RecordRefusalAsync(string deviceId, string knownDeviceId, DateTimeOffset at,
         CancellationToken cancellationToken) {
         try {
-            await using var transaction = await database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-            // The caller's own unit of work may have locked the device, and it waits for this call.
-            await transaction.ExecuteAsync($"SET LOCAL lock_timeout = '1s'", cancellationToken).ConfigureAwait(false);
-            var marked = await transaction.ExecuteAsync(
-                    $"""
-                     UPDATE {DeviceRow.Table} SET refused_at = {at}, refused_for = {knownDeviceId}
-                     WHERE device_id = {deviceId}
-                     """,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            if (marked > 0)
-                await DeviceHistoryRows.AddAsync(transaction, [
-                    new DeviceHistoryDraft {
-                        DeviceId = deviceId, Kind = DeviceHistoryKinds.Refused, At = at, Message = knownDeviceId
-                    }
-                ], cancellationToken).ConfigureAwait(false);
-            var refused = marked > 0 ? await FindAsync(transaction, deviceId, cancellationToken).ConfigureAwait(false) : null;
-            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            DeviceEntry? refused;
+            if (session.CurrentTransaction is null) {
+                await using var own = await ((IUnitOfWork)session)
+                    .BeginAsync(new UnitOfWorkOptions { LockTimeout = RefusalLockTimeout }, cancellationToken)
+                    .ConfigureAwait(false);
+                refused = await MarkRefusedAsync(session, deviceId, knownDeviceId, at, cancellationToken).ConfigureAwait(false);
+                await own.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else {
+                // Beside the caller's unit of work, which may roll back because of the refusal.
+                await using var beside = await database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+                await beside.ExecuteAsync(
+                    $"SELECT set_config('lock_timeout', {RefusalLockTimeout.TotalMilliseconds.ToString(CultureInfo.InvariantCulture)}, true)",
+                    cancellationToken).ConfigureAwait(false);
+                refused = await MarkRefusedAsync(beside, deviceId, knownDeviceId, at, cancellationToken).ConfigureAwait(false);
+                await beside.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             if (refused is not null) notice.Announce([DeviceChange.Of(refused, kinds)]);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested) {
@@ -136,18 +144,36 @@ internal sealed class PostgreSqlDeviceStore(
         }
     }
 
+    private static async ValueTask<DeviceEntry?> MarkRefusedAsync(ISqlStatementSession on, string deviceId, string knownDeviceId,
+        DateTimeOffset at, CancellationToken cancellationToken) {
+        var marked = await on.ExecuteAsync(
+                $"""
+                 UPDATE {DeviceRow.Table} SET refused_at = {at}, refused_for = {knownDeviceId}
+                 WHERE device_id = {deviceId}
+                 """,
+                cancellationToken)
+            .ConfigureAwait(false);
+        if (marked == 0) return null;
+        await DeviceHistoryRows.AddAsync(on, [
+            new DeviceHistoryDraft {
+                DeviceId = deviceId, Kind = DeviceHistoryKinds.Refused, At = at, Message = knownDeviceId
+            }
+        ], cancellationToken).ConfigureAwait(false);
+        return await FindAsync(on, deviceId, cancellationToken).ConfigureAwait(false);
+    }
+
     private static async ValueTask<DeviceEntry?> FindAsync(ISqlStatementSession on, string deviceId,
         CancellationToken cancellationToken) {
         return (await on.QueryFirstOrDefaultAsync<DeviceView>(
             $"{DeviceView.Joined} WHERE d.device_id = {deviceId}", cancellationToken).ConfigureAwait(false))?.ToEntry();
     }
 
-    private sealed class Work(ISqlStatementSession on, ISqlTransaction? own, DeviceKeyCiphers ciphers,
+    /// <param name="on">The session, in the caller's transaction or in <paramref name="own"/>.</param>
+    /// <param name="own">The transaction this work opened, or null.</param>
+    /// <param name="ciphers">Encrypts device keys.</param>
+    /// <param name="notice">Tells the other nodes after the commit.</param>
+    private sealed class Work(ISqlCatalogSession on, IUnitOfWorkScope? own, DeviceKeyCiphers ciphers,
         DeviceChangeNotice notice) : IDeviceWork {
-        // Changed in the transaction of this work; those in the caller's are the notice's to keep.
-        private readonly List<string> _changed = [];
-        private readonly List<DeviceChange> _announced = [];
-
         /// <inheritdoc />
         public async ValueTask<DeviceEntry?> FindAsync(string deviceId, CancellationToken cancellationToken) {
             return await PostgreSqlDeviceStore.FindAsync(on, deviceId, cancellationToken).ConfigureAwait(false)
@@ -197,9 +223,7 @@ internal sealed class PostgreSqlDeviceStore(
         public async ValueTask UpdateAsync(DeviceEntry device, CancellationToken cancellationToken) {
             await on.OverwriteAsync(DeviceRow.From(device), cancellationToken).ConfigureAwait(false);
             // A device that was never paired has no connection to end.
-            if (device.State == DeviceState.Pending) return;
-            if (own is null) notice.SendAfterCommit((ISqlSessionEnlistment)on, device.Id);
-            else _changed.Add(device.Id);
+            if (device.State != DeviceState.Pending) notice.SendAfterCommit((ISqlSessionEnlistment)on, device.Id);
         }
 
         /// <inheritdoc />
@@ -343,16 +367,12 @@ internal sealed class PostgreSqlDeviceStore(
 
         /// <inheritdoc />
         public void Announce(DeviceChange change) {
-            if (own is null) notice.AnnounceAfterCommit((ISqlSessionEnlistment)on, change);
-            else _announced.Add(change);
+            notice.AnnounceAfterCommit((ISqlSessionEnlistment)on, change);
         }
 
         /// <inheritdoc />
         public async ValueTask CommitAsync(CancellationToken cancellationToken) {
-            if (own is null) return;
-            await own.CommitAsync(cancellationToken).ConfigureAwait(false);
-            notice.Send(_changed);
-            notice.Announce(_announced);
+            if (own is not null) await own.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
 
         /// <inheritdoc />

@@ -90,7 +90,7 @@ for all others, one over the application's operations with the `Connection` tran
 
 `tests/Elarion.Benchmarks -- device-links`: one node on Kestrel, 5,000 clients of `Elarion.Devices.Client` from a second process,
 memory per link, the statements per second at rest, the time until each got a command, and the time until all are back after a
-restart. The result goes into the published page with the machine it was taken on.
+restart. The result is in the published page with the machine it was taken on.
 
 ## Pages
 

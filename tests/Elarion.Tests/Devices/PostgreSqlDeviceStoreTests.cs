@@ -232,6 +232,24 @@ public sealed class PostgreSqlDeviceStoreTests(PostgreSqlDevicesFixture fixture)
     }
 
     [Fact]
+    public async Task ARefusalOutsideAUnitOfWork_NeedsNoSecondConnection() {
+        await using var host = fixture.CreatePeer(await fixture.GetHostAsync(StoreHost.Sql), poolSize: 1);
+        var chip = "chip-" + Guid.CreateVersion7().ToString("N");
+        string known, created;
+        await using (var caller = new DeviceCaller(host.Services)) {
+            known = (await caller.CreateAsync()).Id;
+            await caller.PairAsync(known, hardwareId: chip);
+            created = (await caller.CreateAsync()).Id;
+            var code = await caller.IssueAsync(created);
+            (await caller.Devices.PairAsync(new DevicePairingRequest { Code = code.Code, HardwareId = chip }, Ct))
+                .Error.Code.Should().Be(DeviceErrorCodes.HardwareKnown);
+        }
+
+        await using var reader = new DeviceCaller(host.Services);
+        (await reader.Devices.FindAsync(created, Ct))!.Refusal!.KnownDeviceId.Should().Be(known);
+    }
+
+    [Fact]
     public async Task ExpiredCodes_AreRemovedByIssuing_ButNotOneThatCanBeRepeated() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
         await using var caller = new DeviceCaller(host.Services);

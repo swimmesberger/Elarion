@@ -11,6 +11,7 @@
 
 ## 2026-12-26
 
+* **Update**: [Devices](capabilities/devices.mdx) says how a device is written in .NET and how many links one node holds, as measured; [the direction page](devices.md) says that slices 1 to 4 are built
 * **Update**: the [device protocol](reference/device-protocol.mdx) is published, with test vectors, and [devices](capabilities/devices.mdx) says how a host serves it
 * **Update**: [Devices](capabilities/devices.mdx) describes the configuration and the commands of a device, and how one that polls or stays connected is told; the attribute, diagnostic and package pages follow
 * **Creation**: [spec 0121](../specs/0121-device-protocol.md) with its plan and [ADR-0280](decisions/0280-a-device-is-told-by-rows-over-one-address.md): device configuration, commands, the device protocol and a .NET client, slice 4 of [Devices](devices.md). [Consolidation](consolidation.md) says why `Elarion.Devices.PostgreSql` no longer stands apart.
