@@ -9,7 +9,7 @@ age. The reflex is to reach for a second database; Elarion's posture is that
 [TimescaleDB](https://www.timescale.com/) turns the Postgres you already run into the time-series
 store. Accordingly there is deliberately no `Elarion.TimeSeries` package: this page is a **recipe**,
 composing the extension with the framework pieces you already know — bulk insert, keyset paging,
-scheduled jobs, client events — over your existing EF model
+scheduled jobs, client events — over your existing tables
 ([ADR-0056](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0056-postgres-extensions-posture.md)).
 
 ## Prerequisite: TimescaleDB in the server image
@@ -24,17 +24,54 @@ services:
     image: timescale/timescaledb:latest-pg17
 ```
 
-Activate the extension and convert the table in a normal EF migration — extension setup is schema, and
+Activate the extension and convert the table in a normal migration — extension setup is schema, and
 it belongs in the same migration history as everything else:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```sql title="Migrations/V20260713093000__device_samples.sql"
+CREATE EXTENSION IF NOT EXISTS timescaledb;
+
+CREATE TABLE device_samples (
+    device_id   uuid             NOT NULL,
+    recorded_at timestamptz      NOT NULL,
+    value       double precision NOT NULL,
+    PRIMARY KEY (device_id, recorded_at)
+);
+
+SELECT create_hypertable('device_samples', by_range('recorded_at'));
+```
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 migrationBuilder.Sql("CREATE EXTENSION IF NOT EXISTS timescaledb;");
 migrationBuilder.Sql("SELECT create_hypertable('device_samples', by_range('recorded_at'));");
 ```
 
-## 1. The sample table is an ordinary entity
+</Tab>
+</DataAccessTabs>
 
-Nothing about the entity or its configuration knows the table is a hypertable:
+## 1. The sample table is an ordinary table
+
+Nothing about the record or the entity knows the table is a hypertable:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[SqlRecord("device_samples")]
+public sealed partial record DeviceSample {
+    [SqlKey] public required Guid DeviceId { get; init; }
+    [SqlKey] public required DateTimeOffset RecordedAt { get; init; }
+    public required double Value { get; init; }
+}
+```
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 public sealed class DeviceSample {
@@ -55,6 +92,9 @@ public sealed class DeviceSampleConfiguration : IEntityTypeConfiguration<DeviceS
 }
 ```
 
+</Tab>
+</DataAccessTabs>
+
 The one rule TimescaleDB imposes: **every unique constraint — the primary key included — must contain
 the partition column** (`recorded_at` here). A surrogate `Id`-only key would be rejected at
 `create_hypertable` time. The composite `(DeviceId, RecordedAt)` key satisfies the rule and buys the
@@ -63,8 +103,45 @@ dedup below for free.
 ## 2. Ingest: bulk insert, idempotent by constraint
 
 Telemetry arrives in batches and retransmits after connection drops — device gateways resend what they
-are not sure was received. A [bulk upsert](/docs/capabilities/bulk-operations) with `DoNothing()` makes
+are not sure was received. A bulk insert that skips the rows already stored makes
 ingestion both fast and naturally idempotent: a replayed batch matches the primary key and inserts nothing:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[Operation("telemetry.ingest")]
+public sealed class IngestSamples(ISqlSession db, IIntegrationEventBus events)
+    : IHandler<IngestSamples.Command> {
+
+    public sealed record Command : ICommand {
+        public required Guid DeviceId { get; init; }
+        public required IReadOnlyList<Point> Points { get; init; }
+    }
+
+    public sealed record Point(DateTimeOffset RecordedAt, double Value);
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        var rows = command.Points.Select(p => new DeviceSample {
+            DeviceId = command.DeviceId,
+            RecordedAt = p.RecordedAt,
+            Value = p.Value,
+        });
+
+        await db.InsertManyAsync(rows, " ON CONFLICT DO NOTHING", ct);
+
+        await events.PublishAsync(new SamplesIngested { DeviceId = command.DeviceId }, ct);
+        return Result.Success();
+    }
+}
+```
+
+[`InsertManyAsync`](/docs/capabilities/sql-mapping#insert-many-rows) sends one statement per 5,000 rows on the
+session's connection, inside the handler's transaction, so the batch and the
+[event](/docs/capabilities/events/backends) commit or roll back together.
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 [Operation("telemetry.ingest")]
@@ -91,21 +168,61 @@ public sealed class IngestSamples(AppDbContext db, IIntegrationEventBus events)
         return Result.Success();
     }
 }
+```
 
+The [bulk upsert](/docs/capabilities/bulk-operations) runs its `COPY` on the context's own connection inside the
+handler's ambient transaction, so the batch and the [event](/docs/capabilities/events/backends) commit or roll back
+together. There is no `SaveChangesAsync` to call: the bulk insert never touches the change tracker, and publishing
+writes at once.
+
+</Tab>
+</DataAccessTabs>
+
+The event names the device, not the samples:
+
+```csharp
 public sealed record SamplesIngested : IIntegrationEvent {
     public required Guid DeviceId { get; init; }
 }
 ```
 
-The `COPY` runs on the context's own connection inside the handler's ambient transaction, so the batch
-and the [event](/docs/capabilities/events/backends) commit or roll back together. There is no
-`SaveChangesAsync` to call: the bulk insert never touches the change tracker, and publishing writes at once.
-
 ## 3. Query: `time_bucket` rollups and keyset feeds
 
 Aggregation is what the extension is *for* — use it directly. The database is application logic in
-Elarion ([no repository layer](/docs/capabilities/entity-framework)), so a provider function in raw SQL
-is the intended path, not an escape hatch:
+Elarion ([no repository layer](/docs/why-elarion#the-database-is-application-logic-not-an-abstraction)), so a provider
+function in SQL is the intended path, not an escape hatch:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+public sealed record Bucket(DateTimeOffset BucketStart, double Avg, double Max);
+
+[Operation("telemetry.buckets")]
+public sealed partial class GetBuckets(ISqlSession db) : IHandler<GetBuckets.Query, Result<List<Bucket>>> {
+    public sealed record Query(Guid DeviceId, DateTimeOffset Since) : IQuery;
+
+    public async ValueTask<Result<List<Bucket>>> HandleAsync(Query query, CancellationToken ct) =>
+        await db.RunAsync(FiveMinutes(query.DeviceId, query.Since), ct);
+
+    [SqlQuery("""
+        SELECT time_bucket('5 minutes', recorded_at) AS bucket_start,
+               avg(value) AS avg,
+               max(value) AS max
+        FROM device_samples
+        WHERE device_id = @deviceId AND recorded_at >= @since
+        GROUP BY 1
+        ORDER BY 1
+        """)]
+    private static partial SqlQuery<List<Bucket>> FiveMinutes(Guid deviceId, DateTimeOffset since);
+}
+```
+
+The text of a [declared query](/docs/capabilities/sql-mapping#declared-queries) is fixed when the project builds, and
+each `@name` binds the parameter of that name.
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 public sealed record Bucket(DateTimeOffset BucketStart, double Avg, double Max);
@@ -123,14 +240,38 @@ var buckets = await db.Database
     .ToListAsync(ct);
 ```
 
-Interpolated values become parameters — this is not string concatenation. For raw sample feeds
-(newest-first scroll in a dashboard), declare a [keyset ordering](/docs/capabilities/pagination) like
-any other entity; descending same-direction columns get the Npgsql row-value seek:
+Interpolated values become parameters — this is not string concatenation.
+
+</Tab>
+</DataAccessTabs>
+
+Raw sample feeds (newest-first scroll in a dashboard) are [keyset pages](/docs/capabilities/pagination) like
+any other list. Both columns run in the same direction, so the seek is a row-value comparison the index serves:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+private static readonly SqlSortMap<DeviceSample> NewestFirst = SqlSortMap<DeviceSample>
+    .CreateBuilder("recordedAt", DeviceSample.SortBy.RecordedAt, SortDirection.Descending)
+    .ThenBy(DeviceSample.SortBy.DeviceId, SortDirection.Descending)
+    .Build();
+
+public async ValueTask<Result<Page<DeviceSample>>> HandleAsync(Query query, CancellationToken ct) =>
+    await db.QueryKeysetPageAsync<DeviceSample>(
+        $"{DeviceSample.Select} WHERE device_id = {query.DeviceId}", query, NewestFirst, cancellationToken: ct);
+```
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 [Keyset<DeviceSample>("-RecordedAt", "-DeviceId")]
 public sealed partial class SamplesNewestFirst;
 ```
+
+</Tab>
+</DataAccessTabs>
 
 ## 4. Retention: a scheduled job dropping chunks
 
@@ -139,6 +280,27 @@ Because a hypertable is chunked by time, expiring old data is a metadata operati
 [scheduled job](/docs/capabilities/schedules-and-timers) — the retention window lives in your configuration and
 [runtime settings](/docs/concepts/settings), the run shows up in your job telemetry and in `IJobs`, and
 the schedule enqueues it once, however many nodes run:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[Job("telemetry.retention")]
+[Schedule(Cron = "0 4 * * *")]
+public sealed class TelemetryRetention(ISqlSession db, TimeProvider timeProvider) : IHandler<TelemetryRetention.Command> {
+    public sealed record Command : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        var cutoff = timeProvider.GetUtcNow().AddDays(-90);
+        await db.ExecuteAsync(
+            $"SELECT drop_chunks('device_samples', older_than => {cutoff})", ct);
+        return Result.Success();
+    }
+}
+```
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 [Job("telemetry.retention")]
@@ -154,6 +316,9 @@ public sealed class TelemetryRetention(AppDbContext db, TimeProvider timeProvide
     }
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 <Callout type="info">
   TimescaleDB can also run retention in-database (`add_retention_policy`) with zero application code.
@@ -193,13 +358,12 @@ per *batch* (not per sample) keeps the browser tier light no matter the ingest r
 
 TimescaleDB comfortably holds far more data than the 1–10 node tier Elarion targets ever produces, so
 outgrowing it is rare. If a workload genuinely needs a dedicated time-series cluster, that is an
-infrastructure decision above the framework — the entity, handlers, and events here stay; only the
+infrastructure decision above the framework — the table, handlers, and events here stay; only the
 storage SQL moves. And the recipe *shape* generalizes to other extensions — pgvector, PostGIS, Apache
 AGE — see [PostgreSQL extensions](/docs/capabilities/postgres-extensions).
 
-## The EF-free variant
+## A runnable sample
 
-The same composition on the AOT tier — `CREATE EXTENSION` + `create_hypertable` +
-`add_retention_policy` in one ADR-0057 migration, `time_bucket` rollups read through ADR-0058
-generated mappers, published NativeAOT — is the runnable
-[`samples/EdgeTelemetry`](https://github.com/swimmesberger/Elarion/tree/main/samples/EdgeTelemetry).
+[`samples/EdgeTelemetry`](https://github.com/swimmesberger/Elarion/tree/main/samples/EdgeTelemetry) runs the same
+composition on Elarion.Sql: `CREATE EXTENSION`, `create_hypertable` and `add_retention_policy` in one migration script,
+`time_bucket` rollups read through generated mappers, published with NativeAOT.

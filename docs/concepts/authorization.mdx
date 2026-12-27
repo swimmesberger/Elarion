@@ -38,7 +38,7 @@ who holds **the permission named like it**:
 
 ```csharp
 [Operation("invoices.create")]            // requires the permission "invoices.create"
-public sealed class CreateInvoice(AppDbContext db)
+public sealed class CreateInvoice(ISqlSession db)
     : IHandler<CreateInvoice.Command, Result<CreateInvoice.Response>> { /* ... */ }
 ```
 
@@ -79,7 +79,7 @@ Annotate the handler class when the default does not fit:
 ```csharp
 [Operation("tenants.create")]
 [RequireRole("Admin")]
-public sealed class CreateTenant(AppDbContext db)
+public sealed class CreateTenant(ISqlSession db)
     : IHandler<CreateTenant.Command, Result<CreateTenant.Response>> { /* ... */ }
 ```
 
@@ -113,7 +113,7 @@ the operation's permission and, in `AnyOf`, every other permission that is enoug
 ```csharp
 [Operation("costTypes.list")]
 [RequirePermission("costTypes", Verbs.Read, AnyOf = [ElarionPermissions.SupplierInvoices.Read])]
-public sealed class ListCostTypes(AppDbContext db)
+public sealed class ListCostTypes(ISqlSession db)
     : IHandler<ListCostTypes.Query, Result<IReadOnlyList<CostType>>> { /* ... */ }
 ```
 
@@ -792,7 +792,7 @@ public enum RecordKind {
 
 [Operation("customFields.list")]
 [RequirePermissionFor(nameof(Query.Kind), Verbs.Read, AnyOf = [ElarionPermissions.Settings.Read])]
-public sealed class ListCustomFields(AppDbContext db)
+public sealed class ListCustomFields(ISqlSession db)
     : IHandler<ListCustomFields.Query, Result<IReadOnlyList<CustomField>>> {
     public sealed record Query(RecordKind Kind) : IQuery;
     …
@@ -839,7 +839,7 @@ synchronous `bool`, the same decision the `[RequirePermission]` gate makes:
 ```csharp
 [Operation]
 [RequirePermission("banking", Verbs.Write)]
-public sealed class PreviewImport(IPermissionChecker permissions, AppDbContext db)
+public sealed class PreviewImport(IPermissionChecker permissions, ISqlSession db)
     : IHandler<PreviewImport.Command, Result<ImportPreview>> {
     public async ValueTask<Result<ImportPreview>> HandleAsync(Command command, CancellationToken ct) {
         var withBookings = permissions.Holds(ElarionPermissions.Banking.Read);
@@ -961,6 +961,28 @@ enough exactly while every holder of the permission may see every record of that
 (a [resource filter](/docs/concepts/resource-authorization)), the two legs divide the work: the handler reads the
 linked record through the rule, and `[VisibleWith]` keeps the permission.
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+public sealed record Response(
+    Guid Id, string Title,
+    [property: VisibleWith(ElarionPermissions.Prospects.Read)] LinkedRecord? Prospect);
+
+// The row rule is part of the statement.
+[SqlQuery("SELECT id, name FROM prospects WHERE id = @id AND owner_id = @userId")]
+private static partial SqlQuery<LinkedRecord?> VisibleProspect(Guid id, string userId);
+
+// In the handler: a prospect the caller's row rule hides is not read, so the member is null.
+var prospect = await db.RunAsync(VisibleProspect(appointment.ProspectId, currentUser.UserId), ct);
+```
+
+Resource filters compile to EF Core predicates. With Elarion.Sql, write the row rule as a predicate of the statement,
+here "the caller owns the prospect".
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 public sealed record Response(
     Guid Id, string Title,
@@ -973,6 +995,9 @@ var prospect = await db.Prospects
     .Select(p => new LinkedRecord(p.Id, p.Name))
     .FirstOrDefaultAsync(ct);
 ```
+
+</Tab>
+</DataAccessTabs>
 
 The row rule runs where the row is read, as one predicate in the query that loads it; a caller without the permission
 never sees the member, whatever the rule says. A row rule declared on the member instead would have to ask the database

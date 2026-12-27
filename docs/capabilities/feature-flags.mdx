@@ -87,7 +87,7 @@ flag **just inside the authorization gate**, before caching, validation, and the
 ```csharp
 [Operation("billing.export")]
 [FeatureGate("new-export")]
-public sealed class ExportInvoices(AppDbContext db)
+public sealed class ExportInvoices(ISqlSession db)
     : IHandler<ExportInvoices.Command, Result<ExportInvoices.Response>> { /* ... */ }
 ```
 

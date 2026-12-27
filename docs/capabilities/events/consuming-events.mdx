@@ -73,9 +73,9 @@ pub/sub: call the target handler directly instead of publishing an event (see
 <Callout type="warn">
   **A domain-event handler runs nested in the command's pipeline.** The domain plane dispatches inline in
   the publisher's scope, so a handler consumer's decorator pipeline runs *inside* the command that
-  published the event — same scope, same `DbContext`, same transaction. A nested **transaction** or
-  **resilience** step is wrong there, since opening a nested transaction or retrying writes against the
-  already-dirty `DbContext` would corrupt the command's unit of work; an application decorator of yours that
+  published the event — same scope, same session or `DbContext`, same transaction. A nested **transaction** or
+  **resilience** step is wrong there, since opening a nested transaction or retrying writes of a
+  transaction that already failed would corrupt the command's unit of work; an application decorator of yours that
   writes or retries should skip domain events with an
   [`AppliesTo` predicate](/docs/concepts/decorator-pipelines#conditional-attachment-with-appliesto). Tracing,
   validation, and cache-invalidation nest safely. Integration-event handlers are the opposite — they run on a
@@ -86,6 +86,26 @@ The framework gets the transaction right on its own: the pipeline's
 [transaction stage](/docs/concepts/decorator-pipelines#the-transaction-stage) never wraps a domain-event
 handler and wraps an integration consumer, whose delivery by the durable bus ends in the same transaction. On another bus
 the [inbox](#the-inbox-on-another-bus) owns that unit of work. Nothing is declared per handler.
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+// Domain-event handler: shares the publisher's session and transaction. The transaction stage
+// does not wrap it, so it needs no annotation at all.
+[ConsumeEvent]
+public sealed class RecalculateTotals(ISqlSession db) : IHandler<InvoiceLineAdded> {
+    public async ValueTask<Result> HandleAsync(InvoiceLineAdded e, CancellationToken ct) {
+        // Runs on the publisher's session; this write commits atomically with the command.
+        await db.ExecuteAsync(
+            $"UPDATE {Invoice.Table} SET total = total + {e.Amount} WHERE id = {e.InvoiceId}", ct);
+        return Result.Success();
+    }
+}
+```
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 // Domain-event handler: shares the publisher's DbContext and transaction. The transaction stage
@@ -101,6 +121,9 @@ public sealed class RecalculateTotals(AppDbContext db) : IHandler<InvoiceLineAdd
     }
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 ## Method form (alternative)
 
@@ -274,12 +297,12 @@ module's statistics current — maps onto the pieces like this:
 // Bonus: a replayed command never re-runs, so InvoiceCreated is never published twice — the
 // entire downstream chain is protected at its source.
 [Operation, Idempotent]
-public sealed class CreateInvoiceHandler(AppDbContext db, IIntegrationEventBus events)
-    : IHandler<CreateInvoiceCommand, Result<InvoiceResponse>> { /* insert + PublishAsync + save */ }
+public sealed class CreateInvoiceHandler(ISqlSession db, IIntegrationEventBus events)
+    : IHandler<CreateInvoiceCommand, Result<InvoiceResponse>> { /* insert + PublishAsync */ }
 
 // The PDF blob, its link on the invoice and the end of the delivery commit together: one PDF.
 [ConsumeEvent]
-public sealed class GenerateInvoicePdf(AppDbContext db, IBlobStore blobs) : IHandler<InvoiceCreated> { … }
+public sealed class GenerateInvoicePdf(ISqlSession db, IBlobStore blobs) : IHandler<InvoiceCreated> { … }
 
 // A provider that takes a key gets the delivery's id, so a mail sent right before a crash is not sent again.
 [ConsumeEvent]
@@ -287,7 +310,7 @@ public sealed class SendInvoiceEmail(IEmailSender email, IMessageContext message
 
 // An increment ("stats.Total += e.Amount") is safe too: it commits with the end of the delivery.
 [ConsumeEvent]
-public sealed class UpdateStatistics(StatsDbContext db) : IHandler<InvoiceCreated> { … }
+public sealed class UpdateStatistics(ISqlSession db) : IHandler<InvoiceCreated> { … }
 ```
 
 When the mail provider is down, `SendInvoiceEmail` alone is retried and ends as a dead message if it stays down; the

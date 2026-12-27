@@ -22,8 +22,8 @@ find that the pair's only advantage is how easy an ORM makes it
 which a bulk delete or raw SQL bypasses.
 
 <Callout type="info">
-**Module independence is not a reason to avoid a foreign key.** Within one context, Elarion's modules share one
-`DbContext` and one schema by design
+**Module independence is not a reason to avoid a foreign key.** Within one database, the tables of an application's
+modules may reference each other by design
 ([ADR-0007](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0007-data-is-platform-module-as-plugin.md)).
 Module boundaries are enforced in code (handlers, services, published contracts), not by keeping tables unaware of
 each other. A notes table with a foreign key to properties breaks no boundary.
@@ -35,21 +35,39 @@ each other. A notes table with a foreign key to properties breaks no boundary.
 | --- | --- | --- | --- |
 | one kind of record | **a foreign key** with `ON DELETE CASCADE` (or `RESTRICT`) | everything: existence on insert, cleanup on delete, no races | nothing |
 | one of a few known kinds | **an exclusive arc**: one nullable foreign key per kind, plus a CHECK that exactly one is set | everything | a column and a constraint change per new kind |
-| many kinds, each with its own columns or volume | **a table per kind**, unified in EF Core with TPC | everything; one query over all kinds with `UNION ALL` | a class and a table per kind |
+| many kinds, each with its own columns or volume | **a table per kind**, read together with `UNION ALL` (TPC in EF Core) | everything; one query over all kinds with `UNION ALL` | a class and a table per kind |
 | many or growing kinds, attached data uniform | **a shared identity table** every owner registers in | everything | owners take part; deletes go through the identity |
 | kinds you cannot change: another context's records, a framework table | **an integration event** from the owner's delete, or an orphan sweep | nothing; cleanup is eventual | idempotent consumers |
 | an existing `(kind, id)` table you cannot migrate yet | **a delete trigger per owner table** | cleanup on delete, cascades and raw SQL included | SQL in migrations; inserts still unchecked |
 
-The rest of this page shows each pattern with its EF Core configuration, then covers races, side effects outside the
+The rest of this page shows each pattern as a migration script and as EF Core configuration, then covers races, side effects outside the
 database, and why Elarion ships no application-level cascade.
 
 ## One kind: a plain foreign key
 
 If a note only ever belongs to a property, there is nothing polymorphic about it:
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```sql
+CREATE TABLE notes (
+    id          uuid PRIMARY KEY,
+    property_id uuid NOT NULL REFERENCES properties (id) ON DELETE CASCADE,
+    text        text NOT NULL
+);
+CREATE INDEX ix_notes_property ON notes (property_id);
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 note.HasOne<Property>().WithMany().HasForeignKey(n => n.PropertyId).OnDelete(DeleteBehavior.Cascade);
 ```
+
+</Tab>
+</DataAccessTabs>
 
 Pick `Restrict` instead when the owner must not disappear while attached data exists. The delete then fails with a
 foreign-key violation (`23503`). Catch it in the handler, or in a constraint-mapping decorator of your pipeline, and
@@ -59,6 +77,42 @@ answer `AppError.Conflict`.
 
 One nullable foreign key per owner kind, each cascading, and a CHECK that exactly one is set. This is the usual
 recommendation for a small, known set of kinds:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```sql
+CREATE TABLE notes (
+    id          uuid PRIMARY KEY,
+    property_id uuid REFERENCES properties (id) ON DELETE CASCADE,
+    contact_id  uuid REFERENCES contacts (id) ON DELETE CASCADE,
+    invoice_id  uuid REFERENCES invoices (id) ON DELETE CASCADE,
+    text        text NOT NULL,
+    CONSTRAINT ck_notes_one_owner CHECK (num_nonnulls(property_id, contact_id, invoice_id) = 1)
+);
+CREATE INDEX ix_notes_property ON notes (property_id) WHERE property_id IS NOT NULL;
+CREATE INDEX ix_notes_contact ON notes (contact_id) WHERE contact_id IS NOT NULL;
+CREATE INDEX ix_notes_invoice ON notes (invoice_id) WHERE invoice_id IS NOT NULL;
+```
+
+```csharp
+[SqlRecord("notes")]
+public sealed partial record Note {
+    [SqlKey] public required Guid Id { get; init; }
+    [SqlForeignKey(typeof(Property))] public Guid? PropertyId { get; init; }
+    [SqlForeignKey(typeof(Contact))] public Guid? ContactId { get; init; }
+    [SqlForeignKey(typeof(Invoice))] public Guid? InvoiceId { get; init; }
+    public required string Text { get; init; }
+}
+```
+
+Each partial index makes "the notes of contact X" an index lookup on its own column and stays small, since most of each
+column is null. `db.FindChildrenAsync(Note.ForeignKeys.Contact, contacts, ct)` loads the notes of
+[a page of contacts](/docs/capabilities/sql-mapping#children-by-keys) in one statement. A new kind is a migration that
+adds the column, its index and the new CHECK, and one property on the record.
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 public sealed class Note {
@@ -107,11 +161,14 @@ public void Configure(EntityTypeBuilder<Note> note) {
 }
 ```
 
+</Tab>
+</DataAccessTabs>
+
 `num_nonnulls` is PostgreSQL's; another provider spells the CHECK as a sum of
 `CASE WHEN column IS NULL THEN 0 ELSE 1 END`. Querying needs no helper — "the notes of contact X" is
-`db.Notes.Where(n => n.ContactId == id)` — and a `(kind, id)` value the API exposes maps to one of those predicates
-in the application, which owns that vocabulary. The
-nullable pointer works directly with
+`WHERE contact_id = @contactId`, or `db.Notes.Where(n => n.ContactId == id)` — and a `(kind, id)` value the API exposes
+maps to one of those predicates in the application, which owns that vocabulary. On EF Core the nullable pointer works
+directly with
 [`WhereAuthorizedVia`](/docs/concepts/resource-authorization#data-that-belongs-to-a-resource):
 `db.Notes.WhereAuthorizedVia(n => n.ContactId, db.Contacts, c => (Guid?)c.Id, contactAccess, user)`.
 
@@ -124,6 +181,35 @@ nullable pointer works directly with
 ## Many kinds with their own shape: a table per kind (TPC)
 
 When the attached data differs per kind, or one kind has far more rows than the others, give each kind its own table.
+A `UNION ALL` reads all of them:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+public sealed record NoteRow(Guid Id, string Kind, Guid OwnerId, string Text);
+
+public sealed partial class ListNotes(ISqlSession db) : IHandler<ListNotes.Query, Result<List<NoteRow>>> {
+    public sealed record Query : IQuery;
+
+    public async ValueTask<Result<List<NoteRow>>> HandleAsync(Query query, CancellationToken ct) =>
+        await db.RunAsync(All(), ct);
+
+    [SqlQuery("""
+        SELECT id, 'property' AS kind, property_id AS owner_id, text FROM property_notes
+        UNION ALL
+        SELECT id, 'contact' AS kind, contact_id AS owner_id, text FROM contact_notes
+        """)]
+    private static partial SqlQuery<List<NoteRow>> All();
+}
+```
+
+Each table has its own `[SqlRecord]` and an ordinary foreign key with `ON DELETE CASCADE`. When several queries need the
+union, make it a view.
+
+</Tab>
+<Tab value="EF Core">
+
 EF Core's table-per-concrete-type mapping keeps one query surface over all of them:
 
 ```csharp
@@ -145,7 +231,10 @@ modelBuilder.Entity<ContactNote>().HasOne<Contact>().WithMany().HasForeignKey(n 
 `db.Set<PropertyNote>()` reads one table, and `db.Set<Note>()` reads all of them with a `UNION ALL`. Client-assigned
 `Guid` keys, the Elarion convention, keep ids unique across the tables, which TPC needs.
 
-**Trade-offs.** You get a class and a table per kind. The cross-kind query is a union, which is fine for a timeline
+</Tab>
+</DataAccessTabs>
+
+**Trade-offs.** You get a record or class and a table per kind. The cross-kind query is a union, which is fine for a timeline
 and wasteful for hot lookups that already know the kind.
 
 ## Many kinds, uniform data: a shared identity table
@@ -192,8 +281,23 @@ still unchecked: a note can still point at nothing.
 ## Inserts and races without a foreign key
 
 A foreign-key check locks the referenced row (`FOR KEY SHARE`) until the inserting transaction ends, so the owner
-cannot be deleted under a new note. Without a foreign key, take the same locks yourself with
-[`LockRowAsync`](/docs/capabilities/coordination#row-and-advisory-locks):
+cannot be deleted under a new note. Without a foreign key, take the same
+[locks](/docs/capabilities/coordination#row-and-advisory-locks) yourself:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+// Attaching a note: hold the owner the way a foreign-key check would. Null means it is gone.
+if (await db.FindAsync(Property.ByKey(command.PropertyId), RowLockMode.KeyShare, ct) is null)
+    return AppError.NotFound("No such property.");
+
+// Deleting the owner: lock it first, so attaches wait and cleanup sees everything committed before.
+await db.FindAsync(Property.ByKey(command.Id), RowLockMode.Update, ct);
+```
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 // Attaching a note: hold the owner the way a foreign-key check would. False means it is gone (or not visible).
@@ -203,6 +307,9 @@ if (!await db.LockRowAsync<Property>(command.PropertyId, RowLockMode.KeyShare, c
 // Deleting the owner: lock it first, so attaches wait and cleanup sees everything committed before.
 await db.LockRowAsync<Property>(command.Id, RowLockMode.Update, ct);
 ```
+
+</Tab>
+</DataAccessTabs>
 
 With a foreign key, none of this is needed: the database already does it on every insert.
 

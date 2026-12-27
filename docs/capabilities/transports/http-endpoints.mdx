@@ -28,7 +28,7 @@ Add `[HttpEndpoint]` to an operation. The verb is **inferred from the request's 
 
 ```csharp
 [Operation, HttpEndpoint("clients/{id}")]      // GET (inferred from IQuery)
-public sealed class GetClient(BillingDbContext db)
+public sealed class GetClient(ISqlSession db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
     public sealed record Query : IQuery {
         public required Guid Id { get; init; }
@@ -67,6 +67,31 @@ mapping peels the envelope: the response body is the **inner** value, the envelo
 becomes the `Location` header, and the OpenAPI document truthfully advertises `201` with the inner type's
 schema. Failures keep the central `AppError` → RFC 7807 translation unchanged.
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[Operation, HttpEndpoint("clients")]            // POST (inferred from ICommand)
+public sealed class CreateClient(ISqlSession db)
+    : IHandler<CreateClient.Command, Result<ElarionCreated<CreateClient.Response>>> {
+    public sealed record Command : ICommand {
+        public required string Name { get; init; }
+    }
+    public sealed record Response(Guid Id, string Name);
+
+    public async ValueTask<Result<ElarionCreated<Response>>> HandleAsync(Command command, CancellationToken ct) {
+        var client = await db.InsertAsync(new Client { Id = Guid.CreateVersion7(), Name = command.Name }, ct);
+
+        return new ElarionCreated<Response>(new Response(client.Id, client.Name)) {
+            Location = $"clients/{client.Id}",   // optional; omit for 201 without a Location header
+        };
+    }
+}
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 [Operation, HttpEndpoint("clients")]            // POST (inferred from ICommand)
 public sealed class CreateClient(BillingDbContext db)
@@ -87,6 +112,9 @@ public sealed class CreateClient(BillingDbContext db)
     }
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 The envelope never appears in an `[HttpEndpoint]` answer. On the name-routed surfaces (where the operation's
 `Transports` include them) a success is a plain value (`200` on the operation wire), so there it serializes as a plain object carrying `value`
@@ -458,6 +486,39 @@ no transport that routes by name can carry it, so it needs no `Transports`. Its 
 `[RequirePermission]`, the module's feature gate, validation and the declared errors apply before the first byte, as
 for any handler:
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[Operation, HttpEndpoint("documents/{id}/content")]
+[RequirePermission("documents", "read")]
+public sealed class DownloadDocument(ISqlSession db, IBlobStore blobs)
+    : IHandler<DownloadDocument.Query, Result<ElarionStreamedFile>> {
+    public sealed record Query : IQuery {
+        public required Guid Id { get; init; }
+        public bool Inline { get; init; }
+    }
+
+    public async ValueTask<Result<ElarionStreamedFile>> HandleAsync(Query query, CancellationToken ct) {
+        var document = await db.FindAsync(Document.ByKey(query.Id), ct);
+        // Reads the blob's metadata. The content is opened when the response is written, and only the part it sends.
+        var file = document is null
+            ? null
+            : await blobs.ToStreamedFileAsync(new BlobRef { Value = document.BlobId }, ct);
+        if (file is null) return AppError.NotFound("No such document.");
+
+        return file with {
+            FileName = document!.FileName,
+            Disposition = query.Inline ? FileDisposition.Inline : FileDisposition.Attachment,
+            CacheControl = "private, max-age=3600",
+        };
+    }
+}
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 [Operation, HttpEndpoint("documents/{id}/content")]
 [RequirePermission("documents", "read")]
@@ -471,7 +532,9 @@ public sealed class DownloadDocument(AppDbContext db, IBlobStore blobs)
     public async ValueTask<Result<ElarionStreamedFile>> HandleAsync(Query query, CancellationToken ct) {
         var document = await db.Documents.FindAsync([query.Id], ct);
         // Reads the blob's metadata. The content is opened when the response is written, and only the part it sends.
-        var file = document is null ? null : await blobs.ToStreamedFileAsync(document.Blob, ct);
+        var file = document is null
+            ? null
+            : await blobs.ToStreamedFileAsync(new BlobRef { Value = document.BlobId }, ct);
         if (file is null) return AppError.NotFound("No such document.");
 
         return file with {
@@ -482,6 +545,9 @@ public sealed class DownloadDocument(AppDbContext db, IBlobStore blobs)
     }
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 `ToStreamedFileAsync` states the blob's size, its content type and, as the entity tag, the hash the store recorded. A
 stream of your own becomes a file with `ElarionStreamedFile.FromStream(stream, contentType, owner)`, which disposes the

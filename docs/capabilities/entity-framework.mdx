@@ -3,6 +3,12 @@ title: Entity Framework Core
 description: Optional source generation for DbSet properties and entity configuration application — driven by [EntityConfiguration], applied to your concrete DbContext, explicit and AOT-friendly.
 ---
 
+<Callout type="info">
+  New applications start on [Elarion.Sql](/docs/capabilities/sql-mapping), the main data-access path. This page is for an
+  application that already has an EF Core model or uses [ASP.NET Core Identity](/docs/capabilities/identity). Both can
+  live in one application and share one transaction.
+</Callout>
+
 The EF Core package is **optional**. Use it when you want the same compile-time, explicit-convention
 style for persistence wiring that the rest of Elarion uses — generated `DbSet<T>` properties and
 direct `IEntityTypeConfiguration<T>` calls instead of reflection-based assembly scanning.

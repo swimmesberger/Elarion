@@ -8,7 +8,7 @@ across the operation wire, MCP, HTTP, and the generated TypeScript client — `P
 numbered one:
 
 ```csharp title="Elarion.Abstractions.Paging"
-public sealed record Page<T> {                    // keyset: ToKeysetPageAsync
+public sealed record Page<T> {                    // keyset: QueryKeysetPageAsync, ToKeysetPageAsync
     public required IReadOnlyList<T> Items { get; init; }
     public string? StartCursor { get; init; }
     public string? EndCursor { get; init; }
@@ -17,7 +17,7 @@ public sealed record Page<T> {                    // keyset: ToKeysetPageAsync
     public int? Total { get; init; }             // only when a handler counts
 }
 
-public sealed record OffsetPage<T> {              // offset: ToOffsetPageAsync
+public sealed record OffsetPage<T> {              // offset: QueryOffsetPageAsync, ToOffsetPageAsync
     public required IReadOnlyList<T> Items { get; init; }
     public required int Page { get; init; }      // the page number the items are from
     public required int Size { get; init; }      // the page size they were read with
@@ -40,20 +40,65 @@ where a UI needs page numbers and a total count.
 <Callout type="info">
   The `Page<T>` and `OffsetPage<T>` envelopes and the `IKeysetPageRequest`/`IOffsetPageRequest` contracts live in
   `Elarion.Abstractions.Paging`. `Elarion.Paging` holds what both data tiers share and depends on no provider: the sort
-  grammar (`SortKeySet`, `SortMap<T>`), the cursor codec, `[Keyset<T>]` and `PageSize`. The EF Core helpers below
-  (`ToKeysetPageAsync`, `ToOffsetPageAsync`) ship in `Elarion.EntityFrameworkCore`, which also bundles the generator
-  that emits keyset definitions; reference both in the project that owns your entities and handlers:
+  grammar (`SortKeySet`, `SortMap<T>`), the cursor codec, `[Keyset<T>]` and `PageSize`. The calls that run a page come
+  with the data tier; reference its package in the project that owns your records or entities and the handlers:
+
+  <DataAccessTabs>
+  <Tab value="Elarion.Sql">
+
+  ```xml
+  <PackageReference Include="Elarion.Sql" Version="0.5.2" />
+  ```
+
+  `Elarion.Sql` pages a hand-written statement (`QueryKeysetPageAsync`, `QueryOffsetPageAsync`) and brings
+  `Elarion.Paging` along.
+
+  </Tab>
+  <Tab value="EF Core">
 
   ```xml
   <PackageReference Include="Elarion.Paging" Version="0.5.2" />
   <PackageReference Include="Elarion.EntityFrameworkCore" Version="0.5.2" />
   ```
 
-  On the SQL tier, `Elarion.Sql` pages a hand-written statement with the same envelopes, requests and sort grammar;
-  see [Pages on the SQL session](#pages-on-the-sql-session).
+  `Elarion.EntityFrameworkCore` holds `ToKeysetPageAsync` and `ToOffsetPageAsync`, and bundles the generator that emits
+  keyset definitions.
+
+  </Tab>
+  </DataAccessTabs>
 </Callout>
 
 ## Keyset pagination
+
+Declare the ordered key columns once, the last one unique so that ties are broken:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[SqlRecord("clients")]
+public sealed partial record Client {
+    [SqlKey] public required Guid Id { get; init; }
+    public required string OwnerId { get; init; }
+    public required string Name { get; init; }
+    public required DateTime CreatedAt { get; init; }
+}
+
+// one sort map per ordering, declared near the feature that pages it
+public static class ClientOrders {
+    public static readonly SqlSortMap<Client> ByCreated = SqlSortMap<Client>
+        .CreateBuilder("createdAt", Client.SortBy.CreatedAt).ThenBy(Client.SortBy.Id)   // Id breaks ties
+        .Build();
+}
+```
+
+The map's order is the keyset, and it takes only the record's generated
+[sortable columns](/docs/capabilities/sql-mapping#pages). For a "newest first" feed, pass `SortDirection.Descending` to
+each column; columns that all run in one direction are sought with one row-value comparison, `(created_at, id) < (…)`,
+which a composite index serves directly. Nothing else has to be declared for it.
+
+</Tab>
+<Tab value="EF Core">
 
 Declare the ordered key columns on a dedicated partial class with `[Keyset<TEntity>]` — the entity
 stays free of pagination concerns, and an entity can have any number of orderings. Columns are
@@ -85,11 +130,51 @@ same direction also lets the Npgsql provider use a row-value seek (see below):
 public sealed partial class RecentPosts;
 ```
 
-Handlers call `ToKeysetPageAsync` with the keyset definition and a server-side projection. Passing
-the definition explicitly (`ClientsByCreated.Definition`) keeps keyset symmetric with offset paging —
-which passes a `SortMap` — and lets one handler choose among an entity's orderings. The request
+</Tab>
+</DataAccessTabs>
+
+The handler passes the ordering to the paging call, so one handler can choose among several. The request
 implements `IKeysetPageRequest`, so its `After`/`Before`/`Size` fields stay flat for HTTP GET query
 binding (`KeysetPageRequest` is a ready-made implementation for handlers that need no extra filters):
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[Operation("clients.list")]
+[HttpEndpoint("clients")]
+public sealed class ListClients(ISqlSession db, ICurrentUser user)
+    : IHandler<ListClients.Query, Result<Page<ListClients.Item>>> {
+
+    public sealed record Query : IKeysetPageRequest {
+        public string? After { get; init; }
+        public string? Before { get; init; }
+        public int Size { get; init; } = 20;
+        public string? Search { get; init; }
+    }
+
+    public sealed record Item(Guid Id, string Name, DateTime CreatedAt);
+
+    public async ValueTask<Result<Page<Item>>> HandleAsync(Query query, CancellationToken ct) {
+        var where = new SqlWhere();
+        where.And($"owner_id = {user.UserId}");
+        if (!string.IsNullOrEmpty(query.Search)) {
+            where.And($"strpos(name, {query.Search}) > 0");
+        }
+
+        var page = await db.QueryKeysetPageAsync<Client>(
+            $"{Client.Select} {where}", query, ClientOrders.ByCreated, maxSize: 100, cancellationToken: ct);
+        return page.Map(c => new Item(c.Id, c.Name, c.CreatedAt));
+    }
+}
+```
+
+The statement is the query without paging: the call adds the order, the seek and the limit around it. The record it
+reads holds the sort columns, because the boundary cursors are encoded from the rows; `Map` then drops what the
+response does not carry. For a wide table, page a narrower `[SqlRecord]` with the columns of the list.
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 [Operation("clients.list")]
@@ -126,25 +211,33 @@ query reads just your columns plus the keys (untracked, no extra round-trip) and
 cursors from those keys. That is why it is passed in rather than applied as a separate `.Select`
 before paging: the cursor needs the key values your DTO does not carry.
 
+</Tab>
+</DataAccessTabs>
+
 Pass `After` (an `EndCursor` from a prior page) to page forward, `Before` (a `StartCursor`) to page
 backward, or neither for the first page. `Size` is clamped to `maxSize` (defaulting to
-`QueryablePagingExtensions.DefaultMaxSize`, which is `PageSize.DefaultMax`, `100`).
+`PageSize.DefaultMax`, `100`).
 
 <Callout type="warn">
   Cursors are opaque but **not** a security boundary — they encode the boundary row's key values and
-  are neither signed nor encrypted. Keep applying your own authorization filter (e.g.
-  `Where(c => c.OwnerId == user.UserId)`); never trust a cursor for access control.
+  are neither signed nor encrypted. Keep applying your own authorization filter (the caller's `OwnerId`
+  above); never trust a cursor for access control.
 </Callout>
 
-Each cursor embeds a build-stable **keyset-identity tag** (a hash of the definition's fully-qualified
-name and its ordered column types), so a cursor minted by one keyset endpoint is rejected — not
+Each cursor embeds a build-stable **keyset-identity tag** (a hash of the ordering: on
+Elarion.Sql the record, its sort columns, their types and directions; on EF Core the definition's
+fully-qualified name and its ordered column types), so a cursor minted by one keyset endpoint is rejected — not
 silently reinterpreted — when fed to another. A cursor that is malformed, truncated, of the wrong
-format version, or carries a mismatched identity tag makes `BuildSeek` (and therefore
-`ToKeysetPageAsync`) throw a `MalformedCursorException` rather than resetting to the first page.
+format version, or carries a mismatched identity tag makes the paging call throw a
+`MalformedCursorException` rather than resetting to the first page.
 Map it to a validation / `400 Bad Request` response so the client learns its cursor is invalid; its
 message names no key values and is safe to surface.
 
 ### Keyset column rules
+
+On Elarion.Sql the generated `Client.SortBy` holds only the columns that can order a page, so a misspelled, nullable or
+unsupported column does not compile ([Pages](/docs/capabilities/sql-mapping#pages)); end the order with the key yourself.
+The rules below are those of an EF Core `[Keyset<T>]`.
 
 The generator enforces the hard column rules at compile time, so a typo or a column that cannot be
 translated is a **build error**, not a runtime bug:
@@ -164,6 +257,8 @@ translated is a **build error**, not a runtime bug:
   emit the definition into it.
 
 ### Provider-optimized seek (Npgsql row values)
+
+Elarion.Sql seeks by row value without any setting. On EF Core it is an opt-in.
 
 By default the seek predicate is a portable lexicographic comparison
 (`a > x || (a == x && b > y)`) that every provider can translate. PostgreSQL can do better: a
@@ -199,13 +294,36 @@ columns, or the default `Portable` provider. The opt-in requires the
 
 ## Offset pagination
 
-When a UI needs random page access and a total count, use `ToOffsetPageAsync`, which returns an `OffsetPage<T>`,
-with a `SortMap` — an
-AOT-safe whitelist that binds sort keys to typed selectors (no dynamic LINQ, and clients can only sort
-by columns you allow). Each entry may chain `ThenBy` tiebreakers (each with a `SortDirection`) for a
+When a UI needs random page access and a total count, page by offset: `QueryOffsetPageAsync` on Elarion.Sql and
+`ToOffsetPageAsync` on EF Core return an `OffsetPage<T>` and take a sort map — an
+AOT-safe whitelist that binds sort keys to the record's generated columns (`SqlSortMap<T>`) or to typed selectors
+(`SortMap<T>`): no dynamic LINQ, no column name from the request, and clients can only sort
+by columns you allow. The two share their grammar and builder, so what this section says of a sort map holds for both.
+Each entry may chain `ThenBy` tiebreakers (each with a `SortDirection`) for a
 stable composite order. The map is a fixed whitelist that doesn't depend on the request, so build it
 once with `CreateBuilder(...).Add(...).Build()` and keep the immutable result in a `static readonly`
 field rather than rebuilding per call:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+private static readonly SqlSortMap<Client> Sort = SqlSortMap<Client>
+    .CreateBuilder("createdAt", Client.SortBy.CreatedAt, SortDirection.Descending)   // default sort
+    .ThenBy(Client.SortBy.Id, SortDirection.Descending)                             // stable tiebreaker
+    .Add("name", Client.SortBy.Name)
+    .ThenBy(Client.SortBy.Id)
+    .Build();
+
+public async ValueTask<Result<OffsetPage<Item>>> HandleAsync(Query query, CancellationToken ct) {
+    var page = await db.QueryOffsetPageAsync<Client>(
+        $"{Client.Select} WHERE owner_id = {user.UserId}", query, Sort, maxSize: 100, ct);
+    return page.Map(c => new Item(c.Id, c.Name, c.CreatedAt));
+}
+```
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 private static readonly SortMap<Client> Sort = SortMap<Client>
@@ -221,6 +339,9 @@ public async ValueTask<Result<OffsetPage<Item>>> HandleAsync(Query query, Cancel
         .ToOffsetPageAsync(query, c => new Item(c.Id, c.Name, c.CreatedAt), Sort, maxSize: 100, ct);
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 The request implements `IOffsetPageRequest` — flat `Page` (1-based), `Size`, and `Sort` fields, again
 to keep HTTP GET query binding simple (`OffsetPageRequest` is the ready-made implementation).
@@ -267,6 +388,23 @@ unknown or repeated key, or more keys than the cap) with a field-keyed validatio
 `paging.sort_key_unknown`, keyed by the request field, naming the allowed keys), so the client bug surfaces instead of
 a silently re-sorted list:
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+// on the handler class: [ProducesError(PagingErrorCodes.SortKeyUnknown, ErrorKind.Validation)]
+public async ValueTask<Result<OffsetPage<Item>>> HandleAsync(Query query, CancellationToken ct) {
+    if (Sort.Validate(query.Sort) is { } unknownSort) return unknownSort;
+
+    var page = await db.QueryOffsetPageAsync<Client>(
+        $"{Client.Select} WHERE owner_id = {user.UserId}", query, Sort, maxSize: 100, ct);
+    return page.Map(c => new Item(c.Id, c.Name, c.CreatedAt));
+}
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 // on the handler class: [ProducesError(PagingErrorCodes.SortKeyUnknown, ErrorKind.Validation)]
 public async ValueTask<Result<OffsetPage<Item>>> HandleAsync(Query query, CancellationToken ct) {
@@ -277,6 +415,9 @@ public async ValueTask<Result<OffsetPage<Item>>> HandleAsync(Query query, Cancel
         .ToOffsetPageAsync(query, c => new Item(c.Id, c.Name, c.CreatedAt), Sort, maxSize: 100, ct);
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 The default message is English. Pass a `message` function to word it yourself, for example in the application's
 language; it receives a `SortRefusal` with the `Reason` (`UnknownKey`, `RepeatedKey`, `TooManyKeys`), the offending
@@ -308,6 +449,56 @@ prefix belongs to the family, and the rest of it is the key's name (`field:built
 validates and pages
 ([ADR-0122](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0122-typed-dynamic-values-and-runtime-sort-keys.md)):
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[SqlRecord("properties")]
+public sealed partial record PropertyRow {
+    [SqlKey] public required Guid Id { get; init; }
+    public required string Name { get; init; }
+    public required decimal FieldSort { get; init; }   // computed by the list's statement
+}
+```
+
+```csharp
+private static readonly SqlSortMap<PropertyRow> Sort = SqlSortMap<PropertyRow>
+    .CreateBuilder("name", PropertyRow.SortBy.Name).ThenBy(PropertyRow.SortBy.Id)
+    .AddFamily("field:")                   // keys "field:<name>", ascending unless the request says otherwise
+    .ThenBy(PropertyRow.SortBy.Id)         // the tiebreakers of the family's keys
+    .Build();
+
+public async ValueTask<Result<OffsetPage<PropertyItem>>> HandleAsync(Query query, CancellationToken ct) {
+    var fields = await definitions.GetFieldsAsync(ct);   // name -> definition, the list's columns
+    string? sorted = null;                               // the storage key of the field the sort names
+    var sort = Sort.WithFamily("field:", name => {
+        if (!fields.TryGetValue(name, out var field) || (sorted is not null && sorted != field.Key)) return null;
+        sorted = field.Key;
+        return PropertyRow.SortBy.FieldSort;
+    });
+    if (sort.Validate(query.Sort) is { } badSort) return badSort;
+
+    var page = await db.QueryOffsetPageAsync<PropertyRow>(
+        $"""
+         SELECT id, name, coalesce((field_values ->> {sorted ?? ""})::numeric, 0) AS field_sort FROM properties
+         """, query, sort, maxSize: 100, ct);
+    return page.Map(p => new PropertyItem(p.Id, p.Name));
+}
+```
+
+The resolver answers a sortable column of the record. A run-time value is no column of a table, so the list reads a
+record of its own with a column its statement computes, and the handler learns which field the sort names when it
+validates the sort, before it writes the statement. One computed column holds one field, so the resolver refuses a
+second field in the same sort. The member's key is bound as a parameter. A sort column stays non-nullable, so the
+statement decides where rows without a value go (`coalesce` above).
+
+A keyset cursor carries the family key it was read under: a cursor of `field:built` is refused with
+`MalformedCursorException` for `field:area`, although both order by `field_sort`. A cursor of declared keys is the one
+it was before families existed.
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 private static readonly SortMap<Property> Sort = SortMap<Property>
     .CreateBuilder("name", p => p.Name).ThenBy(p => p.Id)
@@ -330,6 +521,9 @@ public async ValueTask<Result<OffsetPage<PropertyItem>>> HandleAsync(Query query
 [reading a member of a JSON column](/docs/capabilities/entity-framework#reading-a-member-of-a-json-column)); any
 selector the query's provider translates works the same way.
 
+</Tab>
+</DataAccessTabs>
+
 - **The resolver keeps the list of allowed keys the server's.** It answers what a name orders by, or `null` for a name
   it does not know. The name reaches it as the request wrote it: look it up, never build an expression or a statement
   from its text.
@@ -340,7 +534,8 @@ selector the query's provider translates works the same way.
   towards the cap, takes `+` and `-`, applies the family's declared direction when bare (`AddFamily("field:",
   SortDirection.Descending)`), and brings the family's tiebreakers when it is the last key. The family's prefix matches
   case-insensitively.
-- **Where rows without a value go** is the selector's choice: `SortKeySelector<T>.By(selector, SortNulls.Last)` orders
+- **Where rows without a value go** is the statement's choice on Elarion.Sql, whose sort columns are non-nullable, and
+  the selector's on EF Core: `SortKeySelector<T>.By(selector, SortNulls.Last)` orders
   them after every row with a value in both directions, `SortNulls.First` before, and `SortNulls.Default` (the default)
   leaves them where the database puts them. A run-time value is missing on most rows, so pick one. `First` and `Last`
   need a selector that can be `null`; on a value type that never is, `By` throws.
@@ -357,44 +552,6 @@ A prefix may not be blank, contain a comma or white space, or start with `+` or 
 reads one way only: `Build` throws when a declared key starts with a family's prefix (`fieldOrder` next to `field`) or
 one prefix starts with another (`field:` next to `field:x:`).
 
-On the [SQL session](#pages-on-the-sql-session) the resolver answers a sortable column of the record instead of a
-selector. A run-time value is no column of a table, so the list reads a record of its own with a column its statement
-computes, and the handler learns which field the sort names when it validates the sort, before it writes the
-statement. One computed column holds one field, so the resolver refuses a second field in the same sort:
-
-```csharp
-[SqlRecord("properties")]
-public sealed partial record PropertyRow {
-    [SqlKey] public required Guid Id { get; init; }
-    public required string Name { get; init; }
-    public required decimal FieldSort { get; init; }   // computed by the list's statement
-}
-
-private static readonly SqlSortMap<PropertyRow> Sort = SqlSortMap<PropertyRow>
-    .CreateBuilder("name", PropertyRow.SortBy.Name).ThenBy(PropertyRow.SortBy.Id)
-    .AddFamily("field:").ThenBy(PropertyRow.SortBy.Id)
-    .Build();
-
-string? sorted = null;                     // the storage key of the field the sort names
-var sort = Sort.WithFamily("field:", name => {
-    if (!fields.TryGetValue(name, out var field) || (sorted is not null && sorted != field.Key)) return null;
-    sorted = field.Key;
-    return PropertyRow.SortBy.FieldSort;
-});
-if (sort.Validate(query.Sort) is { } badSort) return badSort;
-
-var page = await db.QueryOffsetPageAsync<PropertyRow>(
-    $"""
-     SELECT id, name, coalesce((field_values ->> {sorted ?? ""})::numeric, 0) AS field_sort
-     FROM properties WHERE owner_id = {user.UserId}
-     """, query, sort, maxSize: 100, ct);
-```
-
-The member's key is bound as a parameter. A sort column stays non-nullable on this tier, so the statement decides where
-rows without a value go (`coalesce` above). A keyset cursor carries the family key it was read under: a cursor of
-`field:built` is refused with `MalformedCursorException` for `field:area`, although both order by `field_sort`. A
-cursor of declared keys is the one it was before families existed.
-
 The [operation schema](/docs/capabilities/transports/schema-generation) exports a map's families from the handler's
 static map under `sortKeyFamilies`, next to `sortKeys`, each with its `prefix` and the `direction` a bare key applies,
 and the generated client gives them as `rpcSortKeyFamilies['{method}']`. A client offers a family's keys from the
@@ -406,19 +563,36 @@ run-time definitions it already shows as columns. A map without a family exports
 enriching or renaming the rows of a page never rebuilds the envelope by hand. `MapAsync` hands the whole item list to the selector at once —
 one batched lookup for the page instead of one per row — and requires one result per item, in order:
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
 ```csharp
-var page = await db.Notes.ToOffsetPageAsync(query, n => new { n.Id, n.Text, n.AuthorId }, Sort, maxSize: 50, ct);
-return await page.MapAsync(async (rows, token) => {
+var page = await db.QueryOffsetPageAsync<Note>($"{Note.Select}", query, Sort, maxSize: 50, ct);
+return await page.MapAsync<NoteRow>(async (rows, token) => {
     var authors = await directory.GetNamesAsync(rows.Select(r => r.AuthorId).Distinct(), token);
     return rows.Select(r => new NoteRow(r.Id, r.Text, authors[r.AuthorId])).ToArray();
 }, ct);
 ```
 
+</Tab>
+<Tab value="EF Core">
+
+```csharp
+var page = await db.Notes.ToOffsetPageAsync(query, n => new { n.Id, n.Text, n.AuthorId }, Sort, maxSize: 50, ct);
+return await page.MapAsync<NoteRow>(async (rows, token) => {
+    var authors = await directory.GetNamesAsync(rows.Select(r => r.AuthorId).Distinct(), token);
+    return rows.Select(r => new NoteRow(r.Id, r.Text, authors[r.AuthorId])).ToArray();
+}, ct);
+```
+
+</Tab>
+</DataAccessTabs>
+
 ### Consuming an offset page
 
 An offset endpoint returns `OffsetPage<T>`, so the client gets exactly what it can use:
 
-- `total` is **always present** (`ToOffsetPageAsync` counts the filtered query every call), and the generated type
+- `total` is **always present** (an offset page counts the filtered query every call), and the generated type
   says so (`total: number`).
 - `page` and `size` are the page number and page size the server **used**, so page numbers are computable without
   knowing the handler's limits: `totalPages = Math.ceil(total / size)`.
@@ -447,7 +621,7 @@ The list helpers of `@swimmesberger/elarion-ui-headless` count pages the same wa
 The two envelopes share `items`, `hasNext` and `hasPrevious`, so one list component can render either; each adds only
 what its strategy fills. A component that takes both reads `total` where it is a number and the cursors where they are
 strings. If you find yourself wanting a cursor on an offset endpoint, you are on the wrong strategy — switch the
-handler to `ToKeysetPageAsync`.
+handler to a keyset page.
 
 ### Naming the request fields
 
@@ -458,6 +632,33 @@ implements the interface publishes `page` / `size` / `sort`.
 If a contract needs different wire names (`pageSize`, say, or a `sortBy`/`sortDirection` pair), do not
 rename the interface members — a request DTO owns its wire contract, and the paging contract is not the
 place to negotiate it. Carry your own fields and build an `OffsetPageRequest` inside the handler:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+public sealed record Query {
+    public int Page { get; init; } = 1;
+    public int PageSize { get; init; } = 20;          // this endpoint's own wire name
+    public string? SortBy { get; init; }
+    public bool Descending { get; init; }             // this endpoint's own wire shape
+}
+
+public async ValueTask<Result<OffsetPage<Item>>> HandleAsync(Query query, CancellationToken ct) {
+    var paging = new OffsetPageRequest {
+        Page = query.Page,
+        Size = query.PageSize,
+        Sort = query.Descending ? $"-{query.SortBy}" : query.SortBy,
+    };
+
+    var page = await db.QueryOffsetPageAsync<Client>(
+        $"{Client.Select} WHERE owner_id = {user.UserId}", paging, Sort, maxSize: 100, ct);
+    return page.Map(c => new Item(c.Id, c.Name, c.CreatedAt));
+}
+```
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 public sealed record Query {
@@ -480,32 +681,23 @@ public async ValueTask<Result<OffsetPage<Item>>> HandleAsync(Query query, Cancel
 }
 ```
 
+</Tab>
+</DataAccessTabs>
+
 The translation is three lines in one place, and the endpoint keeps the vocabulary its clients expect.
 
 ## Pages on the SQL session
 
-A handler on the [SQL session](/docs/capabilities/sql-mapping#pages) pages its own statement with the same requests,
-envelopes and sort grammar: `QueryOffsetPageAsync` and `QueryKeysetPageAsync` take the statement the handler writes
-without paging, read it as a derived table, and order, seek, limit and count it. The sort map is a `SqlSortMap<T>`
-over the record's generated sortable columns instead of selectors, and needs no `[Keyset<T>]` declaration: the sort
-map's order is the keyset's.
+How a paging call of the [SQL session](/docs/capabilities/sql-mapping#pages) runs its statement:
 
-```csharp
-private static readonly SqlSortMap<Order> Sort = SqlSortMap<Order>
-    .CreateBuilder("createdAt", Order.SortBy.CreatedAt, SortDirection.Descending)
-    .ThenBy(Order.SortBy.Id, SortDirection.Descending)
-    .Add("status", Order.SortBy.Status).ThenBy(Order.SortBy.Id)
-    .Build();
-
-var page = await db.QueryKeysetPageAsync<Order>(
-    $"{Order.Select} WHERE customer_id = {query.CustomerId}", query, Sort, cancellationToken: ct);
-```
-
-`Validate`, the fallback to the default key, the size clamp, the flags and the schema export behave as described
-above. A keyset cursor carries the sort columns' values and is refused for another list or another sort with
-`MalformedCursorException`. Every sort key of a SQL list orders by a non-nullable column. On PostgreSQL, a statement
-written in the call as a fixed-text interpolated string is described in the schema snapshot and checked against the
-record at build time, as the SQL tier's other queries are.
+- **It reads the statement as a derived table** and orders, seeks, limits and counts that, so the statement is written
+  without paging, and an order or a limit of its own is not the page's.
+- **A keyset list a person may sort** passes the request's sort as `requestedSort`:
+  `db.QueryKeysetPageAsync<Client>(sql, query, Sort, query.Sort, ct)`.
+- **Every sort key orders by a non-nullable column.** Select `coalesce(…)` into a record of its own when a paged list
+  has to sort by one that may be null.
+- **It is checked at build time.** On PostgreSQL, a statement written in the call as a fixed-text interpolated string is
+  described in the schema snapshot and compared with the record, as the SQL tier's other queries are.
 
 <Cards>
   <Card title="Entity Framework Core" href="/docs/capabilities/entity-framework">

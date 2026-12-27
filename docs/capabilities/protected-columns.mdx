@@ -4,7 +4,7 @@ description: Keep a secret per row, an API key or a refresh token, encrypted at 
 ---
 
 A module that keeps a credential per row (an upstream service's API key, an OAuth refresh token, a webhook signing
-secret) declares the property as a `ProtectedValue`. The column, on the EF Core tier and on the SQL tier alike, then
+secret) declares the property as a `ProtectedValue`. The column, on the SQL tier and on the EF Core tier alike, then
 only ever holds a payload encrypted with the application's ASP.NET Core Data Protection key ring, the one
 [secret settings](/docs/concepts/settings#secrets) use. The application turns a plaintext into a `ProtectedValue` and
 back through `IColumnProtector`, where it needs the plaintext
@@ -12,6 +12,35 @@ back through `IColumnProtector`, where it needs the plaintext
 [ADR-0206](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0206-a-protected-column-holds-a-protected-value-the-application-protects.md)).
 
 ## The property and the two calls
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+using Elarion.Abstractions.Protection;
+
+[SqlRecord("upstreams")]
+public sealed partial record Upstream {
+    [SqlKey] public required Guid Id { get; init; }
+    public required string Name { get; init; }
+    public ProtectedValue? ApiKey { get; init; }
+}
+
+[Operation]
+internal sealed class SetUpstreamKey(ISqlSession db, IColumnProtector protector)
+    : IHandler<SetUpstreamKeyCommand, Result<Unit>> {
+    public async ValueTask<Result<Unit>> HandleAsync(SetUpstreamKeyCommand command, CancellationToken ct) {
+        var apiKey = protector.Protect(UpstreamKey.Purpose(command.Id), command.ApiKey);
+        var found = await db.UpdateAsync(Upstream.ByKey(command.Id), [Upstream.Set.ApiKey(apiKey)], ct);
+        if (!found) return AppError.NotFound("upstream.not_found", "No such upstream.");
+
+        return Unit.Value;
+    }
+}
+```
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 using Elarion.Abstractions.Protection;
@@ -24,7 +53,7 @@ public sealed class Upstream {
 
 [Operation]
 internal sealed class SetUpstreamKey(GatewayDbContext db, IColumnProtector protector)
-    : ICommandHandler<SetUpstreamKeyCommand> {
+    : IHandler<SetUpstreamKeyCommand, Result<Unit>> {
     public async ValueTask<Result<Unit>> HandleAsync(SetUpstreamKeyCommand command, CancellationToken ct) {
         var upstream = await db.Upstreams.FindAsync([command.Id], ct);
         if (upstream is null) return AppError.NotFound("upstream.not_found", "No such upstream.");
@@ -33,8 +62,14 @@ internal sealed class SetUpstreamKey(GatewayDbContext db, IColumnProtector prote
         return Unit.Value;
     }
 }
+```
 
-// Where the key is used:
+</Tab>
+</DataAccessTabs>
+
+Where the key is used, and the one place its purpose is named:
+
+```csharp
 var apiKey = protector.Unprotect(UpstreamKey.Purpose(upstream.Id), upstream.ApiKey!).Plaintext;
 
 internal static class UpstreamKey {
@@ -163,11 +198,26 @@ Data Protection rotates its default key and keeps the retired ones, so a payload
 `Unprotect` then answers `RequiresReprotection = true`, as it does for a revoked key, which stays readable until the
 value is written again. Write it back where you read it:
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+var result = protector.Unprotect(purpose, upstream.ApiKey!);
+if (result.RequiresReprotection)
+    await db.UpdateAsync(Upstream.ByKey(upstream.Id), [Upstream.Set.ApiKey(protector.Protect(purpose, result.Plaintext))], ct);
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 var result = protector.Unprotect(purpose, upstream.ApiKey!);
 if (result.RequiresReprotection)
     upstream.ApiKey = protector.Protect(purpose, result.Plaintext);
 ```
+
+</Tab>
+</DataAccessTabs>
 
 There is no framework job that re-protects every column: only the application knows each payload's purpose.
 

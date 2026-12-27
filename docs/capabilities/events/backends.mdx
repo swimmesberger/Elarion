@@ -51,14 +51,28 @@ registers the bus with the journals and queues it stands on, and their workers. 
 [migration streams](/docs/capabilities/migrations#module-migration-streams) `Elarion.Journals` and `Elarion.Queues`. Register
 the plan before `AddElarion`, so the tables exist before the workers start:
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp title="Program.cs"
+builder.Services.AddElarionMigrations();
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp title="Program.cs"
 builder.Services.AddElarionMigrations();
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(connectionString)
-    .UseDbContext<BillingDbContext>((o, connection) => o.UseNpgsql(connection))); // EF hosts only
+    .UseDbContext<BillingDbContext>((o, connection) => o.UseNpgsql(connection)));
 ```
 
-The `DbContext` maps nothing of it. The consumers need no inbox here, so a host needs `Elarion.Idempotency.PostgreSql`
+</Tab>
+</DataAccessTabs>
+
+An EF Core context maps nothing of it. The consumers need no inbox here, so a host needs `Elarion.Idempotency.PostgreSql`
 only for its `[Idempotent]` commands. A host without `builder.AddElarion(…)` calls `AddElarionDurableEvents(configuration)`.
 
 </Step>
@@ -83,12 +97,27 @@ The **consumers** are registered by `builder.AddElarion(…)`, per module and fe
   **Publishing writes the entry.** `PublishAsync` inserts it on the scope's session at once, inside the unit of work's
   transaction when one is open — there is no `SaveChanges` to remember:
 
+  <DataAccessTabs>
+  <Tab value="Elarion.Sql">
+
+  ```csharp
+  await db.InsertAsync(invoice, ct);
+  await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id, client.Email), ct);
+  // the transaction stage commits the invoice and the event together
+  ```
+
+  </Tab>
+  <Tab value="EF Core">
+
   ```csharp
   db.Invoices.Add(invoice);
   await db.SaveChangesAsync(ct);
   await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id, client.Email), ct);
   // the transaction stage commits the invoice and the event together
   ```
+
+  </Tab>
+  </DataAccessTabs>
 
   If the transaction rolls back, the invoice and the event vanish together. Published outside a transaction, the entry is
   written immediately.

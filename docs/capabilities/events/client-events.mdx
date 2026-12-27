@@ -199,6 +199,25 @@ resource-scoped topic too. (Imperative form: `AllowAnyResource()` on the topic o
 **An entitlement.** When the resource gates *who* may observe it — "customer 42's invoices" — implement
 the authorizer; without it (and without `[AllowAnyResource]`), every resource subscription is denied:
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+// "May the current user observe customer:42?" — resolved from the request scope like any scoped service.
+internal sealed partial class CustomerScopeAuthorizer(ISqlSession db, ICurrentUser user)
+    : IClientEventSubscriptionAuthorizer {
+    public async ValueTask<bool> AuthorizeAsync(ClientEventSubscription subscription, CancellationToken ct) =>
+        TryParseCustomerKey(subscription.Scope.Value, out var customerId)
+        && await db.RunAsync(IsMember(customerId, user.UserId), ct);
+
+    [SqlQuery("SELECT EXISTS (SELECT 1 FROM customer_members WHERE customer_id = @customerId AND user_id = @userId)")]
+    private static partial SqlQuery<bool> IsMember(Guid customerId, string? userId);
+}
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 // "May the current user observe customer:42?" — resolved from the request scope like any scoped service.
 internal sealed class CustomerScopeAuthorizer(AppDbContext db, ICurrentUser user)
@@ -208,6 +227,9 @@ internal sealed class CustomerScopeAuthorizer(AppDbContext db, ICurrentUser user
         && await db.CustomerMembers.AnyAsync(m => m.CustomerId == customerId && m.UserId == user.UserId, ct);
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 Subscribe-time checks are a UX projection, never the security boundary — the data itself is only ever
 fetched through handlers carrying the real `[Require*]` gates.
