@@ -308,6 +308,10 @@ policy):
 { "contentType": "text/csv", "fileName": "clients.csv", "data": "aWQ7bmFtZQ==" }
 ```
 
+The envelope also has a `cacheControl` when the handler
+[set one](/docs/capabilities/transports/http-endpoints#files-downloads-and-uploads). It is meant for the HTTP response,
+and is in the envelope so that a replayed file keeps it; the generated client ignores it.
+
 A `Result<ElarionFile>` handler returns the envelope as its result; an `ElarionFile` **property in a request DTO is an
 upload**: the client sends the same envelope and the handler receives decoded bytes. No registration needed: the type
 is seeded into the canonical serializer's framework context

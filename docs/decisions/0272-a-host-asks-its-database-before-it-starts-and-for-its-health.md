@@ -36,12 +36,20 @@ seconds, and a cancelled token does not shorten that.
    When the time is up, the start fails, and the supervisor's restart policy takes over. A host that names SQLite has
    nothing to wait for.
 5. **The endpoint is a line of the host**, not part of `MapElarion()`: it is open to everyone and causes a query.
+6. **The wait asks before the migrations ran** (`ProbeBeforeMigrationsAsync`), so a database that lacks only what they
+   create has answered. The health asks through the application's own pool, and an exhausted pool is no answer. For the
+   wait that is the same question, except on a host that runs as one module
+   ([ADR-0248](0248-a-module-role-belongs-to-a-connection-not-to-the-code-that-runs.md)): every connection of its pool
+   starts with the module's role, which the migrations create. There the wait connects as the login, with the
+   application's own configuration of the data source and on a connection it closes again.
 
 ## Consequences
 
 - One line replaces the endpoint, the command and the wait.
 - A host on PostgreSQL that started without its database, because it neither migrates nor reads anything at the start,
   now waits and then refuses to start. `elarion.WaitForDatabase(TimeSpan.Zero)` brings the old behavior back.
+- On a host that runs as one module and does not migrate at its start, a role that is missing or that the login may not
+  take on passes the wait. The first statement and the health say it.
 - A wrong host name looks like a database that is not there yet, so it is reported in the log at once and ends the start
   only after the limit.
 - Stopping a host that waits ends `app.RunAsync()` with an `OperationCanceledException`, as in any .NET host whose start
@@ -54,6 +62,9 @@ seconds, and a cancelled token does not shorten that.
 - **Off by default.** The host that needs it finds out after the first reboot.
 - **No limit.** A wrong host name would look like a server that is starting, forever.
 - **Starting anyway after the limit.** The migrations would then fail with a worse message, or requests would.
+- **Taking a missing role for an answer in the one question.** The health would call a host healthy that cannot run a
+  statement.
+- **Running the wait after the migrations on such a host.** The migrations are what fails first without the database.
 - **A health endpoint of our own.** Smaller, but a second mechanism beside the platform's, which every other library's
   check would miss.
 - **The path as an option in the configuration.** One more setting for something `--address` covers.
