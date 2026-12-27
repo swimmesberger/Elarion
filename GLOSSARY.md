@@ -625,6 +625,11 @@ A message that is not tried again, because its attempts are used up or its error
 error until an operator sends it again or takes it out (ADR-0275).
 _Avoid_: poison message, dead letter
 
+**Outside consumer**:
+A program or device outside the application that is the consumer of a queue's messages. The application takes a message for it, for
+a time, and ends the message when it reports (ADR-0291).
+_Avoid_: remote worker, pull consumer, subscriber, poller
+
 **Journal**:
 Entries of one kind in the order of their commits, kept for a time and read by any number of consumers, each with a
 position of its own. Reading takes nothing out (ADR-0275). The change journal of a calendar collection is
@@ -828,6 +833,11 @@ _Avoid_: device command (which is stored and waits), client event (which nobody 
 Why the server ended a connection: `Requested`, `Replaced`, `Revoked` or `ServerStopping`. A connection the client left or
 that failed has none (ADR-0268).
 _Avoid_: close code (the status of a WebSocket, which an adapter derives from it), disconnect reason
+
+**Sign-in check**:
+What says, for principals with an open connection or stream, whose sign-in no longer holds because the credential or the account was
+withdrawn. There is one per kind of credential, and it is asked again for as long as something is open (ADR-0290).
+_Avoid_: session validation, access check (whether a principal may do something is authorization), revocation list
 
 **Adapter**:
 The part of a connection that owns framing and the transport lifecycle (WebSocket, TCP, simulated).

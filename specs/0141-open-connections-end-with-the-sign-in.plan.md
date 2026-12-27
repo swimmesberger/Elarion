@@ -1,0 +1,77 @@
+---
+type: Plan
+title: "Plan 0141: Open connections and streams end with their sign-in"
+description: "One list per node of what is open and who signed in, asked again by the sign-in checks after a notice, when something opens, and at an interval. The guard of devices becomes the first check."
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-27T23:30:00Z }
+status: stable
+---
+# Plan 0141: Open connections and streams end with their sign-in
+
+Builds [spec 0141](0141-open-connections-end-with-the-sign-in.md) on
+[ADR-0290](../docs/decisions/0290-what-is-open-is-asked-again-whether-its-sign-in-holds.md), in two pull requests: the list, the notice,
+devices and app passwords first, then Identity.
+
+## What was read first
+
+- `DeviceConnectionGuard` has the whole shape: a hint, a check when a connection opens, all of them every 50 seconds, nothing ended when
+  the read fails. Only the statement and `Claimed.Of` are about devices.
+- No other code of the packages closes a connection as `Revoked`.
+- ASP.NET Core Identity (release 10.0): `UserManager` changes the security stamp for the password, the user name, the email address, the
+  phone number, two factors, a removed login or passkey and the authenticator key. It does **not** for a lockout or a role. So the check asks
+  for the lockout and the roles itself. To check again with the version of .NET 11 before it is built.
+- A cookie is compared with the stamp and gets its roles again every 30 minutes by default (`SecurityStampValidatorOptions.ValidationInterval`).
+  Until then a request with the cookie of a person who was locked out is let in, and has the roles it had. A page whose stream was ended would
+  open it again and lose it again, over and over. So a stream is asked about before it answers (FR-009).
+
+## Pieces
+
+| Package | What |
+| --- | --- |
+| `Elarion.Abstractions`, `Identity` | `ISignInCheck`, `ISignIns`; `IOpenSignIns.OpenAsync(ClaimsPrincipal, Action)`, which enters it in the list, asks the checks and answers a handle to dispose or that the sign-in does not hold, for whatever keeps a caller's answer open; `ISignInRelay`, which brings an id to the other nodes |
+| `Elarion` | `OpenSignIns`, the list of a node and the hosted service that asks; `SignIns`, which hands the id to the relay after the commit (`IAfterCommit`); `AddElarionSignInCheck<T>()` |
+| `Elarion.Sql` | The relay on `ISqlHints`, channel `elarion_sign_ins`, registered with the SQL session |
+| `Elarion.Connections` | An `IClientConnectionObserver` that tracks a connection when it registers or is promoted, and ends it with `CloseAsync(Revoked)` |
+| `Elarion.ClientEvents.AspNetCore` | Joins the token that ends a stream at the expiry of its credential |
+| `Elarion.AspNetCore` | `ElarionHttpResults.StreamAsync` and `MapElarionStream`: end by aborting the response, as a failing stream does today |
+| `Elarion.Grpc` | `GrpcStreamOperationInvoker`: `UNAUTHENTICATED` |
+| `Elarion.Devices` | `DeviceConnectionGuard` goes; `DeviceSignInCheck` has its statement. The change notice of a device goes to `ISignIns` as well |
+| `Elarion.AppPasswords` | `AppPasswordSignInCheck`, which reads by the ids in `elarion:app_password_id`; `IAppPasswordStore` and `IServiceAccountStore` get a read of many ids. `RevokeAsync`, `RotateAsync`, `DisableAsync`, `UpdateAsync` and `DeleteAsync` call `ISignIns` |
+| `Elarion.AspNetCore.Identity` | `IdentitySignInCheck<TUser>` |
+
+- **The id in a notice is only where to look.** The checks decide from the data, so an id two kinds of principals share costs a read
+  and nothing else (FR-017).
+- **Which principals are whose** (FR-012, FR-014). A device by its identity, as today. An app password by its claim, and only when
+  `IAppPasswords` verified it: the default verifier marks the match, and the scheme adds the mark as a claim. A person by the scheme of
+  Identity's cookie, or by an app password whose principal `AddElarionIdentityAppPasswordPrincipals` made. A principal of the first kind
+  is compared with the security stamp, one of the second is not.
+- **A lost role** (FR-014) is a role of the principal that Identity stores and the person no longer has. A role that a claims
+  transformation of the application adds is none of Identity's, so it ends nothing.
+- **One question per person.** The list groups by check and principal id. The device and app password checks are one statement for all;
+  Identity is asked person by person through `UserManager`, because its stores have no read of many, in a scope of its own and spread
+  over the interval.
+- **The interval** is 50 seconds, and the timer runs only while something is open.
+- **When something opens** (FR-009): it is entered in the list first and asked about after that, so a change that commits later finds it
+  there. A stream asks before its answer begins, so it can still say `401`. A connection is asked about once it is registered, as devices are
+  today.
+- **Tenants** (FR-020): one call per tenant of the principals, read as a request reads it. Elarion's own checks read the catalog.
+
+Nothing is stored, and there is no migration.
+
+## Tests
+
+| Seam | What it shows |
+| --- | --- |
+| `OpenSignIns` with a check of the test and a fake clock | FR-005, FR-008 to FR-010, FR-019, FR-020, FR-023 |
+| One theory over all that stays open (WebSocket, TCP, client events, stream handler, journal stream, ordered stream, gRPC) | FR-001, FR-002, FR-004 |
+| `ISignIns` in a unit of work, committed and rolled back | FR-018 |
+| Two hosts on one PostgreSQL | FR-007, and FR-008 with the hint suppressed |
+| App passwords: each way to end one, a second one of the same person, a verifier of the application | FR-012, FR-013 |
+| Identity on its stores: lockout, deletion, role, stamp, own rule, a claims transformation that adds a role, an API token | FR-014, FR-015 |
+| The existing tests of the device guard, unchanged | FR-016, FR-017 |
+| The generated events client against a stream that ends and answers `401` | The last scenario |
+| `Elarion.AotHost` | A revoked token's stream ends in the native binary |
+
+## Documentation
+
+Ending a connection, the device section, client events, streams, app passwords, Identity, current user and proxy identity (what to do
+without a store of its own); packages; `CHANGELOG.md`; the skill.
