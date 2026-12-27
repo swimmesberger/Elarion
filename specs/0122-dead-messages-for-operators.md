@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0122: dead messages for operators"
 description: "The Jobs module lists the dead messages of every queue, the application's own and those of event consumers and journal consumers, shows what one holds, and sends them again or removes them, one at a time or by a filter."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-26T21:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0122: dead messages for operators
 
