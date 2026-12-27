@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0123: Web Push per device"
 description: "A notification is enqueued in the caller's transaction as one message for each device of its recipients, so a device whose push service fails is tried again alone, at the time the service names."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-26T21:15:00Z }
-status: draft
+status: stable
 ---
 # Spec 0123: Web Push per device
 

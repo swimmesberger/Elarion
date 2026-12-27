@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+* **Update**: approved [spec 0113](../specs/0113-journals.md), [spec 0122](../specs/0122-dead-messages-for-operators.md), [spec 0123](../specs/0123-web-push-per-device.md), [spec 0124](../specs/0124-streams-from-a-journal.md), [spec 0125](../specs/0125-actors-in-order.md), [spec 0126](../specs/0126-queues.md) and [spec 0127](../specs/0127-integration-events-on-the-journal.md), which rest on [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md); all seven are built
 * **Update**: approved [spec 0134](../specs/0134-any-of-permissions.md) and accepted [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md)
 * **Creation**: the draft [spec 0134](../specs/0134-any-of-permissions.md) with its plan and the proposed [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md): `[RequirePermission]` takes alternatives as `[RequirePermissionFor]` and `[VisibleWith]` do, because a catalogue two screens read had to be checked by hand; built, waiting for approval. The published page [Authorization](concepts/authorization.mdx) describes it
 * **Update**: [devices](devices.md) says that a device can be asked now, by the client call of spec 0133, instead of naming it a gap.
