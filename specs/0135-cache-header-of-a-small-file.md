@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0135: A cache header on a small file"
 description: "ElarionFile takes the Cache-Control of its HTTP response, as ElarionStreamedFile does; a file another package built takes it too, and a cached or replayed file keeps it."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-27T16:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0135: A cache header on a small file
 

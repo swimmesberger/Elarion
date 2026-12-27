@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0285: A small file states how it may be cached"
 description: "ElarionFile gains CacheControl and becomes a record; its JSON envelope carries the value when it is set, because the stores that replay a response keep only the envelope, and a file that must not be stored would lose that on the second call."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-27T16:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0285: A small file states how it may be cached
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-27
 - Amends: [ADR-0039](0039-binary-file-responses.md) (`ElarionFile` was the bytes, a type and a name, "nothing else")
 - Related: [ADR-0098](0098-streamed-files-for-http-only-endpoints.md) (`CacheControl` of a streamed file),
