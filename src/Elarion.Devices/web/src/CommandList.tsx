@@ -2,7 +2,8 @@
 // cancelled; what a command does is the application's to permit, so its panel has the button that sends one.
 import {Button, QueryState, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, useConfirmDialog} from "@swimmesberger/elarion-ui"
 import {useCommand, useLabels} from "@swimmesberger/elarion-ui-headless/react"
-import {useDevicesClient, type SentCommand} from "./client.js"
+import {useDevicesClient} from "./generated/module-client.js"
+import type {SentCommand} from "./types.js"
 import {Part} from "./Part.js"
 import {More, usePagedList} from "./pages.js"
 import {CommandBadge, devicesErrorText, DeviceTime, has, Json} from "./parts.js"

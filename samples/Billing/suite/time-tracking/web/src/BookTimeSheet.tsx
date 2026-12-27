@@ -21,7 +21,8 @@ import {
 } from "@swimmesberger/elarion-ui"
 import {formatDuration, type ElarionClient} from "@swimmesberger/elarion-ui-headless"
 import {useCanCall, useCommand, useCommandForm, useLabels, useList} from "@swimmesberger/elarion-ui-headless/react"
-import {useTimeTrackingClient, type TimeTrackingMethods} from "./client.js"
+import {useTimeTrackingClient} from "./generated/module-client.js"
+import type {RpcMethods} from "./generated/rpc-types.js"
 
 /** A target the sheet books on without asking: its id as the application's booking targets name it, and its name. */
 export interface BookingTargetRef {
@@ -65,7 +66,7 @@ export function BookTimeSheet({target, open, onOpenChange, trigger}: BookTimeShe
   )
 }
 
-type Client = ElarionClient<TimeTrackingMethods>
+type Client = ElarionClient<RpcMethods>
 
 function BookTimeForm({target, onBooked}: { readonly target: BookingTargetRef | undefined; readonly onBooked: () => void }) {
   const client = useTimeTrackingClient()
@@ -108,7 +109,7 @@ function BookTimeForm({target, onBooked}: { readonly target: BookingTargetRef | 
   )
 }
 
-type Target = TimeTrackingMethods["timeTracking.searchTargets"]["result"]["targets"][number]
+type Target = RpcMethods["timeTracking.searchTargets"]["result"]["targets"][number]
 
 // The targets are the application's; the module asks for them through its own operation, which asks the
 // application's port on the server.

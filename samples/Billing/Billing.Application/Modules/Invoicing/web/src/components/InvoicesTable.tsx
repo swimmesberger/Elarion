@@ -2,7 +2,7 @@ import {useList} from "@swimmesberger/elarion-ui-headless/react"
 import {DataTable, defineColumns} from "@swimmesberger/elarion-ui"
 import {ClientLink} from "@billing/clients"
 import type {RpcMethods} from "../generated/rpc-types.js"
-import {useInvoicingClient} from "../client.js"
+import {useInvoicingClient} from "../generated/module-client.js"
 
 type InvoiceRow = RpcMethods["invoices.list"]["result"]["invoices"][number]
 

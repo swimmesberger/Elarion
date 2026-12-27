@@ -1,10 +1,10 @@
 // A release from the three files a build made. The manifest goes to the server as its text, unchanged: it is what was signed.
 import {useState, type FormEvent} from "react"
 import {
-  Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, ErrorState, Field, Input,
+  Alert, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, ErrorState, Field, Input,
 } from "@swimmesberger/elarion-ui"
 import {useCommand, useLabels} from "@swimmesberger/elarion-ui-headless/react"
-import {useUpdatesClient} from "./client.js"
+import {useDeviceUpdatesClient} from "./generated/module-client.js"
 import {updatesErrorText} from "./errors.js"
 
 export function AddReleaseDialog({open, onOpenChange}: { readonly open: boolean; readonly onOpenChange: (open: boolean) => void }) {
@@ -22,18 +22,33 @@ export function AddReleaseDialog({open, onOpenChange}: { readonly open: boolean;
   )
 }
 
+/** What the server takes at most, in bytes: a manifest of 4 KB, and an ECDSA signature, of which none is longer. */
+const MAX_MANIFEST = 4 * 1024
+const MAX_SIGNATURE = 256
+
 type Part = "image" | "manifest" | "signature"
 
 // Mounted while the dialog is open, so the files and what failed are gone the next time.
 function Form({onClose}: { readonly onClose: () => void }) {
   const labels = useLabels()
-  const add = useCommand(useUpdatesClient(), "deviceUpdates.releases.add", {notifyErrors: false, onSuccess: onClose})
+  const add = useCommand(useDeviceUpdatesClient(), "deviceUpdates.releases.add", {notifyErrors: false, onSuccess: onClose})
   const [files, setFiles] = useState<Partial<Record<Part, File>>>({})
+  const [problem, setProblem] = useState<string | undefined>(undefined)
   const {image, manifest, signature} = files
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (image === undefined || manifest === undefined || signature === undefined) return
-    await add.submit({manifest: await manifest.text(), signature: await base64(signature), image})
+    setProblem(undefined)
+    // A manifest and a signature are small; the wrong file may be the image itself, or gone since it was chosen.
+    if (manifest.size > MAX_MANIFEST) return setProblem("deviceUpdates.add.manifestTooLarge")
+    if (signature.size > MAX_SIGNATURE) return setProblem("deviceUpdates.add.signatureTooLarge")
+    let read
+    try {
+      read = {manifest: await manifest.text(), signature: await base64(signature)}
+    } catch {
+      return setProblem("deviceUpdates.add.unreadable")
+    }
+    await add.submit({...read, image})
   }
   const file = (part: Part, accept?: string) => (
     <Field label={`deviceUpdates.add.${part}`} required>
@@ -44,6 +59,7 @@ function Form({onClose}: { readonly onClose: () => void }) {
           accept={accept}
           onChange={(event) => {
             const chosen = event.target.files?.[0]
+            setProblem(undefined)
             setFiles((current) => ({...current, [part]: chosen}))
           }}
         />
@@ -55,7 +71,8 @@ function Form({onClose}: { readonly onClose: () => void }) {
       {file("image")}
       {file("manifest", ".json,application/json")}
       {file("signature")}
-      {add.error !== undefined && <ErrorState compact error={add.error} message={updatesErrorText(add.error)}/>}
+      {problem !== undefined && <Alert role="alert" variant="destructive" title={labels.t(problem)}/>}
+      {problem === undefined && add.error !== undefined && <ErrorState compact error={add.error} message={updatesErrorText(add.error)}/>}
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>{labels.t("deviceUpdates.cancel")}</Button>
         <Button type="submit" disabled={add.isPending || image === undefined || manifest === undefined || signature === undefined}>

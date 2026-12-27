@@ -2,7 +2,7 @@ import {describe, expect, it, vi} from "vitest"
 import {screen, waitFor, within} from "@testing-library/react"
 import {userEvent} from "@testing-library/user-event"
 import {DevicesPage} from "../src/DevicesPage.js"
-import {DEVICES_CHANGED} from "../src/follow.js"
+import {DEVICES_CHANGED, READ_DELAY_MS} from "../src/follow.js"
 import {device, fakeEvents, fakeServer, NOTHING_ELSE, problem, READ, renderPage} from "./harness.js"
 
 describe("the devices", () => {
@@ -64,6 +64,36 @@ describe("the devices", () => {
     expect(server.of("devices.list")).toHaveLength(2)
     events.reconnect()
     await waitFor(() => expect(server.of("devices.list")).toHaveLength(3))
+  })
+
+  it("lets a read end when events never pause, and reads once more for them", async () => {
+    const events = fakeEvents()
+    let answer: (page: unknown) => void = () => undefined
+    let slow = false
+    const server = fakeServer({
+      ...NOTHING_ELSE,
+      "devices.list": () => (slow ? new Promise((resolve) => { answer = resolve }) : {items: [device({name: "Before"})], next: null}),
+    })
+    renderPage(<DevicesPage/>, {fetch: server.fetch, events: events.source})
+    await screen.findByText("Before")
+    slow = true
+    const change = () => events.emit(DEVICES_CHANGED, {id: "d", state: "Active", presence: "Online", readAgain: false})
+    change()
+    await waitFor(() => expect(server.of("devices.list")).toHaveLength(2), {timeout: 2_000})
+    change()
+    await new Promise((resolve) => setTimeout(resolve, READ_DELAY_MS + 200))
+    expect(server.of("devices.list")).toHaveLength(2)
+    slow = false
+    answer({items: [device({name: "After"})], next: null})
+    expect(await screen.findByText("After")).toBeTruthy()
+    await waitFor(() => expect(server.of("devices.list")).toHaveLength(3), {timeout: 2_000})
+  })
+
+  it("shares no cache entry with an application's own query of the list", async () => {
+    const server = fakeServer({...NOTHING_ELSE, "devices.list": () => ({items: [device()], next: null})})
+    const view = renderPage(<DevicesPage/>, {fetch: server.fetch})
+    await screen.findByText("Valve north")
+    expect(view.queryClient.getQueryData(["devices.list", {}])).toBeUndefined()
   })
 
   it("creates a device of a declared kind and opens it", async () => {

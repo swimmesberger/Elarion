@@ -2,7 +2,8 @@
 import type {ReactNode} from "react"
 import {Button, CommandForm, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle} from "@swimmesberger/elarion-ui"
 import {useCommand, useCommandForm, useLabels} from "@swimmesberger/elarion-ui-headless/react"
-import {useDevicesClient, type Device, type DevicesMethods} from "./client.js"
+import {useDevicesClient} from "./generated/module-client.js"
+import type {Device, DevicesMethods} from "./types.js"
 import {DevicesError} from "./parts.js"
 
 type FormMethod = "devices.create" | "devices.rename" | "devices.assignKind"
@@ -53,6 +54,8 @@ function Form({method, submitLabel, initialValues, onClose, onDone, children}: {
     },
   })
   const form = useCommandForm(command, {initialValues, resetOnSuccess: false})
+  // A rule of the module names no field, and the form shows only what stands at one.
+  const isOnTheForm = form.formErrors.length > 0 || Object.keys(command.fieldErrors).length > 0
   return (
     <CommandForm
       form={form}
@@ -60,7 +63,7 @@ function Form({method, submitLabel, initialValues, onClose, onDone, children}: {
       actions={<Button type="button" variant="outline" onClick={onClose}>{labels.t("elarion.action.cancel")}</Button>}
     >
       {children}
-      {command.error !== undefined && command.error.kind !== "validation" && <DevicesError compact error={command.error}/>}
+      {command.error !== undefined && !isOnTheForm && <DevicesError compact error={command.error}/>}
     </CommandForm>
   )
 }

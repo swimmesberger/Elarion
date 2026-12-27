@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -7,6 +8,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Devices;
 using Elarion.Devices.Client;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 using static Elarion.Tests.Devices.DeviceOpenWorkContractTests;
@@ -153,6 +155,36 @@ public sealed partial class DeviceClientTests {
         (await other.End.WaitAsync(TimeSpan.FromSeconds(20), Ct)).Should().Be(DeviceClientEnd.Blocked);
     }
 
+    // The network that says nothing any more: no close and no reset, only pings without an answer.
+    [Fact]
+    public async Task ALinkThatDiesSilently_IsOpenedAgain() {
+        await using var host = await DeviceProtocolHost.StartAsync(overTheNetwork: true, configure: static options =>
+            options.ReconnectSpread = TimeSpan.FromSeconds(1));
+        await using var caller = new DeviceCaller(host.Services);
+        await using var network = new SilentNetwork(host.Address);
+        var valve = new Valve();
+        await using var client = new DeviceClient(valve.On(network.Address, async (address, authorization, ct) => {
+            var socket = new ClientWebSocket();
+            socket.Options.AddSubProtocol("elarion.device.v1");
+            socket.Options.SetRequestHeader("Authorization", authorization);
+            socket.Options.KeepAliveInterval = TimeSpan.FromMilliseconds(100);
+            socket.Options.KeepAliveTimeout = TimeSpan.FromMilliseconds(300);
+            await socket.ConnectAsync(new UriBuilder(address) { Scheme = "ws" }.Uri, ct);
+            valve.Sockets.Enqueue(socket);
+            return socket;
+        }));
+        var id = await PairAsync(caller, client);
+        await using var run = Running.Start(client);
+        await Eventually(() => client.IsLinked);
+
+        network.GoSilent();
+        await Eventually(() => valve.Sockets.Count >= 2 && client.IsLinked);
+
+        run.End.IsCompleted.Should().BeFalse();
+        var command = await caller.SendAsync(id, new OpenValve { Percent = 3 });
+        await Eventually(async () => await caller.StateAsync(command) == DeviceCommandState.Succeeded);
+    }
+
     [Fact]
     public void TheWait_GrowsAfterEachFailure_AndIsNeverTheSameForAFleet() {
         var spread = TimeSpan.FromSeconds(30);
@@ -205,6 +237,113 @@ public sealed partial class DeviceClientTests {
         (await client.ReplaceTokenAsync(Ct)).IsSuccess.Should().BeTrue();
         (await client.PollAsync(Ct)).IsSuccess.Should().BeTrue();
         valve.Memory.State.Token.Should().NotBe(paired);
+    }
+
+    // As often as it takes, and without anything in between that would find out which token is good.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReplacingTheTokenAgain_AfterItWasLost_LocksNobodyOut(bool requestArrives) {
+        await using var host = await DeviceProtocolHost.StartAsync();
+        await using var caller = new DeviceCaller(host.Services);
+        var valve = new Valve();
+        var http = new LosesAnswers(host.Server.CreateHandler());
+        await using var client = new DeviceClient(valve.On(host, http: http));
+        await PairAsync(caller, client);
+        var paired = valve.Memory.State.Token;
+
+        for (var attempt = 0; attempt < 3; attempt++) {
+            (http.Lose, http.LoseRequests) = (1, !requestArrives);
+            await FluentActions.Awaiting(() => client.ReplaceTokenAsync(Ct)).Should().ThrowAsync<DeviceClientException>();
+            valve.Memory.State.PreviousToken.Should().Be(paired, "it is the only one the server surely knows");
+        }
+
+        (await client.ReplaceTokenAsync(Ct)).IsSuccess.Should().BeTrue();
+        (await client.PollAsync(Ct)).IsSuccess.Should().BeTrue();
+        valve.Memory.State.Token.Should().NotBe(paired);
+        valve.Memory.State.PreviousToken.Should().BeNull();
+    }
+
+    // The new token signed in, and the device lost its power before it noted that.
+    [Fact]
+    public async Task ReplacingTheTokenAgain_AfterTheNewOneSignedIn_RenewsThatOne() {
+        await using var host = await DeviceProtocolHost.StartAsync();
+        await using var caller = new DeviceCaller(host.Services);
+        var valve = new Valve();
+        await using (var client = new DeviceClient(valve.On(host))) {
+            await PairAsync(caller, client);
+            await client.ReplaceTokenAsync(Ct);
+            var replaced = valve.Memory.State;
+            await client.PollAsync(Ct);
+            valve.Memory.State = replaced;
+        }
+
+        await using var restarted = new DeviceClient(valve.On(host));
+        (await restarted.ReplaceTokenAsync(Ct)).IsSuccess.Should().BeTrue();
+        (await restarted.PollAsync(Ct)).IsSuccess.Should().BeTrue();
+    }
+
+    // The database of the server is away for a moment, and the link holds.
+    [Fact]
+    public async Task WhatTheServerCouldNotStore_IsSaidAgainOnTheSameLink() {
+        var isAway = false;
+        var problems = 0;
+        var time = new FakeTimeProvider();
+        var valve = new Valve {
+            Problem = _ => Interlocked.Increment(ref problems), Applying = text => isAway = text == "two",
+            Open = (command, _) => {
+                isAway = true;
+                return ValueTask.FromResult(new ValveOpened { Percent = command.Percent });
+            }
+        };
+        await using var host = await DeviceProtocolHost.StartAsync(services =>
+            services.AddScoped<IDeviceOpenWorkStore>(provider => Volatile.Read(ref isAway)
+                ? throw new TimeoutException("The database does not answer.")
+                : provider.GetRequiredService<InMemoryDeviceOpenWorkStore>()));
+        await using var caller = new DeviceCaller(host.Services);
+        await using var client = new DeviceClient(valve.On(host, time));
+        var id = await PairAsync(caller, client);
+        await using var run = Running.Start(client);
+        await Eventually(async () => (await caller.Configurations.FindAsync(id, Ct))!.Applied == 1);
+
+        caller.Contents.Set(id, "two");
+        await caller.Configurations.ChangedAsync(id, Ct);
+        await ReturnsAfterTwoProblemsAsync();
+        await Eventually(async () => (await caller.Configurations.FindAsync(id, Ct))!.Applied == 2);
+        var command = await caller.SendAsync(id, new OpenValve { Percent = 3 });
+        await ReturnsAfterTwoProblemsAsync();
+        await Eventually(async () => await caller.StateAsync(command) == DeviceCommandState.Succeeded);
+
+        valve.Sockets.Should().ContainSingle();
+
+        async Task ReturnsAfterTwoProblemsAsync() {
+            var before = Volatile.Read(ref problems);
+            await Eventually(() => {
+                time.Advance(TimeSpan.FromSeconds(1));
+                return Volatile.Read(ref problems) >= before + 2;
+            });
+            Volatile.Write(ref isAway, false);
+            for (var second = 0; second < 25; second++) {
+                time.Advance(TimeSpan.FromSeconds(1));
+                await Task.Delay(5, Ct);
+            }
+        }
+    }
+
+    // Larger than a message may be: it cannot even be sent.
+    [Fact]
+    public async Task AResultThatIsTooLargeToSend_EndsTheCommand() {
+        await using var host = await DeviceProtocolHost.StartAsync(configure: static options => options.MaxMessageBytes = 2000);
+        await using var caller = new DeviceCaller(host.Services);
+        var valve = new Valve { Open = static (_, _) => ValueTask.FromResult(new ValveOpened { Percent = 1, Log = new string('x', 3000) }) };
+        await using var client = new DeviceClient(valve.On(host));
+        var id = await PairAsync(caller, client);
+        await using var run = Running.Start(client);
+
+        var command = await caller.SendAsync(id, new OpenValve());
+
+        await Eventually(async () => await caller.StateAsync(command) == DeviceCommandState.Failed);
+        (await caller.Commands.FindAsync(command, Ct))!.Error.Should().Contain("The server refused the result");
     }
 
     // The client's own sockets and requests, over a real server.
@@ -316,10 +455,15 @@ public sealed partial class DeviceClientTests {
 
         public Func<OpenValve, CancellationToken, ValueTask<ValveOpened>>? Open { get; init; }
 
+        public Action<Exception>? Problem { get; init; }
+
+        public Action<string>? Applying { get; init; }
+
         public DeviceClientOptions On(DeviceProtocolHost host, TimeProvider? time = null, HttpMessageHandler? http = null) {
             return With(new DeviceClientOptions {
                 Address = new Uri("http://localhost/device"), Memory = Memory, SoftwareVersion = "1.4.2",
                 Http = new HttpMessageInvoker(http ?? host.Server.CreateHandler()), Time = time ?? TimeProvider.System,
+                OnProblem = Problem,
                 Connect = async (address, authorization, ct) => {
                     var sockets = host.Server.CreateWebSocketClient();
                     sockets.SubProtocols.Add("elarion.device.v1");
@@ -336,8 +480,8 @@ public sealed partial class DeviceClientTests {
             });
         }
 
-        public DeviceClientOptions On(Uri address) {
-            return With(new DeviceClientOptions { Address = address, Memory = Memory });
+        public DeviceClientOptions On(Uri address, Func<Uri, string, CancellationToken, ValueTask<WebSocket>>? connect = null) {
+            return With(new DeviceClientOptions { Address = address, Memory = Memory, Connect = connect });
         }
 
         public DeviceClientOptions On(VectorServer server) {
@@ -354,6 +498,7 @@ public sealed partial class DeviceClientTests {
         private DeviceClientOptions With(DeviceClientOptions options) {
             return options.OnConfiguration(DeviceTestJsonContext.Default.ValveSettings, (settings, _) => {
                     Settings.Enqueue(settings.Text);
+                    Applying?.Invoke(settings.Text);
                     return settings.Text switch {
                         "broken" => throw new InvalidOperationException("no such pin"),
                         "off" => throw new InvalidOperationException("pin 9 is in use"),
@@ -407,6 +552,66 @@ public sealed partial class DeviceClientTests {
         public async ValueTask DisposeAsync() {
             await _stop.CancelAsync();
             await ((Task)End).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    /// <summary>
+    /// A way to the server that stops to forward what goes over the connections of that moment, and says nothing about it.
+    /// </summary>
+    private sealed class SilentNetwork : IAsyncDisposable {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        private readonly Task _accepting;
+        private readonly Uri _server;
+        private volatile int _silentUntil;
+        private int _connections;
+
+        public SilentNetwork(Uri server) {
+            _server = server;
+            _listener.Start();
+            _accepting = AcceptAsync();
+        }
+
+        public Uri Address => new($"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/device");
+
+        public void GoSilent() {
+            _silentUntil = Volatile.Read(ref _connections);
+        }
+
+        private async Task AcceptAsync() {
+            var forwarding = new List<Task>();
+            try {
+                while (true) forwarding.Add(ForwardAsync(await _listener.AcceptTcpClientAsync(_stop.Token), ++_connections));
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException) {
+                await Task.WhenAll(forwarding);
+            }
+        }
+
+        private async Task ForwardAsync(TcpClient device, int number) {
+            using var both = device;
+            using var server = new TcpClient();
+            await server.ConnectAsync(_server.Host, _server.Port, _stop.Token);
+            await Task.WhenAll(CopyAsync(device.GetStream(), server), CopyAsync(server.GetStream(), device));
+
+            async Task CopyAsync(NetworkStream from, TcpClient to) {
+                var buffer = new byte[4096];
+                try {
+                    while (await from.ReadAsync(buffer, _stop.Token) is var read and > 0)
+                        if (number > _silentUntil) await to.GetStream().WriteAsync(buffer.AsMemory(0, read), _stop.Token);
+                    if (number > _silentUntil) to.Client.Shutdown(SocketShutdown.Send);
+                }
+                catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException or SocketException) {
+                    // One of the two is gone.
+                }
+            }
+        }
+
+        public async ValueTask DisposeAsync() {
+            await _stop.CancelAsync();
+            _listener.Dispose();
+            await _accepting;
+            _stop.Dispose();
         }
     }
 

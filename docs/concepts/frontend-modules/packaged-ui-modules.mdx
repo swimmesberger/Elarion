@@ -40,7 +40,7 @@ module is built before the application starts:
   "elarion": { "module": "Invoicing" },
   "exports": { ".": "./src/index.ts" },
   "scripts": {
-    "gen:rpc": "elarion-client-generator --schema rpc-schema.json --out src/generated",
+    "gen:rpc": "elarion-client-generator --schema rpc-schema.json --out src/generated --framework elarion-ui",
     "typecheck": "tsc -b",
     "build": "npm run gen:rpc && tsc -b"
   },
@@ -131,27 +131,19 @@ alone. The schema is committed, so a change to the module's wire contract shows 
   ([from a host's services](/docs/capabilities/transports/schema-generation#from-a-hosts-services)), and packed with
   the UI package; the application's host checks it against the module it composes
   ([the host checks the copy](#the-host-checks-the-copy)).
-- **The client takes its transport from the shell contract**, so no UI package knows a URL:
+- **The client takes its transport from the shell contract**, so no UI package knows a URL. `--framework elarion-ui`
+  writes the hook that binds it, `src/generated/module-client.ts`, named after the module:
 
-```ts title="Modules/Invoicing/web/src/client.ts"
-import { useMemo } from "react"
-import { defineElarionClient, type ElarionClient } from "@swimmesberger/elarion-ui-headless"
-import { useShell } from "@swimmesberger/elarion-ui-headless/react"
-import { createRpcClient, queriesInvalidatedBy, rpcMethodInfo } from "./generated/rpc-client.js"
-import { rpcLimits, rpcParamsSchemas } from "./generated/rpc-schemas.js"
-import type { RpcMethods } from "./generated/rpc-types.js"
+```tsx title="Modules/Invoicing/web/src/components/InvoicesTable.tsx"
+import { useInvoicingClient } from "../generated/module-client.js"
 
-export function useInvoicingClient(): ElarionClient<RpcMethods> {
-  const { transport } = useShell()
-  return useMemo(() => {
-    const rpc = createRpcClient({ url: transport.rpcUrl, headers: transport.headers, fetch: transport.fetch })
-    return defineElarionClient<RpcMethods>({
-      call: rpc.call, methodInfo: rpcMethodInfo, paramsSchemas: rpcParamsSchemas,
-      invalidatedBy: queriesInvalidatedBy, limits: rpcLimits,
-    })
-  }, [transport])
-}
+const client = useInvoicingClient()
 ```
+
+The hook answers the same client while the shell's transport is the same, and passes Elarion's lists, commands and
+gates everything the module's schema has: limits, sort keys, presets and the questions its operations ask. Its type is
+`InvoicingClient`, for a function that takes the client. Generate again after a schema change and nothing in the package
+is left to update.
 
 The entry never exports the client. **The web application's build generates its UI packages' clients before its
 `tsc -b`**: `tsc -b` reaches into every referenced package, and npm does not run a workspace's builds in the order

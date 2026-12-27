@@ -94,7 +94,8 @@ internal static class WebSocketConnectionRunner {
         var connectionDefaults = services.GetService<ElarionConnectionsOptions>() ?? new ElarionConnectionsOptions();
         var connection = new WebSocketClientConnection(
             identity, lifetime, connectionDefaults.DefaultInvokeTimeout, subprotocol, timeProvider,
-            keepAliveTimeout is { } answer && keepAliveInterval is { } interval ? interval + answer : null);
+            // Without an interval no ping is sent, and an open connection says nothing about its client.
+            keepAliveTimeout is { } answer && keepAliveInterval is { } interval && interval > TimeSpan.Zero ? interval + answer : null);
         connection.AttachProtocol(session.CreateProtocol(connection));
 
         var registration = new ClientConnectionRegistration {

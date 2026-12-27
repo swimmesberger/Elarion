@@ -69,6 +69,8 @@ internal sealed class DeviceReleaseService(
     /// <inheritdoc />
     public async ValueTask<Result<Unit>> DeleteAsync(Guid releaseId, CancellationToken cancellationToken = default) {
         if (IsInTenant()) return DeviceUpdateErrors.ApplicationWide;
+        await using var own = await BeginAsync(cancellationToken).ConfigureAwait(false);
+        if (!await LockReleaseAsync(releaseId, cancellationToken).ConfigureAwait(false)) return DeviceUpdateErrors.ReleaseNotFound;
         var deleted = await session.ExecuteAsync(
                 $"""
                  DELETE FROM {DeviceReleaseRow.Table} WHERE id = {releaseId}
@@ -76,10 +78,9 @@ internal sealed class DeviceReleaseService(
                  """,
                 cancellationToken)
             .ConfigureAwait(false);
-        if (deleted > 0) return Unit.Value;
-        return await FindReleaseAsync(releaseId, cancellationToken).ConfigureAwait(false) is null
-            ? DeviceUpdateErrors.ReleaseNotFound
-            : DeviceUpdateErrors.RolloutRunning;
+        if (deleted == 0) return DeviceUpdateErrors.RolloutRunning;
+        if (own is not null) await own.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return Unit.Value;
     }
 
     /// <inheritdoc />
@@ -88,7 +89,9 @@ internal sealed class DeviceReleaseService(
         if (IsInTenant()) return DeviceUpdateErrors.ApplicationWide;
         options ??= new DeviceRolloutOptions();
         if (ProblemOf(options) is { } problem) return DeviceUpdateErrors.RolloutInvalid(problem);
-        if (await FindReleaseAsync(releaseId, cancellationToken).ConfigureAwait(false) is not { } release)
+        await using var own = await BeginAsync(cancellationToken).ConfigureAwait(false);
+        if (!await LockReleaseAsync(releaseId, cancellationToken).ConfigureAwait(false)
+            || await session.FindAsync(DeviceReleaseRow.ByKey(releaseId), cancellationToken).ConfigureAwait(false) is not { } release)
             return DeviceUpdateErrors.ReleaseNotFound;
 
         var first = options.FirstDevices.Distinct(StringComparer.Ordinal).ToArray();
@@ -99,12 +102,14 @@ internal sealed class DeviceReleaseService(
                      FROM elarion_devices d LEFT JOIN elarion_device_status s ON s.device_id = d.device_id
                      WHERE d.device_id = ANY({SqlArray.Of(first)}) AND d.kind = {release.Kind} AND d.state = 1
                      AND (cardinality({SqlArray.Of(release.Models)}) = 0 OR s.hardware_model = ANY({SqlArray.Of(release.Models)}))
+                     AND NOT EXISTS (SELECT 1 FROM {DeviceReleaseRow.Table} r
+                         WHERE r.kind = d.kind AND r.version = s.software_version AND r.number > {release.Number})
                      """,
                     cancellationToken)
                 .ConfigureAwait(false);
             if (first.Except(known.Select(static device => device.DeviceId), StringComparer.Ordinal).FirstOrDefault() is { } stranger)
                 return DeviceUpdateErrors.RolloutInvalid(
-                    $"Device '{stranger}' cannot be first: it is no active device of the kind '{release.Kind}' with hardware the release fits.");
+                    $"Device '{stranger}' cannot be first: it is no active device of the kind '{release.Kind}' with hardware the release fits, or it runs a higher release.");
         }
 
         var now = DeviceTimes.Now(time);
@@ -125,7 +130,10 @@ internal sealed class DeviceReleaseService(
                  """,
                 cancellationToken)
             .ConfigureAwait(false);
-        return started == 0 ? DeviceUpdateErrors.RolloutRunning : await ReadAsync(row.Id, cancellationToken).ConfigureAwait(false);
+        if (started == 0) return DeviceUpdateErrors.RolloutRunning;
+        var answer = await ReadAsync(row.Id, cancellationToken).ConfigureAwait(false);
+        if (own is not null) await own.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return answer;
     }
 
     /// <inheritdoc />
@@ -179,9 +187,10 @@ internal sealed class DeviceReleaseService(
     /// <inheritdoc />
     public async ValueTask<Result<DeviceRollout>> ResumeAsync(Guid rolloutId, CancellationToken cancellationToken = default) {
         if (IsInTenant()) return DeviceUpdateErrors.ApplicationWide;
-        await using var own = session.CurrentTransaction is null
-            ? await ((IUnitOfWork)session).BeginAsync(UnitOfWorkOptions.Default, cancellationToken).ConfigureAwait(false)
-            : null;
+        await using var own = await BeginAsync(cancellationToken).ConfigureAwait(false);
+        // The release first, as whoever starts or deletes it.
+        if (await session.FindAsync(DeviceRolloutRow.ByKey(rolloutId), cancellationToken).ConfigureAwait(false) is not { } found
+            || !await LockReleaseAsync(found.ReleaseId, cancellationToken).ConfigureAwait(false)) return DeviceUpdateErrors.RolloutNotFound;
         var rollout = await session.QueryFirstOrDefaultAsync<DeviceRolloutRow>(
             $"{DeviceRolloutRow.Select} WHERE id = {rolloutId} FOR UPDATE", cancellationToken).ConfigureAwait(false);
         if (rollout is null) return DeviceUpdateErrors.RolloutNotFound;
@@ -196,9 +205,13 @@ internal sealed class DeviceReleaseService(
                     cancellationToken)
                 .ConfigureAwait(false);
             if (resumed == 0) return DeviceUpdateErrors.RolloutRunning;
-            // Those that did not return begin anew; those that did stay counted.
+            // Those that failed begin anew. Those that returned stay counted, and those that are installing hold their places.
             await session.ExecuteAsync(
-                $"DELETE FROM {DeviceUpdateRow.Table} WHERE rollout_id = {rolloutId} AND state <> 1", cancellationToken)
+                    $"""
+                     DELETE FROM {DeviceUpdateRow.Table} WHERE rollout_id = {rolloutId}
+                     AND (state = 2 OR (state = 0 AND offered_at < {DeviceTimes.Now(time) - options.ReturnsWithin}))
+                     """,
+                    cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -207,8 +220,16 @@ internal sealed class DeviceReleaseService(
         return answer;
     }
 
-    private async ValueTask<DeviceReleaseRow?> FindReleaseAsync(Guid id, CancellationToken cancellationToken) {
-        return await session.FindAsync(DeviceReleaseRow.ByKey(id), cancellationToken).ConfigureAwait(false);
+    private async ValueTask<IUnitOfWorkScope?> BeginAsync(CancellationToken cancellationToken) {
+        return session.CurrentTransaction is null
+            ? await ((IUnitOfWork)session).BeginAsync(UnitOfWorkOptions.Default, cancellationToken).ConfigureAwait(false)
+            : null;
+    }
+
+    // Whoever starts, resumes or deletes holds it, so a release is not deleted under a rollout that begins.
+    private async ValueTask<bool> LockReleaseAsync(Guid id, CancellationToken cancellationToken) {
+        return await session.QueryFirstOrDefaultAsync<DeviceReleaseIdRow>(
+            $"SELECT id FROM {DeviceReleaseRow.Table} WHERE id = {id} FOR UPDATE", cancellationToken).ConfigureAwait(false) is not null;
     }
 
     private async ValueTask<Result<DeviceRollout>> ReadAsync(Guid rolloutId, CancellationToken cancellationToken) {

@@ -4,7 +4,8 @@ import {
   Button, QueryState, RelativeTime, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, useConfirmDialog,
 } from "@swimmesberger/elarion-ui"
 import {useCanCall, useCommand, useLabels} from "@swimmesberger/elarion-ui-headless/react"
-import {useUpdatesClient, type Release, type Rollout} from "./client.js"
+import {useDeviceUpdatesClient} from "./generated/module-client.js"
+import type {Release, Rollout} from "./types.js"
 import {updatesErrorText} from "./errors.js"
 import {Part} from "./Part.js"
 import {StartDialog} from "./StartDialog.js"
@@ -13,7 +14,7 @@ export function ReleaseList({query, rollouts}: {
   readonly query: { readonly data: readonly Release[] | undefined; readonly error: unknown; readonly refetch: () => unknown }
   readonly rollouts: readonly Rollout[]
 }) {
-  const client = useUpdatesClient()
+  const client = useDeviceUpdatesClient()
   const labels = useLabels()
   const {confirm, dialog} = useConfirmDialog()
   const [starting, setStarting] = useState<Release | undefined>(undefined)

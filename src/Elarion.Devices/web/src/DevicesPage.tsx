@@ -4,8 +4,9 @@ import {useState, type FormEvent} from "react"
 import {Plus} from "lucide-react"
 import {Button, EmptyState, Field, Input, PageHeader, QueryState, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TextField} from "@swimmesberger/elarion-ui"
 import {ShellLink, useCanCall, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
-import {useDevicesClient, type Device, type DeviceFilter} from "./client.js"
-import {useFollowDevices} from "./follow.js"
+import {useDevicesClient} from "./generated/module-client.js"
+import type {Device, DeviceFilter} from "./types.js"
+import {READ_EVERY_MS, useFollowDevices} from "./follow.js"
 import {FormDialog} from "./FormDialog.js"
 import {Modules} from "./generated/vocabulary.js"
 import {KindField} from "./KindField.js"
@@ -28,7 +29,7 @@ export function DevicesPage() {
   const mayCreate = useCanCall(client, "devices.create").allowed
   const mayGet = useCanCall(client, "devices.get").allowed
   const list = usePagedList("devices.list", {...filter}, (after: string | undefined, signal) =>
-    client.call("devices.list", {...filter, after, limit: PAGE}, {signal}), {keepPrevious: true})
+    client.call("devices.list", {...filter, after, limit: PAGE}, {signal}), {keepPrevious: true, refetchInterval: READ_EVERY_MS})
   useFollowDevices()
   return (
     <section>
