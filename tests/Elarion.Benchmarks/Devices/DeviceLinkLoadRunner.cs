@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Devices;
 using Elarion.Devices.AspNetCore;
@@ -24,12 +25,15 @@ namespace Elarion.Benchmarks.Devices;
 // PostgreSQL (Testcontainers, requires a Docker-compatible runtime). The node, the devices and this process, which plays the
 // other node an operator's commands come from, are three processes on one machine, so the network costs nothing. Measured are
 // the node's memory per link, the statements the database runs while nothing happens, the time from sending a command until
-// the device has it, and the time until all devices are back after the node was restarted. Not BenchmarkDotNet: each figure
-// is taken once over real time.
+// the device has it, and the time until all devices are back after the node was restarted. A second node without links then asks a
+// thousand of the devices by client calls, and so does the node that holds them (SC-002 and SC-003 of spec 0133). Not
+// BenchmarkDotNet: each figure is taken once over real time.
 //
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- device-links [--devices 5000] [--rest 300] [--spread 30]
 internal static class DeviceLinkLoadRunner {
     private const string Kind = "bench.meter";
+    private const int Calls = 1000;
+    private const int CallsAtOnce = 100;
 
     public static Task<int> RunAsync(string[] args) {
         return args switch {
@@ -75,6 +79,25 @@ internal static class DeviceLinkLoadRunner {
         await Task.Delay(TimeSpan.FromSeconds(restSeconds));
         var statements = await StatementsAsync(database);
 
+        var asked = string.Join('\n', credentials.Select(static credential => credential.Split(' ')[0]).Take(Calls));
+        await ExecuteAsync(database, "SELECT pg_stat_statements_reset()");
+        Console.WriteLine("Statements of the calls on the node with the links:");
+        var here = await AskAsync(web, asked, 1);
+        await StatementsAsync(database);
+        var hereAtOnce = await AskAsync(web, asked, CallsAtOnce);
+        double[] there, thereAtOnce;
+        var otherPort = FreePort();
+        using (var other = new Child(["node", $"{otherPort}", $"{spread}"], database))
+        using (var otherWeb = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{otherPort}") }) {
+            await other.WaitForAsync("ready", TimeSpan.FromMinutes(1));
+            await ExecuteAsync(database, "SELECT pg_stat_statements_reset()");
+            Console.WriteLine("Statements of the calls on another node:");
+            there = await AskAsync(otherWeb, asked, 1);
+            await StatementsAsync(database);
+            thereAtOnce = await AskAsync(otherWeb, asked, CallsAtOnce);
+            await other.StopAsync();
+        }
+
         var commands = new ConcurrentBag<Guid>();
         var sending = Stopwatch.StartNew();
         await EachAsync(credentials, services, async (credential, provider) => commands.Add(
@@ -115,6 +138,14 @@ internal static class DeviceLinkLoadRunner {
         Console.WriteLine($"| Sending a command to each, 16 at a time | {sent.TotalSeconds:0.0} s |");
         Console.WriteLine($"| From sending a command until the device has it: p50, p99, longest | {Percentile(sorted, 0.5):0} ms, "
                           + $"{Percentile(sorted, 0.99):0} ms, {sorted[^1]:0} ms ({sorted.Length} of {devices} answered) |");
+        foreach (var (what, times) in new[] {
+                     ("A call from the node with the link, one at a time", here),
+                     ("A call from another node, one at a time", there),
+                     ($"A call from the node with the link, {CallsAtOnce} at a time", hereAtOnce),
+                     ($"A call from another node, {CallsAtOnce} at a time", thereAtOnce)
+                 })
+            Console.WriteLine($"| {what}: p50, p99, longest | {Percentile(times, 0.5):0.0} ms, {Percentile(times, 0.99):0.0} ms, "
+                              + $"{times[^1]:0.0} ms ({times.Length} answered) |");
         Console.WriteLine($"| Stopping the node | {stopped.TotalMilliseconds:0} ms |");
         Console.WriteLine($"| From the node's start until all devices are back | {returned.TotalSeconds:0} s |");
         return sorted.Length == devices && returned < TimeSpan.FromMinutes(2) ? 0 : 1;
@@ -139,6 +170,20 @@ internal static class DeviceLinkLoadRunner {
             var heap = GC.GetTotalMemory(true);
             return context.Response.WriteAsync($"{heap} {Environment.WorkingSet}");
         });
+        // Asks the devices of the body, so many at a time, and answers how many milliseconds each call took.
+        app.MapPost("/calls/{atOnce}", async (HttpContext context) => {
+            var ids = (await new StreamReader(context.Request.Body).ReadToEndAsync()).Split('\n');
+            var atOnce = int.Parse((string)context.Request.RouteValues["atOnce"]!, CultureInfo.InvariantCulture);
+            var times = new ConcurrentBag<double>();
+            await Parallel.ForEachAsync(ids, new ParallelOptions { MaxDegreeOfParallelism = atOnce }, async (id, ct) => {
+                await using var scope = app.Services.CreateAsyncScope();
+                var started = Stopwatch.GetTimestamp();
+                var answer = await scope.ServiceProvider.GetRequiredService<IDeviceCalls>().CallAsync(id, new AskMeter(), cancellationToken: ct);
+                if (answer.IsSuccess) times.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                else Console.WriteLine(answer.Error.Code);
+            });
+            await context.Response.WriteAsync(string.Join('\n', times.Select(static took => took.ToString(CultureInfo.InvariantCulture))));
+        });
         app.Lifetime.ApplicationStarted.Register(static () => Console.WriteLine("ready"));
         await app.RunAsync();
         return 0;
@@ -152,7 +197,9 @@ internal static class DeviceLinkLoadRunner {
                 .OnCommand("read", DeviceBenchmarkJsonContext.Default.ReadMeter, DeviceBenchmarkJsonContext.Default.MeterRead,
                     static (read, _) => ValueTask.FromResult(new MeterRead {
                         Milliseconds = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - read.SentAt
-                    }))));
+                    }))
+                .OnCall("bench.read", DeviceBenchmarkJsonContext.Default.AskMeter, DeviceBenchmarkJsonContext.Default.MeterRead,
+                    static (_, _) => ValueTask.FromResult(new MeterRead { Milliseconds = 0 }))));
         }
 
         // As after a power cut that ended: all of them start within the first ten seconds.
@@ -176,6 +223,9 @@ internal static class DeviceLinkLoadRunner {
         services.AddSingleton(new DeviceCommandDescriptor {
             Name = "read", Kind = Kind, Type = typeof(ReadMeter), Expires = TimeSpan.FromMinutes(5), RunsFor = TimeSpan.FromMinutes(1)
         });
+        services.AddSingleton<ClientCallDescriptor>(new ClientCallDescriptor<AskMeter, MeterRead> {
+            Name = "bench.read", Timeout = TimeSpan.FromSeconds(10)
+        });
         return services.ConfigureElarionJson(static options =>
             options.TypeInfoResolvers.Add(DeviceBenchmarkJsonContext.Default));
     }
@@ -185,6 +235,12 @@ internal static class DeviceLinkLoadRunner {
             await using var scope = services.CreateAsyncScope();
             await run(item, scope.ServiceProvider);
         });
+    }
+
+    private static async Task<double[]> AskAsync(HttpClient web, string ids, int atOnce) {
+        using var response = await web.PostAsync($"/calls/{atOnce}", new StringContent(ids));
+        var lines = (await response.EnsureSuccessStatusCode().Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        return [.. lines.Select(static line => double.Parse(line, CultureInfo.InvariantCulture)).Order()];
     }
 
     private static async Task<(long Heap, long WorkingSet)> MemoryAsync(HttpClient web) {
@@ -301,6 +357,9 @@ internal sealed record ReadMeter : IDeviceCommand {
     public required long SentAt { get; init; }
 }
 
+/// <summary>The client call of the measurement.</summary>
+internal sealed record AskMeter : IClientCall<MeterRead>;
+
 /// <summary>How long it took to the device.</summary>
 internal sealed record MeterRead {
     public required long Milliseconds { get; init; }
@@ -309,4 +368,5 @@ internal sealed record MeterRead {
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(ReadMeter))]
 [JsonSerializable(typeof(MeterRead))]
+[JsonSerializable(typeof(AskMeter))]
 internal sealed partial class DeviceBenchmarkJsonContext : JsonSerializerContext;
