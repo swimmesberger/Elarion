@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the firmware in QEMU against the sample's binary, from the first setup to an update that fails: it pairs, sends
-# readings, takes a configuration, blinks, comes back after the server was away with the readings of the time between, installs
+# readings, takes a configuration, blinks, says what it measures now, comes back after the server was away with the readings of the time between, installs
 # a release, undoes one that crashes, and stays away when it is blocked.
 #
 #   emulator/run.sh <EdgeTelemetry.Api> <folder of build.sh>
@@ -121,6 +121,9 @@ call POST /devices/change \
 becomes "readings every second" 60 '.readings >= 20' GET "/devices/$id/overview"
 command=$(call POST /devices/identify --data "$(jq -cn --arg id "$id" '{deviceId: $id, seconds: 2}')")
 becomes "the light" 60 ".items[] | select(.id == $command) | .state == \"Succeeded\"" POST /rpc/devices.commands.list --data "$this"
+
+echo "A question"
+becomes "what it measures now" 5 '.signal == -50 and .freeMemory > 0' GET "/devices/$id/now"
 
 echo "The server goes away and comes back"
 kill "$host"

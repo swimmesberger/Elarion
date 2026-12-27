@@ -41,6 +41,11 @@ static command_outcome_t run(void *context, const char *name, const cJSON *argum
     return (command_outcome_t){.state = strcmp(name, "long") == 0 ? COMMAND_RUNNING : COMMAND_SUCCEEDED};
 }
 
+static device_answer_t answer(void *context, const char *name, const cJSON *arguments) {
+    (void)context, (void)arguments;
+    return (device_answer_t){.is_unknown = strcmp(name, "sensor.beep") != 0};
+}
+
 static void update(void *context, const char *id, const release_t *release) {
     (void)context, (void)id, (void)release;
 }
@@ -52,7 +57,8 @@ static void called(void *context, call_end_t end, const cJSON *result) {
 }
 
 static const device_actions_t actions = {
-    .remember = remember, .heard = heard, .configure = configure, .run = run, .update = update, .called = called,
+    .remember = remember, .heard = heard, .configure = configure, .run = run, .answer = answer, .update = update,
+    .called = called,
 };
 
 static bool receive(const char *text) {
@@ -184,6 +190,28 @@ static void calls_of_the_application(void) {
     CHECK(calls == 2 && last_call == CALL_DONE);
 }
 
+static void questions_of_the_server(void) {
+    static const char beep[] = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"sensor.beep\",\"params\":{}}";
+    start("a question while an answer is awaited", &(device_memory_t){.id = "a"});
+    device_set_status(&device, cJSON_CreateObject());
+    CHECK(next_holds("devices.report"));
+    CHECK(receive(beep));
+    CHECK(next_holds("{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":null}"));
+    CHECK(device_waits(&device) && next_holds(NULL));  // the report still has no answer
+    CHECK(answered() && !device_waits(&device));
+
+    test_name = "a question that is not known";
+    CHECK(receive("{\"id\":8,\"method\":\"device.command\",\"params\":{\"id\":\"c9\",\"name\":\"blink\"}}"));
+    CHECK(next_holds("\"id\":8,\"error\":{\"code\":-32601"));  // not even by a name that is a message of the protocol
+
+    test_name = "a question whose link ends";
+    CHECK(receive(beep));
+    device_disconnected(&device);
+    CHECK(next_holds(NULL));
+    device_connected(&device);
+    CHECK(next_holds("devices.hello"));
+}
+
 static void nonsense(void) {
     start("what is no message", &(device_memory_t){.id = "a"});
     CHECK(!receive("[]") && !receive("{") && !receive(""));
@@ -307,6 +335,7 @@ void test_device(void) {
     commands();
     configurations();
     calls_of_the_application();
+    questions_of_the_server();
     nonsense();
     updates();
     readings();
