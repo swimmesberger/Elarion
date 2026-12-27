@@ -52,6 +52,7 @@ The block is omitted for a method that declares none.
 
 A method also says what a client may know **before** calling it, each member omitted when empty: `requires` — either
 `anonymous`, or `authenticated` with the `permissions` and `roles` the handler requires (all of them), the
+`anyOfPermissions` of which it requires one per list (below), the
 `memberPermissions` a client decides from a call's params (below), and `serverChecks` for a policy, claim or resource
 requirement only the server can evaluate; `readOnly` for an `IQuery`
 request; and `tags`, the handler's [`[ClientTag]`](/docs/reference/attributes#clienttag) hints. They are computed at
@@ -67,6 +68,15 @@ block lists.
   "result": { "…": "…" },
   "requires": { "authenticated": true, "permissions": ["invoices.approve"], "serverChecks": true },
   "tags": { "timeout": "60s" }
+}
+```
+
+A `[RequirePermission]` with [alternatives](/docs/concepts/authorization#one-of-several-permissions) (`AnyOf`) is exported
+as one list in `anyOfPermissions`, the permission the attribute names first, and not in `permissions`:
+
+```json
+"costTypes.list": {
+  "requires": { "authenticated": true, "anyOfPermissions": [["costTypes.read", "supplierInvoices.read"]] }
 }
 ```
 

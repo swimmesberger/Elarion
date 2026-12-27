@@ -751,6 +751,7 @@ handler's own declarations, so the UI never repeats them:
 | `requires.anonymous` | `[AllowAnonymous]` |
 | `requires.authenticated` | any requirement, the operation's own permission included |
 | `requires.permissions` / `requires.roles` | the operation's own permission (its name) when the handler declares no requirement, `[RequirePermission]` / `[RequireRole]` (all required) |
+| `requires.anyOfPermissions` | `[RequirePermission]` with `AnyOf` (one permission of every list required; present only on a method that declares one) |
 | `requires.memberPermissions` | `[RequirePermissionFor]` (all required; present only on a method that declares one) — decided from the call's params |
 | `requires.serverChecks` | `[RequirePolicy]`, `[RequireClaim]` or `[RequireResource]` — only the server can tell |
 | `readOnly` | the request is an `IQuery` |
@@ -769,7 +770,8 @@ const decision = canCall(rpcMethodInfo['invoices.approve'], capabilities)   // t
 ```
 
 `canCall` returns `{ allowed: false, reason, missing? }` for the first unmet requirement (`unauthenticated`,
-`permission`, `role`), or `{ allowed: true, serverChecks }`. Like a contribution's `when`, it is a UX projection:
+`permission`, `role`), or `{ allowed: true, serverChecks }`. Of a requirement with alternatives, `missing` is the
+permission the server's attribute names. Like a contribution's `when`, it is a UX projection:
 the server authorizes every call.
 
 A [member-scoped permission](/docs/concepts/authorization#permissions-that-depend-on-a-request-member) depends on the

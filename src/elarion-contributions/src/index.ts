@@ -163,6 +163,8 @@ export interface CallRequirements {
   readonly authenticated?: boolean
   /** Every listed permission is required. */
   readonly permissions?: readonly string[]
+  /** Of every list any one permission is required (`[RequirePermission(…, AnyOf = […])]` on the server). */
+  readonly anyOfPermissions?: readonly (readonly string[])[]
   /** Every listed role is required. */
   readonly roles?: readonly string[]
   /** Every listed member-scoped permission is required; each is decided from the call's params. */
@@ -211,7 +213,8 @@ export interface CanCallOptions {
 
 /**
  * The outcome of {@link canCall}. An allowed call with `serverChecks` may still be refused by a rule only the
- * server evaluates; a refused one names the first unmet requirement, so the UI can explain itself.
+ * server evaluates; a refused one names the first unmet requirement, so the UI can explain itself. Of a requirement with
+ * alternatives (`anyOfPermissions`) it names the first permission, the one the server's declaration requires.
  */
 export type CallDecision =
   | { readonly allowed: true; readonly serverChecks: boolean }
@@ -252,15 +255,21 @@ export function canCall(
   if (requires.anonymous === true) return {allowed: true, serverChecks: false}
 
   const permissions = requires.permissions ?? []
+  const anyOfPermissions = requires.anyOfPermissions ?? []
   const roles = requires.roles ?? []
   const memberPermissions = requires.memberPermissions ?? []
-  const needsSession = requires.authenticated === true || permissions.length > 0 || roles.length > 0 ||
-    memberPermissions.length > 0 || serverChecks
+  const needsSession = requires.authenticated === true || permissions.length > 0 || anyOfPermissions.length > 0 ||
+    roles.length > 0 || memberPermissions.length > 0 || serverChecks
   const authenticated = options.authenticated ?? caller.user?.isAuthenticated
   if (needsSession && authenticated === false) return {allowed: false, reason: 'unauthenticated'}
 
   for (const permission of permissions) {
     if (!caller.hasPermission(permission)) return {allowed: false, reason: 'permission', missing: permission}
+  }
+  for (const alternatives of anyOfPermissions) {
+    if (!alternatives.some((permission) => caller.hasPermission(permission))) {
+      return {allowed: false, reason: 'permission', missing: alternatives[0] ?? ''}
+    }
   }
   for (const role of roles) {
     if (!caller.hasRole(role)) return {allowed: false, reason: 'role', missing: role}

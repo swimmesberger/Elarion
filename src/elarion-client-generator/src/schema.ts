@@ -181,7 +181,8 @@ export interface RpcSortKeyFamilySchema {
 
 /**
  * The per-method `requires` block of the server exporter: `anonymous` alone, or the requirements a client can
- * evaluate against its session (`authenticated`, `permissions`, `roles`, all of them), the member-scoped permissions it
+ * evaluate against its session (`authenticated`, `permissions`, `roles`, all of them, and one permission of every list
+ * in `anyOfPermissions`), the member-scoped permissions it
  * can evaluate against a call's params (`memberPermissions`, all of them), plus `serverChecks` for requirements only
  * the server can evaluate (a policy, claim or resource check).
  */
@@ -189,6 +190,8 @@ export interface RpcMethodRequirementsSchema {
   anonymous?: boolean
   authenticated?: boolean
   permissions?: string[]
+  /** One list per `[RequirePermission]` with `AnyOf`: its own permission first, then the alternatives. */
+  anyOfPermissions?: string[][]
   roles?: string[]
   memberPermissions?: RpcMemberPermissionSchema[]
   serverChecks?: boolean

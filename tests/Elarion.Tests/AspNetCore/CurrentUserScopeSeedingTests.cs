@@ -63,7 +63,7 @@ public sealed class CurrentUserScopeSeedingTests {
         context.Set<ClaimsPrincipal>(
             Authenticated(new Claim("sub", "user-1"), new Claim("permission", "tenants.read")));
         var requirements = new AuthorizationRequirements(
-            false, false, ["tenants.read"], [],
+            false, false, [new PermissionRequirement("tenants.read")], [],
             [], [], []);
 
         using var scope = provider.CreateDispatchScope(context);
@@ -77,7 +77,7 @@ public sealed class CurrentUserScopeSeedingTests {
     public async Task CreateDispatchScope_AnonymousUser_AuthorizerReturnsUnauthorized() {
         using var provider = BuildProvider(true);
         var requirements = new AuthorizationRequirements(
-            false, false, ["tenants.read"], [],
+            false, false, [new PermissionRequirement("tenants.read")], [],
             [], [], []);
 
         using var scope = provider.CreateDispatchScope();

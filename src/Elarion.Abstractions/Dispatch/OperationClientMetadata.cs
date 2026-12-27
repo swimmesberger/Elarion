@@ -34,9 +34,17 @@ public sealed record OperationClientMetadata {
 
     /// <summary>
     /// The permissions the handler requires, all of them (<c>[RequirePermission]</c>, or the operation's own name when it
-    /// declares no requirement), in ordinal order.
+    /// declares no requirement), in ordinal order. A <c>[RequirePermission]</c> with alternatives is in
+    /// <see cref="AnyOfPermissions"/> instead.
     /// </summary>
     public IReadOnlyList<string> Permissions { get; init; } = [];
+
+    /// <summary>
+    /// The <c>[RequirePermission]</c> declarations that name alternatives (<c>AnyOf</c>), in declaration order: of each
+    /// list the caller needs any one permission, and every list must be satisfied. The permission the declaration itself
+    /// names comes first.
+    /// </summary>
+    public IReadOnlyList<IReadOnlyList<string>> AnyOfPermissions { get; init; } = [];
 
     /// <summary>The roles the handler requires, all of them (<c>[RequireRole]</c>), in ordinal order.</summary>
     public IReadOnlyList<string> Roles { get; init; } = [];

@@ -63,6 +63,47 @@ public sealed class ClientEventGeneratorTests {
     }
 
     [Fact]
+    public void ATopicTakesTheAlternativesOfItsPermission() {
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.Invoicing {
+                                  [AppModule("Invoicing")]
+                                  public static partial class InvoicingModule { }
+
+                                  [RequirePermission("invoices", "read", AnyOf = [ClientEventGeneratorTests.ElarionPermissions.Reports.Read, "audit.read"])]
+                                  [DeclarePermission("reports", "read")]
+                                  public sealed record InvoiceChanged : IClientEvent {
+                                      public required Guid InvoiceId { get; init; }
+                                  }
+                              }
+                              """;
+
+        GetGenerated(Generate(source), "InvoicingClientEventExtensions.g.cs").Should().Contain(
+            ".RequirePermission(\"invoices\", \"read\", global::ClientEventGeneratorTests.ElarionPermissions.Reports.Read, \"audit.read\"));");
+    }
+
+    [Fact]
+    public void ATopicWhosePermissionCannotBeRead_IsABuildError() {
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.Invoicing {
+                                  [AppModule("Invoicing")]
+                                  public static partial class InvoicingModule { }
+
+                                  [RequirePermission("invoices", "read", AnyOf = [Generated.Unknown])]
+                                  public sealed record InvoiceChanged : IClientEvent {
+                                      public required Guid InvoiceId { get; init; }
+                                  }
+                              }
+                              """;
+
+        RunForDiagnostics(source).Should().ContainSingle(d => d.Id == "ELAUTH010")
+            .Which.GetMessage().Should().Contain("InvoiceChanged").And.Contain("[RequirePermission]");
+    }
+
+    [Fact]
     public void ClientEventAttributeOverridesTheFullTopicName() {
         const string source = Preamble +
                               """
@@ -323,7 +364,8 @@ public sealed class ClientEventGeneratorTests {
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             new[] {
                 new ClientEventRegistrationGenerator().AsSourceGenerator(),
-                new ModuleDefaultServicesGenerator().AsSourceGenerator()
+                new ModuleDefaultServicesGenerator().AsSourceGenerator(),
+                new PermissionCatalogGenerator().AsSourceGenerator()
             },
             parseOptions: parseOptions);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, ct);

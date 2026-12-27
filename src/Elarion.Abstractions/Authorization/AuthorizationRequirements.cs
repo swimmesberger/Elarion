@@ -8,7 +8,10 @@ namespace Elarion.Abstractions.Authorization;
 /// </summary>
 /// <param name="AllowAnonymous">When <see langword="true"/>, authorization is skipped entirely.</param>
 /// <param name="RequireAuthenticated">When <see langword="true"/>, the principal must be authenticated.</param>
-/// <param name="Permissions">Required permission values (each mapped to the configured permission claim type).</param>
+/// <param name="Permissions">
+/// Required permissions, all of them. Each is satisfied by the permission it names or by any one of its alternatives
+/// (<see cref="PermissionRequirement.AnyOf"/>).
+/// </param>
 /// <param name="Roles">Required roles.</param>
 /// <param name="Claims">Required claims.</param>
 /// <param name="Policies">Required named policy names.</param>
@@ -21,7 +24,7 @@ namespace Elarion.Abstractions.Authorization;
 public readonly record struct AuthorizationRequirements(
     bool AllowAnonymous,
     bool RequireAuthenticated,
-    IReadOnlyList<string> Permissions,
+    IReadOnlyList<PermissionRequirement> Permissions,
     IReadOnlyList<string> Roles,
     IReadOnlyList<RequireClaimAttribute> Claims,
     IReadOnlyList<string> Policies,

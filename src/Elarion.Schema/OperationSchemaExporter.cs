@@ -584,7 +584,7 @@ public static class OperationSchemaExporter {
 
     /// <summary>
     /// Builds a method's <c>requires</c> object — <c>anonymous</c>, or <c>authenticated</c> with the
-    /// <c>permissions</c>, <c>roles</c> and <c>memberPermissions</c> a client can check and <c>serverChecks</c> for what
+    /// <c>permissions</c>, <c>anyOfPermissions</c>, <c>roles</c> and <c>memberPermissions</c> a client can check and <c>serverChecks</c> for what
     /// only the server can — or <see langword="null"/> when the operation declares nothing a client could act on.
     /// </summary>
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
@@ -597,6 +597,12 @@ public static class OperationSchemaExporter {
         var node = new JsonObject();
         if (client.RequiresAuthentication) node["authenticated"] = true;
         if (client.Permissions.Count > 0) node["permissions"] = StringArray(client.Permissions);
+        if (client.AnyOfPermissions.Count > 0)
+            // The order is kept: the permission the declaration names comes first, and a refusal names that one.
+            node["anyOfPermissions"] = new JsonArray([
+                .. client.AnyOfPermissions.Select(static permissions =>
+                    new JsonArray([.. permissions.Distinct(StringComparer.Ordinal).Select(static p => (JsonNode?)JsonValue.Create(p))]))
+            ]);
         if (client.Roles.Count > 0) node["roles"] = StringArray(client.Roles);
 
         var serverChecks = client.HasServerChecks;

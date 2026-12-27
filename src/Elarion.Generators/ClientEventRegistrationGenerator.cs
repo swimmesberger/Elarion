@@ -72,7 +72,8 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Error,
         true);
 
-    private sealed record PermissionRequirement(string Resource, string Verb);
+    // AnyOf holds C# expressions (MemberPermissionDiscovery.ResolveCatalog).
+    private sealed record PermissionRequirement(string Resource, string Verb, EquatableArray<string> AnyOf);
 
     private sealed record ClientEventInfo(
         string Fqn,
@@ -80,6 +81,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         string Namespace,
         string? NameOverride,
         EquatableArray<PermissionRequirement> Permissions,
+        bool HasUnreadablePermission,
         EquatableArray<string> Roles,
         bool AllowAnyResource,
         bool PerTenant,
@@ -109,13 +111,14 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         var modules = ModuleProviders.CollectModules(context);
         var trigger = ModuleProviders.GenerationEnabled(context);
 
-        var combined = events.Combine(modules).Combine(trigger).WithTrackingName(TrackingNames.Combined);
+        var combined = events.Combine(modules).Combine(trigger).Combine(ModuleProviders.RootNamespace(context))
+            .WithTrackingName(TrackingNames.Combined);
 
         context.RegisterSourceOutput(combined, static (spc, source) => {
-            var ((eventList, modules), hasTrigger) = source;
+            var (((eventList, modules), hasTrigger), rootNamespace) = source;
             if (!hasTrigger) return;
 
-            Emit(spc, eventList, modules);
+            Emit(spc, eventList, modules, rootNamespace);
         });
     }
 
@@ -138,6 +141,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         string? observerFqn = null;
         double? interestLingerSeconds = null;
         var permissions = ImmutableArray.CreateBuilder<PermissionRequirement>();
+        var hasUnreadablePermission = false;
         var roles = ImmutableArray.CreateBuilder<string>();
         var overrideAttribute = compilation.GetTypeByMetadataName(ClientEventAttributeMetadataName);
         var permissionAttribute = compilation.GetTypeByMetadataName(RequirePermissionAttributeMetadataName);
@@ -156,11 +160,11 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
                 !string.IsNullOrWhiteSpace(overrideName)) {
                 nameOverride = overrideName;
             }
-            else if (SymbolEqualityComparer.Default.Equals(attributeClass, permissionAttribute) &&
-                     attribute.ConstructorArguments.Length >= 2 &&
-                     attribute.ConstructorArguments[0].Value is string resource &&
-                     attribute.ConstructorArguments[1].Value is string verb) {
-                permissions.Add(new PermissionRequirement(resource, verb));
+            else if (SymbolEqualityComparer.Default.Equals(attributeClass, permissionAttribute)) {
+                if (MemberPermissionDiscovery.ReadArguments(attribute, compilation) is var (resource, verb, anyOf))
+                    permissions.Add(new PermissionRequirement(resource, verb, anyOf));
+                else
+                    hasUnreadablePermission = true;
             }
             else if (SymbolEqualityComparer.Default.Equals(attributeClass, roleAttribute) &&
                      attribute.ConstructorArguments.Length >= 1 &&
@@ -193,6 +197,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             ns,
             nameOverride,
             permissions.ToImmutable(),
+            hasUnreadablePermission,
             roles.ToImmutable(),
             allowAnyResource,
             perTenant,
@@ -205,7 +210,8 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
     private static void Emit(
         SourceProductionContext spc,
         ImmutableArray<ClientEventInfo> events,
-        EquatableArray<ModuleScanner.Module> modules) {
+        EquatableArray<ModuleScanner.Module> modules,
+        string rootNamespace) {
         // Partial declarations produce one candidate per declaration with a base list; keep one per type.
         var distinctEvents = events
             .GroupBy(static clientEvent => clientEvent.Fqn, StringComparer.Ordinal)
@@ -238,6 +244,14 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             if (bestMatch is null) {
                 spc.ReportDiagnostic(
                     DiagnosticInfo.Create(EventNotInModule, clientEvent.Location, clientEvent.Fqn).ToDiagnostic());
+                continue;
+            }
+
+            // A topic without its requirement would admit every signed-in caller, so none is registered.
+            if (clientEvent.HasUnreadablePermission) {
+                spc.ReportDiagnostic(
+                    DiagnosticInfo.Create(MemberPermissionDiscovery.ArgumentUnreadable, clientEvent.Location,
+                        clientEvent.Fqn, "[RequirePermission]").ToDiagnostic());
                 continue;
             }
 
@@ -309,7 +323,10 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
                 var requirementLines = new List<string>();
                 foreach (var permission in clientEvent.Permissions)
                     requirementLines.Add(
-                        $"                .RequirePermission({SymbolDisplay.FormatLiteral(permission.Resource, true)}, {SymbolDisplay.FormatLiteral(permission.Verb, true)})");
+                        $"                .RequirePermission({SymbolDisplay.FormatLiteral(permission.Resource, true)}, {SymbolDisplay.FormatLiteral(permission.Verb, true)}"
+                        + string.Concat(permission.AnyOf.Select(alternative =>
+                            ", " + MemberPermissionDiscovery.ResolveCatalog(alternative, rootNamespace)))
+                        + ")");
                 foreach (var role in clientEvent.Roles)
                     requirementLines.Add(
                         $"                .RequireRole({SymbolDisplay.FormatLiteral(role, true)})");

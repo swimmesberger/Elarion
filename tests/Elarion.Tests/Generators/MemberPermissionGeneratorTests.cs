@@ -324,7 +324,7 @@ public sealed class MemberPermissionGeneratorTests {
         return ((Task<string>)method.Invoke(null, [provider, argument])!).GetAwaiter().GetResult();
     }
 
-    private static FakeCurrentUser Holding(string[] permissions) {
+    internal static FakeCurrentUser Holding(string[] permissions) {
         return new FakeCurrentUser {
             IsAuthenticated = true, Claims = [.. permissions.Select(static permission => ("permission", permission))]
         };
@@ -332,7 +332,7 @@ public sealed class MemberPermissionGeneratorTests {
 
     private static readonly Lazy<Assembly> CompiledSample = new(() => Compile(Sample));
 
-    private static Assembly Compile(string source) {
+    internal static Assembly Compile(string source) {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var compilation = CSharpCompilation.Create(
             "MemberPermissionSample" + Guid.CreateVersion7().ToString("N"),
@@ -354,21 +354,23 @@ public sealed class MemberPermissionGeneratorTests {
         return Assembly.Load(image.ToArray());
     }
 
-    private static (GeneratorDriverRunResult Result, IReadOnlyList<Diagnostic> Diagnostics) Run(string source) {
+    internal static (GeneratorDriverRunResult Result, IReadOnlyList<Diagnostic> Diagnostics) Run(
+        string source, IIncrementalGenerator? generator = null) {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var compilation = CSharpCompilation.Create(
             "MemberPermissionGeneratorTests",
             [CSharpSyntaxTree.ParseText(source, parseOptions)],
             References(),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        GeneratorDriver driver = CSharpGeneratorDriver.Create([new HandlerRegistrationGenerator().AsSourceGenerator()],
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [(generator ?? new HandlerRegistrationGenerator()).AsSourceGenerator()],
             parseOptions: parseOptions, optionsProvider: new RootNamespaceOptions("Sample.App"));
         var result = driver.RunGenerators(compilation).GetRunResult();
         return (result, result.Diagnostics);
     }
 
     // The bootstrapper of a host compilation, which must compile with its generated catalog.
-    private static string RunBootstrapper(string hostSource, string rootNamespace,
+    internal static string RunBootstrapper(string hostSource, string rootNamespace,
         IReadOnlyList<MetadataReference> moduleReferences) {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var compilation = CSharpCompilation.Create(
@@ -399,7 +401,7 @@ public sealed class MemberPermissionGeneratorTests {
     }
 
     // A module assembly as a package ships it: its manifest and its generated catalog, nothing else.
-    private static MetadataReference CompileModuleImage(string source, string assemblyName) {
+    internal static MetadataReference CompileModuleImage(string source, string assemblyName) {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var compilation = CSharpCompilation.Create(
             assemblyName,

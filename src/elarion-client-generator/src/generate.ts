@@ -443,6 +443,7 @@ function methodInfoLiteral(
     permissions: Object.fromEntries(Object.entries(entry.permissions).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
     anyOf: [...(entry.anyOf ?? [])].sort(),
   }))
+  const anyOfPermissions = (requires.anyOfPermissions ?? []).map((permissions) => [...permissions])
   return {
     readOnly: definition.readOnly === true,
     idempotent: definition.idempotent === true,
@@ -451,8 +452,9 @@ function methodInfoLiteral(
       anonymous: requires.anonymous === true,
       authenticated: requires.authenticated === true,
       permissions: [...(requires.permissions ?? [])].sort(),
+      // Only a method that declares one carries either member, so every other method's entry stays byte-identical.
+      ...(anyOfPermissions.length > 0 ? {anyOfPermissions} : {}),
       roles: [...(requires.roles ?? [])].sort(),
-      // Only a method that declares one carries the member, so every other method's entry stays byte-identical.
       ...(memberPermissions.length > 0 ? {memberPermissions} : {}),
       serverChecks: requires.serverChecks === true,
     },

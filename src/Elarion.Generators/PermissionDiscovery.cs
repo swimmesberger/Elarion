@@ -127,11 +127,11 @@ internal static class PermissionDiscovery {
         if (ctx.TargetSymbol is not INamedTypeSymbol type)
             return null;
 
+        // The alternatives of a [RequirePermission] (AnyOf) stay out: each is another requirement's permission, usually
+        // another module's, and the module that owns it lists it.
         var values = ImmutableArray.CreateBuilder<PermissionValue>();
         foreach (var attribute in ctx.Attributes)
-            if (attribute.ConstructorArguments.Length >= 2 &&
-                attribute.ConstructorArguments[0].Value is string resource && !string.IsNullOrWhiteSpace(resource) &&
-                attribute.ConstructorArguments[1].Value is string verb && !string.IsNullOrWhiteSpace(verb))
+            if (MemberPermissionDiscovery.ReadArguments(attribute, ctx.SemanticModel.Compilation) is var (resource, verb, _))
                 values.Add(new PermissionValue(resource, verb, resource + Separator + verb));
 
         if (values.Count == 0)

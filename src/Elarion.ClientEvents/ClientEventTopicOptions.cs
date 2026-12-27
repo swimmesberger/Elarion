@@ -9,15 +9,23 @@ namespace Elarion.ClientEvents;
 /// roles AND on top, mirroring the handler-side <c>[RequirePermission]</c>/<c>[RequireRole]</c> semantics.
 /// </summary>
 public sealed class ClientEventTopicOptions {
-    private readonly List<string> _permissions = [];
+    private readonly List<PermissionRequirement> _permissions = [];
     private readonly List<string> _roles = [];
 
     /// <summary>Requires the <c>{resource}.{verb}</c> permission to subscribe (the handler-side
-    /// <c>[RequirePermission(resource, verb)]</c> shape).</summary>
-    public ClientEventTopicOptions RequirePermission(string resource, string verb) {
+    /// <c>[RequirePermission(resource, verb)]</c> shape), or any one of <paramref name="anyOf"/>. Each call adds a
+    /// requirement, and all of them must be satisfied.</summary>
+    /// <param name="resource">The resource the permission applies to.</param>
+    /// <param name="verb">The verb the permission grants.</param>
+    /// <param name="anyOf">Permissions (<c>{resource}.{verb}</c> each) any one of which is enough instead.</param>
+    public ClientEventTopicOptions RequirePermission(string resource, string verb, params ReadOnlySpan<string> anyOf) {
         ArgumentException.ThrowIfNullOrEmpty(resource);
         ArgumentException.ThrowIfNullOrEmpty(verb);
-        _permissions.Add(resource + RequirePermissionAttribute.Separator + verb);
+        foreach (var alternative in anyOf) ArgumentException.ThrowIfNullOrEmpty(alternative, nameof(anyOf));
+
+        _permissions.Add(new PermissionRequirement(resource + RequirePermissionAttribute.Separator + verb) {
+            AnyOf = [.. anyOf]
+        });
         return this;
     }
 

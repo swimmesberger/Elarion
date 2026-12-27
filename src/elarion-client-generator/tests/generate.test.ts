@@ -1293,6 +1293,23 @@ describe('RPC client generator', () => {
     expect(generateRpcClientFiles(schema).clientSource).toContain('export type RpcResource = never')
   })
 
+  it('carries permissions with alternatives in rpcMethodInfo in their order, only for a method that declares one', () => {
+    const schema = rpcClientTestSchema()
+    schema.methods['math.add'].requires = {
+      authenticated: true,
+      anyOfPermissions: [['costTypes.read', 'supplierInvoices.read', 'settings.read']],
+    }
+    schema.methods['user.get'].requires = {authenticated: true}
+    const {clientSource} = generateRpcClientFiles(schema)
+
+    expect(clientSource).toContain(
+      '"math.add": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":[],'
+      + '"anyOfPermissions":[["costTypes.read","supplierInvoices.read","settings.read"]],"roles":[],"serverChecks":false}')
+    expect(clientSource).toContain(
+      '"user.get": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,'
+      + '"permissions":[],"roles":[],"serverChecks":false},"tags":{}},')
+  })
+
   it('carries member-scoped permissions in rpcMethodInfo only for a method that declares one', async () => {
     const schema = rpcClientTestSchema()
     schema.methods['math.add'].requires = {
@@ -3397,6 +3414,7 @@ function everySurfaceSchema(): RpcSchema {
       requires: {
         authenticated: true,
         permissions: ['documents.list'],
+        anyOfPermissions: [['documents.read', 'settings.read']],
         roles: ['clerk'],
         memberPermissions: [
           {member: ['kind'], permissions: {tenant: 'tenants.read', property: 'properties.read'}, anyOf: ['settings.read']},

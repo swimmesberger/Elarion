@@ -102,6 +102,9 @@ internal static class RpcMethodEmission {
         EquatableArray<string> Roles,
         bool HasServerChecks,
         EquatableArray<ClientTag> Tags,
+        // Each [RequirePermission] with alternatives (AnyOf), in declaration order: its own permission first, as C#
+        // expressions like ClientMemberPermission.AnyOf.
+        EquatableArray<EquatableArray<string>> AnyOfPermissions = default,
         // [RequirePermissionFor], in declaration order (ADR-0121).
         EquatableArray<ClientMemberPermission> MemberPermissions = default,
         // The operation requires the permission named like it (ADR-0141), which ClientRequirementScopes adds to
@@ -110,7 +113,7 @@ internal static class RpcMethodEmission {
         bool TakesOperationPermission = false) {
         public bool IsEmpty =>
             !AllowAnonymous && !RequiresAuthentication && Permissions.IsEmpty && Roles.IsEmpty && !HasServerChecks
-            && Tags.IsEmpty && MemberPermissions.IsEmpty && !TakesOperationPermission;
+            && Tags.IsEmpty && AnyOfPermissions.IsEmpty && MemberPermissions.IsEmpty && !TakesOperationPermission;
     }
 
     /// <summary>
@@ -224,6 +227,10 @@ internal static class RpcMethodEmission {
         if (client.RequiresAuthentication) members.Add("RequiresAuthentication = true");
         if (!client.Permissions.IsEmpty)
             members.Add($"Permissions = new string[] {{ {string.Join(", ", client.Permissions.Select(Literal))} }}");
+        if (!client.AnyOfPermissions.IsEmpty)
+            members.Add("AnyOfPermissions = new string[][] { "
+                        + string.Join(", ", client.AnyOfPermissions.Select(static p => $"new string[] {{ {string.Join(", ", p)} }}"))
+                        + " }");
         if (!client.Roles.IsEmpty)
             members.Add($"Roles = new string[] {{ {string.Join(", ", client.Roles.Select(Literal))} }}");
         if (!client.MemberPermissions.IsEmpty)
@@ -265,12 +272,13 @@ internal static class RpcMethodEmission {
     /// <c>Inherited = true</c>, matching the runtime authorization decorator), with the operation's implicit
     /// requirement when it takes one (ADR-0141): an authenticated caller holding the permission named like the
     /// operation. That permission is added in a second stage (<see cref="ClientRequirementScopes"/>), which knows the
-    /// resolved name of an inferred operation and also resolves the catalog references of member-scoped permissions.
+    /// resolved name of an inferred operation and also resolves the catalog references of the alternatives (<c>AnyOf</c>).
     /// </summary>
     public static ClientMetadata ReadClientMetadata(INamedTypeSymbol type, ITypeSymbol requestType, Compilation compilation) {
         var allowAnonymous = false;
         var hasServerChecks = false;
         var permissions = new SortedSet<string>(StringComparer.Ordinal);
+        var anyOfPermissions = new List<EquatableArray<string>>();
         var roles = new SortedSet<string>(StringComparer.Ordinal);
         var tags = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var current = type; current is not null; current = current.BaseType) {
@@ -283,9 +291,15 @@ internal static class RpcMethodEmission {
                     case AllowAnonymousAttributeName:
                         allowAnonymous = true;
                         break;
+                    // One that cannot be read is a build error (ELAUTH010) of the handler registration generator.
                     case RequirePermissionAttributeName
-                        when args.Length == 2 && args[0].Value is string resource && args[1].Value is string verb:
-                        permissions.Add(resource + "." + verb);
+                        when MemberPermissionDiscovery.ReadArguments(attribute, compilation) is var (resource, verb, anyOf):
+                        var permission = resource + PermissionDiscovery.Separator + verb;
+                        var alternatives = anyOf.Prepend(Literal(permission)).Distinct(StringComparer.Ordinal).ToEquatableArray();
+                        if (alternatives.Count == 1)
+                            permissions.Add(permission);
+                        else
+                            anyOfPermissions.Add(alternatives);
                         break;
                     case RequireRoleAttributeName when args.Length == 1 && args[0].Value is string role:
                         roles.Add(role);
@@ -322,12 +336,13 @@ internal static class RpcMethodEmission {
         var takesOperationPermission = OperationDefaults.TakesImplicitRequirement(type, canRefuse: true);
         return new ClientMetadata(
             false,
-            takesOperationPermission || permissions.Count > 0 || roles.Count > 0 || hasServerChecks
+            takesOperationPermission || permissions.Count > 0 || anyOfPermissions.Count > 0 || roles.Count > 0 || hasServerChecks
             || !memberPermissions.IsEmpty || OperationDefaults.DeclaresCallerRequirement(type),
             permissions.ToEquatableArray(),
             roles.ToEquatableArray(),
             hasServerChecks,
             sortedTags,
+            anyOfPermissions.ToEquatableArray(),
             memberPermissions,
             takesOperationPermission);
     }

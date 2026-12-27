@@ -6,13 +6,13 @@ namespace Elarion.Generators;
 /// <see cref="ErrorContractScopes"/> — this is a second stage over the discovered operations, combined with the shared
 /// module provider and the current compilation; it resolves the name by the rule the handler registration generator
 /// passes to the authorization decorator, so the exported requirement and the enforced one cannot disagree. It also
-/// resolves the <c>ElarionPermissions</c> references of member-scoped permissions against the compilation's root
+/// resolves the <c>ElarionPermissions</c> references of <c>AnyOf</c> permissions against the compilation's root
 /// namespace, which a per-node discovery cannot see.
 /// </summary>
 internal static class ClientRequirementScopes {
     /// <summary>
     /// Returns <paramref name="models"/> with the operation's own permission added to every current-compilation
-    /// operation that takes it, and with the catalog references of its member-scoped permissions resolved against
+    /// operation that takes it, and with the catalog references of its <c>AnyOf</c> permissions resolved against
     /// <paramref name="rootNamespace"/>. A model decoded from a referenced manifest already carries both resolved.
     /// </summary>
     public static EquatableArray<RpcMethodEmission.Model> Apply(
@@ -22,7 +22,7 @@ internal static class ClientRequirementScopes {
         string rootNamespace,
         CancellationToken ct) {
         if (!models.Any(static model => model.Client is { MemberPermissions.IsEmpty: false } or
-                { TakesOperationPermission: true }))
+                { AnyOfPermissions.IsEmpty: false } or { TakesOperationPermission: true }))
             return models;
 
         var result = new List<RpcMethodEmission.Model>(models.Length);
@@ -44,13 +44,18 @@ internal static class ClientRequirementScopes {
                 };
             }
 
+            if (!client.AnyOfPermissions.IsEmpty)
+                client = client with {
+                    AnyOfPermissions = client.AnyOfPermissions
+                        .Select(permissions => ResolveCatalog(permissions, rootNamespace))
+                        .ToEquatableArray()
+                };
+
             if (!client.MemberPermissions.IsEmpty)
                 client = client with {
                     MemberPermissions = client.MemberPermissions
                         .Select(permission => permission with {
-                            AnyOf = permission.AnyOf
-                                .Select(expression => MemberPermissionDiscovery.ResolveCatalog(expression, rootNamespace))
-                                .ToEquatableArray()
+                            AnyOf = ResolveCatalog(permission.AnyOf, rootNamespace)
                         })
                         .ToEquatableArray()
                 };
@@ -59,6 +64,12 @@ internal static class ClientRequirementScopes {
         }
 
         return result.ToEquatableArray();
+    }
+
+    private static EquatableArray<string> ResolveCatalog(EquatableArray<string> expressions, string rootNamespace) {
+        return expressions
+            .Select(expression => MemberPermissionDiscovery.ResolveCatalog(expression, rootNamespace))
+            .ToEquatableArray();
     }
 
     // The resolved name: an explicit one verbatim, an inferred one prefixed with its owning module.

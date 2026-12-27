@@ -26,7 +26,8 @@ public sealed class ClaimsAuthorizerTests {
         IReadOnlyList<string>? policies = null,
         bool allowAnonymous = false,
         IReadOnlyList<ResourceRequirement>? resources = null) {
-        return new AuthorizationRequirements(allowAnonymous, requireAuthenticated, permissions ?? [], roles ?? [],
+        return new AuthorizationRequirements(allowAnonymous, requireAuthenticated,
+            [.. (permissions ?? []).Select(static permission => new PermissionRequirement(permission))], roles ?? [],
             claims ?? [], policies ?? [],
             resources ?? []);
     }
@@ -39,6 +40,62 @@ public sealed class ClaimsAuthorizerTests {
             Requirements(allowAnonymous: true, permissions: ["x"]), null, TestContext.Current.CancellationToken);
 
         error.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("costTypes.read", true)]
+    [InlineData("supplierInvoices.read", true)]
+    [InlineData("settings.read", true)]
+    [InlineData("costTypes.write", false)]
+    [InlineData(null, false)]
+    public async Task APermissionWithAlternatives_IsSatisfiedByAnyOneOfThem_AtTheGateToo(string? held, bool admitted) {
+        var user = new FakeCurrentUser {
+            IsAuthenticated = true, Claims = held is null ? [] : [("permission", held)]
+        };
+        var requirements = Requirements() with {
+            Permissions = [
+                new PermissionRequirement("costTypes.read") { AnyOf = ["supplierInvoices.read", "settings.read"] }
+            ]
+        };
+
+        var error = await Create(user).AuthorizeAsync(requirements, null, TestContext.Current.CancellationToken);
+        var gate = await Create(user).AuthorizeGateAsync(requirements, TestContext.Current.CancellationToken);
+
+        error?.Kind.Should().Be(ErrorKind.Forbidden);
+        (error is null).Should().Be(admitted);
+        (gate is null).Should().Be(admitted);
+    }
+
+    [Fact]
+    public async Task SeveralPermissionsWithAlternatives_MustEachBeSatisfied() {
+        var requirements = Requirements() with {
+            Permissions = [
+                new PermissionRequirement("a.read") { AnyOf = ["b.read"] },
+                new PermissionRequirement("c.read") { AnyOf = ["d.read"] }
+            ]
+        };
+
+        async Task<bool> Admits(params string[] held) {
+            var user = new FakeCurrentUser {
+                IsAuthenticated = true, Claims = [.. held.Select(static permission => ("permission", permission))]
+            };
+            return await Create(user).AuthorizeAsync(requirements, null, TestContext.Current.CancellationToken) is null;
+        }
+
+        (await Admits("a.read", "b.read")).Should().BeFalse();
+        (await Admits("b.read", "d.read")).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task TheDetailedMessageOfAPermissionWithAlternativesNamesThemAll() {
+        var authorizer = Create(new FakeCurrentUser { IsAuthenticated = true },
+            options: new AuthorizationOptions { ForbiddenMessageFormat = "Missing: {0}" });
+
+        var error = await authorizer.AuthorizeAsync(
+            Requirements() with { Permissions = [new PermissionRequirement("a.read") { AnyOf = ["b.read"] }] },
+            null, TestContext.Current.CancellationToken);
+
+        error!.Message.Should().Be("Missing: a.read or b.read");
     }
 
     [Fact]

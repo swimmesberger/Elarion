@@ -98,6 +98,19 @@ public sealed partial class ClientEventEndpointsTests {
     }
 
     [Fact]
+    public void ATopicRegisteredByHand_TakesTheAlternativesOfItsPermission() {
+        var services = new ServiceCollection();
+        services.AddElarionClientEvents(events => events.AddTopic<InvoiceChanged>("test.invoiceChanged",
+            t => t.RequirePermission("invoices", "read", "reports.read", "audit.read").RequirePermission("tenants", "read")));
+        using var provider = services.BuildServiceProvider();
+
+        var requirements = provider.GetRequiredService<ClientEventTopicCatalog>().FindByName("test.invoiceChanged")!.Requirements;
+
+        requirements.Permissions.Select(static p => string.Join("|", p.Permissions))
+            .Should().Equal("invoices.read|reports.read|audit.read", "tenants.read");
+    }
+
+    [Fact]
     public async Task Subscribe_TopicRequirement_WithoutAuthorizer_Returns404() {
         // Requirements beyond "authenticated" with no IAuthorizer registered fail closed.
         var ct = TestContext.Current.CancellationToken;

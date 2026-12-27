@@ -77,6 +77,9 @@ public sealed record InvoiceChanged : IClientEvent {
 }
 ```
 
+`[RequirePermission]` takes `AnyOf` here as on an operation
+([one of several permissions](/docs/concepts/authorization#one-of-several-permissions)).
+
 The generated `Add{Module}ClientEvents` is wired into the module's `ConfigureDefaultServices`, so a
 disabled module's topics simply don't exist. A contract outside every module warns (`ELCEV001`), colliding
 topic names are a compile error (`ELCEV002`), contracts without an `Elarion.ClientEvents` reference

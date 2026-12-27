@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-27
+
+* **Creation**: the draft [spec 0134](../specs/0134-any-of-permissions.md) with its plan and the proposed [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md): `[RequirePermission]` takes alternatives as `[RequirePermissionFor]` and `[VisibleWith]` do, because a catalogue two screens read had to be checked by hand; built, waiting for approval. The published page [Authorization](concepts/authorization.mdx) describes it
+
 ## 2026-12-26
 
 * **Update**: [ADR-0272](decisions/0272-a-host-asks-its-database-before-it-starts-and-for-its-health.md) and [spec 0116](../specs/0116-health-and-a-late-database.md) say that the wait at the start asks before the migrations ran, and as the login on a host that runs as one module: the first version took the role the migrations create for a refusal, so such a host could not start on an empty database

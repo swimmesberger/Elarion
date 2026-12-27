@@ -9,6 +9,11 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A permission with alternatives** (`Elarion.Abstractions`, `Elarion.Generators`, `Elarion.ClientEvents`,
+  `elarion-client-generator`, `@swimmesberger/elarion-contributions`, spec 0134, ADR-0283):
+  `[RequirePermission("costTypes", Verbs.Read, AnyOf = [ElarionPermissions.SupplierInvoices.Read])]` admits a caller who holds
+  any one of the permissions, on operations, streams and client events. The schema exports it as `requires.anyOfPermissions`,
+  and `canCall` decides it. Use it where a handler checked the second permission by hand. Generate the client again.
 - **A copy button, a segmented control and a field without a form** (`@swimmesberger/elarion-ui`,
   `@swimmesberger/elarion-ui-headless`, spec 0112). `CopyButton` copies a text, shows whether it worked and tells a screen
   reader, also on a page under plain `http` and in a dialog there; `copyText` does it for a control of your own.
@@ -1761,6 +1766,13 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **An authorizer receives permission requirements** (`Elarion.Abstractions`, spec 0134, ADR-0283) **[BREAKING]**.
+  `AuthorizationRequirements.Permissions` is a list of `PermissionRequirement`, `Permission` and `AnyOf`, instead of strings.
+  What users must do: nothing with the default authorizer or one that wraps `ClaimsAuthorizer`. An `IAuthorizer` of your own
+  admits a requirement when the caller holds any one of its `Permissions`, and a test that builds requirements writes
+  `new PermissionRequirement("x.read")`.
+- **A `[RequirePermission]` the generator cannot read is `ELAUTH010`** (`Elarion.Generators`, spec 0134). It used to be left out
+  of the permission catalog and the schema, and on a client event out of the topic's requirements, without a word.
 - **`Labels` has `formatRelativeTime`** (`@swimmesberger/elarion-ui-headless`, spec 0114) **[BREAKING]**. What users must do:
   nothing with `createLabels`; an application that implements the interface itself adds the method. `ErrorState` now shows
   nothing for `undefined` and `null`, and the messages of a `CommandForm` that belong to no field show in an `Alert`.
