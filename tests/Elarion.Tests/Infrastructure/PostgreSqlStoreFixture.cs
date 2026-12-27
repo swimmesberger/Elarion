@@ -92,6 +92,38 @@ public abstract class PostgreSqlStoreFixture : IAsyncLifetime {
     }
 
     /// <summary>
+    /// Restores a <c>pg_dump</c> of the database behind <paramref name="connectionString"/> into a new, empty one with
+    /// <c>pg_restore</c>, as an operator does on another server, and returns the new one's connection string.
+    /// </summary>
+    public async Task<string> RestoreDumpAsync(string connectionString, CancellationToken cancellationToken) {
+        var restored = await CreateDatabaseAsync(cancellationToken);
+        string[] dump = ["pg_dump", "-U", Login(), "-Fc", "-f", "/tmp/elarion.dump", NameOf(connectionString)];
+        // Under load, Podman's API was seen to close the connection of the first command before it ran. A dump may be asked for again.
+        for (var attempt = 1;; attempt++)
+            try {
+                await RunAsync(dump);
+                break;
+            }
+            catch (HttpRequestException) when (attempt < 4) { }
+
+        await RunAsync(["pg_restore", "-U", Login(), "--exit-on-error", "-d", NameOf(restored), "/tmp/elarion.dump"]);
+        return restored;
+
+        async Task RunAsync(string[] command) {
+            var result = await _container!.ExecAsync(command, cancellationToken);
+            if (result.ExitCode != 0) throw new InvalidOperationException($"{command[0]} failed: {result.Stderr}");
+        }
+
+        string Login() {
+            return new NpgsqlConnectionStringBuilder(_container!.GetConnectionString()).Username!;
+        }
+
+        static string NameOf(string connectionString) {
+            return new NpgsqlConnectionStringBuilder(connectionString).Database!;
+        }
+    }
+
+    /// <summary>
     /// Another node of <paramref name="host"/>'s deployment: a host of the same kind with services of its own on the
     /// same, already migrated database, reached directly or <paramref name="through"/> a forwarder that counts its
     /// traffic. With a <paramref name="poolSize"/> it has so many connections and waits three seconds for one. The caller

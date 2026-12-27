@@ -87,6 +87,9 @@
     <!-- Microsoft.AspNetCore.OpenApi 11 requires Microsoft.OpenApi [3.11.0, 4.0.0). -->
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.AspNetCore.DataProtection" Version="11.0.0"/>
+    <!-- Only the test project references this: a key ring kept through EF Core, which Elarion.DataProtection.PostgreSql takes
+         over. At EF Core's version. -->
+    <PackageVersion Include="Microsoft.AspNetCore.DataProtection.EntityFrameworkCore" Version="10.0.16"/>
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0"/>

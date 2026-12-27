@@ -877,17 +877,18 @@ _Avoid_: column encryptor, cipher, setting value protector (the settings seam)
 **Key ring**:
 The keys ASP.NET Core Data Protection encrypts with, and their revocations. It protects secret settings, protected
 columns, device keys, the VAPID private key and sign-in cookies. Whoever loses it loses them (ADR-0227).
+`Elarion.DataProtection.PostgreSql` keeps it in the application's database, under the master key (ADR-0261).
 _Avoid_: key store, keychain, DataProtection keys
 
 **Master key**:
 The one secret an application keeps outside its database: 32 random bytes, made by the application's own command, under
 which the key ring in the database is encrypted. While it is being changed, a host also holds the previous master key
-(ADR-0261, proposed).
+(ADR-0261).
 _Avoid_: root key, passphrase, password, encryption key
 
 **Master key id**:
 The name of a master key, derived from it one way. It stands beside each entry of the key ring and in messages, and
-says nothing about the key (ADR-0261, proposed).
+says nothing about the key (ADR-0261).
 _Avoid_: fingerprint, key hash
 
 **Device**:
@@ -1073,7 +1074,7 @@ _Avoid_: audit hash chain, tamper-proof log, audit block, checkpoint
 
 **Framework store**:
 A table-backed store a framework package ships (the idempotency keys, the jobs with the events they deliver, the audit
-trail, the role leases, the actor snapshots, app passwords, device identity, the resource grants, settings, Web Push,
+trail, the role leases, the actor snapshots, app passwords, device identity, the resource grants, settings, the key ring, Web Push,
 WebDAV, the PostgreSQL blob and staged-upload stores), written once against the SQL session so it works with or without EF Core,
 its tables a migration stream of its own and nothing of it in the application's `DbContext` (ADR-0145).
 _Avoid_: EF store, framework table, built-in repository

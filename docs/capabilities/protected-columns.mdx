@@ -145,7 +145,8 @@ without](/docs/capabilities/hosting#what-the-host-refuses-to-start-without)):
 
 - outside the Development environment, when the protector is the Data Protection one and Data Protection has no
   configured key repository. Its fallback keeps the keys on the machine, or in memory in a container, and every
-  protected column is lost with them. Persist and share the key ring:
+  protected column is lost with them. Keep the key ring [in the database](/docs/capabilities/key-ring), or persist and share it
+  yourself:
 
   ```csharp
   builder.Services.AddDataProtection()
@@ -168,10 +169,13 @@ database that holds the protected columns, without that, leaves both in every du
 the database reads the secrets
 ([ADR-0227](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0227-a-key-ring-outside-the-file-system-is-encrypted-at-rest.md)).
 
+- **In the application's PostgreSQL, under a master key** (`Elarion.DataProtection.PostgreSql`): the recommended place. Every
+  entry is encrypted, one value stays outside, and a dump and that value restore every protected column. See
+  [Key Ring](/docs/capabilities/key-ring).
 - **On the file system** (`PersistKeysToFileSystem`), the key ring rests apart from the database, behind the host's
   file permissions, and needs nothing more. Several nodes share one directory. Keep it out of the backup that holds
   the database.
-- **Anywhere else** (a database with `PersistKeysToDbContext`, a cache, a blob store), the host refuses to start
+- **Anywhere else** (a vault, a database with `PersistKeysToDbContext`, a cache, a blob store), the host refuses to start
   outside Development until the key ring is encrypted at rest:
 
   ```csharp
