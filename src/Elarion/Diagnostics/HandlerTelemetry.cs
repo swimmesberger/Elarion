@@ -110,6 +110,7 @@ public static class HandlerTelemetry {
             ErrorKind.Validation => "validation",
             ErrorKind.BusinessRule => "business_rule",
             ErrorKind.DecisionRequired => "decision_required",
+            ErrorKind.RateLimited => "rate_limited",
             ErrorKind.Internal => "internal",
             _ => "forbidden"
         };

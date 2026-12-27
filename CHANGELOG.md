@@ -9,6 +9,11 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **An error kind for a caller that called too often** (ADR-0286): `ErrorKind.RateLimited`, `AppError.RateLimited(message, retryAfter)`
+  and the code `rate_limited` with `RateLimitedData`. It answers `429` with `Retry-After` over HTTP, `ResourceExhausted` over gRPC and
+  `-32007` in JSON-RPC; the generated client has `isRateLimited`; a job, a queue message or a journal
+  entry whose handler answers it is tried again. A `switch` over
+  `ErrorKind`, or over the generated client's `RpcErrorKind`, has one more case.
 - **Queues** (`Elarion.Queues`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0275, spec
   0126). `[Queue("media.make-thumbnail")]` on a record makes it a message: `IQueue<T>.EnqueueAsync` sends it in the
   caller's transaction, and its one handler, an `IHandler<T>` or an `IHandler<Batch<T>>`, takes it in a transaction that

@@ -33,7 +33,8 @@ internal static class ErrorContractDiscovery {
             ["Unauthorized"] = "unauthorized",
             ["BusinessRule"] = "business_rule",
             ["Internal"] = "internal",
-            ["DecisionRequired"] = "decision_required"
+            ["DecisionRequired"] = "decision_required",
+            ["RateLimited"] = "rate_limited"
         };
 
     public const string ValidationDataFqn = "global::Elarion.Abstractions.ValidationErrorData";

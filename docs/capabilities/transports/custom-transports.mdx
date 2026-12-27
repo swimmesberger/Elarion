@@ -180,6 +180,7 @@ Implement `IAppErrorTranslator<TWireError>` or map `ErrorKind` directly. Keep pr
 | `Forbidden` | `-32003` | 403 | `PermissionDenied` | 5 |
 | `Unauthorized` | `-32005` | 401 | `Unauthenticated` | 6 |
 | `BusinessRule` | `-32004` | 422 | `FailedPrecondition` | 7 |
+| `RateLimited` | `-32007` | 429 | `ResourceExhausted` | 75 |
 | `Internal` | `-32603` | 500 | `Internal` | 70 |
 
 `AppErrorMapper` and `HttpAppErrorMapper` are the shipped reference implementations.

@@ -19,6 +19,7 @@ public sealed class GrpcOperationInvokerTests {
     [InlineData(ErrorKind.Unauthorized, StatusCode.Unauthenticated, "unauthorized")]
     [InlineData(ErrorKind.BusinessRule, StatusCode.FailedPrecondition, "business-rule")]
     [InlineData(ErrorKind.DecisionRequired, StatusCode.FailedPrecondition, "decision-required")]
+    [InlineData(ErrorKind.RateLimited, StatusCode.ResourceExhausted, "rate-limited")]
     [InlineData(ErrorKind.Internal, StatusCode.Internal, "internal")]
     public void Translate_MapsKnownKindsToStableStatusAndTrailer(
         ErrorKind kind,

@@ -581,7 +581,7 @@ the Vite dev server and proxy the operations to the host.
   error the handler declares. Name every case, and throw behind a statement if the compiler asks for it. An
   application decorator is closed over the handler's own result: constrain it to `IResultError`, or
   `IValueResult<TResponse, Order>` to rebuild a value, and never test `response is Result<T>` in its body. `AppError.Validation /
-  NotFound / Conflict / Forbidden / Unauthorized / BusinessRule / Internal` stays the open case, for what the handler
+  NotFound / Conflict / Forbidden / Unauthorized / BusinessRule / RateLimited / Internal` stays the open case, for what the handler
   does not own. Exceptions are for bugs; every transport translates `AppError` itself. `[ProducesError]` declares
   only what a case cannot: an error the handler forwards by code from a service (`paging.sort_key_unknown`,
   `settings.pinned`), on the handler, and a failure a decorator adds, on the decorator. Never on a module or the

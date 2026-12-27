@@ -647,6 +647,7 @@ code comes from `AppError.Kind` through `HttpAppErrorMapper`, the same mapping t
 | `Conflict` | `409` |
 | `DecisionRequired` | `409` (the code `decision_required` tells it from a conflict) |
 | `BusinessRule` | `422` |
+| `RateLimited` | `429` with `Retry-After` |
 | `Internal` | `500` |
 
 Every ProblemDetails carries the error's stable `code` (and a `data` member for a typed payload), so a client

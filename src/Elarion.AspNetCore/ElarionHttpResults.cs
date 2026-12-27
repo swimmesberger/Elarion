@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Claims;
 using Elarion;
 using Elarion.Abstractions;
@@ -177,7 +178,21 @@ public static class ElarionHttpResults {
         }
 
         // Leave the title null so ASP.NET fills the canonical reason phrase for the status code.
-        return Results.Problem(error.Message, statusCode: statusCode, extensions: HttpAppErrorMapper.Extensions(error));
+        var problem = Results.Problem(
+            error.Message, statusCode: statusCode, extensions: HttpAppErrorMapper.Extensions(error));
+        return error is { Kind: ErrorKind.RateLimited, Data: RateLimitedData { RetryAfterSeconds: { } seconds } }
+            ? new RetryLaterHttpResult(problem, seconds)
+            : problem;
+    }
+
+    // A problem that says when to come back: the seconds are in the body's data and in the header every client knows.
+    private sealed class RetryLaterHttpResult(IResult problem, int seconds) : IResult, IStatusCodeHttpResult {
+        public int? StatusCode => StatusCodes.Status429TooManyRequests;
+
+        public Task ExecuteAsync(HttpContext httpContext) {
+            httpContext.Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
+            return problem.ExecuteAsync(httpContext);
+        }
     }
 
     /// <summary>
@@ -275,7 +290,7 @@ public static class ElarionHttpResults {
 
     /// <summary>
     /// Adds the ProblemDetails response metadata (for OpenAPI) covering every status code an Elarion handler
-    /// failure can produce: 400 validation, 401, 403, 404, 409, 422, and 500. For a route mapped by hand, whose
+    /// failure can produce: 400 validation, 401, 403, 404, 409, 422, 429, and 500. For a route mapped by hand, whose
     /// errors are not declared; a route that knows its handler's error contract uses the overload that takes it.
     /// </summary>
     public static TBuilder ProducesElarionErrors<TBuilder>(this TBuilder builder)
@@ -287,6 +302,7 @@ public static class ElarionHttpResults {
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests)
             .ProducesProblem(StatusCodes.Status500InternalServerError);
     }
 

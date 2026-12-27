@@ -87,6 +87,7 @@ describe("error states", () => {
     "business_rule",
     "unauthorized",
     "decision_required",
+    "rate_limited",
     "internal",
   ] as const)("classifies the error kind %s", (kind) => {
     expect(classifyError(new RpcError(kind, "some.code", "m")).kind).toBe(kind)
@@ -99,6 +100,7 @@ describe("error states", () => {
     [404, "not_found"],
     [409, "conflict"],
     [422, "business_rule"],
+    [429, "rate_limited"],
     [500, "internal"],
     [418, "internal"],
   ] as const)("classifies an error without a kind it knows by the status %i as %s", (status, kind) => {
@@ -116,7 +118,7 @@ describe("error states", () => {
     expect(classifyError(new RpcError("conflict", "concurrency.contended", "Lost")).retryable).toBe(true)
     expect(classifyError(new RpcError("conflict", "concurrency.conflict", "Reload")).retryable).toBe(false)
     const limited = Object.assign(new Error("Slow down"), {name: "RpcError", status: 429, code: "rate_limited"})
-    expect(classifyError(limited)).toMatchObject({kind: "internal", retryable: true})
+    expect(classifyError(limited)).toMatchObject({kind: "rate_limited", retryable: true})
   })
 
   it("judges an error wrapped by the application's mapError by its cause", () => {

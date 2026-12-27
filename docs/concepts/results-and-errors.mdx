@@ -140,6 +140,7 @@ decorator adds to the operations it wraps. A module or an assembly declares noth
 | `Forbidden` | The caller is authenticated but not authorized to perform this operation. |
 | `BusinessRule` | A domain business rule was violated. |
 | `DecisionRequired` | The request is valid but needs the caller's decision before it runs. Maps to HTTP 409. See [Asking the caller to decide](#asking-the-caller-to-decide). |
+| `RateLimited` | The caller called too often and may try again later. Maps to HTTP 429. |
 | `Internal` | An unexpected internal error occurred. |
 
 ### Factory methods
@@ -158,6 +159,7 @@ AppError.Unauthorized("Authentication required.");
 AppError.Forbidden("You cannot modify this resource.");
 AppError.BusinessRule("Credit limit exceeded.", data: limitInfo);
 AppError.DecisionRequired("banking.possible_duplicate", "Import these lines anyway?", duplicates);
+AppError.RateLimited("Too many attempts.", retryAfter: TimeSpan.FromMinutes(1));
 AppError.Internal("Failed to render the document.");
 ```
 
@@ -179,6 +181,7 @@ var status = error.Kind switch {
     ErrorKind.Conflict         => 409,
     ErrorKind.DecisionRequired => 409,   // the code tells it from a conflict
     ErrorKind.BusinessRule     => 422,
+    ErrorKind.RateLimited      => 429,   // with Retry-After, when the error says how long
     _                          => 500,
 };
 ```
