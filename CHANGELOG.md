@@ -47,6 +47,22 @@ minor releases may include breaking changes.
   `notify` and shows the notifications, so an application needs no toast library for them. `QueryState` shows a query that
   loads, failed or has data, and keeps the data when a later query fails. `SecretInput` and `SecretField` hide a value until
   the person asks to see it, and copy it without showing it.
+- **A device is a row Elarion knows** (`Elarion.Devices`, spec 0111, ADR-0269). `IDevices`
+  creates, lists, renames, blocks, unblocks and retires devices, each with an id, a kind and a name, in the caller's unit
+  of work. A code pairs a device in one transaction with the application's own rows, and a device that made its own token
+  repeats the request when the answer was lost. A **device token** is stored as its SHA-256; `ReplaceTokenAsync` renews one
+  while the current one keeps working, and `ImportAsync` takes over devices whose application issued tokens itself. A chip
+  that is already a device is refused, and the operator reads which one it is, or issues a code with `AdoptKnownHardware`
+  that pairs it as that device. Handlers read the calling device with `ICurrentUser.GetDeviceId()` and `GetDeviceKind()`,
+  and permissions can be granted to its roles, `device` and `device:{kind}`.
+- **What a device last said, and whether it is still there** (`Elarion.Devices`, spec 0120,
+  ADR-0270). `[DeviceKind("greenhouse.valve", OfflineAfter = "3m")]` on a class that implements `IDeviceKind<TStatus>` declares
+  a kind of device, the type of its status and how long it may be silent. `IDevices.ReportAsync` takes the versions a device runs, its
+  uptime, its status and what happened to it; `GetStatusAsync<TStatus>` and `ListHistoryAsync` read them back. `Device` has
+  `LastSeenAt` and `Presence`, and a device that is silent for too long is marked offline once, with the integration events
+  `DeviceWentOffline` and `DeviceCameBack`. An outage of the server marks nobody. The list also narrows by presence,
+  software version and a text. During a rolling deployment a node of the earlier version notes no contacts, so a device that
+  moves to one can be marked offline until that node is gone.
 - **A page needs no `JsonSerializerContext`** (`Elarion.Generators`, spec 0119, ADR-0149): the generated JSON metadata of a
   module now covers closed generic classes and records, `OffsetPage<T>`, `Page<T>` and your own such as `Batch<Item>`,
   read and written under Native AOT too. Delete the context a module held for its pages alone; one that stays keeps working.
@@ -67,22 +83,6 @@ minor releases may include breaking changes.
   the executable on a port of its own, waits for its health or a line of its log, runs its commands and ends it.
   `CallOperationAsync` calls an operation over any `HttpClient`, `TestIdentityProxy` signs people in as a reverse proxy does,
   and `PostgreSqlTestRelay` cuts, freezes and restores an application's connection to its database.
-- **A device is a row Elarion knows** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`, spec 0111, ADR-0269). `IDevices`
-  creates, lists, renames, blocks, unblocks and retires devices, each with an id, a kind and a name, in the caller's unit
-  of work. A code pairs a device in one transaction with the application's own rows, and a device that made its own token
-  repeats the request when the answer was lost. A **device token** is stored as its SHA-256; `ReplaceTokenAsync` renews one
-  while the current one keeps working, and `ImportAsync` takes over devices whose application issued tokens itself. A chip
-  that is already a device is refused, and the operator reads which one it is, or issues a code with `AdoptKnownHardware`
-  that pairs it as that device. Handlers read the calling device with `ICurrentUser.GetDeviceId()` and `GetDeviceKind()`,
-  and permissions can be granted to its roles, `device` and `device:{kind}`.
-- **What a device last said, and whether it is still there** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`, spec 0120,
-  ADR-0270). `[DeviceKind("greenhouse.valve", OfflineAfter = "3m")]` on a class that implements `IDeviceKind<TStatus>` declares
-  a kind of device, the type of its status and how long it may be silent. `IDevices.ReportAsync` takes the versions a device runs, its
-  uptime, its status and what happened to it; `GetStatusAsync<TStatus>` and `ListHistoryAsync` read them back. `Device` has
-  `LastSeenAt` and `Presence`, and a device that is silent for too long is marked offline once, with the integration events
-  `DeviceWentOffline` and `DeviceCameBack`. An outage of the server marks nobody. The list also narrows by presence,
-  software version and a text. During a rolling deployment a node of the earlier version notes no contacts, so a device that
-  moves to one can be marked offline until that node is gone.
 - **Operators work with devices without handlers of yours** (`Elarion.Devices`, spec 0120): the package has the module
   `Devices` with the operations `devices.list`, `.get`, `.history`, `.create`, `.rename`, `.assignKind`, `.issueCode`,
   `.revokeCodes`, `.block`, `.unblock` and `.retire`, the permission sets `devices:read` and `devices:operate`, and the client
@@ -98,7 +98,7 @@ minor releases may include breaking changes.
   upgrades. It leaves other bearer credentials to other schemes, and `ForwardWithoutCredentialTo` lets people and devices call the
   same routes. Every refused credential gets the same `401`, and a blocked device with the right token `403`.
   `DeviceRateLimit.PartitionKey(context)` is the key of a rate limit per device, or per network for a caller that is none.
-- **Blocking a device ends its open connections** (`Elarion.Devices.PostgreSql`, spec 0111): so does retiring it or pairing it
+- **Blocking a device ends its open connections** (`Elarion.Devices`, spec 0111): so does retiring it or pairing it
   again. On a host with `AddElarionConnections()` they end as `Revoked` on every node within a second of the commit, and
   within a minute when the notice between the nodes is lost. Connections of people are not touched, whatever their id.
 - **The server ends a connection, with a reason and a deadline** (`Elarion.Abstractions`, `Elarion.Connections`,
@@ -1783,6 +1783,8 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **`Elarion.Devices.PostgreSql` is part of `Elarion.Devices`** (ADR-0280) **[BREAKING]**. Remove the reference to
+  `Elarion.Devices.PostgreSql` and keep the one to `Elarion.Devices`; `AddElarionPostgreSqlDevices()` and the tables are the same.
 - **Breaking: Typst's errors and warnings are data** (`Elarion.Typst`, spec 0136, ADR-0284). `TypstCompilationException.Diagnostics`
   and `TypstPackageNotFoundException.Diagnostics` were a text and are now a list of `TypstDiagnostic` with the message, the
   place, the hints and, when a PDF standard refuses the content, a `Violation`: a character no font has, a CMYK color,
@@ -1796,6 +1798,21 @@ minor releases may include breaking changes.
   it now closes when the promise succeeds. What users must do: return nothing from `onConfirm` where the dialog should not
   wait. Tests that press an option of a per-item `DecisionDialog` find it as a `radio` in the group named by its item, not as
   a `button`.
+- **Devices take the place of the device pairing services** (`Elarion.Devices`,
+  spec 0111, ADR-0269) **[BREAKING]**. The migration makes a device of every stored key and every outstanding
+  code; no device is paired again.
+  - `AddElarionPostgreSqlDeviceIdentity()` is `AddElarionPostgreSqlDevices()`; `AddElarionDeviceIdentity()` with
+    `AddElarionInMemoryDeviceIdentityStores()` is `AddElarionInMemoryDevices()`; `DeviceProvisioningOptions` is
+    `DeviceOptions`.
+  - **Set `options.AllowDeviceKeys = true` when your devices have keys**, or the host does not start. Only such a host needs
+    an `IColumnProtector`.
+  - `IDevicePairingService.IssueAsync` is `IDevices.CreateAsync`, once per device, and `IssueCodeAsync`; `RedeemAsync` is
+    `PairAsync`, with `Credential = DeviceCredentialKind.Key` for a device key; `RevokeAsync` is `RevokeCodesAsync`. They
+    are scoped, return a `Result`, and write in the caller's unit of work instead of committing by themselves.
+  - `IDeviceKeyStore.RemoveAsync` is `BlockAsync` or `RetireAsync`. `IPairingCodeStore.DeleteExpiredAsync` has no
+    successor: remove the job that calls it. A store of your own implements `IDeviceCredentials`, which is what
+    `HmacChallengeVerifier` asks.
+  - `DevicePrincipal.Create` takes a `DeviceIdentity` instead of an id, and the principal has a name and roles.
 - **A command form's validation messages are written for people** (`elarion-ui-headless`, `elarion-ui`, spec 0119): "Fill this
   in." and "Use at most 200 characters." instead of "Too small: expected string to have >=1 characters". The texts are labels
   under `elarion.validation.` with the limit as a parameter in the shell's locale, so an application translates or overrides
@@ -1820,21 +1837,6 @@ minor releases may include breaking changes.
   another origin, loads images or fonts from one, or is framed on purpose needs that source in
   `options.ContentSecurityPolicy`, for example `["connect-src"] = "'self' https://storage.example.com"`; an inline script
   in `index.html` moves into a file. A policy the application's own middleware sets stays, and `Clear()` sends none.
-- **Devices take the place of the device pairing services** (`Elarion.Devices`, `Elarion.Devices.PostgreSql`,
-  spec 0111, ADR-0269) **[BREAKING]**. The migration makes a device of every stored key and every outstanding
-  code; no device is paired again.
-  - `AddElarionPostgreSqlDeviceIdentity()` is `AddElarionPostgreSqlDevices()`; `AddElarionDeviceIdentity()` with
-    `AddElarionInMemoryDeviceIdentityStores()` is `AddElarionInMemoryDevices()`; `DeviceProvisioningOptions` is
-    `DeviceOptions`.
-  - **Set `options.AllowDeviceKeys = true` when your devices have keys**, or the host does not start. Only such a host needs
-    an `IColumnProtector`.
-  - `IDevicePairingService.IssueAsync` is `IDevices.CreateAsync`, once per device, and `IssueCodeAsync`; `RedeemAsync` is
-    `PairAsync`, with `Credential = DeviceCredentialKind.Key` for a device key; `RevokeAsync` is `RevokeCodesAsync`. They
-    are scoped, return a `Result`, and write in the caller's unit of work instead of committing by themselves.
-  - `IDeviceKeyStore.RemoveAsync` is `BlockAsync` or `RetireAsync`. `IPairingCodeStore.DeleteExpiredAsync` has no
-    successor: remove the job that calls it. A store of your own implements `IDeviceCredentials`, which is what
-    `HmacChallengeVerifier` asks.
-  - `DevicePrincipal.Create` takes a `DeviceIdentity` instead of an id, and the principal has a name and roles.
 - **`WebSocketConnectionHandler.CreateSessionAsync` returns a `WebSocketConnectionAdmission`** (spec 0110) **[BREAKING]**.
   Change the return type to `ValueTask<WebSocketConnectionAdmission>` and return the session as before; write
   `WebSocketConnectionAdmission.Refuse(StatusCodes.Status403Forbidden)` where the handler returned `null`.
@@ -1858,7 +1860,7 @@ minor releases may include breaking changes.
 - **`Elarion.Blobs`, `Elarion.Blobs.AspNetCore` and `Elarion.AspNetCore.ProxyIdentity` declare that they are AOT
   compatible**: the trimming and AOT analyzers check them on every build, and CI publishes a host that uses them with the
   PostgreSQL blob store, app passwords and service accounts as a Native AOT binary and calls it against PostgreSQL.
-- **Device keys rest encrypted** (`Elarion.Devices.PostgreSql`, spec 0101, ADR-0262) **[BREAKING]**:
+- **Device keys rest encrypted** (`Elarion.Devices`, spec 0101, ADR-0262) **[BREAKING]**:
   `elarion_device_keys` holds each device's HMAC key as a protected value bound to its device id, so a dump or a backup
   signs in as no device. The host needs an `IColumnProtector`, in Development too, or it does not start: reference
   `Elarion.DataProtection`, call `AddElarionColumnProtection()` and persist the key ring, or register a protector of your

@@ -888,6 +888,24 @@ What happened to one device, as entries by the device and by Elarion, kept for a
 (ADR-0270).
 _Avoid_: device log, event log
 
+**Device configuration**:
+How the application wants a device to be, a document the application keeps and answers when a device needs it. Elarion stores
+only its versions: the one wanted, the one applied and the one that failed (ADR-0280).
+_Avoid_: settings (which belong to people and the application), desired properties, shadow
+
+**Device command**:
+Something a device is to do once: a row with a name, arguments and an expiry that ends as `Succeeded`, `Failed`, `Expired` or
+`Cancelled` (ADR-0280).
+_Avoid_: job (which any worker may run), message, downlink
+
+**Device protocol**:
+What a device and an application say to each other: JSON-RPC 2.0 at one address, over a device link or by `POST` (ADR-0280).
+_Avoid_: device API
+
+**Device link**:
+The one connection of a device, a WebSocket with the subprotocol `elarion.device.v1`. A device that sleeps has none (ADR-0280).
+_Avoid_: session, channel, tunnel
+
 **SQL record**:
 A `partial` type marked `[SqlRecord]`, one row of a table or view: the SQL tier's generator writes its mapper and,
 when a property is marked `[SqlKey]`, its key statements, at build time and without reflection (ADR-0058, ADR-0137).

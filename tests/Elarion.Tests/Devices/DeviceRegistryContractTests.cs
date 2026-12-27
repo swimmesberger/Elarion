@@ -115,6 +115,22 @@ public abstract class DeviceRegistryContractTests {
         }
     }
 
+    // A replaced credential is a contact, so it ends the silence as any other does: with an entry and an event.
+    [Fact]
+    public async Task PairingAnOfflineDeviceAgain_BringsItBack() {
+        await using var caller = await CallerAsync();
+        var node = PresenceNode.Of(caller);
+        var device = (await caller.PairAsync((await caller.CreateAsync(DeviceKindsUnderTest.Limited)).Id)).Device;
+        await node.RunAsync(Limit + TimeSpan.FromSeconds(90));
+
+        await caller.PairAsync(device.Id);
+        await node.RunAsync(DevicePresenceService.Tick);
+
+        (await FindAsync(caller, device.Id)).Presence.Should().Be(DevicePresence.Online);
+        (await KindsAsync(caller, device.Id)).Should().Equal(DeviceHistoryKinds.CameBack, DeviceHistoryKinds.Paired,
+            DeviceHistoryKinds.WentOffline, DeviceHistoryKinds.Paired, DeviceHistoryKinds.Created);
+    }
+
     // FR-013: its time blocked does not count as silence.
     [Fact]
     public async Task Unblocking_StartsTheTimeAnew() {
@@ -374,6 +390,19 @@ public abstract class DeviceRegistryContractTests {
             return caller.Devices.ListHistoryAsync(device.Id, cancellationToken: Ct).AsTask().GetAwaiter().GetResult().Items
                 .Where(static entry => entry.Kind == DeviceHistoryKinds.Restarted).Select(static entry => entry.Message);
         }
+    }
+
+    // A new start within the time a slow network may add.
+    [Fact]
+    public async Task AFastBootLoop_IsSeen_AndARepeatedReportIsNone() {
+        await using var caller = await CallerAsync();
+        var device = await caller.InStateAsync(DeviceState.Active);
+        foreach (var milliseconds in new[] { 3000, 2900, 2900, 2500 }) {
+            await caller.Devices.ReportAsync(device.Id, new DeviceReport { Uptime = TimeSpan.FromMilliseconds(milliseconds) }, Ct);
+            caller.Time.Advance(TimeSpan.FromSeconds(4));
+        }
+
+        (await KindsAsync(caller, device.Id)).Count(static kind => kind == DeviceHistoryKinds.Restarted).Should().Be(2);
     }
 
     [Fact]

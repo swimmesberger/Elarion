@@ -60,6 +60,10 @@ internal sealed partial class DeviceService(
         query ??= new DeviceQuery();
         ArgumentOutOfRangeException.ThrowIfLessThan(query.Limit, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(query.Limit, DeviceQuery.MaxLimit);
+        // PostgreSQL has no such text, so no device matches it.
+        if (Array.Exists([query.Kind, query.SoftwareVersion, query.Search, query.After], static text => text?.Contains('\0') == true))
+            return new DevicePage { Items = [] };
+
         // One more than asked for says whether there is a next page.
         var devices = await store.ListAsync(query, CallersTenant(), query.Limit + 1, cancellationToken)
             .ConfigureAwait(false);
@@ -304,13 +308,17 @@ internal sealed partial class DeviceService(
 
         // An earlier code of the device could otherwise still be repeated and answer with a token that ended here.
         await work.DeleteCodesAsync(device.Id, codeHash, now, cancellationToken).ConfigureAwait(false);
-        device = device with { Status = await WatchAsync(work, device.Id, now, now, cancellationToken).ConfigureAwait(false) };
+        device = device with {
+            Status = await WatchAsync(work, device.Id, now, now, cancellationToken, isBack: true).ConfigureAwait(false)
+        };
         await NoteAsync(work, device.Id, DeviceHistoryKinds.Paired, now, null, cancellationToken).ConfigureAwait(false);
         await work.UseCodeAsync(code with {
             ExpiresAt = now, PairedDeviceId = device.Id, UsedTokenHash = sentHash, RepeatUntil = code.ExpiresAt
         }, cancellationToken).ConfigureAwait(false);
         work.Announce(DeviceChange.Of(device, kinds));
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
+        // One that was offline is back, and its return is noted and published where the contact is written.
+        if (device.Status.OfflineSince is not null) contacts.Heard(device.Id);
         return new DevicePairing {
             Device = device.ToDevice(kinds), IssuedForDeviceId = code.DeviceId, Token = madeToken,
             // Without the cast null converts to an empty key instead of none.
@@ -383,11 +391,12 @@ internal sealed partial class DeviceService(
         return result.ToDevice(kinds);
     }
 
-    // Its silence counts from now on, and it is not offline until that was too long.
+    // Its silence counts from now on, and it is not offline until that was too long. The mark of a device that is back stays
+    // for the one who tells of its return; that of a device in another state ends here.
     private static async ValueTask<DeviceStatusEntry> WatchAsync(IDeviceWork work, string deviceId, DateTimeOffset now,
-        DateTimeOffset? heard, CancellationToken cancellationToken) {
+        DateTimeOffset? heard, CancellationToken cancellationToken, bool isBack = false) {
         var status = await work.LockStatusAsync(deviceId, cancellationToken).ConfigureAwait(false);
-        status = status with { WatchedFrom = now, OfflineSince = null, LastSeenAt = heard ?? status.LastSeenAt };
+        status = status with { WatchedFrom = now, OfflineSince = isBack ? status.OfflineSince : null, LastSeenAt = heard ?? status.LastSeenAt };
         await work.PutStatusAsync(status, null, now, cancellationToken).ConfigureAwait(false);
         return status;
     }
@@ -431,7 +440,7 @@ internal sealed partial class DeviceService(
     }
 
     private static bool IsName(string? name) {
-        return name is { Length: <= MaxNameLength } && !string.IsNullOrWhiteSpace(name);
+        return Fits(name, MaxNameLength) && !string.IsNullOrWhiteSpace(name);
     }
 
     private static bool IsHardwareId(string hardwareId) {

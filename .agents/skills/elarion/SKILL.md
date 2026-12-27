@@ -422,7 +422,7 @@ it if the codec defers work. Hot value-type requests use the explicit-generic `I
 (the marker overload boxes a struct request).
 
 Don't hand-roll devices, pairing codes or device credentials — `Elarion.Devices` owns them (ADR-0269):
-`AddElarionPostgreSqlDevices()` (`Elarion.Devices.PostgreSql`, on the SQL session; its tables come from its own migration
+`AddElarionPostgreSqlDevices()` (on the SQL session; its tables come from its own migration
 stream) gives you `IDevices`, whose writes are part of the handler's unit of work. An operator's handler calls
 `CreateAsync(new DeviceCreateOptions { Kind = "greenhouse.valve", Name = … })`, inserts the application's own row with
 `created.Value.Id`, and `IssueCodeAsync(id)`; every call returns a `Result`. The device calls an anonymous, rate-limited

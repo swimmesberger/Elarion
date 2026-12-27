@@ -27,7 +27,7 @@ public sealed class DeviceKeyProtectionStartTests {
     [InlineData("Development")]
     public async Task AComposedHost_WithoutAProtector_RefusesToStart_WithTheHostsOtherGaps(string environment) {
         var builder = Builder(environment);
-        Compose(builder, PostgreSqlDevicesPackageDefaults.Register);
+        Compose(builder, DevicesPackageDefaults.Register);
         builder.Services.AddElarionPostgreSql("Host=127.0.0.1;Port=1;Timeout=1");
         builder.Services.AddElarionPostgreSqlDevices(static options => options.AllowDeviceKeys = true); // after AddElarion, as the page shows it
 
@@ -64,7 +64,7 @@ public sealed class DeviceKeyProtectionStartTests {
     [Fact]
     public async Task AHostWithAnotherKeyStore_IsNotChecked() {
         var builder = Builder("Production");
-        Compose(builder, PostgreSqlDevicesPackageDefaults.Register);
+        Compose(builder, DevicesPackageDefaults.Register);
         builder.Services.AddElarionInMemoryDevices(static options => options.AllowDeviceKeys = true);
 
         using var host = builder.Build();
@@ -76,7 +76,7 @@ public sealed class DeviceKeyProtectionStartTests {
     public async Task OutsideDevelopment_AKeyRingThatIsNotPersisted_RefusesToStart() {
         var builder = Builder("Production");
         Compose(builder, elarion => {
-            PostgreSqlDevicesPackageDefaults.Register(elarion);
+            DevicesPackageDefaults.Register(elarion);
             DataProtectionPackageDefaults.Register(elarion);
         });
         builder.Services.AddElarionPostgreSqlDevices(static options => options.AllowDeviceKeys = true);
@@ -92,7 +92,7 @@ public sealed class DeviceKeyProtectionStartTests {
     [Fact]
     public async Task AHostWithoutDeviceKeys_NeedsNoProtector() {
         var builder = Builder("Production");
-        Compose(builder, PostgreSqlDevicesPackageDefaults.Register);
+        Compose(builder, DevicesPackageDefaults.Register);
         // Nobody listens there: whether keys are stored is not known, which is no reason not to start.
         builder.Services.AddElarionPostgreSql("Host=127.0.0.1;Port=1;Timeout=1");
         builder.Services.AddElarionPostgreSqlDevices();
