@@ -300,6 +300,22 @@ for _ in $(seq 1 100); do
 done
 equal "the updated devices" '[0,1,0]' "$(jq -c '.items[0].progress | [.updating, .updated, .failed]' "$work/body")"
 
+# A durable object: its calls and its state, one object per key, and the alarm that a job of the job store wakes it with.
+call 404 GET /reminders/tea "${person[@]}"
+call 200 POST /reminders "${person[@]}" "${as_json[@]}" --data '{"id":"coffee","milliseconds":3600000}'
+for expected in 1 2; do
+  call 200 POST /reminders "${person[@]}" "${as_json[@]}" --data '{"id":"tea","milliseconds":500}'
+  equal "how often the reminder was set" "$expected" "$(cat "$work/body")"
+done
+for _ in $(seq 1 100); do
+  call 200 GET /reminders/tea "${person[@]}"
+  [[ $(json .rung) == true ]] && break
+  sleep 0.2
+done
+equal "the reminder that rang" '{"set":2,"rung":true}' "$(jq -c . "$work/body")"
+call 200 GET /reminders/coffee "${person[@]}"
+equal "the other reminder" '{"set":1,"rung":false}' "$(jq -c . "$work/body")"
+
 # A staged upload in three parts, 5 MiB in all and so several content rows, completed with the SHA-256 of the whole; then
 # the package's download endpoint, whole, in part and with HEAD.
 openssl rand -out "$work/package" 5242880

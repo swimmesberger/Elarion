@@ -12,6 +12,7 @@
 
 ## 2026-12-26
 
+* **Update**: the EdgeTelemetry sample uses Elarion.Devices ([spec 0132](../specs/0132-device-example.md)); [Devices](devices.md) says so, the page [Devices](capabilities/devices.mdx) links it, and [Durable objects](capabilities/durable-objects.mdx) no longer names the sample's silence alarm, which is gone.
 * **Update**: [Device updates](capabilities/device-updates.mdx) describes the operators' page that the package carries
 * **Update**: New software for devices is built (slice 6): [spec 0131](../specs/0131-device-updates.md), [ADR-0281](decisions/0281-the-build-signs-a-release-and-a-device-is-offered-it-when-it-reports.md) and the page [Device updates](capabilities/device-updates.mdx); [Devices](devices.md) says so, and that images are rows and not blobs.
 * **Update**: [Devices](capabilities/devices.mdx) shows the operator's page and how an application adds what it knows about a kind; the [direction page](devices.md) says that five slices are built.
