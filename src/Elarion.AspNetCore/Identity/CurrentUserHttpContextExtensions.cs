@@ -34,6 +34,7 @@ public static class CurrentUserHttpContextExtensions {
         ArgumentNullException.ThrowIfNull(context);
         var dispatchContext = new DispatchScopeContext();
         dispatchContext.Set<ClaimsPrincipal>(context.User);
+        dispatchContext.Set(new CallerAddress(context.Connection.RemoteIpAddress));
         context.RequestServices.SeedScope(dispatchContext);
     }
 }

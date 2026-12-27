@@ -260,6 +260,7 @@ public sealed class OperationWireTests {
     [InlineData("decide", HttpStatusCode.Conflict, "things.confirm_overwrite")]
     [InlineData("missing", HttpStatusCode.NotFound, ErrorCodes.NotFound)]
     [InlineData("rule", HttpStatusCode.UnprocessableEntity, "things.rule")]
+    [InlineData("often", HttpStatusCode.TooManyRequests, ErrorCodes.RateLimited)]
     public async Task AFailure_IsAProblem_WithTheStatusOfItsKind(string name, HttpStatusCode status, string code) {
         await using var host = await OperationHost.StartAsync();
 
@@ -279,6 +280,16 @@ public sealed class OperationWireTests {
         using var response = await host.SendAsync(HttpMethod.Post, "/rpc/things.fail", """{ "name": "conflict" }""");
 
         (await Body(response)).GetProperty("data").GetProperty("holder").GetString().Should().Be("grace");
+    }
+
+    [Fact]
+    public async Task Spec0137_FR019_ACallThatCameTooOften_SaysWhenToComeBack() {
+        await using var host = await OperationHost.StartAsync();
+
+        using var response = await host.SendAsync(HttpMethod.Post, "/rpc/things.fail", """{ "name": "often" }""");
+
+        response.Headers.RetryAfter!.Delta.Should().Be(TimeSpan.FromSeconds(12));
+        (await Body(response)).GetProperty("data").GetProperty("retryAfterSeconds").GetInt32().Should().Be(12);
     }
 
     [Fact]
@@ -453,6 +464,7 @@ public sealed class OperationWireTests {
                     "decide" => Failure(AppError.DecisionRequired("things.confirm_overwrite", "Overwrite?")),
                     "missing" => Failure(AppError.NotFound("No such thing.")),
                     "rule" => Failure(AppError.BusinessRule("Not now.", "things.rule")),
+                    "often" => Failure(AppError.RateLimited("Too often.", TimeSpan.FromSeconds(11.2))),
                     _ => throw new InvalidOperationException("secret detail")
                 }, OperationTransports.Rpc)
                 .MapDelegate<ThingCommand, ThingResponse>("things.keyed", (_, services, _) => {

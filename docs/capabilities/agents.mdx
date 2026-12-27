@@ -87,6 +87,9 @@ A tool call is a caller's call, though the turn runs while the operation that ru
 operation it calls checks the user's permissions and permission ceiling as any transport does, never the rights of the
 code that runs the turn ([a transport is always a caller's entry](/docs/concepts/authorization#a-transport-is-always-a-callers-entry)).
 
+The calls count against the operation's [rate limit](/docs/capabilities/rate-limiting) as calls of that user. Over it, the model reads
+how long to wait.
+
 ## Approvals
 
 | The call | What happens |

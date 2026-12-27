@@ -91,6 +91,7 @@ public static class ElarionDeviceProtocolEndpointRouteBuilderExtensions {
             await using var scope = context.RequestServices.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope();
             var identity = new DispatchScopeContext();
             identity.Set<ClaimsPrincipal>(caller.Principal ?? new ClaimsPrincipal(new ClaimsIdentity()));
+            identity.Set(new CallerAddress(context.Connection.RemoteIpAddress));
             scope.ServiceProvider.SeedScope(identity);
             answer = await context.RequestServices.GetRequiredService<DeviceProtocolDispatcher>()
                 .DispatchAsync(request, scope.ServiceProvider, new DeviceProtocolCall(options, caller.Device), ct);

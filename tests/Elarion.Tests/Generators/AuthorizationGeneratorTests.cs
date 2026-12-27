@@ -271,6 +271,89 @@ public sealed class AuthorizationGeneratorTests {
     }
 
     [Fact]
+    public void Spec0137_FR013_TheRateLimit_IsTheFirstStageOfTheWayIn_AndNotOfTheHandlersPipeline() {
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.App {
+                                  [AppModule("App")]
+                                  public static class AppModule { }
+
+                                  public sealed record PingCommand : ICommand;
+
+                                  [RateLimit("ping")]
+                                  public abstract class LimitedHandler { }
+
+                                  [Operation, Elarion.Abstractions.Auditing.Auditable]
+                                  public sealed class PingHandler : LimitedHandler, IHandler<PingCommand, Result<int>> {
+                                      public ValueTask<Result<int>> HandleAsync(PingCommand request, CancellationToken ct) =>
+                                          ValueTask.FromResult(Result<int>.Success(1));
+                                  }
+                              }
+                              """;
+
+        var (result, diagnostics) = Run(source);
+
+        diagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
+        var generated = GetGenerated(result, "Sample_App_PingHandler.g.cs");
+        generated.Should().MatchRegex(
+            @"if \(wayIn\)\s+handler = new global::Elarion\.Pipeline\.RateLimitDecorator<[^;]+""ping"", ""app\.ping""\);");
+        var limit = generated.IndexOf("new global::Elarion.Pipeline.RateLimitDecorator<", StringComparison.Ordinal);
+        limit.Should().BeGreaterThan(generated.IndexOf("new global::Elarion.Pipeline.AuditDecorator<", StringComparison.Ordinal),
+            "a refused call leaves no audit record");
+        limit.Should().BeLessThan(generated.IndexOf("new global::Elarion.Pipeline.ObservabilityDecorator<", StringComparison.Ordinal));
+        GetGenerated(result, "AppHandlerExtensions.g.cs").Should().Contain("ElarionCapability.RateLimiting")
+            .And.Contain("Detail = \"ping\"");
+    }
+
+    [Fact]
+    public void Spec0137_AnOperationThatCannotRefuse_IsReported() {
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.App {
+                                  [AppModule("App")]
+                                  public static class AppModule { }
+
+                                  public sealed record PingQuery : IQuery;
+
+                                  [Operation, AllowAnonymous, RateLimit("ping")]
+                                  public sealed class PingHandler : IHandler<PingQuery, int> {
+                                      public ValueTask<int> HandleAsync(PingQuery request, CancellationToken ct) => new(1);
+                                  }
+                              }
+                              """;
+
+        var (_, diagnostics) = Run(source);
+
+        diagnostics.Should().ContainSingle(d => d.Id == "ELRATE002").Which.GetMessage().Should().Contain("PingHandler");
+    }
+
+    [Fact]
+    public void Spec0137_ASingletonOperationWithARateLimit_IsReported() {
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.App {
+                                  [AppModule("App")]
+                                  public static class AppModule { }
+
+                                  public sealed record PingQuery : IQuery;
+
+                                  [Operation, AllowAnonymous, RateLimit("ping"), HandlerScope(ServiceScope.Singleton)]
+                                  public sealed class PingHandler : IHandler<PingQuery, Result<int>> {
+                                      public ValueTask<Result<int>> HandleAsync(PingQuery request, CancellationToken ct) =>
+                                          ValueTask.FromResult(Result<int>.Success(1));
+                                  }
+                              }
+                              """;
+
+        var (_, diagnostics) = Run(source);
+
+        diagnostics.Should().Contain(d => d.Id == "ELSG013" && d.GetMessage().Contains("[RateLimit]", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void ReportsElauth001WhenResponseCannotRepresentFailure() {
         const string source = Preamble +
                               """
@@ -498,7 +581,8 @@ public sealed class AuthorizationGeneratorTests {
         { "[RequireClaim(\"scope\", \"pages\")]", "[RequireClaim]" },
         { "[RequirePolicy(\"pages\")]", "[RequirePolicy]" },
         { "[RequireAuthenticated]", "[RequireAuthenticated]" },
-        { "[AllowAnonymous]", "[AllowAnonymous]" }
+        { "[AllowAnonymous]", "[AllowAnonymous]" },
+        { "[RateLimit(\"pages\")]", "[RateLimit]" }
     };
 
     [Theory]

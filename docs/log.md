@@ -3,6 +3,8 @@
 ## 2026-12-27
 
 * **Update**: `RunEachInTransactionAsync` is also a method of the unit of work: point 5 of [ADR-0142](decisions/0142-the-sql-session-is-the-unit-of-work.md) is amended with the alternatives rejected for it, [spec 0015](../specs/0015-sql-session-unit-of-work.md) has the requirements, and [Consolidation](consolidation.md) counts the gap as closed
+* **Update**: [AGENTS.md](../AGENTS.md) has the rule "One building block per behavior": compare an abstraction with the existing ones by what it does before adding it, and extend or rename the one that fits; the `adr` and `spec` skills ask for the comparison.
+* **Creation**: [spec 0137](../specs/0137-rate-limit-of-an-operation.md) with its plan and [ADR-0286](decisions/0286-an-operation-names-its-rate-limit-and-every-transport-asks-it-first.md): a rate limit an operation names, the host defines and every transport asks before it reads the arguments; the glossary has the rate limit policy
 * **Update**: approved [spec 0134](../specs/0134-any-of-permissions.md) and accepted [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md)
 * **Creation**: the draft [spec 0134](../specs/0134-any-of-permissions.md) with its plan and the proposed [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md): `[RequirePermission]` takes alternatives as `[RequirePermissionFor]` and `[VisibleWith]` do, because a catalogue two screens read had to be checked by hand; built, waiting for approval. The published page [Authorization](concepts/authorization.mdx) describes it
 * **Update**: [devices](devices.md) says that a device can be asked now, by the client call of spec 0133, instead of naming it a gap.

@@ -31,6 +31,7 @@ public sealed class DecisionTests {
     public void DecisionRequired_MapsToItsOwnJsonRpcCode() {
         // A generic client recognizes every decision by the kind, without knowing its code.
         AppErrorMapper.MapToCode(ErrorKind.DecisionRequired).Should().Be(-32006);
+        AppErrorMapper.MapToCode(ErrorKind.RateLimited).Should().Be(-32007);
         AppErrorMapper.ToRpcError(AppError.DecisionRequired("a.b", "?")).Data!.Code.Should().Be("a.b");
     }
 

@@ -22,6 +22,7 @@ public sealed class AppErrorCodeTests {
     [InlineData(ErrorKind.Unauthorized, "unauthorized")]
     [InlineData(ErrorKind.BusinessRule, "business_rule")]
     [InlineData(ErrorKind.Internal, "internal")]
+    [InlineData(ErrorKind.RateLimited, "rate_limited")]
     public void Error_WithoutSpecificCode_CarriesTheKindDefaultCode(ErrorKind kind, string code) {
         AppError.Create(kind, "x").Code.Should().Be(code);
         ErrorCodes.ForKind(kind).Should().Be(code);
@@ -31,6 +32,22 @@ public sealed class AppErrorCodeTests {
     public void EveryErrorKind_HasADefaultCode() {
         foreach (var kind in Enum.GetValues<ErrorKind>())
             ErrorCodes.IsValid(ErrorCodes.ForKind(kind)).Should().BeTrue();
+    }
+
+    // Spec 0137, FR-018
+    [Theory]
+    [InlineData(0.2, 1)]
+    [InlineData(11.01, 12)]
+    [InlineData(60, 60)]
+    [InlineData(-3, 1)]
+    public void Spec0137_FR018_RateLimited_CarriesTheWaitInWholeSecondsRoundedUp(double wait, int seconds) {
+        var error = AppError.RateLimited("Too often.", TimeSpan.FromSeconds(wait));
+
+        error.Kind.Should().Be(ErrorKind.RateLimited);
+        error.Code.Should().Be(ErrorCodes.RateLimited);
+        error.Data.Should().Be(new RateLimitedData { RetryAfterSeconds = seconds });
+        AppError.RateLimited("Too often.", code: "mail.too_many").Should().Match<AppError>(static e =>
+            e.Code == "mail.too_many" && ((RateLimitedData)e.Data!).RetryAfterSeconds == null);
     }
 
     [Fact]

@@ -27,6 +27,7 @@ const ICONS: Readonly<Record<ErrorKind, LucideIcon>> = {
   unauthorized: LogInIcon,
   business_rule: BanIcon,
   decision_required: TriangleAlertIcon,
+  rate_limited: ClockIcon,
   internal: ServerCrashIcon,
   unavailable: ClockIcon,
   timeout: ClockIcon,
