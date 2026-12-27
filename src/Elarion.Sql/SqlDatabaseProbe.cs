@@ -11,8 +11,17 @@ namespace Elarion.Sql;
 /// </summary>
 /// <remarks>A scope per question, because a host may route its database per scope.</remarks>
 internal sealed class SqlDatabaseProbe(IServiceScopeFactory scopes) : IDatabaseProbe {
-    public async Task<DatabaseProbeResult> ProbeAsync(TimeSpan timeout, CancellationToken cancellationToken) {
-        var question = AskAsync(timeout, cancellationToken);
+    public Task<DatabaseProbeResult> ProbeAsync(TimeSpan timeout, CancellationToken cancellationToken) {
+        return ProbeAsync(false, timeout, cancellationToken);
+    }
+
+    public Task<DatabaseProbeResult> ProbeBeforeMigrationsAsync(TimeSpan timeout, CancellationToken cancellationToken) {
+        return ProbeAsync(true, timeout, cancellationToken);
+    }
+
+    private async Task<DatabaseProbeResult> ProbeAsync(bool beforeMigrations, TimeSpan timeout,
+        CancellationToken cancellationToken) {
+        var question = AskAsync(beforeMigrations, timeout, cancellationToken);
         try {
             // Not only a cancelled statement: a driver asks the server to cancel, and one that hangs does not answer that
             // either.
@@ -36,20 +45,41 @@ internal sealed class SqlDatabaseProbe(IServiceScopeFactory scopes) : IDatabaseP
         }
     }
 
-    private async Task AskAsync(TimeSpan timeout, CancellationToken cancellationToken) {
+    private async Task AskAsync(bool beforeMigrations, TimeSpan timeout, CancellationToken cancellationToken) {
         using var patience = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         patience.CancelAfter(timeout);
         var scope = scopes.CreateAsyncScope();
         await using (scope.ConfigureAwait(false)) {
-            var dataSource = scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>().GetDataSource();
-            var connection = await dataSource.OpenConnectionAsync(patience.Token).ConfigureAwait(false);
-            await using (connection.ConfigureAwait(false)) {
-                var command = connection.CreateCommand();
-                await using (command.ConfigureAwait(false)) {
-                    command.CommandText = "SELECT 1";
-                    await command.ExecuteScalarAsync(patience.Token).ConfigureAwait(false);
-                }
+            if (beforeMigrations
+                && scope.ServiceProvider.GetService<SqlPreMigrationDatabase>()?.Build(scope.ServiceProvider) is { } own) {
+                await using (own.ConfigureAwait(false))
+                    await SelectAsync(own, patience.Token).ConfigureAwait(false);
+                return;
+            }
+
+            await SelectAsync(scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>().GetDataSource(),
+                patience.Token).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task SelectAsync(DbDataSource dataSource, CancellationToken cancellationToken) {
+        var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using (connection.ConfigureAwait(false)) {
+            var command = connection.CreateCommand();
+            await using (command.ConfigureAwait(false)) {
+                command.CommandText = "SELECT 1";
+                await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
             }
         }
+    }
+}
+
+/// <summary>
+/// What a provider registers when the application's own connections may need something the migrations create: a data source
+/// for the question before they ran, disposed after it, or <see langword="null"/> where the application's serves.
+/// </summary>
+internal sealed class SqlPreMigrationDatabase(Func<IServiceProvider, DbDataSource?> build) {
+    public DbDataSource? Build(IServiceProvider services) {
+        return build(services);
     }
 }

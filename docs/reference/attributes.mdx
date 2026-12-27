@@ -390,7 +390,7 @@ block, so the generated TypeScript client covers it
 ([HTTP endpoints off the operation wire](/docs/capabilities/transports/typescript-client#http-endpoints-off-the-operation-wire)).
 
 A handler responding with `Result<ElarionFile>` (the in-memory small-file payload — content bytes +
-content type + file name, in `Elarion.Abstractions`) is mapped as a **file download** instead of JSON; the
+content type + file name + `Cache-Control`, in `Elarion.Abstractions`) is mapped as a **file download** instead of JSON; the
 payload rides the canonical base64 envelope on the operation wire and MCP where the operation's `Transports` include
 them (and the generated TypeScript client maps it to a native `File`). Large files use the
 staged-blob tier instead (ADR-0039). See
