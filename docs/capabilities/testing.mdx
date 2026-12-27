@@ -454,6 +454,9 @@ var (status, order) = await host.Client.CallOperationAsync("orders.place", new {
   run against what is deployed. `RunAlone` copies the executable alone into an empty folder, which proves that it needs
   no file beside it.
 - **The settings** are named by their configuration keys. `null` takes away what the developer has in the environment.
+  The host runs in `Production`, so it refuses to start without what production needs: a host with the
+  [key ring in its database](/docs/capabilities/key-ring) takes `Elarion:KeyRing:MasterKey`, a master key made for the
+  tests and used nowhere else.
 - **The waits** `WaitForHealthAsync`, `WaitForLogAsync` and `WaitForExitAsync` last 30 seconds at most (`Patience`) and
   fail with the server's log, at once when the server has ended. The health is
   [`MapElarionHealth()`](/docs/capabilities/hosting#health); `HealthPath` names another.
