@@ -104,6 +104,16 @@ minor releases may include breaking changes.
 - **A job bound to a role** (`Elarion.Jobs`, `Elarion.Abstractions`, spec 0104, ADR-0232). `JobOptions.Role` names the
   role whose holder alone runs the job (`IRoleLease`). While nobody holds the role, the job waits without using up an
   attempt and without holding up another job; `JobInfo.Role` tells it.
+- **Insert the rows of a query by column name** (`Elarion.Sql`, spec 0091, ADR-0250).
+  `db.InsertFromAsync<StockLevel>($"SELECT … ")` inserts what a query answers in one statement: the record supplies the column
+  list and the current tenant, and the query's columns are matched by name. `InsertMissingFromAsync` leaves a row with a stored
+  key as it is, `UpsertFromAsync` updates it, and `InsertFromReturningAsync` answers the rows as stored. `db snapshot` describes
+  the whole insert, and `ELMOD032` reports one into a record another module writes. Rebuild every project that declares a
+  `[SqlRecord]`.
+- **Copy a stream of rows** (`Elarion.Sql`, spec 0091, ADR-0250). `CopyInAsync` takes an `IAsyncEnumerable<T>` and holds none of
+  its rows; the connection is asked for once the first row is there.
+- **Read a query in batches** (`Elarion.Sql`, spec 0091, ADR-0251). `db.QueryBatchesAsync<T>($"…")` yields lists of 10,000 rows
+  through a cursor in the caller's transaction, and the session can write between two of them. PostgreSQL only.
 - **A permission with alternatives** (`Elarion.Abstractions`, `Elarion.Generators`, `Elarion.ClientEvents`,
   `elarion-client-generator`, `@swimmesberger/elarion-contributions`, spec 0134, ADR-0283):
   `[RequirePermission("costTypes", Verbs.Read, AnyOf = [ElarionPermissions.SupplierInvoices.Read])]` admits a caller who holds

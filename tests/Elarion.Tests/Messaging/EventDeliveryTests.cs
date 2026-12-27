@@ -262,7 +262,10 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
         });
         await node.PublishAsync(new OrderPlaced("bound", 1));
         await node.PublishAsync(new OrderPlaced("free", 2));
-        await node.WaitAsync(() => Task.FromResult(node.Script.CallsOf("free").Count == 3 && node.Script.CallsOf("bound").Count == 2));
+        // Of the six deliveries, five have ended. Counting the calls would not do: a call is noted when its handler starts.
+        await node.WaitAsync(async () => await node.SentOnAsync() && (await node.DeliveriesAsync()).Count == 1);
+        Assert.Equal((3, 2), (node.Script.CallsOf("free").Count, node.Script.CallsOf("bound").Count));
+        // Several polls find nothing they may start.
         await Task.Delay(200, Ct);
         var bound = Assert.Single(await node.DeliveriesAsync());
         Assert.Equal(("event:" + ShipOrderName, MessageState.Waiting, 0), (bound.Name, bound.State, bound.Attempts));

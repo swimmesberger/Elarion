@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using AwesomeAssertions;
+using Elarion.DataProtection.PostgreSql;
 using Elarion.Hosting;
 using Elarion.Testing;
 using Elarion.Testing.PostgreSql;
@@ -19,6 +20,7 @@ namespace Elarion.Tests.Testing;
 public sealed class ElarionHostProcessTests : IDisposable {
     private readonly TestIdentityProxy _proxy = new();
     private readonly DeviceBuild _build = new();
+    private readonly string _masterKey = MasterKey.Generate();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -185,7 +187,7 @@ public sealed class ElarionHostProcessTests : IDisposable {
             Executable = Published ?? Built,
             Settings = new Dictionary<string, string?>(_proxy.Settings) {
                 ["ConnectionStrings:Default"] = connectionString, ["AppPasswords:SecretPrefix"] = "test_",
-                ["DeviceUpdates:PublicKey"] = _build.PublicKey
+                ["DeviceUpdates:PublicKey"] = _build.PublicKey, ["Elarion:KeyRing:MasterKey"] = _masterKey
             }
         };
     }
