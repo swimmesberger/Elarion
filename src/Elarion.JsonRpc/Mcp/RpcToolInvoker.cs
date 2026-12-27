@@ -128,6 +128,11 @@ public static class RpcToolInvoker {
 
         await using var scope = rootServices.CreateDispatchScope(context);
 
+        // Before the arguments are read (ADR-0286).
+        if (await RefuseAsync((services, token) => route.AdmitAsync(services, null, token)).ConfigureAwait(false) is
+            { } limited)
+            return limited;
+
         object? requestObject;
         string invalidParamsText;
         object? invalidParamsData = null;
@@ -148,27 +153,7 @@ public static class RpcToolInvoker {
         if (requestObject is null) {
             // A caller the operation would reject anyway must not learn its parameter requirements: answer with the
             // authentication/authorization error before reporting the payload.
-            AppError? denial;
-            try {
-                denial = await route.EvaluateGateAsync(scope.ServiceProvider, ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) {
-                throw;
-            }
-            catch (Exception ex) {
-                return Unexpected(system, ex, true, methodName, route.Name, scope.ServiceProvider, rootServices, activity,
-                    startTimestamp);
-            }
-
-            if (denial is not null) {
-                var denialError = (scope.ServiceProvider.GetService<IAppErrorTranslator<RpcError>>()
-                                   ?? JsonRpcAppErrorTranslator.Default).Translate(denial);
-                RecordError(system, activity, route.Name, denialError.Code.ToString(), denialError.Message, startTimestamp);
-                return new RpcToolResult {
-                    IsError = true, Text = denialError.Message, ErrorCode = denialError.Code,
-                    ErrorData = denialError.Data
-                };
-            }
+            if (await RefuseAsync(route.EvaluateGateAsync).ConfigureAwait(false) is { } denied) return denied;
 
             RecordError(system, activity, route.Name, "-32602", "Invalid params", startTimestamp);
             return new RpcToolResult { IsError = true, Text = invalidParamsText, ErrorCode = -32602,
@@ -227,6 +212,28 @@ public static class RpcToolInvoker {
         JsonRpcTelemetry.RecordRequest(
             route.Name, "OK", Stopwatch.GetElapsedTime(startTimestamp), system);
         return new RpcToolResult { IsError = false, Text = text };
+
+        // What a check in front of the operation answers, or null when it lets the call in.
+        async ValueTask<RpcToolResult?> RefuseAsync(Func<IServiceProvider, CancellationToken, ValueTask<AppError?>> check) {
+            AppError? denial;
+            try {
+                denial = await check(scope.ServiceProvider, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+                throw;
+            }
+            catch (Exception ex) {
+                return Unexpected(system, ex, true, methodName, route.Name, scope.ServiceProvider, rootServices, activity,
+                    startTimestamp);
+            }
+
+            if (denial is null) return null;
+
+            var error = (scope.ServiceProvider.GetService<IAppErrorTranslator<RpcError>>()
+                         ?? JsonRpcAppErrorTranslator.Default).Translate(denial);
+            RecordError(system, activity, route.Name, error.Code.ToString(), error.Message, startTimestamp);
+            return new RpcToolResult { IsError = true, Text = error.Message, ErrorCode = error.Code, ErrorData = error.Data };
+        }
     }
 
     // Both MCP catch sites answer through the configured unexpected-error options, so a tool call fails with the
@@ -239,7 +246,7 @@ public static class RpcToolInvoker {
         });
         var logger = rootServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(RpcToolInvoker));
         if (inAdmissionGate)
-            logger?.LogError(ex, "Unhandled exception evaluating the admission gate of tool {Method} (reference {ErrorReference})",
+            logger?.LogError(ex, "Unhandled exception evaluating the admission of tool {Method} (reference {ErrorReference})",
                 methodName, unexpected.Reference);
         else
             logger?.LogError(ex, "Unhandled exception invoking tool {Method} (reference {ErrorReference})", methodName,

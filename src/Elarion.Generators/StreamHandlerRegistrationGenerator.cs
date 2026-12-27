@@ -123,6 +123,10 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                 validationWalk is not null && ValidatableTypeWalker.IsValidatable(request, validationWalk),
                 ResolveEmitObservability(type, compilation, modules),
                 isOperation,
+                isOperation && RateLimitDiscovery.ReadPolicy(type) is { } policy
+                    ? new HandlerRegistrationGenerator.RateLimitInfo(policy, OperationDefaults.OperationName(
+                        type, ModuleScanner.FindBest(type.ContainingNamespace.ToDisplayString(), modules.AsImmutableArray)?.Name))
+                    : null,
                 diagnostics.ToImmutable().ToEquatableArray()));
         }
 
@@ -442,6 +446,13 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
 
         AppendSlot(sb, handler, HandlerDecoratorDiscovery.SlotOuter);
 
+        if (handler.RateLimit is { } rateLimit) {
+            sb.AppendLine(
+                $"        if (wayIn) handler = new global::Elarion.Pipeline.StreamRateLimitDecorator<{handler.RequestFqn}, {handler.ItemFqn}>(handler, sp.GetRequiredService<global::Elarion.Pipeline.OperationAdmission>(), {HandlerRegistrationGenerator.FormatStringLiteral(rateLimit.Policy)}, {HandlerRegistrationGenerator.FormatStringLiteral(rateLimit.Operation)});");
+            sb.AppendLine(
+                "        steps?.Add(new(typeof(global::Elarion.Pipeline.StreamRateLimitDecorator<,>), false));");
+        }
+
         if (handler.EmitObservability) {
             sb.AppendLine(
                 $"        handler = new global::Elarion.Pipeline.StreamObservabilityDecorator<{handler.RequestFqn}, {handler.ItemFqn}>(handler, \"{handler.Name}\", __metadata, sp.GetServices<global::Elarion.Abstractions.Diagnostics.IHandlerContextEnricher>(), sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
@@ -502,6 +513,15 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
             foreach (var entry in entries)
                 sb.AppendLine(
                     $"        {entry.Namespace}.{entry.Name}StreamRegistration.Add{entry.Name}Stream(services);");
+            // What the composition checks at start: the counting and the policy (ADR-0286).
+            foreach (var entry in entries)
+                if (entry.RateLimit is { } rateLimit)
+                    sb.AppendLine(
+                        "        services.AddSingleton(new global::Elarion.Abstractions.Hosting.ElarionCapabilityUse { "
+                        + "Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.RateLimiting, "
+                        + $"Module = {HandlerRegistrationGenerator.FormatStringLiteral(module.Name)}, "
+                        + $"Handler = {HandlerRegistrationGenerator.FormatStringLiteral(entry.Name)}, "
+                        + $"Detail = {HandlerRegistrationGenerator.FormatStringLiteral(rateLimit.Policy)} }});");
             sb.AppendLine("        return services; }\n}");
             spc.AddSource($"{HintNames.Sanitize(module.Namespace + "." + module.Name)}.StreamHandlerExtensions.g.cs",
                 SourceText.From(sb.ToString(), Encoding.UTF8));
@@ -531,6 +551,8 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         bool EmitObservability,
         // The stream handler carries [Operation] (ADR-0245), so it has a way in, IStreamOperation (ADR-0246).
         bool IsOperation,
+        // The rate limit the stream operation names (ADR-0286), the first stage of its way in; null without one.
+        HandlerRegistrationGenerator.RateLimitInfo? RateLimit,
         EquatableArray<DiagnosticInfo> Diagnostics);
 
     private sealed record Decorator(

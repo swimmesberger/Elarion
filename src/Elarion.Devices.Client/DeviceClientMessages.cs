@@ -87,6 +87,7 @@ internal static class DeviceClientMessages {
             -32004 => ErrorKind.BusinessRule,
             -32005 => ErrorKind.Unauthorized,
             -32006 => ErrorKind.DecisionRequired,
+            -32007 => ErrorKind.RateLimited,
             _ => ErrorKind.Internal
         };
     }

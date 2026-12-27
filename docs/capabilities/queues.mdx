@@ -85,7 +85,7 @@ What the handler answers decides what becomes of the message:
 | The handler | The message |
 | --- | --- |
 | answers a success | is done, and deleted |
-| throws, or answers an internal error or a `concurrency.*` conflict | is tried again after a delay that grows from two seconds to ten minutes, up to `MaxAttempts` (10) |
+| throws, or answers an internal error, `RateLimited` or a `concurrency.*` conflict | is tried again after a delay that grows from two seconds to ten minutes, up to `MaxAttempts` (10) |
 | answers `AppError.RetryAfter(delay, reason)` | waits that long, and no attempt is used up. With `holdQueue: true` the whole queue waits, for a service that is busy for all its messages |
 | answers any other error | is dead at once, because trying again would not change the answer |
 

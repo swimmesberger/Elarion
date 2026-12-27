@@ -20,45 +20,47 @@ The pipeline has two parts ([ADR-0146](https://github.com/swimmesberger/Elarion/
 Outermost first. Each stage attaches only when its trigger applies; the three slots are in bold.
 
 1. [Observability](/docs/capabilities/telemetry#user--request-context) — tracing + context enrichment (always).
-2. [After-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit) — every scoped handler once
+2. [Rate limit](/docs/capabilities/rate-limiting) — `[RateLimit]`, in the way in only. It counts the call when the transport did
+   not ask before it read the arguments.
+3. [After-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit) — every scoped handler once
    `IAfterCommit` is registered (runs the enqueued work after the outermost handler succeeded).
-3. [Audit](/docs/concepts/auditing) outcome observer — `[Auditable]`.
-4. **`PipelineSlot.Outer`** — every call, a refused one included.
-5. [Authorization](/docs/concepts/authorization) — in the way in of every operation (`IOperation<,>`, which a
+4. [Audit](/docs/concepts/auditing) outcome observer — `[Auditable]`.
+5. **`PipelineSlot.Outer`** — every call, a refused one included.
+6. [Authorization](/docs/concepts/authorization) — in the way in of every operation (`IOperation<,>`, which a
    transport resolves), except `[AllowAnonymous]` ones, where it checks who may call; in the handler's pipeline
    (`IHandler<,>`, which the application resolves) only for a handler with a `[RequireResource]` rule, which it
    evaluates ([on whose behalf the application acts](/docs/concepts/authorization#on-whose-behalf-the-application-acts)).
-6. [Visibility](/docs/concepts/authorization#members-only-some-callers-see) — a response with `[VisibleWith]`
+7. [Visibility](/docs/concepts/authorization#members-only-some-callers-see) — a response with `[VisibleWith]`
    members (hides them per caller, outside caching and idempotency).
-7. [Feature gate](/docs/concepts/feature-flags) — `[FeatureGate]`.
-8. [Validation](/docs/concepts/validation) — DataAnnotations on the request graph.
-9. **`PipelineSlot.Admitted`** — the call passed every check, and nothing has run yet.
-10. [Cache invalidation](/docs/capabilities/caching#invalidating-with-tags) — `[CacheInvalidate]`, or any command
+8. [Feature gate](/docs/concepts/feature-flags) — `[FeatureGate]`.
+9. [Validation](/docs/concepts/validation) — DataAnnotations on the request graph.
+10. **`PipelineSlot.Admitted`** — the call passed every check, and nothing has run yet.
+11. [Cache invalidation](/docs/capabilities/caching#invalidating-with-tags) — `[CacheInvalidate]`, or any command
     that can fail once a handler cache is registered (it evicts the operation's resources).
-11. [Resilience](/docs/capabilities/resilience) — `[Resilient]`.
-12. [Idempotency](/docs/concepts/idempotency) — `[Idempotent]` commands (owns the unit of work), or the
+12. [Resilience](/docs/capabilities/resilience) — `[Resilient]`.
+13. [Idempotency](/docs/concepts/idempotency) — `[Idempotent]` commands (owns the unit of work), or the
     [inbox](/docs/capabilities/events/consuming-events#the-inbox-on-another-bus) of an integration-event consumer on a
     bus other than the journal.
-13. [Preview](/docs/concepts/previewable-commands) — commands whose request implements `IPreviewableRequest` (owns
+14. [Preview](/docs/concepts/previewable-commands) — commands whose request implements `IPreviewableRequest` (owns
     the unit of work of a preview or a fingerprinted commit; a savepoint under idempotency).
-14. [Transaction](#the-transaction-stage) — every command, unless idempotency owns its unit of work or it is
+15. [Transaction](#the-transaction-stage) — every command, unless idempotency owns its unit of work or it is
     `[NoTransaction]`.
-15. [Exclusive](/docs/capabilities/coordination#a-command-that-names-what-excludes-it) — `[Exclusive]` commands (takes
+16. [Exclusive](/docs/capabilities/coordination#a-command-that-names-what-excludes-it) — `[Exclusive]` commands (takes
     their advisory locks as the first statement of the unit of work, directly inside whichever stage owns it).
-16. **`PipelineSlot.Inner`** — inside the unit of work: what the decorator writes commits and rolls back with the
+17. **`PipelineSlot.Inner`** — inside the unit of work: what the decorator writes commits and rolls back with the
     handler.
-17. [Audit](/docs/concepts/auditing) success recorder — `[Auditable]`, inside the unit of work.
-18. [Cache](/docs/capabilities/caching) — `[Cacheable]`.
-19. [Upload limits](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) — a request with
+18. [Audit](/docs/concepts/auditing) success recorder — `[Auditable]`, inside the unit of work.
+19. [Cache](/docs/capabilities/caching) — `[Cacheable]`.
+20. [Upload limits](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) — a request with
     `[UploadLimits]` members (declares them for the request's files right before the handler reads them).
-20. The handler.
+21. The handler.
 
 So a denied, gated, or invalid request never reaches the `Admitted` or `Inner` slot or opens a transaction, a member
 only some callers may see is hidden from a cached or replayed answer too, a denied attempt is still audited, a
 replayed idempotent request never claims a key, a success audit record commits atomically with the handler's writes,
 and an `[Auditable]` cached query still records the read on a cache hit.
 
-A [stream handler](/docs/capabilities/transports/server-streaming) has a shorter pipeline: observability, `Outer`, authorization,
+A [stream handler](/docs/capabilities/transports/server-streaming) has a shorter pipeline: observability, rate limit, `Outer`, authorization,
 feature gate, validation, then `Admitted` and `Inner` next to the handler (`Inner` innermost). A stream owns no unit of
 work, so the two inner slots are adjacent.
 

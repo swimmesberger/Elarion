@@ -581,7 +581,7 @@ the Vite dev server and proxy the operations to the host.
   error the handler declares. Name every case, and throw behind a statement if the compiler asks for it. An
   application decorator is closed over the handler's own result: constrain it to `IResultError`, or
   `IValueResult<TResponse, Order>` to rebuild a value, and never test `response is Result<T>` in its body. `AppError.Validation /
-  NotFound / Conflict / Forbidden / Unauthorized / BusinessRule / Internal` stays the open case, for what the handler
+  NotFound / Conflict / Forbidden / Unauthorized / BusinessRule / RateLimited / Internal` stays the open case, for what the handler
   does not own. Exceptions are for bugs; every transport translates `AppError` itself. `[ProducesError]` declares
   only what a case cannot: an error the handler forwards by code from a service (`paging.sort_key_unknown`,
   `settings.pinned`), on the handler, and a failure a decorator adds, on the decorator. Never on a module or the
@@ -650,6 +650,13 @@ the Vite dev server and proxy the operations to the host.
   `[RequestLimits(MaxBytes = …)]` on the handler (HTTP answers `413` before it runs), not in a host endpoint hook; declare a list's quick filters as `[RequestPreset]` static
   readonly fields of the handler and count with the same field; export shared values with `[ClientConstants]` on a
   static class of the module. Never hand-write `UPLOAD_LIMIT = 50` in the frontend.
+- **How often a caller may call is declared on the operation.** `[RateLimit("pairing")]` on the handler and
+  `builder.Services.AddElarionRateLimit("pairing", permits: 10, window: TimeSpan.FromMinutes(1))` in the host (package
+  `Elarion.RateLimiting`). It holds on every transport with one count, per user, device or network address, and answers
+  `rate_limited`. Put it on every anonymous operation that checks a code or a password. Never use ASP.NET Core's
+  `RequireRateLimiting` for one operation: it does not see connections, MCP or agents. For a limit by a value of the request,
+  count in the handler and return `AppError.RateLimited(message, retryAfter)`. Several nodes count apart unless the policy gets a
+  limiter that shares its count (<https://elarion.wimmesberger.dev/docs/capabilities/rate-limiting>).
 - **Unexpected exceptions are the framework's.** Every transport catches them outside all decorators and answers
   `code: "internal"` with a support `reference`; word it with `ConfigureElarionUnexpectedErrors`, never with an
   exception decorator or `IExceptionHandler`. "Not blank" is `[Required]` on the string (exported as a not-blank

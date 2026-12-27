@@ -44,6 +44,19 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
         (await host.CountBusinessRowsAsync(tag)).Should().Be(1);
     }
 
+    [Fact]
+    public async Task Spec0137_FR018_AHandlerThatAnswersRateLimited_IsTriedAgain() {
+        var host = await RunningHostAsync();
+        var tag = Tag();
+        Script.On(tag, call => Task.FromResult(call.Attempt == 1
+            ? Result.Failure(AppError.RateLimited("Too many mails."))
+            : Result.Success()));
+
+        var job = await host.EnqueueAsync(new QuickRetryJob(tag));
+
+        (await host.WaitForStateAsync(job.Id, JobState.Succeeded)).Attempts.Should().Be(2);
+    }
+
     [Theory]
     [InlineData("business")]
     [InlineData("validation")]

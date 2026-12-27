@@ -45,6 +45,7 @@ public static class HttpAppErrorMapper {
             ErrorKind.Forbidden => StatusCodes.Status403Forbidden,
             ErrorKind.Unauthorized => StatusCodes.Status401Unauthorized,
             ErrorKind.BusinessRule => StatusCodes.Status422UnprocessableEntity,
+            ErrorKind.RateLimited => StatusCodes.Status429TooManyRequests,
             ErrorKind.Internal => StatusCodes.Status500InternalServerError,
             _ => StatusCodes.Status500InternalServerError
         };

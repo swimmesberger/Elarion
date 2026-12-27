@@ -38,6 +38,12 @@ public static class ErrorCodes {
     /// </summary>
     public const string DecisionRequired = "decision_required";
 
+    /// <summary>
+    /// Default code of <see cref="ErrorKind.RateLimited"/>, and the code of a call over an operation's rate limit; the
+    /// payload is a <see cref="RateLimitedData"/>.
+    /// </summary>
+    public const string RateLimited = "rate_limited";
+
     /// <summary>A mutating call to an <c>[Idempotent]</c> operation carried no idempotency key (<see cref="ErrorKind.Validation"/>).</summary>
     public const string IdempotencyKeyRequired = "idempotency.key_required";
 
@@ -145,6 +151,7 @@ public static class ErrorCodes {
             ErrorKind.Unauthorized => Unauthorized,
             ErrorKind.BusinessRule => BusinessRule,
             ErrorKind.DecisionRequired => DecisionRequired,
+            ErrorKind.RateLimited => RateLimited,
             _ => Internal
         };
     }

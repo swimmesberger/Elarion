@@ -83,6 +83,24 @@ public static class HandlerTelemetry {
             "elarion.handler.transaction_retries",
             description: "Total number of repeated runs of handler units of work the database aborted");
 
+    /// <summary>
+    /// Counts the calls that a rate limit policy was asked about (ADR-0286), by <c>elarion.rate_limit.policy</c>,
+    /// <c>elarion.operation</c> and <c>elarion.rate_limit.outcome</c> (<c>admitted</c>, <c>refused</c>). Never by caller.
+    /// </summary>
+    public static readonly Counter<long> RateLimitCount =
+        MeterInstance.CreateCounter<long>(
+            "elarion.rate_limit.calls",
+            description: "Total number of calls of operations with a rate limit policy by outcome");
+
+    /// <summary>Records one call a rate limit policy was asked about.</summary>
+    public static void RecordRateLimit(string policy, string operation, bool admitted) {
+        RateLimitCount.Add(1, new TagList {
+            { "elarion.rate_limit.policy", policy },
+            { "elarion.operation", operation },
+            { "elarion.rate_limit.outcome", admitted ? "admitted" : "refused" }
+        });
+    }
+
     /// <summary>Records a traced handler execution metric tagged with bounded handler name and outcome.</summary>
     public static void RecordExecution(string handler, string outcome, TimeSpan elapsed) {
         var tags = new TagList {
@@ -110,6 +128,7 @@ public static class HandlerTelemetry {
             ErrorKind.Validation => "validation",
             ErrorKind.BusinessRule => "business_rule",
             ErrorKind.DecisionRequired => "decision_required",
+            ErrorKind.RateLimited => "rate_limited",
             ErrorKind.Internal => "internal",
             _ => "forbidden"
         };

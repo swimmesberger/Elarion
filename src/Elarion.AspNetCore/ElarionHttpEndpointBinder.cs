@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -78,6 +79,30 @@ public static class ElarionHttpEndpointBinder {
         if (denial is null) return true;
 
         await ElarionHttpResults.ToProblem(denial).ExecuteAsync(httpContext).ConfigureAwait(false);
+        return false;
+    }
+
+    /// <summary>
+    /// Asks the rate limit policy of the endpoint's operation (<see cref="RateLimitAttribute"/>, ADR-0286), before anything
+    /// of the request is read. Returns <see langword="false"/> after writing the answer to a caller over the limit.
+    /// </summary>
+    public static async ValueTask<bool> TryAdmitCallAsync<TRequest>(HttpContext httpContext, string policy, string operation) {
+        AppError? refusal;
+        try {
+            refusal = await httpContext.RequestServices.GetRequiredService<IOperationAdmission>()
+                .AdmitAsync(typeof(TRequest), policy, operation,
+                    new CallerAddress(httpContext.Connection.RemoteIpAddress), httpContext.RequestAborted)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (ElarionHttpResults.IsUnexpected(httpContext, exception)) {
+            await ElarionHttpResults.ToUnexpectedProblem(httpContext, exception, operation).ExecuteAsync(httpContext)
+                .ConfigureAwait(false);
+            return false;
+        }
+
+        if (refusal is null) return true;
+
+        await ElarionHttpResults.ToProblem(refusal).ExecuteAsync(httpContext).ConfigureAwait(false);
         return false;
     }
 

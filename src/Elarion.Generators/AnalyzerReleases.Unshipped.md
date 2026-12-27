@@ -103,6 +103,8 @@
  ELRPC011   | Elarion.Operations                 | Error    | Duplicate client constant name
  ELRPC012   | Elarion.Operations                 | Warning  | Handler declares more than one sort map
  ELRPC013   | Elarion.Operations                 | Error    | Invalid timeout client tag
+ ELRATE001  | Elarion.Operations                 | Error    | [RateLimit] names no policy
+ ELRATE002  | Elarion.Operations                 | Error    | Rate-limited operation response cannot represent failure
  ELERR001   | Elarion.Errors                     | Error    | Invalid error code
  ELERR002   | Elarion.Errors                     | Error    | Conflicting error declaration
  ELERR003   | Elarion.Errors                     | Error    | Decision options are not an enum
