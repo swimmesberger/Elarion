@@ -275,7 +275,7 @@ public sealed partial class SqlRecordMapperGenerator {
         EquatableArray<SqlRecordModel> records) {
         if (resolved.Text is not { } text || site.AcrossTenants) return resolved;
 
-        var found = FindStatementsWithoutTenant(text, site.Location, records);
+        var found = FindStatementsWithoutTenant(resolved.Query ?? text, site.Location, records);
         return found is null
             ? resolved
             : resolved with { Diagnostics = resolved.Diagnostics.Concat(found).ToImmutableArray().ToEquatableArray() };

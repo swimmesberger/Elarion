@@ -430,6 +430,23 @@ public sealed class SqlTenantRowsGeneratorTests {
             .And.Contain(m => m.Contains("'tasks'"));
     }
 
+    // Spec 0091: the insert stamps the tenant it writes, but what its query reads is the caller's to filter.
+    [Fact]
+    public void TheQueryOfAnInsert_OverTenantRows_WithoutTheTenantColumn_IsELSQL068() {
+        var result = Generate(Record(Records + """
+
+            public static class Queries {
+                public static System.Threading.Tasks.Task<long> Unscoped(ISqlStatementSession db) =>
+                    db.InsertFromAsync<Project>($"SELECT id, name FROM projects");
+
+                public static System.Threading.Tasks.Task<long> Scoped(ISqlStatementSession db) =>
+                    db.InsertFromAsync<Project>($"SELECT id, name FROM projects WHERE tenant_id = {db.TenantId<Guid>()}");
+            }
+            """));
+
+        result.Diagnostics.Where(d => d.Id == "ELSQL068").Should().ContainSingle();
+    }
+
     [Fact]
     public void AStatementOfABatchOverTenantRows_WithoutTheTenantColumn_IsELSQL068() {
         var result = Generate(Record(Records + """

@@ -112,6 +112,54 @@ public static class SqlSessionExtensions {
         return session.QueryUnbufferedAsync<T>(new SqlStatement(sql), cancellationToken);
     }
 
+    /// <summary>
+    /// Reads the query in batches of <paramref name="batchSize"/> rows through a server-side cursor in the caller's
+    /// transaction (ADR-0251). Each batch is read to its end before it is handed out, so the connection is free: the loop
+    /// body can write on this session, in the same transaction, between two batches. PostgreSQL only.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Every batch comes from the snapshot taken when the enumeration starts: what the loop body writes into the table
+    /// being read is not read back. The last batch may be smaller, and no batch is empty. The caller owns each list.
+    /// </para>
+    /// <para>
+    /// The snapshot is held until the transaction ends and keeps vacuum from removing dead rows in the whole database.
+    /// Each batch is a round trip, and the command timeout bounds each one, not the read. When nothing else runs on the
+    /// session meanwhile, <see cref="QueryUnbufferedAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
+    /// needs no transaction; when the rows can move in SQL,
+    /// <see cref="SqlInsertFromExtensions.InsertFromAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/> needs
+    /// no round trip per batch.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// await foreach (var lines in db.QueryBatchesAsync&lt;ImportLine&gt;(
+    ///                    $"{ImportLine.Select} WHERE import_id = {id} ORDER BY line", cancellationToken: ct))
+    ///     await db.CopyInAsync(lines.Select(ToMovement), ct);
+    /// </code>
+    /// </example>
+    /// <param name="session">The session, in a unit of work, a transaction or an ambient <c>TransactionScope</c>.</param>
+    /// <param name="sql">The query.</param>
+    /// <param name="batchSize">The rows of a batch, 10,000 by default.</param>
+    /// <param name="cancellationToken">Cancels the statements of the enumeration.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The batch size is below 1; when the enumeration starts, before anything is sent.</exception>
+    /// <exception cref="InvalidOperationException">No transaction is open; before anything is sent.</exception>
+    /// <exception cref="NotSupportedException">The connection is not PostgreSQL's; before anything is sent.</exception>
+    public static IAsyncEnumerable<IReadOnlyList<T>> QueryBatchesAsync<T>(
+        this ISqlStatementSession session, SqlStatement sql, int batchSize = SqlBatches.DefaultSize,
+        CancellationToken cancellationToken = default)
+        where T : ISqlRecord<T> {
+        return SqlBatches.ReadAsync<T>(session, sql, batchSize, cancellationToken);
+    }
+
+    /// <inheritdoc cref="QueryBatchesAsync{T}(ISqlStatementSession, SqlStatement, int, CancellationToken)"/>
+    public static IAsyncEnumerable<IReadOnlyList<T>> QueryBatchesAsync<T>(
+        this ISqlStatementSession session, SqlInterpolatedStringHandler sql, int batchSize = SqlBatches.DefaultSize,
+        CancellationToken cancellationToken = default)
+        where T : ISqlRecord<T> {
+        return session.QueryBatchesAsync<T>(new SqlStatement(sql), batchSize, cancellationToken);
+    }
+
     // ---- Explicit-mapper escape hatch (hand-written mappers, non-[SqlRecord] shapes) --------------
 
     /// <summary>Runs the query and materializes every row through <paramref name="mapper"/>.</summary>
@@ -173,7 +221,8 @@ public static class SqlSessionExtensions {
     /// atomic on its own). <paramref name="sqlSuffix"/> is appended verbatim to the INSERT
     /// (e.g. <c>" ON CONFLICT DO NOTHING"</c>). A <see cref="SqlGeneratedAttribute">[SqlGenerated]</see> column is
     /// not sent, and nothing is read back. Returns the total affected row count. A convenience batch,
-    /// not bulk COPY — for thousands of rows use <see cref="CopyInAsync{T}"/> (ADR-0174).
+    /// not bulk COPY — for thousands of rows use
+    /// <see cref="CopyInAsync{T}(ISqlStatementSession, IEnumerable{T}, CancellationToken)"/> (ADR-0174).
     /// </summary>
     public static async Task<int> InsertManyAsync<T>(
         this ISqlStatementSession session, IEnumerable<T> rows, string? sqlSuffix = null,
@@ -227,7 +276,8 @@ public static class SqlSessionExtensions {
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             if (copy.Staging is { } staging
-                && await staging.CopyIfRowSecurityAsync(connection, copy, rows, tenant, session.CurrentTransaction,
+                && await staging.CopyIfRowSecurityAsync(connection,
+                    () => copy.CopyStagedAsync(connection, rows, tenant, cancellationToken), session.CurrentTransaction,
                     cancellationToken).ConfigureAwait(false) is { } staged)
                 return staged;
 
@@ -237,6 +287,63 @@ public static class SqlSessionExtensions {
         }
         finally {
             if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Writes every row of a stream as
+    /// <see cref="CopyInAsync{T}(ISqlStatementSession, IEnumerable{T}, CancellationToken)"/> writes a sequence's, reading
+    /// the stream while it writes: an upload goes into the database without being held in memory. Returns the number of
+    /// rows written.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The first row is awaited before the connection is asked for, so a stream without a row sends nothing and answers 0.
+    /// From then on the call holds the connection, a snapshot and a <c>ROW EXCLUSIVE</c> lock on the table for as long as
+    /// the stream takes, and the login's <c>statement_timeout</c> counts the whole copy. Cut a large or slow stream into
+    /// chunks (<c>rows.Chunk(10_000)</c>), copy each into an import table, and publish that table with
+    /// <see cref="SqlInsertFromExtensions.InsertFromAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>.
+    /// </para>
+    /// <para>
+    /// When the stream throws or the token is cancelled, the call throws that exception and none of the stream's rows is
+    /// stored; in a transaction the caller rolls it back. The stream must not read from this session: its connection is
+    /// busy with the copy. On a connection that is not PostgreSQL's the rows are inserted in one transaction, at most one
+    /// statement's rows held at a time.
+    /// </para>
+    /// </remarks>
+    /// <param name="session">The session.</param>
+    /// <param name="rows">The rows, enumerated once with <paramref name="cancellationToken"/>.</param>
+    /// <param name="cancellationToken">Cancels the stream's enumeration and the copy.</param>
+    public static async Task<long> CopyInAsync<T>(
+        this ISqlStatementSession session, IAsyncEnumerable<T> rows, CancellationToken cancellationToken = default)
+        where T : ISqlRecord<T> {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(rows);
+        var tenant = SqlTenantRows.For<T>(session);
+        var stream = rows.GetAsyncEnumerator(cancellationToken);
+        await using (stream.ConfigureAwait(false)) {
+            if (!await stream.MoveNextAsync().ConfigureAwait(false)) return 0;
+
+            var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+            if (T.CopyIn is not { } copy || !copy.CanCopy(connection)) {
+                return await connection.InsertStreamAsync(stream, session.CurrentTransaction, tenant, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
+            try {
+                if (copy.Staging is { } staging
+                    && await staging.CopyIfRowSecurityAsync(connection,
+                        () => copy.CopyStreamAsync(connection, stream, tenant, true, cancellationToken),
+                        session.CurrentTransaction, cancellationToken).ConfigureAwait(false) is { } staged)
+                    return staged;
+
+                return await copy.CopyStreamAsync(connection, stream, tenant, false, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            finally {
+                if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+            }
         }
     }
 

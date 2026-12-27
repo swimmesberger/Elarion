@@ -7,7 +7,7 @@ namespace Elarion.Sql;
 /// The staged copy of a record's table (ADR-0174, amended 2026-12-21): PostgreSQL refuses <c>COPY … FROM</c> on a table
 /// whose row-level security applies to the login (a forced tenant policy, ADR-0190, or the application's own), so the
 /// rows are copied into a temporary table and moved with one <c>INSERT … SELECT</c>, which the policy checks row by row.
-/// Generated with the record's COPY writer; call <see cref="SqlSessionExtensions.CopyInAsync{T}"/> instead.
+/// Generated with the record's COPY writer; call <see cref="SqlSessionExtensions.CopyInAsync{T}(ISqlStatementSession, IEnumerable{T}, CancellationToken)"/> instead.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class SqlCopyStaging {
@@ -35,13 +35,17 @@ public sealed class SqlCopyStaging {
     }
 
     /// <summary>
-    /// Copies <paramref name="rows"/> through the staging table when the table's row-level security applies to the
+    /// Copies the rows through the staging table when the table's row-level security applies to the
     /// connection's login, and answers the number of rows the move stored, which a <c>BEFORE INSERT</c> trigger that
     /// skips a row makes fewer than the rows copied, as a direct COPY answers; <see langword="null"/> when it does not,
     /// and the caller copies straight into the table.
     /// </summary>
-    internal async ValueTask<long?> CopyIfRowSecurityAsync<T>(DbConnection connection, SqlCopyIn<T> copy,
-        IEnumerable<T> rows, SqlTenantStamp? tenant, DbTransaction? transaction, CancellationToken cancellationToken) {
+    /// <param name="connection">The open connection.</param>
+    /// <param name="copyStaged">Copies the rows into <see cref="Table"/>; called once the table exists.</param>
+    /// <param name="transaction">The session's transaction, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Cancels the copy.</param>
+    internal async ValueTask<long?> CopyIfRowSecurityAsync(DbConnection connection, Func<ValueTask<long>> copyStaged,
+        DbTransaction? transaction, CancellationToken cancellationToken) {
         if (!await RowSecurityActiveAsync(connection, transaction, cancellationToken).ConfigureAwait(false)) return null;
 
         // The temporary table lives until the transaction ends: without the session's, the copy runs in one of its own.
@@ -50,7 +54,7 @@ public sealed class SqlCopyStaging {
             : null;
         try {
             await ExecuteAsync(connection, transaction ?? own, _create, cancellationToken).ConfigureAwait(false);
-            await copy.CopyStagedAsync(connection, rows, tenant, cancellationToken).ConfigureAwait(false);
+            await copyStaged().ConfigureAwait(false);
             var stored = await ExecuteAsync(connection, transaction ?? own, _move, cancellationToken).ConfigureAwait(false);
             // Dropped now, not only at commit: a second copy in the same transaction creates it again.
             await ExecuteAsync(connection, transaction ?? own, "DROP TABLE " + Table, cancellationToken)

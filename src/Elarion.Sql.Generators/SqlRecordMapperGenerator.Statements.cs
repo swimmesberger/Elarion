@@ -18,7 +18,7 @@ namespace Elarion.Sql.Generators;
 /// database and records the descriptions in the schema snapshot; the build then checks each statement and the record it
 /// reads against its description. A statement composed at run time (a <c>SqlWhere</c>, a <c>SqlOrderBy</c>, a fragment
 /// held in a variable) is not described. A paging call's statement is described as the derived-table read the call runs
-/// it in (ADR-0168).
+/// it in (ADR-0168), and an insert from a query's as the insert around it (ADR-0250).
 /// </summary>
 public sealed partial class SqlRecordMapperGenerator {
     private const string HandlerName = "Elarion.Sql.SqlInterpolatedStringHandler";
@@ -70,13 +70,14 @@ public sealed partial class SqlRecordMapperGenerator {
     private static readonly string[] ExecuteMethodNames = [
         "QueryAsync", "QueryFirstOrDefaultAsync", "QuerySingleOrDefaultAsync", "QueryUnbufferedAsync", "ExecuteAsync",
         "QueryValueAsync", "QueryValueOrDefaultAsync", "QueryValuesAsync", PageOffsetMethod, PageKeysetMethod, PageCountMethod,
+        "QueryBatchesAsync", InsertFromMethod, InsertMissingFromMethod, UpsertFromMethod, InsertFromReturningMethod,
         // A statement batch's (spec 0103): the session's names without Async.
         "Query", "QueryFirstOrDefault", "QuerySingleOrDefault", "QueryValue", "QueryValueOrDefault", "QueryValues", "Execute"
     ];
 
     private static readonly string[] ExecuteTypeNames = [
         "Elarion.Sql.SqlSessionExtensions", "Elarion.Sql.SqlDbConnectionExtensions", "Elarion.Sql.SqlWriteExtensions",
-        "Elarion.Sql.SqlPagingExtensions", "Elarion.Sql.SqlBatch"
+        "Elarion.Sql.SqlPagingExtensions", "Elarion.Sql.SqlInsertFromExtensions", "Elarion.Sql.SqlBatch"
     ];
 
     // The paging calls of the session (ADR-0168) run their statement as a derived table; the described text is that read,
@@ -89,6 +90,12 @@ public sealed partial class SqlRecordMapperGenerator {
     private const string PageSuffix = "\n) AS elarion_page";
     private const string CountPrefix = "SELECT count(*) FROM (\n";
     private const string CountSuffix = "\n) AS elarion_count";
+
+    // The insert from a query (ADR-0250): the described text is the whole insert, with the current tenant as a parameter.
+    private const string InsertFromMethod = "InsertFromAsync";
+    private const string InsertMissingFromMethod = "InsertMissingFromAsync";
+    private const string UpsertFromMethod = "UpsertFromAsync";
+    private const string InsertFromReturningMethod = "InsertFromReturningAsync";
 
     private enum StatementPartKind {
         Literal,
@@ -115,9 +122,15 @@ public sealed partial class SqlRecordMapperGenerator {
         // Whether the member the call is in suppresses ELSQL068 (ADR-0190).
         public bool AcrossTenants { get; init; }
 
+        // The call and the record it writes when the site is an insert from a query (ADR-0250).
+        public InsertFromSiteModel? InsertFrom { get; init; }
+
         // The declared query the site is, whose answer is checked against the description (spec 0047).
         public DeclaredSiteModel? Declared { get; init; }
     }
+
+    /// <summary>An insert from a query: the method called, and the record named as its type argument.</summary>
+    private sealed record InsertFromSiteModel(string Method, string RecordFqn);
 
     /// <summary>A declared query's method as diagnostics name it, what its statement returns, and what it answers.</summary>
     private sealed record DeclaredSiteModel(string Label, QueryStatementKind Kind, QueryAnswerModel Answer);
@@ -142,6 +155,10 @@ public sealed partial class SqlRecordMapperGenerator {
     /// module's read surface it reads.
     /// </summary>
     private sealed record ResolvedStatement(string? Text, EquatableArray<DiagnosticInfo> Diagnostics) {
+        // The caller's query of an insert from a query, which the tenant check reads: the insert around it writes the
+        // current tenant by itself. Null for any other statement, whose whole text is the caller's.
+        public string? Query { get; init; }
+
         public SurfaceRelation? ReadSurface { get; init; }
     }
 
@@ -295,17 +312,58 @@ public sealed partial class SqlRecordMapperGenerator {
                 PageCountMethod => (CountPrefix, CountSuffix),
                 _ => ("", "")
             };
+            InsertFromSiteModel? insertFrom = null;
+            if (method.Name is InsertFromMethod or InsertMissingFromMethod or UpsertFromMethod or InsertFromReturningMethod) {
+                if (TypeArgumentRecord(invocation, model) is not { } written) return null;
+
+                insertFrom = new InsertFromSiteModel(method.Name, written);
+            }
+
             return new StatementSiteModel(parts.ToImmutableArray().ToEquatableArray(), RecordOf(invocation, method, model),
                 prefix, suffix, LocationInfo.From(argument.Expression.GetLocation())) {
                 ReaderNamespace = model.GetEnclosingSymbol(invocation.SpanStart, cancellationToken)?.ContainingNamespace
                     is { IsGlobalNamespace: false } ns
                     ? ns.ToDisplayString()
                     : "",
-                AcrossTenants = SuppressesTenantCheck(model.GetEnclosingSymbol(invocation.SpanStart, cancellationToken))
+                AcrossTenants = SuppressesTenantCheck(model.GetEnclosingSymbol(invocation.SpanStart, cancellationToken)),
+                InsertFrom = insertFrom
             };
         }
 
         return null;
+    }
+
+    /// <summary>The <c>[SqlRecord]</c> a call names as its one type argument, or null.</summary>
+    private static string? TypeArgumentRecord(InvocationExpressionSyntax invocation, SemanticModel model) {
+        var name = invocation.Expression switch {
+            MemberAccessExpressionSyntax member => member.Name,
+            SimpleNameSyntax simple => simple,
+            _ => null
+        };
+        return name is GenericNameSyntax { TypeArgumentList.Arguments.Count: 1 } generic
+               && model.GetTypeInfo(generic.TypeArgumentList.Arguments[0]).Type is INamedTypeSymbol type && IsSqlRecord(type)
+            ? type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+            : null;
+    }
+
+    /// <summary>
+    /// The texts around the query of an insert from a query, as <c>SqlInsertFromTexts.Compose</c> writes them; null when the
+    /// compilation does not generate the record, or the record cannot make the call, which does not build then.
+    /// </summary>
+    private static (string Prefix, string Suffix, bool BindsTenant)? InsertFromTexts(
+        InsertFromSiteModel site, EquatableArray<SqlRecordModel> records) {
+        var record = records.FirstOrDefault(r => r.TypeFqn == site.RecordFqn);
+        if (record is null || !record.EmitSelfMapping) return null;
+
+        var shape = record.HasKey ? new KeyShape(record) : null;
+        var suffix = site.Method switch {
+            InsertFromReturningMethod => InsertFromSuffix + " RETURNING " + AllColumns(record),
+            InsertMissingFromMethod => shape is { HasInsertOrGet: true } ? InsertMissingFromSuffix(shape) : null,
+            UpsertFromMethod => shape is { HasUpsert: true } ? UpsertFromSuffix(record, shape) : null,
+            _ => InsertFromSuffix
+        };
+        // The current tenant is the statement's first parameter: the select list comes before the query.
+        return suffix is null ? null : (InsertFromPrefix(record, "@p0"), suffix, record.Tenant is not null);
     }
 
     private static IParameterSymbol? ParameterOf(IMethodSymbol method, ArgumentSyntax argument, int index) {
@@ -546,6 +604,17 @@ public sealed partial class SqlRecordMapperGenerator {
         StatementsInput described, SchemaInput schema, ReadSurfaceInput surfaces) {
         var builder = new StringBuilder(site.Prefix);
         var parameter = 0;
+        var suffix = site.Suffix;
+        if (site.InsertFrom is { } insertFrom) {
+            if (InsertFromTexts(insertFrom, records) is not { } texts)
+                return new ResolvedStatement(null, EquatableArray<DiagnosticInfo>.Empty);
+
+            builder.Append(texts.Prefix);
+            suffix = texts.Suffix;
+            if (texts.BindsTenant) parameter = 1;
+        }
+
+        var start = builder.Length;
         foreach (var part in site.Parts)
             switch (part.Kind) {
                 case StatementPartKind.Literal:
@@ -577,7 +646,8 @@ public sealed partial class SqlRecordMapperGenerator {
                     break;
             }
 
-        var text = builder.Append(site.Suffix).ToString();
+        var query = site.InsertFrom is null ? null : builder.ToString(start, builder.Length - start);
+        var text = builder.Append(suffix).ToString();
         // A read of another module's read surface the snapshot does not describe fails the build (ADR-0171), where any
         // other statement warns; a stale snapshot, SQLite's or none switches the check off as for every statement.
         var surface = surfaces.ForeignSurfaceIn(site.ReaderNamespace, text);
@@ -587,7 +657,7 @@ public sealed partial class SqlRecordMapperGenerator {
             return new ResolvedStatement(text, strict
                 ? ImmutableArray.Create(DiagnosticInfo.Create(SurfaceStatementNotChecked, site.Location, surface!.Relation,
                     surface.Owner, reason)).ToEquatableArray()
-                : EquatableArray<DiagnosticInfo>.Empty) { ReadSurface = surface };
+                : EquatableArray<DiagnosticInfo>.Empty) { ReadSurface = surface, Query = query };
         }
 
         var description = described.Descriptions.FirstOrDefault(d => d.Text == text);
@@ -595,7 +665,7 @@ public sealed partial class SqlRecordMapperGenerator {
             return new ResolvedStatement(text, ImmutableArray.Create(strict
                 ? DiagnosticInfo.Create(SurfaceStatementNotChecked, site.Location, surface!.Relation, surface.Owner,
                     "the schema snapshot does not describe it")
-                : DiagnosticInfo.Create(StatementNotDescribed, site.Location)).ToEquatableArray()) { ReadSurface = surface };
+                : DiagnosticInfo.Create(StatementNotDescribed, site.Location)).ToEquatableArray()) { ReadSurface = surface, Query = query };
 
         var diagnostics = new List<DiagnosticInfo>();
         if (description.ErrorCode is not null) {
@@ -613,7 +683,7 @@ public sealed partial class SqlRecordMapperGenerator {
             CheckResult(read, description, snapshot, site.Location, diagnostics);
         }
 
-        return new ResolvedStatement(text, diagnostics.ToImmutableArray().ToEquatableArray()) { ReadSurface = surface };
+        return new ResolvedStatement(text, diagnostics.ToImmutableArray().ToEquatableArray()) { ReadSurface = surface, Query = query };
     }
 
     /// <summary>
