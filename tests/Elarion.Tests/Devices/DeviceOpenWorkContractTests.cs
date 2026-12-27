@@ -370,11 +370,12 @@ public abstract class DeviceOpenWorkContractTests {
 
         caller.Time.Advance(TimeSpan.FromSeconds(30));
         await node.RoundAsync();
-        (await caller.StateAsync(waiting)).Should().Be(DeviceCommandState.Expired);
+        // The clock starts a round of the node's own as well. This one passes over the rows that one is ending.
+        await Eventually(async () => await caller.StateAsync(waiting) == DeviceCommandState.Expired);
         (await caller.StateAsync(sent)).Should().Be(DeviceCommandState.Sent, "its outcome may be on its way");
         caller.Time.Advance(TimeSpan.FromSeconds(30));
         await node.RoundAsync();
-        (await caller.StateAsync(sent)).Should().Be(DeviceCommandState.Expired);
+        await Eventually(async () => await caller.StateAsync(sent) == DeviceCommandState.Expired);
 
         caller.Time.Advance(caller.Services.GetRequiredService<DeviceOptions>().HistoryRetention + TimeSpan.FromHours(1));
         await node.RoundAsync();

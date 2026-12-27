@@ -13,7 +13,8 @@ The plan for [spec 0131](0131-device-updates.md). The decisions and the rejected
 ## Pull requests
 
 1. The seam, the package, the module, the protocol, the client, the vectors and the pages (FR-001 to FR-021, FR-023 to FR-026).
-2. The UI package (FR-022).
+2. The UI package (FR-022), `src/Elarion.Devices.Updates/web`. The module has no client event: a page that reads a running rollout every
+   ten seconds needs none, and a rollout takes hours.
 
 ## The seam
 
