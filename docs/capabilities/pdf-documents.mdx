@@ -345,7 +345,7 @@ blob write. Every exception derives from `TypstException`:
 
 | Exception | Meaning |
 | --- | --- |
-| `TypstCompilationException` | Typst rejected the document because of a template or data defect. `Diagnostics` holds Typst's error output, with file, line, and message. |
+| `TypstCompilationException` | Typst rejected the document: a template or data defect, or content that a [strict PDF standard](#content-that-a-standard-refuses) refuses. `Diagnostics` lists each error with its message, file, line, column and hints. |
 | `TypstPackageNotFoundException` | A package the document imports is not installed, for example because the build did not bundle your package. `Package` names it (`@local/acme-documents:1.0.0`). This is a deployment problem, not a template defect; `RequiredPackages` reports it at startup instead. |
 | `TypstTimeoutException` | The compilation exceeded its timeout, and the process tree was killed. |
 | `TypstUnavailableException` | The executable cannot be started. This is a deployment problem, which the startup check normally catches first. |
@@ -353,9 +353,10 @@ blob write. Every exception derives from `TypstException`:
 
 On .NET 11 the process is also tied to the host: it is started with `KillOnParentExit` (on Windows and Linux, a crashed
 host leaves no Typst process behind) and inherits no handles except its standard ones. When the operating system kills
-Typst, for example for running out of memory, `Diagnostics` names the signal (`SIGKILL`).
+Typst, for example for running out of memory, `Diagnostics` is empty and `Output` names the signal (`SIGKILL`).
 
-The compiler logs the diagnostics. They quote server paths and template internals, so translate the exception into a
+The compiler logs `Output`, everything Typst printed. It names files of the server and can quote the document's data, and so can
+a diagnostic's `Message`. Translate the exception into a
 generic `AppError` where your document service meets the handler, and do not return Typst's text to the caller:
 
 ```csharp
@@ -370,6 +371,60 @@ try {
     return AppError.Internal("The document could not be generated.", code: "document.failed");
 }
 ```
+
+### Content that a standard refuses
+
+PDF/A refuses what a plain PDF prints: an emoji no font has, a picture in CMYK, or a PDF placed as a picture. The template is
+then correct, and the user can change the content. `Violation` says so without a look at Typst's sentences:
+
+```csharp
+catch (TypstCompilationException exception)
+    when (exception.Diagnostics.FirstOrDefault(d => d.Violation is not null)?.Violation is { } violation) {
+    return violation.Kind switch {
+        TypstExportViolationKind.MissingGlyph =>
+            AppError.BusinessRule($"The document cannot print \"{violation.Text}\".", code: "document.character"),
+        TypstExportViolationKind.CmykColor =>
+            AppError.BusinessRule("A picture is in CMYK. Save it in RGB.", code: "document.cmyk"),
+        TypstExportViolationKind.Transparency =>
+            AppError.BusinessRule("A picture is transparent. Save it without transparency.", code: "document.transparency"),
+        TypstExportViolationKind.EmbeddedPdf =>
+            AppError.BusinessRule("A PDF cannot be used as a picture. Use a PNG or JPEG.", code: "document.embedded-pdf"),
+        _ => AppError.Internal("The document could not be archived.", code: "document.failed")
+    };
+}
+```
+
+| `Violation.Kind` | Refused by |
+| --- | --- |
+| `MissingGlyph` | PDF/A and PDF/UA. There is one diagnostic per character, and `Text` holds it. An emoji of several characters is reported as its parts, some of which show nothing by themselves. |
+| `CmykColor` | PDF/A |
+| `Transparency` | PDF/A-1 |
+| `EmbeddedPdf` | PDF/A, and any PDF version older than the embedded file. `Standards` is empty, because Typst names none. |
+| `Other` | Any standard, for example PDF/UA for a missing document title. Usually the template's to fix; `Message` says what. |
+
+`Standards` lists the requested standards that refuse the content. `Violation` is null for every diagnostic of a document that
+does not compile. Typst has no machine-readable output, so Elarion reads its messages and tests every kind against the
+bundled version. With an executable of another version, a message that changed is reported as `Other`, or without a
+violation.
+
+## Count pages and join files
+
+Elarion does not read or change a finished PDF. That needs a PDF library and no Typst, so the application picks the library.
+[PdfPig](https://github.com/UglyToad/PdfPig) (Apache-2.0) does both:
+
+```csharp
+using var document = PdfDocument.Open(pdf.Content);
+var pages = document.NumberOfPages;
+
+PdfMerger.Merge(files, output);   // streams in, one stream out
+```
+
+- **A joined file is no longer PDF/A or PDF/UA.** `PdfMerger` keeps the pages and drops what the standards ask for: the
+  color profile, the metadata, the language and the structure. Bookmarks and attachments are lost too. Archive the single files, and
+  join them only for printing or a download.
+- **Check the licence of another library and of its version.** iText is AGPL, and so is PDFsharp from 6.5.1 on.
+- **To have several documents in one conforming file, compile them as one document**: a main file that includes each template
+  with its data.
 
 ## Configuration
 
@@ -481,8 +536,8 @@ template tree itself is only read.
 With `IgnoreSystemFonts` (the default), the only fonts visible are Typst's embedded fonts (Libertinus Serif, New
 Computer Modern, DejaVu Sans Mono) and the files in `fonts/`. Ship the fonts your templates name in `fonts/`, and check
 that their licenses allow embedding in PDFs. An unknown font family does not fail the compilation. Typst falls back and
-reports a warning, which the compiler logs and exposes as `TypstPdf.Warnings`. Treat such a warning as a defect in
-tests.
+reports a warning, which the compiler logs and lists in `TypstPdf.Warnings`. Treat such a warning as a defect in
+tests: `pdf.Warnings.Should().BeEmpty()`.
 
 ## Third-party Typst packages
 

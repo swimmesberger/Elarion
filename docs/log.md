@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-27
+
+* **Creation**: [ADR-0284](decisions/0284-typst-diagnostics-are-read-from-its-output.md) (proposed) and spec 0136, for Typst's errors as data and the reasons a PDF standard refuses content; the ADR also records why page count and joining stay out of `Elarion.Typst`
+
 ## 2026-12-26
 
 * **Update**: [ADR-0272](decisions/0272-a-host-asks-its-database-before-it-starts-and-for-its-health.md) and [spec 0116](../specs/0116-health-and-a-late-database.md) say that the wait at the start asks before the migrations ran, and as the login on a host that runs as one module: the first version took the role the migrations create for a refusal, so such a host could not start on an empty database
