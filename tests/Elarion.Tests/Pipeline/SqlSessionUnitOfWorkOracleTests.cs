@@ -31,8 +31,14 @@ public abstract class SqlSessionUnitOfWorkOracleTests {
     /// <summary>Registers the database for the session (the provider's <c>AddElarion…</c>).</summary>
     protected abstract void AddDatabase(IServiceCollection services);
 
-    /// <summary>Chooses the EF Core provider over the session's connection.</summary>
-    protected abstract void UseProvider(DbContextOptionsBuilder options, DbConnection connection);
+    /// <summary>
+    /// Chooses the EF Core provider over the session's connection. The execution strategy goes through the provider's
+    /// option: replacing the service instead makes EF Core cache one more internal service provider for the process,
+    /// and it refuses more than twenty.
+    /// </summary>
+    protected abstract void UseProvider(
+        DbContextOptionsBuilder options, DbConnection connection,
+        Func<ExecutionStrategyDependencies, IExecutionStrategy>? executionStrategy = null);
 
     protected abstract void SkipIfUnavailable();
 
@@ -41,11 +47,11 @@ public abstract class SqlSessionUnitOfWorkOracleTests {
         services.AddLogging();
         AddDatabase(services);
         services.AddElarionDbContext<OracleContext>((options, connection) => {
-            UseProvider(options, connection);
+            UseProvider(options, connection,
+                retrying ? dependencies => new RetryingStrategy(dependencies) : null);
             if (counter is not null) options.AddInterceptors(counter);
-            if (retrying) options.ReplaceService<IExecutionStrategyFactory, RetryingStrategyFactory>();
         });
-        services.AddElarionDbContext<OtherOracleContext>(UseProvider);
+        services.AddElarionDbContext<OtherOracleContext>((options, connection) => UseProvider(options, connection));
         return services.BuildServiceProvider();
     }
 
@@ -413,12 +419,6 @@ public abstract class SqlSessionUnitOfWorkOracleTests {
         }
     }
 
-    private sealed class RetryingStrategyFactory(ExecutionStrategyDependencies dependencies) : IExecutionStrategyFactory {
-        public IExecutionStrategy Create() {
-            return new RetryingStrategy(dependencies);
-        }
-    }
-
     private sealed record Command : ICommand;
 
     private sealed class Handler(Func<CancellationToken, Task<Result>> body) : IHandler<Command, Result> {
@@ -471,8 +471,12 @@ public sealed class PostgreSqlSessionUnitOfWorkOracleTests(PostgreSqlSessionOrac
         services.AddElarionPostgreSql(fixture.ConnectionString);
     }
 
-    protected override void UseProvider(DbContextOptionsBuilder options, DbConnection connection) {
-        options.UseNpgsql(connection);
+    protected override void UseProvider(
+        DbContextOptionsBuilder options, DbConnection connection,
+        Func<ExecutionStrategyDependencies, IExecutionStrategy>? executionStrategy = null) {
+        options.UseNpgsql(connection, provider => {
+            if (executionStrategy is not null) provider.ExecutionStrategy(executionStrategy);
+        });
     }
 
     protected override void SkipIfUnavailable() {
@@ -531,8 +535,12 @@ public sealed class SqliteSessionUnitOfWorkOracleTests : SqlSessionUnitOfWorkOra
         services.AddElarionSqlite(ConnectionString);
     }
 
-    protected override void UseProvider(DbContextOptionsBuilder options, DbConnection connection) {
-        options.UseSqlite(connection);
+    protected override void UseProvider(
+        DbContextOptionsBuilder options, DbConnection connection,
+        Func<ExecutionStrategyDependencies, IExecutionStrategy>? executionStrategy = null) {
+        options.UseSqlite(connection, provider => {
+            if (executionStrategy is not null) provider.ExecutionStrategy(executionStrategy);
+        });
     }
 
     protected override void SkipIfUnavailable() {
