@@ -179,9 +179,12 @@ When the host starts, as its first hosted service and before any other touches i
 - a web host that serves HTTP and never called `app.MapElarion()`;
 - devices on PostgreSQL that may have [device keys](/docs/capabilities/devices#device-keys) (`AllowDeviceKeys`), without an
   `IColumnProtector` to encrypt the keys with;
+- a host that references `Elarion.DataProtection.PostgreSql`, outside Development, without a
+  [master key](/docs/capabilities/key-ring#what-the-start-refuses), with a damaged one, or on SQLite;
 - any other gap a package's start check finds.
 
-Only then does a host on PostgreSQL [wait for its database](#a-database-that-comes-up-later).
+Only then does a host on PostgreSQL [wait for its database](#a-database-that-comes-up-later). After its migrations, a host
+with the key ring in the database loads it, and stops when an entry does not open.
 
 Three rules hold for every default, and the checks enforce them:
 

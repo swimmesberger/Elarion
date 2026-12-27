@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0100: the key ring in the database"
 description: "A database dump, one master key and the server's roles restore an application with every secret it stored; a wrong or missing master key stops the host instead of losing the secrets silently; the master key can be changed while the application runs; an existing key ring is taken over."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-23T18:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0100: the key ring in the database
 
@@ -235,7 +235,7 @@ Terms: [Key ring, Master key, Master key id](../GLOSSARY.md). The design and the
 
 ## Decisions
 
-To confirm with the approval of this spec. Each has its reasons in the ADR.
+Confirmed with the approval on 2026-12-27. Each has its reasons in the ADR.
 
 - Referencing the package moves the key ring; there is no call to make.
 - Only a generated master key is accepted, not one from `openssl` or a vault's generator.

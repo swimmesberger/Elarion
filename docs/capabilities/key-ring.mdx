@@ -1,0 +1,175 @@
+---
+title: Key Ring
+description: Keep the Data Protection key ring in the application's PostgreSQL, encrypted under one master key, so that a database dump and that key restore secret settings, protected columns and sign-ins, and a missing or wrong key stops the host instead of losing them.
+icon: KeyRound
+---
+
+ASP.NET Core Data Protection encrypts an application's [secret settings](/docs/concepts/settings#secrets), its
+[protected columns](/docs/capabilities/protected-columns), its Web Push key pair and its sign-in cookies with a **key
+ring**. By default that rests in a directory, so a backup of the database alone restores none of them.
+
+`Elarion.DataProtection.PostgreSql` keeps the key ring in the application's own database, every entry encrypted under one
+**master key** that stays outside. The dump, the master key and the server's roles then restore the application. The dump
+alone opens no secret.
+
+## Set it up
+
+```bash
+dotnet add package Elarion.DataProtection.PostgreSql
+dotnet run -- key-ring new-master-key
+# elmk1_…
+```
+
+Store the master key in a password manager, apart from the database's backups, and give it to the host as configuration:
+
+```bash
+Elarion__KeyRing__MasterKey=elmk1_…
+```
+
+A host composed with `AddElarion` that names PostgreSQL needs no line of code: referencing the package moves the key ring.
+The host runs its [migrations](/docs/capabilities/migrations), which create the table `elarion_key_ring` in a stream of its
+own, `Elarion.DataProtection`. The command that makes a master key needs `builder.RunElarionCommandAsync(args)` in the host
+([commands](/docs/reference/commands)), and neither a database nor a configuration.
+
+A host without `AddElarion`, or one that takes the master key from a vault, makes one call:
+
+```csharp
+builder.Services.AddElarionMigrations();
+builder.Services.AddElarionPostgreSql(connectionString);
+builder.Services.AddElarionPostgreSqlKeyRing(builder.Configuration, options => options.MasterKey = vault.MasterKey);
+```
+
+Configuration wins over code, so an operator changes the master key without a release.
+
+<Callout type="warn">
+**A lost master key loses every secret**, with no way back. Whoever has the master key *and* a copy of the database reads
+all of them.
+</Callout>
+
+The host accepts only what the command made. A password, or the output of another generator, is refused with the command to
+run; a master key that lost or changed a character is called damaged, not wrong.
+
+## What the start refuses
+
+Outside Development, the host stops before it takes a request when
+
+- the master key is missing, is none, or is damaged;
+- an entry of the key ring does not open with the master keys the host holds. The message names their **ids** and the ids
+  the entries were encrypted under, never a key;
+- an entry was changed, or copied from another place;
+- a newer version of Elarion wrote an entry in a form this one does not know;
+- the table is missing, because the migrations did not run;
+- the application name is another than the one the key ring was used with.
+
+Nothing is written in any of these cases, neither at start nor by a node that is running: with the right master key the host
+reads everything again. Without the package, Data Protection makes a new key when no old one opens, and the old secrets fail
+one by one.
+
+A host logs a warning when it makes the first key of a database. In a new application that is expected; in a restored one it
+means that the key ring was not in the dump.
+
+### In Development
+
+Without a master key, a host in Development starts, and its key ring stays on the machine, where Data Protection keeps it.
+When the database holds a key ring, for example in a copy of production, a warning says that its secrets cannot be read. With
+a master key, Development behaves like every other environment.
+
+A developer who sets a master key later starts with a new key ring: what the development database protected before no longer
+opens. To keep it, name the old directory with `PersistKeysToFileSystem` for the first start, which
+[takes it over](#move-an-existing-key-ring-in).
+
+## Restore
+
+1. Restore the dump on a server with the same roles.
+2. Check the master key before anything starts:
+
+   ```bash
+   dotnet run -- key-ring check
+   # Application name: Elarion.DataProtection.PostgreSql
+   # Master key:       9f2c61d0a3b84e17
+   #   opens          key-0193f3a0-…  stored 2026-11-02, active 2026-11-02 to 2027-01-31, under 9f2c61d0a3b84e17
+   # The one entry opens.
+   ```
+
+3. Start the application, in whatever directory.
+
+`check` changes nothing. It exits with 0 when every entry opens, with 1 when one does not, and with 2 when it could not
+look, because the database does not answer or no master key is set. `--json` writes the same as one document.
+
+## Change the master key
+
+Every entry can be there once per master key, so nodes change over one by one while the others keep running:
+
+1. Make a new master key. Deploy with the new one as `Elarion:KeyRing:MasterKey` and the old one as
+   `Elarion:KeyRing:PreviousMasterKey`. The first node that starts adds a copy of every entry under the new key, and new
+   entries are written under both. Nodes that hold only the old key go on working, and you can still go back to it.
+2. Once **every** node holds both, deploy without the previous one.
+3. Once every node runs with the new one alone, delete the old copies:
+
+   ```bash
+   dotnet run -- key-ring retire-master-key
+   ```
+
+   It refuses, and deletes nothing, when an entry has no copy under the new master key.
+
+Until step 3 the old master key still opens the database, and `key-ring check` says so. It opens older backups forever: keep
+it as long as you keep those.
+
+## When a key leaked
+
+A new master key does not help against somebody who has the old one and a copy of the database: they have the keys in that
+copy. Do this instead, in this order:
+
+1. [Change the master key](#change-the-master-key).
+2. `dotnet run -- key-ring revoke-keys --force` revokes every key and makes a new one.
+3. **Restart every node.** A running one goes on with the old keys for up to 24 hours. Everybody has to sign in again.
+4. Protect the stored secrets again. Secret settings do this at the next start; for a protected column see
+   [key rotation](/docs/capabilities/protected-columns#key-rotation).
+5. Replace the secrets themselves where they were issued.
+
+## Move an existing key ring in
+
+Add the package and the master key, and leave the old configuration in place for one release:
+
+```csharp
+builder.Services.AddDataProtection()
+    .SetApplicationName("Shop")
+    .PersistKeysToFileSystem(new DirectoryInfo("/var/keys"));   // stays for one release
+```
+
+At start the host reads the old key ring, decrypts what `ProtectKeysWith…` encrypted, and adds every entry the database does
+not have. This works for a directory, for `PersistKeysToDbContext` and for every other place. The old place is not changed,
+and new keys go to the database. Remove `PersistKeysTo…` and `ProtectKeysWith…` in the next release, and **keep
+`SetApplicationName`**.
+
+An entry that cannot be decrypted stops the start and is named.
+
+### The application name
+
+What Data Protection encrypts opens only under the application name it was encrypted with. Without `SetApplicationName` that
+is the directory the application runs in, which is why a key ring alone often does not survive a move.
+
+With this package a host that sets no name uses a fixed one, so the directory no longer matters. A host whose old key ring
+was used without a name is stopped once, with the line to add:
+
+```text
+Set it: builder.Services.AddDataProtection().SetApplicationName("/srv/app/")
+```
+
+Only a key ring the host configured is taken over. One that Data Protection placed by itself, in the home directory of the
+account, is not; name its directory with `PersistKeysToFileSystem` to take it over.
+
+## Limits
+
+- **PostgreSQL only.** On SQLite, a host outside Development that references the package refuses to start. Keep the key files
+  beside the database file with `PersistKeysToFileSystem`, and back up both.
+- Under a [store per tenant](/docs/capabilities/tenant-stores), the key ring is in the tenant catalog. A tenant's exported
+  database opens only in an installation with that catalog's key ring.
+- The signing key of a [sealed audit trail](/docs/concepts/auditing) is a secret of its own and stays outside the database.
+- Whoever can write the table can delete a key or a revocation, or put back an older copy. They cannot add an entry of their
+  own.
+- Do not log the category `Microsoft.AspNetCore.DataProtection` at trace level: Data Protection writes an entry it cannot
+  process there, decrypted.
+
+The design and the rejected alternatives are in
+[ADR-0261](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0261-the-key-ring-lives-in-the-database-under-one-master-key.md).
