@@ -11,6 +11,8 @@ status: stable
 - Date: 2026-07-13
 - Amended by: [ADR-0268](0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md)
   (the neutral sink also closes, with a reason and a deadline)
+- Amended by: [ADR-0282](0282-a-client-call-reaches-a-connection-on-any-node-and-is-never-kept.md)
+  (a client is asked from any node, without a home; the registry and the sink stay node-local)
 - Related: [ADR-0044](0044-streaming-requests-and-responses.md) (pre-decided: bidirectional arrives as a
   whole transport over the dispatch seam, never grown default complexity),
   [ADR-0043](0043-client-events.md) (server→client facts; SignalR rejected as the *default*),

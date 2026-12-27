@@ -42,6 +42,7 @@ public sealed class DeviceKeyProtectionStartTests {
     [InlineData("Development")]
     public async Task AHostWithoutAddElarion_WithoutAProtector_RefusesToStart(string environment) {
         var builder = Builder(environment);
+        builder.Services.AddElarionPostgreSql("Host=127.0.0.1;Port=1;Timeout=1");
         builder.Services.AddElarionPostgreSqlDevices(static options => options.AllowDeviceKeys = true);
 
         using var host = builder.Build();
@@ -79,6 +80,7 @@ public sealed class DeviceKeyProtectionStartTests {
             DevicesPackageDefaults.Register(elarion);
             DataProtectionPackageDefaults.Register(elarion);
         });
+        builder.Services.AddElarionPostgreSql("Host=127.0.0.1;Port=1;Timeout=1");
         builder.Services.AddElarionPostgreSqlDevices(static options => options.AllowDeviceKeys = true);
         builder.Services.AddElarionColumnProtection();
 

@@ -530,6 +530,14 @@ The declaration of a [device kind](/docs/capabilities/devices#declare-a-kind) (`
 | ELDEV001 | Error | A `[DeviceKind]` cannot be used: its name is not 1 to 64 lowercase letters, digits, `-` and `.` starting with a letter, or is used by another class of the project; its `OfflineAfter` is no duration or is outside one minute to 90 days; the class does not implement `IDeviceKind<TStatus>` exactly once; its `IConfiguredBy<TSource>` names a class that does not implement `IDeviceConfigurationSource<TConfiguration>` once or cannot be created; or it stands in no module, so nothing would register it. The message says which. | Change what the message names. |
 | ELDEV002 | Error | A `[DeviceCommand]` cannot be used: its name does not have the form of a kind's name, or another type of the project declares it for the same kind; `Expires` or `RunsFor` is no duration or is outside one second to 30 days; the type is abstract, generic or private, or does not implement `IDeviceCommand<TKind>` for exactly one class marked `[DeviceKind]`; or it stands in no module. The message says which. | Change what the message names. |
 
+## ELCALL — Client calls
+
+The declaration of a [client call](/docs/capabilities/connections#ask-a-client-and-wait-for-its-answer).
+
+| Id | Severity | Meaning | Fix |
+| --- | --- | --- | --- |
+| ELCALL001 | Error | A `[ClientCall]` cannot be used: its name is not 1 to 64 lowercase letters, digits, `-` and `.` starting with a letter, begins with `device.` or `devices.`, or is used by another type of the project; its `Timeout` is no duration or is outside one to 60 seconds; the type is abstract, generic or private, or does not implement `IClientCall<TResult>` exactly once with a type the registration can name; or it stands in no module. The message says which. | Change what the message names. |
+
 ## ELCEV — Client events
 
 Generated client-event topic registration for `IClientEvent` contracts. See

@@ -58,7 +58,8 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
         var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
         applied.Select(result => (result.Step.Stream, result.Step.Version, result.Outcome))
-            .Should().Equal(("Elarion.Devices", "1", MigrationOutcome.Applied),
+            .Should().Equal(("Elarion.Connections", "1", MigrationOutcome.Applied),
+                ("Elarion.Devices", "1", MigrationOutcome.Applied),
                 ("Elarion.Devices", "2", MigrationOutcome.Applied),
                 ("Elarion.Devices", "3", MigrationOutcome.Applied),
                 ("Elarion.Devices", "4", MigrationOutcome.Applied),
@@ -119,7 +120,7 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
         }
 
         await using var host = BuildHost(connectionString);
-        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(6);
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(7);
 
         // No second copy of an index the EF Core model created, and the one version 3 adds.
         (await ScalarAsync<long>(connectionString,
@@ -290,6 +291,6 @@ public sealed class SqliteDeviceMigrationStreamTests(SqliteMigrationsFixture fix
 
         var failure = await migrate.Should().ThrowAsync<MigrationExecutionException>();
         failure.Which.InnerException.Should().BeOfType<NotSupportedException>()
-            .Which.Message.Should().StartWith("The Elarion device store").And.Contain("PostgreSQL");
+            .Which.Message.Should().StartWith("The Elarion client call relay").And.Contain("Elarion.Devices").And.Contain("PostgreSQL");
     }
 }

@@ -44,6 +44,9 @@ public sealed class DeviceClientOptions {
     internal Dictionary<string, Func<JsonElement, CancellationToken, ValueTask<JsonElement?>>> Commands { get; } =
         new(StringComparer.Ordinal);
 
+    internal Dictionary<string, Func<JsonElement, CancellationToken, ValueTask<JsonElement?>>> Calls { get; } =
+        new(StringComparer.Ordinal);
+
     internal Func<JsonElement>? Status { get; private set; }
 
     internal DeviceClientSoftware? Software { get; private set; }
@@ -76,6 +79,28 @@ public sealed class DeviceClientOptions {
         Func<TArguments, CancellationToken, ValueTask> run) {
         Commands[name] = async (json, cancellationToken) => {
             await run(Read(json, arguments), cancellationToken).ConfigureAwait(false);
+            return null;
+        };
+        return this;
+    }
+
+    /// <summary>
+    /// Sets what answers the client call <paramref name="name"/>, a question somebody at the server waits for. It is asked over a
+    /// link only, also while a command runs, so <paramref name="answer"/> shares nothing with one unguarded. What it throws is the
+    /// error the caller reads. It is cancelled when the link ends.
+    /// </summary>
+    public DeviceClientOptions OnCall<TArguments, TResult>(string name, JsonTypeInfo<TArguments> arguments,
+        JsonTypeInfo<TResult> result, Func<TArguments, CancellationToken, ValueTask<TResult>> answer) {
+        Calls[name] = async (json, cancellationToken) => JsonSerializer.SerializeToElement(
+            await answer(Read(json, arguments), cancellationToken).ConfigureAwait(false), result);
+        return this;
+    }
+
+    /// <summary>Sets what does the client call <paramref name="name"/>, which answers only that it was done.</summary>
+    public DeviceClientOptions OnCall<TArguments>(string name, JsonTypeInfo<TArguments> arguments,
+        Func<TArguments, CancellationToken, ValueTask> answer) {
+        Calls[name] = async (json, cancellationToken) => {
+            await answer(Read(json, arguments), cancellationToken).ConfigureAwait(false);
             return null;
         };
         return this;

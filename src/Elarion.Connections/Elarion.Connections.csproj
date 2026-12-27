@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Bidirectional client-connection kernel for Elarion: the node-local connection registry with lifecycle observer dispatch, and the client-events bridge that makes any connection adapter a peer delivery leg of SSE — transport-neutral by design (ADR-0053).</Description>
+    <Description>Bidirectional client-connection kernel for Elarion: the node-local connection registry with lifecycle observer dispatch, the client-events bridge that makes any connection adapter a peer delivery leg of SSE, and client calls that ask one connected client and wait for its answer — transport-neutral by design (ADR-0053, ADR-0282).</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 

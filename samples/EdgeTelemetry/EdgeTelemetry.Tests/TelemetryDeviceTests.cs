@@ -30,7 +30,7 @@ public sealed class TelemetryDeviceTests(TelemetryHost host) {
     }
 
     [Fact]
-    public async Task ADevice_PairsSendsReadingsTakesItsIntervalAndBlinks_OverOneLink() {
+    public async Task ADevice_PairsSendsReadingsTakesItsIntervalBlinksAndAnswers_OverOneLink() {
         using var client = await StartAsync();
         var registered = await host.RegisterAsync(client,
             new RegisterDevice.Command { Name = "Roof", Place = "North", IntervalSeconds = 60 }, Ct);
@@ -44,7 +44,9 @@ public sealed class TelemetryDeviceTests(TelemetryHost host) {
             .OnCommand("identify", TelemetryHost.Json<Identify>(), (identify, _) => {
                 blinks.Enqueue(identify.Seconds);
                 return ValueTask.CompletedTask;
-            }));
+            })
+            .OnCall("sensor.read", TelemetryHost.Json<ReadSensor>(), TelemetryHost.Json<SensorStatus>(),
+                static (_, _) => ValueTask.FromResult(new SensorStatus(-48, 1024))));
         (await device.PairAsync(registered.Code, cancellationToken: Ct)).Value.Should().Be(registered.DeviceId);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var running = device.RunAsync(stop.Token);
@@ -72,12 +74,21 @@ public sealed class TelemetryDeviceTests(TelemetryHost host) {
         identify.StatusCode.Should().Be(HttpStatusCode.OK);
         await Eventually(() => Task.FromResult(blinks.Contains(3)));
 
+        var now = $"/devices/{registered.DeviceId}/now";
+        (await client.GetFromJsonAsync(now, TelemetryHost.Json<SensorStatus>(), Ct)).Should().Be(new SensorStatus(-48, 1024));
+
         await stop.CancelAsync();
         try {
             await running;
         }
         catch (OperationCanceledException) {
         }
+
+        await Eventually(async () => {
+            using var away = await client.GetAsync(now, Ct);
+            return away.StatusCode == HttpStatusCode.Conflict
+                   && (await away.Content.ReadAsStringAsync(Ct)).Contains("client.not_connected", StringComparison.Ordinal);
+        });
     }
 
     // How long a device may be silent is Elarion's to watch; the sample says how long.

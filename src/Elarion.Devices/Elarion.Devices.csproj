@@ -19,6 +19,8 @@
     <!-- The module declares the client event devices.changed (spec 0120, FR-039): the generated topic registration calls
          the client-event package, which depends on Abstractions alone. -->
     <ProjectReference Include="..\Elarion.ClientEvents\Elarion.ClientEvents.csproj"/>
+    <!-- A device is asked over its connection, on whichever node it is (spec 0133, FR-015). -->
+    <ProjectReference Include="..\Elarion.Connections.PostgreSql\Elarion.Connections.PostgreSql.csproj"/>
     <!-- The store is written against the SQL session (ADR-0145); its rows are generated [SqlRecord] mappers. -->
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
     <!-- Its tables are a step of the host's migration plan, in a stream of their own (ADR-0143). -->

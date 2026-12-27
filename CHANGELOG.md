@@ -14,6 +14,24 @@ minor releases may include breaking changes.
   `[RequirePermission("costTypes", Verbs.Read, AnyOf = [ElarionPermissions.SupplierInvoices.Read])]` admits a caller who holds
   any one of the permissions, on operations, streams and client events. The schema exports it as `requires.anyOfPermissions`,
   and `canCall` decides it. Use it where a handler checked the second permission by hand. Generate the client again.
+- **Ask one connected client and wait for its answer** (`Elarion.Connections`, spec 0133, ADR-0282). `[ClientCall("mower.scan")]`
+  on a record that implements `IClientCall<TResult>` declares a client call, and `IClientCalls.CallAsync` asks a connection, or one
+  connection of a principal, with it. The call is sent at most once and never kept, ends within its time, and fails with a code
+  that says whether the client can have done something. Every codec that implements `InvokeAsync` carries it; a
+  `ClientCallException` lets one say "not ready", "busy", "unknown" or "failed". `IUnitOfWork.IsOpen` says whether a transaction is
+  open; a client call refuses to run inside one.
+- **Client calls across nodes** (new package `Elarion.Connections.PostgreSql`, ADR-0282). Referenced by a host that names PostgreSQL,
+  it lets `IClientCalls` reach a client on whichever node it is connected to. The call is a short-lived row in the unlogged table
+  `elarion_client_calls`, and there is no directory of connections. A host without `AddElarion` calls
+  `AddElarionPostgreSqlClientCalls()`. `Elarion.Devices` brings the package along, so `AddElarionPostgreSqlDevices()` adds the
+  connection kernel and the migration stream `Elarion.Connections` too: one more table with the next migration.
+- **Ask a device and wait for its answer** (`Elarion.Devices`, `Elarion.Devices.AspNetCore`, `Elarion.Devices.Client`, spec 0133).
+  `IDeviceCalls.CallAsync(deviceId, call)` makes a client call to a device the caller sees, for a question that somebody waits
+  for; a command stays the way to have something done later as well. The device protocol carries it as a JSON-RPC request of the
+  server with an `id`, one at a time per device, and `DeviceClientOptions.OnCall` answers it. The subprotocol stays
+  `elarion.device.v1`. Firmware that knows no calls works as before; give it the one new rule, to answer a request it does not
+  know with the error `-32601`, and the caller learns that at once instead of waiting. `AddElarionInMemoryDevices()` now adds
+  the connection kernel too.
 - **A cache header on `ElarionFile`** (`Elarion.Abstractions`, `Elarion.AspNetCore`, spec 0135, ADR-0285): `CacheControl`, as on
   `ElarionStreamedFile`, so a handler says `private, no-store` for a file that is one person's own and the host sets no header
   for it. `ElarionFile` is a record now: `await pdf.ToElarionFileAsync(name, ct) with { CacheControl = "private, no-store" }`.

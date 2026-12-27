@@ -256,6 +256,8 @@ device_pid=$!
 pids+=("$device_pid")
 for _ in $(seq 1 100); do grep -q waters "$work/device.log" && break; sleep 0.1; done
 equal "the settings over the link" "waters 90 seconds" "$(cat "$work/device.log")"
+call 200 GET "/devices/level?id=$linked_id" "${person[@]}"
+equal "the call over the link" '{"amount":12.5,"unit":"litres"}' "$(jq -c . "$work/body")"
 call 200 POST /devices/water "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$linked_id" '{id: $id, seconds: 45}')"
 watering=$(jq -r . "$work/body")
 for _ in $(seq 1 100); do

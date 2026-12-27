@@ -5,8 +5,9 @@ using Elarion.DeviceProtocol;
 
 namespace Elarion.Devices.Client;
 
-/// <summary>One open link: requests that wait for their answers, and what the server says by itself.</summary>
-internal sealed class DeviceClientLink(WebSocket socket, TimeProvider time, Action<string, JsonElement> told) : IDisposable {
+/// <summary>One open link: requests that wait for their answers, and what the server says and asks by itself.</summary>
+internal sealed class DeviceClientLink(WebSocket socket, TimeProvider time, Action<string, JsonElement> told,
+    Action<DeviceClientLink, JsonElement, string, JsonElement> asked) : IDisposable {
     // A server that takes longer has lost the link without either side knowing.
     private static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(30);
 
@@ -25,17 +26,7 @@ internal sealed class DeviceClientLink(WebSocket socket, TimeProvider time, Acti
         _asked[id] = answer;
         try {
             if (_ended) throw Lost();
-            await _sending.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try {
-                await socket.SendAsync(write(id), WebSocketMessageType.Text, true, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (IsLost(ex, cancellationToken)) {
-                throw Lost(ex);
-            }
-            finally {
-                _sending.Release();
-            }
-
+            await SendAsync(write(id), cancellationToken).ConfigureAwait(false);
             return await answer.Task.WaitAsync(AnswerTimeout, time, cancellationToken).ConfigureAwait(false);
         }
         catch (TimeoutException ex) {
@@ -44,6 +35,20 @@ internal sealed class DeviceClientLink(WebSocket socket, TimeProvider time, Acti
         }
         finally {
             _asked.TryRemove(id, out _);
+        }
+    }
+
+    /// <summary>Sends a message that has no answer, such as the answer to a call.</summary>
+    public async Task SendAsync(byte[] message, CancellationToken cancellationToken) {
+        await _sending.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try {
+            await socket.SendAsync(message, WebSocketMessageType.Text, true, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsLost(ex, cancellationToken)) {
+            throw Lost(ex);
+        }
+        finally {
+            _sending.Release();
         }
     }
 
@@ -106,7 +111,9 @@ internal sealed class DeviceClientLink(WebSocket socket, TimeProvider time, Acti
 
         if (message.ValueKind != JsonValueKind.Object) return;
         if (message.TryGetProperty("method", out var method) && method.ValueKind == JsonValueKind.String) {
-            if (message.TryGetProperty("params", out var parameters)) told(method.GetString()!, parameters);
+            var hasParameters = message.TryGetProperty("params", out var parameters);
+            if (message.TryGetProperty("id", out var call)) asked(this, call, method.GetString()!, parameters);
+            else if (hasParameters) told(method.GetString()!, parameters);
         }
         else if (message.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out var number)
                  && _asked.TryGetValue(number, out var answer))

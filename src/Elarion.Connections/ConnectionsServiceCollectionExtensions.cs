@@ -1,19 +1,21 @@
 using Elarion.Abstractions.Connections;
 using Elarion.Connections;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 
 // A registration extension lives in the namespace of the type it extends (ADR-0189).
 // ReSharper disable once CheckNamespace
 namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>Registers the connection kernel: the node-local registry and the client-events bridge.</summary>
+/// <summary>Registers the connection kernel: the node-local registry, the client-events bridge and client calls.</summary>
 public static class ConnectionsServiceCollectionExtensions {
     /// <summary>
     /// Adds the connection kernel services (idempotent; later <paramref name="configure"/> delegates
     /// compose onto the same <see cref="ElarionConnectionsOptions"/> instance). Adapters resolve
     /// <see cref="IClientConnectionRegistry"/> to report lifecycle edges and
     /// <see cref="ClientConnectionEventBridge"/> to serve client-event subscriptions; hosts add their own
-    /// <see cref="IClientConnectionObserver"/>s with <c>TryAddEnumerable</c>. Client-event bridging
+    /// <see cref="IClientConnectionObserver"/>s with <c>TryAddEnumerable</c>. <see cref="IClientCalls"/> asks a connected
+    /// client. Client-event bridging
     /// additionally requires <c>AddElarionClientEvents</c>.
     /// </summary>
     /// <param name="services">The service collection.</param>
@@ -65,6 +67,19 @@ public static class ConnectionsServiceCollectionExtensions {
         services.TryAddSingleton<ClientConnectionEventBridge>();
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IClientConnectionObserver, ClientConnectionEventBridgeObserver>());
+        AddClientCalls(services);
         return services;
+    }
+
+    private static void AddClientCalls(IServiceCollection services) {
+        services.AddElarionJson();
+        services.TryAddSingleton<ClientCallCatalog>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, ClientCallCatalog>(
+            static provider => provider.GetRequiredService<ClientCallCatalog>()));
+        services.TryAddSingleton<ClientCallDelivery>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IClientConnectionObserver, ClientCallDelivery>(
+            static provider => provider.GetRequiredService<ClientCallDelivery>()));
+        services.TryAddSingleton<IClientCallReceiver>(static provider => provider.GetRequiredService<ClientCallDelivery>());
+        services.TryAddScoped<IClientCalls, ClientCalls>();
     }
 }

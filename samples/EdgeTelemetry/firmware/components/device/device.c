@@ -43,6 +43,7 @@ void device_free(device_t *device) {
     cJSON_Delete(device->entries);
     cJSON_Delete(device->entries_said);
     cJSON_Delete(device->call_params);
+    free(device->answer);
     memset(device, 0, sizeof *device);
 }
 
@@ -75,6 +76,8 @@ void device_disconnected(device_t *device) {
     device->connected = device->greeted = false;
     device->awaited = 0;
     device->sending = NOTHING;
+    free(device->answer);  // whoever asked knows that the link is gone
+    device->answer = NULL;
     say_again(device);
     if (sending == CALL) end_call(device, CALL_LATER, NULL);
 }
@@ -128,6 +131,11 @@ static void add_facts(const device_facts_t *facts, int64_t uptime_seconds, cJSON
 }
 
 char *device_next(device_t *device, int64_t uptime_seconds) {
+    if (device->answer != NULL) {
+        char *answer = device->answer;
+        device->answer = NULL;
+        return answer;
+    }
     if (!device->connected || device->awaited != 0) return NULL;
     if (device->greeted && device->to_say == 0 && device->call_params == NULL) return NULL;
 
@@ -249,6 +257,27 @@ static void run(device_t *device, const cJSON *command) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
+// Questions of the server
+
+static void answer(device_t *device, const cJSON *id, const char *name, const cJSON *arguments) {
+    device_answer_t given = device->actions.answer(device->actions.context, name, arguments);
+    cJSON *message = cJSON_CreateObject();
+    cJSON_AddStringToObject(message, "jsonrpc", "2.0");
+    cJSON_AddItemToObject(message, "id", cJSON_Duplicate(id, true));
+    if (given.is_unknown || given.error != NULL) {
+        cJSON *error = cJSON_AddObjectToObject(message, "error");
+        cJSON_AddNumberToObject(error, "code", given.is_unknown ? -32601 : -32000);
+        cJSON_AddStringToObject(error, "message", given.error != NULL ? given.error : "The question is not known.");
+        cJSON_Delete(given.result);
+    }
+    else cJSON_AddItemToObject(message, "result", given.result != NULL ? given.result : cJSON_CreateNull());
+    // The server asks again only when it does not wait for the last answer any more.
+    free(device->answer);
+    device->answer = cJSON_PrintUnformatted(message);
+    cJSON_Delete(message);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
 // New firmware
 
 void device_update_failed(device_t *device, const char *error) {
@@ -324,7 +353,9 @@ static bool heard_error(device_t *device, int sending, const cJSON *error) {
 static bool heard(device_t *device, const cJSON *message) {
     const char *method = text_of(message, "method");
     if (method != NULL) {
-        if (strcmp(method, "device.configure") == 0) configure(device, member(message, "params"));
+        const cJSON *id = member(message, "id");
+        if (id != NULL) answer(device, id, method, member(message, "params"));
+        else if (strcmp(method, "device.configure") == 0) configure(device, member(message, "params"));
         else if (strcmp(method, "device.command") == 0) run(device, member(message, "params"));
         return true;  // others belong to a newer protocol
     }

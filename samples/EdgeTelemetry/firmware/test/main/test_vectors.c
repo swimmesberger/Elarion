@@ -14,6 +14,7 @@ static const char *const left_out[] = {
     "fields the server does not know are ignored",   // it sends none
     "replace the token",                             // it does not; pairing again gives it a new one
     "pair with a wrong code",                        // it always sends a token, the vector none; test_device.c has the answer
+    "an answer nobody waits for any more",           // it answers only what it was asked
     NULL,
 };
 
@@ -42,6 +43,15 @@ static command_outcome_t run(void *context, const char *name, const cJSON *argum
         return (command_outcome_t){.state = COMMAND_FAILED, .error = "stuck"};
     begun = name;
     return (command_outcome_t){.state = COMMAND_RUNNING};
+}
+
+static device_answer_t answer(void *context, const char *name, const cJSON *arguments) {
+    (void)context;
+    if (strcmp(name, "valve.read") != 0) return (device_answer_t){.is_unknown = true};
+    if (cJSON_GetObjectItem(arguments, "samples")->valueint == 100) return (device_answer_t){.error = "The sensor is broken."};
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddNumberToObject(result, "percent", 40);
+    return (device_answer_t){.result = result};
 }
 
 static void update(void *context, const char *id, const release_t *release) {
@@ -113,7 +123,8 @@ static const char *text_or(const cJSON *object, const char *name, const char *ot
 
 static void receive(const cJSON *message, int64_t id) {
     cJSON *answer = filled(message);
-    if (cJSON_HasObjectItem(answer, "id")) cJSON_ReplaceItemInObject(answer, "id", cJSON_CreateNumber((double)id));
+    bool is_question = cJSON_HasObjectItem(answer, "method");  // its id is the server's
+    if (!is_question && cJSON_HasObjectItem(answer, "id")) cJSON_ReplaceItemInObject(answer, "id", cJSON_CreateNumber((double)id));
     char *text = cJSON_PrintUnformatted(answer);
     device_received(&device, text, strlen(text));
     free(text);
@@ -142,7 +153,8 @@ static void play(const cJSON *vector, const char *const *keys) {
         .restart_reason = text_or(hello, "restartReason", "power-on"),
     };
     const device_actions_t actions = {
-        .remember = remember, .heard = heard, .configure = configure, .run = run, .update = update, .called = called,
+        .remember = remember, .heard = heard, .configure = configure, .run = run, .answer = answer, .update = update,
+        .called = called,
     };
     device_memory_t memory = {.id = "north-3", .token = TOKEN};
     const cJSON *configuration = cJSON_GetObjectItem(hello, "configuration");
@@ -190,8 +202,10 @@ static void play(const cJSON *vector, const char *const *keys) {
         if (text == NULL) break;
         cJSON *said = cJSON_Parse(text);
         cJSON *expected = filled(message);
-        cJSON_DeleteItemFromObject(expected, "id");
-        id = (int64_t)cJSON_GetNumberValue(cJSON_GetObjectItem(said, "id"));
+        if (cJSON_HasObjectItem(expected, "method")) {  // its id is the device's own
+            cJSON_DeleteItemFromObject(expected, "id");
+            id = (int64_t)cJSON_GetNumberValue(cJSON_GetObjectItem(said, "id"));
+        }
         bool as_expected = says(expected, said);
         CHECK(as_expected);
         if (!as_expected) printf("  the device said %s\n", text);

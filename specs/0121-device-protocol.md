@@ -210,7 +210,7 @@ Existing hosts:
 ## Out of scope
 
 - A live call that waits for the device's answer while a person watches. It exists for an application's own protocol
-  (`IClientConnectionSink.InvokeAsync`) and comes to the device protocol when somebody needs it.
+  (`IClientConnectionSink.InvokeAsync`) and comes to the device protocol when somebody needs it: [spec 0133](0133-client-calls.md).
 - Commands without a declaration, and commands to a group of devices.
 - Bytes on the link: photos and firmware use HTTP with the same token.
 - A device key (HMAC) on the device protocol. The protocol asks for TLS.

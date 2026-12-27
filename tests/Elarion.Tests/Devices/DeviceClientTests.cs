@@ -6,8 +6,10 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using AwesomeAssertions;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Connections;
 using Elarion.Devices;
 using Elarion.Devices.Client;
+using Elarion.Tests.Connections.Calls;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -368,12 +370,46 @@ public sealed partial class DeviceClientTests {
         (await stranger.RunAsync(Ct)).Should().Be(DeviceClientEnd.Unknown);
     }
 
+    // Spec 0133, FR-027.
+    [Fact]
+    public async Task ACall_IsAnswered_AlsoWhileACommandRuns_AndAPollIsNoConnection() {
+        await using var host = await DeviceProtocolHost.StartAsync();
+        await using var caller = new DeviceCaller(host.Services);
+        var finish = new TaskCompletionSource();
+        var valve = new Valve { Open = async (_, ct) => {
+            await finish.Task.WaitAsync(ct);
+            return new ValveOpened { Percent = 1 };
+        } };
+        await using var client = new DeviceClient(valve.On(host));
+        var id = await PairAsync(caller, client);
+        await client.PollAsync(Ct);
+        (await CallAsync(new ReadValve(1))).Error.Code.Should().Be(ClientCallErrorCodes.NotConnected);
+
+        await using var run = Running.Start(client);
+        await Eventually(() => client.IsLinked);
+        var command = await caller.SendAsync(id, new OpenValve());
+        await Eventually(async () => await caller.StateAsync(command) == DeviceCommandState.Running);
+
+        (await CallAsync(new ReadValve(3))).Value.Percent.Should().Be(40);
+        var broken = await CallAsync(new ReadValve(100));
+        broken.Error.Code.Should().Be(ClientCallErrorCodes.CallFailed);
+        broken.Error.Message.Should().Be("The sensor is broken.");
+        (await CallAsync(new BlinkLamp())).Error.Code.Should().Be(ClientCallErrorCodes.CallUnsupported);
+        finish.SetResult();
+        await Eventually(async () => await caller.StateAsync(command) == DeviceCommandState.Succeeded);
+
+        async Task<Result<TResult>> CallAsync<TResult>(IClientCall<TResult> call) {
+            return await caller.Services.GetRequiredService<IDeviceCalls>().CallAsync(id, call, cancellationToken: Ct);
+        }
+    }
+
     // FR-039: the client plays the device's side of the vectors it can say.
     [Fact]
     public async Task TheClient_SaysWhatTheVectorsSay() {
         var played = 0;
         foreach (var vector in DeviceVectors.Load()) {
-            if (vector.Name.Contains("batch")) continue;
+            // It says neither.
+            if (vector.Name.Contains("batch") || vector.Name.Contains("nobody waits")) continue;
             var server = new VectorServer(vector);
             var valve = new Valve();
             await using var client = new DeviceClient(valve.On(server));
@@ -455,6 +491,8 @@ public sealed partial class DeviceClientTests {
 
         public Func<OpenValve, CancellationToken, ValueTask<ValveOpened>>? Open { get; init; }
 
+        public Func<ReadValve, CancellationToken, ValueTask<ValveReading>>? ReadNow { get; init; }
+
         public Action<Exception>? Problem { get; init; }
 
         public Action<string>? Applying { get; init; }
@@ -514,7 +552,11 @@ public sealed partial class DeviceClientTests {
                         return command.Percent == 100
                             ? throw new InvalidOperationException("stuck")
                             : new ValveOpened { Percent = command.Percent - 1 };
-                    }));
+                    }))
+                .OnCall("valve.read", DeviceTestJsonContext.Default.ReadValve, DeviceTestJsonContext.Default.ValveReading,
+                    ReadNow ?? (static (call, _) => call.Samples == 100
+                        ? throw new InvalidOperationException("The sensor is broken.")
+                        : ValueTask.FromResult(new ValveReading(40))));
         }
 
         [GeneratedRegex(@"\d{3}")]

@@ -2,7 +2,7 @@
 
 An ESP32 that is a device of the [EdgeTelemetry sample](../README.md), in C on ESP-IDF 6.1. It measures the strength of its own
 signal and its free memory, so it needs no sensor. It pairs with a code, holds a link, sends its readings, takes its interval from
-the server, blinks when it is told to, and installs releases that you signed.
+the server, blinks when it is told to, says at once what it measures when it is asked, and installs releases that you signed.
 
 It is an example to read and to copy from, for whoever writes firmware against the
 [device protocol](https://elarion.wimmesberger.dev/docs/reference/device-protocol). Elarion does not publish it as a component and
@@ -16,7 +16,7 @@ fails. The emulator has no radio, and its server has no certificate. WLAN, TLS, 
 
 | Section of the protocol page | Here |
 | --- | --- |
-| The messages, `hello`, reports, configuration, commands, calls | `components/device/device.c` |
+| The messages, `hello`, reports, configuration, commands, calls in both directions | `components/device/device.c` |
 | Pairing | `components/device/pairing.c`, and `pair` in `main/main.c` |
 | When to come back, HTTP and close statuses | `components/device/returning.c` |
 | New software: the manifest and its signature | `components/device/release.c` |

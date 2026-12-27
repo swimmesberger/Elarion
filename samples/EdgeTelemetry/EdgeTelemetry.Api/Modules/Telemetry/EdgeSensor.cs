@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Connections;
 using Elarion.Devices;
 using Elarion.Sql;
 
@@ -40,3 +41,10 @@ public sealed class SensorSettingsSource(ISqlSession db) : IDeviceConfigurationS
 /// <summary>Something a device does once: it blinks, so that somebody on a ladder finds it. Of several that wait only the newest counts.</summary>
 [DeviceCommand("identify", Expires = "1m", RunsFor = "10m", Replace = true)]
 public sealed record Identify([property: Range(1, 300)] int Seconds) : IDeviceCommand<EdgeSensor>;
+
+/// <summary>
+/// Asks a device what it measures now, for somebody who waits. Unlike a command it is not stored: a device that is not
+/// connected is not asked.
+/// </summary>
+[ClientCall("sensor.read", Timeout = "5s")]
+public sealed record ReadSensor : IClientCall<SensorStatus>;
