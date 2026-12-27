@@ -186,11 +186,11 @@ internal sealed class JournalSteps(StoreDialect sql, JournalTables tables, Journ
                 var slices = SqlStatement.Empty;
                 for (var slice = 0; slice < JournalHash.Slices; slice++) {
                     if (slice > 0) slices += SqlStatement.Verbatim(", ");
-                    slices += new SqlStatement($"({consumer.Name}, {(short)slice}, {position}, 0, {false}, 0, 0)");
+                    slices += new SqlStatement($"({consumer.Name}, {(short)slice}, {position}, 0, {false}, 0, {false}, 0)");
                 }
 
                 await on.ExecuteAsync(
-                        $"INSERT INTO {tables.S} (consumer, slice, position, version, has_failed, careful, losses) VALUES {slices}", ct)
+                        $"INSERT INTO {tables.S} (consumer, slice, position, version, has_failed, careful, running, losses) VALUES {slices}", ct)
                     .ConfigureAwait(false);
             }
         }
@@ -221,8 +221,8 @@ internal sealed class JournalSteps(StoreDialect sql, JournalTables tables, Journ
 
         await on.ExecuteAsync(
                 $"""
-                 INSERT INTO {tables.S} (consumer, slice, position, version, has_failed, careful, trying, losses, held_until, hold_reason)
-                 SELECT {consumer.Name}, slice, position, 0, has_failed, careful, trying, losses, held_until, hold_reason
+                 INSERT INTO {tables.S} (consumer, slice, position, version, has_failed, careful, trying, running, losses, held_until, hold_reason)
+                 SELECT {consumer.Name}, slice, position, 0, has_failed, careful, trying, {false}, losses, held_until, hold_reason
                  FROM {tables.S} WHERE consumer = {former}
                  """, ct)
             .ConfigureAwait(false);

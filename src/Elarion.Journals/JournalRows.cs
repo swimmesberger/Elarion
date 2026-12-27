@@ -80,8 +80,14 @@ internal sealed partial record SliceRow {
     /// <summary>How many entries run alone, because a worker died with one of them.</summary>
     public required int Careful { get; init; }
 
-    /// <summary>The number of the entry that runs alone.</summary>
+    /// <summary>The number of the entry that runs alone, or did when its worker was lost.</summary>
     public long? Trying { get; init; }
+
+    /// <summary>
+    /// Whether the worker of the slice began to run <see cref="Trying"/>. Without it the entry waits for its turn, and is not
+    /// the reason when the worker dies.
+    /// </summary>
+    public required bool Running { get; init; }
 
     /// <summary>How many workers died while it ran alone.</summary>
     public required int Losses { get; init; }

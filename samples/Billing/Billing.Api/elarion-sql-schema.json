@@ -943,6 +943,11 @@
           "nullable": true
         },
         {
+          "name": "running",
+          "type": "bool",
+          "nullable": false
+        },
+        {
           "name": "losses",
           "type": "int4",
           "nullable": false

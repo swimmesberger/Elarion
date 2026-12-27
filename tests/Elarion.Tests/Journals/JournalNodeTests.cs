@@ -162,10 +162,10 @@ public sealed class JournalNodeTests(JournalFixture fixture) : IClassFixture<Jou
         await using var first = await fixture.StartAsync();
         first.Options.LeaseDuration = TimeSpan.FromSeconds(1);
         await first.StopAsync();
-        var release = new TaskCompletionSource();
+        using var release = new Gate();
         first.Script.Behavior = async call => {
             // Before its writes: a process that is gone holds no row that the next one waits for, and this one is not gone.
-            await release.Task;
+            await release.Opened;
             return await JournalNode.WriteAsync(call);
         };
         await first.StartAsync();
@@ -176,7 +176,7 @@ public sealed class JournalNodeTests(JournalFixture fixture) : IClassFixture<Jou
         second.Script.Behavior = JournalNode.WriteAsync;
         await second.StartAsync();
         await second.DoneAsync("order-state", "order-paid");
-        release.SetResult();
+        release.Open();
         await first.StopAsync();
         Assert.Equal(Enumerable.Range(1, 5), second.Got("order-paid"));
         Assert.Equal((5, 5), (await first.Host.CountBusinessRowsAsync("order-state"), await first.Host.CountBusinessRowsAsync("order-paid")));
@@ -186,54 +186,80 @@ public sealed class JournalNodeTests(JournalFixture fixture) : IClassFixture<Jou
 
     [Fact]
     public async Task Spec0113_FR022_AnEntryThatKillsItsProcesses_IsDead_AndTheOthersGoOn() {
-        List<JournalNode> dead = [];
         await using var first = await fixture.StartAsync(start: false);
-        var never = new TaskCompletionSource();
-        var node = first;
+        await using var dead = new DeadNodes(fixture, first);
         await first.AppendAsync(new OrderPaid("poison", 1), new OrderPaid("poison", 2), new OrderPaid("fine", 3));
-        for (var life = 0; life < 4; life++) {
-            node.Options.LeaseDuration = TimeSpan.FromMilliseconds(800);
-            var killed = new TaskCompletionSource();
-            node.Script.Behavior = async call => {
-                if (call.Consumer != "order-state" || !Enumerable.Range(0, call.Numbers.Count).Any(i => call.Keys[i] == "poison" && call.Numbers[i] == 1))
-                    return Result.Success();
+        for (var life = 0; life < 4; life++)
+            await dead.LiveAndDieAsync(1, static call => Enumerable.Range(0, call.Numbers.Count).Any(i => call.Keys[i] == "poison" && call.Numbers[i] == 1));
 
-                killed.TrySetResult();
-                await never.Task;
-                return Result.Success();
-            };
-            await node.StartAsync();
-            await killed.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
-            node.Worker.Crash();
-            dead.Add(node);
-            node = await fixture.JoinAsync(first, false);
-        }
-
-        await using var last = node;
-        last.Options.LeaseDuration = TimeSpan.FromMilliseconds(800);
+        await using var last = await dead.NextAsync();
         await last.StartAsync();
         await last.WaitAsync(async () => await last.InfoAsync("order-state") is { End: 3, Behind: 0, Dead: 1, Waiting: 1 });
-        Assert.Contains(3, last.Got("order-state", "fine").Concat(dead.SelectMany(static node => node.Got("order-state", "fine"))));
+        Assert.Contains(3, last.Got("order-state", "fine").Concat(dead.Got("order-state", "fine")));
         Assert.DoesNotContain(1, last.Got("order-state", "poison"));
-        never.SetResult();
-        foreach (var gone in dead.Skip(1)) await gone.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Spec0113_FR022_AnEntryThatWaitedToRunAlone_WhenAnotherKilledTheProcess_IsNotDead() {
+        await using var first = await fixture.StartAsync(start: false);
+        await using var dead = new DeadNodes(fixture, first);
+        await first.AppendAsync(new OrderPaid("poison", 1), new OrderPaid("fine", 2));
+        // Both run when the first three processes die, so each may be the reason. From then on one waits for the other.
+        for (var life = 0; life < 3; life++) await dead.LiveAndDieAsync(2, static _ => true);
+        await dead.LiveAndDieAsync(1, static _ => true);
+
+        await using var last = await dead.NextAsync();
+        await last.StartAsync();
+        await last.WaitAsync(async () => await last.InfoAsync("order-state") is { End: 2, Behind: 0, Waiting: 0 });
+        Assert.Equal(1, (await last.InfoAsync("order-state")).Dead);
+        Assert.Single(last.Got("order-state"));
+    }
+
+    [Fact]
+    public async Task Spec0113_FR022_ANodeThatStopsInTheMiddleOfACall_CountsAsNoDeath() {
+        await using var first = await fixture.StartAsync(start: false);
+        await using var dead = new DeadNodes(fixture, first);
+        await first.AppendAsync(new OrderPaid("a", 1));
+        // From the first death on the entry runs alone, and a death would count.
+        await dead.LiveAndDieAsync(1, static _ => true);
+        for (var life = 0; life < 3; life++) {
+            await using var stopped = await dead.NextAsync();
+            var reached = new TaskCompletionSource();
+            stopped.Script.Behavior = async call => {
+                if (call.Consumer != "order-state") return Result.Success();
+
+                reached.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, call.Token);
+                return Result.Success();
+            };
+            await stopped.StartAsync();
+            await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            await stopped.StopAsync();
+        }
+
+        await using var last = await dead.NextAsync();
+        await last.StartAsync();
+        await last.WaitAsync(async () => await last.InfoAsync("order-state") is { End: 1, Behind: 0, Waiting: 0 });
+        Assert.Equal(0, (await last.InfoAsync("order-state")).Dead);
+        Assert.Equal((1, 1), (last.Got("order-state").Single(), last.Script.Calls.Single(static call => call.Consumer == "order-state").Attempt));
     }
 
     [Fact]
     public async Task Spec0113_FR010_FR023_AResetInTheMiddleOfACall_TakesTheCallsWritesBack() {
         await using var node = await fixture.StartAsync();
-        var (reached, go) = (new TaskCompletionSource(), new TaskCompletionSource());
+        var reached = new TaskCompletionSource();
+        using var go = new Gate();
         node.Script.Behavior = async call => {
             if (call.Consumer != "order-state") return Result.Success();
 
             await JournalNode.WriteAsync(call);
-            if (reached.TrySetResult()) await go.Task;
+            if (reached.TrySetResult()) await go.Opened;
             return Result.Success();
         };
         await node.AppendAsync(JournalNode.Paid("a", 3));
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         await node.ControlAsync(static control => control.ResetAsync("order-state", JournalStart.Beginning, Ct));
-        go.SetResult();
+        go.Open();
         await node.DoneAsync("order-state");
         Assert.Equal(3, await node.Host.CountBusinessRowsAsync("order-state"));
         Assert.Equal([1, 2, 3, 1, 2, 3], node.Got("order-state"));
@@ -285,6 +311,65 @@ public sealed class JournalNodeTests(JournalFixture fixture) : IClassFixture<Jou
     public async Task Spec0113_FR003_ANameTwice_OrAConsumerOfNoJournal_RefusesTheHost() {
         await using var twice = await fixture.StartAsync(start: false, services: static services => services.AddSingleton(new JournalDescriptor { Name = "orders" }));
         Assert.Contains("Two journals have the name 'orders'", (await Assert.ThrowsAsync<InvalidOperationException>(twice.StartAsync)).Message);
+    }
+
+    /// <summary>
+    /// What calls wait for until the test opens it, or ends: a call that nobody lets go on would keep its node from being
+    /// disposed, and a test that failed would never end. Declare it after the node whose calls wait.
+    /// </summary>
+    private sealed class Gate : IDisposable {
+        private readonly TaskCompletionSource _opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Opened => _opened.Task;
+
+        public void Open() {
+            _opened.TrySetResult();
+        }
+
+        public void Dispose() {
+            Open();
+        }
+    }
+
+    /// <summary>Nodes on one database that live one after another and die in the middle of calls of <c>order-state</c>.</summary>
+    private sealed class DeadNodes(JournalFixture fixture, JournalNode first) : IAsyncDisposable {
+        private readonly List<JournalNode> _nodes = [];
+        private readonly Gate _never = new();
+
+        /// <summary>The next node, not started. A lease is short, so that the dead are replaced soon.</summary>
+        public async Task<JournalNode> NextAsync() {
+            var node = _nodes.Count == 0 ? first : await fixture.JoinAsync(first, false);
+            node.Options.LeaseDuration = TimeSpan.FromMilliseconds(800);
+            return node;
+        }
+
+        /// <summary>A node that dies as soon as <paramref name="calls"/> calls that <paramref name="kills"/> names run in it.</summary>
+        public async Task LiveAndDieAsync(int calls, Func<JournalCall, bool> kills) {
+            var node = await NextAsync();
+            _nodes.Add(node);
+            var running = 0;
+            var killed = new TaskCompletionSource();
+            node.Script.Behavior = async call => {
+                if (call.Consumer != "order-state" || !kills(call)) return Result.Success();
+
+                if (Interlocked.Increment(ref running) == calls) killed.TrySetResult();
+                await _never.Opened;
+                return Result.Success();
+            };
+            await node.StartAsync();
+            await killed.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            node.Worker.Crash();
+        }
+
+        public IEnumerable<int> Got(string consumer, string key) {
+            return _nodes.SelectMany(node => node.Got(consumer, key));
+        }
+
+        // The first one belongs to the test.
+        public async ValueTask DisposeAsync() {
+            _never.Dispose();
+            foreach (var node in _nodes.Skip(1)) await node.DisposeAsync();
+        }
     }
 }
 

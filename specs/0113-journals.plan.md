@@ -50,7 +50,9 @@ apart, the same under `elarion_catalog_journal_…`.
   the keys" of ADR-0275 without a transaction around the handler: whoever moved it in between makes the move fail.
 - A slice remembers whether its private queue may have something, so a consumer without failures never asks.
 - Losses: a slice that is taken over from a dead worker runs its next entries alone, and marks each one before it runs. The
-  third death with the same mark makes it dead.
+  third death with the same mark makes it dead. The mark says that the entry runs, and a takeover ends it: one that only
+  waited for its turn, while the entry of another slice killed the worker, has lost none, and neither has one whose worker
+  stopped in order.
 
 ## Tests
 

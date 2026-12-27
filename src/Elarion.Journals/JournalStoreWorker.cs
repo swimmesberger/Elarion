@@ -348,7 +348,7 @@ internal sealed class JournalStoreWorker {
         var sent = Sent(call, failures, attempts);
         var moved = await services.GetRequiredService<ISqlSession>().ExecuteAsync(
                 $"""
-                 UPDATE {_tables.S} SET position = {call.To}, trying = NULL, losses = 0, careful = {Math.Max(0, slice.Careful - 1)},
+                 UPDATE {_tables.S} SET position = {call.To}, trying = NULL, running = {false}, losses = 0, careful = {Math.Max(0, slice.Careful - 1)},
                      has_failed = {slice.HasFailed || sent.Count > 0}, held_until = NULL, hold_reason = NULL
                  WHERE {Mine(lease, slice)} AND position = {slice.Position}
                  """, ct)
@@ -426,7 +426,7 @@ internal sealed class JournalStoreWorker {
         var losses = slice.Trying == number ? slice.Losses : 0;
         await using var scope = Scopes.CreateAsyncScope();
         var marked = await SessionOf(scope).ExecuteAsync(
-                $"UPDATE {_tables.S} SET trying = {number}, losses = {losses} WHERE {Mine(lease, slice)}", CancellationToken.None)
+                $"UPDATE {_tables.S} SET trying = {number}, running = {true}, losses = {losses} WHERE {Mine(lease, slice)}", CancellationToken.None)
             .ConfigureAwait(false);
         if (marked == 0) throw new SliceTakenOverException();
 
@@ -445,7 +445,7 @@ internal sealed class JournalStoreWorker {
                 _ => new SqlStatement($"consumer = {consumer.Descriptor.Name}")
             };
             await session.ExecuteAsync(
-                    $"UPDATE {_tables.S} SET held_until = {until}, hold_reason = {reason}, trying = NULL WHERE {which}", CancellationToken.None)
+                    $"UPDATE {_tables.S} SET held_until = {until}, hold_reason = {reason}, trying = NULL, running = {false} WHERE {which}", CancellationToken.None)
                 .ConfigureAwait(false);
             if (reach != Reach.Everywhere) return;
 
@@ -616,13 +616,15 @@ internal sealed class JournalStoreWorker {
             await using var tx = await scope.ServiceProvider.GetRequiredService<ISqlDatabase>().BeginTransactionAsync(ct).ConfigureAwait(false);
             foreach (var row in rows) {
                 var descriptor = _catalog.Consumer(row.Consumer)!;
-                var next = row with { WorkerId = lease.Id, Version = row.Version + 1 };
+                var next = row with { WorkerId = lease.Id, Version = row.Version + 1, Running = false };
                 // A worker died with it. Its call may have been the reason, so the next entries run alone, each named first.
+                // The named one lost a worker only if it ran: it may have waited while the entry of another slice killed it.
                 if (row.WorkerId is not null)
-                    next = next with { Careful = descriptor.BatchSize, Losses = row.Trying is null ? 0 : row.Losses + 1 };
+                    next = next with { Careful = descriptor.BatchSize, Losses = row.Trying is null ? 0 : row.Losses + (row.Running ? 1 : 0) };
                 var changed = await tx.ExecuteAsync(
                         $"""
-                         UPDATE {_tables.S} SET worker_id = {next.WorkerId}, version = {next.Version}, careful = {next.Careful}, losses = {next.Losses}
+                         UPDATE {_tables.S} SET worker_id = {next.WorkerId}, version = {next.Version}, careful = {next.Careful}, running = {next.Running},
+                             losses = {next.Losses}
                          WHERE consumer = {row.Consumer} AND slice = {row.Slice} AND version = {row.Version}
                          """, ct)
                     .ConfigureAwait(false);
@@ -861,7 +863,7 @@ internal sealed class JournalStoreWorker {
         // Where it goes on once an operator says so. The version stops a run that still has some of them.
         await tx.ExecuteAsync(
                 $"""
-                 UPDATE {_tables.S} SET position = {last}, version = version + 1, trying = NULL, losses = 0
+                 UPDATE {_tables.S} SET position = {last}, version = version + 1, trying = NULL, running = {false}, losses = 0
                  WHERE consumer = {consumer} AND position < {last}
                  """, ct)
             .ConfigureAwait(false);

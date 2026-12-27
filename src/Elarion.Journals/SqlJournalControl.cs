@@ -95,7 +95,7 @@ internal sealed class SqlJournalControl(IServiceProvider services, JournalCatalo
         await store.Session.ExecuteAsync(
                 $"""
                  UPDATE {store.Tables.S} SET position = {position}, version = version + 1, has_failed = {false}, careful = 0, trying = NULL,
-                     losses = 0, held_until = NULL, hold_reason = NULL
+                     running = {false}, losses = 0, held_until = NULL, hold_reason = NULL
                  WHERE consumer = {consumer}
                  """, ct)
             .ConfigureAwait(false);
