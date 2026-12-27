@@ -4,9 +4,10 @@ import {Button, DataTable, PageHeader, defineColumns} from "@swimmesberger/elari
 import {formatDuration} from "@swimmesberger/elarion-ui-headless"
 import {useCanCall, useLabels, useList} from "@swimmesberger/elarion-ui-headless/react"
 import {BookTimeSheet} from "./BookTimeSheet.js"
-import {useTimeTrackingClient, type TimeTrackingMethods} from "./client.js"
+import {useTimeTrackingClient} from "./generated/module-client.js"
+import type {RpcMethods} from "./generated/rpc-types.js"
 
-type Entry = TimeTrackingMethods["timeTracking.listEntries"]["result"]["items"][number]
+type Entry = RpcMethods["timeTracking.listEntries"]["result"]["items"][number]
 
 // The sort keys are the handler's (day, target, minutes); a column without one does not sort.
 const columns = defineColumns<Entry>((c) => [

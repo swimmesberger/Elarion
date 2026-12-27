@@ -125,7 +125,8 @@ if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;
 
 var app = builder.Build();
 
-app.MapGet("/healthz", () => Results.Text("ok"));
+// Whether the node can do its work, its database included; `EdgeTelemetry.Api health` asks it (ADR-0272).
+app.MapElarionHealth();
 
 app.UseWebSockets();
 app.UseAuthentication();

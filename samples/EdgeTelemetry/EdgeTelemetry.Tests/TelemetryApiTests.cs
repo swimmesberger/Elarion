@@ -34,12 +34,9 @@ public sealed class TelemetryApiTests(TelemetryHost host) {
     private static readonly DateTimeOffset Yesterday = new(DateTimeOffset.UtcNow.Date.AddDays(-1), TimeSpan.Zero);
 
     // The client's side of the wire: the module's generated JSON metadata under the web defaults, which serves a client
-    // as well as the host, and the module's one context, for the generic page envelopes the generator does not describe.
+    // as well as the host.
     private static readonly JsonSerializerOptions Wire =
-        new(JsonSerializerDefaults.Web) {
-            TypeInfoResolver = JsonTypeInfoResolver.Combine(
-                TelemetryJsonContext.Default, TelemetryModuleElarionJsonMetadata.Default)
-        };
+        new(JsonSerializerDefaults.Web) { TypeInfoResolver = TelemetryModuleElarionJsonMetadata.Default };
 
     // A device sends its own readings only, so a test of readings has a device for each id it needs.
     private async Task SendReadingsAsync(HttpClient client, string deviceId, params ReadingInput[] readings) {

@@ -1,7 +1,7 @@
 // The filter of `jobs.list`, as the page's form holds it and as the request carries it. The list, `jobs.retryMany` and
 // `jobs.cancelMany` take the same filter, so what the operator sees is what a change to many jobs acts on. Pure
 // functions: the form's text in, the request's filter out.
-import type {JobFilter, JobState} from "./client.js"
+import type {JobFilter, JobState} from "./types.js"
 
 /** The states a job can be in, in the order of the module's enum. */
 export const jobStates: readonly JobState[] = [

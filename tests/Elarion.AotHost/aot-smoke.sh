@@ -81,6 +81,10 @@ for _ in $(seq 1 100); do
 done
 curl -fsS "$base/healthz" >/dev/null || fail "the binary did not answer /healthz"
 
+# The executable asks the running one for its health, as a container without a shell does, and nobody at another port.
+equal "the health" Healthy "$("$binary" health 2>&1)"
+if "$binary" health --address "http://127.0.0.1:1/healthz" >/dev/null 2>&1; then fail "health without a server succeeded"; fi
+
 # call STATUS METHOD PATH [curl arguments]: sends the request, checks the status, leaves the body in $work/body and the
 # headers in $work/headers, and prints the body when it is text.
 call() {
@@ -353,6 +357,11 @@ call 200 GET "$form" "${person[@]}"
 equal "the form upload" "form notes" "$(cat "$work/body")"
 call 204 DELETE "$notes" "${person[@]}"
 call 404 GET "$notes" "${person[@]}"
+
+# A generic contract type: the generated metadata sets the init-only members of a page and writes them again.
+page='{"items":[{"id":"0199a1c4-0000-7000-8000-000000000001","name":"North"}],"page":2,"size":1,"total":3,"hasNext":true,"hasPrevious":true}'
+call 200 POST /pages/echo "${person[@]}" "${as_json[@]}" --data "{\"page\":$page}"
+equal "the page" "$(jq -cS . <<<"$page")" "$(jq -cS . "$work/body")"
 
 if grep -E '^(fail|crit):|Exception' "$log" >/dev/null; then fail "the binary logged an error"; fi
 echo "Elarion.AotHost smoke test passed against $binary"

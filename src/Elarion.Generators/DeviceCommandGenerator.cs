@@ -18,7 +18,7 @@ public sealed class DeviceCommandGenerator : IIncrementalGenerator {
 
     private const string Descriptor = "global::Elarion.Devices.DeviceCommandDescriptor";
 
-    private static readonly TimeSpan Shortest = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan Shortest = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan Longest = TimeSpan.FromDays(30);
     private static readonly TimeSpan DefaultExpiry = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan DefaultRun = TimeSpan.FromMinutes(10);
@@ -157,7 +157,7 @@ public sealed class DeviceCommandGenerator : IIncrementalGenerator {
             return $"{property} '{text}' cannot be read; use a time span (\"00:05:00\") or a number with s, m, h or d (\"5m\")";
 
         return duration < Shortest || duration > Longest
-            ? $"{property} '{text}' is not between one second and 30 days"
+            ? $"{property} '{text}' is not between five seconds and 30 days"
             : null;
     }
 

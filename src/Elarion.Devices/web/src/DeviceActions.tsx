@@ -6,7 +6,8 @@ import {
   Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, TextField, useConfirmDialog,
 } from "@swimmesberger/elarion-ui"
 import {useCommand, useLabels} from "@swimmesberger/elarion-ui-headless/react"
-import {useDevicesClient, type Device} from "./client.js"
+import {useDevicesClient} from "./generated/module-client.js"
+import type {Device} from "./types.js"
 import {FormDialog} from "./FormDialog.js"
 import {KindField} from "./KindField.js"
 

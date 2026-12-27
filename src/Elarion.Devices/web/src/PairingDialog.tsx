@@ -4,15 +4,22 @@
 import {useId, useState} from "react"
 import {Alert, Button, Checkbox, CopyButton, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Label} from "@swimmesberger/elarion-ui"
 import {useCommand, useLabels, useNow} from "@swimmesberger/elarion-ui-headless/react"
-import {useDevicesClient, type Device, type PairingCode} from "./client.js"
+import {useDevicesClient} from "./generated/module-client.js"
+import type {Device, PairingCode} from "./types.js"
 import {useKindContributions} from "./kinds.js"
-import {DevicesError, DeviceTime} from "./parts.js"
+import {DevicesError, DeviceTime, has} from "./parts.js"
 import {QrCode} from "./QrCode.js"
 
-/** What the open dialog knows of a code: the code, and when the device had paired before it. */
+/** What the open dialog knows of a code: the code, and when the device had paired and was refused before it. */
 export interface OpenCode {
   readonly code: PairingCode
   readonly pairedBefore: string | null | undefined
+  readonly refusedBefore: string | null | undefined
+}
+
+/** Whether the device paired since the code was issued. */
+export function hasPaired(issued: OpenCode, device: Device | undefined): boolean {
+  return device !== undefined && (device.pairedAt ?? null) !== (issued.pairedBefore ?? null)
 }
 
 export function PairingDialog({device, isGone, open, onOpenChange, issued, onIssued}: {
@@ -26,7 +33,7 @@ export function PairingDialog({device, isGone, open, onOpenChange, issued, onIss
   readonly onIssued: (issued: OpenCode | undefined) => void
 }) {
   const labels = useLabels()
-  const paired = issued !== undefined && (device.pairedAt ?? null) !== (issued.pairedBefore ?? null)
+  const paired = issued !== undefined && hasPaired(issued, device)
   const close = () => {
     onIssued(undefined)
     onOpenChange(false)
@@ -47,7 +54,7 @@ export function PairingDialog({device, isGone, open, onOpenChange, issued, onIss
                 <DialogFooter><Button type="button" onClick={close}>{labels.t("devices.pairing.close")}</Button></DialogFooter>
               </>
             )
-            : <ShownCode device={device} code={issued.code} onAgain={() => onIssued(undefined)} onClose={close}/>}
+            : <ShownCode device={device} issued={issued} onAgain={() => onIssued(undefined)} onClose={close}/>}
       </DialogContent>
     </Dialog>
   )
@@ -63,7 +70,7 @@ function Issue({device, onIssued, onCancel}: {
   const [adopt, setAdopt] = useState(false)
   const issue = useCommand(useDevicesClient(), "devices.issueCode", {
     notifyErrors: false,
-    onSuccess: (code) => onIssued({code, pairedBefore: device.pairedAt}),
+    onSuccess: (code) => onIssued({code, pairedBefore: device.pairedAt, refusedBefore: device.refusal?.at}),
   })
   return (
     <>
@@ -86,9 +93,9 @@ function Issue({device, onIssued, onCancel}: {
   )
 }
 
-function ShownCode({device, code, onAgain, onClose}: {
+function ShownCode({device, issued: {code, refusedBefore}, onAgain, onClose}: {
   readonly device: Device
-  readonly code: PairingCode
+  readonly issued: OpenCode
   readonly onAgain: () => void
   readonly onClose: () => void
 }) {
@@ -102,8 +109,16 @@ function ShownCode({device, code, onAgain, onClose}: {
       <DialogFooter><Button type="button" onClick={onAgain}>{labels.t("devices.pairing.issueAgain")}</Button></DialogFooter>
     </>
   )
+  // Somebody stands next to the device and waits for what this says already.
+  const refusal = has(device.refusal) && device.refusal.at !== refusedBefore ? device.refusal : undefined
   return (
     <>
+      {refusal !== undefined && (
+        <Alert role="alert" variant="warning" title={labels.t("devices.note.refused")}
+          action={<Button type="button" size="sm" variant="outline" onClick={onAgain}>{labels.t("devices.pairing.issueAgain")}</Button>}>
+          {labels.t("devices.pairing.refused")}
+        </Alert>
+      )}
       <div className="flex flex-col items-center gap-3">
         <QrCode text={pairingText?.(code) ?? code.code} label={labels.t("devices.pairing.qr")} className="size-48"/>
         <p className="flex items-center gap-1">

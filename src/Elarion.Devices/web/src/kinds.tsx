@@ -5,7 +5,8 @@ import {useQuery} from "@tanstack/react-query"
 import {defineExtensionPoint} from "@swimmesberger/elarion-contributions"
 import {useContributions} from "@swimmesberger/elarion-contributions/react"
 import {useCanCall, useLabels} from "@swimmesberger/elarion-ui-headless/react"
-import {useDevicesClient, type Device, type DeviceConfiguration, type DeviceKind, type PairingCode} from "./client.js"
+import {useDevicesClient} from "./generated/module-client.js"
+import type {Device, DeviceConfiguration, DeviceKind, PairingCode} from "./types.js"
 
 /** What a kind's panel gets. It is rendered again when the device reports or changes. */
 export interface DevicePanelProps {

@@ -131,6 +131,36 @@ describe("the releases", () => {
     expect(server.of("deviceUpdates.releases.list")).toHaveLength(2)
   })
 
+  it("sends no file that cannot be a signature, and none that can no longer be read", async () => {
+    const server = fakeServer(EMPTY)
+    renderPage(<UpdatesPage/>, {fetch: server.fetch})
+    await userEvent.click(await screen.findByRole("button", {name: "Add a release"}))
+    const dialog = within(await screen.findByRole("dialog", {name: "Add a release"}))
+    const add = dialog.getByRole("button", {name: "Add"})
+    await userEvent.upload(dialog.getByLabelText(/Image/), new File([new Uint8Array(3)], "valve.bin"))
+    await userEvent.upload(dialog.getByLabelText(/Manifest/), new File(["{}"], "valve.json", {type: "application/json"}))
+    await userEvent.upload(dialog.getByLabelText(/Signature/), new File([new Uint8Array(200_000)], "valve.bin"))
+    await userEvent.click(add)
+    expect((await dialog.findByRole("alert")).textContent).toContain("larger than any signature")
+
+    const gone = new File([new Uint8Array(3)], "valve.sig")
+    gone.arrayBuffer = () => Promise.reject(new DOMException("gone", "NotFoundError"))
+    await userEvent.upload(dialog.getByLabelText(/Signature/), gone)
+    expect(dialog.queryByRole("alert")).toBeNull()
+    await userEvent.click(add)
+    expect((await dialog.findByRole("alert")).textContent).toContain("could not be read")
+    expect(server.of("deviceUpdates.releases.add")).toHaveLength(0)
+  })
+
+  it("keeps in the cache what the operations answer", async () => {
+    const answer = {items: [release()]}
+    const server = fakeServer({...EMPTY, "deviceUpdates.releases.list": () => answer})
+    const view = renderPage(<UpdatesPage/>, {fetch: server.fetch})
+    await screen.findByText("1.5.0")
+    expect(view.queryClient.getQueryData(["deviceUpdates.releases.list", {}])).toEqual(answer)
+    expect(view.queryClient.getQueryData(["deviceUpdates.rollouts.list", {}])).toEqual({items: []})
+  })
+
   it("offers neither a rollout nor deleting while one runs, and deletes another after asking", async () => {
     const old = release({id: "0190f3a2-0000-7000-8000-00000000000c", version: "1.4.0", number: 14, models: []})
     const server = fakeServer({
@@ -148,6 +178,8 @@ describe("the releases", () => {
     await userEvent.click(row.getByRole("button", {name: "Delete"}))
     await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", {name: "Delete"}))
     await waitFor(() => expect(server.of("deviceUpdates.releases.delete")[0]?.params).toEqual({id: old.id}))
+    // Its rollouts are gone with it.
+    await waitFor(() => expect(server.of("deviceUpdates.rollouts.list")).toHaveLength(2))
   })
 })
 

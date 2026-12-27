@@ -481,6 +481,9 @@ To render an account menu without a second round trip, add the `proxyIdentity` s
 builder.Services.AddElarionProxyIdentitySessionSection();   // the snapshot itself comes with builder.AddElarion(…)
 ```
 
+In the browser, `capabilities.getSection('proxyIdentity')` of the generated session client answers it with its type, once the
+schema is exported from a host that adds the section ([sections](/docs/concepts/client-capabilities#contributing-session-sections)).
+
 It carries `email`, `name`, `logoutUrl`, `isDevelopmentIdentity` and `isFixedIdentity` for whoever the proxy signed in,
 read from the request, so they survive an application [replacing the principal](#replacing-the-principal). `logoutUrl`
 is omitted for the Development stand-in and the [fixed identity](#fixed-identity-without-a-proxy), which have no proxy

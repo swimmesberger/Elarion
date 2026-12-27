@@ -8,7 +8,7 @@ namespace Elarion.Session;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Register with <c>AddElarionClientSnapshotContributor&lt;T&gt;()</c>. Contributors are resolved per request, so
+/// Register with <c>AddElarionClientSnapshotContributor&lt;TContributor, TSection&gt;()</c>. Contributors are resolved per request, so
 /// a contributor may inject scoped services (the current user, a <c>DbContext</c>). Returning
 /// <see langword="null"/> omits the section entirely rather than emitting a null value, so a section can be
 /// conditional on the caller without the frontend having to distinguish "absent" from "null".
@@ -27,7 +27,7 @@ namespace Elarion.Session;
 /// <para>
 /// The payload is serialized polymorphically from its runtime type, so that type <b>must</b> be reachable through
 /// a source-generated <c>JsonSerializerContext</c> — pass the contributor's own context to the registration
-/// (<c>AddElarionClientSnapshotContributor&lt;T&gt;(MyContext.Default)</c>) and the snapshot stays AOT-safe with
+/// (<c>AddElarionClientSnapshotContributor&lt;TContributor, TSection&gt;(MyContext.Default)</c>) and the snapshot stays AOT-safe with
 /// no reflection fallback.
 /// </para>
 /// </remarks>
@@ -42,10 +42,11 @@ namespace Elarion.Session;
 /// [JsonSerializable(typeof(TenantSection))]
 /// public sealed partial class TenantSectionJsonContext : JsonSerializerContext;
 ///
-/// public sealed class TenantSectionContributor(ITenantContext tenant, ITenantDirectory directory) : IClientSnapshotContributor {
-///     public string SectionName => "tenant";
+/// public sealed class TenantSectionContributor(ITenantContext tenant, ITenantDirectory directory)
+///     : IClientSnapshotContributor&lt;TenantSection&gt; {
+///     public static string SectionName => "tenant";
 ///
-///     public async ValueTask&lt;object?&gt; GetSectionAsync(CancellationToken ct) {
+///     public async ValueTask&lt;TenantSection?&gt; GetSectionAsync(CancellationToken ct) {
 ///         if (tenant.TenantId is not { } id) return null;
 ///         var info = await directory.FindAsync(id, ct);   // app-owned lookup; ITenantContext only carries the id
 ///         return info is null ? null : new TenantSection { Name = info.Name, Theme = info.Theme };
@@ -53,20 +54,23 @@ namespace Elarion.Session;
 /// }
 ///
 /// // Program.cs
-/// builder.Services.AddElarionClientSnapshotContributor&lt;TenantSectionContributor&gt;(
+/// builder.Services.AddElarionClientSnapshotContributor&lt;TenantSectionContributor, TenantSection&gt;(
 ///     TenantSectionJsonContext.Default);
 /// </code>
 /// </example>
-public interface IClientSnapshotContributor {
+/// <typeparam name="TSection">
+/// The section's payload. The exported schema describes it, and the generated client types <c>getSection</c> with it.
+/// </typeparam>
+public interface IClientSnapshotContributor<TSection> where TSection : class {
     /// <summary>
-    /// The wire key this contributor writes under <c>sections</c>. Compared ordinally and must be unique across
-    /// registered contributors — section names are dictionary keys the frontend reads by name, so a collision is
-    /// a wiring bug that fails loudly rather than letting one contributor silently shadow another.
+    /// The wire key this contributor writes under <c>sections</c>. Compared ordinally and unique across the registered
+    /// contributors: the frontend reads a section by its name, so registering a second contributor for a name throws.
+    /// It is static, so the schema export learns it without running a contributor.
     /// </summary>
-    string SectionName { get; }
+    static abstract string SectionName { get; }
 
     /// <summary>
     /// Produces the section payload for the current request, or <see langword="null"/> to omit the section.
     /// </summary>
-    ValueTask<object?> GetSectionAsync(CancellationToken ct);
+    ValueTask<TSection?> GetSectionAsync(CancellationToken ct);
 }

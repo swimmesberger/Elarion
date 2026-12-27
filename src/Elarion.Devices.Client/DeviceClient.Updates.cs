@@ -9,6 +9,9 @@ namespace Elarion.Devices.Client;
 public sealed partial class DeviceClient {
     private const int DownloadAttempts = 5;
 
+    // How long the server may say nothing while the image is read. A link that died silently would keep the read forever.
+    private static readonly TimeSpan DownloadSilence = TimeSpan.FromSeconds(45);
+
     private int _installing;
     private CancellationToken? _life;
     private volatile DeviceUpdateMessage? _offer;
@@ -28,7 +31,17 @@ public sealed partial class DeviceClient {
         if (_offer is not { } offer || _executing is not null || Interlocked.Exchange(ref _installing, 1) != 0) return;
         try {
             _offer = null;
-            var error = await InstallAsync(offer, cancellationToken).ConfigureAwait(false);
+            string? error;
+            try {
+                error = await InstallAsync(offer, cancellationToken).ConfigureAwait(false);
+            }
+            catch (DeviceClientException ex) {
+                // An image that cannot be fetched says nothing about the release: the network is bad, or the offer has ended. The
+                // server repeats an offer for as long as it holds, and knows how long it waits.
+                _options.OnProblem?.Invoke(ex);
+                return;
+            }
+
             if (error is null) {
                 _taken = offer.Id;
                 return;
@@ -58,9 +71,9 @@ public sealed partial class DeviceClient {
         if (!manifest.Fits(_options.HardwareModel)) return $"The release does not fit the hardware '{_options.HardwareModel}'.";
         if (manifest.Number <= software.Number)
             return $"The release has the number {manifest.Number}, and this device runs {software.Number}.";
+        var image = await DownloadAsync(offer.Id, manifest.Size, cancellationToken).ConfigureAwait(false);
+        if (image is null || !manifest.Describes(image)) return "The image is not the one that was signed.";
         try {
-            var image = await DownloadAsync(offer.Id, manifest.Size, cancellationToken).ConfigureAwait(false);
-            if (!manifest.Describes(image)) return "The image is not the one that was signed.";
             await _options.Install!(new DeviceClientUpdate { Version = manifest.Version, Number = manifest.Number, Image = image },
                 cancellationToken).ConfigureAwait(false);
             return null;
@@ -70,8 +83,8 @@ public sealed partial class DeviceClient {
         }
     }
 
-    // A download that is interrupted goes on where it ended.
-    private async Task<byte[]> DownloadAsync(string id, int size, CancellationToken cancellationToken) {
+    // A download that is interrupted goes on where it ended. Null when the server holds an image of another size.
+    private async Task<byte[]?> DownloadAsync(string id, int size, CancellationToken cancellationToken) {
         var image = new byte[size];
         var have = 0;
         for (var failures = 0;;) {
@@ -79,13 +92,16 @@ public sealed partial class DeviceClient {
             try {
                 await SignedInAsync(async authorization => have = await ReadImageAsync(id, image, have, count => have = count,
                     authorization, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
-                return image;
+                return have == size ? image : null;
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException
                                        || ex is DeviceClientException { Status: null or >= 500 }
                                        || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)) {
                 failures = have > before ? 1 : failures + 1;
-                if (failures == DownloadAttempts) throw;
+                if (failures == DownloadAttempts)
+                    throw new DeviceClientException("The image could not be fetched: "
+                                                    + (ex is OperationCanceledException ? "the server fell silent." : ex.Message),
+                        innerException: ex);
                 _options.OnProblem?.Invoke(ex);
                 await Task.Delay(DelayOf(failures, TimeSpan.Zero, null), _options.Time, cancellationToken).ConfigureAwait(false);
             }
@@ -99,17 +115,22 @@ public sealed partial class DeviceClient {
         using var request = new HttpRequestMessage(HttpMethod.Get, address.Uri);
         request.Headers.TryAddWithoutValidation("Authorization", authorization);
         if (from > 0) request.Headers.Range = new RangeHeaderValue(from, null);
+        using var silence = new CancellationTokenSource(DownloadSilence, _options.Time);
+        using var both = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, silence.Token);
         // Asked as an invoker, an HttpClient would answer once it has the whole image, and an interrupted one would be lost.
         using var response = await (_http is HttpClient client
-            ? client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-            : _http.SendAsync(request, cancellationToken)).ConfigureAwait(false);
+            ? client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, both.Token)
+            : _http.SendAsync(request, both.Token)).ConfigureAwait(false);
         if (response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.PartialContent))
             throw new DeviceClientException($"The image was answered with {(int)response.StatusCode}.", (int)response.StatusCode,
                 response.Headers.RetryAfter?.Delta);
         var have = response.StatusCode == HttpStatusCode.PartialContent ? from : 0;
-        await using var body = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        if ((response.Content.Headers.ContentRange?.Length ?? have + response.Content.Headers.ContentLength) is { } whole && whole != image.Length)
+            return -1;
+        await using var body = await response.Content.ReadAsStreamAsync(both.Token).ConfigureAwait(false);
         while (have < image.Length) {
-            var read = await body.ReadAsync(image.AsMemory(have), cancellationToken).ConfigureAwait(false);
+            silence.CancelAfter(DownloadSilence);
+            var read = await body.ReadAsync(image.AsMemory(have), both.Token).ConfigureAwait(false);
             if (read == 0) throw new IOException($"The image ended after {have} of {image.Length} bytes.");
             have += read;
             progress(have);

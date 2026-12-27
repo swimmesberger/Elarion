@@ -127,7 +127,11 @@ There is one command at a time; the next arrives after the outcome of this one.
 
 **The same command can arrive twice**, after a new link or a lost answer. Remember the id and the outcome of the last command, in
 memory that survives a restart when the command restarts the device. When the id is the one you know, do not run it again: report
-its outcome again. A device that restarted in the middle and does not know what became of it reports `failed`.
+its outcome again, or `running` while it still runs, because the first `running` may be what was lost. A device that restarted in
+the middle and does not know what became of it reports `failed`.
+
+By `POST`, an answer that has no room for both the configuration and the command leaves the command out. The answer of the next
+report has it.
 
 ## Install new software
 
@@ -174,7 +178,10 @@ A device that cannot install the release says why, in at most 500 characters, an
 {"jsonrpc":"2.0","id":3,"method":"devices.report","params":{"update":{"id":"0198c7e3-…","error":"no room for the image"}}}
 ```
 
-The offer comes with every answer until the device runs the version. Do not begin twice with one `id`. Three starts with the old
+Do not report an image that you could not fetch: that is the network, or the rollout was stopped. Try again with the next offer.
+
+The offer comes with every answer until the device runs the version, except over HTTP where it does not fit beside a configuration or
+a command; then it comes with the next one. Do not begin twice with one `id`. Three starts with the old
 version, or an hour without the new one, count as a failure too.
 
 ## Replace the token

@@ -129,6 +129,7 @@ export const labels = {
   "devices.pairing.expired": "The code no longer works.",
   "devices.pairing.done": "The device is paired.",
   "devices.pairing.adopted": "The chip was a device already and is that device again. This new entry is gone.",
+  "devices.pairing.refused": "Issue another code that takes a known chip to make it that device again, or pair another chip.",
   "devices.pairing.withdraw": "Withdraw the code",
   "devices.pairing.close": "Close",
 

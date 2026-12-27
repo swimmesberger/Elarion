@@ -54,6 +54,9 @@ export const labels = {
   "deviceUpdates.add.manifest": "Manifest",
   "deviceUpdates.add.signature": "Signature",
   "deviceUpdates.add.submit": "Add",
+  "deviceUpdates.add.manifestTooLarge": "The manifest is larger than any manifest is. Is it the right file?",
+  "deviceUpdates.add.signatureTooLarge": "The signature is larger than any signature is. Is it the right file?",
+  "deviceUpdates.add.unreadable": "A file could not be read. Choose the files again.",
 
   "deviceUpdates.delete.action": "Delete",
   "deviceUpdates.delete.title": "Delete {name}?",

@@ -101,6 +101,62 @@ describe("pairing a device", () => {
     expect(await screen.findByText(/is that device again/)).toBeTruthy()
   })
 
+  it("says in the dialog that the chip was refused, and leads to another code", async () => {
+    let answer = pending()
+    answer = {...answer, device: {...answer.device, refusal: {knownDeviceId: "known", at: "2026-06-01T14:00:00Z"}}}
+    const server = fakeServer({
+      ...NOTHING_ELSE, "devices.get": () => answer,
+      "devices.issueCode": ({id}) => ({code: CODE, deviceId: id, expiresAt: inAnHour()}),
+    })
+    const events = fakeEvents()
+    renderPage(<DevicePage deviceId={answer.device.id}/>, {fetch: server.fetch, events: events.source})
+    await issue("Pair")
+    // The refusal of an earlier code is none of this one.
+    expect(within(screen.getByRole("dialog")).queryByRole("alert")).toBeNull()
+
+    answer = {...answer, device: {...answer.device, refusal: {knownDeviceId: "known", at: "2026-06-01T15:00:00Z"}}}
+    events.emit(DEVICES_CHANGED, {id: answer.device.id, state: "Pending", presence: "Unknown", readAgain: false})
+    const dialog = within(screen.getByRole("dialog"))
+    expect((await dialog.findByRole("alert")).textContent).toContain("A chip that is another device already")
+    await userEvent.click(dialog.getByRole("button", {name: "Issue another code"}))
+    expect(dialog.getByRole("checkbox", {name: "The chip may be a device already"})).toBeTruthy()
+  })
+
+  it("stops asking for the device once it paired", async () => {
+    let answer = pending()
+    const server = fakeServer({
+      ...NOTHING_ELSE, "devices.get": () => answer,
+      "devices.issueCode": ({id}) => ({code: CODE, deviceId: id, expiresAt: inAnHour()}),
+    })
+    renderPage(<DevicePage deviceId={answer.device.id}/>, {fetch: server.fetch})
+    await issue("Pair")
+    answer = {...answer, device: {...answer.device, state: "Active", pairedAt: "2026-06-01T15:00:00Z"}}
+    await screen.findByText("The device is paired.", {}, {timeout: 5_000})
+    const reads = server.of("devices.get").length
+    await new Promise((resolve) => setTimeout(resolve, 3_500))
+    expect(server.of("devices.get")).toHaveLength(reads)
+  }, 12_000)
+
+  it("forgets a code that arrives after the dialog was closed", async () => {
+    const answer = pending()
+    let arrive: (code: unknown) => void = () => undefined
+    const server = fakeServer({
+      ...NOTHING_ELSE, "devices.get": () => answer,
+      "devices.issueCode": () => new Promise((resolve) => { arrive = resolve }),
+    })
+    renderPage(<DevicePage deviceId={answer.device.id}/>, {fetch: server.fetch})
+    await userEvent.click(await screen.findByRole("button", {name: "Pair"}))
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", {name: "Issue a code"}))
+    await waitFor(() => expect(server.of("devices.issueCode")).toHaveLength(1))
+    await userEvent.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    arrive({code: CODE, deviceId: answer.device.id, expiresAt: inAnHour()})
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await userEvent.click(screen.getByRole("button", {name: "Pair"}))
+    expect(within(await screen.findByRole("dialog")).getByRole("button", {name: "Issue a code"})).toBeTruthy()
+    expect(screen.queryByTestId("pairing-code")).toBeNull()
+  })
+
   it("withdraws a code and forgets it", async () => {
     const answer = pending()
     const server = fakeServer({

@@ -4,7 +4,7 @@
 import {useList} from "@swimmesberger/elarion-ui-headless/react"
 import {ComboboxField} from "@swimmesberger/elarion-ui"
 import {useShell} from "@swimmesberger/elarion-ui-headless/react"
-import {useClientsClient} from "./client.js"
+import {useClientsClient} from "./generated/module-client.js"
 import type {RpcMethods} from "./generated/rpc-types.js"
 
 type ClientRow = RpcMethods["clients.list"]["result"]["clients"][number]

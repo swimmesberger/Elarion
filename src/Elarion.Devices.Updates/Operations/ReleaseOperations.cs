@@ -91,6 +91,7 @@ public sealed record DeletedDeviceRelease {
 [RequirePermission(DeviceUpdatesModule.Releases, "delete")]
 [RequirePolicy(DeviceUpdatesModule.PeoplePolicy)]
 [Auditable(RequiresTrail = false)]
+[Writes("deviceUpdates.rollouts")]
 [Description("Deletes a release with its image and its stopped rollouts. Refused while a rollout of it runs.")]
 [ProducesError(DeviceUpdateErrorCodes.ReleaseNotFound, ErrorKind.NotFound)]
 [ProducesError(DeviceUpdateErrorCodes.RolloutRunning, ErrorKind.Conflict)]

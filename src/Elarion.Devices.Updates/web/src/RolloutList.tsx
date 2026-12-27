@@ -5,7 +5,8 @@ import {
   Badge, Button, Progress, QueryState, RelativeTime, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, useConfirmDialog,
 } from "@swimmesberger/elarion-ui"
 import {useCanCall, useCommand, useLabels} from "@swimmesberger/elarion-ui-headless/react"
-import {useUpdatesClient, type Rollout} from "./client.js"
+import {useDeviceUpdatesClient} from "./generated/module-client.js"
+import type {Rollout} from "./types.js"
 import {updatesErrorText} from "./errors.js"
 import {Part} from "./Part.js"
 
@@ -31,7 +32,7 @@ export function RolloutList({query}: { readonly query: ListQuery<Rollout> }) {
 }
 
 function RolloutItem({rollout}: { readonly rollout: Rollout }) {
-  const client = useUpdatesClient()
+  const client = useDeviceUpdatesClient()
   const labels = useLabels()
   const {confirm, dialog} = useConfirmDialog()
   const [showsFailures, setShowsFailures] = useState(false)
@@ -100,7 +101,7 @@ function Count({label, children}: { readonly label: string; readonly children: R
 }
 
 function Failures({rollout}: { readonly rollout: Rollout }) {
-  const client = useUpdatesClient()
+  const client = useDeviceUpdatesClient()
   const labels = useLabels()
   // The number is part of the key, so that a new failure is read when the rollout is.
   const failures = useQuery({

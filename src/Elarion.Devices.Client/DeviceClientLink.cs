@@ -29,7 +29,7 @@ internal sealed class DeviceClientLink(WebSocket socket, TimeProvider time, Acti
             try {
                 await socket.SendAsync(write(id), WebSocketMessageType.Text, true, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException or InvalidOperationException) {
+            catch (Exception ex) when (IsLost(ex, cancellationToken)) {
                 throw Lost(ex);
             }
             finally {
@@ -67,7 +67,7 @@ internal sealed class DeviceClientLink(WebSocket socket, TimeProvider time, Acti
                 message.SetLength(0);
             }
         }
-        catch (Exception ex) when (ex is WebSocketException or IOException or ObjectDisposedException) {
+        catch (Exception ex) when (IsLost(ex, cancellationToken)) {
             return null;
         }
         finally {
@@ -111,6 +111,13 @@ internal sealed class DeviceClientLink(WebSocket socket, TimeProvider time, Acti
         else if (message.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out var number)
                  && _asked.TryGetValue(number, out var answer))
             answer.TrySetResult(message);
+    }
+
+    // A socket that was aborted, by a ping without an answer for example, ends what waits for it as cancelled; only the caller's
+    // own cancellation is one.
+    private static bool IsLost(Exception ex, CancellationToken cancellationToken) {
+        return ex is WebSocketException or IOException or ObjectDisposedException or InvalidOperationException
+               || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested);
     }
 
     private static DeviceClientException Lost(Exception? cause = null) {

@@ -6,7 +6,7 @@ import {QueryClient, QueryClientProvider} from "@tanstack/react-query"
 import {createLabels} from "@swimmesberger/elarion-ui-headless"
 import {createShell, ShellProvider, type ConfirmRequest, type ShellNotification} from "@swimmesberger/elarion-ui-headless/react"
 import {labels} from "../src/labels.js"
-import type {Release, Rollout} from "../src/client.js"
+import type {Release, Rollout} from "../src/types.js"
 
 /** The operations that change nothing: the set `read`. */
 export const READ = ["deviceUpdates.releases.list", "deviceUpdates.rollouts.list", "deviceUpdates.rollouts.failures"] as const
@@ -94,5 +94,5 @@ export function renderPage(ui: ReactNode, options: PageOptions) {
     notify: (notification) => notifications.push(notification),
   })
   const view = render(<QueryClientProvider client={queryClient}><ShellProvider value={shell}>{ui}</ShellProvider></QueryClientProvider>)
-  return {...view, confirms, notifications}
+  return {...view, confirms, notifications, queryClient}
 }

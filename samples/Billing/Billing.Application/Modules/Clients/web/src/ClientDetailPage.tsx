@@ -3,7 +3,7 @@
 import {useQuery} from "@tanstack/react-query"
 import {PageHeader} from "@swimmesberger/elarion-ui"
 import {useShell} from "@swimmesberger/elarion-ui-headless/react"
-import {useClientsClient} from "./client.js"
+import {useClientsClient} from "./generated/module-client.js"
 
 export function ClientDetailPage({clientId}: { readonly clientId: string }) {
   const {labels} = useShell()

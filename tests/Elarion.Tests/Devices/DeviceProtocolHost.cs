@@ -144,8 +144,14 @@ internal sealed class ProtocolSocket(WebSocket socket) : IDisposable {
         while (true) {
             var received = await socket.ReceiveAsync(buffer, deadline.Token);
             if (received.MessageType == WebSocketMessageType.Close) {
-                if (socket.State == WebSocketState.CloseReceived)
-                    await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, deadline.Token);
+                try {
+                    if (socket.State == WebSocketState.CloseReceived)
+                        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, deadline.Token);
+                }
+                catch (Exception ex) when (ex is IOException or WebSocketException) {
+                    // A server that stops does not wait for the answer; its reason has arrived.
+                }
+
                 return null;
             }
 
