@@ -138,7 +138,7 @@ calendar per viewer (`u-{user}` above); losing access to a calendar needs no log
 The handler that changes the application's data publishes the calendar objects it changes, in its own transaction:
 
 ```csharp
-public sealed class CreateShift(AppDbContext db, ICalDavPublisher calendars) : IHandler<CreateShift.Command, Result<Guid>> {
+public sealed class CreateShift(ISqlSession db, ICalDavPublisher calendars) : IHandler<CreateShift.Command, Result<Guid>> {
     public async ValueTask<Result<Guid>> HandleAsync(Command command, CancellationToken ct) {
         // ... write the shift
         await calendars.PublishAsync(new CalDavAddress("shifts", $"u-{shift.UserId}"), ToEvent(shift), ct);

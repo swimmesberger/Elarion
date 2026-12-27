@@ -46,11 +46,24 @@ var container = new PostgreSqlBuilder()
 
 (Under .NET Aspire: `builder.AddPostgres("db").WithImage("timescale/timescaledb", "latest-pg17")`.)
 
-Activation is schema, so it belongs in the same EF migration history as everything else:
+Activation is schema, so it belongs in the same migration history as everything else:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```sql title="Migrations/V20260713090000__timescaledb.sql"
+CREATE EXTENSION IF NOT EXISTS timescaledb;
+```
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 migrationBuilder.Sql("CREATE EXTENSION IF NOT EXISTS timescaledb;");
 ```
+
+</Tab>
+</DataAccessTabs>
 
 ## Combining extensions
 
@@ -111,7 +124,7 @@ Two rules of thumb for combinations:
 
 ## The same shape for every extension
 
-Whatever the workload, the recipe structure repeats: the entity and migration own the
+Whatever the workload, the recipe structure repeats: the record or entity and its migration own the
 extension-specific column or conversion, queries use the extension's operators through raw SQL or a
 provider plugin, and the surrounding Elarion machinery (handlers, paging, jobs, events) neither knows
 nor cares. The worked example is the [time-series recipe](/docs/capabilities/time-series) —

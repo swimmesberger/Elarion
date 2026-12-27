@@ -281,7 +281,7 @@ See [Telemetry](/docs/capabilities/telemetry) and [Connections — the low-alloc
 
 ```csharp
 [Operation]
-public sealed class ListInvoices(AppDbContext db) : IHandler<ListInvoices.Query, Result<Page<InvoiceRow>>> {
+public sealed class ListInvoices(ISqlSession db) : IHandler<ListInvoices.Query, Result<Page<InvoiceRow>>> {
     [RequestPreset("toTransfer")]
     public static readonly Query ToTransfer = new() { ToTransfer = true };
     // …

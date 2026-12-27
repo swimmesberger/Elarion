@@ -30,6 +30,12 @@ only `website/public/CNAME` is committed. New pages need a relevant `meta.json` 
 beyond the existing standard set need registration in `website/components/mdx.tsx`. `icon:` frontmatter must
 name a valid Lucide icon.
 
+**Elarion.Sql comes first.** Where a page shows data access, it shows both paths in `<DataAccessTabs>`
+(`website/components/data-access-tabs.tsx`): a `<Tab value="Elarion.Sql">` first, which is the default, then a
+`<Tab value="EF Core">`. The reader's choice holds for every page. Prose outside the tabs names no `DbContext` unless it
+is about EF Core. When something exists on one path only, say so in a callout instead of leaving the tab out silently.
+Pages about one of the two (`sql-mapping`, `entity-framework`) need no tabs.
+
 ```bash
 cd website && npm install && npm run build && npm run check:links
 ```

@@ -165,11 +165,28 @@ Alarms resolve their trigger times per occurrence with `CalendarAlarm.GetTrigger
 ```csharp
 // A small export to any transport:
 return await CalendarWriter.ToFileAsync(events, "shifts.ics", new CalendarHeader { Name = "Shifts" }, cancellationToken: ct);
+```
 
-// A feed an HTTP endpoint streams:
+A feed that an HTTP endpoint streams reads the shifts while it writes them:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+return CalendarWriter.ToStreamedFile(db.QueryUnbufferedAsync<Shift>($"{Shift.Select}", ct).Select(ToEvent), "shifts.ics",
+    new CalendarHeader { Name = "Shifts", RefreshInterval = TimeSpan.FromHours(6) });
+```
+
+</Tab>
+<Tab value="EF Core">
+
+```csharp
 return CalendarWriter.ToStreamedFile(db.Shifts.AsNoTracking().AsAsyncEnumerable().Select(ToEvent), "shifts.ics",
     new CalendarHeader { Name = "Shifts", RefreshInterval = TimeSpan.FromHours(6) });
 ```
+
+</Tab>
+</DataAccessTabs>
 
 - Output is UTF-8 without a byte-order mark, CRLF, lines folded at 75 octets, served as `text/calendar; charset=utf-8`.
 - One `VTIMEZONE` per zone is written before the first item that uses it; `IncludeTimeZones = false` leaves out those of

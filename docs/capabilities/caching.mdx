@@ -22,6 +22,34 @@ without naming a tag
 
 ## Caching a read handler
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+using Elarion.Abstractions;
+using Elarion.Abstractions.Caching;
+using Elarion.Sql;
+
+[Cacheable(DurationSeconds = 120)]   // cached under "clients", the operation's resource
+[Operation("clients.get")]
+public sealed class GetClient(ISqlSession db)
+    : IHandler<GetClient.Query, Result<GetClient.Response>> {
+    public sealed record Query(Guid Id) : IQuery;
+    public sealed record Response(Guid Id, string Name);
+
+    public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
+        var client = await db.FindAsync(Client.ByKey(query.Id), ct);
+
+        return client is null
+            ? AppError.NotFound($"Client {query.Id} was not found.")
+            : new Response(client.Id, client.Name);
+    }
+}
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 using Elarion.Abstractions;
 using Elarion.Abstractions.Caching;
@@ -46,6 +74,9 @@ public sealed class GetClient(AppDbContext db)
     }
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 The generator emits an `IHandlerCachePolicy<GetClient.Query>` from the attribute metadata and inserts
 a `CacheDecorator<,>` into the handler's pipeline. The decorator computes a key from the request,
@@ -102,6 +133,32 @@ none, and a command whose writes must not evict anything declares `[Writes(Inclu
 Invalidation is tag-based, so the writer does not need to know the concrete keys produced by read handlers.
 Declare `[CacheInvalidate]` to name other tags or another scope; without tags it names the same resources:
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[CacheInvalidate("clients", "reports")]
+[Operation("clients.update")]
+public sealed class UpdateClient(ISqlSession db)
+    : IHandler<UpdateClient.Command, Result<UpdateClient.Response>> {
+    public sealed record Command(Guid Id, string Name) : ICommand;
+    public sealed record Response(Guid Id);
+
+    public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
+        var updated = await db.UpdateAsync(Client.ByKey(command.Id), [Client.Set.Name(command.Name)], ct);
+        if (!updated) {
+            return AppError.NotFound($"Client {command.Id} was not found.");
+        }
+
+        // The decorator invalidates the "clients" and "reports" tags on success.
+        return new Response(command.Id);
+    }
+}
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 [CacheInvalidate("clients", "reports")]
 [Operation("clients.update")]
@@ -123,6 +180,9 @@ public sealed class UpdateClient(AppDbContext db)
     }
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 `[CacheInvalidate]` takes the same `tags` and `Scope` as `[Cacheable]`. A declared one requires the handler
 cache like `[Cacheable]` does. The scopes compose precisely:
