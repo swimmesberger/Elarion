@@ -379,7 +379,18 @@ public sealed class GatewaySession(...) : WebSocketConnectionSession {      // p
 Set `PrincipalId` to the device id — a device's parallel channels all register under it
 (`registry.GetForPrincipal(deviceId)`), and a digital-twin **actor keyed by device id** serializes the
 shared state across channels and user-triggered commands. Facts still travel as client events, even
-over a connection; the sink (`SendAsync`/`InvokeAsync`) is for conversation traffic only. End a connection with
+over a connection; the sink (`SendAsync`/`InvokeAsync`) is for conversation traffic only.
+
+To ask one connected client and wait for its answer, declare a **client call**,
+`[ClientCall("mower.scan", Timeout = "15s")] record ScanForMowers(int Seconds) : IClientCall<FoundMowers>;`, inject
+`IClientCalls` and `await calls.CallAsync(ClientCallTarget.Principal(id), new ScanForMowers(10), cancellationToken: ct)` (or
+`ClientCallTarget.Connection(connectionId)` when the principal can have several). The answer is a `Result<FoundMowers>`;
+the codes in `ClientCallErrorCodes` say whether the client can have acted (`client.call_failed`, `client.no_answer`) or did
+nothing (the others). It is sent at most once and never kept; for something to do later use a device command. A command
+handler that calls needs `[NoTransaction]`, or the call throws. Check the answer like a request, and put the permission on
+the handler. In tests, `SimulatedClientConnection.InvokeResponder` answers.
+
+End a connection with
 `sink.CloseAsync(ClientConnectionCloseReason.Revoked)` (or `Requested`, `Replaced`) on any transport: no further message
 is handled, and a client that does not answer is cut off after the close timeout. `OnClosedAsync` and
 `OnDisconnectedAsync` receive a `ClientConnectionEnd`: `CloseReason`, `Failure`, or neither when the client left. For

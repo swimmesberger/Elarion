@@ -62,7 +62,9 @@ public sealed class SimulatedClientConnection : IClientConnectionSink {
     /// <summary>
     /// Answers <see cref="InvokeAsync"/>: receives (name, request), returns the response object (it must be
     /// assignable to the invocation's <c>TResponse</c>). Unset invocations fail loud with
-    /// <see cref="NotSupportedException"/>, mirroring the codec seam's defaults.
+    /// <see cref="NotSupportedException"/>, mirroring the codec seam's defaults. It also answers the client calls of the
+    /// code under test; throw a <see cref="ClientCallException"/> to refuse one, and return <c>Unit.Value</c> for one
+    /// without a result.
     /// </summary>
     public Func<string, object, ValueTask<object>>? InvokeResponder { get; set; }
 
@@ -133,6 +135,7 @@ public sealed class SimulatedClientConnection : IClientConnectionSink {
         // The same timeout layering real adapters apply: per-call wins, else the default bounds the wait,
         // else the caller's token is the only bound.
         var timeout = options?.Timeout ?? DefaultInvokeTimeout;
+        if (options?.BeforeSend is { } beforeSend) await beforeSend(ct);
         var reply = responder(name, request).AsTask();
         var response = timeout is { } window
             ? await reply.WaitAsync(window, ct)

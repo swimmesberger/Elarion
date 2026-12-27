@@ -773,6 +773,11 @@ A bidirectional client link managed by the connection seam. It is justified only
 rates, a link that is itself state (a device link), or server-to-client calls.
 _Avoid_: socket, session (a per-connection state object), channel
 
+**Client call**:
+Something the application asks one connected client and waits for: sent once, answered within seconds or not at all, and never kept
+for a client that is away (ADR-0282).
+_Avoid_: device command (which is stored and waits), client event (which nobody answers), push, reverse RPC
+
 **Close reason**:
 Why the server ended a connection: `Requested`, `Replaced`, `Revoked` or `ServerStopping`. A connection the client left or
 that failed has none (ADR-0268).

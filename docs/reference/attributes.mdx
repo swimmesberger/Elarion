@@ -565,6 +565,17 @@ The class can also implement `IConfiguredBy<TSource>`: its devices then have a [
 | `RunsFor` | `string?` (init) | ten minutes | How long the device may take once it said the command is running. |
 | `Replace` | `bool` (init) | `false` | Sending one cancels the device's waiting commands of the same name. |
 
+## Client calls
+
+### `[ClientCall]`
+
+- **Package:** `Elarion.Abstractions` (asked with `IClientCalls` of `Elarion.Connections`) · **Applies to:** record or class that implements `IClientCall<TResult>` once
+- **Triggers:** declares a [client call](/docs/capabilities/connections#ask-a-client-and-wait-for-its-answer), a question to one connected client. The record is its arguments; its JSON metadata and that of `TResult` are generated, and `Unit` says that there is no answer. Constructor arg `name`: 1 to 64 lowercase letters, digits, `-` and `.`, starting with a letter, not with `device.` or `devices.`, unique in the host (`ELCALL001`).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `Timeout` | `string?` (init) | ten seconds | How long the caller waits at most, every wait included: `"15s"`, `"1m"`, from one to 60 seconds. The caller can set another time. |
+
 ## Actors
 
 ### `[Actor]`

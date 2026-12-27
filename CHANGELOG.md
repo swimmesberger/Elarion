@@ -9,6 +9,12 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Ask one connected client and wait for its answer** (`Elarion.Connections`, spec 0133, ADR-0282). `[ClientCall("mower.scan")]`
+  on a record that implements `IClientCall<TResult>` declares a client call, and `IClientCalls.CallAsync` asks a connection, or one
+  connection of a principal, with it. The call is sent at most once and never kept, ends within its time, and fails with a code
+  that says whether the client can have done something. Every codec that implements `InvokeAsync` carries it; a
+  `ClientCallException` lets one say "not ready", "busy", "unknown" or "failed". `IUnitOfWork.IsOpen` says whether a transaction is
+  open; a client call refuses to run inside one.
 - **A cache header on `ElarionFile`** (`Elarion.Abstractions`, `Elarion.AspNetCore`, spec 0135, ADR-0285): `CacheControl`, as on
   `ElarionStreamedFile`, so a handler says `private, no-store` for a file that is one person's own and the host sets no header
   for it. `ElarionFile` is a record now: `await pdf.ToElarionFileAsync(name, ct) with { CacheControl = "private, no-store" }`.

@@ -81,6 +81,9 @@ internal sealed class SqlSession(
     public bool SupportsRollback => true;
 
     /// <inheritdoc />
+    public bool IsOpen => CurrentTransaction is not null;
+
+    /// <inheritdoc />
     public DbConnection Connection {
         get {
             var dataSource = database.GetDataSource();

@@ -345,21 +345,24 @@ protocol with its next firmware.
   update functions ask for no secure boot: an image that Elarion's way of signing vouches for is one they accept. The example
   runs in Espressif's emulator in CI. Nobody has run it on a chip, so WLAN, TLS and the real flash are untested.
 - **The evidence** for most of the table in section 1 is one application. The gateway behind ADR-0054 is the second case, and
-  needs sections 3 and 4 but not the rest. The requirements of a third one, which sells its hardware to customers and serves them
-  as tenants, were read when all slices were built. It would find these missing:
+  needs sections 3 and 4 but not the rest. The requirements of a third one, whose gateways stand at
+  its customers, were read when all slices were built. It would find these missing:
   - *A question that is answered now.* Somebody stands in front of a page and wants the device to do or show something, and wants
-    to know at once when it is offline. A command is the wrong shape: it is stored, waits and expires. The link can carry a
-    request with an answer; Elarion has no call for it, and none that finds the node which holds the link.
-  - *Binary messages.* The link speaks JSON alone. Audio, pictures and dense series need frames of their own.
-  - *Rollouts to some devices.* A release goes to every device of its kind. Missing are a chosen group or one tenant, stages by
-    share, and a failed offer that is tried again without resuming the whole rollout.
-  - *A device that changes hands.* From the stock to a customer, from one tenant to another, back for repair, and locked in
-    between: a device's tenant is set when it is created.
+    to know soon when it is not connected. A command is the wrong shape: it is stored, waits and expires.
+    [Spec 0133](../specs/0133-client-calls.md) proposes the client call for it, which any connection can carry.
+  - *Rollouts to some devices.* A release goes to every device of its kind. Missing are a rollout to devices the application names,
+    one of them included, and a failed offer that is tried again without resuming the whole rollout. Which devices belong to a customer
+    is the application's to know, so Elarion needs no groups.
   - *What firmware does around an update.* Keep the new image only after the link held for a while and not after the first
     answer; refuse to pair or to update while an image is on trial, which means "later" and not "failed"; say whether the
     download, the check or the start failed.
   - *Smaller things.* A device that announces what it can do; health in a form Elarion knows (memory, signal, why it
     restarted); a setup over USB or an access point of the device's own.
+
+  Two more of its needs are no gap. Its gateway passes on the raw frames of a machine: an application with such a protocol keeps a
+  connection of its own and uses the rest of Elarion's devices from C#. And its customers are rows of its own, not tenants, so a device
+  goes from the stock to a customer and back without Elarion. What stays is that the tenant of a device is set when it is created,
+  for an application whose customers are tenants.
 
 ## Sources
 
