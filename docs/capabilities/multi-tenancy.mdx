@@ -253,6 +253,7 @@ Every statement the generator writes for the record runs in the scope's tenant (
 | By key, by keys, many rows, children by foreign key, archive | the predicate ends with `AND tenant_id = @elarion_tenant`: another tenant's key matches nothing |
 | Insert, insert many, COPY | an unset tenant column is stamped with the current tenant; a row naming another tenant throws `TenantScopeViolationException` before anything is sent |
 | Update, overwrite, partial update | the tenant column is never assigned, so no write moves a row to another tenant |
+| [Insert from a query](/docs/capabilities/sql-mapping#insert-from-a-query) | every row is written in the current tenant, whatever the query answers for the tenant column; a key another tenant holds is skipped by `InsertMissingFromAsync` and `UpsertFromAsync` and not counted; the system scope is refused |
 | Upsert, insert-or-get | a key another tenant holds throws `TenantScopeViolationException` and leaves that tenant's row |
 | The tenant's rows (`Contact.TenantRows`) | `WHERE tenant_id = @elarion_tenant`: every row of the current tenant, never another's |
 

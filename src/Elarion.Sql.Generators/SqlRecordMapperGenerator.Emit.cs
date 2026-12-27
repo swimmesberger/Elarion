@@ -129,6 +129,8 @@ public sealed partial class SqlRecordMapperGenerator {
 
         if (model.HasKey) EmitKeyConstants(builder, model);
 
+        EmitInsertFromMapperMembers(builder, model);
+
         EmitTenantMapperMembers(builder, model, select);
 
         EmitUniqueConstants(builder, model);
@@ -303,6 +305,8 @@ public sealed partial class SqlRecordMapperGenerator {
         EmitSortColumns(builder, model);
 
         EmitTenantRows(builder, model, mapperRef);
+
+        EmitInsertFromRecordMembers(builder, model, mapperRef);
 
         if (model.HasKey) EmitKeyedRecordMembers(builder, model, mapperRef, provider);
 

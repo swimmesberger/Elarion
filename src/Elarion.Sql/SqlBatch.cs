@@ -20,7 +20,7 @@ namespace Elarion.Sql;
 /// <para>
 /// It is one round trip on PostgreSQL, on a session of a database registered with <c>AddElarionPostgreSql</c> or given a
 /// <see cref="ISqlBatchDriver"/>. It saves waiting for the network, not work in the database. Use the session for a statement that needs an earlier
-/// answer, and <see cref="SqlSessionExtensions.CopyInAsync{T}"/> or <c>InsertManyAsync</c> for many rows of one record. On
+/// answer, and <see cref="SqlSessionExtensions.CopyInAsync{T}(ISqlStatementSession, IEnumerable{T}, CancellationToken)"/> or <c>InsertManyAsync</c> for many rows of one record. On
 /// SQLite, which has no batches, and on a session without a batch driver, the statements run one after another.
 /// </para>
 /// </remarks>

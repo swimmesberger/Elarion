@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0261: The key ring lives in the database, under one master key"
 description: "Elarion.DataProtection.PostgreSql keeps the Data Protection key ring in the application's PostgreSQL, every entry encrypted as a whole with AES-256-GCM under a key derived from one generated master key that stays outside; an entry that does not open refuses the host instead of making a new key ring; a new master key is a second encrypted copy beside the old one, so nodes change over one by one; the key ring a host configured before is taken over. An IXmlEncryptor of our own, re-encrypting in place, a password as master key, a ring key between the two and deriving every other secret from the master key rejected."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-23T18:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0261: The key ring lives in the database, under one master key
 
-- Status: Proposed
+- Status: Accepted (implemented 2026-12-27)
 - Date: 2026-12-23
 - Amends: [ADR-0227](0227-a-key-ring-outside-the-file-system-is-encrypted-at-rest.md), which left an encryptor of
   Elarion's own, keyed from a configured secret, for later. This is it, in another shape: the store encrypts, not an

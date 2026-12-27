@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0124: streams from a journal"
 description: "A stream handler reads a journal from a position and goes on with what is appended, so any node serves the stream and a browser continues where it was after a lost connection or a restart."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-26T22:40:00Z }
-status: draft
+status: stable
 ---
 # Spec 0124: streams from a journal
 

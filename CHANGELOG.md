@@ -31,6 +31,16 @@ minor releases may include breaking changes.
   `-32007` in JSON-RPC; the generated client has `isRateLimited`; a job, a queue message or a journal
   entry whose handler answers it is tried again. A `switch` over
   `ErrorKind`, or over the generated client's `RpcErrorKind`, has one more case.
+- **The key ring in the database** (`Elarion.DataProtection.PostgreSql`, new; spec 0100, ADR-0261). Reference the package and
+  set `Elarion:KeyRing:MasterKey`, and the Data Protection key ring lives in the application's PostgreSQL, every entry
+  encrypted under that one master key. A dump, the master key and the server's roles then restore secret settings, protected
+  columns, the Web Push key pair and sign-ins, in any directory. `dotnet run -- key-ring new-master-key` makes the master
+  key. Outside Development a host with a missing, damaged or wrong one refuses to start and changes nothing, instead of
+  making a new key ring. The master key changes node by node while the application runs (`PreviousMasterKey`, then
+  `key-ring retire-master-key`); `key-ring check` says whether it opens a database, and `key-ring revoke-keys` answers a
+  leak. **A key ring you configured with `PersistKeysTo…` is taken over**: keep that call for one release, and
+  `SetApplicationName` for good. A host without `AddElarion` calls `AddElarionPostgreSqlKeyRing(configuration)`. See
+  [Key Ring](https://elarion.wimmesberger.dev/docs/capabilities/key-ring).
 - **Queues** (`Elarion.Queues`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0275, spec
   0126). `[Queue("media.make-thumbnail")]` on a record makes it a message: `IQueue<T>.EnqueueAsync` sends it in the
   caller's transaction, and its one handler, an `IHandler<T>` or an `IHandler<Batch<T>>`, takes it in a transaction that
@@ -98,6 +108,16 @@ minor releases may include breaking changes.
 - **A job bound to a role** (`Elarion.Jobs`, `Elarion.Abstractions`, spec 0104, ADR-0232). `JobOptions.Role` names the
   role whose holder alone runs the job (`IRoleLease`). While nobody holds the role, the job waits without using up an
   attempt and without holding up another job; `JobInfo.Role` tells it.
+- **Insert the rows of a query by column name** (`Elarion.Sql`, spec 0091, ADR-0250).
+  `db.InsertFromAsync<StockLevel>($"SELECT … ")` inserts what a query answers in one statement: the record supplies the column
+  list and the current tenant, and the query's columns are matched by name. `InsertMissingFromAsync` leaves a row with a stored
+  key as it is, `UpsertFromAsync` updates it, and `InsertFromReturningAsync` answers the rows as stored. `db snapshot` describes
+  the whole insert, and `ELMOD032` reports one into a record another module writes. Rebuild every project that declares a
+  `[SqlRecord]`.
+- **Copy a stream of rows** (`Elarion.Sql`, spec 0091, ADR-0250). `CopyInAsync` takes an `IAsyncEnumerable<T>` and holds none of
+  its rows; the connection is asked for once the first row is there.
+- **Read a query in batches** (`Elarion.Sql`, spec 0091, ADR-0251). `db.QueryBatchesAsync<T>($"…")` yields lists of 10,000 rows
+  through a cursor in the caller's transaction, and the session can write between two of them. PostgreSQL only.
 - **A permission with alternatives** (`Elarion.Abstractions`, `Elarion.Generators`, `Elarion.ClientEvents`,
   `elarion-client-generator`, `@swimmesberger/elarion-contributions`, spec 0134, ADR-0283):
   `[RequirePermission("costTypes", Verbs.Read, AnyOf = [ElarionPermissions.SupplierInvoices.Read])]` admits a caller who holds

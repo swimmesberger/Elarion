@@ -416,7 +416,8 @@ the cycle. Under a [store per tenant](/docs/capabilities/tenant-stores) every te
 
 **The key must not rest in the database.** Whoever can write the audit table can write the seals as well, and cannot
 sign one without the key. Take it from the host's configuration or a secret store: at least 32 random bytes, used for
-HMAC-SHA-256. A host that seals without a key does not start. To sign in a key management service or a hardware
+HMAC-SHA-256. A host that seals without a key does not start. The key is a secret of its own beside the master key of the
+[key ring](/docs/capabilities/key-ring). To sign in a key management service or a hardware
 module instead, register an `IAuditSealSigner` before `AddElarionAuditSealing`.
 
 To change the key, sign with the new one and keep the old one for verification, for as long as the trail holds a

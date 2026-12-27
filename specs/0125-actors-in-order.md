@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0125: actors get their events in order"
 description: "A method of an actor consumes a journal, so the entries of its key reach it one after another in the order of their commits, on the node where the actor lives."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-26T21:40:00Z }
-status: draft
+status: stable
 ---
 # Spec 0125: actors get their events in order
 

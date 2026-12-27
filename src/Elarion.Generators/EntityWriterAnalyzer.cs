@@ -215,7 +215,10 @@ public sealed class EntityWriterAnalyzer : DiagnosticAnalyzer {
 
             if (state.SqlSession is not null && SymbolEqualityComparer.Default.Equals(receiver, state.SqlSession) &&
                 SessionWritePrefixes.Any(prefix => method.Name.StartsWith(prefix, StringComparison.Ordinal))) {
-                if (WrittenArgument(invocation, state) is { } row)
+                // An insert from a query and a write of the tenant's rows carry no row: their type argument names the
+                // record (ADR-0250). The tables a query reads are SQL text, and reading them is allowed.
+                if ((WrittenArgument(invocation, state) ??
+                     (CreatesInPlace(invocation, state) ? null : state.Written(method.TypeArguments.FirstOrDefault()))) is { } row)
                     Report(context, state, row, $"ISqlSession.{method.Name}");
                 return;
             }
@@ -261,6 +264,18 @@ public sealed class EntityWriterAnalyzer : DiagnosticAnalyzer {
         }
 
         return null;
+    }
+
+    // Whether an argument creates the entity where it is passed, which AnalyzeCreation reports.
+    private static bool CreatesInPlace(IInvocationOperation invocation, EntityWriters state) {
+        return invocation.Arguments.Any(argument => Unwrap(argument.Value) switch {
+            IArrayCreationOperation { Initializer: { } initializer } => initializer.ElementValues.Any(Creates),
+            ICollectionExpressionOperation expression => expression.Elements.Any(Creates),
+            var value => Creates(value)
+        });
+
+        bool Creates(IOperation operation) =>
+            Unwrap(operation) is IObjectCreationOperation or IWithOperation && state.Written(Unwrap(operation).Type) is not null;
     }
 
     private static void Report(OperationAnalysisContext context, EntityWriters state, INamedTypeSymbol entity, string what) {
@@ -323,7 +338,8 @@ public sealed class EntityWriterAnalyzer : DiagnosticAnalyzer {
             return null;
 
         return new[] { type }.Concat(type.AllInterfaces).OfType<INamedTypeSymbol>().FirstOrDefault(static candidate =>
-                candidate.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
+                candidate.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T ||
+                (candidate is { Name: "IAsyncEnumerable", Arity: 1 } && IsIn(candidate, "System.Collections.Generic")))
             ?.TypeArguments[0];
     }
 

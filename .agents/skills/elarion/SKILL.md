@@ -489,8 +489,15 @@ starts (`IDeviceReleases`, `ElarionPermissionSets.DeviceUpdates.Operate`). The s
 `@swimmesberger/elarion-device-updates`, in the NuGet package). Read <https://elarion.wimmesberger.dev/docs/capabilities/device-updates> first.
 Only a device that must not send
 its secret (no TLS) gets a device key: set `AllowDeviceKeys`, reference `Elarion.DataProtection` and call
-`AddElarionColumnProtection()` with a persisted key ring, pair with `DeviceCredentialKind.Key`, and check it in the socket
+`AddElarionColumnProtection()` with a key ring that is kept (see below), pair with `DeviceCredentialKind.Key`, and check it in the socket
 handshake with `HmacChallengeVerifier`. `AddElarionInMemoryDevices()` is for tests.
+
+Whatever the application encrypts (secret settings, protected columns, the VAPID key, cookies) opens only with the Data Protection
+key ring. On PostgreSQL reference `Elarion.DataProtection.PostgreSql` instead of calling `PersistKeysTo…`: `AddElarion` registers it,
+the key ring lives encrypted in the database, and the one secret to keep is `Elarion__KeyRing__MasterKey`, made by
+`dotnet run -- key-ring new-master-key`. Never invent, log or commit a master key, and never replace one to get past a refused start:
+the message names the id of the one that fits. An application that had `PersistKeysTo…` keeps that call for one release, and
+`SetApplicationName` for good. Read <https://elarion.wimmesberger.dev/docs/capabilities/key-ring> before changing a master key.
 
 Don't hand-roll Basic auth for calendar apps or feed links — `Elarion.AppPasswords` owns app passwords (ADR-0111):
 `AddElarionPostgreSqlAppPasswords(section)` (`Elarion.AppPasswords.PostgreSql`, on the SQL session; its table comes from its own migration stream), your own
@@ -741,7 +748,18 @@ the Vite dev server and proxy the operations to the host.
 - **On the SQL tier, write many rows with `db.CopyInAsync(rows, ct)`, not a loop of inserts.** It is one binary
   `COPY` on PostgreSQL inside the unit of work (the batched insert on SQLite), written by the generator under
   `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]`; keep the schema snapshot current so each value goes out
-  with its column's type. A violation fails the whole copy, so copy rows that cannot conflict.
+  with its column's type. A violation fails the whole copy, so copy rows that cannot conflict. It takes an
+  `IAsyncEnumerable<T>` as well: stream an upload instead of collecting it.
+- **On the SQL tier, move rows from a query into a record's table with an insert from a query, not a hand-written
+  `INSERT … SELECT`.** `db.InsertFromAsync<StockLevel>($"SELECT sku, quantity FROM {ImportLine.Table} WHERE import_id = {id}", ct)`
+  matches columns by name and writes the current tenant; `InsertMissingFromAsync` keeps a stored key's row,
+  `UpsertFromAsync` updates it, `InsertFromReturningAsync` answers the rows. For a large import, copy chunks into an import
+  table and publish it with one such call
+  ([Insert from a query](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#insert-from-a-query)).
+- **On the SQL tier, read a large result with `db.QueryUnbufferedAsync<T>` when you only read, and with
+  `db.QueryBatchesAsync<T>` when you also write.** The second hands out lists of 10,000 rows inside the unit of work, and
+  the session can write between two of them; it is PostgreSQL only
+  ([Read in batches](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#read-in-batches)).
 - **On the SQL tier, send unrelated statements together with a statement batch.** Two or more statements that do not need
   each other's answers go into `var batch = db.CreateBatch();`: `var open = batch.Query<Order>($"…");`,
   `var total = batch.QueryValue<long>($"…");`, `batch.Execute($"…");`, then `await batch.RunAsync(ct);` and only then

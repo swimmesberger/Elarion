@@ -62,6 +62,14 @@ public sealed partial class SqlRecordMapperGenerator {
                                          global::Elarion.Sql.SqlTenantStamp? tenant,
                                          global::System.Threading.CancellationToken cancellationToken) =>
                                          Instance.CopyRowsAsync((global::Npgsql.NpgsqlConnection)connection, rows, cancellationToken{{(model.Tenant is null ? "" : ", tenant")}}, staged: true);
+
+                                     public override global::System.Threading.Tasks.ValueTask<long> CopyStreamAsync(
+                                         global::System.Data.Common.DbConnection connection,
+                                         global::System.Collections.Generic.IAsyncEnumerator<{{type}}> rows,
+                                         global::Elarion.Sql.SqlTenantStamp? tenant,
+                                         bool staged,
+                                         global::System.Threading.CancellationToken cancellationToken) =>
+                                         Instance.CopyStreamAsync((global::Npgsql.NpgsqlConnection)connection, rows, cancellationToken{{(model.Tenant is null ? "" : ", tenant")}}, staged: staged);
                              {{TenantCopyOverride(model)}}    }
 
                                  /// <summary>Copies <paramref name="rows"/> with binary COPY on the open <paramref name="connection"/>, in its transaction: into the table, or into the staging table when <paramref name="staged"/>.</summary>
@@ -75,15 +83,41 @@ public sealed partial class SqlRecordMapperGenerator {
                                          foreach (var row in rows) {
                                              await importer.StartRowAsync(cancellationToken).ConfigureAwait(false);
                              """);
-        foreach (var column in written) builder.AppendLine(CopyWrite(column, IsTenantColumn(model, column)));
+        EmitRowWrites();
+        builder.AppendLine($$"""
+                                         }
 
+                                         return (long)await importer.CompleteAsync(cancellationToken).ConfigureAwait(false);
+                                     }
+                                 }
+
+                                 /// <summary>
+                                 /// Copies the rows of a stream that stands on its first row as <see cref="CopyRowsAsync"/> copies a sequence, reading
+                                 /// the next row once the one before it is written (ADR-0250).
+                                 /// </summary>
+                                 public async global::System.Threading.Tasks.ValueTask<long> CopyStreamAsync(
+                                     global::Npgsql.NpgsqlConnection connection,
+                                     global::System.Collections.Generic.IAsyncEnumerator<{{type}}> rows,
+                                     global::System.Threading.CancellationToken cancellationToken{{(model.Tenant is null ? "" : ",\n        global::Elarion.Sql.SqlTenantStamp? tenant = null")}},
+                                     bool staged = false) {
+                                     var importer = await connection.BeginBinaryImportAsync(staged ? CopyInStaged : CopyIn, cancellationToken).ConfigureAwait(false);
+                                     await using (global::System.Threading.Tasks.TaskAsyncEnumerableExtensions.ConfigureAwait(importer, false)) {
+                                         do {
+                                             var row = rows.Current;
+                                             await importer.StartRowAsync(cancellationToken).ConfigureAwait(false);
+                             """);
+        EmitRowWrites();
         builder.AppendLine("""
-                                       }
+                                       } while (await rows.MoveNextAsync().ConfigureAwait(false));
 
                                        return (long)await importer.CompleteAsync(cancellationToken).ConfigureAwait(false);
                                    }
                                }
                            """);
+
+        void EmitRowWrites() {
+            foreach (var column in written) builder.AppendLine(CopyWrite(column, IsTenantColumn(model, column)));
+        }
     }
 
     /// <summary>The statement that writes one column of <c>row</c>: its provider value with its PostgreSQL type, or NULL.</summary>

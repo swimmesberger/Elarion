@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0126: queues"
 description: "A type marked [Queue] is a message that is sent in the caller's transaction and handled by an ordinary handler, one by one or in batches; keys, order, limits, retries, dead messages and an untyped API for layers make it the primitive durable jobs, events, workflows and durable objects are built on."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-25T18:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0126: queues
 

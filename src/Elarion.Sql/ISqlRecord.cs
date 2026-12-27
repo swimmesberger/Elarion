@@ -76,4 +76,13 @@ public interface ISqlRecord<TSelf> where TSelf : ISqlRecord<TSelf> {
     /// </summary>
     [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
     static virtual SqlTenantColumn? Tenant => null;
+
+    /// <summary>
+    /// The texts of the record's insert from a query (ADR-0250), generated for every
+    /// <see cref="SqlRecordAttribute">[SqlRecord]</see>; read by <see cref="SqlInsertFromExtensions"/>.
+    /// </summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    static virtual SqlInsertFromTexts InsertFromTexts => throw new NotSupportedException(
+        $"{typeof(TSelf)} has no insert from a query: it is no [SqlRecord], or its generated code is older than this version " +
+        "of Elarion.Sql; rebuild the project that declares it.");
 }

@@ -72,6 +72,13 @@ export ASPNETCORE_URLS=$base ASPNETCORE_ENVIRONMENT=Production AppPasswords__Sec
 export ProxyIdentity__Enabled=true ProxyIdentity__Issuer=$issuer ProxyIdentity__Audiences__0=aot-host
 export ProxyIdentity__JwksUrl="http://127.0.0.1:$keys_port/jwks.json" ProxyIdentity__RequireHttpsMetadata=false
 export ProxyIdentity__TokenHeader=X-Proxy-Token
+# The key ring in the database, under a master key the binary makes. A pipe gets none.
+if "$binary" key-ring new-master-key >"$work/piped" 2>/dev/null; then fail "a master key was printed to a pipe"; fi
+[[ ! -s $work/piped ]] || fail "the output of a refused key-ring new-master-key: $(cat "$work/piped")"
+"$binary" key-ring new-master-key --output "$work/master-key" >/dev/null || fail "no master key was made"
+"$binary" key-ring new-master-key --output "$work/other-master-key" >/dev/null || fail "no second master key was made"
+Elarion__KeyRing__MasterKey=$(cat "$work/master-key")
+export Elarion__KeyRing__MasterKey
 env 'Logging__LogLevel__Microsoft.AspNetCore=Warning' "$binary" >"$log" 2>&1 &
 host=$!
 pids+=("$host")
@@ -85,6 +92,13 @@ curl -fsS "$base/healthz" >/dev/null || fail "the binary did not answer /healthz
 # The executable asks the running one for its health, as a container without a shell does, and nobody at another port.
 equal "the health" Healthy "$("$binary" health 2>&1)"
 if "$binary" health --address "http://127.0.0.1:1/healthz" >/dev/null 2>&1; then fail "health without a server succeeded"; fi
+
+# The entry one process encrypted and stored opens in another one, and with another master key it does not.
+"$binary" key-ring check --json >"$work/key-ring.json" || fail "key-ring check: $(cat "$work/key-ring.json")"
+equal "the entries of the key ring" '[true,[true]]' "$(jq -c '[.opens, [.entries[].opens]]' "$work/key-ring.json")"
+status=0
+Elarion__KeyRing__MasterKey=$(cat "$work/other-master-key") "$binary" key-ring check >"$work/key-ring.txt" 2>&1 || status=$?
+equal "the exit code of key-ring check with another master key" 1 "$status"
 
 # call STATUS METHOD PATH [curl arguments]: sends the request, checks the status, leaves the body in $work/body and the
 # headers in $work/headers, and prints the body when it is text.
