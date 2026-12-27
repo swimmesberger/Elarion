@@ -163,7 +163,14 @@ static void play(const cJSON *vector, const char *const *keys) {
     const cJSON *step;
     cJSON_ArrayForEach(step, cJSON_GetObjectItem(vector, "steps")) {
         const cJSON *message = cJSON_GetObjectItem(step, "message");
-        if (cJSON_HasObjectItem(step, "when")) continue;
+        const char *when = cJSON_GetStringValue(cJSON_GetObjectItem(step, "when"));
+        if (when != NULL) {
+            if (strcmp(when, "break") == 0) {
+                device_disconnected(&device);
+                device_connected(&device);
+            }
+            continue;
+        }
         if (strcmp(cJSON_GetObjectItem(step, "from")->valuestring, "server") == 0) {
             receive(message, id);
             continue;

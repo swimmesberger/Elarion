@@ -113,8 +113,9 @@ static event_t install(void) {
     }
     psa_hash_abort(&job.hash);
     esp_ota_abort(job.ota);
-    if (end == DOWNLOAD_GONE) return (event_t){.type = EVENT_UPDATE_GONE};
-    failed.reason = end == DOWNLOAD_CUT ? "The download did not finish." : "The image is not the one of the manifest.";
+    // An image that could not be fetched says nothing about the release. The next offer begins again.
+    if (end == DOWNLOAD_GONE || end == DOWNLOAD_CUT) return (event_t){.type = EVENT_UPDATE_GONE};
+    failed.reason = "The image is not the one of the manifest.";
     return failed;
 }
 
