@@ -160,8 +160,8 @@ internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, ISqlHintLis
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested) {
             _logger.LogWarning(ex, "{Failure}; it is tried again in {Interval}.", failure, Interval);
         }
-        catch (OperationCanceledException) {
-            // The host stops.
+        catch (Exception) {
+            // The host stops, whatever the database makes of that.
         }
     }
 

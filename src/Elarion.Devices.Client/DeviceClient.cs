@@ -29,7 +29,7 @@ namespace Elarion.Devices.Client;
 /// await client.RunAsync(ct);
 /// </code>
 /// </example>
-public sealed class DeviceClient : IAsyncDisposable {
+public sealed partial class DeviceClient : IAsyncDisposable {
     /// <summary>After this long a command is reported as running, so that it is not taken for one that never began.</summary>
     internal static readonly TimeSpan RunningAfter = TimeSpan.FromSeconds(1);
 
@@ -138,6 +138,7 @@ public sealed class DeviceClient : IAsyncDisposable {
             SingleReader = true
         });
         using var running = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _life = running.Token;
         // One worker for all links: a configuration that is being applied goes on while the link is opened again.
         var worker = WorkAsync(told.Reader, running.Token);
         var spread = TimeSpan.Zero;
@@ -165,6 +166,8 @@ public sealed class DeviceClient : IAsyncDisposable {
         finally {
             await running.CancelAsync().ConfigureAwait(false);
             await worker.ConfigureAwait(false);
+            await _update.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            _life = null;
             Volatile.Write(ref _running, 0);
         }
     }
@@ -182,6 +185,7 @@ public sealed class DeviceClient : IAsyncDisposable {
         if (!hello.IsSuccess) return hello.Error;
         Take(hello.Value);
         await DoOpenWorkAsync(hello.Value.Configuration, hello.Value.Command, cancellationToken).ConfigureAwait(false);
+        await InstallNotedAsync(cancellationToken).ConfigureAwait(false);
         return Unit.Value;
     }
 
@@ -203,6 +207,7 @@ public sealed class DeviceClient : IAsyncDisposable {
         var answer = await SendReportAsync(message, cancellationToken).ConfigureAwait(false);
         if (!answer.IsSuccess) return answer.Error;
         await DoOpenWorkAsync(answer.Value.Configuration, answer.Value.Command, cancellationToken).ConfigureAwait(false);
+        await InstallNotedAsync(cancellationToken).ConfigureAwait(false);
         return Unit.Value;
     }
 
@@ -501,11 +506,14 @@ public sealed class DeviceClient : IAsyncDisposable {
     private void Take(DeviceHelloAnswer hello) {
         ReportInterval = TimeSpan.FromSeconds(Math.Max(1, hello.ReportSeconds));
         _maxMessageBytes = hello.MaxMessageBytes;
+        Note(hello.Update);
     }
 
-    private Task<Result<DeviceReportAnswer>> SendReportAsync(DeviceReportMessage report, CancellationToken cancellationToken) {
-        return CallAsync(DeviceProtocolNames.Report, report, DeviceProtocolJsonContext.Default.DeviceReportMessage,
-            DeviceProtocolJsonContext.Default.DeviceReportAnswer, cancellationToken);
+    private async Task<Result<DeviceReportAnswer>> SendReportAsync(DeviceReportMessage report, CancellationToken cancellationToken) {
+        var answer = await CallAsync(DeviceProtocolNames.Report, report, DeviceProtocolJsonContext.Default.DeviceReportMessage,
+            DeviceProtocolJsonContext.Default.DeviceReportAnswer, cancellationToken).ConfigureAwait(false);
+        if (answer.IsSuccess) Note(answer.Value.Update);
+        return answer;
     }
 
     private async Task<Result<TAnswer>> AskAsync<TMessage, TAnswer>(DeviceClientLink link, string method, TMessage message,

@@ -108,6 +108,12 @@ minor releases may include breaking changes.
   needs `UseWebSockets()`, and has no rate limit until the host adds one. The page
   [Device protocol](docs/reference/device-protocol.mdx) is for whoever writes firmware, with test vectors in
   `tests/device-protocol/vectors.json`.
+- **Updates of device software** (new package `Elarion.Devices.Updates`, spec 0131, ADR-0281). A build signs a release, an
+  image of up to 8 MB with a manifest, and adds it with `deviceUpdates.releases.add`; an operator rolls it out to a few
+  devices first and then a number at once, in a window of the day if wanted, and the rollout stops by itself after failures.
+  The device protocol offers the release with the answers to hellos and reports and serves the image in ranges. The device
+  checks the signature with a key of its own, so the server cannot install software. `DeviceClient.OnUpdate` does the
+  device's part in .NET, and `tests/device-protocol/releases.json` has signed releases to test firmware with.
 - **A device in .NET** (new package `Elarion.Devices.Client`, spec 0121). `DeviceClient` pairs, holds a link or polls, reports,
   applies configurations and runs commands by callbacks, returns after a lost link at a random moment, and answers a command that
   comes twice from memory. For devices that run .NET, for simulators and for tests, with no host and no database, also under

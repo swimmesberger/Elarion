@@ -83,7 +83,8 @@ internal static class CompiledWebApplication {
             .Distinct(StringComparer.Ordinal)
             .Where(path => Path.GetFileName(path) is not ("Elarion.Jobs.dll" or "Elarion.Workflows.dll"
                 or "Elarion.DurableObjects.dll" or "Elarion.Tests.Fixtures.dll")
-                && (devices || !Path.GetFileName(path).StartsWith("Elarion.Devices.", StringComparison.Ordinal)))
+                && (devices || !Path.GetFileName(path).StartsWith("Elarion.Devices.", StringComparison.Ordinal))
+                && Path.GetFileName(path) is not "Elarion.Devices.Updates.dll")
             .Select(static path => (MetadataReference)SharedMetadataReferences.FromFile(path));
         var compilation = CSharpCompilation.Create(
             name,

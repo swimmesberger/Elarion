@@ -461,6 +461,10 @@ Write no list, rename or block handlers and no device page for operators: the pa
 `...devices(rootRoute)` (`routes as devices` of `@swimmesberger/elarion-devices`, in the NuGet package). What you know about a kind, its
 label, a panel with its status and command buttons, goes into `contribute(deviceKinds, …)`. The operations refuse devices;
 `[RequirePolicy(DevicesModule.PeoplePolicy)]` does the same on an operation of yours.
+New software for devices is `Elarion.Devices.Updates` (ADR-0281), not a command, a blob or a table of yours: `AddElarionDeviceUpdates(o =>
+o.PublicKeys.Add(pem))`, a release the build signs with `openssl` and adds with `deviceUpdates.releases.add`, and a rollout an operator
+starts (`IDeviceReleases`, `ElarionPermissionSets.DeviceUpdates.Operate`). The server never gets the private key. In .NET the device calls
+`OnUpdate` on `DeviceClientOptions`. Read <https://elarion.wimmesberger.dev/docs/capabilities/device-updates> first.
 Only a device that must not send
 its secret (no TLS) gets a device key: set `AllowDeviceKeys`, reference `Elarion.DataProtection` and call
 `AddElarionColumnProtection()` with a persisted key ring, pair with `DeviceCredentialKind.Key`, and check it in the socket

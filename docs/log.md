@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+* **Update**: how a rollout counts and waits after a review, in [ADR-0281](decisions/0281-the-build-signs-a-release-and-a-device-is-offered-it-when-it-reports.md): most reports are decided without its lock, and a device that goes back has failed
 * **Update**: [spec 0121](../specs/0121-device-protocol.md) refuses a configuration version above 2^53 - 1, lets a command expire after five seconds at the earliest, and does not send one in its last second.
 * **Update**: [spec 0120](../specs/0120-device-registry.md) counts an uptime that got shorter as a restart, so a device that starts again every few seconds is seen; its [plan](../specs/0120-device-registry.plan.md) lists the tests as they are.
 * **Update**: approved [spec 0136](../specs/0136-typst-diagnostics.md) and accepted [ADR-0284](decisions/0284-typst-diagnostics-are-read-from-its-output.md)
@@ -11,6 +12,7 @@
 
 ## 2026-12-26
 
+* **Update**: New software for devices is built (slice 6): [spec 0131](../specs/0131-device-updates.md), [ADR-0281](decisions/0281-the-build-signs-a-release-and-a-device-is-offered-it-when-it-reports.md) and the page [Device updates](capabilities/device-updates.mdx); [Devices](devices.md) says so, and that images are rows and not blobs.
 * **Update**: [Devices](capabilities/devices.mdx) shows the operator's page and how an application adds what it knows about a kind; the [direction page](devices.md) says that five slices are built.
 * **Update**: [Devices](capabilities/devices.mdx) says how a device is written in .NET and how many links one node holds, as measured; [the direction page](devices.md) says that slices 1 to 4 are built
 * **Update**: the [device protocol](reference/device-protocol.mdx) is published, with test vectors, and [devices](capabilities/devices.mdx) says how a host serves it

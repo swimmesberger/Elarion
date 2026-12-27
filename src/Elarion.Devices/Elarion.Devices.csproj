@@ -61,6 +61,8 @@
     <InternalsVisibleTo Include="Elarion.Tests"/>
     <!-- The form of a device's bearer credential. -->
     <InternalsVisibleTo Include="Elarion.Devices.AspNetCore"/>
+    <!-- The devices and their history, in the transaction that decides about an update. -->
+    <InternalsVisibleTo Include="Elarion.Devices.Updates"/>
   </ItemGroup>
 
 </Project>

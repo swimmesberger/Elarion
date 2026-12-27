@@ -5,10 +5,12 @@ using System.Security.Claims;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Connections.AspNetCore;
 using Elarion.DeviceProtocol;
+using Elarion.Devices;
 using Elarion.Devices.AspNetCore;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Net.Http.Headers;
 
 // A registration extension lives in the namespace of the type it extends (ADR-0189).
 // ReSharper disable once CheckNamespace
@@ -60,6 +62,7 @@ public static class ElarionDeviceProtocolEndpointRouteBuilderExtensions {
         });
         // The AOT-safe RequestDelegate overload (ADR-0071).
         group.MapPost("", (RequestDelegate)PostAsync);
+        group.MapGet("updates/{id}", (RequestDelegate)GetImageAsync);
         group.WithMetadata(options).AllowAnonymous().ExcludeFromDescription();
         return group;
     }
@@ -77,13 +80,8 @@ public static class ElarionDeviceProtocolEndpointRouteBuilderExtensions {
         var pairs = request?.Method == DeviceProtocolNames.Pair;
         var caller = new DeviceProtocolAuthentication.Caller();
         if (!pairs) {
-            caller = await context.RequestServices.GetRequiredService<DeviceProtocolAuthentication>().SignInAsync(context, ct);
-            if (caller.Principal is null) {
-                context.Response.StatusCode = caller.Status;
-                if (caller.RetryAfter is { } wait)
-                    context.Response.Headers.RetryAfter = ((int)wait.TotalSeconds).ToString(CultureInfo.InvariantCulture);
-                return;
-            }
+            caller = await SignInAsync(context, ct);
+            if (caller.Principal is null) return;
         }
 
         byte[]? answer;
@@ -108,6 +106,35 @@ public static class ElarionDeviceProtocolEndpointRouteBuilderExtensions {
         context.Response.ContentType = MediaTypeNames.Application.Json;
         context.Response.ContentLength = answer.Length;
         await context.Response.Body.WriteAsync(answer, ct);
+    }
+
+    // The image of a release the device is offered, whole or from where its last download ended.
+    private static async Task GetImageAsync(HttpContext context) {
+        var ct = context.RequestAborted;
+        if ((await SignInAsync(context, ct)).Device is not { } device) return;
+        await using var scope = context.RequestServices.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope();
+        using var image = Guid.TryParse((string?)context.Request.RouteValues["id"], out var id)
+                          && scope.ServiceProvider.GetService<IDeviceUpdates>() is { } updates
+            ? await updates.OpenImageAsync(device.Id, id, ct)
+            : null;
+        if (image is null) {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        context.Response.Headers.CacheControl = "no-store";
+        await Results.Stream(image.Content, MediaTypeNames.Application.Octet,
+            entityTag: new EntityTagHeaderValue($"\"{image.Sha256}\""), enableRangeProcessing: true).ExecuteAsync(context);
+    }
+
+    // Writes the refusal when the caller is no device that may go on.
+    private static async ValueTask<DeviceProtocolAuthentication.Caller> SignInAsync(HttpContext context, CancellationToken ct) {
+        var caller = await context.RequestServices.GetRequiredService<DeviceProtocolAuthentication>().SignInAsync(context, ct);
+        if (caller.Principal is not null) return caller;
+        context.Response.StatusCode = caller.Status;
+        if (caller.RetryAfter is { } wait)
+            context.Response.Headers.RetryAfter = ((int)wait.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+        return caller;
     }
 
     // Null when it is larger than allowed.

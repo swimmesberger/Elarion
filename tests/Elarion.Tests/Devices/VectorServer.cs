@@ -16,7 +16,8 @@ internal sealed class VectorServer(DeviceVector vector) : HttpMessageHandler {
 
     private static readonly Dictionary<string, string> Known = new() {
         ["<code>"] = "K7QF-2M9D", ["<token>"] = Token, ["<device>"] = Device,
-        ["<command>"] = "0198c7e3-0a4b-7d0e-8a51-6f0c2b9d1e44", ["\"<time>\""] = "1785000000000", ["<text>"] = "It went wrong."
+        ["<command>"] = "0198c7e3-0a4b-7d0e-8a51-6f0c2b9d1e44", ["<release>"] = "0198c7e3-0a4b-7d0e-8a51-6f0c2b9d1e55",
+        ["\"<time>\""] = "1785000000000", ["<text>"] = "It went wrong."
     };
 
     // Among the messages of a link: the end of it.
@@ -100,6 +101,8 @@ internal sealed class VectorServer(DeviceVector vector) : HttpMessageHandler {
     private static bool Missing(JsonNode? expected, JsonNode? said) {
         return expected switch {
             null => false,
+            // A sentence for people is the device's own.
+            JsonValue text when text.TryGetValue(out string? sentence) && sentence == Known["<text>"] => said is null,
             JsonObject members when said is JsonObject others => members.Any(member =>
                 member.Key is not ("token" or "uptimeSeconds" or "moonPhase" or "softwareVersion") && Missing(member.Value, others[member.Key])),
             _ => !JsonNode.DeepEquals(expected, said)

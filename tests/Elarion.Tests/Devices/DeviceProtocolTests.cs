@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using AwesomeAssertions;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Devices;
+using Elarion.Devices.Updates;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,7 +27,8 @@ public sealed class DeviceProtocolTests {
     [MemberData(nameof(Vectors))]
     public async Task TheServer_AnswersEveryVector(string name) {
         var vector = DeviceVectors.Load().Single(vector => vector.Name == name);
-        await using var host = await DeviceProtocolHost.StartAsync();
+        var release = new OneRelease();
+        await using var host = await DeviceProtocolHost.StartAsync(services => services.AddSingleton<IDeviceUpdates>(release));
         var (device, bearer) = await host.PairAsync();
         await using var caller = new DeviceCaller(host.Services);
         var known = new Dictionary<string, string> { ["<token>"] = DeviceToken.Create() };
@@ -48,6 +50,13 @@ public sealed class DeviceProtocolTests {
                 case { When: "configuration" }:
                     caller.Contents.Set(device.Id, step.Text!);
                     (await caller.Configurations.ChangedAsync(device.Id, Ct)).IsSuccess.Should().BeTrue();
+                    break;
+                case { When: "update" }:
+                    release.Offer(new DeviceReleaseUpload {
+                        Manifest = step.Arguments!["manifest"]!.GetValue<string>(), Image = new byte[1],
+                        Signature = Convert.FromBase64String(step.Arguments["signature"]!.GetValue<string>())
+                    });
+                    known["<release>"] = release.Id.ToString();
                     break;
                 case { When: "break" }:
                     socket!.Dispose();
@@ -222,6 +231,29 @@ public sealed class DeviceProtocolTests {
         var report = await host.CallAsync(
             """{"jsonrpc":"2.0","id":2,"method":"devices.report","params":{"configuration":{"version":1}}}""", bearer);
         report["result"]!["command"]!["id"]!.GetValue<string>().Should().Be(command.ToString());
+    }
+
+    // FR-036: an update waits for both; it is offered with every answer.
+    [Fact]
+    public async Task AnOffer_IsLeftOut_WhereItDoesNotFit() {
+        using var build = new DeviceBuild();
+        var release = new OneRelease();
+        release.Offer(build.Release(5, models: [.. Enumerable.Range(0, 60).Select(static model => $"{model:00}-{new string('m', 50)}")]));
+        await using var host = await DeviceProtocolHost.StartAsync(services => services.AddSingleton<IDeviceUpdates>(release));
+        var (device, bearer) = await host.PairAsync();
+        await using var caller = new DeviceCaller(host.Services);
+        caller.Contents.Set(device.Id, new string('x', DeviceConfigurationLimits.MaxBytes - 100));
+        await caller.SendAsync(device.Id, new OpenValve { Note = new string('y', 12 * 1024) });
+
+        var hello = await host.CallAsync("""{"jsonrpc":"2.0","id":1,"method":"devices.hello","params":{}}""", bearer);
+        hello.ToJsonString().Length.Should().BeLessThanOrEqualTo(hello["result"]!["maxMessageBytes"]!.GetValue<int>());
+        hello["result"]!["configuration"].Should().NotBeNull();
+        hello["result"]!["command"].Should().NotBeNull();
+        hello["result"]!["update"].Should().BeNull();
+
+        var report = await host.CallAsync(
+            """{"jsonrpc":"2.0","id":2,"method":"devices.report","params":{"configuration":{"version":1}}}""", bearer);
+        report["result"]!["update"].Should().NotBeNull();
     }
 
     // FR-036.

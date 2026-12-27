@@ -906,6 +906,16 @@ _Avoid_: device API
 The one connection of a device, a WebSocket with the subprotocol `elarion.device.v1`. A device that sleeps has none (ADR-0280).
 _Avoid_: session, channel, tunnel
 
+**Device release**:
+An image of new device software with its manifest, which says for which kind and hardware it is, and the signature the
+build made of the manifest. Its number rises with each release of the kind, and it never changes (ADR-0281).
+_Avoid_: firmware file, package, version (which is one member of its manifest)
+
+**Device rollout**:
+A device release being offered to the devices it fits: a few first, then a number at once, until too many fail or somebody
+stops it. It has no list of devices (ADR-0281).
+_Avoid_: campaign, deployment, update job
+
 **SQL record**:
 A `partial` type marked `[SqlRecord]`, one row of a table or view: the SQL tier's generator writes its mapper and,
 when a property is marked `[SqlKey]`, its key statements, at build time and without reflection (ADR-0058, ADR-0137).

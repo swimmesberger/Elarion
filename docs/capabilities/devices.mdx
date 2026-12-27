@@ -13,8 +13,8 @@ It tells the device what changed: the newest [configuration](#configuration) and
 What the device is for stays yours: its place, its schedule and its readings are rows of your own that refer to its id.
 
 Devices speak a published [device protocol](/docs/reference/device-protocol) to one address you map
-([below](#serve-the-device-protocol)), or whatever protocol you have: everything here is also a C# call. An operator's page
-and firmware updates are not part of it today.
+([below](#serve-the-device-protocol)), or whatever protocol you have: everything here is also a C# call. Operators get
+[a page](#the-page), and [new software](/docs/capabilities/device-updates) for the devices is a package of its own.
 
 ## Wiring
 
@@ -449,7 +449,8 @@ A test needs no network: give the client the test server's handler as `Http` and
 ## History
 
 Elarion notes when a device was created, paired, renamed, blocked, unblocked or retired, was refused because its chip is
-another device, restarted, could not apply a configuration, went offline and came back. The entry commits with the change. The device adds its own in a report:
+another device, restarted, could not apply a configuration, went offline and came back, and what became of its
+[updates](/docs/capabilities/device-updates). The entry commits with the change. The device adds its own in a report:
 
 ```csharp
 Entries = [new DeviceReportEntry { Kind = "sensor.failed", Message = "no answer on I2C 0x44", Key = "boot-17-3" }]

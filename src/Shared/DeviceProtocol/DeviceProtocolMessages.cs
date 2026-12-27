@@ -64,6 +64,9 @@ internal sealed record DeviceReportMessage {
     public DeviceAppliedMessage? Configuration { get; init; }
 
     public DeviceOutcomeMessage? Command { get; init; }
+
+    /// <summary>Why it could not install a release it was offered.</summary>
+    public DeviceUpdateFailureMessage? Update { get; init; }
 }
 
 /// <summary>One history entry.</summary>
@@ -112,6 +115,9 @@ internal sealed record DeviceHelloAnswer {
 
     /// <summary>Over HTTP only: the command that is next.</summary>
     public DeviceCommandMessage? Command { get; init; }
+
+    /// <summary>The release the device is to install, on a link too.</summary>
+    public DeviceUpdateMessage? Update { get; init; }
 }
 
 /// <summary>The answer of <c>devices.report</c>.</summary>
@@ -123,6 +129,9 @@ internal sealed record DeviceReportAnswer {
     public DeviceConfigurationMessage? Configuration { get; init; }
 
     public DeviceCommandMessage? Command { get; init; }
+
+    /// <summary>The release the device is to install, on a link too.</summary>
+    public DeviceUpdateMessage? Update { get; init; }
 }
 
 /// <summary>A configuration on its way to the device.</summary>
@@ -145,6 +154,23 @@ internal sealed record DeviceCommandMessage {
 
     /// <summary>How long it may take once the device said it is running.</summary>
     public required int RunsForSeconds { get; init; }
+}
+
+/// <summary>A release; its image is at <c>updates/{id}</c> under the address of the protocol.</summary>
+internal sealed record DeviceUpdateMessage {
+    public required string Id { get; init; }
+
+    /// <summary>The text that was signed.</summary>
+    public required string Manifest { get; init; }
+
+    /// <summary>The signature in DER, as base64.</summary>
+    public required string Signature { get; init; }
+}
+
+internal sealed record DeviceUpdateFailureMessage {
+    public required string Id { get; init; }
+
+    public required string Error { get; init; }
 }
 
 /// <summary>What <c>devices.pair</c> takes.</summary>

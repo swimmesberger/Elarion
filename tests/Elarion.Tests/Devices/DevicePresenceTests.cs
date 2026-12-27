@@ -252,6 +252,24 @@ public sealed class DevicePresenceTests(PostgreSqlDevicesFixture fixture) : ICla
         (await caller.Devices.FindAsync(device.Id, Ct))!.Presence.Should().Be(DevicePresence.Offline);
     }
 
+    // A connection attempt that fails while the host stops is no cancellation, and must not fail the stop.
+    [Fact]
+    public async Task AStoreThatFailsWhileTheHostStops_DoesNotFailTheStop() {
+        var services = new ServiceCollection().AddLogging();
+        services.AddElarionInMemoryDevices();
+        services.AddSingleton<IDevicePresenceStore>(static _ => throw new TimeoutException());
+        services.AddSingleton<IDeviceLinkStore>(static _ => throw new TimeoutException());
+        await using var provider = services.BuildServiceProvider();
+        provider.GetRequiredService<DeviceContacts>().Heard("a");
+        var stopping = new CancellationToken(canceled: true);
+
+        var presence = () => ActivatorUtilities.CreateInstance<DevicePresenceService>(provider).RunOnceAsync(stopping);
+        var links = () => ActivatorUtilities.CreateInstance<DeviceLinks>(provider).RunOnceAsync(stopping);
+
+        await presence.Should().NotThrowAsync();
+        await links.Should().NotThrowAsync();
+    }
+
     // FR-006: a message on the connection counts, an open connection says what its adapter knows.
     [Fact]
     public async Task AConnection_CountsAsTheAdapterHeardIt() {

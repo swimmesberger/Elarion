@@ -389,7 +389,7 @@ public sealed partial class DeviceClientTests {
                 };
                 await using var run = vector.OverALink ? Running.Start(client) : null;
                 if (vector.OverALink) await Eventually(() => client.IsLinked);
-                if (vector.Name.Contains("sleeps")) await client.PollAsync(Ct);
+                if (vector.Name.Contains("sleeps") || vector.Name.Contains("a release")) await client.PollAsync(Ct);
                 if (vector.Name.Contains("replace the token")) await client.ReplaceTokenAsync(Ct);
                 if (vector.Name.Contains("does not exist"))
                     (await client.CallAsync("greenhouse.unknown", new Blink(), DeviceTestJsonContext.Default.Blink,
@@ -489,7 +489,10 @@ public sealed partial class DeviceClientTests {
                 Address = new Uri("https://localhost/device"), Memory = Memory, SoftwareVersion = server.TextOf("softwareVersion"),
                 HardwareModel = server.TextOf("hardwareModel"), RestartReason = server.TextOf("restartReason"),
                 Http = new HttpMessageInvoker(server), Connect = (_, _, _) => ValueTask.FromResult(server.Open())
-            }.WithStatus(DeviceTestJsonContext.Default.OtherState, static () => new OtherState { Level = 81 }));
+            }.WithStatus(DeviceTestJsonContext.Default.OtherState, static () => new OtherState { Level = 81 })
+                .OnUpdate(new DeviceClientSoftware {
+                    Kind = "greenhouse.valve", Number = 14, PublicKeys = [ReleaseVectors.Load().PublicKey]
+                }, static (_, _) => ValueTask.CompletedTask));
         }
 
         private DeviceClientOptions With(DeviceClientOptions options) {

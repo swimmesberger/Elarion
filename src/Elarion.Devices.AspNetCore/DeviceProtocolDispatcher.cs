@@ -30,11 +30,12 @@ internal sealed class DeviceProtocolDispatcher {
     private readonly DeviceKinds _kinds;
     private readonly JsonRpcDispatcher _linkPairing;
     private readonly JsonRpcDispatcher _protocol;
+    private readonly ILogger? _logger;
     private readonly TimeProvider _time;
 
     public DeviceProtocolDispatcher(OperationDispatcher operations, IElarionJsonSerialization json, DeviceKinds kinds,
         TimeProvider time, ILogger<JsonRpcDispatcher>? logger = null) {
-        (_kinds, _time) = (kinds, time);
+        (_kinds, _time, _logger) = (kinds, time, logger);
         var application = new JsonSerializerOptions(json.Options);
         application.TypeInfoResolverChain.Insert(0, JsonRpcJsonContext.Default);
         // It has no method, and answers as for any other name that does not exist.
@@ -149,7 +150,8 @@ internal sealed class DeviceProtocolDispatcher {
             Time = _time.GetUtcNow().ToUnixTimeMilliseconds(), ReportSeconds = (int)interval.TotalSeconds,
             ReconnectSeconds = (int)Math.Ceiling(call.Options.ReconnectSpread.TotalSeconds),
             MaxMessageBytes = call.Options.MaxMessageBytes,
-            Configuration = ToMessage(received.Value.Open.Configuration), Command = ToMessage(received.Value.Open.Command, _time)
+            Configuration = ToMessage(received.Value.Open.Configuration), Command = ToMessage(received.Value.Open.Command, _time),
+            Update = received.Value.Update
         };
 
         static TimeSpan Clamp(TimeSpan value) {
@@ -164,39 +166,78 @@ internal sealed class DeviceProtocolDispatcher {
         if (!received.IsSuccess) return received.Error;
         return new DeviceReportAnswer {
             Time = _time.GetUtcNow().ToUnixTimeMilliseconds(), DroppedEntries = received.Value.Dropped,
-            Configuration = ToMessage(received.Value.Open.Configuration), Command = ToMessage(received.Value.Open.Command, _time)
+            Configuration = ToMessage(received.Value.Open.Configuration), Command = ToMessage(received.Value.Open.Command, _time),
+            Update = received.Value.Update
         };
     }
 
     // Stores what the device says; over HTTP it also takes what is open, which a link is sent instead.
-    private static async ValueTask<Result<(int Dropped, DeviceOpenWork Open)>> ReceiveAsync(DeviceReportMessage message,
+    private async ValueTask<Result<Received>> ReceiveAsync(DeviceReportMessage message,
         DeviceProtocolCall call, bool started, IServiceProvider services, CancellationToken cancellationToken) {
         if (ToReport(message, call.Link?.Number) is not { } report)
             return DeviceErrors.ReportInvalid("A command's id is one the server sent, and its state running, succeeded or failed.");
+        DeviceUpdateFailure? failure = null;
+        if (message.Update is { } failed) {
+            if (!Guid.TryParse(failed.Id, out var releaseId))
+                return DeviceErrors.ReportInvalid("An update's id is one the server sent.");
+            failure = new DeviceUpdateFailure { Id = releaseId, Error = failed.Error };
+        }
 
         var devices = services.GetRequiredService<IDevices>();
         var deviceId = call.Device!.Id;
         var receipt = await devices.ReportAsync(deviceId, report, cancellationToken).ConfigureAwait(false);
         if (!receipt.IsSuccess) return receipt.Error;
-        if (call.Link is not null) return (receipt.Value.DroppedEntries, new DeviceOpenWork());
+        // A link is no other case: an update can wait for the next report, and a notification would be a second way.
+        var update = await OfferAsync(deviceId, failure, services, cancellationToken).ConfigureAwait(false);
+        if (call.Link is not null) return new Received(receipt.Value.DroppedEntries, new DeviceOpenWork(), update);
         var open = await devices.TakeOpenWorkAsync(deviceId, started, cancellationToken).ConfigureAwait(false);
         if (!open.IsSuccess) return open.Error;
         // A device that says a command is running has it.
         var isKnown = report.Command is { } said && open.Value.Command?.Id == said.Id;
-        return (receipt.Value.DroppedEntries,
-            isKnown || !Fits(open.Value, call.Options.MaxMessageBytes) ? open.Value with { Command = null } : open.Value);
+        return Fitting(new Received(receipt.Value.DroppedEntries, isKnown ? open.Value with { Command = null } : open.Value, update),
+            call.Options.MaxMessageBytes);
     }
 
     // Each fits by itself, and a device cannot read an answer that is larger than it was told. The configuration goes first: the
-    // report that says it is applied is answered with the command, as any call is while the command is open.
-    private static bool Fits(DeviceOpenWork open, int maxMessageBytes) {
-        return open is not { Configuration: { } configuration, Command: { } command }
-               || SizeOf(configuration.Content) + SizeOf(command.Arguments) + AnswerRest <= maxMessageBytes;
+    // report that says it is applied is answered with the command, as any call is while the command is open. An update waits for
+    // both; it is offered with every answer.
+    private static Received Fitting(Received received, int maxMessageBytes) {
+        var room = maxMessageBytes - AnswerRest;
+        if (received.Open.Configuration is { } configuration) room -= SizeOf(configuration.Content);
+        if (received.Open.Command is { } command) {
+            if (received.Open.Configuration is not null && SizeOf(command.Arguments) > room)
+                received = received with { Open = received.Open with { Command = null } };
+            else room -= SizeOf(command.Arguments);
+        }
+
+        return received.Update is { } update && (received.Open.Configuration is not null || received.Open.Command is not null)
+                                             && JsonSerializer.SerializeToUtf8Bytes(update, DeviceProtocolJsonContext.Default.DeviceUpdateMessage).Length > room
+            ? received with { Update = null }
+            : received;
 
         static int SizeOf(JsonElement element) {
             return JsonSerializer.SerializeToUtf8Bytes(element, DeviceProtocolJsonContext.Default.JsonElement).Length;
         }
     }
+
+    private async ValueTask<DeviceUpdateMessage?> OfferAsync(string deviceId, DeviceUpdateFailure? failure,
+        IServiceProvider services, CancellationToken cancellationToken) {
+        if (services.GetService<IDeviceUpdates>() is not { } updates) return null;
+        try {
+            return await updates.NextAsync(deviceId, failure, cancellationToken).ConfigureAwait(false) is { } offer
+                ? new DeviceUpdateMessage {
+                    Id = offer.Id.ToString(), Manifest = offer.Manifest, Signature = Convert.ToBase64String(offer.Signature.Span)
+                }
+                : null;
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested) {
+            // What the device reported is stored, so its answer must not say otherwise. The next report asks again.
+            _logger?.LogWarning(ex, "Device {DeviceId} was offered no update.", deviceId);
+            return null;
+        }
+    }
+
+    private readonly record struct Received(int Dropped, DeviceOpenWork Open, DeviceUpdateMessage? Update);
 
     private static DeviceReport? ToReport(DeviceReportMessage message, long? link) {
         DeviceCommandReport? command = null;

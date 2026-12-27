@@ -23,6 +23,7 @@
     "connections",
     "agents",
     "devices",
+    "device-updates",
     "web-push",
     "embedded-web-ui",
     "pwa",

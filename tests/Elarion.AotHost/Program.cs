@@ -29,6 +29,8 @@ builder.AddElarion(elarion => elarion
 
 builder.Services.AddElarionPostgreSqlAppPasswords(builder.Configuration.GetSection(AppPasswordOptions.SectionName));
 builder.Services.AddElarionPostgreSqlDevices();
+builder.Services.AddElarionDeviceUpdates(options =>
+    options.PublicKeys.Add(builder.Configuration["DeviceUpdates:PublicKey"] ?? throw new InvalidOperationException("Set DeviceUpdates:PublicKey.")));
 // The default scheme is the devices'; another bearer token is an API token, and a request without one is the proxy's.
 builder.Services.AddAuthentication(DeviceAuthenticationDefaults.AuthenticationScheme)
     .AddElarionDevices(static options =>

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using AwesomeAssertions;
+using Elarion.Tests.Devices;
 using Xunit;
 
 namespace Elarion.Tests.AspNetCore;
@@ -356,9 +357,12 @@ public sealed class OperationSchemaGenerationToolTests {
         var directory = Directory.CreateTempSubdirectory("elarion-package-schema-").FullName;
         var web = Path.Combine(root, "src", package, "web");
 
-        var result = await RunDotnetAsync(directory, GetToolPath(root), "--assembly",
+        using var build = new DeviceBuild();
+        var result = await RunDotnetAsync(directory, ("DeviceUpdates__PublicKey", build.PublicKey), [
+            GetToolPath(root), "--assembly",
             Path.Combine(root, "tests", "Elarion.AotHost", "bin", TestConfiguration, CurrentTargetFramework, "Elarion.AotHost.dll"),
-            "--output", Path.Combine(directory, "rpc-schema.json"), "--check-ui-package", web);
+            "--output", Path.Combine(directory, "rpc-schema.json"), "--check-ui-package", web
+        ]);
 
         result.ExitCode.Should().Be(0, result.ToString());
         result.StandardOutput.Should().Contain($"Elarion UI package {web} matches module");
@@ -857,7 +861,12 @@ public sealed class OperationSchemaGenerationToolTests {
         return new PackedPackage(packageSource, version);
     }
 
-    private static async Task<CommandResult> RunDotnetAsync(string workingDirectory, params string[] arguments) {
+    private static Task<CommandResult> RunDotnetAsync(string workingDirectory, params string[] arguments) {
+        return RunDotnetAsync(workingDirectory, null, arguments);
+    }
+
+    private static async Task<CommandResult> RunDotnetAsync(string workingDirectory, (string Name, string Value)? setting,
+        string[] arguments) {
         var startInfo = new ProcessStartInfo("dotnet") {
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
@@ -865,6 +874,7 @@ public sealed class OperationSchemaGenerationToolTests {
         };
 
         foreach (var argument in arguments) startInfo.ArgumentList.Add(argument);
+        if (setting is { } set) startInfo.Environment[set.Name] = set.Value;
 
         using var process = Process.Start(startInfo)
                             ?? throw new InvalidOperationException("Could not start dotnet process.");
