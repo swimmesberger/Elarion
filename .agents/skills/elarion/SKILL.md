@@ -728,7 +728,12 @@ the Vite dev server and proxy the operations to the host.
 - **On the SQL tier, write many rows with `db.CopyInAsync(rows, ct)`, not a loop of inserts.** It is one binary
   `COPY` on PostgreSQL inside the unit of work (the batched insert on SQLite), written by the generator under
   `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]`; keep the schema snapshot current so each value goes out
-  with its column's type. A violation fails the whole copy, so copy rows that cannot conflict.
+  with its column's type. A violation fails the whole copy, so copy rows that cannot conflict. When some are stored
+  already, `db.UpsertManyAsync(rows, ct)` inserts or updates by `[SqlKey]` in one statement and refuses a key given
+  twice; `db.UpsertManyAsync(rows, $"ON CONFLICT (…) DO UPDATE SET …", ct)` matches on other columns or sets chosen ones
+  (PostgreSQL), and `InsertManyAsync(rows, " ON CONFLICT DO NOTHING", ct)` keeps the stored rows. Don't use
+  `InsertManyAsync` with a `DO UPDATE` suffix for many rows: it runs one insert per row. Pass a file or a feed as an
+  `IAsyncEnumerable<T>` to `CopyInAsync` or `UpsertManyAsync` instead of collecting it.
 - **On the SQL tier, send unrelated statements together with a statement batch.** Two or more statements that do not need
   each other's answers go into `var batch = db.CreateBatch();`: `var open = batch.Query<Order>($"…");`,
   `var total = batch.QueryValue<long>($"…");`, `batch.Execute($"…");`, then `await batch.RunAsync(ct);` and only then

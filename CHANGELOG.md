@@ -9,6 +9,17 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Many rows are upserted in one write on the SQL session** (`Elarion.Sql`, spec 0140, ADR-0289). A `[SqlRecord]` that has
+  `UpsertAsync` gets `UpsertManyAsync(rows)`: it inserts the rows whose key is new and updates the stored ones, all or none,
+  in one statement on PostgreSQL and row by row in one transaction on SQLite. A key given twice throws `ArgumentException`
+  and stores nothing. `UpsertManyAsync(rows, $"ON CONFLICT (…) DO UPDATE SET …")` takes your own conflict clause, to match on
+  other columns, update chosen ones, compute a value or add a condition (PostgreSQL). `InsertManyAsync` with a suffix behaves
+  as before: a `DO UPDATE` suffix still runs one insert per row, so replace it for many rows. See
+  [Upsert many rows](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#upsert-many-rows).
+- **`CopyInAsync` and `UpsertManyAsync` take a stream** (`Elarion.Sql`, specs 0091 and 0140, ADR-0250). Pass an
+  `IAsyncEnumerable<T>`, a parsed upload for example, and it is written as it arrives, without being collected; a stream that
+  throws or is cancelled stores no row. The `[WrittenBy]` check (`ELMOD032`) sees such a write. The generated COPY writers
+  changed with it (`SqlCopyIn<T>`): rebuild every assembly that has SQL records.
 - **Queues** (`Elarion.Queues`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0275, spec
   0126). `[Queue("media.make-thumbnail")]` on a record makes it a message: `IQueue<T>.EnqueueAsync` sends it in the
   caller's transaction, and its one handler, an `IHandler<T>` or an `IHandler<Batch<T>>`, takes it in a transaction that

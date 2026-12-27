@@ -323,7 +323,9 @@ public sealed class EntityWriterAnalyzer : DiagnosticAnalyzer {
             return null;
 
         return new[] { type }.Concat(type.AllInterfaces).OfType<INamedTypeSymbol>().FirstOrDefault(static candidate =>
-                candidate.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
+                candidate.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T ||
+                candidate is { Name: "IAsyncEnumerable", TypeArguments.Length: 1 } &&
+                IsIn(candidate, "System.Collections.Generic"))
             ?.TypeArguments[0];
     }
 

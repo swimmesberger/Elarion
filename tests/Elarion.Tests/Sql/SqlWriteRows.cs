@@ -69,3 +69,23 @@ public sealed partial record WriteSetting {
 
     public required string Value { get; init; }
 }
+
+/// <summary>A record with a unique index beside its key, for an upsert with a clause of its own (spec 0140).</summary>
+[SqlRecord("write_meters")]
+public sealed partial record WriteMeter {
+    [SqlKey] public required Guid Id { get; init; }
+
+    public required string Label { get; init; }
+
+    public required int Hits { get; init; }
+
+    public string? Note { get; init; }
+}
+
+/// <summary>A record whose key the database compares without its trailing spaces, unlike .NET (spec 0140, FR-005).</summary>
+[SqlRecord("write_codes")]
+public sealed partial record WriteCode {
+    [SqlKey] public required string Code { get; init; }
+
+    public required string Text { get; init; }
+}

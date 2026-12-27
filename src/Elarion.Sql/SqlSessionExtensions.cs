@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Runtime.CompilerServices;
 
 namespace Elarion.Sql;
@@ -173,7 +174,10 @@ public static class SqlSessionExtensions {
     /// atomic on its own). <paramref name="sqlSuffix"/> is appended verbatim to the INSERT
     /// (e.g. <c>" ON CONFLICT DO NOTHING"</c>). A <see cref="SqlGeneratedAttribute">[SqlGenerated]</see> column is
     /// not sent, and nothing is read back. Returns the total affected row count. A convenience batch,
-    /// not bulk COPY — for thousands of rows use <see cref="CopyInAsync{T}"/> (ADR-0174).
+    /// not bulk COPY — for thousands of rows use
+    /// <see cref="CopyInAsync{T}(ISqlStatementSession, IEnumerable{T}, CancellationToken)"/> (ADR-0174), and to update the
+    /// rows that are stored use <c>UpsertManyAsync</c> (ADR-0289): a <c>DO UPDATE</c> suffix here applies to each row in
+    /// turn, one insert per row.
     /// </summary>
     public static async Task<int> InsertManyAsync<T>(
         this ISqlStatementSession session, IEnumerable<T> rows, string? sqlSuffix = null,
@@ -207,7 +211,8 @@ public static class SqlSessionExtensions {
     /// <remarks>
     /// The writer is generated under <c>[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]</c>. A record
     /// generated without it, or a connection that is not PostgreSQL's (SQLite), gets
-    /// <see cref="InsertManyAsync{T}(ISqlStatementSession, IEnumerable{T}, string?, CancellationToken)"/>'s behavior instead: one command per row in one transaction.
+    /// <see cref="InsertManyAsync{T}(ISqlStatementSession, IEnumerable{T}, string?, CancellationToken)"/>'s behavior
+    /// instead: one command per row in one transaction.
     /// PostgreSQL refuses <c>COPY … FROM</c> on a table whose row-level security applies to the login (the forced
     /// policy of tenant rows, ADR-0190): there the rows are copied into a temporary table and moved with one
     /// <c>INSERT … SELECT</c>, which the policy checks row by row, inside the session's transaction or one of its own.
@@ -224,20 +229,138 @@ public static class SqlSessionExtensions {
                 .ConfigureAwait(false);
         }
 
+        var source = new SqlRowSource<T>(rows);
+        await using (source.ConfigureAwait(false)) {
+            return await CopyInAsync(connection, copy, source, tenant, session.CurrentTransaction, cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Writes a stream of rows as
+    /// <see cref="CopyInAsync{T}(ISqlStatementSession, IEnumerable{T}, CancellationToken)"/> writes a list, reading each
+    /// row only when the one before it was written, so the stream is never held (ADR-0250). The first row is awaited before
+    /// the session is asked for its connection: a stream that yields none sends nothing and answers 0.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The whole stream is one copy, all or none: when the stream throws, or <paramref name="cancellationToken"/> is
+    /// cancelled, no row of it is stored. For as long as the stream runs, the copy holds the session's connection, a
+    /// snapshot and a <c>ROW EXCLUSIVE</c> lock on the table; cut a slow or unbounded stream with
+    /// <c>AsyncEnumerable.Chunk</c> when a chunk may be committed on its own.
+    /// </para>
+    /// <para>
+    /// The stream must not read from this session: its connection is busy with the copy. Where the rows are inserted
+    /// instead (SQLite, a record generated without the Npgsql provider), at most one statement's rows are held.
+    /// </para>
+    /// </remarks>
+    public static async Task<long> CopyInAsync<T>(
+        this ISqlStatementSession session, IAsyncEnumerable<T> rows, CancellationToken cancellationToken = default)
+        where T : ISqlRecord<T> {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(rows);
+        var tenant = SqlTenantRows.For<T>(session);
+        var source = await SqlRowSource<T>.OpenAsync(rows, cancellationToken).ConfigureAwait(false);
+        if (source is null) return 0;
+
+        await using (source.ConfigureAwait(false)) {
+            var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+            return T.CopyIn is { } copy && copy.CanCopy(connection)
+                ? await CopyInAsync(connection, copy, source, tenant, session.CurrentTransaction, cancellationToken)
+                    .ConfigureAwait(false)
+                : await connection.InsertManyAsync(source, null, session.CurrentTransaction, cancellationToken, tenant)
+                    .ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<long> CopyInAsync<T>(
+        DbConnection connection, SqlCopyIn<T> copy, SqlRowSource<T> rows, SqlTenantStamp? tenant,
+        DbTransaction? transaction, CancellationToken cancellationToken) {
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
-            if (copy.Staging is { } staging
-                && await staging.CopyIfRowSecurityAsync(connection, copy, rows, tenant, session.CurrentTransaction,
-                    cancellationToken).ConfigureAwait(false) is { } staged)
-                return staged;
-
-            return tenant is null
-                ? await copy.CopyAsync(connection, rows, cancellationToken).ConfigureAwait(false)
-                : await copy.CopyAsync(connection, rows, tenant, cancellationToken).ConfigureAwait(false);
+            var staging = copy.Staging;
+            return await staging.RowSecurityActiveAsync(connection, transaction, cancellationToken).ConfigureAwait(false)
+                ? (await staging.CopyAndMoveAsync(connection, copy, rows, tenant, null, transaction, cancellationToken)
+                    .ConfigureAwait(false)).Stored
+                : await copy.CopyAsync(connection, rows, tenant, staged: false, cancellationToken).ConfigureAwait(false);
         }
         finally {
             if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// Upserts <paramref name="rows"/> in one set-based write as <paramref name="conflict"/> says (ADR-0289): the caller's
+    /// SQL from <c>ON CONFLICT</c> on, over the record's insert, for a match on other columns than the key, chosen columns,
+    /// a computed value or a condition. Answers the number of rows inserted and updated; all or none.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The incoming row is <c>EXCLUDED</c>, the stored one the table's name; values are parameters. An <c>ORDER BY</c>
+    /// before <c>ON CONFLICT</c> orders the incoming rows by their columns: order by the conflict target when two such
+    /// writes may run at the same time, so that they lock the rows in one order and cannot deadlock. To match on the key and
+    /// take every column, a record without a version has the generated <c>UpsertManyAsync(rows)</c>.
+    /// </para>
+    /// <para>
+    /// On PostgreSQL, for a record generated under the Npgsql provider: one <c>INSERT … SELECT … FROM unnest(…)</c>,
+    /// whatever the number of rows, or for a record with an array column a staged <c>COPY</c>. SQLite has no set-based
+    /// write of many rows with one text; there <c>InsertManyAsync(rows, suffix)</c> applies a clause to each row in turn.
+    /// For a tenant-scoped record a clause that updates must name the tenant column, in its target or its condition.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// // Match on a unique index, take one column, only when the incoming row is newer
+    /// await db.UpsertManyAsync(readings, $"""
+    ///     ORDER BY device_id, at ON CONFLICT (device_id, at) DO UPDATE
+    ///     SET value = EXCLUDED.value, received_at = EXCLUDED.received_at
+    ///     WHERE EXCLUDED.received_at &gt; {Reading.Table}.received_at
+    ///     """, ct);
+    /// </code>
+    /// </example>
+    /// <exception cref="ArgumentException">The clause names no <c>ON CONFLICT</c>; before anything is sent.</exception>
+    /// <exception cref="DbException">
+    /// Among others, two of the rows update one stored row, which PostgreSQL refuses (SQLSTATE <c>21000</c>); nothing is
+    /// stored.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// The database is not PostgreSQL, or the record was generated without the Npgsql provider.
+    /// </exception>
+    public static ValueTask<int> UpsertManyAsync<T>(
+        this ISqlStatementSession session, IEnumerable<T> rows, SqlStatement conflict,
+        CancellationToken cancellationToken = default)
+        where T : ISqlRecord<T> {
+        return SqlManyStatements.UpsertManyAsync(session, rows, conflict, cancellationToken);
+    }
+
+    /// <inheritdoc cref="UpsertManyAsync{T}(ISqlStatementSession, IEnumerable{T}, SqlStatement, CancellationToken)"/>
+    public static ValueTask<int> UpsertManyAsync<T>(
+        this ISqlStatementSession session, IEnumerable<T> rows, SqlInterpolatedStringHandler conflict,
+        CancellationToken cancellationToken = default)
+        where T : ISqlRecord<T> {
+        return SqlManyStatements.UpsertManyAsync(session, rows, new SqlStatement(conflict), cancellationToken);
+    }
+
+    /// <summary>
+    /// Upserts a stream of rows as
+    /// <see cref="UpsertManyAsync{T}(ISqlStatementSession, IEnumerable{T}, SqlStatement, CancellationToken)"/> upserts a
+    /// list, without holding it: the rows are copied into a temporary table as they arrive and moved with one statement,
+    /// all or none. A stream that yields no row sends nothing and answers 0.
+    /// </summary>
+    /// <inheritdoc cref="UpsertManyAsync{T}(ISqlStatementSession, IEnumerable{T}, SqlStatement, CancellationToken)" path="/exception"/>
+    public static ValueTask<int> UpsertManyAsync<T>(
+        this ISqlStatementSession session, IAsyncEnumerable<T> rows, SqlStatement conflict,
+        CancellationToken cancellationToken = default)
+        where T : ISqlRecord<T> {
+        return SqlManyStatements.UpsertManyAsync(session, rows, conflict, cancellationToken);
+    }
+
+    /// <inheritdoc cref="UpsertManyAsync{T}(ISqlStatementSession, IAsyncEnumerable{T}, SqlStatement, CancellationToken)"/>
+    public static ValueTask<int> UpsertManyAsync<T>(
+        this ISqlStatementSession session, IAsyncEnumerable<T> rows, SqlInterpolatedStringHandler conflict,
+        CancellationToken cancellationToken = default)
+        where T : ISqlRecord<T> {
+        return SqlManyStatements.UpsertManyAsync(session, rows, new SqlStatement(conflict), cancellationToken);
     }
 
     /// <summary>

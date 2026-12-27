@@ -81,7 +81,8 @@ public sealed class SqlNamesGeneratorTests {
         constants["OverwriteByKey"].Should().Be("UPDATE \"WorkspaceMembers\" SET \"UserId\" = @UserId, \"Role\" = @Role WHERE \"Id\" = @Id");
         constants["Upsert"].Should().Be("INSERT INTO \"WorkspaceMembers\" (\"Id\", \"UserId\", \"Role\") VALUES (@Id, @UserId, @Role) "
                                         + "ON CONFLICT (\"Id\") DO UPDATE SET \"UserId\" = EXCLUDED.\"UserId\", \"Role\" = EXCLUDED.\"Role\"");
-        constants["InsertManyRows"].Should().Be("INSERT INTO \"WorkspaceMembers\" (\"Id\", \"UserId\", \"Role\") SELECT * FROM unnest(@Id, @UserId, @Role)");
+        constants["InsertManyRows"].Should().Be("INSERT INTO \"WorkspaceMembers\" (\"Id\", \"UserId\", \"Role\") SELECT * FROM unnest(@Id, @UserId, @Role) "
+                                                    + "AS src (\"Id\", \"UserId\", \"Role\")");
         constants["UpdateManyRows"].Should().Be("UPDATE \"WorkspaceMembers\" SET \"UserId\" = elarion_v.p1, \"Role\" = elarion_v.p2 "
                                                 + "FROM unnest(@Id, @UserId, @Role) AS elarion_v(p0, p1, p2) WHERE \"Id\" = elarion_v.p0");
         constants["CopyIn"].Should().Be("COPY \"WorkspaceMembers\" (\"Id\", \"UserId\", \"Role\") FROM STDIN (FORMAT BINARY)");

@@ -18,8 +18,16 @@ The verbs and their words (`Match`, `SetProperty`, `Where`, `DoNothing`) are the
 [#4526](https://github.com/dotnet/efcore/issues/4526)); the shape is one builder of this package's own
 ([below](#beside-ef-cores-planned-verbs)).
 
-This page is the EF tier's. A `[SqlRecord]` on the SQL tier copies with `CopyInAsync(rows)` on the SQL session, a
-generated writer that also runs under NativeAOT: see [Copy many rows](/docs/capabilities/sql-mapping#copy-many-rows).
+This page is the EF tier's. A `[SqlRecord]` on the SQL tier has the same writes on the SQL session, generated, so they
+also run under NativeAOT:
+
+| This package | SQL session |
+| --- | --- |
+| `ExecuteInsertAsync(list or stream)` | [`CopyInAsync(rows)`](/docs/capabilities/sql-mapping#copy-many-rows) |
+| `ExecuteUpsertAsync(list or stream)` | [`UpsertManyAsync(rows)`](/docs/capabilities/sql-mapping#upsert-many-rows) |
+| `Match`, `SetProperties`, `SetAllExcept`, `SetProperty`, `Where` | `UpsertManyAsync(rows, $"ON CONFLICT (…) DO UPDATE SET … WHERE …")` |
+| `DoNothing()` | `InsertManyAsync(rows, " ON CONFLICT … DO NOTHING")` |
+| `ExecuteInsertReadBackAsync`, `ExecuteUpsertReadBackAsync` | none for many rows; `FindManyAsync` by key after the write |
 
 ## Setup
 

@@ -50,6 +50,8 @@ public sealed class EntityWriterAnalyzerTests {
             // The shape of what the SQL mapper generates for a record.
             public static class RateSql {
                 public static Task<bool> UpdateAsync(this ISqlStatementSession session, Rate row) => Task.FromResult(true);
+                public static Task<int> UpsertManyAsync(this ISqlStatementSession session, IEnumerable<Rate> rows) => Task.FromResult(1);
+                public static Task<int> UpsertManyAsync(this ISqlStatementSession session, IAsyncEnumerable<Rate> rows) => Task.FromResult(1);
             }
             public sealed class Statement { public BankAccount? Account { get; set; } public int AccountId { get; set; } }
             public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options) {
@@ -99,6 +101,9 @@ public sealed class EntityWriterAnalyzerTests {
     [InlineData("await db.Accounts.ExecuteUpsertAsync(accounts, u => u.Match(a => a.Iban).DoNothing());",
         "ExecuteUpsertAsync")]
     [InlineData("await session.UpdateAsync(rate);", "ISqlSession.UpdateAsync")]
+    [InlineData("await session.UpsertManyAsync(new[] { rate });", "ISqlSession.UpsertManyAsync")]
+    // Spec 0091, FR-027: a stream of rows is a write of its element.
+    [InlineData("await session.UpsertManyAsync(default(IAsyncEnumerable<Rate>)!);", "ISqlSession.UpsertManyAsync")]
     public async Task Spec0067_FR002_AWriteInAnotherModule_IsReportedOnce(string statement, string what) {
         var diagnostic = (await AnalyzeAsync(Usings + Kernel + Code("App.Banking.Import", statement)))
             .Should().ContainSingle().Subject;

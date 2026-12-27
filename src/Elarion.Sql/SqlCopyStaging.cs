@@ -4,10 +4,11 @@ using System.Data.Common;
 namespace Elarion.Sql;
 
 /// <summary>
-/// The staged copy of a record's table (ADR-0174, amended 2026-12-21): PostgreSQL refuses <c>COPY … FROM</c> on a table
-/// whose row-level security applies to the login (a forced tenant policy, ADR-0190, or the application's own), so the
-/// rows are copied into a temporary table and moved with one <c>INSERT … SELECT</c>, which the policy checks row by row.
-/// Generated with the record's COPY writer; call <see cref="SqlSessionExtensions.CopyInAsync{T}"/> instead.
+/// The staged copy of a record's table (ADR-0174, amended 2026-12-21): the rows are copied into a temporary table and
+/// moved with one <c>INSERT … SELECT</c>. PostgreSQL refuses <c>COPY … FROM</c> on a table whose row-level security
+/// applies to the login (a forced tenant policy, ADR-0190, or the application's own), and the policy checks the move row
+/// by row; an upsert of many rows (ADR-0289) moves them with its conflict clause, which <c>COPY</c> cannot carry.
+/// Generated with the record's COPY writer; call <c>CopyInAsync</c> or <c>UpsertManyAsync</c> instead.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class SqlCopyStaging {
@@ -35,29 +36,46 @@ public sealed class SqlCopyStaging {
     }
 
     /// <summary>
-    /// Copies <paramref name="rows"/> through the staging table when the table's row-level security applies to the
-    /// connection's login, and answers the number of rows the move stored, which a <c>BEFORE INSERT</c> trigger that
-    /// skips a row makes fewer than the rows copied, as a direct COPY answers; <see langword="null"/> when it does not,
-    /// and the caller copies straight into the table.
+    /// Whether the table's row-level security applies to the connection's login, which PostgreSQL refuses a direct
+    /// <c>COPY</c> for.
     /// </summary>
-    internal async ValueTask<long?> CopyIfRowSecurityAsync<T>(DbConnection connection, SqlCopyIn<T> copy,
-        IEnumerable<T> rows, SqlTenantStamp? tenant, DbTransaction? transaction, CancellationToken cancellationToken) {
-        if (!await RowSecurityActiveAsync(connection, transaction, cancellationToken).ConfigureAwait(false)) return null;
+    internal async ValueTask<bool> RowSecurityActiveAsync(DbConnection connection, DbTransaction? transaction,
+        CancellationToken cancellationToken) {
+        var command = connection.CreateCommand();
+        await using (command.ConfigureAwait(false)) {
+            command.Transaction = transaction;
+            command.CommandText = _rowSecurityActive;
+            return await command.RunScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+        }
+    }
 
+    /// <summary>
+    /// Copies <paramref name="rows"/> into the staging table and moves them into the record's table, with
+    /// <paramref name="conflict"/> after the move's <c>SELECT</c> when there is one. Answers the rows copied and the rows
+    /// the move stored: a <c>BEFORE INSERT</c> trigger that skips a row, or a conflict clause that leaves one, makes the
+    /// stored rows fewer, as a direct COPY or an insert answers.
+    /// </summary>
+    /// <remarks>
+    /// Runs in <paramref name="transaction"/>, else in one of its own.
+    /// </remarks>
+    internal async ValueTask<(long Copied, int Stored)> CopyAndMoveAsync<T>(DbConnection connection, SqlCopyIn<T> copy, SqlRowSource<T> rows,
+        SqlTenantStamp? tenant, SqlStatement? conflict, DbTransaction? transaction, CancellationToken cancellationToken) {
         // The temporary table lives until the transaction ends: without the session's, the copy runs in one of its own.
         var own = transaction is null
             ? await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false)
             : null;
         try {
             await ExecuteAsync(connection, transaction ?? own, _create, cancellationToken).ConfigureAwait(false);
-            await copy.CopyStagedAsync(connection, rows, tenant, cancellationToken).ConfigureAwait(false);
-            var stored = await ExecuteAsync(connection, transaction ?? own, _move, cancellationToken).ConfigureAwait(false);
+            var copied = await copy.CopyAsync(connection, rows, tenant, staged: true, cancellationToken).ConfigureAwait(false);
+            var stored = conflict is null
+                ? await ExecuteAsync(connection, transaction ?? own, _move, cancellationToken).ConfigureAwait(false)
+                : await MoveAsync(connection, transaction ?? own, conflict, cancellationToken).ConfigureAwait(false);
             // Dropped now, not only at commit: a second copy in the same transaction creates it again.
             await ExecuteAsync(connection, transaction ?? own, "DROP TABLE " + Table, cancellationToken)
                 .ConfigureAwait(false);
             if (own is not null) await own.CommitAsync(cancellationToken).ConfigureAwait(false);
 
-            return stored;
+            return (copied, stored);
         }
         catch {
             // Not the caller's token: a cancelled one would throw from the rollback and hide the failure.
@@ -70,13 +88,14 @@ public sealed class SqlCopyStaging {
         }
     }
 
-    private async ValueTask<bool> RowSecurityActiveAsync(DbConnection connection, DbTransaction? transaction,
+    private async ValueTask<int> MoveAsync(DbConnection connection, DbTransaction? transaction, SqlStatement conflict,
         CancellationToken cancellationToken) {
         var command = connection.CreateCommand();
         await using (command.ConfigureAwait(false)) {
             command.Transaction = transaction;
-            command.CommandText = _rowSecurityActive;
-            return await command.RunScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+            (SqlStatement.Verbatim(_move + " ") + conflict).ApplyTo(command);
+            SqlCommandListeners.Notify(command);
+            return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 

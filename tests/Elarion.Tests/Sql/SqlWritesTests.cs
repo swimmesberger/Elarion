@@ -374,6 +374,242 @@ public abstract class SqlWritesTests {
         (await session.FindAsync(WriteSetting.ByKey("many-upsert-b"), Ct))!.Value.Should().Be("1");
     }
 
+    // ---- Copy a stream (spec 0091, FR-019 to FR-024; spec 0140, FR-001) -------------------------------------
+
+    /// <summary>The rows as a stream that suspends, and then fails when <paramref name="failure"/> is given.</summary>
+    protected static async IAsyncEnumerable<T> StreamAsync<T>(IEnumerable<T> rows, Exception? failure = null) {
+        foreach (var row in rows) {
+            await Task.Yield();
+            yield return row;
+        }
+
+        if (failure is not null) throw failure;
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(SqlWriteExtensions.ArrayChunkRows + 1)]
+    public async Task CopyIn_AStream_WritesEveryRow(int count) {
+        SkipUnlessAvailable();
+        var prefix = $"stream-{count}-";
+        await using var session = NewSession();
+
+        (await session.CopyInAsync(StreamAsync(NewCopies(prefix, count)), Ct)).Should().Be(count);
+
+        (await CopiesNamedAsync(prefix)).Should().Be(count);
+    }
+
+    [Fact]
+    public async Task ManyRows_AStreamWithoutARow_NeverAsksForTheConnection() {
+        // No database behind this session: asking for its connection throws.
+        await using var session = new SqlSession(new NoDatabase());
+
+        (await session.CopyInAsync(StreamAsync(Array.Empty<WriteCopy>()), Ct)).Should().Be(0);
+        (await session.UpsertManyAsync(StreamAsync(Array.Empty<WriteSetting>()), Ct)).Should().Be(0);
+        (await session.UpsertManyAsync(StreamAsync(Array.Empty<WriteSetting>()), $"ON CONFLICT DO NOTHING", Ct)).Should().Be(0);
+        (await session.UpsertManyAsync(Array.Empty<WriteSetting>(), Ct)).Should().Be(0);
+    }
+
+    private sealed class NoDatabase : ISqlDatabase {
+        public DbDataSource GetDataSource() {
+            throw new InvalidOperationException("The session asked for a connection.");
+        }
+    }
+
+    [Fact]
+    public async Task CopyIn_AStreamThatThrows_ThrowsItsException_WritesNoRow_AndTheSessionGoesOn() {
+        SkipUnlessAvailable();
+        var failure = new InvalidDataException("line 1001");
+        await using var session = NewSession();
+
+        var copy = async () => await session.CopyInAsync(StreamAsync(NewCopies("broken-", 1_000), failure), Ct);
+
+        (await copy.Should().ThrowAsync<InvalidDataException>()).Which.Should().BeSameAs(failure);
+        (await session.QueryValueAsync<long>($"SELECT count(*) FROM {WriteCopy.Table} WHERE name LIKE 'broken-%'", Ct))
+            .Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CopyIn_AStreamWhoseTokenIsCancelled_StopsReading_AndWritesNoRow() {
+        SkipUnlessAvailable();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var read = 0;
+        await using var session = NewSession();
+
+        var copy = async () => await session.CopyInAsync(CancelAsync(), cancellation.Token);
+
+        await copy.Should().ThrowAsync<OperationCanceledException>();
+        read.Should().BeLessThan(200);
+        (await CopiesNamedAsync("cancelled-")).Should().Be(0);
+
+        async IAsyncEnumerable<WriteCopy> CancelAsync() {
+            foreach (var row in NewCopies("cancelled-", 10_000)) {
+                if (++read == 100) await cancellation.CancelAsync();
+                yield return row;
+            }
+        }
+    }
+
+    // ---- Upsert many rows by key (spec 0140, FR-002 to FR-007, FR-011) ------------------------------------------
+
+    private static WriteSetting[] Settings(string prefix, params (string Name, string Value)[] settings) {
+        return [.. settings.Select(s => new WriteSetting { Name = prefix + s.Name, Value = s.Value })];
+    }
+
+    private async Task<string[]> ValuesAsync(string prefix) {
+        await using var session = NewSession();
+        return [
+            .. (await session.QueryAsync<WriteSetting>(
+                    $"{WriteSetting.Select} WHERE name LIKE {prefix + "%"} ORDER BY name", Ct))
+                .Select(row => row.Name[prefix.Length..] + "=" + row.Value)
+        ];
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpsertMany_InsertsNewKeys_UpdatesStoredOnes_AndAnswersBoth(bool stream) {
+        SkipUnlessAvailable();
+        var prefix = stream ? "ups-" : "upl-";
+        await using var session = NewSession();
+        await session.InsertManyAsync(Settings(prefix, ("a", "1"), ("b", "1")), Ct);
+        var rows = Settings(prefix, ("c", "2"), ("b", "2"));
+
+        var written = stream
+            ? await session.UpsertManyAsync(StreamAsync(rows), Ct)
+            : await session.UpsertManyAsync(rows, Ct);
+
+        written.Should().Be(2);
+        (await ValuesAsync(prefix)).Should().Equal("a=1", "b=2", "c=2");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpsertMany_MoreRowsThanOneInsertChunk_WritesThemAll(bool stream) {
+        SkipUnlessAvailable();
+        var prefix = stream ? "upms-" : "upml-";
+        var rows = Enumerable.Range(0, SqlWriteExtensions.ArrayChunkRows + 1)
+            .Select(i => new WriteSetting { Name = prefix + i, Value = "new" }).ToArray();
+        await using var session = NewSession();
+        await session.InsertManyAsync(rows.Where((_, i) => i % 2 == 0).Select(row => row with { Value = "old" }), Ct);
+
+        var written = stream
+            ? await session.UpsertManyAsync(StreamAsync(rows), Ct)
+            : await session.UpsertManyAsync(rows.Reverse(), Ct);
+
+        written.Should().Be(rows.Length);
+        (await session.QueryValueAsync<long>(
+                $"SELECT count(*) FROM {WriteSetting.Table} WHERE name LIKE {prefix + "%"} AND value = 'new'", Ct))
+            .Should().Be(rows.Length);
+    }
+
+    [Fact]
+    public async Task UpsertMany_AKeyGivenTwiceInAList_IsRefusedBeforeAnyStatement() {
+        await using var session = new SqlSession(new NoDatabase());
+
+        var upsert = async () => await session.UpsertManyAsync(Settings("", ("a", "1"), ("b", "1"), ("a", "2")), Ct);
+
+        (await upsert.Should().ThrowAsync<ArgumentException>()).WithMessage("*position 2 is given twice*");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpsertMany_AStreamThatYieldsAKeyTwice_IsRefused_AndStoresNothing(bool inUnitOfWork) {
+        SkipUnlessAvailable();
+        var prefix = inUnitOfWork ? "uptu-" : "upt-";
+        await using var session = NewSession();
+        await session.InsertManyAsync(Settings(prefix, ("a", "1")), Ct);
+        var rows = StreamAsync(Settings(prefix, ("a", "2"), ("b", "2"), ("a", "3")));
+        IUnitOfWork unitOfWork = session;
+        await using (inUnitOfWork ? await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct) : null) {
+            var upsert = async () => await session.UpsertManyAsync(rows, Ct);
+
+            (await upsert.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("rows");
+        }
+
+        (await ValuesAsync(prefix)).Should().Equal("a=1");
+    }
+
+    [Fact]
+    public async Task UpsertMany_AStreamThatThrows_StoresNothing_AndTheSessionGoesOn() {
+        SkipUnlessAvailable();
+        var failure = new InvalidDataException("line 3");
+        await using var session = NewSession();
+
+        var upsert = async () => await session.UpsertManyAsync(
+            StreamAsync(Settings("upx-", ("a", "1"), ("b", "1")), failure), Ct);
+
+        (await upsert.Should().ThrowAsync<InvalidDataException>()).Which.Should().BeSameAs(failure);
+        (await session.UpsertManyAsync(Settings("upx-", ("c", "1")), Ct)).Should().Be(1);
+        (await ValuesAsync("upx-")).Should().Equal("c=1");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpsertMany_ARowViolatingAnotherConstraint_Throws_AndStoresNone(bool stream) {
+        SkipUnlessAvailable();
+        var prefix = stream ? "upv-s-" : "upv-l-";
+        await using var session = NewSession();
+        await session.UpsertAsync(new WriteTag { Code = prefix + "a", Label = prefix + "A" }, Ct);
+        WriteTag[] rows = [
+            new() { Code = prefix + "b", Label = prefix + "B" }, new() { Code = prefix + "c", Label = prefix + "A" }
+        ];
+
+        var upsert = async () => stream
+            ? await session.UpsertManyAsync(StreamAsync(rows), Ct)
+            : await session.UpsertManyAsync(rows, Ct);
+
+        await upsert.Should().ThrowAsync<DbException>();
+        (await session.FindManyAsync(WriteTag.ByKeys([prefix + "a", prefix + "b", prefix + "c"]), Ct))
+            .Select(row => row.Code).Should().Equal(prefix + "a");
+    }
+
+    [Fact]
+    public async Task UpsertMany_InsideAUnitOfWork_JoinsItsTransaction() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        IUnitOfWork unitOfWork = session;
+        await using (await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+            (await session.UpsertManyAsync(Settings("upr-", ("a", "1")), Ct)).Should().Be(1);
+            (await session.UpsertManyAsync(StreamAsync(Settings("upr-", ("a", "2"), ("b", "2"))), Ct)).Should().Be(2);
+            (await session.UpsertManyAsync(StreamAsync(Settings("upr-", ("b", "3"))), Ct)).Should().Be(1);
+            (await session.FindAsync(WriteSetting.ByKey("upr-b"), Ct))!.Value.Should().Be("3");
+            // Disposed without a commit: the upserts are rolled back with the rest of the unit of work.
+        }
+
+        (await ValuesAsync("upr-")).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task UpsertMany_ACompositeKeyAndAGeneratedColumn_AreWrittenAsUpsertWritesOneRow() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        WriteSeat Seat(int number, string label) => new() { Row = "upsert", Number = number, Label = label };
+        (await session.UpsertManyAsync([Seat(2, "a"), Seat(1, "a")], Ct)).Should().Be(2);
+        (await session.UpsertManyAsync([Seat(2, "b"), Seat(3, "b")], Ct)).Should().Be(2);
+
+        (await session.QueryAsync<WriteSeat>($"{WriteSeat.Select} WHERE row_name = 'upsert' ORDER BY number", Ct))
+            .Should().Equal(Seat(1, "a"), Seat(2, "b"), Seat(3, "b"));
+        // Another test reads the whole table.
+        await session.ExecuteAsync($"DELETE FROM {WriteSeat.Table} WHERE row_name = 'upsert'", Ct);
+
+        var copy = NewCopies("upg-", 1)[0];
+        (await session.UpsertManyAsync([copy with { Source = "not sent" }], Ct)).Should().Be(1);
+        (await CopiesNamedAsync("upg-")).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task UpsertMany_AClauseWithoutOnConflict_IsRefusedBeforeAnyStatement() {
+        await using var session = new SqlSession(new NoDatabase());
+
+        var upsert = async () => await session.UpsertManyAsync(Settings("", ("a", "1")), $"DO NOTHING", Ct);
+
+        await upsert.Should().ThrowAsync<ArgumentException>();
+    }
+
     private static async Task<long> CountInSessionAsync(SqlSession session, string pattern) {
         return await session.QueryValueAsync<long>(
             $"SELECT count(*) FROM {WriteCopy.Table} WHERE name LIKE {pattern}", Ct);

@@ -181,13 +181,16 @@ public sealed partial class SqlRecordMapperGenerator {
                 "InsertOrGet", InsertSql(model) + $" ON CONFLICT ({shape.ConflictTarget}) DO NOTHING" + shape.Returning);
 
         if (shape.HasUpsert) {
-            var conflict = $" ON CONFLICT ({shape.ConflictTarget}) ";
+            var conflict = $"ON CONFLICT ({shape.ConflictTarget}) ";
             var action = model.Tenant is not null ? TenantUpsertAction(model, shape)
                 : shape.Assignable.Count == 0 ? "DO NOTHING"
                 : "DO UPDATE SET " + string.Join(", ",
                     shape.Assignable.Select(static column => column.SqlName + " = EXCLUDED." + column.SqlName));
+            Constant("The conflict clause of the upserts: the row with the same key is replaced.", "UpsertConflict", conflict + action);
+            Constant("The order in which an upsert of many rows writes them, so that two of them cannot deadlock (ADR-0289).",
+                "UpsertManyOrder", $"ORDER BY {shape.ConflictTarget}");
             Constant("The insert that replaces the row with the same key.", "Upsert",
-                InsertSql(model) + conflict + action + (shape.HasGenerated ? shape.Returning : ""));
+                InsertSql(model) + " " + conflict + action + (shape.HasGenerated ? shape.Returning : ""));
         }
 
         if (shape.Assignable.Count == 0) return;

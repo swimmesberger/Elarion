@@ -258,7 +258,8 @@ public sealed class SqlWritesGeneratorTests {
         var mapper = Generated(result, "Sample_Domain_CopyRow.SqlMapper.g.cs");
         mapper.Should()
             .Contain("InsertManyRows = \"INSERT INTO copies (id, quantity, discount_amount, discount_currency, note) "
-                     + "SELECT * FROM unnest(@id, @quantity, @discount_amount, @discount_currency, @note)\"")
+                     + "SELECT * FROM unnest(@id, @quantity, @discount_amount, @discount_currency, @note) "
+                     + "AS src (id, quantity, discount_amount, discount_currency, note)\"")
             .And.Contain("public InsertManyWriter() : base(InsertManyRows, Insert)")
             .And.Contain("NpgsqlDbType.Array | global::NpgsqlTypes.NpgsqlDbType.Jsonb");
         mapper.Substring(mapper.IndexOf("BindInsertArrays(", StringComparison.Ordinal)).Should().NotContain("row.Created");
@@ -287,6 +288,44 @@ public sealed class SqlWritesGeneratorTests {
             .NotContain(text => text.Contains("InsertMany", StringComparison.Ordinal));
         portable.GeneratedTrees.Select(tree => tree.GetText().ToString()).Should()
             .NotContain(text => text.Contains("InsertMany", StringComparison.Ordinal));
+    }
+
+    // ---- Upsert many rows (ADR-0289, spec 0140) --------------------------------------------------------------
+
+    [Fact]
+    public void UpsertMany_TakesTheConflictClauseOfTheOneRowUpsert_AndTheOrderOfTheKey() {
+        var result = Generate(Record(Copy), CopySnapshot);
+
+        result.Diagnostics.Should().BeEmpty();
+        Generated(result, "Sample_Domain_CopyRow.SqlMapper.g.cs").Should()
+            .Contain("UpsertConflict = \"ON CONFLICT (id) DO UPDATE SET quantity = EXCLUDED.quantity, "
+                     + "discount_amount = EXCLUDED.discount_amount, discount_currency = EXCLUDED.discount_currency, "
+                     + "note = EXCLUDED.note\"")
+            .And.Contain("UpsertManyOrder = \"ORDER BY id\"");
+    }
+
+    [Fact]
+    public void UpsertMany_CompilesForAListAStreamAndAClause() {
+        var errors = CompileErrors(Record(Errors + Client + Copy),
+            """
+            namespace Sample.Domain {
+                using System.Collections.Generic;
+                using Elarion.Sql;
+
+                public static class Usage {
+                    public static async System.Threading.Tasks.Task Run(ISqlStatementSession db, CopyRow[] rows,
+                        IAsyncEnumerable<CopyRow> stream, Client[] clients, System.Threading.CancellationToken ct) {
+                        int list = await db.UpsertManyAsync(rows, ct);
+                        int streamed = await db.UpsertManyAsync(stream, ct);
+                        long copied = await db.CopyInAsync(stream, ct);
+                        // A clause is for every record, one with a version included.
+                        int clause = await db.UpsertManyAsync(clients, $"ON CONFLICT (email) DO UPDATE SET name = {"n"}", ct);
+                    }
+                }
+            }
+            """, CopySnapshot);
+
+        errors.Should().BeEmpty();
     }
 
     private static string Record(string body) {

@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+* **Creation**: the draft [spec 0140](../specs/0140-upsert-many-rows-on-the-sql-session.md) and the proposed [ADR-0289](decisions/0289-many-rows-are-upserted-in-one-set-based-write.md): a SQL record is upserted many rows at a time in one set-based write, and a key given twice is refused; built with the copy of a stream that [ADR-0250](decisions/0250-a-sql-record-inserts-the-rows-of-a-query-by-column-name.md) decided, waiting for approval. The published pages [SQL mapping](capabilities/sql-mapping.mdx) and [Bulk operations](capabilities/bulk-operations.mdx) describe it
 * **Update**: approved [spec 0134](../specs/0134-any-of-permissions.md) and accepted [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md)
 * **Creation**: the draft [spec 0134](../specs/0134-any-of-permissions.md) with its plan and the proposed [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md): `[RequirePermission]` takes alternatives as `[RequirePermissionFor]` and `[VisibleWith]` do, because a catalogue two screens read had to be checked by hand; built, waiting for approval. The published page [Authorization](concepts/authorization.mdx) describes it
 * **Update**: [devices](devices.md) says that a device can be asked now, by the client call of spec 0133, instead of naming it a gap.

@@ -249,7 +249,8 @@ too, and the policy `elarion_tenant_rows`; a table no record scopes any longer l
 change rather than per statement; the policy lets a statement see the tenant's rows, every row, or none. A connection
 past the session sets nothing and sees no scoped row. PostgreSQL refuses `COPY … FROM` under the policy, so
 `CopyInAsync` [stages the rows](/docs/capabilities/sql-mapping#copy-many-rows) in a temporary table and moves them with
-one `INSERT … SELECT` that the policy checks.
+one `INSERT … SELECT` that the policy checks. An [upsert of many rows](/docs/capabilities/sql-mapping#upsert-many-rows)
+is an `INSERT` and runs under the policy as it is.
 
 Row-level security does not apply to a superuser or a login with `BYPASSRLS`: the host warns at startup
 (`TenantRowsLoginSkipsPolicies`) when its login is one. SQLite has no row-level security; `EnforceTenantRows()` throws

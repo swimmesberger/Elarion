@@ -15,7 +15,8 @@ namespace Elarion.Benchmarks.SqlMapping;
 // requires a Docker-compatible runtime), or the server ELARION_BENCH_POSTGRES names by connection string. One whole
 // load of `Rows` rows into a truncated table per iteration. CopyInUnderAPolicy loads the same rows as a login without
 // SUPERUSER or BYPASSRLS into a table with forced row-level security, where PostgreSQL refuses COPY FROM and the copy
-// is staged in a temporary table and moved with INSERT ... SELECT (ADR-0174, amendment of 2026-12-21).
+// is staged in a temporary table and moved with INSERT ... SELECT (ADR-0174, amendment of 2026-12-21). CopyInAStream reads
+// the same rows from an IAsyncEnumerable (ADR-0250).
 //
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- --filter "*SqlCopyIn*"
 [MemoryDiagnoser]
@@ -108,6 +109,11 @@ public class PostgreSqlSqlCopyInBenchmarks {
     [Benchmark]
     public async Task<long> CopyIn() {
         return await _db.CopyInAsync(_rows);
+    }
+
+    [Benchmark]
+    public async Task<long> CopyInAStream() {
+        return await _db.CopyInAsync(_rows.ToAsyncEnumerable());
     }
 
     [Benchmark]

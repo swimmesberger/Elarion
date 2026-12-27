@@ -1110,7 +1110,7 @@ upsert, it never changes the existing row.
 _Avoid_: get-or-create, find-or-insert, insert-ignore
 
 **Copy-in**:
-The write of many rows of a SQL record as one PostgreSQL binary `COPY … FROM STDIN` statement, `CopyInAsync(rows)` on
+The write of many rows of a SQL record, a list or a stream, as one PostgreSQL binary `COPY … FROM STDIN` statement, `CopyInAsync(rows)` on
 the SQL session, through a writer the generator emits under the Npgsql provider; on another database it is `InsertManyAsync`
 (ADR-0174). On a table whose row-level security applies to the login, where PostgreSQL refuses `COPY FROM`, it is staged:
 the same copy into a temporary table, then one `INSERT … SELECT` the policy checks. It has no conflict handling: one
@@ -1129,6 +1129,12 @@ The bulk insert that updates or leaves the stored rows its match key finds, and 
 (`SetProperties`, `SetAllExcept`, `SetProperty`), a condition (`Where`), or `DoNothing`. It keeps the primary key of
 a stored row (ADR-0249).
 _Avoid_: merge, insert-or-update, bulk merge, synchronize
+
+**Upsert of many rows**:
+The bulk upsert's counterpart on the SQL session: `UpsertManyAsync(rows)` inserts or updates the rows of a SQL record by
+key in one set-based write and refuses a key given twice; `UpsertManyAsync(rows, clause)` takes the caller's `ON CONFLICT`
+clause (ADR-0289).
+_Avoid_: bulk upsert (the EF tier's `ExecuteUpsertAsync`), merge, batch upsert
 
 **Match key**:
 The properties by which a bulk upsert decides that an incoming row is a stored one: the primary key, or the key or

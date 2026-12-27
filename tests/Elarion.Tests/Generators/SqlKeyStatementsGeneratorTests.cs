@@ -299,6 +299,8 @@ public sealed class SqlKeyStatementsGeneratorTests {
     [InlineData("await sql.UpsertAsync(order, ct);")]
     [InlineData("await sql.OverwriteAsync(order, ct);")]
     [InlineData("await sql.UpsertAsync(new Event { Name = \"e\" }, ct);")]
+    [InlineData("await sql.UpsertManyAsync(new[] { order }, ct);")]
+    [InlineData("await sql.UpsertManyAsync(new[] { new Event { Name = \"e\" } }, ct);")]
     public void UpsertOrOverwriteOfAVersionedRecordOrAGeneratedKey_DoesNotBuild(string call) {
         AssertCallDoesNotBuild(call);
     }

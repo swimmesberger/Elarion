@@ -47,32 +47,28 @@ public sealed partial class SqlRecordMapperGenerator {
                                      public override bool CanCopy(global::System.Data.Common.DbConnection connection) =>
                                          connection is global::Npgsql.NpgsqlConnection;
 
-                                     public override global::System.Threading.Tasks.ValueTask<long> CopyAsync(
-                                         global::System.Data.Common.DbConnection connection,
-                                         global::System.Collections.Generic.IEnumerable<{{type}}> rows,
-                                         global::System.Threading.CancellationToken cancellationToken) =>
-                                         Instance.CopyRowsAsync((global::Npgsql.NpgsqlConnection)connection, rows, cancellationToken);
-
                                      public override global::Elarion.Sql.SqlCopyStaging Staging { get; } =
                                          new({{SourceLiterals.String(model.TableName)}}, {{SourceLiterals.String(CopyColumns(model))}});
 
-                                     public override global::System.Threading.Tasks.ValueTask<long> CopyStagedAsync(
+                                     public override global::System.Threading.Tasks.ValueTask<long> CopyAsync(
                                          global::System.Data.Common.DbConnection connection,
-                                         global::System.Collections.Generic.IEnumerable<{{type}}> rows,
+                                         global::Elarion.Sql.SqlRowSource<{{type}}> rows,
                                          global::Elarion.Sql.SqlTenantStamp? tenant,
+                                         bool staged,
                                          global::System.Threading.CancellationToken cancellationToken) =>
-                                         Instance.CopyRowsAsync((global::Npgsql.NpgsqlConnection)connection, rows, cancellationToken{{(model.Tenant is null ? "" : ", tenant")}}, staged: true);
-                             {{TenantCopyOverride(model)}}    }
+                                         Instance.CopyRowsAsync((global::Npgsql.NpgsqlConnection)connection, rows, cancellationToken{{(model.Tenant is null ? "" : ", tenant")}}, staged: staged);
+                                 }
 
                                  /// <summary>Copies <paramref name="rows"/> with binary COPY on the open <paramref name="connection"/>, in its transaction: into the table, or into the staging table when <paramref name="staged"/>.</summary>
                                  public async global::System.Threading.Tasks.ValueTask<long> CopyRowsAsync(
                                      global::Npgsql.NpgsqlConnection connection,
-                                     global::System.Collections.Generic.IEnumerable<{{type}}> rows,
+                                     global::Elarion.Sql.SqlRowSource<{{type}}> rows,
                                      global::System.Threading.CancellationToken cancellationToken{{(model.Tenant is null ? "" : ",\n        global::Elarion.Sql.SqlTenantStamp? tenant = null")}},
                                      bool staged = false) {
                                      var importer = await connection.BeginBinaryImportAsync(staged ? CopyInStaged : CopyIn, cancellationToken).ConfigureAwait(false);
                                      await using (global::System.Threading.Tasks.TaskAsyncEnumerableExtensions.ConfigureAwait(importer, false)) {
-                                         foreach (var row in rows) {
+                                         while (await rows.MoveNextAsync().ConfigureAwait(false)) {
+                                             var row = rows.Current;
                                              await importer.StartRowAsync(cancellationToken).ConfigureAwait(false);
                              """);
         foreach (var column in written) builder.AppendLine(CopyWrite(column, IsTenantColumn(model, column)));
@@ -114,22 +110,6 @@ public sealed partial class SqlRecordMapperGenerator {
         if (column.NpgsqlDbType is { } npgsqlDbType) return ", global::NpgsqlTypes.NpgsqlDbType." + npgsqlDbType;
 
         return column.SnapshotType is { } snapshotType ? ", " + SourceLiterals.String(snapshotType) : "";
-    }
-
-    /// <summary>The writer's override that copies the rows of a tenant-scoped record through the stamp (ADR-0190).</summary>
-    private static string TenantCopyOverride(SqlRecordModel model) {
-        if (model.Tenant is null) return "";
-
-        return $$"""
-
-                     public override global::System.Threading.Tasks.ValueTask<long> CopyAsync(
-                         global::System.Data.Common.DbConnection connection,
-                         global::System.Collections.Generic.IEnumerable<{{model.TypeFqn}}> rows,
-                         global::Elarion.Sql.SqlTenantStamp tenant,
-                         global::System.Threading.CancellationToken cancellationToken) =>
-                         Instance.CopyRowsAsync((global::Npgsql.NpgsqlConnection)connection, rows, cancellationToken, tenant);
-
-             """;
     }
 
     /// <summary>The PostgreSQL types of the record's columns from the snapshot, for the COPY writer.</summary>
