@@ -95,6 +95,34 @@ public sealed class ClientEventGeneratorTests {
     }
 
     [Fact]
+    public void RequirePolicyAttribute_EmitsTheOptionsCall_AloneAndWithAPermission() {
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.Plant {
+                                  [AppModule("Plant")]
+                                  public static partial class PlantModule { }
+
+                                  [RequirePolicy("plant.people")]
+                                  public sealed record ValveChanged : IClientEvent {
+                                      public required string Id { get; init; }
+                                  }
+
+                                  [RequirePermission("pumps", "read")]
+                                  [RequirePolicy("plant.people")]
+                                  public sealed record PumpChanged : IClientEvent {
+                                      public required string Id { get; init; }
+                                  }
+                              }
+                              """;
+
+        var extensions = GetGenerated(Generate(source), "PlantClientEventExtensions.g.cs");
+
+        extensions.Split(".RequirePolicy(\"plant.people\"));").Should().HaveCount(3);
+        extensions.Should().Contain(".RequirePermission(\"pumps\", \"read\")");
+    }
+
+    [Fact]
     public void AllowAnyResourceAttributeEmitsTheOptionsCall() {
         const string source = Preamble +
                               """

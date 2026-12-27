@@ -230,6 +230,11 @@ internal interface IDeviceWork : IAsyncDisposable {
     /// <summary>Adds entries in their order.</summary>
     ValueTask AddHistoryAsync(IReadOnlyCollection<DeviceHistoryDraft> entries, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Tells <c>devices.changed</c> of a device as it is after this work, once the transaction it is part of committed.
+    /// </summary>
+    void Announce(DeviceChange change);
+
     /// <summary>Commits what <see cref="IDeviceStore.BeginAsync"/> began; does nothing in the caller's unit of work.</summary>
     ValueTask CommitAsync(CancellationToken cancellationToken);
 }

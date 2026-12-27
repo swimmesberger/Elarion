@@ -27,6 +27,8 @@ internal static class DeviceRegistration {
         options.Validate();
 
         services.TryAddSingleton(TimeProvider.System);
+        // The module's operations name the device they changed in the audit scope; the trail is the host's choice.
+        services.AddElarionAuditing();
         // The JSON contracts a status is read and written with.
         services.AddElarionJson();
         services.RemoveAll<IDevices>();
@@ -37,6 +39,7 @@ internal static class DeviceRegistration {
         services.RemoveAll<IDeviceCredentialStore>();
         services.RemoveAll<IDevicePresenceStore>();
         services.TryAddSingleton<DeviceContacts>();
+        services.TryAddSingleton<DeviceChangeFeed>();
         services.TryAddSingleton<DeviceKinds>(static provider => new DeviceKinds(
             provider.GetServices<DeviceKindDescriptor>(), provider.GetService<IConfiguration>()));
         services.TryAddSingleton<HmacChallengeVerifier>(static provider => new HmacChallengeVerifier(

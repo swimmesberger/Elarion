@@ -136,12 +136,17 @@ aborts it when a ping stayed unanswered. The adapters write one `long` per messa
 ## The module
 
 - `DevicesModule` on the model of `JobsModule`: constants for the names, the permission sets, the transports.
-- **FR-035**: one internal base check at the start of each handler, `Forbidden` when `DevicePrincipal.IsDevice`; a test walks all
-  operations of the module, so that a new one cannot forget it. For the client event the subscription is refused by an
-  authorization policy the module registers.
+- **FR-035**: an authorization policy, `devices.people`, on every operation beside its permission, because a policy alone would
+  take the place of the operation's own; a test walks all operations of the module, so that a new one cannot forget it. The
+  client event has the same policy. A topic knew only permissions and roles, so `[RequirePolicy]` now works on it too.
+- **FR-038**: a check when the host starts (`DevicesPackageDefaults`), with a stand-in for `IDevices` until then, so that the
+  container does not complain first. Not a capability of `ElarionCapability`: those are for what an application's handlers use.
+  A host that is only built, as for the schema export, needs no store.
 - `devices.get` answers the status as a `JsonElement`: the module does not know the application's type.
 - Texts to search for go into `ILIKE` escaped, over the devices of the caller's tenant, without an index of its own.
-- `DeviceChangeNotice` already hears of each changed device at the commit; it also feeds `devices.changed`.
+- `DeviceChangeNotice` already hears of each changed device at the commit; it also feeds `devices.changed`, and drops what a
+  rollback to a savepoint undid. The window and the limit of FR-039 are the feed of `jobs.changed`, moved to `src/Shared`. The
+  presence store announces after its own commit. The publisher crosses nodes, so nothing of this does.
 
 ## Tests
 

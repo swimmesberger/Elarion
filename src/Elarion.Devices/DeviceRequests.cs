@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Elarion.Devices;
 
 /// <summary>A device to create (<see cref="IDevices.CreateAsync"/>).</summary>
@@ -80,6 +82,7 @@ public sealed record DevicePairingRequest {
 }
 
 /// <summary>What a device signs in with. A device has one credential.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<DeviceCredentialKind>))]
 public enum DeviceCredentialKind {
     /// <summary>A device token, sent over TLS and stored as its SHA-256.</summary>
     Token,

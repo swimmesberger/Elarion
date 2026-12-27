@@ -1,5 +1,6 @@
 using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Jobs;
+using Elarion.ClientEventFeeds;
 using Elarion.Jobs.Operations;
 using Elarion.Sql;
 using Microsoft.Extensions.Logging;

@@ -116,7 +116,9 @@ internal sealed class PostgreSqlDeviceStore(
                         DeviceId = deviceId, Kind = DeviceHistoryKinds.Refused, At = at, Message = knownDeviceId
                     }
                 ], cancellationToken).ConfigureAwait(false);
+            var refused = marked > 0 ? await FindAsync(transaction, deviceId, cancellationToken).ConfigureAwait(false) : null;
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            if (refused is not null) notice.Announce([DeviceChange.Of(refused, kinds)]);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested) {
             logger.LogWarning(ex,
@@ -135,6 +137,7 @@ internal sealed class PostgreSqlDeviceStore(
         DeviceChangeNotice notice) : IDeviceWork {
         // Changed in the transaction of this work; those in the caller's are the notice's to keep.
         private readonly List<string> _changed = [];
+        private readonly List<DeviceChange> _announced = [];
 
         /// <inheritdoc />
         public async ValueTask<DeviceEntry?> FindAsync(string deviceId, CancellationToken cancellationToken) {
@@ -328,10 +331,17 @@ internal sealed class PostgreSqlDeviceStore(
         }
 
         /// <inheritdoc />
+        public void Announce(DeviceChange change) {
+            if (own is null) notice.AnnounceAfterCommit((ISqlSessionEnlistment)on, change);
+            else _announced.Add(change);
+        }
+
+        /// <inheritdoc />
         public async ValueTask CommitAsync(CancellationToken cancellationToken) {
             if (own is null) return;
             await own.CommitAsync(cancellationToken).ConfigureAwait(false);
             notice.Send(_changed);
+            notice.Announce(_announced);
         }
 
         /// <inheritdoc />

@@ -363,6 +363,10 @@ public sealed class PostgreSqlDeviceStoreTests(PostgreSqlDevicesFixture fixture)
     private sealed class StoppedException : Exception;
 
     private sealed class StoppingWork(IDeviceWork inner, int stopAt) : IDeviceWork {
+        public void Announce(DeviceChange change) {
+            inner.Announce(change);
+        }
+
         private int _count;
 
         private IDeviceWork Next() {

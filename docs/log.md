@@ -9,6 +9,7 @@
 
 ## 2026-12-26
 
+* **Update**: [plan 0120](../specs/0120-device-registry.plan.md) says how the module Devices refuses devices (a policy, which client events can now require too) and a host without a store
 * **Update**: [Devices](capabilities/devices.mdx) describes device kinds, reports, presence, history and finding devices (spec 0120, first pull request); [ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md) is what it rests on.
 * **Update**: approved [spec 0120](../specs/0120-device-registry.md) and accepted [ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md)
 * **Creation**: the draft [spec 0120](../specs/0120-device-registry.md) with its plan and the proposed [ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md): last contact, presence, reports, history and the operations on devices. [Devices](devices.md) no longer computes presence at each read, because after an outage of the server the whole fleet would look dead

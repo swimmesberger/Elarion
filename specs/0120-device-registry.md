@@ -165,8 +165,8 @@ The module:
 - FR-038: A host MUST be able to switch the module off; `IDevices` MUST then work as before. A host that has the module and no
   device store MUST refuse to start and name both ways out.
 - FR-039: The client event `devices.changed` MUST tell subscribers of the device's tenant who hold `devices.get` that a device
-  was created or changed its name, kind, state, presence, versions or status, with its id, state and presence and nothing it
-  reported. A new contact alone MUST NOT send one. When more than 50 devices change within a quarter of a second, one event
+  was created, refused a chip, or changed its name, kind, state, presence, versions or status, with its id, state and presence
+  and nothing it reported. A new contact alone MUST NOT send one. When more than 50 devices change within a quarter of a second, one event
   MUST tell to read again.
 
 Existing hosts:

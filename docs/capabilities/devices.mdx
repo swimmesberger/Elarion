@@ -267,6 +267,52 @@ id or the hardware id, whatever its case:
 var silent = await devices.ListAsync(new DeviceQuery { Presence = DevicePresence.Offline, Search = "north" }, ct);
 ```
 
+## Operations for people
+
+A host that references the package has the module `Devices`, so an admin page, a script or an agent's MCP client needs no
+handlers of yours to look at devices and change them. Each operation follows the rules of `IDevices` and requires the
+permission of its own name. No role holds one until you grant it, alone or as a set:
+
+```csharp
+builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
+    .Grant("support", ElarionPermissionSets.Devices.Read)        // "devices:read"
+    .Grant("operator", ElarionPermissionSets.Devices.Operate))); // "devices:operate"
+```
+
+| Operation | What it does | In the set |
+| --- | --- | --- |
+| `devices.list` | The devices by kind, state, presence, software version and text, at most 100 a page | both |
+| `devices.get` | One device, with its newest status as the JSON it reported | both |
+| `devices.history` | What happened to it, newest first | both |
+| `devices.create`, `.rename`, `.assignKind` | Creates a device; changes its name; sets the kind of one that [needs it](#upgrade-from-pairing-without-devices) | `devices:operate` |
+| `devices.issueCode`, `.revokeCodes` | Issues the code a person types, or withdraws it | `devices:operate` |
+| `devices.block`, `.unblock`, `.retire` | The [states](#states) | `devices:operate` |
+
+- **No device can call them**, whatever it is granted: under `GrantAllToAuthenticated()` a stolen device would otherwise block the
+  others. Put `[RequirePolicy(DevicesModule.PeoplePolicy)]` on an operation of your own to refuse devices the same way.
+- They are on the operation wire, on connections and on MCP, except `devices.issueCode`: its answer lets somebody in, and a model
+  may repeat what it reads.
+- With an [audit trail](/docs/concepts/auditing) each change is recorded with its device, and never with the code.
+- `devices.create` cannot write your own row. An application whose devices belong to a bed or a door keeps an
+  [operation of its own](#create-a-device-and-issue-a-code) and gives its operators the rest of the set.
+
+A host without a device store does not start, and says so. To use only `IDevices`, name the module switchable and switch it off
+with `Modules:Devices:Enabled`; the operations and the client event are gone, and everything else works as before:
+
+```csharp
+[assembly: SwitchableModules("Devices")]
+```
+
+### Follow the changes
+
+The [client event](/docs/capabilities/events/client-events) `devices.changed` tells a page that a device was created or refused a
+chip, or that its name, kind, state, presence, versions or status changed. It carries the id, the state and the presence;
+the page reads the rest again. It takes `AddElarionClientEvents()`, and the permission of `devices.get` to subscribe. Subscribers
+in the device's tenant receive it, and those in no tenant. That a device was heard again and nothing else changed is no event.
+
+When more than 50 devices change within a quarter of a second, one event with `readAgain` and no id stands for all of them. Like
+every client event it is a hint that can be lost, so a page reads again when it reconnects.
+
 ## Device tokens
 
 A device token is a random secret that Elarion stores as its SHA-256, so a copy of the database signs in as nobody. The
@@ -450,7 +496,7 @@ A device is a signed-in caller like a person, so a rule that asks only for a sig
 
 Before you let the first device in, look for these in your application. Give an operation that is only for people a permission or
 a role that no device has, and grant permissions to roles instead of to every signed-in caller. An endpoint of your own can
-refuse devices with a policy:
+refuse devices with a policy, and an operation with `[RequirePolicy(DevicesModule.PeoplePolicy)]`:
 
 ```csharp
 app.MapGet("/account", ShowAccount)
