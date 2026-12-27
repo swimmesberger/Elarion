@@ -183,6 +183,8 @@ model, including how caller messages participate in handler decoration and how b
 backpressure, and post-response failures are represented. Use unary/batched commands, staged blobs,
 `Elarion.Connections`, or a purpose-built protocol adapter until that design exists.
 
+When the [sign-in of the caller ends](/docs/capabilities/open-sign-ins), the stream ends with `UNAUTHENTICATED`.
+
 ## Boundaries
 
 - `Elarion.Grpc` references `Elarion`, `Elarion.Abstractions`, `Grpc.Core.Api`, and the

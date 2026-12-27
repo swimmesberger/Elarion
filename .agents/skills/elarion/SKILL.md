@@ -398,6 +398,13 @@ handler that calls needs `[NoTransaction]`, or the call throws. Check the answer
 the handler. In tests, `SimulatedClientConnection.InvokeResponder` answers. On several nodes reference
 `Elarion.Connections.PostgreSql` (`Elarion.Devices` brings it along), or a client of another node is `client.not_connected`.
 
+Connections and streams end by themselves, on every node, when their sign-in no longer holds: a revoked app password, a
+disabled service account, a blocked device. Never write a loop, a hub message or a poll for that. For accounts of the
+application's own, implement `ISignInCheck` (gets the principals of what is open, returns those that may sign in no longer, one
+statement for all), register it with `AddElarionSignInCheck<T>()`, and call `ISignIns.ChangedAsync(userId, ct)` in the command
+that closes an account. An endpoint of yours that keeps an answer open enters it with `IOpenSignIns.OpenAsync`. See
+<https://elarion.wimmesberger.dev/docs/capabilities/open-sign-ins>.
+
 End a connection with
 `sink.CloseAsync(ClientConnectionCloseReason.Revoked)` (or `Requested`, `Replaced`) on any transport: no further message
 is handled, and a client that does not answer is cut off after the close timeout. `OnClosedAsync` and
@@ -454,7 +461,7 @@ was lost. `device.hardware_known` means the chip is already another device; the 
 `Authorization: Bearer {deviceId}.{token}`: `AddAuthentication(DeviceAuthenticationDefaults.AuthenticationScheme)` with
 `.AddElarionDevices(o => o.ForwardWithoutCredentialTo = …)` (`Elarion.Devices.AspNetCore`) signs it in on operations, uploads and
 WebSocket upgrades alike, beside cookies and API tokens; rate-limit by `DeviceRateLimit.PartitionKey(context)`.
-Blocking, retiring or pairing a device again ends its open connections on every node as `Revoked`; do not close them yourself.
+Blocking, retiring or pairing a device again ends its open connections and streams on every node; do not close them yourself.
 Don't keep a "last seen", a status or an error log of a device in a table of yours, and write no timer that looks for silence
 (ADR-0270): declare `[DeviceKind("greenhouse.valve", OfflineAfter = "3m")] class Valve : IDeviceKind<ValveStatus>;`, let your
 operation call `ReportAsync(user.GetDeviceId()!, new DeviceReport { SoftwareVersion, Uptime, RestartReason, Status, Entries })`,

@@ -27,15 +27,15 @@ devices and app passwords first, then Identity.
 
 | Package | What |
 | --- | --- |
-| `Elarion.Abstractions`, `Identity` | `ISignInCheck`, `ISignIns`; `IOpenSignIns.OpenAsync(ClaimsPrincipal, Action)`, which enters it in the list, asks the checks and answers a handle to dispose or that the sign-in does not hold, for whatever keeps a caller's answer open; `ISignInRelay`, which brings an id to the other nodes |
-| `Elarion` | `OpenSignIns`, the list of a node and the hosted service that asks; `SignIns`, which hands the id to the relay after the commit (`IAfterCommit`); `AddElarionSignInCheck<T>()` |
-| `Elarion.Sql` | The relay on `ISqlHints`, channel `elarion_sign_ins`, registered with the SQL session |
+| `Elarion.Abstractions`, `Identity` | `ISignInCheck`, `ISignIns`; `IOpenSignIns.OpenAsync(ClaimsPrincipal, string)`, which enters it in the list, asks the checks and answers an entry to dispose, or null when the sign-in does not hold, for whatever keeps a caller's answer open. The entry has a token that is cancelled at the end; the text names what is open in the log. `IOpenSignIns.AskAgain(userId)` sends an id at once, for a change that is committed; `ISignInRelay`, which brings an id to the other nodes |
+| `Elarion` | `OpenSignIns`, the list of a node and the hosted service that asks; `SignIns`, which hands the id to the relay after the commit (`IAfterCommit`), and `StreamOperationInvoker`, which enters every stream a transport starts; `AddElarionSignInCheck<T>()` |
+| `Elarion.Sql` | The relay on `ISqlHints`, channel `elarion_sign_ins`, registered beside the hints of PostgreSQL |
 | `Elarion.Connections` | An `IClientConnectionObserver` that tracks a connection when it registers or is promoted, and ends it with `CloseAsync(Revoked)` |
 | `Elarion.ClientEvents.AspNetCore` | Joins the token that ends a stream at the expiry of its credential |
-| `Elarion.AspNetCore` | `ElarionHttpResults.StreamAsync` and `MapElarionStream`: end by aborting the response, as a failing stream does today |
+| `Elarion.AspNetCore` | The stream results of `ElarionHttpResults` and `MapElarionStream`: end by aborting the response, as a failing stream does today |
 | `Elarion.Grpc` | `GrpcStreamOperationInvoker`: `UNAUTHENTICATED` |
-| `Elarion.Devices` | `DeviceConnectionGuard` goes; `DeviceSignInCheck` has its statement. The change notice of a device goes to `ISignIns` as well |
-| `Elarion.AppPasswords` | `AppPasswordSignInCheck`, which reads by the ids in `elarion:app_password_id`; `IAppPasswordStore` and `IServiceAccountStore` get a read of many ids. `RevokeAsync`, `RotateAsync`, `DisableAsync`, `UpdateAsync` and `DeleteAsync` call `ISignIns` |
+| `Elarion.Devices` | `DeviceConnectionGuard` goes; `DeviceSignInCheck` has its statement. The change notice of a device goes to `IOpenSignIns.AskAgain` |
+| `Elarion.AppPasswords` | `AppPasswordSignInCheck`, which reads by the ids in `elarion:app_password_id`; `IAppPasswordStore` gets a read of many ids, which brings the service accounts along as the read by hash does, and its removals say whose app passwords went. `RevokeAsync`, `RotateAsync`, `DisableAsync`, `UpdateAsync` and `DeleteAsync` call `IOpenSignIns.AskAgain` |
 | `Elarion.AspNetCore.Identity` | `IdentitySignInCheck<TUser>` |
 
 - **The id in a notice is only where to look.** The checks decide from the data, so an id two kinds of principals share costs a read
@@ -49,6 +49,14 @@ devices and app passwords first, then Identity.
 - **One question per person.** The list groups by check and principal id. The device and app password checks are one statement for all;
   Identity is asked person by person through `UserManager`, because its stores have no read of many, in a scope of its own and spread
   over the interval.
+- **A token and not a callback** says that an entry ended. `Dispose` of a registration waits for a callback that runs, so a transport never
+  aborts a request that is over and whose context serves another one.
+- **After the commit, or at once.** `ISignIns` waits for the commit of the handler that runs. App passwords and service accounts are written in a
+  transaction of their own, whatever becomes of the caller's, so their notice goes out at once: after the caller's commit it would be lost
+  with a caller that fails. `ISignIns` refuses a unit of work that no handler owns, because nothing would tell it of the commit.
+- **Lost roles of a service account** are found by a claim with the roles the account had at the sign-in. Without it, a role the application
+  added to the principal would look like one the account lost.
+- **The node listens** for notices from the first time something opens, and then looks at everything once.
 - **The interval** is 50 seconds, and the timer runs only while something is open.
 - **When something opens** (FR-009): it is entered in the list first and asked about after that, so a change that commits later finds it
   there. A stream asks before its answer begins, so it can still say `401`. A connection is asked about once it is registered, as devices are

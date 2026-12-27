@@ -37,12 +37,16 @@ namespace Microsoft.AspNetCore.Builder;
 /// The caller signs in as on every other endpoint: a cookie, or a bearer token in the <c>Authorization</c> header,
 /// which the generated events client sends because it reads the stream with <c>fetch</c>. A stream lasts no longer
 /// than the credential that opened it: it ends when the authentication's expiry passes (a token's <c>exp</c>, a
-/// cookie ticket's end), and the client connects again with the credential it holds then.
+/// cookie ticket's end), and the client connects again with the credential it holds then. It also ends when a
+/// <see cref="ISignInCheck"/> says that the caller's sign-in no longer holds, and is answered 401 from then on.
 /// </para>
 /// </remarks>
 public static class ClientEventEndpointsExtensions {
     private const string ConnectedEventType = ClientEventControlEvents.Connected;
     private const string KeepAliveEventType = ClientEventControlEvents.KeepAlive;
+
+    // How long a stream whose sign-in ended may take to write what it is writing.
+    private static readonly TimeSpan EndTimeout = TimeSpan.FromSeconds(5);
 
     // The ordered-streams endpoint (Elarion.AspNetCore/Streams/StreamEndpointRouteBuilderExtensions)
     // mirrors this keep-alive wire contract (event name + interval) and the WaitForNextAsync pattern —
@@ -129,11 +133,22 @@ public static class ClientEventEndpointsExtensions {
                 return Results.NotFound();
         }
 
+        // The stream lasts no longer than the caller's sign-in (spec 0141): refused when it has ended already, so that a page
+        // does not open its stream over and over with a cookie the host still accepts.
+        var signInEnded = CancellationToken.None;
+        if (services.GetService<IOpenSignIns>() is { } signIns) {
+            var signIn = await signIns.OpenAsync(context.User, "client events", cancellationToken);
+            if (signIn is null) return Results.Unauthorized();
+            context.Response.RegisterForDispose(signIn);
+            signInEnded = signIn.Ended;
+            AbortWhenItStandsStill(context, signInEnded);
+        }
+
         var source = services.GetRequiredService<IClientEventSubscriptionSource>();
         var time = services.GetService<TimeProvider>() ?? TimeProvider.System;
         return TypedResults.ServerSentEvents(
             StreamAsync(source.Subscribe(resolution.Subscriptions), StreamLifetime(context, time), time,
-                context.RequestAborted));
+                signInEnded, context.RequestAborted));
     }
 
     /// <summary>
@@ -150,21 +165,30 @@ public static class ClientEventEndpointsExtensions {
         return remaining > MaximumStreamLifetime ? MaximumStreamLifetime : remaining;
     }
 
+    // The stream ends by itself with the sign-in, unless a write waits for a client that does not read.
+    private static void AbortWhenItStandsStill(HttpContext context, CancellationToken signInEnded) {
+        var patience = new CancellationTokenSource();
+        // Disposed in the reverse order when the response is over, each after a callback that runs: nothing aborts the request
+        // that uses this context next.
+        context.Response.RegisterForDispose(patience);
+        context.Response.RegisterForDispose(patience.Token.Register(context.Abort));
+        context.Response.RegisterForDispose(signInEnded.Register(() => patience.CancelAfter(EndTimeout)));
+    }
+
     /// <summary>
     /// Adapts the subscription's channel to the SSE item stream: payloads are already canonical JSON, so
     /// items are <see cref="SseItem{T}"/> of <see cref="string"/> (written as-is, never re-serialized).
-    /// Owns the handle for the connection's lifetime, which ends when the client goes or <paramref name="lifetime"/>
-    /// passes.
+    /// Owns the handle for the connection's lifetime, which ends when the client goes, <paramref name="lifetime"/>
+    /// passes or <paramref name="signInEnded"/> says that the caller's sign-in no longer holds.
     /// </summary>
     private static async IAsyncEnumerable<SseItem<string>> StreamAsync(
-        ClientEventSubscriptionHandle handle, TimeSpan? lifetime, TimeProvider time,
+        ClientEventSubscriptionHandle handle, TimeSpan? lifetime, TimeProvider time, CancellationToken signInEnded,
         [EnumeratorCancellation] CancellationToken requestAborted) {
         using var subscription = handle;
         using var expiry = lifetime is { } remaining ? new CancellationTokenSource(remaining, time) : null;
-        using var ended = expiry is null
-            ? null
-            : CancellationTokenSource.CreateLinkedTokenSource(requestAborted, expiry.Token);
-        var ct = ended?.Token ?? requestAborted;
+        using var ended = CancellationTokenSource.CreateLinkedTokenSource(
+            requestAborted, signInEnded, expiry?.Token ?? CancellationToken.None);
+        var ct = ended.Token;
         yield return new SseItem<string>(string.Empty, ConnectedEventType);
 
         var reader = subscription.Events;
@@ -178,7 +202,7 @@ public static class ClientEventEndpointsExtensions {
                 continue;
             }
 
-            while (reader.TryRead(out var envelope))
+            while (!ct.IsCancellationRequested && reader.TryRead(out var envelope))
                 yield return new SseItem<string>(envelope.Payload, envelope.Topic) {
                     EventId = envelope.Id.ToString()
                 };
@@ -199,7 +223,8 @@ public static class ClientEventEndpointsExtensions {
             return (await pendingRead ? StreamSignal.Event : StreamSignal.Completed, null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) {
-            // The client disconnected, or the credential expired: the normal end of an SSE stream, not an error.
+            // The client disconnected, the credential expired or the sign-in ended: the normal end of an SSE stream, not an
+            // error.
             return (StreamSignal.Completed, null);
         }
     }

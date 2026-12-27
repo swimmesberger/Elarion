@@ -28,6 +28,18 @@ public static class AppPasswordClaimTypes {
     /// <summary>The <see cref="AppPasswordHolder.Id"/> of that holder: <c>elarion:app_password_holder_id</c>.</summary>
     public const string HolderId = "elarion:app_password_holder_id";
 
+    /// <summary>
+    /// That Elarion's store verified the app password, and not a check of the application's own:
+    /// <c>elarion:app_password_stored</c>. Only then does the store say when what the app password opened ends (spec 0141).
+    /// </summary>
+    internal const string Stored = "elarion:app_password_stored";
+
+    /// <summary>
+    /// The roles the service account had at the sign-in, one to a line: <c>elarion:service_account_roles</c>. A role of the
+    /// principal that is not among them is the application's, and no account can lose it.
+    /// </summary>
+    internal const string ServiceAccountRoles = "elarion:service_account_roles";
+
     /// <summary>The <see cref="PrincipalKind"/> of a person: <c>user</c>.</summary>
     public const string UserKind = "user";
 

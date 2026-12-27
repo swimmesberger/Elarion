@@ -188,11 +188,11 @@ node, because a credential is checked against the row each time. `RenameAsync` r
 
 ### Open connections end
 
-On a host with [`AddElarionConnections()`](/docs/capabilities/connections) blocking, retiring or pairing a device again ends its open connections, whichever
-node holds them. There is nothing to call:
+Blocking, retiring or pairing a device again ends the [connections](/docs/capabilities/connections) and streams it has open, whichever
+node holds them, as [every sign-in that no longer holds](/docs/capabilities/open-sign-ins) does. There is nothing to call:
 
 - The connections end as `Revoked` within a second of the commit. A rollback ends nothing. If the notice between the nodes is
-  lost, they end within a minute, because every node also checks its connected devices at an interval.
+  lost, they end within a minute, because every node also asks at an interval about what it has open.
 - A connection that was being opened during the change does not stay open: a device is checked again when it connects.
 - Only connections whose principal is a device are touched. A person whose user id has the same text keeps theirs.
 - Renaming a device, unblocking it or replacing its token ends nothing.

@@ -247,11 +247,12 @@ public sealed class ServiceAccountTests {
             return inner.FindAsync(owner, id, cancellationToken);
         }
 
-        public ValueTask<bool> RemoveAsync(AppPasswordOwner? owner, Guid id, CancellationToken cancellationToken = default) {
+        public ValueTask<AppPasswordOwner?> RemoveAsync(AppPasswordOwner? owner, Guid id,
+            CancellationToken cancellationToken = default) {
             return inner.RemoveAsync(owner, id, cancellationToken);
         }
 
-        public ValueTask<int> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
+        public ValueTask<IReadOnlyList<AppPasswordOwner>> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
             CancellationToken cancellationToken = default) {
             return inner.RemoveHeldAsync(owner, holder, cancellationToken);
         }
@@ -261,6 +262,11 @@ public sealed class ServiceAccountTests {
             return await inner.FindByHashAsync(hash, cancellationToken) is { } record
                 ? record with { ServiceAccount = null }
                 : null;
+        }
+
+        public ValueTask<IReadOnlyList<AppPasswordRecord>> FindManyAsync(IReadOnlyCollection<Guid> ids,
+            CancellationToken cancellationToken = default) {
+            return inner.FindManyAsync(ids, cancellationToken);
         }
 
         public ValueTask TouchAsync(Guid id, DateTimeOffset usedAt, DateTimeOffset staleBefore,

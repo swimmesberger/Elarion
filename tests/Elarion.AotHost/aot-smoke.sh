@@ -171,6 +171,20 @@ disable=$(jq -cn --arg id "$robot_id" '{id: $id}')
 curl -fsS -X POST "$base/service-accounts/disable" "${person[@]}" "${as_json[@]}" --data "$disable" >/dev/null
 call 401 GET /whoami -H "Authorization: Bearer $robot"
 
+# What a token opened ends when the token is revoked (spec 0141): the client sees a stream that broke off, and opens it no more.
+call 200 POST /tokens "${person[@]}" "${as_json[@]}" --data '{"name":"Watcher","session":"51c2"}'
+watcher=(-H "Authorization: Bearer $(json .secret)")
+curl -sSN "$base/notes/none/stream" "${watcher[@]}" >"$work/watched" 2>/dev/null &
+watching=$!
+pids+=("$watching")
+for _ in $(seq 1 100); do [[ -s "$work/watched" ]] && break; sleep 0.2; done
+[[ -s "$work/watched" ]] && kill -0 "$watching" 2>/dev/null || fail "the token's stream did not open"
+call 200 POST /sessions/end "${person[@]}" "${as_json[@]}" --data '{"session":"51c2"}'
+for _ in $(seq 1 30); do kill -0 "$watching" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$watching" 2>/dev/null; then fail "the revoked token's stream is still open"; fi
+if wait "$watching"; then fail "the revoked token's stream looks complete"; fi
+call 401 GET "/notes/none/stream" "${watcher[@]}"
+
 # A device pairs with a code and a token of its own, signs in with it, and is told when it is blocked.
 call 200 POST /devices "${person[@]}" "${as_json[@]}" --data '{"name":"North 3"}'
 device_id=$(json .id)

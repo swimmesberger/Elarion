@@ -9,6 +9,15 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Open connections and streams end with their sign-in** (`Elarion.Abstractions`, `Elarion`, `Elarion.Sql`, `Elarion.Connections`,
+  `Elarion.ClientEvents.AspNetCore`, `Elarion.AspNetCore`, `Elarion.Grpc`, `Elarion.AppPasswords`, `Elarion.Devices`, spec 0141, ADR-0290).
+  When an app password or API token is revoked, expires or is replaced, a service account is disabled, deleted or loses a role, or a
+  device is blocked, what it has open ends on every node: connections, the client events stream, stream handlers, journals, ordered
+  streams and gRPC streams. Within a second on nodes that share the PostgreSQL database, else within a minute; a stream that is
+  opened again is answered `401`. Nothing has to be registered for these. An application with accounts of its own implements
+  `ISignInCheck`, registers it with `AddElarionSignInCheck<T>()` and calls `ISignIns.ChangedAsync(userId)` where it closes an account.
+  An answer it keeps open itself enters the same list with `IOpenSignIns`. A check that fails ends nothing. The meter is `Elarion.SignIns`. See
+  [Open connections end with the sign-in](https://elarion.wimmesberger.dev/docs/capabilities/open-sign-ins).
 - **Many rows are upserted in one write on the SQL session** (`Elarion.Sql`, spec 0140, ADR-0289). A `[SqlRecord]` that has
   `UpsertAsync` gets `UpsertManyAsync(rows)`: it inserts the rows whose key is new and updates the stored ones, all or none,
   in one statement on PostgreSQL and row by row in one transaction on SQLite. The rows are a list or an
@@ -1956,6 +1965,11 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **An app password store says whose app passwords it deleted, and reads many at once** (`Elarion.AppPasswords`, spec 0141) **[BREAKING]**
+  for an application with an `IAppPasswordStore` of its own. `RemoveAsync` returns the `AppPasswordOwner` of the deleted app password, or
+  null, in place of a `bool`; `RemoveHeldAsync` returns one owner for each deleted one, in place of their number; the new `FindManyAsync`
+  reads the app passwords with the given ids in one statement, each as `FindByHashAsync` does. `IAppPasswords` stays as it is.
+  `Elarion.AppPasswords` now depends on `Elarion`.
 - **Breaking: `EachInTransactionResult` is in the namespace `Elarion.Sql`** (package `Elarion.Sql`; before
   `Elarion.EntityFrameworkCore.UnitOfWork`), because the unit of work's `RunEachInTransactionAsync` answers with it too.
   Code that names the type adds `using Elarion.Sql;`; code that writes `var` changes nothing. The method on a `DbContext`

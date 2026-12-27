@@ -31,7 +31,7 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
     /// Register the migration plan before this call, because the start looks at the keys after the plan has run.
     /// </para>
     /// <para>
-    /// The open connections of a device that is blocked, retired or paired again end on every node, and a client call
+    /// The open connections and streams of a device that is blocked, retired or paired again end on every node, and a client call
     /// (<c>IClientCalls</c>) reaches a device on whichever node it is: this adds the connection kernel and
     /// <c>AddElarionPostgreSqlClientCalls()</c>.
     /// </para>
@@ -60,12 +60,7 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
         StoreDatabase.AddStream(services, DeviceWorkMigrations.Stream);
         services.AddCodeMigration<DeviceWorkTablesMigration>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, DeviceKeyProtectionStart>());
-        // One object: what it checks at an interval and what it checks when a device connects are the same thing.
-        services.TryAddSingleton<DeviceConnectionGuard>();
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, DeviceConnectionGuard>(
-            static provider => provider.GetRequiredService<DeviceConnectionGuard>()));
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IClientConnectionObserver, DeviceConnectionGuard>(
-            static provider => provider.GetRequiredService<DeviceConnectionGuard>()));
+        services.AddElarionSignInCheck<DeviceSignInCheck>();
         // A relay the host brought itself stays.
         if (services.All(static descriptor => descriptor.ServiceType != typeof(IClientCallRelay)))
             services.AddElarionPostgreSqlClientCalls();

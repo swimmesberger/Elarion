@@ -159,6 +159,10 @@ native `TypedResults.ServerSentEvents` framing and does not start the handler un
 The operation wire and MCP are deliberately single-response;
 client and duplex streams belong to a transport-specific protocol or `Elarion.Connections`, not this contract.
 
+`StreamOperationInvoker` watches the [sign-in of the principal](/docs/capabilities/open-sign-ins) in the context. The start fails with an `Unauthorized` error when it does
+not hold, and when it ends later the enumeration throws a `SignInEndedException`: end the answer so that the client does not take it for
+complete. `SignInEnded` on the invocation is the token for a transport that may be waiting for a slow client at that moment.
+
 ## Ask the rate limit before the payload
 
 An operation with a [`[RateLimit]`](/docs/capabilities/rate-limiting) is limited on your transport as well: its way in asks. To refuse a

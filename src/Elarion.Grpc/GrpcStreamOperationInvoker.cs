@@ -49,7 +49,12 @@ public sealed class GrpcStreamOperationInvoker(
             context,
             callContext.CancellationToken).ConfigureAwait(false);
 
-        if (result.IsSuccess) return result.Value;
+        if (result.IsSuccess) {
+            // Unauthenticated, as a caller who is not signed in is answered, and not the status of a fault.
+            result.Value.SignInEndedFailure = () =>
+                errorTranslator.Translate(AppError.Unauthorized(StreamOperationInvoker.SignInEnded));
+            return result.Value;
+        }
 
         throw errorTranslator.Translate(result.Error);
     }
@@ -80,7 +85,8 @@ public sealed class GrpcStreamOperationInvoker(
     /// </summary>
     /// <remarks>
     /// A failed stream startup is translated before an item is written. Once an item has been written, gRPC owns
-    /// terminal status reporting; exceptions raised by lazy enumeration propagate to grpc-dotnet unchanged.
+    /// terminal status reporting; exceptions raised by lazy enumeration propagate to grpc-dotnet unchanged. A stream whose
+    /// caller's sign-in ends meanwhile ends with the translation of an unauthorized error (spec 0141).
     /// </remarks>
     /// <typeparam name="TWireRequest">The generated protobuf request type.</typeparam>
     /// <typeparam name="TWireItem">The generated protobuf response item type.</typeparam>
@@ -109,9 +115,27 @@ public sealed class GrpcStreamOperationInvoker(
             mapRequest(wireRequest),
             callContext).ConfigureAwait(false);
 
+        var takesToken = invocation.SignInEnded.CanBeCanceled;
         await foreach (var item in invocation
                            .WithCancellation(callContext.CancellationToken)
-                           .ConfigureAwait(false))
-            await responseStream.WriteAsync(mapItem(item)).ConfigureAwait(false);
+                           .ConfigureAwait(false)) {
+            var wireItem = mapItem(item);
+            try {
+                // A write waits for a client that does not read, and must not outlive the sign-in either.
+                if (takesToken) {
+                    await responseStream.WriteAsync(wireItem, invocation.SignInEnded).ConfigureAwait(false);
+                    continue;
+                }
+            }
+            catch (NotSupportedException) {
+                // A writer that somebody wrapped without this overload, which then refuses the token before it writes.
+                takesToken = false;
+            }
+            catch (OperationCanceledException) when (invocation.SignInEnded.IsCancellationRequested) {
+                throw invocation.SignInEndedFailure();
+            }
+
+            await responseStream.WriteAsync(wireItem).ConfigureAwait(false);
+        }
     }
 }

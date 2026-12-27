@@ -10,6 +10,7 @@
     "identity",
     "proxy-identity",
     "app-passwords",
+    "open-sign-ins",
     "caching",
     "resilience",
     "rate-limiting",

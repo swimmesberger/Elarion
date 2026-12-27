@@ -44,7 +44,7 @@ public sealed class CreateToken(IAppPasswords appPasswords, ICurrentUser user)
 
     public async ValueTask<Result<IssuedToken>> HandleAsync(Command command, CancellationToken ct) {
         var issued = await appPasswords.CreateAsync(user.UserId, command.Name,
-            AppPasswordScope.Api(ElarionPermissions.Accounts.WhoAmI), new AppPasswordCreateOptions {
+            AppPasswordScope.Api(ElarionPermissions.Accounts.WhoAmI, ElarionPermissions.Notes.Watch), new AppPasswordCreateOptions {
                 Holder = command.Session is null ? null : new AppPasswordHolder("agent-session", command.Session),
             }, ct);
         return issued.IsSuccess ? IssuedToken.From(issued.Value) : issued.Error;

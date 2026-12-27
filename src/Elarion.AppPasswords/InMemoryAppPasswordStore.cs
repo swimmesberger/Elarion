@@ -104,22 +104,25 @@ public sealed class InMemoryAppPasswordStore : IAppPasswordStore, IServiceAccoun
     }
 
     /// <inheritdoc />
-    public ValueTask<bool> RemoveAsync(AppPasswordOwner? owner, Guid id, CancellationToken cancellationToken = default) {
+    public ValueTask<AppPasswordOwner?> RemoveAsync(AppPasswordOwner? owner, Guid id,
+        CancellationToken cancellationToken = default) {
         lock (_gate) {
-            if (!_records.Exists(record => record.Id == id && (owner is null || record.GetOwner() == owner)))
-                return ValueTask.FromResult(false);
-            _records.RemoveAll(record => record.Id == id || record.ReplacedById == id);
-            return ValueTask.FromResult(true);
+            var found = _records.Find(record => record.Id == id && (owner is null || record.GetOwner() == owner));
+            if (found is not null) _records.RemoveAll(record => record.Id == id || record.ReplacedById == id);
+            return ValueTask.FromResult(found?.GetOwner());
         }
     }
 
     /// <inheritdoc />
-    public ValueTask<int> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
+    public ValueTask<IReadOnlyList<AppPasswordOwner>> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(holder);
         lock (_gate) {
-            return ValueTask.FromResult(_records.RemoveAll(record =>
-                record.Holder == holder && (owner is null || record.GetOwner() == owner)));
+            var held = _records.FindAll(record =>
+                record.Holder == holder && (owner is null || record.GetOwner() == owner));
+            _records.RemoveAll(held.Contains);
+            return ValueTask.FromResult<IReadOnlyList<AppPasswordOwner>>(
+                held.ConvertAll(static record => record.GetOwner()));
         }
     }
 
@@ -127,9 +130,17 @@ public sealed class InMemoryAppPasswordStore : IAppPasswordStore, IServiceAccoun
     public ValueTask<AppPasswordRecord?> FindByHashAsync(string hash, CancellationToken cancellationToken = default) {
         lock (_gate) {
             var found = _records.Find(record => string.Equals(record.Hash, hash, StringComparison.Ordinal));
-            if (found is { PrincipalKind: AppPasswordPrincipalKind.ServiceAccount })
-                found = found with { ServiceAccount = _accounts.GetValueOrDefault(Guid.Parse(found.UserId)) };
-            return ValueTask.FromResult(found);
+            return ValueTask.FromResult(found is null ? null : WithAccount(found));
+        }
+    }
+
+    /// <inheritdoc />
+    public ValueTask<IReadOnlyList<AppPasswordRecord>> FindManyAsync(IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(ids);
+        lock (_gate) {
+            return ValueTask.FromResult<IReadOnlyList<AppPasswordRecord>>(
+                _records.FindAll(record => ids.Contains(record.Id)).ConvertAll(WithAccount));
         }
     }
 
@@ -198,6 +209,12 @@ public sealed class InMemoryAppPasswordStore : IAppPasswordStore, IServiceAccoun
             _records.RemoveAll(record => record.GetOwner() == owner);
             return ValueTask.FromResult(true);
         }
+    }
+
+    private AppPasswordRecord WithAccount(AppPasswordRecord record) {
+        return record.PrincipalKind == AppPasswordPrincipalKind.ServiceAccount
+            ? record with { ServiceAccount = _accounts.GetValueOrDefault(Guid.Parse(record.UserId)) }
+            : record;
     }
 
     private bool IsNameTaken(string name, Guid id) {

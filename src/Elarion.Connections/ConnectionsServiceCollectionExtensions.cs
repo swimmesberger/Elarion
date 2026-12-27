@@ -67,6 +67,8 @@ public static class ConnectionsServiceCollectionExtensions {
         services.TryAddSingleton<ClientConnectionEventBridge>();
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IClientConnectionObserver, ClientConnectionEventBridgeObserver>());
+        // A connection ends with the sign-in behind it (spec 0141).
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IClientConnectionObserver, ClientConnectionSignIns>());
         AddClientCalls(services);
         return services;
     }

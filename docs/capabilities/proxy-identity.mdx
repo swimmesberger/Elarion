@@ -212,6 +212,9 @@ and Access renews it silently while the **global session** is still valid; raise
 for weeks, and keep the identity provider's own session persistent (an IdP that forces a password on every
 re-authentication, or a session cookie that dies with the browser process, defeats the silent renewal).
 
+The proxy lets nobody in whom it no longer knows, but Elarion cannot see that for what is open already. When the application closes accounts
+itself, a [sign-in check](/docs/capabilities/open-sign-ins#accounts-of-your-own) ends what they have open.
+
 ## Signing keys
 
 The package builds one IdentityModel `ConfigurationManager<OpenIdConnectConfiguration>` per scheme; a JWKS URL is

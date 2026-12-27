@@ -34,6 +34,8 @@ Who knows whether a credential still holds differs: Elarion's tables, ASP.NET Co
    ends the other browser and not the API token.
 4. **A notice says where to look and nothing else.** It names an id, is sent after the commit, may be lost and may be wrong. So nobody can end a
    connection with it whose sign-in holds, and an id that a device and a person share does no harm. The devices' notice was built like this.
+   The notice goes out with the commit of whoever wrote the change: with the caller's for the application's own data, and at once for app
+   passwords and service accounts, which are written in a transaction of their own.
 5. **Asked when it opens, after a notice, and every minute.** The minute covers a lost notice and every change nobody announces, which with
    Identity is all of them. A stream is asked about before it answers, and refused when its sign-in does not hold: a cookie can be accepted
    longer than its account.
@@ -48,6 +50,9 @@ Who knows whether a credential still holds differs: Elarion's tables, ASP.NET Co
   uses it.
 - **`IClientEventSubscriptionAuthorizer`** decides once whether somebody may subscribe to a resource. It is about the resource, not about
   the sign-in, and is not asked again.
+- **`ISqlHints`** carries the notice between nodes. The core knows no database, so it has a seam of its own for it, `ISignInRelay`, which
+  `Elarion.Sql` implements on the hints in a few lines. `IClientCallRelay` and the backends of client events are such seams too, for a call that
+  waits for its answer and for payloads that reach browsers. Neither can say "ask again about this id".
 - **Cookie validation of ASP.NET Core** (`OnValidatePrincipal`, the security stamp validator) asks the same question, for a cookie and when
   a request arrives. It needs a request and cannot reach one that lasts.
 - **Role leases and durable objects** keep a fact in the database that times out. What is open lives in a process and dies with it.
@@ -60,6 +65,8 @@ Who knows whether a credential still holds differs: Elarion's tables, ASP.NET Co
   first request after its interval, 30 minutes unless the host sets less. Ordinary requests keep the old roles for as long, as today.
 - Opening a stream costs one question more per check.
 - With Identity each person who has something open costs a few reads per minute and node. At the size Elarion is made for that is small.
+- `Elarion.AppPasswords` depends on `Elarion` and no longer on the contracts alone, because its check is registered there.
+- A store of app passwords that an application wrote needs one more read, and its removals must say whose app passwords went.
 - A check of the application that names too many throws them out every minute. It is the application's code, and the log names the check.
 - Whatever keeps an answer open in future has to enter the list. A test over all of them is what reminds us.
 

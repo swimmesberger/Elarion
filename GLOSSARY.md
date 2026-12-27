@@ -839,6 +839,11 @@ What says, for principals with an open connection or stream, whose sign-in no lo
 withdrawn. There is one per kind of credential, and it is asked again for as long as something is open (ADR-0290).
 _Avoid_: session validation, access check (whether a principal may do something is authorization), revocation list
 
+**Open sign-in**:
+An entry in a node's list of what it holds open for signed-in principals, a connection or a stream, which ends when a sign-in check
+says so (ADR-0290).
+_Avoid_: session, open connection (a stream is none), presence (which is about a device being there)
+
 **Adapter**:
 The part of a connection that owns framing and the transport lifecycle (WebSocket, TCP, simulated).
 _Avoid_: transport (which names a handler projection), driver

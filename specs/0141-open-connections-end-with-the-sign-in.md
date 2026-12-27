@@ -120,7 +120,8 @@ await signIns.ChangedAsync(command.UserId, ct);              // ISignIns
 ### What the application says
 
 - **FR-018**: `ISignIns.ChangedAsync(userId)` MUST make every node ask the checks again about what that principal has open. In a unit of
-  work it MUST take effect with the commit and not at all after a rollback. It ends nothing by itself.
+  work it MUST take effect with the commit and not at all after a rollback. One that no handler owns tells nobody of its commit, so there the
+  call MUST throw and say to make it after the commit. It ends nothing by itself.
 - **FR-019**: `AddElarionSignInCheck<T>()` MUST register a sign-in check of the application. Any number can be registered, and one is
   enough to end a sign-in.
 - **FR-020**: A check MUST get many principals in one call, so that it can ask with one statement. It runs as the application, in the
@@ -140,7 +141,7 @@ await signIns.ChangedAsync(command.UserId, ct);              // ISignIns
   class.
 - **SC-002**: Nobody whose access was withdrawn receives anything over an open connection or stream a minute later, as long as the
   database answers.
-- **SC-003**: While nothing opens or changes, each of Elarion's own checks asks at most once per person and minute on a node, however many
+- **SC-003**: While nothing opens or changes, each of Elarion's own checks asks once per person every 50 seconds on a node, however many
   pages that person has open. A request that opens nothing costs nothing more.
 - **SC-004**: An outage of the database ends no connection.
 

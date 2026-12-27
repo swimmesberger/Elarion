@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-28
+
+* **Creation**: the published page [Open connections end with the sign-in](capabilities/open-sign-ins.mdx), with links from connections, streams, client events, devices and app passwords. [Spec 0141](../specs/0141-open-connections-end-with-the-sign-in.md), its plan and [ADR-0290](decisions/0290-what-is-open-is-asked-again-whether-its-sign-in-holds.md) say what building it showed: app passwords send their notice at once, and an entry of the list has a token instead of a callback
+
 ## 2026-12-27
 
 * **Update**: approved [spec 0141](../specs/0141-open-connections-end-with-the-sign-in.md) and accepted [ADR-0290](decisions/0290-what-is-open-is-asked-again-whether-its-sign-in-holds.md)
