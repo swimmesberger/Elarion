@@ -351,6 +351,9 @@ jobs:
           timeout 60 bash -c 'until docker exec timescale pg_isready -h localhost -U postgres; do sleep 1; done'
           samples/EdgeTelemetry/aot-smoke.sh artifacts/edge-telemetry/EdgeTelemetry.Api
 
+      - name: Test EdgeTelemetry
+        run: dotnet test --project samples/EdgeTelemetry/EdgeTelemetry.Tests --configuration Release --output Detailed
+
       - name: Setup Node
         uses: actions/setup-node@v7.2.0
         with:

@@ -59,7 +59,7 @@ An ESP-IDF project in `samples/EdgeTelemetry/firmware`:
 | FR-003 | `TelemetryApiTests.Installation_ChangesThroughTheKeyStatementsAndRefusesAStaleVersion`, `TelemetryDeviceTests.ARegistrationThatFailsHalfway_LeavesNoDevice` |
 | FR-007 | `tests/Elarion.AotHost/aot-smoke.sh`, reminders |
 | FR-008 | `TelemetryDeviceTests.ADevice_InstallsWhatTheBuildSigned`, `ARelease_AnotherBuildSigned_IsRefused`; without a key `samples/EdgeTelemetry/aot-smoke.sh` |
-| FR-009 | the job `NativeAOT sample` in `ci.yml` |
+| FR-009 | the job `NativeAOT sample` in `ci.yml`, which also runs `EdgeTelemetry.Tests` |
 | FR-010 | the job `Firmware` in `ci.yml`, "Build for the ESP32 and the ESP32-C3" |
 | FR-011 | the same job builds `components/device` for the `linux` target, where the network and the flash of a chip are missing |
 | FR-012 | `firmware/test`: `test_vectors.c`, `test_releases.c` |
