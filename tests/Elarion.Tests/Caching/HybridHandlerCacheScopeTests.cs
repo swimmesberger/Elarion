@@ -195,6 +195,26 @@ public sealed class HybridHandlerCacheScopeTests {
         factoryCalls.Should().Be(2);
     }
 
+    [Fact]
+    public async Task Spec0135_FR003_AFileFromTheCache_StillSaysItIsNotToBeStored() {
+        await using var provider = CreateProvider(out _);
+        var cache = provider.GetRequiredService<IHandlerCache>();
+        var policy = new FilePolicy();
+        var factoryCalls = 0;
+
+        ValueTask<Result<ElarionFile>> Build(CancellationToken _) {
+            factoryCalls++;
+            return ValueTask.FromResult<Result<ElarionFile>>(
+                new ElarionFile(new byte[] { 1 }, "application/pdf") { CacheControl = "private, no-store" });
+        }
+
+        await cache.GetOrCreateAsync(policy, new Request { Id = 1 }, Build, Ct);
+        var replayed = await cache.GetOrCreateAsync(policy, new Request { Id = 1 }, Build, Ct);
+
+        factoryCalls.Should().Be(1);
+        replayed.Value.CacheControl.Should().Be("private, no-store");
+    }
+
     private static async Task<string> GetOrCreateAsync(
         IHandlerCache cache,
         Func<string> factory,
@@ -245,6 +265,26 @@ public sealed class HybridHandlerCacheScopeTests {
 
         public Result<string> Deserialize(string payload, JsonSerializerOptions options) {
             return Result<string>.Success(payload);
+        }
+    }
+
+    // As the generated policy of a [Cacheable] handler does: the payload is the response in its canonical JSON.
+    private sealed class FilePolicy : IHandlerCachePayloadPolicy<Request, Result<ElarionFile>> {
+        public string KeyPrefix => "file-test";
+        public TimeSpan Expiration => TimeSpan.FromMinutes(1);
+        public HandlerCacheScope Scope => HandlerCacheScope.CurrentUser;
+        public IReadOnlyList<string> Tags { get; } = ["files"];
+
+        public string CreateKey(Request request) {
+            return request.Id.ToString();
+        }
+
+        public string Serialize(Result<ElarionFile> response, JsonSerializerOptions options) {
+            return JsonSerializer.Serialize(response.Value, options);
+        }
+
+        public Result<ElarionFile> Deserialize(string payload, JsonSerializerOptions options) {
+            return JsonSerializer.Deserialize<ElarionFile>(payload, options)!;
         }
     }
 
