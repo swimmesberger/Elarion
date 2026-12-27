@@ -55,6 +55,7 @@ public sealed class ConnectionSocketEndpointTests {
         var connected = (await host.Observer.Connected.Task.WaitAsync(ct)).Connection;
         connected.PrincipalId.Should().Be("dev-1");
         connected.Transport.Should().Be("websocket");
+        connected.RemoteAddress.Should().NotBeNull("a rate limit counts a client that is not signed in by it");
         connected.Metadata.Should().ContainKey("channel").WhoseValue.Should().Be("main");
         host.Registry.GetForPrincipal("dev-1").Should().ContainSingle();
 

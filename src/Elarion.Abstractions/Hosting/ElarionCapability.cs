@@ -78,7 +78,13 @@ public enum ElarionCapability {
     /// A handler consumes a journal (<c>[ConsumeJournal]</c>, ADR-0275): the journals and their worker, which
     /// <c>Elarion.Journals</c> registers on a SQL database.
     /// </summary>
-    Journals = 15
+    Journals = 15,
+
+    /// <summary>
+    /// An operation names a rate limit policy (<c>[RateLimit]</c>, ADR-0286): an <c>IOperationRateLimiter</c>
+    /// (Elarion.RateLimiting). The use names the policy in <see cref="ElarionCapabilityUse.Detail"/>.
+    /// </summary>
+    RateLimiting = 16
 }
 
 /// <summary>
@@ -98,6 +104,12 @@ public sealed record ElarionCapabilityUse {
     /// protector, a handler or a service.
     /// </summary>
     public required string Handler { get; init; }
+
+    /// <summary>
+    /// What the handler needs from the provider by name: the policy of <see cref="ElarionCapability.RateLimiting"/>;
+    /// <see langword="null"/> for every other capability.
+    /// </summary>
+    public string? Detail { get; init; }
 
     /// <summary>
     /// Whether the handler works without the capability's provider, and uses it only where the host has one: an

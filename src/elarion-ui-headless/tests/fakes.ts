@@ -8,6 +8,7 @@ export type Kind =
   | "unauthorized"
   | "business_rule"
   | "decision_required"
+  | "rate_limited"
   | "internal"
 
 // The HTTP status the server answers each kind with (HttpAppErrorMapper).
@@ -19,6 +20,7 @@ const STATUS_BY_KIND: Readonly<Record<Kind, number>> = {
   conflict: 409,
   decision_required: 409,
   business_rule: 422,
+  rate_limited: 429,
   internal: 500,
 }
 

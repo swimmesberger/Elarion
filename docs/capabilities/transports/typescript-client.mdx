@@ -532,7 +532,7 @@ An error answer with a problem details body is thrown as a typed `RpcError`
 | Member | What it is |
 | --- | --- |
 | `status` | The HTTP status. |
-| `code` | The stable string code to branch on, for example `not_found` or `token.malformed`: the body's `code` member, else the status's default (`400` `validation`, `401` `unauthorized`, `403` `forbidden`, `404` `not_found`, `409` `conflict`, `422` `business_rule`, any other `internal`). |
+| `code` | The stable string code to branch on, for example `not_found` or `token.malformed`: the body's `code` member, else the status's default (`400` `validation`, `401` `unauthorized`, `403` `forbidden`, `404` `not_found`, `409` `conflict`, `422` `business_rule`, `429` `rate_limited`, any other `internal`). |
 | `message` | The body's `detail`, else its `title`, else the status text. |
 | `data` | The body's `data` member, the typed payload the method declares for the code. A validation problem carries its messages as `errors` (by field path, `""` for the ones that belong to no field); the client turns them into `{ errors, fieldErrors }`. |
 | `reference` | The support reference of an unexpected error (code `internal`). |
@@ -618,6 +618,7 @@ try {
 | `isConflict` | `conflict` | `409` | `Conflict` |
 | `isDecisionRequired` | `decision_required` | `409` | `DecisionRequired` |
 | `isBusinessRule` | `business_rule` | `422` | `BusinessRule` |
+| `isRateLimited` | `rate_limited` | `429` | `RateLimited` |
 | `isInternal` | `internal` | `500` | `Internal` |
 
 The statuses are the server's [`HttpAppErrorMapper`](/docs/reference/result-and-errors#http-status-code). A request

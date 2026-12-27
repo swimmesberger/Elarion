@@ -12,6 +12,7 @@
     "app-passwords",
     "caching",
     "resilience",
+    "rate-limiting",
     "feature-flags",
     "queues",
     "journals",

@@ -674,7 +674,7 @@ read it, so do not put anything secret into a queue's name or a tenant's id.
 
 | How the attempt ended | What happens |
 | --- | --- |
-| The handler threw, answered an internal error, or answered a `concurrency.*` conflict | The job waits for its next attempt. After the last attempt it ends as `Failed`. |
+| The handler threw, answered an internal error or `RateLimited`, or answered a `concurrency.*` conflict | The job waits for its next attempt. After the last attempt it ends as `Failed`. |
 | The handler answered any other failed result (validation, not found, a declared error) | The job ends as `Failed` at once: trying again cannot change the answer. |
 | The handler answered `AppError.RetryAfter(delay)` | The job is postponed: it waits for that delay, and the attempt does not count as failed. See [When another system is busy](#when-another-system-is-busy). |
 

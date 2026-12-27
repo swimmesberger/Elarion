@@ -33,7 +33,8 @@ internal static class OperationDefaults {
 
     /// <summary>
     /// The attributes that make a statement about the callers of a handler, or offer it to them (ADR-0245, point 3): a
-    /// route, an MCP tool, a requirement of who may call, and <c>[AllowAnonymous]</c>. On a handler without
+    /// route, an MCP tool, a requirement of who may call, <c>[AllowAnonymous]</c>, and
+    /// how often one may call (<c>[RateLimit]</c>). On a handler without
     /// <c>[Operation]</c> each one is the build error <c>ELAUTH019</c>; <c>[RequireResource]</c> and
     /// <c>[HandlerScope]</c> are about the handler's code and are not among them.
     /// </summary>
@@ -41,7 +42,8 @@ internal static class OperationDefaults {
         HttpEndpointEmission.HttpEndpointAttributeMetadataName,
         RpcMethodEmission.McpToolAttributeMetadataName,
         ..CallerRequirementAttributes,
-        AllowAnonymousAttribute
+        AllowAnonymousAttribute,
+        RateLimitDiscovery.AttributeMetadataName
     ];
 
     /// <summary>The kind of an operation, by its request: a query reads, anything else writes.</summary>

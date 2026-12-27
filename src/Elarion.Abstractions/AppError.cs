@@ -36,7 +36,13 @@ public enum ErrorKind {
     /// anyway?"). The caller answers through <see cref="IDecidingRequest.Decisions"/> and sends the request again.
     /// Maps to HTTP 409; see <see cref="AppError.DecisionRequired"/>.
     /// </summary>
-    DecisionRequired
+    DecisionRequired,
+
+    /// <summary>
+    /// The caller called too often. Nothing is wrong with the request: the same one can succeed later. Maps to HTTP 429;
+    /// see <see cref="AppError.RateLimited"/>.
+    /// </summary>
+    RateLimited
 }
 
 /// <summary>
@@ -187,6 +193,28 @@ public sealed record AppError {
         return Create(ErrorKind.DecisionRequired, message, code, data);
     }
 
+    /// <summary>
+    /// Creates the answer to a caller who called too often (ADR-0286), with the time to wait as
+    /// <see cref="RateLimitedData"/>. An operation with a rate limit policy answers it before its handler runs; a handler
+    /// answers it for what only it can count, such as the mails sent to one address.
+    /// </summary>
+    /// <param name="message">The human-readable description.</param>
+    /// <param name="retryAfter">How long the caller has to wait, rounded up to whole seconds; <see langword="null"/> when unknown.</param>
+    /// <param name="code">A specific stable code, or <see langword="null"/> for <see cref="ErrorCodes.RateLimited"/>.</param>
+    /// <example>
+    /// <code>
+    /// if (sentToday &gt;= 5)
+    ///     return AppError.RateLimited("This address got too many mails today.", TimeSpan.FromHours(1));
+    /// </code>
+    /// </example>
+    public static AppError RateLimited(string message, TimeSpan? retryAfter = null, string? code = null) {
+        return Create(ErrorKind.RateLimited, message, code, new RateLimitedData {
+            RetryAfterSeconds = retryAfter is { } wait
+                ? (int)Math.Clamp(Math.Ceiling(wait.TotalSeconds), 1, int.MaxValue)
+                : null
+        });
+    }
+
     /// <summary>Creates an internal error with an optional detail message.</summary>
     public static AppError Internal(string message, string? code = null, object? data = null) {
         return Create(ErrorKind.Internal, message, code, data);
@@ -260,6 +288,15 @@ public sealed record RetryAfterData {
 
     /// <summary>Whether nothing else of its queue starts either until the delay passed.</summary>
     public bool HoldQueue { get; init; }
+}
+
+/// <summary>The payload of <see cref="ErrorCodes.RateLimited"/>: how long the caller has to wait.</summary>
+public sealed record RateLimitedData {
+    /// <summary>
+    /// The whole seconds to wait before the same call can succeed, at least one; <see langword="null"/> when unknown. Over
+    /// HTTP it is the <c>Retry-After</c> header as well.
+    /// </summary>
+    public int? RetryAfterSeconds { get; init; }
 }
 
 /// <summary>Structured data payload for validation errors.</summary>

@@ -295,6 +295,7 @@ export type RpcErrorKind =
   | 'unauthorized'
   | 'business_rule'
   | 'decision_required'
+  | 'rate_limited'
   | 'internal'
 
 // What an RpcError carries besides its status and message: the members of the problem details body.
@@ -317,7 +318,7 @@ export class RpcError<TCode extends string = string, TData = unknown> extends Er
   readonly code: TCode
   /** The typed error payload declared for this code; undefined when the error carries none. */
   readonly data: TData
-  /** The HTTP status the server answered with: 400, 401, 403, 404, 409, 422 or 500 for an Elarion host. */
+  /** The HTTP status the server answered with: 400, 401, 403, 404, 409, 422, 429 or 500 for an Elarion host. */
   readonly status: number
   /** The coarse kind: the kind the called method declares for the code, else the kind of the status. */
   readonly kind: RpcErrorKind
@@ -370,6 +371,11 @@ export class RpcError<TCode extends string = string, TData = unknown> extends Er
   /** The server needs the caller's decision before it runs the call (ADR-0101); answer it and resend. */
   get isDecisionRequired() {
     return this.kind === 'decision_required'
+  }
+
+  /** The caller called too often (ADR-0286): the same call can succeed after `data.retryAfterSeconds`. */
+  get isRateLimited() {
+    return this.kind === 'rate_limited'
   }
 
   /** An unexpected server error; `reference` names it for support. */
@@ -856,6 +862,7 @@ function defaultErrorCode(status: number): string {
     case 404: return 'not_found'
     case 409: return 'conflict'
     case 422: return 'business_rule'
+    case 429: return 'rate_limited'
     default: return 'internal'
   }
 }
@@ -870,6 +877,7 @@ function statusErrorKind(status: number, code: string): RpcErrorKind {
     case 404: return 'not_found'
     case 409: return code === 'decision_required' ? 'decision_required' : 'conflict'
     case 422: return 'business_rule'
+    case 429: return 'rate_limited'
     default: return 'internal'
   }
 }

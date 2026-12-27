@@ -335,6 +335,9 @@ public sealed partial class HandlerRegistrationGenerator {
         // by the time the outermost handler returns successfully everything inside it has committed; inside
         // observability, so the work's failures are logged in the handler's span and log scope.
         AppendAfterCommitDecorator(sb, handler);
+        // The rate limit (ADR-0286) stands in the way in only: a call the application makes does not count. Outside the
+        // audit, so a refused call leaves no record there; a transport asked already unless it is one of its own.
+        AppendRateLimitDecorator(sb, handler);
         // Observability is emitted last, so it is the outermost decorator: its span parents any
         // cache/resilience/transaction child spans, and its context-enrichment log scope wraps
         // authorization/validation/handler — a denied or invalid request is still attributed to its caller.
@@ -904,6 +907,21 @@ public sealed partial class HandlerRegistrationGenerator {
     // The argument that hands a unit-of-work owner the scope's queue; a singleton chain has none.
     private static string AfterCommitWorkArgument(HandlerInfo handler) {
         return handler.ScopeValue == 1 ? "null" : "__afterCommitWork";
+    }
+
+    private static void AppendRateLimitDecorator(StringBuilder sb, HandlerInfo handler) {
+        if (handler.RateLimit is not { } rateLimit)
+            return;
+
+        sb.AppendLine("                if (wayIn)");
+        sb.AppendLine(
+            $"                    handler = new global::Elarion.Pipeline.RateLimitDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
+        sb.AppendLine("                        handler,");
+        sb.AppendLine("                        sp.GetRequiredService<global::Elarion.Pipeline.OperationAdmission>(),");
+        sb.AppendLine(
+            $"                        {FormatStringLiteral(rateLimit.Policy)}, {FormatStringLiteral(rateLimit.Operation)});");
+        // Recorded whichever registration is resolved first, as the authorization stage is.
+        AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.RateLimitDecorator<,>", false);
     }
 
     private static void AppendAfterCommitDecorator(StringBuilder sb, HandlerInfo handler) {

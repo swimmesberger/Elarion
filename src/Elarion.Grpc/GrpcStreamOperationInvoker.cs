@@ -41,6 +41,7 @@ public sealed class GrpcStreamOperationInvoker(
         var context = new DispatchScopeContext();
         context.Set(principal);
         context.Set(callContext);
+        context.Set(GrpcPeer.AddressOf(callContext));
 
         var result = await StreamOperationInvoker.InvokeAsync<TRequest, TItem>(
             services,

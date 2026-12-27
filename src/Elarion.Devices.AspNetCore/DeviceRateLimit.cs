@@ -1,7 +1,4 @@
-using System.Buffers.Binary;
-using System.Globalization;
-using System.Net;
-using System.Net.Sockets;
+using Elarion.Abstractions.Dispatch;
 using Microsoft.AspNetCore.Http;
 
 namespace Elarion.Devices.AspNetCore;
@@ -29,17 +26,6 @@ public static class DeviceRateLimit {
         ArgumentNullException.ThrowIfNull(context);
         return DevicePrincipal.GetDeviceId(context.User) is { } deviceId
             ? "device:" + deviceId
-            : "address:" + Network(context.Connection.RemoteIpAddress);
-    }
-
-    private static string Network(IPAddress? address) {
-        // Without an address (a Unix socket) all of them are one caller.
-        if (address is null) return "none";
-        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
-        if (address.AddressFamily != AddressFamily.InterNetworkV6) return address.ToString();
-
-        Span<byte> bytes = stackalloc byte[16];
-        address.TryWriteBytes(bytes, out _);
-        return BinaryPrimitives.ReadUInt64BigEndian(bytes).ToString("x16", CultureInfo.InvariantCulture) + "/64";
+            : "address:" + CallerAddress.NetworkKey(context.Connection.RemoteIpAddress);
     }
 }

@@ -47,6 +47,7 @@ public sealed class CompositionEntryTests {
     [InlineData(ElarionCapability.Resilience, "is [Resilient]", "IResiliencePipelineRunner", "reference Elarion.Resilience")]
     [InlineData(ElarionCapability.Idempotency, "is idempotent", "IIdempotencyStore", "reference Elarion.Idempotency.PostgreSql")]
     [InlineData(ElarionCapability.Auditing, "is [Auditable]", "IAuditTrail", "reference Elarion.Auditing.PostgreSql")]
+    [InlineData(ElarionCapability.RateLimiting, "names a rate limit policy ([RateLimit])", "IOperationRateLimiter", "reference Elarion.RateLimiting")]
     [InlineData(ElarionCapability.FeatureFlags, "is behind a feature gate", "IFeatureFlagService", "declare the flag")]
     public void ACapabilityWithoutItsProvider_RefusesToBuild_NamingTheHandler(
         ElarionCapability capability, string description, string service, string remedy) {

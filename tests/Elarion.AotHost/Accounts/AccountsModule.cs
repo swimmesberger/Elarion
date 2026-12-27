@@ -238,6 +238,7 @@ public sealed class AddDevice(IDevices devices) : IHandler<AddDevice.Command, Re
 [Operation("accounts.pairDevice")]
 [HttpEndpoint("devices/pair")]
 [AllowAnonymous]
+[RateLimit("pairing")]
 public sealed class PairDevice(IDevices devices) : IHandler<PairDevice.Command, Result<PairDevice.Paired>> {
     public sealed record Command(string Code, string Token) : ICommand;
 
