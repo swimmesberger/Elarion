@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Elarion.Typst;
 
 /// <summary>A PDF standard Typst enforces conformance with (<c>--pdf-standard</c>).</summary>
@@ -55,6 +57,14 @@ public enum TypstPdfStandard {
 }
 
 internal static class TypstPdfStandardExtensions {
+    // By the name in Typst's messages: "PDF/A-2b" for a-2b, "PDF/UA-1" for ua-1.
+    private static readonly FrozenDictionary<string, TypstPdfStandard> ByDisplayName = Enum.GetValues<TypstPdfStandard>()
+        .ToFrozenDictionary(standard => $"PDF/{standard.ToCliValue()}", StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Reads the name Typst's messages have for a standard that can refuse a document.</summary>
+    public static bool TryParseDisplayName(string name, out TypstPdfStandard standard) =>
+        ByDisplayName.TryGetValue(name, out standard);
+
     public static string ToCliValue(this TypstPdfStandard standard) => standard switch {
         TypstPdfStandard.Pdf14 => "1.4",
         TypstPdfStandard.Pdf15 => "1.5",

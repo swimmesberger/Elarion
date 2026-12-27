@@ -16,16 +16,22 @@ internal static class ElarionFileResponseHeaders {
     public static void ForbidSniffing(HttpResponse response) {
         response.Headers.XContentTypeOptions = "nosniff";
     }
+
+    /// <summary>The file's own <c>Cache-Control</c>; without one the response keeps what it has.</summary>
+    public static void StateCaching(HttpResponse response, string? cacheControl) {
+        if (cacheControl is not null) response.Headers.CacheControl = cacheControl;
+    }
 }
 
 /// <summary>An <see cref="ElarionFile"/> response: the ASP.NET bytes result, with the framework's file headers.</summary>
-internal sealed class ElarionFileHttpResult(IResult inner) : IResult {
+internal sealed class ElarionFileHttpResult(IResult inner, string? cacheControl) : IResult {
     /// <summary>The ASP.NET result that writes the bytes.</summary>
     public IResult Inner => inner;
 
     public Task ExecuteAsync(HttpContext httpContext) {
         ArgumentNullException.ThrowIfNull(httpContext);
         ElarionFileResponseHeaders.ForbidSniffing(httpContext.Response);
+        ElarionFileResponseHeaders.StateCaching(httpContext.Response, cacheControl);
         return inner.ExecuteAsync(httpContext);
     }
 }
@@ -153,7 +159,7 @@ internal sealed class ElarionStreamedFileHttpResult(ElarionStreamedFile file) : 
         response.StatusCode = statusCode;
         StateVersion(response, file, entityTag);
         if (statusCode == StatusCodes.Status304NotModified) {
-            StateCaching(response, file);
+            ElarionFileResponseHeaders.StateCaching(response, file.CacheControl);
             return;
         }
 
@@ -173,7 +179,7 @@ internal sealed class ElarionStreamedFileHttpResult(ElarionStreamedFile file) : 
         bool offersRanges) {
         var headers = response.Headers;
         StateVersion(response, file, entityTag);
-        StateCaching(response, file);
+        ElarionFileResponseHeaders.StateCaching(response, file.CacheControl);
         response.ContentType = file.ContentType;
         var disposition = new ContentDispositionHeaderValue(
             file.Disposition == FileDisposition.Inline ? "inline" : "attachment");
@@ -197,10 +203,6 @@ internal sealed class ElarionStreamedFileHttpResult(ElarionStreamedFile file) : 
     private static void StateVersion(HttpResponse response, ElarionStreamedFile file, EntityTagHeaderValue? entityTag) {
         if (entityTag is not null) response.Headers.ETag = entityTag.ToString();
         if (file.LastModified is { } lastModified) response.Headers.LastModified = HeaderUtilities.FormatDate(lastModified);
-    }
-
-    private static void StateCaching(HttpResponse response, ElarionStreamedFile file) {
-        if (file.CacheControl is { } cacheControl) response.Headers.CacheControl = cacheControl;
     }
 
     // A forward-only stream or a writer. A known length is checked against the bytes written.
