@@ -152,9 +152,11 @@ public sealed class QueueLimitTests(QueueFixture fixture) : IClassFixture<QueueF
         test.Script.Behavior = static _ => Task.FromResult<Result>(AppError.RetryAfter(TimeSpan.FromHours(1), "Too many requests.", holdQueue: true));
         await SendAsync(test, 3);
         await test.StartWorkerAsync();
-        await test.WaitAsync(() => Task.FromResult(test.Script.Calls.Count >= 1));
-        await Task.Delay(300, Ct);
         await using var scope = test.Host.CreateScope();
+        // A call is noted when its handler starts; the hold is written when it has ended.
+        await test.WaitAsync(async () => (await scope.Get<IQueueControl>().ListAsync(Ct)).Any(static queue => queue is { Queue: First, HeldUntil: not null }));
+        // Several polls find nothing they may start.
+        await Task.Delay(300, Ct);
         var held = (await scope.Get<IQueueControl>().ListAsync(Ct)).Single(static queue => queue.Queue == First);
 
         // A second one may have been claimed between the end of the first and nothing else: the hold is in its transaction.
