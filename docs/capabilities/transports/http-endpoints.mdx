@@ -397,7 +397,7 @@ needs HTTP-specific binding, and only then.
 
 A **small** file (an `.xlsx` export, a generated PDF, an avatar — as a rule of thumb, up to ~4 MB) is
 plain handler data: `ElarionFile` in `Elarion.Abstractions` carries the content bytes, the content type,
-and an optional file name. Declaring it says "this handler receives/returns a file" once, and every
+an optional file name and an optional `Cache-Control`. Declaring it says "this handler receives/returns a file" once, and every
 transport does its best with it — HTTP serves a file response, the JSON surfaces carry a
 [base64 envelope](/docs/capabilities/transports/operations#file-payloads), and the generated TypeScript
 client speaks native `File`. Authorization, feature gating, and module scoping apply exactly like every
@@ -423,6 +423,17 @@ public sealed class GetExport(IMasterDataExporter exporter)
     }
 }
 ```
+
+A file that is one person's own states `CacheControl`, so neither a shared cache nor the browser keeps it. The file is a
+record, so this works on one another package built, too:
+
+```csharp
+return await pdf.ToElarionFileAsync("statement.pdf", ct) with { CacheControl = "private, no-store" };
+```
+
+Without it the response has no `Cache-Control`. A refusal is an ordinary problem response and carries none either. A file
+that `[Cacheable]` or `[Idempotent]` replays keeps its value. For an `ETag`, ranges or a file shown in place with a name,
+return a [streamed file](#streamed-files-endpoints-off-the-operation-wire).
 
 Uploads are the same type on the request side: an `ElarionFile` property binds from the JSON body's
 base64 envelope, so one client code path covers every transport. When you specifically want HTTP

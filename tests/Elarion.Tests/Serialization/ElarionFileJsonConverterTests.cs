@@ -31,7 +31,7 @@ public sealed class ElarionFileJsonConverterTests {
         wire.Should().Contain("\"fileName\":\"clients.csv\"");
         wire.Should().Contain($"\"data\":\"{Convert.ToBase64String([1, 2, 3])}\"");
         // Unset conditional-request knobs stay off the wire.
-        wire.Should().NotContain("lastModified").And.NotContain("etag").And.NotContain("enableRangeProcessing");
+        wire.Should().NotContain("cacheControl").And.NotContain("lastModified").And.NotContain("etag").And.NotContain("enableRangeProcessing");
     }
 
     [Fact]
@@ -45,6 +45,30 @@ public sealed class ElarionFileJsonConverterTests {
         replayed.Bytes.ToArray().Should().Equal(9, 8, 7);
         replayed.ContentType.Should().Be("application/pdf");
         replayed.FileName.Should().Be("report.pdf");
+    }
+
+    [Fact]
+    public void Spec0135_FR003_RoundTrip_KeepsCacheControl() {
+        var json = Resolve();
+        var file = new ElarionFile(new byte[] { 1 }, "application/pdf") { CacheControl = "private, no-store" };
+
+        var wire = JsonSerializer.Serialize(file, json.GetTypeInfo<ElarionFile>());
+        var replayed = JsonSerializer.Deserialize(wire, json.GetTypeInfo<ElarionFile>())!;
+
+        wire.Should().Contain("\"cacheControl\":\"private, no-store\"");
+        replayed.CacheControl.Should().Be("private, no-store");
+    }
+
+    [Fact]
+    public void Spec0135_FR004_AFileSomeoneElseBuilt_TakesACacheControlWithWith() {
+        var built = new ElarionFile(new byte[] { 1, 2 }, "application/pdf") { FileName = "statement.pdf" };
+
+        var file = built with { CacheControl = "private, no-store" };
+
+        file.Bytes.ToArray().Should().Equal(1, 2);
+        file.ContentType.Should().Be("application/pdf");
+        file.FileName.Should().Be("statement.pdf");
+        file.CacheControl.Should().Be("private, no-store");
     }
 
     [Fact]
@@ -96,6 +120,7 @@ public sealed class ElarionFileJsonConverterTests {
     [InlineData("""{"contentType":"text/plain","data":null}""")]
     [InlineData("""{"contentType":123,"data":"AQ=="}""")]
     [InlineData("""{"contentType":"text/plain","fileName":42,"data":"AQ=="}""")]
+    [InlineData("""{"contentType":"text/plain","cacheControl":42,"data":"AQ=="}""")]
     public void Deserialize_WrongTokenType_ThrowsJsonException(string wire) {
         var json = Resolve();
 
