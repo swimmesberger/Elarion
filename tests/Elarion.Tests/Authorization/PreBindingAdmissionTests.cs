@@ -250,7 +250,7 @@ public sealed class PreBindingAdmissionTests {
 
     [Fact]
     public async Task Gate_AgreesWithTheFullAuthorizer_ForDeclaredRequirements() {
-        var requirements = new AuthorizationRequirements(false, false, ["p"], ["r"], [], [], []);
+        var requirements = new AuthorizationRequirements(false, false, [new PermissionRequirement("p")], ["r"], [], [], []);
         var authorizer = new ClaimsAuthorizer(
             Member, [], new StubResourceAuthorizer(), new AuthorizationOptions(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<ClaimsAuthorizer>.Instance);

@@ -54,7 +54,7 @@ public sealed class AuthorizationPolicyRegistrationTests {
         authorizer.Should().BeOfType<CountingAuthorizer>();
 
         var error = await authorizer.AuthorizeAsync(
-            new AuthorizationRequirements(false, false, ["tenants.read"], [], [], [], []),
+            new AuthorizationRequirements(false, false, [new PermissionRequirement("tenants.read")], [], [], [], []),
             null,
             TestContext.Current.CancellationToken);
 

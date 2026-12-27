@@ -85,6 +85,33 @@ describe("canCall", () => {
     expect(canCall({}, capabilities({}))).toEqual({allowed: true, serverChecks: false})
   })
 
+  describe("permissions with alternatives", () => {
+    // As rpcMethodInfo carries [RequirePermission("costTypes", Verbs.Read, AnyOf = [supplierInvoices.read])].
+    const listCostTypes = {
+      requires: {authenticated: true, permissions: [], anyOfPermissions: [["costTypes.read", "supplierInvoices.read"]], roles: []},
+    }
+
+    it("allows a caller holding any one of them", () => {
+      for (const held of ["costTypes.read", "supplierInvoices.read"]) {
+        expect(canCall(listCostTypes, capabilities({permissions: [held]}))).toEqual({allowed: true, serverChecks: false})
+      }
+    })
+
+    it("refuses a caller holding none and names the declared permission", () => {
+      expect(canCall(listCostTypes, capabilities({permissions: ["costTypes.write"]})))
+        .toEqual({allowed: false, reason: "permission", missing: "costTypes.read"})
+    })
+
+    it("requires one of every list and a signed-in caller", () => {
+      const both = {requires: {anyOfPermissions: [["a.read", "b.read"], ["c.read", "d.read"]]}}
+      expect(canCall(both, capabilities({permissions: ["a.read", "b.read"]})))
+        .toEqual({allowed: false, reason: "permission", missing: "c.read"})
+      expect(canCall(both, capabilities({permissions: ["b.read", "d.read"]}))).toEqual({allowed: true, serverChecks: false})
+      expect(canCall(both, capabilities({permissions: ["b.read", "d.read"]}), {authenticated: false}))
+        .toEqual({allowed: false, reason: "unauthenticated"})
+    })
+  })
+
   describe("member-scoped permissions", () => {
     // As rpcMethodInfo carries [RequirePermissionFor(nameof(Query.Kind), Verbs.Read, AnyOf = [settings.read])].
     const listCustomFields = {

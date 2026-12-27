@@ -76,6 +76,11 @@ minor releases may include breaking changes.
 - **A job bound to a role** (`Elarion.Jobs`, `Elarion.Abstractions`, spec 0104, ADR-0232). `JobOptions.Role` names the
   role whose holder alone runs the job (`IRoleLease`). While nobody holds the role, the job waits without using up an
   attempt and without holding up another job; `JobInfo.Role` tells it.
+- **A permission with alternatives** (`Elarion.Abstractions`, `Elarion.Generators`, `Elarion.ClientEvents`,
+  `elarion-client-generator`, `@swimmesberger/elarion-contributions`, spec 0134, ADR-0283):
+  `[RequirePermission("costTypes", Verbs.Read, AnyOf = [ElarionPermissions.SupplierInvoices.Read])]` admits a caller who holds
+  any one of the permissions, on operations, streams and client events. The schema exports it as `requires.anyOfPermissions`,
+  and `canCall` decides it. Use it where a handler checked the second permission by hand. Generate the client again.
 - **Ask one connected client and wait for its answer** (`Elarion.Connections`, spec 0133, ADR-0282). `[ClientCall("mower.scan")]`
   on a record that implements `IClientCall<TResult>` declares a client call, and `IClientCalls.CallAsync` asks a connection, or one
   connection of a principal, with it. The call is sent at most once and never kept, ends within its time, and fails with a code
@@ -1960,6 +1965,13 @@ minor releases may include breaking changes.
   2,662. Limits, keys, pauses and holds stay exact. A due job with a key can start one claim after jobs without one that are
   due later, and a job whose enqueue committed late can start up to a second later. SQLite is unchanged. What to do:
   nothing; give jobs with a key a queue of their own where many starts per second matter.
+- **An authorizer receives permission requirements** (`Elarion.Abstractions`, spec 0134, ADR-0283) **[BREAKING]**.
+  `AuthorizationRequirements.Permissions` is a list of `PermissionRequirement`, `Permission` and `AnyOf`, instead of strings.
+  What users must do: nothing with the default authorizer or one that wraps `ClaimsAuthorizer`. An `IAuthorizer` of your own
+  admits a requirement when the caller holds any one of its `Permissions`, and a test that builds requirements writes
+  `new PermissionRequirement("x.read")`.
+- **A `[RequirePermission]` the generator cannot read is `ELAUTH010`** (`Elarion.Generators`, spec 0134). It used to be left out
+  of the permission catalog and the schema, and on a client event out of the topic's requirements, without a word.
 - **`Elarion.Devices.PostgreSql` is part of `Elarion.Devices`** (ADR-0280) **[BREAKING]**. Remove the reference to
   `Elarion.Devices.PostgreSql` and keep the one to `Elarion.Devices`; `AddElarionPostgreSqlDevices()` and the tables are the same.
 - **Breaking: Typst's errors and warnings are data** (`Elarion.Typst`, spec 0136, ADR-0284). `TypstCompilationException.Diagnostics`

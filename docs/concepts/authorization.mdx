@@ -87,6 +87,7 @@ public sealed class CreateTenant(AppDbContext db)
 |---|---|
 | `[RequireClaim(type, values…)]` | A claim of `type`. With values, at least one must match (**OR**); with none, the claim must merely be present. The general form. |
 | `[RequirePermission("x", Verbs.Read)]` | The composed `{resource}.{verb}` permission (`x.read`) in place of the operation's own, held through a [grant](#granting-permissions) or a claim of the configured permission claim type (default `"permission"`). For a permission several operations share. |
+| `[RequirePermission("x", Verbs.Read, AnyOf = […])]` | That permission, or any one of the alternatives — see [one of several permissions](#one-of-several-permissions). |
 | `[RequirePermissionFor(nameof(Query.Kind), Verbs.Read)]` | The `{resource}.{verb}` permission of the resource a request member's enum value names, or one of `AnyOf` — see [permissions that depend on a request member](#permissions-that-depend-on-a-request-member). |
 | `[RequireRole("Admin")]` | Role membership (`ICurrentUser.IsInRole`). |
 | `[RequirePolicy("AtLeast21")]` | A named [`IAuthorizationPolicy`](#named-policies) — custom logic over the user and the request. |
@@ -99,9 +100,35 @@ public sealed class CreateTenant(AppDbContext db)
   requires both.
 - **Multiple of the same kind combine with AND.** Two `[RequirePermission]` requires both permissions.
 - **OR lives inside a single `[RequireClaim]`'s value list.** `[RequireClaim("scope", "read", "write")]`
-  passes if the user has either. A `[RequirePermissionFor]` names its alternatives in `AnyOf`.
+  passes if the user has either. A `[RequirePermission]` and a `[RequirePermissionFor]` name their alternatives in
+  `AnyOf`.
 - **`[AllowAnonymous]` wins** over any `Require*` that says who may call. Beside `[RequireResource]` it is the build
   error `ELAUTH020` ([a resource rule holds on every call](#a-resource-rule-holds-on-every-call)).
+
+### One of several permissions
+
+Two screens sometimes read the same list, such as the cost types an incoming invoice and a settlement both use. Name
+the operation's permission and, in `AnyOf`, every other permission that is enough:
+
+```csharp
+[Operation("costTypes.list")]
+[RequirePermission("costTypes", Verbs.Read, AnyOf = [ElarionPermissions.SupplierInvoices.Read])]
+public sealed class ListCostTypes(AppDbContext db)
+    : IHandler<ListCostTypes.Query, Result<IReadOnlyList<CostType>>> { /* ... */ }
+```
+
+A caller who holds `costTypes.read` or `supplierInvoices.read` passes; one who holds neither is `Forbidden`. A second
+`[RequirePermission]` still adds a requirement of its own, so a caller needs one permission of each.
+
+- **An alternative is a string or `ElarionPermissions.Resource.Verb`.** One the generator cannot read, or a blank one, is
+  the build error `ELAUTH010`.
+- **Only the permission the attribute names joins the module's [catalog](#permission-catalog).** An alternative belongs to
+  the operation, usually of another module, that requires it. If no operation does, declare it with
+  [`[DeclarePermission]`](#permissions-no-handler-requires).
+- **The client decides it too.** The schema exports the requirement as `requires.anyOfPermissions`, and
+  [`canCall`](/docs/capabilities/transports/typescript-client#method-requirements-and-ui-gating) allows a caller who holds
+  any one of them.
+- **It works on a [client event](/docs/capabilities/events/client-events)** as it does on an operation.
 
 ## Authenticated, forbidden, unauthorized
 
@@ -350,6 +377,10 @@ public interface IAuthorizer {
     ValueTask<AppError?> AuthorizeGateAsync(AuthorizationRequirements requirements, CancellationToken ct);
 }
 ```
+
+`requirements.Permissions` holds one `PermissionRequirement` per declared permission: `Permission`, and the alternatives
+in `AnyOf`. Each is satisfied by any one of them, and all of them must be satisfied. An authorizer of your own that wraps
+`ClaimsAuthorizer` gets this from it.
 
 The `resource` is the **handler request** — a typed domain object, which is what named policies authorize
 against (no digging route values out of an `HttpContext`).

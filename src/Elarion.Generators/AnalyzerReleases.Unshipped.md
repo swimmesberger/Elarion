@@ -125,7 +125,7 @@
  ELAUTH007  | Elarion.Abstractions.Authorization | Error    | [RequirePermissionFor] member does not resolve
  ELAUTH008  | Elarion.Abstractions.Authorization | Error    | [RequirePermissionFor] member is not an enum
  ELAUTH009  | Elarion.Abstractions.Authorization | Error    | Enum value has no permission resource
- ELAUTH010  | Elarion.Abstractions.Authorization | Error    | [RequirePermissionFor] argument cannot be read
+ ELAUTH010  | Elarion.Abstractions.Authorization | Error    | Permission requirement argument cannot be read
  ELAUTH012  | Elarion.Abstractions.Authorization | Error    | Permission set lists a permission its module does not declare
  ELAUTH013  | Elarion.Abstractions.Authorization | Error    | Permission set is invalid
  ELAUTH014  | Elarion.Abstractions.Authorization | Warning  | Permission is in none of its module's permission sets

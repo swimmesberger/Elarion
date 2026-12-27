@@ -228,7 +228,7 @@ public sealed class JobChangeFeedTests {
         topic!.EventType.Should().Be(typeof(JobChanged));
         topic.PerTenant.Should().BeTrue();
         topic.AllowAnyResource.Should().BeFalse();
-        topic.Requirements.Permissions.Should().Equal(JobsModule.Get);
+        topic.Requirements.Permissions.Select(static p => p.Permission).Should().Equal(JobsModule.Get);
         provider.GetRequiredService<ClientEventTopicManifest>().Topics.Should()
             .ContainSingle(static t => t.Name == "jobs.changed" && t.EventType == typeof(JobChanged) && t.Module == "Jobs");
     }

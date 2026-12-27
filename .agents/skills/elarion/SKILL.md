@@ -608,7 +608,9 @@ the Vite dev server and proxy the operations to the host.
   `GrantAllToAuthenticated()`, …). Annotate only what differs: `[AllowAnonymous]` opens an operation,
   `[RequireAuthenticated]` is any signed-in caller, and `[RequirePermission("resource", "verb")]`, `[RequireRole]`,
   `[RequirePolicy]`, `[FeatureGate]` replace the default — class-level, enforced identically on every
-  transport. There is no `[ElarionAuthorizationDefaults]`. When the permission depends on a request member (one handler serving several record kinds), use
+  transport. There is no `[ElarionAuthorizationDefaults]`. When any one of several permissions is enough (a list two screens read), name them on one attribute:
+  `[RequirePermission("costTypes", Verbs.Read, AnyOf = [ElarionPermissions.SupplierInvoices.Read])]`; two attributes mean
+  both. When the permission depends on a request member (one handler serving several record kinds), use
   `[RequirePermissionFor(nameof(Query.Kind), Verbs.Read, AnyOf = [...])]` with `[PermissionResource("…")]` on each enum
   member — never an unguarded handler that checks inside. A `[FeatureGate]` name must be a declared flag: `[FeatureFlag]` on an `IFeatureFlagResolver`
   class (code-defined) or `[BackendFeatureFlag]` (owned by the host's backend), with `ExposeToClient` for the

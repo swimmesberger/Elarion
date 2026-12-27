@@ -50,7 +50,7 @@ internal static class HandlerAuthorizationRequirements {
         // A box belongs to one handler type, and its registration passes one permission, so the first one is kept.
         return box.WithOperation ??= parsed with {
             RequireAuthenticated = true,
-            Permissions = [..parsed.Permissions, operationPermission]
+            Permissions = [..parsed.Permissions, new PermissionRequirement(operationPermission)]
         };
     }
 
@@ -72,7 +72,8 @@ internal static class HandlerAuthorizationRequirements {
         var allowAnonymous = handlerType.GetCustomAttribute<AllowAnonymousAttribute>(true) is not null;
         var requireAuthenticated = handlerType.GetCustomAttribute<RequireAuthenticatedAttribute>(true) is not null;
         var permissions = handlerType.GetCustomAttributes<RequirePermissionAttribute>(true)
-            .Select(static attribute => attribute.Permission).ToArray();
+            .Select(static attribute => new PermissionRequirement(attribute.Permission) { AnyOf = attribute.AnyOf ?? [] })
+            .ToArray();
         var roles = handlerType.GetCustomAttributes<RequireRoleAttribute>(true)
             .Select(static attribute => attribute.Role).ToArray();
         var claims = handlerType.GetCustomAttributes<RequireClaimAttribute>(true).ToArray();

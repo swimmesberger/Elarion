@@ -100,6 +100,9 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
             HandlerRegistrationGenerator.CheckCallerStatements(
                 type, classDeclaration?.Identifier.GetLocation() ?? type.Locations.FirstOrDefault(),
                 type.ToDisplayString(format), diagnostics.Add);
+            HandlerRegistrationGenerator.CheckRequirePermissions(
+                type, classDeclaration?.Identifier.GetLocation() ?? type.Locations.FirstOrDefault(),
+                type.ToDisplayString(format), compilation, diagnostics.Add);
             HandlerRegistrationGenerator.CheckAnonymousResourceRule(
                 type, classDeclaration?.Identifier.GetLocation() ?? type.Locations.FirstOrDefault(),
                 type.ToDisplayString(format), diagnostics.Add);

@@ -44,6 +44,7 @@ export interface MethodInfoLike {
     readonly anonymous?: boolean
     readonly authenticated?: boolean
     readonly permissions?: readonly string[]
+    readonly anyOfPermissions?: readonly (readonly string[])[]
     readonly roles?: readonly string[]
     readonly memberPermissions?: readonly {
       readonly member: readonly string[]
