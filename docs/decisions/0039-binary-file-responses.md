@@ -8,6 +8,8 @@ status: stable
 
 - Status: Accepted
 - Date: 2026-07-06
+- Amended by: [ADR-0285](0285-a-small-file-states-how-it-may-be-cached.md)
+  (`ElarionFile` states its `Cache-Control` and is a record)
 - Related: [ADR-0026](0026-openapi-http-transport.md) (OpenAPI is the REST contract),
   [ADR-0031](0031-imperative-handler-transport-mapping.md) (why HTTP mapping stays concrete),
   [ADR-0035](0035-protocol-neutral-staged-upload-seam.md) (resumable uploads feeding the staging area),

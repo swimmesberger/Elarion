@@ -4,6 +4,8 @@
 
 * **Update**: approved [spec 0134](../specs/0134-any-of-permissions.md) and accepted [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md)
 * **Creation**: the draft [spec 0134](../specs/0134-any-of-permissions.md) with its plan and the proposed [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md): `[RequirePermission]` takes alternatives as `[RequirePermissionFor]` and `[VisibleWith]` do, because a catalogue two screens read had to be checked by hand; built, waiting for approval. The published page [Authorization](concepts/authorization.mdx) describes it
+* **Update**: approved [spec 0135](../specs/0135-cache-header-of-a-small-file.md) and accepted [ADR-0285](decisions/0285-a-small-file-states-how-it-may-be-cached.md)
+* **Creation**: the draft [spec 0135](../specs/0135-cache-header-of-a-small-file.md) and the proposed [ADR-0285](decisions/0285-a-small-file-states-how-it-may-be-cached.md): `ElarionFile` states its `Cache-Control`, because a host had to find the generated endpoint of a personal document by its name to set it; built, waiting for approval. The published page [HTTP endpoints](capabilities/transports/http-endpoints.mdx) describes it
 
 ## 2026-12-26
 

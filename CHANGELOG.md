@@ -14,6 +14,10 @@ minor releases may include breaking changes.
   `[RequirePermission("costTypes", Verbs.Read, AnyOf = [ElarionPermissions.SupplierInvoices.Read])]` admits a caller who holds
   any one of the permissions, on operations, streams and client events. The schema exports it as `requires.anyOfPermissions`,
   and `canCall` decides it. Use it where a handler checked the second permission by hand. Generate the client again.
+- **A cache header on `ElarionFile`** (`Elarion.Abstractions`, `Elarion.AspNetCore`, spec 0135, ADR-0285): `CacheControl`, as on
+  `ElarionStreamedFile`, so a handler says `private, no-store` for a file that is one person's own and the host sets no header
+  for it. `ElarionFile` is a record now: `await pdf.ToElarionFileAsync(name, ct) with { CacheControl = "private, no-store" }`.
+  The JSON envelope has a `cacheControl` when it is set, so a cached or replayed file keeps it.
 - **A copy button, a segmented control and a field without a form** (`@swimmesberger/elarion-ui`,
   `@swimmesberger/elarion-ui-headless`, spec 0112). `CopyButton` copies a text, shows whether it worked and tells a screen
   reader, also on a page under plain `http` and in a dialog there; `copyText` does it for a control of your own.
