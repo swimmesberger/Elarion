@@ -65,7 +65,9 @@ bool store_write_pairing(const store_pairing_t *pairing) {
     return write("pairing", pairing, sizeof *pairing);
 }
 
-void store_forget_pairing(void) {
+void store_forget_pairing(const store_pairing_t *answered) {
+    store_pairing_t pairing;
+    if (!store_read_pairing(&pairing) || strcmp(pairing.token, answered->token) != 0) return;
     nvs_erase_key(store, "pairing");
     nvs_commit(store);
 }

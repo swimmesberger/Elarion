@@ -14,6 +14,7 @@ typedef struct {
 static reading_t kept[READINGS_KEPT];
 static uint32_t first, next;  // they count on and on; the place is the remainder
 static uint32_t sent;         // up to here the last readings_next went
+static uint32_t at_once = READINGS_AT_ONCE;
 static int64_t offset;        // from the uptime to Unix time, or 0
 
 void readings_add(const char *metric, double value, int64_t uptime) {
@@ -37,7 +38,7 @@ cJSON *readings_next(void) {
     if (first == next || offset == 0) return NULL;
     cJSON *params = cJSON_CreateObject();
     cJSON *readings = cJSON_AddArrayToObject(params, "readings");
-    for (sent = first; sent != next && sent - first < READINGS_AT_ONCE; sent++) {
+    for (sent = first; sent != next && sent - first < at_once; sent++) {
         const reading_t *reading = &kept[sent % READINGS_KEPT];
         time_t seconds = (time_t)(reading->at / 1000);
         struct tm parts;
@@ -56,4 +57,8 @@ cJSON *readings_next(void) {
 void readings_done(void) {
     // While they were on their way, new ones may have pushed some of them out already.
     if ((int32_t)(sent - first) > 0) first = sent;
+}
+
+void readings_less(void) {
+    if (at_once > 1) at_once /= 2;
 }

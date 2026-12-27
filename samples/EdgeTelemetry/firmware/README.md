@@ -29,6 +29,17 @@ is why it can be tested without a chip, and why it is the part to copy. `main` i
 
 ## Run it
 
+Make a key pair first, and keep the private one where your releases are built, never in the repository. The public one goes into the
+firmware, which refuses every release without it, and into the server's setting `Telemetry:ReleaseKey`:
+
+```bash
+openssl ecparam -name prime256v1 -genkey -noout -out ~/edge-release-key.pem
+openssl pkey -in ~/edge-release-key.pem -pubout -out main/release-key.pub.pem
+```
+
+A second public key in `main/spare-key.pub.pem` is for the day the first is lost. A key that you add later needs
+`idf.py reconfigure flash`.
+
 Start the [server](../README.md#run-it) so that your WLAN reaches it, for example with `--urls http://0.0.0.0:5217`. In a shell with
 [ESP-IDF 6.1](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32/get-started/index.html), in this folder:
 
@@ -37,6 +48,9 @@ idf.py set-target esp32        # or esp32c3
 idf.py menuconfig              # "Edge sensor": the GPIO of your light, and "Allow a server without TLS" for a server on your desk
 idf.py flash monitor
 ```
+
+`release.sh` builds from `sdkconfig.defaults` and does not see what menuconfig wrote. A choice that the devices keep after an update,
+such as `CONFIG_SENSOR_LIGHT_GPIO=4`, belongs into that file.
 
 Then on the console, with the code that `POST /devices` answered:
 
@@ -47,22 +61,14 @@ sensor> pair K7QF-2M9D
 ```
 
 `show` shows what is set. Nothing of this is in the image, so one image fits every device. Pairing again with a new code replaces the
-credential; nothing else does, whatever the server answers.
+credential and restarts the device; nothing else does, whatever the server answers.
 
 ## Update it
 
-Make a key pair once, and keep the private one where your releases are built. The public one goes into the firmware before you flash it
-the first time, and into the server's setting `Telemetry:ReleaseKey`:
+Build a release, add it, and start a rollout:
 
 ```bash
-openssl ecparam -name prime256v1 -genkey -noout -out ../release-key.pem
-openssl pkey -in ../release-key.pem -pubout -out main/release-key.pub.pem
-```
-
-A second public key in `main/spare-key.pub.pem` is for the day the first is lost. Then build a release, add it, and start a rollout:
-
-```bash
-./release.sh ../release-key.pem 1.1.0 2 esp32
+./release.sh ~/edge-release-key.pem 1.1.0 2 esp32
 curl -H "X-Operator-Key: local-development-key" -H "content-type: application/json" \
   --data @release-1.1.0-esp32.json http://localhost:5217/rpc/deviceUpdates.releases.add
 curl -H "X-Operator-Key: local-development-key" -H "content-type: application/json" \

@@ -74,12 +74,14 @@ static download_t download(void) {
 
 static download_t download_all(void) {
     int64_t begun = esp_timer_get_time();
-    for (uint32_t failures = 1;; failures++) {
+    returns_t tries = {0};
+    for (;;) {
         uint32_t before = job.received;
         download_t end = download();
         if (end != DOWNLOAD_CUT || esp_timer_get_time() - begun > LONGEST_US) return end;
-        if (job.received != before) failures = 1;
-        vTaskDelay(pdMS_TO_TICKS(1000 * returning_seconds(failures, 0, esp_random())));
+        if (job.received != before) tries = (returns_t){0};
+        returns_again(&tries, 0, esp_random());
+        vTaskDelay(pdMS_TO_TICKS((uint32_t)tries.at));
     }
 }
 

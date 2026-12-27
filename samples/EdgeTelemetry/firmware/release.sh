@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Builds a release of the firmware and signs it, or signs an image that was built already. In a shell with ESP-IDF:
 #
-#   ./release.sh ../release-key.pem 1.1.0 2 esp32                 builds for the ESP32 into build-esp32
-#   IMAGE=some.bin ./release.sh ../release-key.pem 1.1.0 2 esp32  takes this image, built with -DVERSION=1.1.0 -DNUMBER=2
+#   ./release.sh ~/edge-release-key.pem 1.1.0 2 esp32                 builds for the ESP32 into build-esp32
+#   IMAGE=some.bin ./release.sh ~/edge-release-key.pem 1.1.0 2 esp32  takes this image, built with -DVERSION=1.1.0 -DNUMBER=2
 #
 # It writes release-<version>-<target>.json, the body of the operation deviceUpdates.releases.add:
 #
 #   curl --fail-with-body -H "X-Operator-Key: $KEY" -H "content-type: application/json" \
 #     --data @release-1.1.0-esp32.json https://<host>/rpc/deviceUpdates.releases.add
 #
-# The public half of the key has to be in main/release-key.pub.pem of the firmware that the devices run now. A release is
-# for one chip: give the images of two chips different versions and numbers.
+# The public half of the key has to be in main/ of the firmware that the devices run now, and of this one: firmware without it
+# refuses every release after it, and only a cable helps then. A release is for one chip: give the images of two chips
+# different versions and numbers.
 set -euo pipefail
 
 key=${1:?usage: release.sh <private key> <version> <number> <target>}
@@ -19,12 +20,18 @@ number=${3:?a number that is higher than that of every release before}
 target=${4:?a chip, for example esp32 or esp32c3}
 here=$(cd "$(dirname "$0")" && pwd)
 
+public=$(openssl pkey -in "$key" -pubout)
+[[ -f $here/main/release-key.pub.pem ]] || { echo "main/release-key.pub.pem is missing: the devices could not be updated again" >&2; exit 1; }
+[[ $public == "$(openssl pkey -pubin -in "$here/main/release-key.pub.pem")" ||
+  (-f $here/main/spare-key.pub.pem && $public == "$(openssl pkey -pubin -in "$here/main/spare-key.pub.pem")") ]] ||
+  { echo "$key is not the private half of a key in main/: the devices could not be updated again" >&2; exit 1; }
+
 if [[ -z ${IMAGE:-} ]]; then
   build="$here/build-$target"
   # shellcheck disable=SC1091
   command -v idf.py >/dev/null || . "${IDF_PATH:?open a shell with ESP-IDF}/export.sh" >/dev/null
   idf.py -C "$here" -B "$build" -D "SDKCONFIG=$build/sdkconfig" -D "IDF_TARGET=$target" \
-    -D "VERSION=$version" -D "NUMBER=$number" build
+    -D "VERSION=$version" -D "NUMBER=$number" reconfigure build
   IMAGE="$build/edge_sensor.bin"
 fi
 

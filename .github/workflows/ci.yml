@@ -432,7 +432,9 @@ jobs:
           done
 
       - name: Build for the emulator
+        # The container writes as root, and the next steps need a folder of their own beside it.
         run: |
+          mkdir -p artifacts/firmware
           docker run --rm -v "$PWD:$PWD" -w "$PWD" "$IDF_IMAGE" "$FIRMWARE/emulator/build.sh" artifacts/firmware
 
       - name: Setup .NET

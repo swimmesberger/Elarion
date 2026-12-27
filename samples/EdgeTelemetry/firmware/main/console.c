@@ -33,19 +33,21 @@ static int server(int count, char **values) {
 }
 
 static int pair(int count, char **values) {
-    store_pairing_t pairing = {0};
+    store_pairing_t pairing = {0}, known;
     if (count != 2 || strlcpy(pairing.code, values[1], sizeof pairing.code) >= sizeof pairing.code) {
         printf("pair <code>, which an operator gets for a new device\n");
         return 1;
     }
     // The device makes its token itself and stores it before it says it: when the answer is lost, it asks again with the
-    // same one. The radio is on, so these are true random bytes.
-    uint8_t random[32];
-    esp_fill_random(random, sizeof random);
-    pairing_token(random, pairing.token);
-    if (!store_write_pairing(&pairing)) {
-        printf("The flash cannot be written.\n");
-        return 1;
+    // same one, also when somebody types the same code again. The radio is on, so these are true random bytes.
+    if (!store_read_pairing(&known) || strcmp(known.code, pairing.code) != 0) {
+        uint8_t random[32];
+        esp_fill_random(random, sizeof random);
+        pairing_token(random, pairing.token);
+        if (!store_write_pairing(&pairing)) {
+            printf("The flash cannot be written.\n");
+            return 1;
+        }
     }
     event_post((event_t){.type = EVENT_SETTINGS});
     return 0;

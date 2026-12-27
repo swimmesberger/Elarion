@@ -33,7 +33,6 @@ void device_init(device_t *device, const device_facts_t *facts, const device_act
     device->memory = *memory;
     device->report_seconds = 60;
     device->reconnect_seconds = 30;
-    device->max_message_bytes = 64 * 1024;
     // The device restarted in the middle of a command, and nobody knows what became of it.
     if (device->memory.command_state == COMMAND_RUNNING)
         device_command_ended(device, (command_outcome_t){.state = COMMAND_FAILED, .error = "The device restarted."});
@@ -344,7 +343,6 @@ static bool heard(device_t *device, const cJSON *message) {
         device->greeted = true;
         device->report_seconds = (int)number_of(result, "reportSeconds", device->report_seconds);
         device->reconnect_seconds = (int)number_of(result, "reconnectSeconds", device->reconnect_seconds);
-        device->max_message_bytes = (int)number_of(result, "maxMessageBytes", device->max_message_bytes);
     }
     return heard_answer(device, result);
 }

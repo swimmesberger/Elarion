@@ -1,10 +1,14 @@
-# The public keys of your releases. Without the first file the firmware builds and refuses every release.
+# The public keys of your releases. Without the first file the firmware builds and refuses every release. CMake looks for them
+# when it configures: after adding one, run idf.py reconfigure.
 set(KEYS "")
 foreach(KEY release-key.pub.pem spare-key.pub.pem)
     if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/${KEY}")
         list(APPEND KEYS "${KEY}")
     endif()
 endforeach()
+if(NOT "release-key.pub.pem" IN_LIST KEYS AND NOT CMAKE_BUILD_EARLY_EXPANSION)
+    message(WARNING "There is no main/release-key.pub.pem: this firmware will refuse every release.")
+endif()
 
 # QEMU has no radio.
 set(NETWORK "wlan.c")

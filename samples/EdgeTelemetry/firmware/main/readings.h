@@ -16,3 +16,5 @@ void readings_set_time(int64_t unix_milliseconds, int64_t uptime);
 cJSON *readings_next(void);
 // The server has those of the last readings_next, or will never take them.
 void readings_done(void);
+// The message was too large for the server: half as many go into the next one.
+void readings_less(void);

@@ -239,6 +239,12 @@ static void readings(void) {
             for (int i = 0; i < READINGS_AT_ONCE; i++) readings_add("n", READINGS_KEPT + 10 + i, i);
     }
     CHECK(taken == READINGS_KEPT + READINGS_AT_ONCE);
+
+    readings_less();  // the server found a message too large
+    for (int i = 0; i < READINGS_AT_ONCE; i++) readings_add("n", i, i);
+    cJSON *half = readings_next();
+    CHECK(cJSON_GetArraySize(cJSON_GetObjectItem(half, "readings")) == READINGS_AT_ONCE / 2);
+    cJSON_Delete(half);
 }
 
 static void pairing(void) {
@@ -259,13 +265,40 @@ static void pairing(void) {
 static void returning(void) {
     test_name = "returning";
     CHECK(returning_after_status(401) == RETURN_PAIRED && returning_after_status(403) == RETURN_LATER);
-    CHECK(returning_after_status(503) == RETURN_SOON && returning_after_status(0) == RETURN_SOON);
+    CHECK(returning_after_status(503) == RETURN_BUSY && returning_after_status(0) == RETURN_SOON);
     CHECK(returning_after_close(4001) == RETURN_NEVER && returning_after_close(1008) == RETURN_SOON);
+    const int64_t now = 100 * 1000;
+    returns_t returns = {0};
+    CHECK(returns_now(&returns, 0));
+
     for (uint32_t random = 0; random < 1000; random++) {
-        CHECK(returning_seconds(0, 30, random) <= 30);
-        CHECK(returning_seconds(1, 30, random) <= 5);
-        CHECK(returning_seconds(3, 30, random) >= 10 && returning_seconds(3, 30, random) <= 20);
-        CHECK(returning_seconds(1000, 30, random) >= 150 && returning_seconds(1000, 30, random) <= 300);
+        returns = (returns_t){.failures = 7};
+        returns_after(&returns, RETURN_SOON, true, 30, now, random);  // it was greeted
+        CHECK(returns.at >= now && returns.at <= now + 30 * 1000);
+        // Links that open and are never greeted are failures, and the wait grows with them.
+        returns_after(&returns, RETURN_SOON, false, 30, now, random);
+        CHECK(returns.at <= now + 5 * 1000);
+        returns_after(&returns, RETURN_SOON, false, 30, now, random);
+        returns_after(&returns, RETURN_SOON, false, 30, now, random);
+        CHECK(returns.at >= now + 10 * 1000 && returns.at <= now + 20 * 1000);
+        for (int i = 0; i < 1000; i++) returns_again(&returns, now, random);
+        CHECK(returns.at >= now + 150 * 1000 && returns.at <= now + 300 * 1000);
+        CHECK(!returns_now(&returns, now) && returns_now(&returns, returns.at));
+
+        returns = (returns_t){0};
+        returns_after(&returns, RETURN_BUSY, false, 30, now, random);
+        CHECK(returns.at >= now + 30 * 1000 && returns.at < now + 60 * 1000);
+
+        // A network that comes back does not shorten what the device has to wait, and does not bring all at once.
+        returns = (returns_t){0};
+        returns_with_network(&returns, 30, now, random);
+        CHECK(returns.at == now + (int64_t)(random % 31) * 1000);
+        returns_after(&returns, RETURN_LATER, true, 30, now, random);
+        returns_with_network(&returns, 30, now + 1000, random);
+        CHECK(returns.at == now + 3600 * 1000);
+        returns_after(&returns, RETURN_NEVER, true, 30, now, random);
+        returns_with_network(&returns, 30, now + 1000, random);
+        CHECK(returns.at == INT64_MAX);
     }
 }
 

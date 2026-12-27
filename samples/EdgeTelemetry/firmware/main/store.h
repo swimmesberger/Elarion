@@ -28,4 +28,5 @@ bool store_write_server(const char *server);
 
 bool store_read_pairing(store_pairing_t *pairing);
 bool store_write_pairing(const store_pairing_t *pairing);
-void store_forget_pairing(void);
+// Forgets this pairing, unless somebody typed another code meanwhile.
+void store_forget_pairing(const store_pairing_t *answered);

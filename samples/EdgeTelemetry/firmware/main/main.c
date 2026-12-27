@@ -30,8 +30,6 @@
 #define SECOND 1000LL
 #define ANSWER_WITHIN (30 * SECOND)
 #define TRIAL (10 * 60 * SECOND)  // new firmware that was not answered by then is undone
-#define BLOCKED (60 * 60 * SECOND)
-#define NEVER INT64_MAX
 
 static const char *const TAG = "sensor";
 
@@ -41,9 +39,7 @@ static char server[STORE_SERVER_SIZE];
 
 static bool has_wlan, is_open, is_trial;
 static uint32_t link_number;
-static uint32_t failures;       // attempts since the last link
-static int64_t return_at;       // no link before this uptime
-static int64_t pair_at;         // and no pairing before this one
+static returns_t links, pairings, calls;  // when each may be tried again
 static int64_t answer_by;       // the message that was sent has its answer by then
 static int64_t report_at;       // the next status
 static int64_t measure_at;
@@ -102,7 +98,12 @@ static void update(void *context, const char *id, const release_t *release) {
 
 static void called(void *context, call_end_t end, const cJSON *result) {
     (void)context, (void)result;
-    if (end != CALL_LATER) readings_done();  // what is refused would be refused again
+    if (end == CALL_LATER) {
+        returns_again(&calls, now(), esp_random());
+        return;
+    }
+    calls = (returns_t){0};
+    readings_done();  // what is refused would be refused again
 }
 
 static const device_actions_t actions = {
@@ -172,18 +173,15 @@ static void tell_of_a_crash(void) {
 // The link
 
 static void link_ended(returning_t returning) {
-    // A link that was open counts as success, so the first return is soon and at a random moment.
-    failures = is_open ? 0 : failures + 1;
+    returns_after(&links, returning, device.greeted, (uint32_t)device.reconnect_seconds, now(), esp_random());
     is_open = false;
     link_number++;
     link_close();
     device_disconnected(&device);
-    uint32_t seconds = returning_seconds(failures, (uint32_t)device.reconnect_seconds, esp_random());
-    return_at = returning == RETURN_SOON ? now() + seconds * SECOND : returning == RETURN_LATER ? now() + BLOCKED : NEVER;
     if (returning == RETURN_PAIRED) ESP_LOGE(TAG, "the server does not know this device any more: pair it again");
     else if (returning == RETURN_NEVER) ESP_LOGE(TAG, "another device uses this credential: this one stays away until it is restarted");
     else if (returning == RETURN_LATER) ESP_LOGE(TAG, "this device is blocked");
-    else ESP_LOGW(TAG, "no link, the next attempt in %lu s", (unsigned long)seconds);
+    else ESP_LOGW(TAG, "no link, the next attempt in %lu s", (unsigned long)((links.at - now()) / SECOND));
 }
 
 static bool link_exists;  // or is being opened
@@ -206,28 +204,36 @@ static void pair(const store_pairing_t *pairing) {
     free(request);
     free(answer);
 
-    static uint32_t attempts;
     if (end == PAIRING_LATER) {
-        pair_at = now() + returning_seconds(++attempts, 0, esp_random()) * SECOND;
+        returns_again(&pairings, now(), esp_random());
         ESP_LOGW(TAG, "pairing got no answer, it goes on by itself");
         return;
     }
-    attempts = 0;
     if (end == PAIRED) {
-        // Another device from here on: what the old one was told does not hold for it.
+        // Another device from here on: what the old one was told does not hold for it, so it starts from the beginning.
         device_memory_t memory = {0};
         strcpy(memory.id, id);
         strcpy(memory.token, pairing->token);
-        if (!store_write_memory(&memory)) return;  // the same request is answered the same, after the next start as well
-        end_link(RETURN_SOON);
-        device_free(&device);
-        begin(&memory);
-        return_at = 0;
-        failures = 0;
+        if (!store_write_memory(&memory)) {  // the same request is answered the same, after the next start as well
+            returns_again(&pairings, now(), esp_random());
+            return;
+        }
+        store_forget_pairing(pairing);
         ESP_LOGI(TAG, "paired as %s", id);
+        end_link(RETURN_SOON);
+        esp_restart();
     }
-    else ESP_LOGE(TAG, "the server refused to pair: %s", error);
-    store_forget_pairing();
+    ESP_LOGE(TAG, "the server refused to pair: %s", error);
+    store_forget_pairing(pairing);
+}
+
+static void network_is_up(void) {
+    // Everything in the building got its power back at the same moment, or its access point. A device that restarted
+    // itself did so alone.
+    static bool was_up;
+    bool is_alone = !was_up && esp_reset_reason() == ESP_RST_SW;
+    returns_with_network(&links, is_alone ? 0 : (uint32_t)device.reconnect_seconds, now(), esp_random());
+    has_wlan = was_up = true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -237,8 +243,7 @@ static void act_on(const event_t *event) {
     bool is_of_this_link = link_exists && event->link == link_number;
     switch (event->type) {
         case EVENT_WLAN_UP:
-            has_wlan = true;
-            if (return_at != NEVER) return_at = now();
+            network_is_up();
             break;
         case EVENT_WLAN_DOWN:
             has_wlan = false;
@@ -246,7 +251,7 @@ static void act_on(const event_t *event) {
             break;
         case EVENT_SETTINGS:
             store_read_server(server);
-            pair_at = 0;
+            pairings = (returns_t){0};
             break;
         case EVENT_LINK_OPEN:
             if (!is_of_this_link) break;
@@ -259,6 +264,7 @@ static void act_on(const event_t *event) {
             break;
         case EVENT_LINK_ENDED:
             if (!is_of_this_link) break;
+            if (event->close_status == 1009) readings_less();
             end_link(is_open ? returning_after_close(event->close_status) : returning_after_status(event->value));
             break;
         case EVENT_LIGHT_DONE:
@@ -291,8 +297,9 @@ static void measure(void) {
 static void keep_link(void) {
     store_pairing_t pairing;
     if (!has_wlan || server[0] == 0) return;
-    if (now() >= pair_at && store_read_pairing(&pairing)) pair(&pairing);
-    if (!link_exists && device.memory.id[0] != 0 && now() >= return_at) {
+    // Firmware on trial may have to give way to the old one, which would not know the new credential.
+    if (!is_trial && returns_now(&pairings, now()) && store_read_pairing(&pairing)) pair(&pairing);
+    if (!link_exists && device.memory.id[0] != 0 && returns_now(&links, now())) {
         link_exists = true;
         if (!link_open(++link_number, server, &device.memory)) end_link(RETURN_SOON);
     }
@@ -305,7 +312,7 @@ static void speak(void) {
         report_at = now() + device.report_seconds * SECOND * 3 / 4;  // at least this often
         set_status();
     }
-    if (!device_calls(&device)) {
+    if (!device_calls(&device) && returns_now(&calls, now())) {
         cJSON *readings = readings_next();
         if (readings != NULL) device_call(&device, "telemetry.ingest", readings);
     }

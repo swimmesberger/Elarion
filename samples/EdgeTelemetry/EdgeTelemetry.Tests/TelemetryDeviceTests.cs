@@ -8,6 +8,8 @@ using AwesomeAssertions;
 using EdgeTelemetry.Api.Modules.Telemetry;
 using EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 using Elarion.Devices.Client;
+using Elarion.Sql;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace EdgeTelemetry.Tests;
@@ -76,6 +78,58 @@ public sealed class TelemetryDeviceTests(TelemetryHost host) {
         }
         catch (OperationCanceledException) {
         }
+    }
+
+    // How long a device may be silent is Elarion's to watch; the sample says how long.
+    [Fact]
+    public async Task TheKind_IsOfflineAfterAQuarterOfAnHour_AndKnowsIdentify() {
+        using var client = await StartAsync();
+
+        var kinds = await JsonOf(await RpcAsync(client, "devices.kinds", new JsonObject()));
+
+        var kind = kinds["kinds"]!.AsArray().Should().ContainSingle().Subject!;
+        kind["name"]!.GetValue<string>().Should().Be(EdgeSensor.Name);
+        kind["offlineAfter"]!.GetValue<string>().Should().Be("00:15:00");
+        kind["isConfigured"]!.GetValue<bool>().Should().BeTrue();
+        kind["commands"]!.AsArray().Select(name => name!.GetValue<string>()).Should().Equal("identify");
+    }
+
+    // The device is created first, and the row of the application fails after it: neither may stay.
+    [Fact]
+    public async Task ARegistrationThatFailsHalfway_LeavesNoDevice() {
+        using var client = await StartAsync();
+        await InsertInstallationAsync("edge-orphan");
+
+        using var response = await client.PostAsJsonAsync("/devices",
+            new RegisterDevice.Command { DeviceId = "edge-orphan", Name = "Second", Place = "Roof" },
+            TelemetryHost.Json<RegisterDevice.Command>(), Ct);
+
+        response.IsSuccessStatusCode.Should().BeFalse();
+        using var device = await RpcAsync(client, "devices.get", new JsonObject { ["id"] = "edge-orphan" });
+        device.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    // The row of the application is written first, and telling the device fails after it: the row keeps what it had.
+    [Fact]
+    public async Task AnIntervalThatNoDeviceCanBeTold_IsNotStored() {
+        using var client = await StartAsync();
+        var before = await InsertInstallationAsync("edge-orphan");
+
+        using var response = await client.PostAsJsonAsync("/devices/change",
+            new ChangeInstallation.Command {
+                DeviceId = before.DeviceId, Place = "Roof", Mount = Mount.Outdoor, IntervalSeconds = 5, Version = 1
+            }, TelemetryHost.Json<ChangeInstallation.Command>(), Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.GetFromJsonAsync("/devices/edge-orphan", TelemetryHost.Json<InstallationRow>(), Ct)).Should().Be(before);
+    }
+
+    // An installation whose device does not exist, which no operation leaves behind.
+    private async Task<InstallationRow> InsertInstallationAsync(string deviceId) {
+        await using var scope = host.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<ISqlSession>().InsertAsync(new InstallationRow {
+            DeviceId = deviceId, Place = "Cellar", Mount = Mount.Indoor, IntervalSeconds = 60, Version = 1
+        }, Ct);
     }
 
     [Fact]

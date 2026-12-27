@@ -76,7 +76,6 @@ typedef struct {
     device_memory_t memory;
     int report_seconds;     // report at least this often
     int reconnect_seconds;  // after a lost link wait a random time up to this long
-    int max_message_bytes;
 
     // The rest belongs to device.c.
     device_facts_t facts;
