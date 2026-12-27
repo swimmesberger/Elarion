@@ -233,7 +233,7 @@ _Avoid_: liveness (whether the process runs at all), readiness probe, status pag
 
 **Database probe**:
 The one question whether the host's database answers (`IDatabaseProbe`), behind the health and the wait at the start. Its
-answer says whether a failure may pass.
+answer says whether a failure may pass. The wait asks before the migrations ran, so what they create is not missing.
 _Avoid_: ping, connection test, health check (ASP.NET Core's, of which it is one)
 
 **Consuming application**:
