@@ -73,13 +73,14 @@ public static class ElarionHttpResults {
     /// </summary>
     /// <remarks>
     /// The response carries <c>X-Content-Type-Options: nosniff</c>, like every file response of the framework: the
-    /// browser takes the declared content type and never sniffs the bytes into a type it renders.
+    /// browser takes the declared content type and never sniffs the bytes into a type it renders. It carries the file's
+    /// <see cref="ElarionFile.CacheControl"/> when one is set.
     /// </remarks>
     public static IResult ToFileResult(Result<ElarionFile> result) {
         if (!result.IsSuccess) return ToProblem(result.Error);
 
         var file = result.Value;
-        return new ElarionFileHttpResult(TypedResults.Bytes(file.Bytes, file.ContentType, file.FileName));
+        return new ElarionFileHttpResult(TypedResults.Bytes(file.Bytes, file.ContentType, file.FileName), file.CacheControl);
     }
 
     /// <summary>

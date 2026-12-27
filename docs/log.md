@@ -1,5 +1,12 @@
 # Update log
 
+## 2026-12-27
+
+* **Update**: approved [spec 0136](../specs/0136-typst-diagnostics.md) and accepted [ADR-0284](decisions/0284-typst-diagnostics-are-read-from-its-output.md)
+* **Creation**: [ADR-0284](decisions/0284-typst-diagnostics-are-read-from-its-output.md) (proposed) and spec 0136, for Typst's errors as data and the reasons a PDF standard refuses content; the ADR also records why page count and joining stay out of `Elarion.Typst`
+* **Update**: approved [spec 0135](../specs/0135-cache-header-of-a-small-file.md) and accepted [ADR-0285](decisions/0285-a-small-file-states-how-it-may-be-cached.md)
+* **Creation**: the draft [spec 0135](../specs/0135-cache-header-of-a-small-file.md) and the proposed [ADR-0285](decisions/0285-a-small-file-states-how-it-may-be-cached.md): `ElarionFile` states its `Cache-Control`, because a host had to find the generated endpoint of a personal document by its name to set it; built, waiting for approval. The published page [HTTP endpoints](capabilities/transports/http-endpoints.mdx) describes it
+
 ## 2026-12-26
 
 * **Update**: point 8 of [ADR-0263](decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md) is settled: the claim of a queue is one statement, so the internal batch helper is gone
@@ -13,6 +20,7 @@
 * **Update**: [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) records what moving the jobs onto the queue answered, with the measured rates; the published pages of jobs, configuration and telemetry describe jobs as messages of a queue
 * **Update**: [ADR-0073](decisions/0073-leased-work-rows.md) and [ADR-0132](decisions/0132-a-request-brings-a-leased-work-rows-next-run-forward.md) are superseded by [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md): a queue replaces leased work rows, so [Concurrency](concurrency.md), [Consolidation](consolidation.md) and [Durable work](durable-work.md) point to it
 * **Update**: a workflow run is a row of its own that goes on by a message of a queue: [ADR-0241](decisions/0241-a-workflow-run-is-a-job-that-replays-its-recorded-steps.md) is amended by [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), and [Durable work](durable-work.md) follows
+* **Update**: [ADR-0272](decisions/0272-a-host-asks-its-database-before-it-starts-and-for-its-health.md) and [spec 0116](../specs/0116-health-and-a-late-database.md) say that the wait at the start asks before the migrations ran, and as the login on a host that runs as one module: the first version took the role the migrations create for a refusal, so such a host could not start on an empty database
 * **Update**: approved [spec 0112](../specs/0112-shared-ui-components.md), [spec 0114](../specs/0114-tones-messages-times-and-facts.md) and [spec 0115](../specs/0115-gates-bulk-actions-and-notifications.md), and accepted [ADR-0271](decisions/0271-what-two-consumers-build-enters-the-styled-ui-package.md), on which spec 0114 rests; [ADR-0112](decisions/0112-elarion-ships-ui-components.md) names it as the decision that amends it
 * **Creation**: the draft [spec 0115](../specs/0115-gates-bulk-actions-and-notifications.md) with its plan: buttons and table actions that say why they are closed, bulk actions, notifications for the shell contract, the states of a query and secrets. Built, waiting for approval; the published page [UI packages](concepts/frontend-modules/ui-packages.mdx) describes them, and the Billing sample shows its notifications with them
 * **Creation**: the draft [spec 0114](../specs/0114-tones-messages-times-and-facts.md) with its plan and the proposed [ADR-0271](decisions/0271-what-two-consumers-build-enters-the-styled-ui-package.md): two tones, alerts, relative times, facts and progress join the styled UI package. The rule of ADR-0112 kept generic parts out that applications and the Jobs pages wrote again, so what two consumers build may enter; built, waiting for approval. The published page [UI packages](concepts/frontend-modules/ui-packages.mdx) describes them

@@ -76,6 +76,10 @@ minor releases may include breaking changes.
 - **A job bound to a role** (`Elarion.Jobs`, `Elarion.Abstractions`, spec 0104, ADR-0232). `JobOptions.Role` names the
   role whose holder alone runs the job (`IRoleLease`). While nobody holds the role, the job waits without using up an
   attempt and without holding up another job; `JobInfo.Role` tells it.
+- **A cache header on `ElarionFile`** (`Elarion.Abstractions`, `Elarion.AspNetCore`, spec 0135, ADR-0285): `CacheControl`, as on
+  `ElarionStreamedFile`, so a handler says `private, no-store` for a file that is one person's own and the host sets no header
+  for it. `ElarionFile` is a record now: `await pdf.ToElarionFileAsync(name, ct) with { CacheControl = "private, no-store" }`.
+  The JSON envelope has a `cacheControl` when it is set, so a cached or replayed file keeps it.
 - **A copy button, a segmented control and a field without a form** (`@swimmesberger/elarion-ui`,
   `@swimmesberger/elarion-ui-headless`, spec 0112). `CopyButton` copies a text, shows whether it worked and tells a screen
   reader, also on a page under plain `http` and in a dialog there; `copyText` does it for a control of your own.
@@ -1883,6 +1887,11 @@ minor releases may include breaking changes.
   2,662. Limits, keys, pauses and holds stay exact. A due job with a key can start one claim after jobs without one that are
   due later, and a job whose enqueue committed late can start up to a second later. SQLite is unchanged. What to do:
   nothing; give jobs with a key a queue of their own where many starts per second matter.
+- **Breaking: Typst's errors and warnings are data** (`Elarion.Typst`, spec 0136, ADR-0284). `TypstCompilationException.Diagnostics`
+  and `TypstPackageNotFoundException.Diagnostics` were a text and are now a list of `TypstDiagnostic` with the message, the
+  place, the hints and, when a PDF standard refuses the content, a `Violation`: a character no font has, a CMYK color,
+  transparency, an embedded PDF. The text is in the new `Output`; write `exception.Output` where you logged or searched
+  `Diagnostics`. `TypstPdf.Warnings` is such a list too, empty instead of `null`. The exceptions' constructors take both.
 - **`Labels` has `formatRelativeTime`** (`@swimmesberger/elarion-ui-headless`, spec 0114) **[BREAKING]**. What users must do:
   nothing with `createLabels`; an application that implements the interface itself adds the method. `ErrorState` now shows
   nothing for `undefined` and `null`, and the messages of a `CommandForm` that belong to no field show in an `Alert`.
@@ -1908,7 +1917,8 @@ minor releases may include breaking changes.
   asks before any other hosted service starts, once a second and for one minute at most, and only while the failure may
   pass; a wrong password ends the start at once. `elarion.WaitForDatabase(limit)` sets another limit. A host that started
   and served without its database now fails its start after a minute: call `elarion.WaitForDatabase(TimeSpan.Zero)`. An
-  application's own wait can go.
+  application's own wait can go. A host that runs as one module (`UseModuleRoles(roles => roles.RunAs = "…")`) asks as its
+  login, because the migrations create the module's role only afterwards.
 - **The pages of the web UI carry a content security policy** (`Elarion.AspNetCore.WebUi`, spec 0117, ADR-0273)
   **[BREAKING]**. A page runs and loads only what the application serves, and no other site can frame it. A page that calls
   another origin, loads images or fonts from one, or is framed on purpose needs that source in
