@@ -38,6 +38,16 @@ public interface IClientConnectionSink {
     ClientConnection Connection => ConnectionState.Current;
 
     /// <summary>
+    /// When the server last had a sign of the client (ADR-0270): the connection's beginning, its last inbound message, or,
+    /// where the adapter ends a connection whose client leaves its pings unanswered, the latest time such an answer proves.
+    /// </summary>
+    /// <remarks>
+    /// An open connection alone proves nothing: a client whose power was cut leaves it open for a long time. An adapter that
+    /// cannot tell answers the last inbound message.
+    /// </remarks>
+    DateTimeOffset LastHeardAt { get; }
+
+    /// <summary>
     /// Pushes <paramref name="payload"/> to the client as <paramref name="name"/>, fire-and-forget:
     /// <b>at-most-once</b>, no acknowledgement, no redelivery. If the client is gone the send may surface
     /// <see cref="ClientConnectionClosedException"/> or complete as a no-op, depending on when the adapter

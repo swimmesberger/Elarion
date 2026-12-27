@@ -290,6 +290,8 @@ public sealed class ConnectionScopedDispatchTests {
             throw new NotSupportedException();
         }
 
+        public DateTimeOffset LastHeardAt => default;
+
         public ClientConnectionState ConnectionState { get; } = new(connection);
 
         public ClientConnection Connection => ConnectionState.Current;
@@ -311,6 +313,8 @@ public sealed class ConnectionScopedDispatchTests {
             ClientConnectionCloseReason reason = ClientConnectionCloseReason.Requested, CancellationToken ct = default) {
             throw new NotSupportedException();
         }
+
+        public DateTimeOffset LastHeardAt => default;
 
         public ClientConnectionState ConnectionState { get; } = new(connection);
 

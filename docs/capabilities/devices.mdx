@@ -1,11 +1,13 @@
 ---
 title: Devices
-description: A row for each piece of your own hardware, paired with a code in the same transaction as your data, blocked or retired by an operator, and signed in with a token or a key.
+description: A row for each piece of your own hardware, paired with a code in the same transaction as your data, signed in with a token or a key, with what it last reported, whether it is still there, and its history.
 ---
 
 A **device** is a piece of your own hardware: a valve, a scale, a reader. `Elarion.Devices` knows each one as a row with
 an id, a kind, a name and a state, pairs it with a short code a person types, and checks its credential
 ([ADR-0269](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md)).
+It keeps what the device last said about itself, says when it has gone silent, and has a history of what happened to it
+([ADR-0270](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0270-a-silent-device-is-marked-offline-once.md)).
 What the device is for stays yours: its place, its schedule and its readings are rows of your own that refer to its id.
 
 Configuration, commands, an operator's page and firmware updates are not part of it today.
@@ -20,8 +22,8 @@ builder.Services.AddElarionPostgreSqlDevices();
 
 `IDevices` is a scoped service. It works on the request's SQL session, with or without EF Core, so whatever it writes is
 part of your unit of work: the device, its code and your own row commit together or not at all. Without a unit of work each
-call commits when it returns. The tables are `elarion_devices`, `elarion_device_pairing_codes` and `elarion_device_keys`.
-SQLite is refused.
+call commits when it returns. The tables are `elarion_devices`, `elarion_device_pairing_codes`, `elarion_device_keys`,
+`elarion_device_status` and `elarion_device_history`. SQLite is refused.
 
 Tests can use `AddElarionInMemoryDevices()`, which has the same rules and no unit of work.
 
@@ -51,7 +53,7 @@ public sealed class AddValve(IDevices devices, ISqlSession db)
 ```
 
 - The **kind** says what sort of device it is, in your words: 1 to 64 lowercase letters, digits, `-` and `.`, starting with a
-  letter.
+  letter. Any name works; [declaring it](#declare-a-kind) gives its status a type and lets Elarion notice silence.
 - The **id** is made by Elarion, or yours: `Id` takes 1 to 128 letters, digits, `-`, `_` and `:`.
 - A **code** has 8 characters without `0`, `1`, `I`, `L`, `O` and `U`, so it survives being read aloud, and lasts
   10 minutes. It is stored as a hash. A new code for a device ends the earlier one, and `RevokeCodesAsync` ends it without a new one. Expired codes
@@ -123,8 +125,7 @@ A blocked device, or one of another kind, is not adopted. Retiring a device free
 | `Retired` | Final. Its credential is deleted, the row stays. | nothing |
 
 Any other change fails with `device.state`. A change holds for the first request that begins after its commit, on every
-node, because a credential is checked against the row each time. `ListAsync` pages through the devices by kind and state, and
-`RenameAsync` renames one.
+node, because a credential is checked against the row each time. `RenameAsync` renames a device.
 
 ### Open connections end
 
@@ -139,6 +140,132 @@ node holds them. There is nothing to call:
 
 The principal must be the one the device scheme, `HmacChallengeVerifier` or `DevicePrincipal.Create` made, with claims of your
 own added or not. A principal you build yourself is not recognized as a device.
+
+## Declare a kind
+
+```csharp
+[DeviceKind("greenhouse.valve", OfflineAfter = "3m")]
+public sealed class Valve : IDeviceKind<ValveStatus>;
+
+public sealed record ValveStatus(bool Open, double Battery);
+```
+
+The class stands in a [module](/docs/concepts/modules), whose generated registration brings it along. It says two things:
+
+- **What a device of the kind reports** as its status: a type of yours, with JSON metadata generated at build time.
+- **How long it may be silent** before it is offline: a number with `s`, `m`, `h` or `d`, from one minute to 90 days. There
+  is no default, because a sensor that wakes twice a day and a valve on a cable have none in common.
+
+A host sets the limit for any kind, declared or not, and its value wins:
+
+```json
+{ "Elarion": { "Devices": { "Kinds": { "greenhouse.valve": { "OfflineAfter": "10m" } } } } }
+```
+
+## Reports
+
+A device says how it is through an operation of yours, over HTTP or a connection. Everything in a report is optional, and what
+it leaves out stays as it was.
+
+```csharp
+[Operation("valves.report")]
+public sealed class ReportValve(IDevices devices, ICurrentUser user) : IHandler<ReportValve.Command> {
+    public sealed record Command(string Firmware, long UptimeSeconds, string? RestartReason, bool Open, double Battery);
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        var receipt = await devices.ReportAsync(user.GetDeviceId()!, new DeviceReport {
+            SoftwareVersion = command.Firmware,
+            Uptime = TimeSpan.FromSeconds(command.UptimeSeconds),
+            RestartReason = command.RestartReason,
+            Status = new ValveStatus(command.Open, command.Battery)
+        }, ct);
+        return receipt.IsSuccess ? Result.Success() : receipt.Error;
+    }
+}
+```
+
+- **Versions** (`SoftwareVersion`, `HardwareModel`, `ProtocolVersion`) are properties of `Device` afterwards, and the list
+  filters by the software.
+- The **status** is one JSON object of at most 16 KB and replaces the one before. `GetStatusAsync<ValveStatus>(deviceId)`
+  returns it with the time it was reported. Measurements you want to keep as a series belong into a
+  [time series](/docs/capabilities/time-series) of yours.
+- **`Uptime`** is how long ago the device started. The first report after a new start adds one entry to its history, with
+  `RestartReason`. A device that sleeps, and so starts at each contact, leaves the uptime out.
+- **`Entries`** are things that happened to the device, for its [history](#history).
+
+A report is part of your unit of work: when the handler fails, the earlier status is still there. Only an active device can
+report; for any other the call fails with `device.state`. A text that is too long, or an entry that breaks a limit, fails with
+`device.report_invalid`, and a status that is too large or no object of the declared type with `device.status_invalid`.
+
+## Is it still there?
+
+`Device.LastSeenAt` is when the device last made **contact**, and `Device.Presence` says what follows from it:
+
+| Presence | Means |
+| --- | --- |
+| `Online` | It made contact within its kind's `OfflineAfter`. |
+| `Offline` | It has been silent for longer. |
+| `Unknown` | It is not active, was never heard from since it was paired or unblocked, or its kind has no `OfflineAfter`. |
+
+Each of these is a contact: pairing, a request it signs in for, a report, a message on its
+[connection](/docs/capabilities/connections), and an open WebSocket on an endpoint with
+[`KeepAliveTimeout`](/docs/capabilities/connections/websocket#clients-that-do-not-read-or-are-gone). An open connection alone
+is none, because a device without power leaves one behind. A refused credential is none either.
+
+A device that is silent for too long is marked once, by one node, and the application is told:
+
+```csharp
+[Service]
+public sealed class TellTheGardener(IMailer mail) {
+    [ConsumeEvent]
+    public async ValueTask HandleAsync(DeviceWentOffline e, CancellationToken ct) =>
+        await mail.SendAsync($"{e.Name} has been silent since {e.LastSeenAt:t}", ct);
+}
+```
+
+`DeviceCameBack` follows at its next contact and says since when it was offline. Both are
+[integration events](/docs/capabilities/events/consuming-events), published in the transaction that sets or clears the mark
+and consumed in the device's tenant. Without an integration event bus the marks work and nobody is told. Blocking or
+retiring a device publishes neither.
+
+- **Never early, a little late.** Contacts are collected in memory and written about every 25 seconds, so they add no statement
+  to a request. A device is marked between its limit and 90 seconds after it; its return shows within seconds.
+- **An outage of your own alarms nobody.** After a start, and after a time without the database, a node waits the full
+  `OfflineAfter` before it calls a device silent.
+- **Raising a limit** does not clear a mark. The next contact does.
+
+## History
+
+Elarion notes when a device was created, paired, renamed, blocked, unblocked or retired, was refused because its chip is
+another device, restarted, went offline and came back. The entry commits with the change. The device adds its own in a report:
+
+```csharp
+Entries = [new DeviceReportEntry { Kind = "sensor.failed", Message = "no answer on I2C 0x44", Key = "boot-17-3" }]
+```
+
+The kind needs no declaration, so newer firmware can send one the server has never seen. With a **`Key`** the device can send an
+entry again when the answer was lost, and it is stored once. `Data` takes a JSON object of up to 4 KB, and `At` the time by the
+device's clock; the server's time is always there.
+
+A device's reports add at most 100 entries an hour, its restarts included. Beyond that a report still succeeds and says how many
+were dropped, and the history says so once an hour, so a device in a boot loop does not fill the table.
+
+```csharp
+var page = await devices.ListHistoryAsync(deviceId, new DeviceHistoryQuery { Limit = 50 }, ct);   // newest first
+var next = await devices.ListHistoryAsync(deviceId, new DeviceHistoryQuery { Before = page.Next }, ct);
+```
+
+Entries are deleted after 90 days, or after `DeviceOptions.HistoryRetention`. The history is no
+[audit trail](/docs/concepts/auditing): it says what happened to a device, not who did it.
+
+## Find devices
+
+`ListAsync` pages through the devices by kind, state, presence and software version, and `Search` finds a text in the name, the
+id or the hardware id, whatever its case:
+
+```csharp
+var silent = await devices.ListAsync(new DeviceQuery { Presence = DevicePresence.Offline, Search = "north" }, ct);
+```
 
 ## Device tokens
 
@@ -218,7 +345,9 @@ A device belongs to the tenant it was created in. A caller in a tenant sees and 
 without one, such as the device that is being paired, is not limited. On a host with a
 [store per tenant](/docs/capabilities/tenant-stores) the devices live in the catalog, because a device signs in before its tenant is
 known. Each call of `IDevices` is then a transaction of its own. When a pairing handler fails afterwards, the device is
-paired and your rows are not there: the device repeats its request, and the handler writes them then.
+paired and your rows are not there: the device repeats its request, and the handler writes them then. Reports, contacts and
+history are in the catalog too. `DeviceWentOffline` and `DeviceCameBack` reach the consumers of the device's tenant, twice if a
+crash comes between the event and the mark, and not at all for a tenant that is not active or a device without one.
 
 ## Device keys
 
@@ -340,3 +469,9 @@ Earlier versions had `IDevicePairingService` and stored a key per device id. The
 - A device that a node of the earlier version pairs during the rolling deployment is added when it signs in.
 - An id with other characters than those above keeps working with its key. It cannot be paired with a token, which fails with
   `device.id_unsupported`.
+
+## Upgrade from devices without presence
+
+The migration adds two tables and writes no rows. Every device is `Unknown` until its first contact, and none becomes
+offline before it. During a rolling deployment a node of the earlier version notes no contacts, so a device that moves from a new
+node to an old one can be marked offline until the old node is gone; it comes back with its next contact on a new one.

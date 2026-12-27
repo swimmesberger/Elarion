@@ -13,15 +13,23 @@ namespace Elarion.Connections.AspNetCore;
 public sealed class WebSocketClientConnection : IClientConnectionSink {
     private readonly WebSocketConnectionLifetime _lifetime;
     private readonly TimeSpan? _defaultInvokeTimeout;
+    private readonly TimeProvider _timeProvider;
+    private readonly TimeSpan? _silence;
+    private long _heardTicks;
     private IClientConnectionProtocol? _protocol;
 
+    // silence: for how long at most an open connection can have been without its client, the ping interval and the time a
+    // ping may stay unanswered; null when no answer is asked for.
     internal WebSocketClientConnection(
         ClientConnection connection, WebSocketConnectionLifetime lifetime, TimeSpan? defaultInvokeTimeout,
-        string? subprotocol) {
+        string? subprotocol, TimeProvider timeProvider, TimeSpan? silence) {
         ConnectionState = new ClientConnectionState(connection);
         _lifetime = lifetime;
         _defaultInvokeTimeout = defaultInvokeTimeout;
         Subprotocol = subprotocol;
+        _timeProvider = timeProvider;
+        _silence = silence;
+        _heardTicks = connection.ConnectedAt.UtcTicks;
     }
 
     /// <summary>The subprotocol the client and <see cref="ElarionConnectionSocketOptions.Subprotocols"/> agreed on;
@@ -33,6 +41,21 @@ public sealed class WebSocketClientConnection : IClientConnectionSink {
 
     /// <inheritdoc />
     public ClientConnection Connection => ConnectionState.Current;
+
+    /// <inheritdoc />
+    public DateTimeOffset LastHeardAt {
+        get {
+            var heard = Volatile.Read(ref _heardTicks);
+            // Every ping older than this was answered, or the socket would have been aborted.
+            if (_silence is { } silence && !_lifetime.Closing.IsCompleted)
+                heard = Math.Max(heard, _timeProvider.GetUtcNow().UtcTicks - silence.Ticks);
+            return new DateTimeOffset(heard, TimeSpan.Zero);
+        }
+    }
+
+    internal void Heard() {
+        Volatile.Write(ref _heardTicks, _timeProvider.GetUtcNow().UtcTicks);
+    }
 
     internal void AttachProtocol(IClientConnectionProtocol protocol) {
         _protocol = protocol;

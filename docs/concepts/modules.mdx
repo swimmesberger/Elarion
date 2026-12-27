@@ -73,6 +73,7 @@ extra manifest metadata.
 | `AddActors` | The module's [actors](/docs/concepts/actors). |
 | `AddClientEvents` | The module's [client-event](/docs/capabilities/events/client-events) topics. |
 | `AddJsonTypeInfoResolver` | The `JsonSerializerContext` classes that belong to the module, then its generated `{ModuleClass}ElarionJsonMetadata`, then each shared JSON context whose types it reaches ([shared-kernel types](/docs/capabilities/serialization#shared-kernel-types)), each by its `.Default` instance, contributed through `ConfigureElarionJson` — see [serialization](/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types). |
+| `AddDeviceKinds` | The module's [device kinds](/docs/capabilities/devices#declare-a-kind). |
 | `AddSettingDefinitions` | The module's [setting definitions](/docs/concepts/settings#a-modules-settings), `internal` containers included, as one `ModuleSettingDefinitions`. |
 
 The JSON hook is what makes module composition **self-contained**: registering a module brings its

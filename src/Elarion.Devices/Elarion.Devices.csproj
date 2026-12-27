@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Devices for Elarion (ADR-0269, ADR-0054): IDevices keeps a row per device with a kind, a name and a state, issues single-use pairing codes a person can type, pairs a device in the caller's unit of work, repeatably when the answer was lost, replaces a device token with an overlap and imports existing devices; IDeviceCredentials checks a device token (stored as its SHA-256) or gives the key to HmacChallengeVerifier, for connections without TLS; DevicePrincipal says who a device is. In memory for tests; the durable store is Elarion.Devices.PostgreSql.</Description>
+    <Description>Devices for Elarion (ADR-0269, ADR-0054): IDevices keeps a row per device with a kind, a name and a state, issues single-use pairing codes a person can type, pairs a device in the caller's unit of work, repeatably when the answer was lost, replaces a device token with an overlap and imports existing devices, takes what a device reports, keeps its history and marks a silent one offline once (ADR-0270); IDeviceCredentials checks a device token (stored as its SHA-256) or gives the key to HmacChallengeVerifier, for connections without TLS; DevicePrincipal says who a device is. In memory for tests; the durable store is Elarion.Devices.PostgreSql.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 

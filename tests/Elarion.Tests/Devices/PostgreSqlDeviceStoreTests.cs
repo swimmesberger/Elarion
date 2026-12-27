@@ -308,12 +308,19 @@ public sealed class PostgreSqlDeviceStoreTests(PostgreSqlDevicesFixture fixture)
         (await ColumnsAsync("elarion_device_keys")).Should().Be("created_on_utc,device_id,key,protected_key");
         (await ColumnsAsync("elarion_device_pairing_codes")).Should().Be(
             "adopt,code_hash,created_on_utc,device_id,expires_on_utc,paired_device_id,repeat_until,used_token_hash");
+        (await ColumnsAsync("elarion_device_status")).Should().Be(
+            "device_id,hardware_model,last_seen_at,offline_since,protocol_version,restart_reason,software_version,"
+            + "started_at,status,status_at,uptime_at,watched_from");
+        (await ColumnsAsync("elarion_device_history")).Should().Be(
+            "at,data,device_at,device_id,entry_key,id,kind,message,source");
         (await host.ScalarAsync<string>(
             "SELECT string_agg(indexname, ',' ORDER BY indexname COLLATE \"C\") FROM pg_indexes "
             + "WHERE tablename LIKE 'elarion_device%' AND tablename <> 'elarion_devices_schema_history'")).Should().Be(
-            "IX_elarion_device_pairing_codes_device_id,IX_elarion_device_pairing_codes_expires_on_utc,"
+            "IX_elarion_device_history_at,IX_elarion_device_history_device_id_id,"
+            + "IX_elarion_device_pairing_codes_device_id,IX_elarion_device_pairing_codes_expires_on_utc,"
             + "IX_elarion_device_pairing_codes_paired_device_id,IX_elarion_devices_tenant_id_device_id,"
-            + "PK_elarion_device_keys,PK_elarion_device_pairing_codes,PK_elarion_devices,UX_elarion_devices_hardware_id");
+            + "PK_elarion_device_history,PK_elarion_device_keys,PK_elarion_device_pairing_codes,PK_elarion_device_status,"
+            + "PK_elarion_devices,UX_elarion_device_history_entry_key,UX_elarion_devices_hardware_id");
 
         Task<string> ColumnsAsync(string table) {
             return host.ScalarAsync<string>(
@@ -331,6 +338,16 @@ public sealed class PostgreSqlDeviceStoreTests(PostgreSqlDevicesFixture fixture)
         public ValueTask<IReadOnlyList<DeviceEntry>> ListAsync(DeviceQuery query, string? tenant, int limit,
             CancellationToken cancellationToken) {
             return inner.ListAsync(query, tenant, limit, cancellationToken);
+        }
+
+        public ValueTask<(string Json, DateTimeOffset At)?> FindStatusAsync(string deviceId,
+            CancellationToken cancellationToken) {
+            return inner.FindStatusAsync(deviceId, cancellationToken);
+        }
+
+        public ValueTask<IReadOnlyList<DeviceHistoryEntry>> ListHistoryAsync(string deviceId, long? before, int limit,
+            CancellationToken cancellationToken) {
+            return inner.ListHistoryAsync(deviceId, before, limit, cancellationToken);
         }
 
         public async ValueTask<IDeviceWork> BeginAsync(CancellationToken cancellationToken) {
@@ -394,6 +411,22 @@ public sealed class PostgreSqlDeviceStoreTests(PostgreSqlDevicesFixture fixture)
         public ValueTask DeleteKeyAsync(string deviceId, CancellationToken cancellationToken) =>
             Next().DeleteKeyAsync(deviceId, cancellationToken);
 
+        public ValueTask<DeviceStatusEntry> LockStatusAsync(string deviceId, CancellationToken cancellationToken) =>
+            Next().LockStatusAsync(deviceId, cancellationToken);
+
+        public ValueTask PutStatusAsync(DeviceStatusEntry status, string? document, DateTimeOffset now,
+            CancellationToken cancellationToken) => Next().PutStatusAsync(status, document, now, cancellationToken);
+
+        public ValueTask<IReadOnlySet<string>> FindHistoryKeysAsync(string deviceId, IReadOnlyCollection<string> keys,
+            CancellationToken cancellationToken) => Next().FindHistoryKeysAsync(deviceId, keys, cancellationToken);
+
+        public ValueTask<IReadOnlyList<(DeviceHistorySource Source, string Kind)>> ListRecentHistoryAsync(string deviceId,
+            DateTimeOffset since, int limit, CancellationToken cancellationToken) =>
+            Next().ListRecentHistoryAsync(deviceId, since, limit, cancellationToken);
+
+        public ValueTask AddHistoryAsync(IReadOnlyCollection<DeviceHistoryDraft> entries,
+            CancellationToken cancellationToken) => Next().AddHistoryAsync(entries, cancellationToken);
+
         public ValueTask CommitAsync(CancellationToken cancellationToken) => Next().CommitAsync(cancellationToken);
 
         public ValueTask DisposeAsync() => inner.DisposeAsync();
@@ -450,5 +483,6 @@ public sealed class PostgreSqlDevicesFixture : PostgreSqlStoreFixture {
         services.AddElarionTenantScoping();
         services.AddElarionPostgreSqlDevices(static options => options.AllowDeviceKeys = true);
         services.AddSingleton(_protector);
+        DeviceKindsUnderTest.Add(services);
     }
 }

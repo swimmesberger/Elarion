@@ -21,7 +21,9 @@ slice of section 9 a spec before code is written. Slices 1 and 2 are built, noth
 [ADR-0268](decisions/0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md), and
 [spec 0111](../specs/0111-device-identity.md) with
 [ADR-0269](decisions/0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md). Where they say more than sections 3 and
-4, they win, and [the published page](capabilities/devices.mdx) says how devices are used today.
+4, they win, and [the published page](capabilities/devices.mdx) says how devices are used today. Slice 3 is specified:
+[spec 0120](../specs/0120-device-registry.md) with
+[ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md).
 
 **In one paragraph.** A **device** is a row in the application's PostgreSQL with a kind, a credential and a state. The
 application declares the **device kind** in C#: the type of its configuration, of the status it reports, and of its
@@ -32,7 +34,7 @@ and update devices, as `Elarion.Jobs` does for jobs.
 
 ```csharp
 [DeviceKind("greenhouse.valve", OfflineAfter = "3m")]
-public sealed class Valve : IDeviceKind<ValveConfig, ValveStatus>;
+public sealed class Valve : IDeviceKind<ValveStatus>, IConfiguredBy<ValveConfig>;
 
 [DeviceCommand("valve.open", Expires = "2m")]
 public sealed record OpenValve(int Seconds) : IDeviceCommand<Valve, OpenValveResult>;
@@ -165,11 +167,13 @@ facts every device has as columns: software version, hardware model, protocol ve
 restart. The newest status is kept, not a series: measurements are the application's tables
 ([time series](capabilities/time-series.mdx)).
 
-**Presence is computed, not stored.** `last_seen_at` is written at most every 30 seconds per device: 1,000 devices cost
-about 33 small updates per second at worst. A device is offline when it was not heard from for the kind's
-`OfflineAfter`. One scheduled job per minute finds the devices that crossed the line and publishes `DeviceWentOffline`,
-once per silence; the next contact publishes `DeviceCameBack`. A closed link alone says nothing, because a WLAN drops
-for a second all the time. This keeps ADR-0053's rule that there is no presence store.
+**Presence is a mark that is set once.** The last contact is written at most every 30 seconds per device, in batches. A
+device is offline when it was not heard from for the kind's `OfflineAfter`; the node that notices marks its row and publishes
+`DeviceWentOffline` in the same transaction, and the next contact clears the mark and publishes `DeviceCameBack`. This page
+first had presence computed at each read. That would call the whole fleet dead after an outage of the server, so a node
+judges only after it could listen that long itself ([ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md)). A
+closed link alone says nothing, because a WLAN drops for a second all the time. ADR-0053's rule that there is no directory of
+connections holds.
 
 **Configuration has a version, and the application keeps the content.** Elarion stores two numbers per device: the
 version wanted and the version applied, with the error if applying failed. The application answers the content when it is

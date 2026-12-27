@@ -13,6 +13,7 @@ internal sealed class PostgreSqlDeviceStore(
     ISqlCatalogSession session,
     ISqlCatalogDatabase database,
     DeviceKeyCiphers ciphers,
+    DeviceKinds kinds,
     DeviceChangeNotice notice,
     ILogger<PostgreSqlDeviceStore> logger) : IDeviceStore {
     /// <summary>The text of the lock on one hardware id of one tenant.</summary>
@@ -31,12 +32,58 @@ internal sealed class PostgreSqlDeviceStore(
     public async ValueTask<IReadOnlyList<DeviceEntry>> ListAsync(DeviceQuery query, string? tenant, int limit,
         CancellationToken cancellationToken) {
         var where = new SqlWhere();
-        if (tenant is not null) where.And($"tenant_id = {tenant}");
-        if (query.Kind is { } kind) where.And($"kind = {kind}");
-        if (query.State is { } state) where.And($"state = {(short)state}");
-        if (query.After is { } after) where.And($"device_id > {after}");
-        var rows = await session.QueryAsync<DeviceRow>(
-                $"{DeviceRow.Select} {where} ORDER BY device_id LIMIT {limit}", cancellationToken)
+        if (tenant is not null) where.And($"d.tenant_id = {tenant}");
+        if (query.Kind is { } kind) where.And($"d.kind = {kind}");
+        if (query.State is { } state) where.And($"d.state = {(short)state}");
+        if (query.After is { } after) where.And($"d.device_id > {after}");
+        if (query.SoftwareVersion is { } version) where.And($"s.software_version = {version}");
+        if (query.Search is { } search) {
+            var pattern = $"%{search.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal)
+                .Replace("_", "\\_", StringComparison.Ordinal)}%";
+            where.And($"(d.name ILIKE {pattern} OR d.device_id ILIKE {pattern} OR d.hardware_id ILIKE {pattern})");
+        }
+
+        if (query.Presence is { } presence) {
+            // The words of DeviceKinds.PresenceOf.
+            var judged = SqlArray.Of(kinds.LimitedKinds);
+            where.And(presence switch {
+                DevicePresence.Offline => new SqlStatement(
+                    $"d.state = 1 AND d.kind = ANY({judged}) AND s.offline_since IS NOT NULL"),
+                DevicePresence.Online => new SqlStatement(
+                    $"""
+                     d.state = 1 AND d.kind = ANY({judged}) AND s.offline_since IS NULL AND s.last_seen_at IS NOT NULL
+                     AND (s.watched_from IS NULL OR s.last_seen_at >= s.watched_from)
+                     """),
+                _ => new SqlStatement(
+                    $"""
+                     (d.state <> 1 OR d.kind <> ALL({judged}) OR (s.offline_since IS NULL
+                      AND (s.last_seen_at IS NULL OR s.last_seen_at < s.watched_from)))
+                     """)
+            });
+        }
+
+        var rows = await session.QueryAsync<DeviceView>(
+                $"{DeviceView.Joined} {where} ORDER BY d.device_id LIMIT {limit}", cancellationToken)
+            .ConfigureAwait(false);
+        return rows.Select(static row => row.ToEntry()).ToArray();
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<(string Json, DateTimeOffset At)?> FindStatusAsync(string deviceId,
+        CancellationToken cancellationToken) {
+        var row = await session.QueryFirstOrDefaultAsync<DeviceStatusDocumentRow>(
+                $"{DeviceStatusDocumentRow.Select} WHERE device_id = {deviceId} AND status IS NOT NULL", cancellationToken)
+            .ConfigureAwait(false);
+        return row is null ? null : (row.Status, row.StatusAt);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<DeviceHistoryEntry>> ListHistoryAsync(string deviceId, long? before, int limit,
+        CancellationToken cancellationToken) {
+        var end = before ?? long.MaxValue;
+        var rows = await session.QueryAsync<DeviceHistoryRow>(
+                $"{DeviceHistoryRow.Select} WHERE device_id = {deviceId} AND id < {end} ORDER BY id DESC LIMIT {limit}",
+                cancellationToken)
             .ConfigureAwait(false);
         return rows.Select(static row => row.ToEntry()).ToArray();
     }
@@ -56,13 +103,19 @@ internal sealed class PostgreSqlDeviceStore(
             await using var transaction = await database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
             // The caller's own unit of work may have locked the device, and it waits for this call.
             await transaction.ExecuteAsync($"SET LOCAL lock_timeout = '1s'", cancellationToken).ConfigureAwait(false);
-            await transaction.ExecuteAsync(
+            var marked = await transaction.ExecuteAsync(
                     $"""
                      UPDATE {DeviceRow.Table} SET refused_at = {at}, refused_for = {knownDeviceId}
                      WHERE device_id = {deviceId}
                      """,
                     cancellationToken)
                 .ConfigureAwait(false);
+            if (marked > 0)
+                await DeviceHistoryRows.AddAsync(transaction, [
+                    new DeviceHistoryDraft {
+                        DeviceId = deviceId, Kind = DeviceHistoryKinds.Refused, At = at, Message = knownDeviceId
+                    }
+                ], cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested) {
@@ -74,7 +127,8 @@ internal sealed class PostgreSqlDeviceStore(
 
     private static async ValueTask<DeviceEntry?> FindAsync(ISqlStatementSession on, string deviceId,
         CancellationToken cancellationToken) {
-        return (await on.FindAsync(DeviceRow.ByKey(deviceId), cancellationToken).ConfigureAwait(false))?.ToEntry();
+        return (await on.QueryFirstOrDefaultAsync<DeviceView>(
+            $"{DeviceView.Joined} WHERE d.device_id = {deviceId}", cancellationToken).ConfigureAwait(false))?.ToEntry();
     }
 
     private sealed class Work(ISqlStatementSession on, ISqlTransaction? own, DeviceKeyCiphers ciphers,
@@ -215,6 +269,65 @@ internal sealed class PostgreSqlDeviceStore(
         }
 
         /// <inheritdoc />
+        public async ValueTask<DeviceStatusEntry> LockStatusAsync(string deviceId, CancellationToken cancellationToken) {
+            // Without a row nothing needs a lock: whoever adds one first locks the device, which this work has locked.
+            var row = await on.FindAsync(DeviceStatusRow.ByKey(deviceId), RowLockMode.Update, cancellationToken)
+                .ConfigureAwait(false);
+            return row?.ToEntry() ?? new DeviceStatusEntry { DeviceId = deviceId };
+        }
+
+        /// <inheritdoc />
+        public async ValueTask PutStatusAsync(DeviceStatusEntry status, string? document, DateTimeOffset now,
+            CancellationToken cancellationToken) {
+            DateTimeOffset? at = document is null ? null : now;
+            await on.ExecuteAsync(
+                    $"""
+                     INSERT INTO {DeviceStatusRow.Table} AS s (device_id, last_seen_at, watched_from, offline_since,
+                         software_version, hardware_model, protocol_version, started_at, restart_reason, uptime_at, status,
+                         status_at)
+                     VALUES ({status.DeviceId}, {status.LastSeenAt}, {status.WatchedFrom}, {status.OfflineSince},
+                         {status.SoftwareVersion}, {status.HardwareModel}, {status.ProtocolVersion}, {status.StartedAt},
+                         {status.RestartReason}, {status.UptimeAt}, {document}::json, {at})
+                     ON CONFLICT (device_id) DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at,
+                         watched_from = EXCLUDED.watched_from, offline_since = EXCLUDED.offline_since,
+                         software_version = EXCLUDED.software_version, hardware_model = EXCLUDED.hardware_model,
+                         protocol_version = EXCLUDED.protocol_version, started_at = EXCLUDED.started_at,
+                         restart_reason = EXCLUDED.restart_reason, uptime_at = EXCLUDED.uptime_at,
+                         status = COALESCE(EXCLUDED.status, s.status), status_at = COALESCE(EXCLUDED.status_at, s.status_at)
+                     """,
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public async ValueTask<IReadOnlySet<string>> FindHistoryKeysAsync(string deviceId,
+            IReadOnlyCollection<string> keys, CancellationToken cancellationToken) {
+            return (await on.QueryValuesAsync<string>(
+                    $"""
+                     SELECT entry_key FROM {DeviceHistoryRow.Table}
+                     WHERE device_id = {deviceId} AND entry_key = ANY({SqlArray.Of(keys)})
+                     """,
+                    cancellationToken).ConfigureAwait(false))
+                .ToHashSet(StringComparer.Ordinal);
+        }
+
+        /// <inheritdoc />
+        public async ValueTask<IReadOnlyList<(DeviceHistorySource Source, string Kind)>> ListRecentHistoryAsync(
+            string deviceId, DateTimeOffset since, int limit, CancellationToken cancellationToken) {
+            var rows = await on.QueryAsync<DeviceHistoryRow>(
+                    $"{DeviceHistoryRow.Select} WHERE device_id = {deviceId} ORDER BY id DESC LIMIT {limit}", cancellationToken)
+                .ConfigureAwait(false);
+            return rows.Where(row => row.At > since)
+                .Select(static row => ((DeviceHistorySource)row.Source, row.Kind)).ToArray();
+        }
+
+        /// <inheritdoc />
+        public ValueTask AddHistoryAsync(IReadOnlyCollection<DeviceHistoryDraft> entries,
+            CancellationToken cancellationToken) {
+            return DeviceHistoryRows.AddAsync(on, entries, cancellationToken);
+        }
+
+        /// <inheritdoc />
         public async ValueTask CommitAsync(CancellationToken cancellationToken) {
             if (own is null) return;
             await own.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -227,9 +340,10 @@ internal sealed class PostgreSqlDeviceStore(
             return own?.DisposeAsync() ?? ValueTask.CompletedTask;
         }
 
-        private Task<List<DeviceRow>> LockRowsAsync(string[] ids, CancellationToken cancellationToken) {
-            return on.QueryAsync<DeviceRow>(
-                $"{DeviceRow.Select} WHERE device_id = ANY({SqlArray.Of(ids)}) ORDER BY device_id FOR UPDATE", cancellationToken);
+        private Task<List<DeviceView>> LockRowsAsync(string[] ids, CancellationToken cancellationToken) {
+            return on.QueryAsync<DeviceView>(
+                $"{DeviceView.Joined} WHERE d.device_id = ANY({SqlArray.Of(ids)}) ORDER BY d.device_id FOR UPDATE OF d",
+                cancellationToken);
         }
     }
 }

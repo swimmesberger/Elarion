@@ -6,9 +6,11 @@ using Elarion.Abstractions.MultiTenancy;
 namespace Elarion.Devices;
 
 /// <summary>The rules of <see cref="IDevices"/>, over the rows of an <see cref="IDeviceStore"/>.</summary>
-internal sealed class DeviceService(
+internal sealed partial class DeviceService(
     IDeviceStore store,
     DeviceOptions options,
+    DeviceKinds kinds,
+    DeviceContacts contacts,
     TimeProvider timeProvider,
     IServiceProvider services) : IDevices {
     // Two codes with one hash need the same code twice, so a few attempts are a formality.
@@ -38,15 +40,17 @@ internal sealed class DeviceService(
         };
         await using var work = await store.BeginAsync(cancellationToken).ConfigureAwait(false);
         if (!await work.InsertAsync(device, cancellationToken).ConfigureAwait(false)) return DeviceErrors.IdTaken;
+        await NoteAsync(work, device.Id, DeviceHistoryKinds.Created, device.CreatedAt, null, cancellationToken)
+            .ConfigureAwait(false);
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return device.ToDevice();
+        return device.ToDevice(kinds);
     }
 
     /// <inheritdoc />
     public async ValueTask<Device?> FindAsync(string deviceId, CancellationToken cancellationToken = default) {
         ArgumentException.ThrowIfNullOrEmpty(deviceId);
         var device = await store.FindAsync(deviceId, cancellationToken).ConfigureAwait(false);
-        return device is not null && IsCallers(device) ? device.ToDevice() : null;
+        return device is not null && IsCallers(device) ? device.ToDevice(kinds) : null;
     }
 
     /// <inheritdoc />
@@ -58,7 +62,7 @@ internal sealed class DeviceService(
         // One more than asked for says whether there is a next page.
         var devices = await store.ListAsync(query, CallersTenant(), query.Limit + 1, cancellationToken)
             .ConfigureAwait(false);
-        var items = devices.Take(query.Limit).Select(static device => device.ToDevice()).ToArray();
+        var items = devices.Take(query.Limit).Select(device => device.ToDevice(kinds)).ToArray();
         return new DevicePage { Items = items, Next = devices.Count > query.Limit ? items[^1].Id : null };
     }
 
@@ -66,7 +70,7 @@ internal sealed class DeviceService(
     public ValueTask<Result<Device>> RenameAsync(string deviceId, string name,
         CancellationToken cancellationToken = default) {
         return IsName(name)
-            ? ChangeAsync(deviceId, device => device with { Name = name }, cancellationToken)
+            ? ChangeAsync(deviceId, device => device with { Name = name }, DeviceHistoryKinds.Renamed, cancellationToken)
             : ValueTask.FromResult<Result<Device>>(DeviceErrors.NameInvalid);
     }
 
@@ -76,18 +80,18 @@ internal sealed class DeviceService(
         return IsKind(kind)
             ? ChangeAsync(deviceId, device => device.KindAssigned
                 ? DeviceErrors.KindAssigned
-                : device with { Kind = kind, KindAssigned = true }, cancellationToken)
+                : device with { Kind = kind, KindAssigned = true }, null, cancellationToken)
             : ValueTask.FromResult<Result<Device>>(DeviceErrors.KindInvalid);
     }
 
     /// <inheritdoc />
     public ValueTask<Result<Device>> BlockAsync(string deviceId, CancellationToken cancellationToken = default) {
-        return MoveAsync(deviceId, DeviceState.Active, DeviceState.Blocked, cancellationToken);
+        return MoveAsync(deviceId, DeviceState.Active, DeviceState.Blocked, DeviceHistoryKinds.Blocked, cancellationToken);
     }
 
     /// <inheritdoc />
     public ValueTask<Result<Device>> UnblockAsync(string deviceId, CancellationToken cancellationToken = default) {
-        return MoveAsync(deviceId, DeviceState.Blocked, DeviceState.Active, cancellationToken);
+        return MoveAsync(deviceId, DeviceState.Blocked, DeviceState.Active, DeviceHistoryKinds.Unblocked, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -96,14 +100,19 @@ internal sealed class DeviceService(
         await using var work = await store.BeginAsync(cancellationToken).ConfigureAwait(false);
         var device = await LockCallersAsync(work, deviceId, cancellationToken).ConfigureAwait(false);
         if (device is null) return DeviceErrors.NotFound;
-        if (device.State == DeviceState.Retired) return device.ToDevice();
+        if (device.State == DeviceState.Retired) return device.ToDevice(kinds);
 
         device = device with { State = DeviceState.Retired, TokenHash = null, NextTokenHash = null };
         await work.UpdateAsync(device, cancellationToken).ConfigureAwait(false);
         await work.DeleteKeyAsync(deviceId, cancellationToken).ConfigureAwait(false);
-        await work.DeleteCodesAsync(deviceId, null, Now(), cancellationToken).ConfigureAwait(false);
+        var now = Now();
+        await work.DeleteCodesAsync(deviceId, null, now, cancellationToken).ConfigureAwait(false);
+        device = device with {
+            Status = await WatchAsync(work, deviceId, now, null, cancellationToken).ConfigureAwait(false)
+        };
+        await NoteAsync(work, deviceId, DeviceHistoryKinds.Retired, now, null, cancellationToken).ConfigureAwait(false);
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return device.ToDevice();
+        return device.ToDevice(kinds);
     }
 
     /// <inheritdoc />
@@ -193,7 +202,7 @@ internal sealed class DeviceService(
         device = device with { NextTokenHash = hash == device.TokenHash ? null : hash };
         await work.UpdateAsync(device, cancellationToken).ConfigureAwait(false);
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return new DeviceTokenReplacement { Device = device.ToDevice(), Token = made };
+        return new DeviceTokenReplacement { Device = device.ToDevice(kinds), Token = made };
     }
 
     /// <inheritdoc />
@@ -216,24 +225,26 @@ internal sealed class DeviceService(
             HardwareId = device.HardwareId, TokenHash = device.TokenHash, Generation = 1, CreatedAt = now, PairedAt = now
         };
         if (holder is null && await work.InsertAsync(imported, cancellationToken).ConfigureAwait(false)) {
+            await NoteAsync(work, imported.Id, DeviceHistoryKinds.Created, now, null, cancellationToken).ConfigureAwait(false);
             await work.CommitAsync(cancellationToken).ConfigureAwait(false);
-            return imported.ToDevice();
+            return imported.ToDevice(kinds);
         }
 
         var locked = await work.LockAsync([device.Id], cancellationToken).ConfigureAwait(false);
         if (!locked.TryGetValue(device.Id, out var existing)) return DeviceErrors.HardwareKnown;
         if (existing.TenantId != tenant || existing.Kind != device.Kind) return DeviceErrors.IdTaken;
-        if (existing.State != DeviceState.Pending) return existing.ToDevice();
+        if (existing.State != DeviceState.Pending) return existing.ToDevice(kinds);
         if (holder is not null) return DeviceErrors.HardwareKnown;
 
         existing = existing with {
             Name = device.Name, State = DeviceState.Active, HardwareId = device.HardwareId, TokenHash = device.TokenHash,
             Generation = existing.Generation + 1, PairedAt = now, RefusedAt = null, RefusedFor = null
         };
+        await NoteAsync(work, existing.Id, DeviceHistoryKinds.Created, now, null, cancellationToken).ConfigureAwait(false);
         await work.UpdateAsync(existing, cancellationToken).ConfigureAwait(false);
         await work.DeleteCodesAsync(existing.Id, null, now, cancellationToken).ConfigureAwait(false);
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return existing.ToDevice();
+        return existing.ToDevice(kinds);
     }
 
     private async ValueTask<PairingOutcome> PairAsync(DevicePairingRequest request, string codeHash, string? sentHash,
@@ -289,12 +300,14 @@ internal sealed class DeviceService(
 
         // An earlier code of the device could otherwise still be repeated and answer with a token that ended here.
         await work.DeleteCodesAsync(device.Id, codeHash, now, cancellationToken).ConfigureAwait(false);
+        device = device with { Status = await WatchAsync(work, device.Id, now, now, cancellationToken).ConfigureAwait(false) };
+        await NoteAsync(work, device.Id, DeviceHistoryKinds.Paired, now, null, cancellationToken).ConfigureAwait(false);
         await work.UseCodeAsync(code with {
             ExpiresAt = now, PairedDeviceId = device.Id, UsedTokenHash = sentHash, RepeatUntil = code.ExpiresAt
         }, cancellationToken).ConfigureAwait(false);
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new DevicePairing {
-            Device = device.ToDevice(), IssuedForDeviceId = code.DeviceId, Token = madeToken,
+            Device = device.ToDevice(kinds), IssuedForDeviceId = code.DeviceId, Token = madeToken,
             // Without the cast null converts to an empty key instead of none.
             Key = madeKey is null ? (ReadOnlyMemory<byte>?)null : madeKey
         };
@@ -318,7 +331,7 @@ internal sealed class DeviceService(
 
         var device = await work.FindAsync(code.PairedDeviceId!, cancellationToken).ConfigureAwait(false);
         return device is { State: DeviceState.Active } && IsCallers(device)
-            ? new DevicePairing { Device = device.ToDevice(), IssuedForDeviceId = code.DeviceId }
+            ? new DevicePairing { Device = device.ToDevice(kinds), IssuedForDeviceId = code.DeviceId }
             : DeviceErrors.CodeInvalid;
     }
 
@@ -331,15 +344,15 @@ internal sealed class DeviceService(
         return code.Adopt && known.State == DeviceState.Active && known.Kind == issuedFor.Kind;
     }
 
-    private ValueTask<Result<Device>> MoveAsync(string deviceId, DeviceState from, DeviceState to,
+    private ValueTask<Result<Device>> MoveAsync(string deviceId, DeviceState from, DeviceState to, string noted,
         CancellationToken cancellationToken) {
         return ChangeAsync(deviceId, device => device.State == to ? device
             : device.State == from ? device with { State = to }
-            : DeviceErrors.State(device.State), cancellationToken);
+            : DeviceErrors.State(device.State), noted, cancellationToken);
     }
 
     private async ValueTask<Result<Device>> ChangeAsync(string deviceId, Func<DeviceEntry, Result<DeviceEntry>> change,
-        CancellationToken cancellationToken) {
+        string? noted, CancellationToken cancellationToken) {
         ArgumentException.ThrowIfNullOrEmpty(deviceId);
         await using var work = await store.BeginAsync(cancellationToken).ConfigureAwait(false);
         var device = await LockCallersAsync(work, deviceId, cancellationToken).ConfigureAwait(false);
@@ -347,12 +360,36 @@ internal sealed class DeviceService(
 
         var changed = change(device);
         if (!changed.IsSuccess) return changed.Error;
-        if (changed.Value != device) {
-            await work.UpdateAsync(changed.Value, cancellationToken).ConfigureAwait(false);
-            await work.CommitAsync(cancellationToken).ConfigureAwait(false);
-        }
+        if (changed.Value == device) return device.ToDevice(kinds);
 
-        return changed.Value.ToDevice();
+        var now = Now();
+        var result = changed.Value;
+        await work.UpdateAsync(result, cancellationToken).ConfigureAwait(false);
+        // Its time in the old state says nothing about whether it is there now.
+        if (result.State != device.State)
+            result = result with {
+                Status = await WatchAsync(work, deviceId, now, null, cancellationToken).ConfigureAwait(false)
+            };
+        if (noted is not null)
+            await NoteAsync(work, deviceId, noted, now, noted == DeviceHistoryKinds.Renamed ? device.Name : null,
+                cancellationToken).ConfigureAwait(false);
+        await work.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return result.ToDevice(kinds);
+    }
+
+    // Its silence counts from now on, and it is not offline until that was too long.
+    private static async ValueTask<DeviceStatusEntry> WatchAsync(IDeviceWork work, string deviceId, DateTimeOffset now,
+        DateTimeOffset? heard, CancellationToken cancellationToken) {
+        var status = await work.LockStatusAsync(deviceId, cancellationToken).ConfigureAwait(false);
+        status = status with { WatchedFrom = now, OfflineSince = null, LastSeenAt = heard ?? status.LastSeenAt };
+        await work.PutStatusAsync(status, null, now, cancellationToken).ConfigureAwait(false);
+        return status;
+    }
+
+    private static ValueTask NoteAsync(IDeviceWork work, string deviceId, string kind, DateTimeOffset now, string? message,
+        CancellationToken cancellationToken) {
+        return work.AddHistoryAsync([new DeviceHistoryDraft { DeviceId = deviceId, Kind = kind, At = now, Message = message }],
+            cancellationToken);
     }
 
     private async ValueTask<DeviceEntry?> LockCallersAsync(IDeviceWork work, string deviceId,

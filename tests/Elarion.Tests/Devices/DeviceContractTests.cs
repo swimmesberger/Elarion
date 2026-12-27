@@ -192,8 +192,10 @@ public abstract class DeviceContractTests {
         paired.Adopted.Should().BeFalse();
         paired.IssuedForDeviceId.Should().Be(device.Id);
         paired.Device.Should().Be(device with {
-            State = DeviceState.Active, PairedAt = caller.Now, HardwareId = "7C:DF:A1:00:11:22 " + device.Id[..8]
+            State = DeviceState.Active, PairedAt = caller.Now, HardwareId = "7C:DF:A1:00:11:22 " + device.Id[..8],
+            LastSeenAt = paired.Device.LastSeenAt // spec 0120, FR-006: pairing is a contact
         });
+        paired.Device.LastSeenAt.Should().Be(caller.Now);
         (await caller.Devices.FindAsync(device.Id, Ct)).Should().Be(paired.Device);
         var match = await caller.Credentials.VerifyTokenAsync(device.Id, token, Ct);
         match!.IsBlocked.Should().BeFalse();

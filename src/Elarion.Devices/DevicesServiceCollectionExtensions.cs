@@ -22,6 +22,8 @@ public static class DevicesServiceCollectionExtensions {
         services.AddSingleton<IDeviceStore>(static provider => provider.GetRequiredService<InMemoryDeviceStore>());
         services.AddSingleton<IDeviceCredentialStore>(
             static provider => provider.GetRequiredService<InMemoryDeviceStore>());
+        services.AddSingleton<IDevicePresenceStore>(
+            static provider => provider.GetRequiredService<InMemoryDeviceStore>());
         return services;
     }
 }

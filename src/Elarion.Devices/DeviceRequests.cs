@@ -26,6 +26,15 @@ public sealed record DeviceQuery {
     /// <summary>Only devices in this state.</summary>
     public DeviceState? State { get; init; }
 
+    /// <summary>Only devices with this presence.</summary>
+    public DevicePresence? Presence { get; init; }
+
+    /// <summary>Only devices that run this software version.</summary>
+    public string? SoftwareVersion { get; init; }
+
+    /// <summary>Only devices whose name, id or hardware id contains this text, whatever its case.</summary>
+    public string? Search { get; init; }
+
     /// <summary>The <see cref="DevicePage.Next"/> of the page before; null for the first one.</summary>
     public string? After { get; init; }
 

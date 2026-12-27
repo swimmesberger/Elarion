@@ -96,4 +96,38 @@ public interface IDevices {
     /// changes nothing, whatever happened to it since.
     /// </summary>
     ValueTask<Result<Device>> ImportAsync(DeviceImport device, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Stores what an active device says about itself, in the caller's unit of work. That it made contact counts at once,
+    /// also when the unit of work is rolled back.
+    /// </summary>
+    /// <remarks>
+    /// The newest report wins. More than <see cref="DeviceHistoryLimits.EntriesPerHour"/> entries an hour are dropped and
+    /// counted in the answer; the report succeeds, so a device in a boot loop does not send it again.
+    /// </remarks>
+    /// <param name="deviceId">The device, usually the caller (<see cref="DeviceCurrentUserExtensions.GetDeviceId"/>).</param>
+    /// <param name="report">What it says.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    /// <exception cref="ArgumentException">The status is not of the type the device's kind declares.</exception>
+    /// <example>
+    /// <code>
+    /// await devices.ReportAsync(user.GetDeviceId()!, new DeviceReport {
+    ///     SoftwareVersion = "2.4.1", Uptime = command.Uptime, Status = new ValveStatus { Open = true },
+    ///     Entries = [new DeviceReportEntry { Kind = "sensor.failed", Message = "no answer on I2C 0x44" }]
+    /// }, ct);
+    /// </code>
+    /// </example>
+    ValueTask<Result<DeviceReportReceipt>> ReportAsync(string deviceId, DeviceReport report,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The newest status of a device; <see langword="null"/> when it never reported one, or does not exist.
+    /// </summary>
+    /// <typeparam name="TStatus">The type its kind declares, or <see cref="System.Text.Json.JsonElement"/>.</typeparam>
+    ValueTask<DeviceStatus<TStatus>?> GetStatusAsync<TStatus>(string deviceId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>One page of a device's history, the newest entry first; empty for a device that does not exist.</summary>
+    ValueTask<DeviceHistoryPage> ListHistoryAsync(string deviceId, DeviceHistoryQuery? query = null,
+        CancellationToken cancellationToken = default);
 }

@@ -1,3 +1,7 @@
+using Elarion.Identity;
+using Elarion.MultiTenancy;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -16,19 +20,33 @@ internal static class DeviceRegistration {
         if (options is null) {
             options = new DeviceOptions();
             services.AddSingleton(options);
+            services.ConfigureElarionJson(static json => json.TypeInfoResolvers.Add(DevicesJsonContext.Default));
         }
 
         configure?.Invoke(options);
         options.Validate();
 
         services.TryAddSingleton(TimeProvider.System);
+        // The JSON contracts a status is read and written with.
+        services.AddElarionJson();
         services.RemoveAll<IDevices>();
         services.AddScoped<IDevices, DeviceService>();
         services.RemoveAll<IDeviceCredentials>();
         services.AddSingleton<IDeviceCredentials, DeviceCredentialService>();
         services.RemoveAll<IDeviceStore>();
         services.RemoveAll<IDeviceCredentialStore>();
-        services.TryAddSingleton<HmacChallengeVerifier>();
+        services.RemoveAll<IDevicePresenceStore>();
+        services.TryAddSingleton<DeviceContacts>();
+        services.TryAddSingleton<DeviceKinds>(static provider => new DeviceKinds(
+            provider.GetServices<DeviceKindDescriptor>(), provider.GetService<IConfiguration>()));
+        services.TryAddSingleton<HmacChallengeVerifier>(static provider => new HmacChallengeVerifier(
+            provider.GetRequiredService<IDeviceCredentials>(), provider.GetService<ClaimsCurrentUserOptions>(),
+            provider.GetService<TenantScopingOptions>()) {
+            Contacts = provider.GetRequiredService<DeviceContacts>()
+        });
+        services.TryAddSingleton<DevicePresenceService>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, DevicePresenceService>(
+            static provider => provider.GetRequiredService<DevicePresenceService>()));
     }
 
     /// <summary>The options an earlier call registered, or null.</summary>

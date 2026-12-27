@@ -15,15 +15,19 @@ public sealed class TcpClientConnection : IClientConnectionSink {
     private readonly TcpOutboundWriter _writer;
     private readonly TcpConnectionLifetime _lifetime;
     private readonly TimeSpan? _defaultInvokeTimeout;
+    private readonly TimeProvider _timeProvider;
+    private long _heardTicks;
     private IClientConnectionProtocol? _protocol;
 
     internal TcpClientConnection(
         ClientConnection connection, TcpOutboundWriter writer, TcpConnectionLifetime lifetime,
-        TimeSpan? defaultInvokeTimeout) {
+        TimeSpan? defaultInvokeTimeout, TimeProvider timeProvider) {
         ConnectionState = new ClientConnectionState(connection);
         _writer = writer;
         _lifetime = lifetime;
         _defaultInvokeTimeout = defaultInvokeTimeout;
+        _timeProvider = timeProvider;
+        _heardTicks = connection.ConnectedAt.UtcTicks;
     }
 
     /// <inheritdoc />
@@ -31,6 +35,13 @@ public sealed class TcpClientConnection : IClientConnectionSink {
 
     /// <inheritdoc />
     public ClientConnection Connection => ConnectionState.Current;
+
+    /// <inheritdoc />
+    public DateTimeOffset LastHeardAt => new(Volatile.Read(ref _heardTicks), TimeSpan.Zero);
+
+    internal void Heard() {
+        Volatile.Write(ref _heardTicks, _timeProvider.GetUtcNow().UtcTicks);
+    }
 
     internal void AttachProtocol(IClientConnectionProtocol protocol) {
         _protocol = protocol;

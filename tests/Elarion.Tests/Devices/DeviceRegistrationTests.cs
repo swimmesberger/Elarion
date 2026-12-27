@@ -44,7 +44,7 @@ public sealed class DeviceRegistrationTests {
         stream.HistoryTableName.Should().Be("elarion_devices_schema_history");
         provider.GetServices<ICodeMigration>().Select(static step => (step.GetType(), step.Version)).Should().Equal(
             (typeof(DeviceIdentityTablesMigration), "1"), (typeof(DeviceKeyProtectionMigration), "2"),
-            (typeof(DevicesTableMigration), "3"));
+            (typeof(DevicesTableMigration), "3"), (typeof(DeviceStatusTablesMigration), "4"));
         services.Should().ContainSingle(static descriptor => descriptor.ImplementationType == typeof(DeviceKeyProtectionStart));
     }
 

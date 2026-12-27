@@ -1,10 +1,12 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
+using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Paging;
 using Elarion.AppPasswords;
 using Elarion.Devices;
+using Elarion.Sql;
 
 namespace Elarion.AotHost.Accounts;
 
@@ -136,6 +138,13 @@ public sealed class DisableServiceAccount(IServiceAccounts accounts)
     }
 }
 
+/// <summary>The devices of this host. The smoke test does not wait for the limit; it marks its device itself.</summary>
+[DeviceKind("greenhouse.valve", OfflineAfter = "3m")]
+public sealed class Valve : IDeviceKind<ValveStatus>;
+
+/// <summary>How a valve is.</summary>
+public sealed record ValveStatus(bool Open, double Battery);
+
 /// <summary>Creates a device and the code it pairs with.</summary>
 [Operation("accounts.addDevice")]
 [HttpEndpoint("devices")]
@@ -166,6 +175,77 @@ public sealed class PairDevice(IDevices devices) : IHandler<PairDevice.Command, 
         var paired = await devices.PairAsync(
             new DevicePairingRequest { Code = command.Code, Token = command.Token }, ct);
         return paired.IsSuccess ? new Paired(paired.Value.Device.Id) : paired.Error;
+    }
+}
+
+/// <summary>A device says how it is.</summary>
+[Operation("accounts.reportDevice")]
+[HttpEndpoint("devices/report")]
+public sealed class ReportDevice(IDevices devices, ICurrentUser user) : IHandler<ReportDevice.Command, Result<int>> {
+    public sealed record Command(string SoftwareVersion, ValveStatus Status, string Entry) : ICommand;
+
+    public async ValueTask<Result<int>> HandleAsync(Command command, CancellationToken ct) {
+        var receipt = await devices.ReportAsync(user.GetDeviceId()!, new DeviceReport {
+            SoftwareVersion = command.SoftwareVersion, Status = command.Status,
+            Entries = [new DeviceReportEntry { Kind = command.Entry }]
+        }, ct);
+        return receipt.IsSuccess ? receipt.Value.DroppedEntries : receipt.Error;
+    }
+}
+
+/// <summary>What a device last said, whether it is there, and what happened to it.</summary>
+[Operation("accounts.showDevice")]
+[HttpEndpoint("devices/show")]
+public sealed class ShowDevice(IDevices devices, DeviceReturns returns)
+    : IHandler<ShowDevice.Query, Result<ShowDevice.Shown>> {
+    public sealed record Query(string Id) : IQuery;
+
+    public sealed record Shown(
+        string Presence, string? SoftwareVersion, ValveStatus? Status, IReadOnlyList<string> History, bool CameBack);
+
+    public async ValueTask<Result<Shown>> HandleAsync(Query query, CancellationToken ct) {
+        var device = await devices.FindAsync(query.Id, ct);
+        if (device is null) return AppError.NotFound("There is no such device.");
+        var status = await devices.GetStatusAsync<ValveStatus>(query.Id, ct);
+        var history = await devices.ListHistoryAsync(query.Id, new DeviceHistoryQuery(), ct);
+        return new Shown(device.Presence.ToString(), device.SoftwareVersion, status?.Value,
+            [.. history.Items.Select(static entry => entry.Kind)], returns.Contains(query.Id));
+    }
+}
+
+/// <summary>Marks a device offline, as the host does after three silent minutes, for which the smoke test does not wait.</summary>
+[Operation("accounts.silenceDevice")]
+[HttpEndpoint("devices/silence")]
+public sealed class SilenceDevice(ISqlSession db) : IHandler<SilenceDevice.Command, Result<int>> {
+    public sealed record Command(string Id) : ICommand;
+
+    public async ValueTask<Result<int>> HandleAsync(Command command, CancellationToken ct) {
+        return await db.ExecuteAsync(
+            $"UPDATE elarion_device_status SET offline_since = now() WHERE device_id = {command.Id}", ct);
+    }
+}
+
+/// <summary>The devices this process was told came back.</summary>
+[Service(Scope = ServiceScope.Singleton)]
+public sealed class DeviceReturns {
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _devices = new();
+
+    public bool Contains(string deviceId) {
+        return _devices.ContainsKey(deviceId);
+    }
+
+    internal void Add(string deviceId) {
+        _devices[deviceId] = true;
+    }
+}
+
+/// <summary>An event a package declares and publishes, delivered over the outbox to a consumer of this host.</summary>
+[Service]
+public sealed class NoteDeviceReturn(DeviceReturns returns) {
+    [ConsumeEvent]
+    public ValueTask HandleAsync(DeviceCameBack e, CancellationToken ct) {
+        returns.Add(e.DeviceId);
+        return ValueTask.CompletedTask;
     }
 }
 

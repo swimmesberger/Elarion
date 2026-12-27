@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Elarion.Sql;
 
 namespace Elarion.Devices.PostgreSql;
@@ -143,4 +144,183 @@ internal sealed partial record DevicePairingCodeRow {
             UsedTokenHash = UsedTokenHash, PairedDeviceId = PairedDeviceId, RepeatUntil = RepeatUntil
         };
     }
+}
+
+/// <summary>A device with what is known of its contacts and reports.</summary>
+[SqlRecord("elarion_devices")]
+internal sealed partial record DeviceView {
+    [SqlKey]
+    public required string DeviceId { get; init; }
+
+    public string? TenantId { get; init; }
+
+    public required string Kind { get; init; }
+
+    public required string Name { get; init; }
+
+    public required short State { get; init; }
+
+    public string? HardwareId { get; init; }
+
+    public string? TokenHash { get; init; }
+
+    public string? NextTokenHash { get; init; }
+
+    public required bool KindAssigned { get; init; }
+
+    public required int CredentialGeneration { get; init; }
+
+    public DateTimeOffset? RefusedAt { get; init; }
+
+    public string? RefusedFor { get; init; }
+
+    public required DateTimeOffset CreatedAt { get; init; }
+
+    public DateTimeOffset? PairedAt { get; init; }
+
+    public DateTimeOffset? LastSeenAt { get; init; }
+
+    public DateTimeOffset? WatchedFrom { get; init; }
+
+    public DateTimeOffset? OfflineSince { get; init; }
+
+    public string? SoftwareVersion { get; init; }
+
+    public string? HardwareModel { get; init; }
+
+    public string? ProtocolVersion { get; init; }
+
+    public DateTimeOffset? StartedAt { get; init; }
+
+    public string? RestartReason { get; init; }
+
+    public DateTimeOffset? UptimeAt { get; init; }
+
+    /// <summary>The select from the devices (<c>d</c>) with their status (<c>s</c>), which a device may not have yet.</summary>
+    public static readonly SqlStatement Joined = SqlStatement.Verbatim(
+        "SELECT d.device_id, d.tenant_id, d.kind, d.name, d.state, d.hardware_id, d.token_hash, d.next_token_hash, "
+        + "d.kind_assigned, d.credential_generation, d.refused_at, d.refused_for, d.created_at, d.paired_at, "
+        + "s.last_seen_at, s.watched_from, s.offline_since, s.software_version, s.hardware_model, s.protocol_version, "
+        + "s.started_at, s.restart_reason, s.uptime_at "
+        + "FROM elarion_devices d LEFT JOIN elarion_device_status s ON s.device_id = d.device_id");
+
+    /// <summary>The device the row holds.</summary>
+    public DeviceEntry ToEntry() {
+        return new DeviceEntry {
+            Id = DeviceId, TenantId = TenantId, Kind = Kind, Name = Name, State = (DeviceState)State,
+            HardwareId = HardwareId, TokenHash = TokenHash, NextTokenHash = NextTokenHash, KindAssigned = KindAssigned,
+            Generation = CredentialGeneration, RefusedAt = RefusedAt, RefusedFor = RefusedFor, CreatedAt = CreatedAt,
+            PairedAt = PairedAt,
+            Status = new DeviceStatusEntry {
+                DeviceId = DeviceId, LastSeenAt = LastSeenAt, WatchedFrom = WatchedFrom, OfflineSince = OfflineSince,
+                SoftwareVersion = SoftwareVersion, HardwareModel = HardwareModel, ProtocolVersion = ProtocolVersion,
+                StartedAt = StartedAt, RestartReason = RestartReason, UptimeAt = UptimeAt
+            }
+        };
+    }
+}
+
+/// <summary>A device's contacts and what it last said about itself, a row of <c>elarion_device_status</c> (spec 0120).</summary>
+[SqlRecord("elarion_device_status")]
+internal sealed partial record DeviceStatusRow {
+    [SqlKey]
+    public required string DeviceId { get; init; }
+
+    public DateTimeOffset? LastSeenAt { get; init; }
+
+    public DateTimeOffset? WatchedFrom { get; init; }
+
+    public DateTimeOffset? OfflineSince { get; init; }
+
+    public string? SoftwareVersion { get; init; }
+
+    public string? HardwareModel { get; init; }
+
+    public string? ProtocolVersion { get; init; }
+
+    public DateTimeOffset? StartedAt { get; init; }
+
+    public string? RestartReason { get; init; }
+
+    public DateTimeOffset? UptimeAt { get; init; }
+
+    /// <summary>What the row holds.</summary>
+    public DeviceStatusEntry ToEntry() {
+        return new DeviceStatusEntry {
+            DeviceId = DeviceId, LastSeenAt = LastSeenAt, WatchedFrom = WatchedFrom, OfflineSince = OfflineSince,
+            SoftwareVersion = SoftwareVersion, HardwareModel = HardwareModel, ProtocolVersion = ProtocolVersion,
+            StartedAt = StartedAt, RestartReason = RestartReason, UptimeAt = UptimeAt
+        };
+    }
+}
+
+/// <summary>The status document of a device: columns of <c>elarion_device_status</c> only their reader needs.</summary>
+[SqlRecord("elarion_device_status")]
+internal sealed partial record DeviceStatusDocumentRow {
+    [SqlKey]
+    public required string DeviceId { get; init; }
+
+    public required string Status { get; init; }
+
+    public required DateTimeOffset StatusAt { get; init; }
+}
+
+/// <summary>An entry of a device's history, a row of <c>elarion_device_history</c>.</summary>
+[SqlRecord("elarion_device_history")]
+internal sealed partial record DeviceHistoryRow {
+    [SqlKey]
+    public required long Id { get; init; }
+
+    public required short Source { get; init; }
+
+    public required string Kind { get; init; }
+
+    public required DateTimeOffset At { get; init; }
+
+    public DateTimeOffset? DeviceAt { get; init; }
+
+    public string? Message { get; init; }
+
+    public string? Data { get; init; }
+
+    /// <summary>The entry the row holds.</summary>
+    public DeviceHistoryEntry ToEntry() {
+        JsonElement? data = null;
+        if (Data is { } json) {
+            using var document = JsonDocument.Parse(json);
+            data = document.RootElement.Clone();
+        }
+
+        return new DeviceHistoryEntry {
+            Id = Id, Source = (DeviceHistorySource)Source, Kind = Kind, At = At, DeviceAt = DeviceAt, Message = Message,
+            Data = data
+        };
+    }
+}
+
+/// <summary>A device whose presence changes: what its event and its history entry say.</summary>
+[SqlRecord("elarion_devices")]
+internal sealed partial record DevicePresenceChange {
+    [SqlKey]
+    public required string DeviceId { get; init; }
+
+    public required string Kind { get; init; }
+
+    public required string Name { get; init; }
+
+    public required DateTimeOffset LastSeenAt { get; init; }
+
+    public DateTimeOffset? OfflineSince { get; init; }
+}
+
+/// <summary>A device something is due for, and its tenant.</summary>
+[SqlRecord("elarion_devices")]
+internal sealed partial record DeviceTenantRow {
+    [SqlKey]
+    public required string DeviceId { get; init; }
+
+    public string? TenantId { get; init; }
+
+    /// <summary>Whether it is marked offline.</summary>
+    public required bool Marked { get; init; }
 }

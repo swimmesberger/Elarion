@@ -541,6 +541,17 @@ See [Schedules and node timers](/docs/capabilities/schedules-and-timers) and
 
 See [Consuming events](/docs/capabilities/events/consuming-events) and [Backends](/docs/capabilities/events/backends).
 
+## Devices
+
+### `[DeviceKind]`
+
+- **Package:** `Elarion.Devices` · **Applies to:** class that implements `IDeviceKind<TStatus>`
+- **Triggers:** declares a kind of [device](/docs/capabilities/devices#declare-a-kind) of the module: the type of the status its devices report, whose JSON metadata is generated, and how long one may be silent. Constructor arg `name`: 1 to 64 lowercase letters, digits, `-` and `.`, starting with a letter (`ELDEV001`).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `OfflineAfter` | `string?` (init) | `null` (never offline) | How long a device may be silent before it is offline: `"3m"`, `"2d"`, from one minute to 90 days. A host overrides it with `Elarion:Devices:Kinds:{kind}:OfflineAfter`. |
+
 ## Actors
 
 ### `[Actor]`

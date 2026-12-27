@@ -50,6 +50,12 @@ public static class DeviceErrorCodes {
     /// code was issued for says which one; the error does not.
     /// </summary>
     public const string HardwareKnown = "device.hardware_known";
+
+    /// <summary>The reported status is no JSON object or larger than 16 KB; a validation error.</summary>
+    public const string StatusInvalid = "device.status_invalid";
+
+    /// <summary>A text of a report is too long, or an entry is not of the form entries have; a validation error.</summary>
+    public const string ReportInvalid = "device.report_invalid";
 }
 
 /// <summary>The errors behind <see cref="DeviceErrorCodes"/>, worded once.</summary>
@@ -93,6 +99,13 @@ internal static class DeviceErrors {
 
     public static AppError HardwareKnown => AppError.Conflict(
         "This hardware is known already.", DeviceErrorCodes.HardwareKnown);
+
+    public static AppError StatusInvalid => AppError.Validation(
+        "A device status is a JSON object of at most 16 KB.", DeviceErrorCodes.StatusInvalid);
+
+    public static AppError ReportInvalid(string what) {
+        return AppError.Validation(what, DeviceErrorCodes.ReportInvalid);
+    }
 
     public static AppError State(DeviceState state) {
         return AppError.Conflict($"The device's state does not allow this: it is {state}.", DeviceErrorCodes.State);
