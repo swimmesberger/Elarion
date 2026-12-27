@@ -14,6 +14,8 @@ The plan for [spec 0116](0116-health-and-a-late-database.md). The design and the
 
 - `Elarion.Abstractions`: `IDatabaseProbe` and `DatabaseProbeResult`.
 - `Elarion.Sql`: `SqlDatabaseProbe`, registered with the SQL session, so on every way a host names its database.
+- `Elarion.Sql.PostgreSql`: on a host that runs as one module, a data source of the login for the question before the
+  migrations.
 - `Elarion`: `DatabaseStartWait`, which the composition inserts as the second hosted service after `ElarionStartCheck`, and
   `WaitForDatabase`. The time it leaves the probe is never zero or less, which would mean no limit to a timer.
 - `Elarion.AspNetCore`: the check `elarion.database` in ASP.NET Core's health checks and the command `health`, both from
@@ -39,7 +41,7 @@ The plan for [spec 0116](0116-health-and-a-late-database.md). The design and the
 | FR-009 | `TheCommand_TakesAWholeAddress_InPlaceOfTheSettings` |
 | FR-010 | `TheCommand_SendsAHostNameTheServerAccepts` |
 | FR-011 | `OnPostgreSql_NoOtherHostedServiceStarts_BeforeTheDatabaseAnswers`, `OnlyAHostOnPostgreSql_Waits_UnlessItSaysNotTo`, `ADatabaseThatComesLater_IsWaitedFor_AndItsLossIsTheHostsHealth` |
-| FR-012 | `ADatabaseThatRefuses_EndsTheStartAtOnce_WithItsOwnException`, `ADatabaseThatRefuses_EndsTheHost_AndTheTestSeesTheLog` |
+| FR-012 | `ADatabaseThatRefuses_EndsTheStartAtOnce_WithItsOwnException`, `ADatabaseThatRefuses_EndsTheHost_AndTheTestSeesTheLog`, `AHostThatRunsAsAModule_StartsOnAnEmptyDatabase`, `AHostThatRunsAsAModule_WithAWrongPassword_EndsItsStartAtOnce`, `TheStartsQuestion_OfAHostThatRunsAsAModule_UsesTheApplicationsPasswordProvider`, `TheStartsQuestion_AsksAsTheLogin_WhenATestDatabaseReplacesAHandedDataSource` |
 | FR-013 | `ADatabaseThatNeverComes_EndsTheStartAtTheLimit_WithTheLastReason`, `OnlyAHostOnPostgreSql_Waits_UnlessItSaysNotTo` |
 | FR-014 | `ADatabaseThatComesLater_IsWaitedFor_AndEachReasonIsLoggedOnce`, `ADatabaseThatComesLater_IsWaitedFor_AndItsLossIsTheHostsHealth` |
 | FR-015 | `ABuildTimeExport_DoesNotWait` |
