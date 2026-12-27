@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -87,7 +88,7 @@ public sealed class TypstCompiler : ITypstCompiler {
     }
 
     /// <summary>Runs <c>typst compile</c> once and returns its warnings; throws on every failure.</summary>
-    private async Task<string> RunAsync(
+    private async Task<IReadOnlyList<TypstDiagnostic>> RunAsync(
         TypstWorkspace workspace, TypstCompileRequest request, Activity? activity, CancellationToken cancellationToken) {
         var timeout = request.Timeout ?? _options.Timeout;
         var startInfo = CreateStartInfo(workspace.Root, workspace.OutputPath, request);
@@ -121,27 +122,29 @@ public sealed class TypstCompiler : ITypstCompiler {
         if (run.ExitCode != 0) {
             // A process ended by a signal printed nothing useful: SIGKILL usually means the kernel's out-of-memory killer.
             var termination = run.Signal is { } signal ? $"Typst was terminated by {signal}." : "";
-            var diagnostics = string.Join(Environment.NewLine, new[] { termination, errors, output }.Where(s => s.Length > 0));
+            var text = string.Join(Environment.NewLine, new[] { termination, errors, output }.Where(s => s.Length > 0));
+            var diagnostics = TypstDiagnosticParser.Parse(errors);
             if (TypstPackageSpec.TryFindMissing(errors, out var package)) {
                 Complete(activity, TypstOutcome.PackageNotFound, started);
                 _logger.LogError("Typst could not find the package {Package} for {Document} (package directory: {PackagePath}): {Diagnostics}",
-                    package, request.Source.Description, _toolchain.PackagePath ?? "<none>", diagnostics);
+                    package, request.Source.Description, _toolchain.PackagePath ?? "<none>", text);
                 throw new TypstPackageNotFoundException(
                     $"The Typst package {package} that {request.Source.Description} imports is not installed.", package, run.ExitCode,
-                    diagnostics);
+                    diagnostics, text);
             }
 
             Complete(activity, TypstOutcome.CompilationError, started);
             _logger.LogError("Typst rejected {Document} with exit code {ExitCode}: {Diagnostics}",
-                request.Source.Description, run.ExitCode, diagnostics);
+                request.Source.Description, run.ExitCode, text);
             throw new TypstCompilationException(
-                $"Typst rejected {request.Source.Description} with exit code {run.ExitCode}.", run.ExitCode, diagnostics);
+                $"Typst rejected {request.Source.Description} with exit code {run.ExitCode}.", run.ExitCode, diagnostics, text);
         }
 
         if (!File.Exists(workspace.OutputPath)) {
             Complete(activity, TypstOutcome.CompilationError, started);
             throw new TypstCompilationException(
-                $"Typst reported success for {request.Source.Description} but wrote no output.", run.ExitCode, errors);
+                $"Typst reported success for {request.Source.Description} but wrote no output.", run.ExitCode,
+                TypstDiagnosticParser.Parse(errors), errors);
         }
 
         Complete(activity, TypstOutcome.Success, started);
@@ -150,7 +153,7 @@ public sealed class TypstCompiler : ITypstCompiler {
         }
 
         _logger.LogDebug("Typst compiled {Document} in {Elapsed}", request.Source.Description, Stopwatch.GetElapsedTime(started));
-        return errors;
+        return TypstDiagnosticParser.Parse(errors);
     }
 
     internal ProcessStartInfo CreateStartInfo(string root, string outputPath, TypstCompileRequest request) {
@@ -158,6 +161,10 @@ public sealed class TypstCompiler : ITypstCompiler {
             WorkingDirectory = root,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            // Typst writes UTF-8. A host on Windows would read it in the code page of its console, and with it neither the
+            // lines around a diagnostic nor the characters a font lacks.
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
             UseShellExecute = false,
             CreateNoWindow = true
         };

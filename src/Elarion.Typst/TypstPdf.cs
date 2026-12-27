@@ -20,9 +20,9 @@ public sealed class TypstPdf : IAsyncDisposable, IDisposable {
 
     private readonly Stream _content;
 
-    internal TypstPdf(Stream content, string? warnings) {
+    internal TypstPdf(Stream content, IReadOnlyList<TypstDiagnostic> warnings) {
         _content = content;
-        Warnings = string.IsNullOrWhiteSpace(warnings) ? null : warnings;
+        Warnings = warnings;
     }
 
     /// <summary>The PDF, read-only and positioned at its start.</summary>
@@ -32,10 +32,10 @@ public sealed class TypstPdf : IAsyncDisposable, IDisposable {
     public long Length => _content.Length;
 
     /// <summary>
-    /// What Typst reported on standard error for a successful compilation (warnings such as an unknown font family),
-    /// or <see langword="null"/>. They are also logged.
+    /// What Typst reports about a document it wrote, such as an unknown font family; empty when it reports nothing. The
+    /// compiler logs them as well.
     /// </summary>
-    public string? Warnings { get; }
+    public IReadOnlyList<TypstDiagnostic> Warnings { get; }
 
     /// <summary>
     /// Reads the PDF into an <see cref="ElarionFile"/> for a handler response (the small-file tier). The content is
