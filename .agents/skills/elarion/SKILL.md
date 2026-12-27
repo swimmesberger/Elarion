@@ -680,8 +680,10 @@ the Vite dev server and proxy the operations to the host.
   `UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection))`, never with
   `AddDbContext` or a pool. A handler may inject the context, `ISqlSession` or both: everything commits together.
   When a `[NoTransaction]` handler or a job needs its own transaction, begin it on the injected `IUnitOfWork`, not
-  with `db.Database.BeginTransactionAsync()`. `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`;
-  Identity's tables come from `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the context.
+  with `db.Database.BeginTransactionAsync()`; when a job walks a list and each row needs its own, call
+  `unitOfWork.RunEachInTransactionAsync(ids, work, logger, ct)`, not a loop of your own.
+  `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`; Identity's tables come from
+  `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the context.
 - **The framework's stores are written on the SQL session and are not in your model.** The idempotency
   keys, the audit trail and the actor snapshots (registered by the composition entry when their package is
   referenced), the job store, the resource grants

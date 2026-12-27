@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+* **Update**: `RunEachInTransactionAsync` is also a method of the unit of work: point 5 of [ADR-0142](decisions/0142-the-sql-session-is-the-unit-of-work.md) is amended with the alternatives rejected for it, [spec 0015](../specs/0015-sql-session-unit-of-work.md) has the requirements, and [Consolidation](consolidation.md) counts the gap as closed
 * **Update**: approved [spec 0134](../specs/0134-any-of-permissions.md) and accepted [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md)
 * **Creation**: the draft [spec 0134](../specs/0134-any-of-permissions.md) with its plan and the proposed [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md): `[RequirePermission]` takes alternatives as `[RequirePermissionFor]` and `[VisibleWith]` do, because a catalogue two screens read had to be checked by hand; built, waiting for approval. The published page [Authorization](concepts/authorization.mdx) describes it
 * **Update**: [devices](devices.md) says that a device can be asked now, by the client call of spec 0133, instead of naming it a gap.
