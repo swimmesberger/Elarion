@@ -52,6 +52,14 @@ internal sealed class OperationEndpoint {
         var services = context.RequestServices;
         var ct = context.RequestAborted;
         try {
+            SeedIdempotencyKey(context);
+            // Before the body is read (ADR-0286): a caller over the limit costs neither the read nor the deserialization.
+            if (await _route.AdmitAsync(services, new CallerAddress(context.Connection.RemoteIpAddress), ct)
+                    .ConfigureAwait(false) is { } limited) {
+                await ElarionHttpResults.ToProblem(limited).ExecuteAsync(context).ConfigureAwait(false);
+                return;
+            }
+
             ElarionRequestLimits.Apply(context);
             (object? Value, AppError? Refusal) request;
             try {
@@ -73,7 +81,6 @@ internal sealed class OperationEndpoint {
                 return;
             }
 
-            SeedIdempotencyKey(context);
             var result = await _route.InvokeAsync(request.Value!, services, ct).ConfigureAwait(false);
             if (!result.IsSuccess) {
                 await ElarionHttpResults.ToProblem(result.Error).ExecuteAsync(context).ConfigureAwait(false);

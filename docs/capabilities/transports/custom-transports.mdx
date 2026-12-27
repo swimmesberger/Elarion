@@ -159,6 +159,18 @@ native `TypedResults.ServerSentEvents` framing and does not start the handler un
 The operation wire and MCP are deliberately single-response;
 client and duplex streams belong to a transport-specific protocol or `Elarion.Connections`, not this contract.
 
+## Ask the rate limit before the payload
+
+An operation with a [`[RateLimit]`](/docs/capabilities/rate-limiting) is limited on your transport as well: its way in asks. To refuse a
+call before you read its payload, ask the route once you have it and the seeded scope:
+
+```csharp
+if (await route.AdmitAsync(scope.ServiceProvider, caller: null, ct) is { } refusal) return MapError(refusal);
+```
+
+The call counts once, whether you ask or not. So that anonymous callers count by their address, seed it with
+`context.Set(new CallerAddress(address))`, or set `RemoteAddress` on the `ClientConnection` your adapter creates.
+
 ## Answer denials before payload errors
 
 If your transport binds a wire payload into the request type itself, call

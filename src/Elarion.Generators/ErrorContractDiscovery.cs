@@ -255,6 +255,10 @@ internal static class ErrorContractDiscovery {
         if (RequestLimitsDiscovery.ReadMaxBytes(handler) is not null)
             yield return new ErrorDeclaration("request.too_large", "Validation", RequestTooLargeDataFqn);
 
+        // A rate limit policy (ADR-0286): every transport refuses a call over it before the handler runs.
+        if (RateLimitDiscovery.ReadPolicy(handler) is not null)
+            yield return new ErrorDeclaration("rate_limited", "RateLimited", RateLimitedDataFqn);
+
         // Declared upload limits (ADR-0105): exactly where the upload-limits decorator attaches, the handler reads
         // uploads through IUploadedFiles, which refuses a missing reference and a file that breaks a declared limit,
         // each limit with the limit as typed payload. Invalid declarations are reported by the handler generator.
@@ -282,6 +286,7 @@ internal static class ErrorContractDiscovery {
     ];
 
     private const string RequestTooLargeDataFqn = "global::Elarion.Abstractions.RequestTooLargeData";
+    private const string RateLimitedDataFqn = "global::Elarion.Abstractions.RateLimitedData";
     private const string UploadTooLargeDataFqn = "global::Elarion.Abstractions.UploadTooLargeData";
     private const string UploadContentTypeDataFqn = "global::Elarion.Abstractions.UploadContentTypeData";
     private const string UploadFileExtensionDataFqn = "global::Elarion.Abstractions.UploadFileExtensionData";

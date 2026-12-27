@@ -88,6 +88,7 @@ internal static class WebSocketConnectionRunner {
             Principal = ticket.Principal,
             PrincipalId = ticket.PrincipalId,
             Metadata = ticket.Metadata,
+            RemoteAddress = context.Connection.RemoteIpAddress,
             ConnectedAt = timeProvider.GetUtcNow()
         };
         // The kernel-wide invoke default (per-call ClientInvokeOptions.Timeout still wins per call).

@@ -72,6 +72,7 @@ public sealed class GrpcOperationInvokerTests {
         principalFactoryContext.Should().BeSameAs(callContext);
         captured.Principal.Should().BeSameAs(principal);
         captured.CallContext.Should().BeSameAs(callContext);
+        captured.Address.Should().Be(System.Net.IPAddress.Loopback, "spec 0137, FR-006");
     }
 
     [Fact]
@@ -202,6 +203,8 @@ public sealed class GrpcOperationInvokerTests {
     }
 
     private sealed class ScopeCapture {
+        public System.Net.IPAddress? Address { get; set; }
+
         public ClaimsPrincipal? Principal { get; set; }
 
         public ServerCallContext? CallContext { get; set; }
@@ -221,6 +224,7 @@ public sealed class GrpcOperationInvokerTests {
             var capture = callScope.GetRequiredService<ScopeCapture>();
             capture.Principal = principal;
             capture.CallContext = callContext;
+            capture.Address = context.TryGet<CallerAddress>(out var caller) ? caller?.Address : null;
         }
     }
 

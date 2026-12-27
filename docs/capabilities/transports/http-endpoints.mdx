@@ -296,6 +296,11 @@ pipeline (`[Require*]` — see [authorization](/docs/concepts/authorization)); t
 HTTP-tier policy (`RequireAuthorization("policy")`) goes when one endpoint genuinely differs from its
 module's group.
 
+### How often a caller may call
+
+[`[RateLimit("name")]`](/docs/capabilities/rate-limiting) on the handler limits it on its route and on every other transport together.
+Over the limit the route answers `429` before it reads the request.
+
 ### The largest request body
 
 A handler states how large a request it takes with `[RequestLimits]`. It is in `Elarion.Abstractions`, so a module

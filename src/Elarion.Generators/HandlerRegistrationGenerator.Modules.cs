@@ -43,6 +43,7 @@ public sealed partial class HandlerRegistrationGenerator {
         if (handler.Job is not null) yield return "Jobs";
         if (handler.Queue is not null) yield return "Queues";
         if (handler.Journal is not null) yield return "Journals";
+        if (handler.RateLimit is not null) yield return "RateLimiting";
     }
 
     // Whether the handler works without the capability's provider: only an audit that does not require a trail.
@@ -127,6 +128,9 @@ public sealed partial class HandlerRegistrationGenerator {
                 + $"Module = {SymbolDisplay.FormatLiteral(module.Name, true)}, "
                 + $"Handler = {SymbolDisplay.FormatLiteral(handler.HandlerName, true)}"
                 + (IsOptionalUse(handler, capability) ? ", IsOptional = true" : "")
+                + (capability == "RateLimiting"
+                    ? $", Detail = {SymbolDisplay.FormatLiteral(handler.RateLimit!.Policy, true)}"
+                    : "")
                 + " });");
 
         sb.AppendLine("        return services;");

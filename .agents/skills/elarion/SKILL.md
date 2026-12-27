@@ -650,6 +650,13 @@ the Vite dev server and proxy the operations to the host.
   `[RequestLimits(MaxBytes = …)]` on the handler (HTTP answers `413` before it runs), not in a host endpoint hook; declare a list's quick filters as `[RequestPreset]` static
   readonly fields of the handler and count with the same field; export shared values with `[ClientConstants]` on a
   static class of the module. Never hand-write `UPLOAD_LIMIT = 50` in the frontend.
+- **How often a caller may call is declared on the operation.** `[RateLimit("pairing")]` on the handler and
+  `builder.Services.AddElarionRateLimit("pairing", permits: 10, window: TimeSpan.FromMinutes(1))` in the host (package
+  `Elarion.RateLimiting`). It holds on every transport with one count, per user, device or network address, and answers
+  `rate_limited`. Put it on every anonymous operation that checks a code or a password. Never use ASP.NET Core's
+  `RequireRateLimiting` for one operation: it does not see connections, MCP or agents. For a limit by a value of the request,
+  count in the handler and return `AppError.RateLimited(message, retryAfter)`. Several nodes count apart unless the policy gets a
+  limiter that shares its count (<https://elarion.wimmesberger.dev/docs/capabilities/rate-limiting>).
 - **Unexpected exceptions are the framework's.** Every transport catches them outside all decorators and answers
   `code: "internal"` with a support `reference`; word it with `ConfigureElarionUnexpectedErrors`, never with an
   exception decorator or `IExceptionHandler`. "Not blank" is `[Required]` on the string (exported as a not-blank

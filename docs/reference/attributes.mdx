@@ -348,6 +348,19 @@ See [MCP](/docs/capabilities/transports/mcp).
 
 See [The largest request body](/docs/capabilities/transports/http-endpoints#the-largest-request-body).
 
+### `[RateLimit]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** class (an operation)
+- **Triggers:** every transport asks the rate limit policy of that name before it reads the arguments of a call, and refuses a
+  caller over it with `rate_limited`. The error contract contains that code with `RateLimitedData`. The host registers the policy with
+  `AddElarionRateLimit` of `Elarion.RateLimiting` and does not start without it. Inherited; the nearest declaration applies.
+
+| Constructor | Parameters | Effect |
+| --- | --- | --- |
+| `RateLimitAttribute(string policy)` | `policy` (required) | Names the policy. An empty name is `ELRATE001`. |
+
+On a handler that is no operation it is `ELAUTH019`. See [Rate limiting](/docs/capabilities/rate-limiting).
+
 ### `[HttpApi]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class (an `[AppModule]` class or an `[HttpEndpoint]` handler)
