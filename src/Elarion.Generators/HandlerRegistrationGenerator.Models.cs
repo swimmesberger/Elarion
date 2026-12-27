@@ -128,8 +128,14 @@ public sealed partial class HandlerRegistrationGenerator {
         // The queue whose messages the handler takes (ADR-0275), alone or as a batch; null for every other handler.
         QueueInfo? Queue = null,
         // The journal whose entries the handler consumes (ADR-0275); null for every other handler.
-        JournalInfo? Journal = null
+        JournalInfo? Journal = null,
+        // The rate limit the operation names ([RateLimit], ADR-0286): the first stage of its way in. Null without one, and
+        // for a handler that is no operation (ELAUTH019).
+        RateLimitInfo? RateLimit = null
     );
+
+    // The policy and the operation's name, which the stage passes to what counts.
+    internal sealed record RateLimitInfo(string Policy, string Operation);
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.
     // Consumed by the singleton-handler dependency verification (ELSG011/ELSG012).
@@ -340,6 +346,15 @@ public sealed partial class HandlerRegistrationGenerator {
         + "check; write the resource type, the operation and the id path as literals, nameof or constants declared in "
         + "source",
         "Elarion.Abstractions.Authorization",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor RateLimitResponseNotFailureCapable = new(
+        "ELRATE002",
+        "Rate-limited operation response cannot represent failure",
+        "Operation '{0}' declares a [RateLimit] but its response type '{1}' does not implement "
+        + "IResultFailureFactory<T>, so a call over the limit cannot be refused; return Result<T> or Result",
+        "Elarion.Operations",
         DiagnosticSeverity.Error,
         true);
 

@@ -39,7 +39,7 @@ public sealed class BetaReportsFlag(IBetaRoster roster) : IFeatureFlagResolver {
 }
 ```
 
-The resolver is a scoped service, so it can inject a `DbContext`, settings, or a clock.
+The resolver is a scoped service, so it can inject an `ISqlSession` or a `DbContext`, settings, or a clock.
 
 **Backend-evaluated** — the value lives in an external system (Microsoft.FeatureManagement, LaunchDarkly, …) and
 the host's `IBackendFeatureFlagEvaluator` owns it. Declare the name on any class under the module:
@@ -75,7 +75,7 @@ Annotate the handler class. The attribute mirrors the familiar ASP.NET MVC `[Fea
 ```csharp
 [Operation("billing.export")]
 [FeatureGate("new-export")]
-public sealed class ExportInvoices(AppDbContext db)
+public sealed class ExportInvoices(ISqlSession db)
     : IHandler<ExportInvoices.Command, Result<ExportInvoices.Response>> { /* ... */ }
 ```
 

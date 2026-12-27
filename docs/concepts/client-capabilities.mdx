@@ -201,7 +201,7 @@ The snapshot then carries a `sections` object keyed by section name:
   "sections": { "tenant": { "name": "Acme", "theme": "dark" } } }
 ```
 
-Contributors are **scoped**, so they may inject the current user or a `DbContext`. Returning `null` omits the
+Contributors are **scoped**, so they may inject the current user, an `ISqlSession` or a `DbContext`. Returning `null` omits the
 section entirely rather than emitting a null, so a section can be conditional on the caller without the frontend
 having to tell "absent" from "null". A host with no contributors keeps the exact pre-existing wire shape —
 `sections` is omitted, not empty. Registering a second contributor for a name throws: section names are wire keys, and

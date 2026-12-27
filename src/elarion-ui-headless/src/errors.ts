@@ -14,6 +14,7 @@ export type ErrorKind =
   | "unauthorized"
   | "business_rule"
   | "decision_required"
+  | "rate_limited"
   | "internal"
   | "unavailable"
   | "timeout"
@@ -49,6 +50,7 @@ const SERVER_KINDS: ReadonlySet<string> = new Set<ErrorKind>([
   "unauthorized",
   "business_rule",
   "decision_required",
+  "rate_limited",
   "internal",
 ])
 
@@ -61,6 +63,7 @@ const KIND_BY_STATUS: Readonly<Record<number, ErrorKind>> = {
   404: "not_found",
   409: "conflict",
   422: "business_rule",
+  429: "rate_limited",
 }
 
 // The codes a retry can clear (the generated isRetryable).

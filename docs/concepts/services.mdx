@@ -121,7 +121,7 @@ public sealed class SystemClock : IClock { /* ... */ }
 ```
 
 Use `Singleton` only when the service and its dependencies are thread-safe and hold no scoped state
-such as a `DbContext`. For the full contract and lifetime rules, see
+such as an `ISqlSession` or a `DbContext`. For the full contract and lifetime rules, see
 [Conventions](/docs/reference/conventions).
 
 <Callout type="warn">

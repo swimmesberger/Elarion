@@ -36,6 +36,7 @@ public sealed class GrpcAppErrorTranslator : IAppErrorTranslator<RpcException> {
             ErrorKind.Unauthorized => (StatusCode.Unauthenticated, "unauthorized"),
             ErrorKind.BusinessRule => (StatusCode.FailedPrecondition, "business-rule"),
             ErrorKind.DecisionRequired => (StatusCode.FailedPrecondition, "decision-required"),
+            ErrorKind.RateLimited => (StatusCode.ResourceExhausted, "rate-limited"),
             ErrorKind.Internal => (StatusCode.Internal, "internal"),
             _ => (StatusCode.Internal, "internal")
         };

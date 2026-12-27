@@ -52,7 +52,7 @@ const batteries: {
   {
     seam: 'ISettingsStore',
     name: 'Runtime settings, watchable',
-    body: 'Global and per-user key/value settings in EF Core with optimistic concurrency, surfaced live through IConfiguration and IOptionsMonitor.',
+    body: 'Global and per-user key/value settings in your database with optimistic concurrency, surfaced live through IConfiguration and IOptionsMonitor.',
     packages: 'Elarion.Settings.*',
     icon: 'sliders',
   },

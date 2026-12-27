@@ -281,7 +281,7 @@ See [Telemetry](/docs/capabilities/telemetry) and [Connections — the low-alloc
 
 ```csharp
 [Operation]
-public sealed class ListInvoices(AppDbContext db) : IHandler<ListInvoices.Query, Result<Page<InvoiceRow>>> {
+public sealed class ListInvoices(ISqlSession db) : IHandler<ListInvoices.Query, Result<Page<InvoiceRow>>> {
     [RequestPreset("toTransfer")]
     public static readonly Query ToTransfer = new() { ToTransfer = true };
     // …
@@ -347,6 +347,19 @@ See [MCP](/docs/capabilities/transports/mcp).
 | `MaxBytes` | `long` | required | The largest accepted body in bytes. Anything but a positive number is `ELHTTP010`. |
 
 See [The largest request body](/docs/capabilities/transports/http-endpoints#the-largest-request-body).
+
+### `[RateLimit]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** class (an operation)
+- **Triggers:** every transport asks the rate limit policy of that name before it reads the arguments of a call, and refuses a
+  caller over it with `rate_limited`. The error contract contains that code with `RateLimitedData`. The host registers the policy with
+  `AddElarionRateLimit` of `Elarion.RateLimiting` and does not start without it. Inherited; the nearest declaration applies.
+
+| Constructor | Parameters | Effect |
+| --- | --- | --- |
+| `RateLimitAttribute(string policy)` | `policy` (required) | Names the policy. An empty name is `ELRATE001`. |
+
+On a handler that is no operation it is `ELAUTH019`. See [Rate limiting](/docs/capabilities/rate-limiting).
 
 ### `[HttpApi]`
 

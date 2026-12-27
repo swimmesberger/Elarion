@@ -105,7 +105,7 @@ Publishing then writes a contact into the books of every user who may see it, as
 The handler that changes the application's data publishes the contacts it changes, in its own transaction:
 
 ```csharp
-public sealed class CreateCustomer(AppDbContext db, ICardDavPublisher addressBooks) : IHandler<CreateCustomer.Command, Result<Guid>> {
+public sealed class CreateCustomer(ISqlSession db, ICardDavPublisher addressBooks) : IHandler<CreateCustomer.Command, Result<Guid>> {
     public async ValueTask<Result<Guid>> HandleAsync(Command command, CancellationToken ct) {
         // ... write the customer
         await addressBooks.PublishAsync(new CardDavAddress("customers", "all"), new Contact {
@@ -139,6 +139,47 @@ address book per viewer would mean re-publishing every viewer's book on every su
 reads the contacts per request instead, as the current user, with the same rules the application's own list queries
 use:
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+// the source's handler still decides which address books the user sees
+services.AddElarionCardDavLiveSource<MyContacts, VisibleContacts>();
+
+internal sealed class VisibleContacts(ISqlSession db, ICurrentUser user) : ICardDavLiveAddressBooks {
+    // name and ETag of every contact the current user sees; no card is written for a listing
+    public IAsyncEnumerable<CardDavLiveMember> ListAsync(string key, CancellationToken ct) =>
+        db.QueryUnbufferedAsync<ContactVersion>($"{ContactVersion.Select} {Visible()}", ct)
+            .Select(c => new CardDavLiveMember(c.Id + ".vcf", c.Version.ToString()));
+
+    // the named contacts the user sees (all of them for a query), as Contacts
+    public async IAsyncEnumerable<CardDavLiveContact> GetAsync(string key, IReadOnlyCollection<string>? names,
+        DavContentPurpose purpose, [EnumeratorCancellation] CancellationToken ct) {
+        var where = Visible();
+        if (names is not null) where.And($"id = ANY({SqlArray.Of(names.Select(n => Guid.Parse(n[..^4])))})");
+        await foreach (var c in db.QueryUnbufferedAsync<ContactRow>($"{ContactRow.Select} {where}", ct))
+            yield return new CardDavLiveContact(c.Id + ".vcf", c.Version.ToString(),
+                ToContact(c, withPhoto: purpose != DavContentPurpose.Query));
+    }
+
+    // the rule of the application's contact list: the user's own contacts and those shared with them
+    private SqlWhere Visible() {
+        var where = new SqlWhere();
+        where.And($"""
+            owner_id = {user.UserId} OR EXISTS (
+                SELECT 1 FROM contact_shares s WHERE s.contact_id = contacts.id AND s.user_id = {user.UserId})
+            """);
+        return where;
+    }
+}
+```
+
+`ContactRow` is the [SQL record](/docs/capabilities/sql-mapping) of the table, and `ContactVersion` one of its `id` and
+`version` columns only, so a listing reads no photo.
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 // the source's handler still decides which address books the user sees
 services.AddElarionCardDavLiveSource<MyContacts, VisibleContacts>();
@@ -162,7 +203,10 @@ internal sealed class VisibleContacts(AppDbContext db) : ICardDavLiveAddressBook
 }
 ```
 
-`TAddressBooks` is resolved from the request's scope, so it takes the `DbContext` and `ICurrentUser`. The framework
+</Tab>
+</DataAccessTabs>
+
+`TAddressBooks` is resolved from the request's scope, so it takes `ISqlSession` or the `DbContext`, and `ICurrentUser`. The framework
 writes each `Contact` as vCard 3.0 with the rules of published contacts (a UID and a name to show), under the member
 name and ETag you give.
 

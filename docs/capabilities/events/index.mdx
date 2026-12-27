@@ -43,7 +43,7 @@ broadcasts notifications and never returns a value to the publisher. See
 ## Plane A — domain events (inline)
 
 `IDomainEventBus` dispatches **within the caller's DI scope**, and therefore within the caller's
-transaction. Consumers share the scoped `DbContext`, their writes commit atomically with the command,
+transaction. Consumers share the scoped `ISqlSession` (or `DbContext`), their writes commit atomically with the command,
 and **a consumer failure fails the command**. This is the right plane for in-aggregate invariants and
 synchronous side effects that must be part of the same unit of work.
 
@@ -70,9 +70,9 @@ for counts from the top once the publish returned.
 <Callout type="warn">
   **A domain-event handler runs nested in the command's pipeline.** Because the domain plane dispatches
   inline in the publisher's scope, a handler-form consumer's decorator pipeline runs *inside* the command
-  that published the event — same scope, same `DbContext`, same transaction. So a domain-event handler
+  that published the event — same scope, same session or `DbContext`, same transaction. So a domain-event handler
   must **not** open its own transaction or resilience scope; a nested transaction, or retrying writes
-  against the already-dirty `DbContext`, would corrupt the command's unit of work. The pipeline's transaction stage
+  of a transaction that already failed, would corrupt the command's unit of work. The pipeline's transaction stage
   never wraps a domain-event handler for that reason — see
   [decorator pipelines](/docs/concepts/decorator-pipelines#the-transaction-stage).
 </Callout>
@@ -94,7 +94,7 @@ consumer gets a message of its own, which is retried alone and kept with its err
 
 Integration consumers run **without an ordering guarantee**, so write them order-independent; events whose order matters get
 [a journal of their own](/docs/capabilities/events/backends#events-in-order). Unlike a domain-event
-handler, an integration-event handler runs on a **fresh post-commit scope** with its own `DbContext` and transaction, so
+handler, an integration-event handler runs on a **fresh post-commit scope** with its own session, `DbContext` and transaction, so
 the full pipeline is exactly right. Its delivery ends in that same transaction, so its database work takes
 effect once; a method-form consumer runs at least once. See
 [Handling duplicates](/docs/capabilities/events/consuming-events#handling-duplicates).
@@ -109,7 +109,7 @@ See [Event backends](/docs/capabilities/events/backends) for the choice and the 
 | --- | --- |
 | the reaction must be **atomic** with the command | the reaction should happen **after** the command commits |
 | a failure should **fail** the command | a failure must **not** fail the command |
-| consumers must share the command's `DbContext`/transaction | consumers run on their own scope and unit of work |
+| consumers must share the command's session (or `DbContext`) and transaction | consumers run on their own scope and unit of work |
 | in-aggregate invariants, synchronous side effects | notifications, projections, webhooks, cross-module fan-out |
 
 When in doubt: if the side effect should be undone when the command rolls back, it is a **domain** event;

@@ -28,6 +28,23 @@ public interface IPeopleDirectory {
 
 - **Many ids in one call.** A page asks once, however many rows it shows. Collect the ids first:
 
+  <DataAccessTabs>
+  <Tab value="Elarion.Sql">
+
+  ```csharp
+  internal sealed class ListBudgets(ISqlSession db, IPeopleDirectory people) {
+      public async Task<IReadOnlyList<BudgetRow>> HandleAsync(CancellationToken ct) {
+          var budgets = await db.QueryAsync<Budget>($"{Budget.Select}", ct);
+          var groups = await people.FindGroupsAsync([.. budgets.Select(b => b.GroupId).Distinct()], ct);
+          return [.. budgets.Select(b => new BudgetRow(
+              b.Id, groups.TryGetValue(b.GroupId, out var group) ? group.Name : b.GroupId, b.MonthlyLimit))];
+      }
+  }
+  ```
+
+  </Tab>
+  <Tab value="EF Core">
+
   ```csharp
   internal sealed class ListBudgets(BudgetsDbContext db, IPeopleDirectory people) {
       public async Task<IReadOnlyList<BudgetRow>> HandleAsync(CancellationToken ct) {
@@ -38,6 +55,9 @@ public interface IPeopleDirectory {
       }
   }
   ```
+
+  </Tab>
+  </DataAccessTabs>
 
   `FindPersonAsync(id)`, `FindGroupAsync(id)` and `GroupsOfAsync(personId)` are extension methods for a page that
   shows one; inside a loop, ask the batch member once instead.
@@ -91,6 +111,26 @@ two for `GroupsOfAsync`, however many ids it is given. A directory the host regi
 A host whose groups are not its roles, whose people come from another store, or that runs on the SQL tier without
 Entity Framework implements the interface over its own tables, once for every module:
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[Service]
+internal sealed partial class StaffDirectory(ISqlSession db) : IPeopleDirectory {
+    public async ValueTask<IReadOnlyDictionary<string, DirectoryPerson>> FindPeopleAsync(
+        IReadOnlyCollection<string> ids, CancellationToken ct) =>
+        (await db.RunAsync(People(ids), ct)).ToDictionary(p => p.Id);
+
+    [SqlQuery("SELECT account_id AS id, full_name AS name FROM staff WHERE account_id = ANY(@ids)")]
+    private static partial SqlQuery<List<DirectoryPerson>> People(IReadOnlyCollection<string> ids);
+
+    // FindGroupsAsync and GroupsOfAsync over the host's teams and team members, one query each.
+}
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 [Service]
 internal sealed class StaffDirectory(AppDbContext db) : IPeopleDirectory {
@@ -102,6 +142,9 @@ internal sealed class StaffDirectory(AppDbContext db) : IPeopleDirectory {
     // FindGroupsAsync and GroupsOfAsync over the host's teams and team members, one query each.
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 ## In a module's tests
 

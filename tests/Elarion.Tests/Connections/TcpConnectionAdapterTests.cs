@@ -284,7 +284,9 @@ public sealed class TcpConnectionAdapterTests {
         (await ReadUntilAsync(pipeStream, (byte)'|', ct)).Should().Be("challenge");
         await pipeStream.WriteAsync(Encoding.UTF8.GetBytes("device:pipes-1|"), ct);
         (await ReadUntilAsync(pipeStream, (byte)'|', ct)).Should().Be("welcome");
-        (await host.Observer.Connected.Task.WaitAsync(ct)).Connection.Transport.Should().Be("tcp-pipes");
+        var connected = (await host.Observer.Connected.Task.WaitAsync(ct)).Connection;
+        connected.Transport.Should().Be("tcp-pipes");
+        connected.RemoteAddress.Should().Be(IPAddress.Loopback, "a rate limit counts a client that is not signed in by it");
 
         await pipeStream.WriteAsync(Encoding.UTF8.GetBytes("ping|"), ct);
         (await ReadUntilAsync(pipeStream, (byte)'|', ct)).Should().Be("echo:ping");

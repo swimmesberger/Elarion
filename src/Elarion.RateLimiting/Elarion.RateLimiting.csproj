@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Counts the calls of operations with [RateLimit] for Elarion, with the rate limiters of .NET. The host registers each policy with AddElarionRateLimit: a number of calls in a time, or any RateLimiter, such as one that counts in Redis for all nodes. Every transport of an operation shares the count.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Threading.RateLimiting"/>
+  </ItemGroup>
+
+</Project>
