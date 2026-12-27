@@ -67,7 +67,8 @@ All go on top of the stack of the slices, because 3 and 4 need it.
 ## Devices
 
 - `DeviceProtocolLink` implements `InvokeAsync`: `ConnectionPendingRequests` by a number that counts up, one call out at a time, ten that wait, `NotReady` before
-  the hello. A text without `method` and with an `id` is a response and never reaches the dispatcher, which today answers it as an invalid request.
+  the hello. A message without `method` that has an `id` and a `result` or an `error` is an answer and never reaches the dispatcher, which
+  answered it as an invalid request before; a message with an `id` alone still is one.
 - The names of the protocol begin with `device.` and `devices.`, which FR-002 keeps free, so the call's name can be the method itself.
 - `IDeviceCalls` reads the device as every operation on it does and calls `IClientCalls` with the device id as the principal id. The principal id of a
   connection is the device id already, also where an application has a protocol of its own; those are reached without `IDeviceLinks`.

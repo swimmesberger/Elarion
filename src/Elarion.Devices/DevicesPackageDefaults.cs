@@ -34,6 +34,9 @@ public sealed class DevicesPackageDefaults : IElarionPackageDefaults {
     private static readonly Func<IServiceProvider, IDeviceCommands> MissingCommands =
         static _ => throw new InvalidOperationException(MissingStore);
 
+    private static readonly Func<IServiceProvider, IDeviceCalls> MissingCalls =
+        static _ => throw new InvalidOperationException(MissingStore);
+
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
@@ -46,12 +49,14 @@ public sealed class DevicesPackageDefaults : IElarionPackageDefaults {
         services.TryAddScoped(Missing);
         services.TryAddScoped(MissingConfigurations);
         services.TryAddScoped(MissingCommands);
+        services.TryAddScoped(MissingCalls);
         DeviceRegistration.AddDeclarations(services);
         services.AddElarionAuditing();
-        // Each by itself: an application that brings its own IDevices has not brought the other two.
+        // Each by itself: an application that brings its own IDevices has not brought the others.
         elarion.CheckAtStart(_ => IsMissing<IDevices>(services, Missing)
                                   || IsMissing<IDeviceConfigurations>(services, MissingConfigurations)
                                   || IsMissing<IDeviceCommands>(services, MissingCommands)
+                                  || IsMissing<IDeviceCalls>(services, MissingCalls)
             ? MissingStore
             : null);
     }

@@ -346,10 +346,11 @@ protocol with its next firmware.
   runs in Espressif's emulator in CI. Nobody has run it on a chip, so WLAN, TLS and the real flash are untested.
 - **The evidence** for most of the table in section 1 is one application. The gateway behind ADR-0054 is the second case, and
   needs sections 3 and 4 but not the rest. The requirements of a third one, whose gateways stand at
-  its customers, were read when all slices were built. It would find these missing:
+  its customers, were read when all slices were built. It would have found these missing:
   - *A question that is answered now.* Somebody stands in front of a page and wants the device to do or show something, and wants
     to know soon when it is not connected. A command is the wrong shape: it is stored, waits and expires.
-    [Spec 0133](../specs/0133-client-calls.md) proposes the client call for it, which any connection can carry.
+    The client call of [spec 0133](../specs/0133-client-calls.md) answers it now, on any connection; `IDeviceCalls` puts the
+    checks of a device in front of it.
   - *Rollouts to some devices.* A release goes to every device of its kind. Missing are a rollout to devices the application names,
     one of them included, and a failed offer that is tried again without resuming the whole rollout. Which devices belong to a customer
     is the application's to know, so Elarion needs no groups.

@@ -24,3 +24,10 @@ public sealed record BlinkLamp : IClientCall<Unit>;
 /// <summary>A call whose answer is a value and no object.</summary>
 [ClientCall("battery.level", Timeout = "1s")]
 public sealed record ReadBattery : IClientCall<int>;
+
+/// <summary>The call of the device protocol's test vectors.</summary>
+[ClientCall("valve.read", Timeout = "2s")]
+public sealed record ReadValve(int Samples) : IClientCall<ValveReading>;
+
+/// <summary>What a valve measures now.</summary>
+public sealed record ValveReading(int Percent);

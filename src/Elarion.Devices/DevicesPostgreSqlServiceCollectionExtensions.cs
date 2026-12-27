@@ -66,7 +66,6 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
             static provider => provider.GetRequiredService<DeviceConnectionGuard>()));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IClientConnectionObserver, DeviceConnectionGuard>(
             static provider => provider.GetRequiredService<DeviceConnectionGuard>()));
-        services.AddElarionConnections();
         // A relay the host brought itself stays.
         if (services.All(static descriptor => descriptor.ServiceType != typeof(IClientCallRelay)))
             services.AddElarionPostgreSqlClientCalls();

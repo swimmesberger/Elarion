@@ -157,6 +157,8 @@ The codes are constants in `ClientCallErrorCodes`, and all of them are conflicts
 - **Not inside a transaction.** A transaction would stay open for as long as the client thinks, and a rollback does not undo
   what the client did. `CallAsync` throws, so a command that asks has `[NoTransaction]` and opens a unit of work of its own for
   what it writes.
+- **Ask first, then read.** A handler that has used its `ISqlSession` or `DbContext` keeps the database connection until it ends, so
+  also while the client thinks. Many callers at once then use up the pool, and everything else waits for a connection.
 - **An answer is input from outside**, as a request is. Check it before you trust it.
 - **At most 16 KB** of JSON each way. Larger arguments throw; a larger answer, or one of another shape, is
   `client.no_answer` and is logged without its content.

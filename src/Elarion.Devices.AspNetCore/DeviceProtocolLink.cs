@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Dispatch;
+using Elarion.Abstractions.Serialization;
 using Elarion.Connections;
 using Elarion.Connections.AspNetCore;
 using Elarion.DeviceProtocol;
@@ -17,6 +18,7 @@ internal sealed class DeviceLinkHandler(
     DeviceProtocolDispatcher dispatcher,
     IDeviceLinks links,
     TimeProvider time,
+    IElarionJsonSerialization json,
     IServiceScopeFactory scopeFactory) : WebSocketConnectionHandler {
     /// <inheritdoc />
     public override async ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(HttpContext context, CancellationToken ct) {
@@ -26,7 +28,7 @@ internal sealed class DeviceLinkHandler(
 
         var options = context.GetEndpoint()!.Metadata.GetRequiredMetadata<ElarionDeviceProtocolOptions>();
         return new Session(principal, device, connection =>
-            new DeviceProtocolLink(connection, device, options, dispatcher, links, time, scopeFactory));
+            new DeviceProtocolLink(connection, device, options, dispatcher, links, time, json, scopeFactory));
     }
 
     private sealed class Session(ClaimsPrincipal principal, DeviceIdentity device,
@@ -46,7 +48,7 @@ internal sealed class DeviceLinkHandler(
 
 /// <summary>
 /// One device link: it answers the device's messages in their order, and sends what is open once the device said hello
-/// (FR-029, FR-032, FR-033).
+/// (FR-029, FR-032, FR-033). From then on it carries client calls as well.
 /// </summary>
 internal sealed class DeviceProtocolLink(
     WebSocketClientConnection connection,
@@ -55,7 +57,9 @@ internal sealed class DeviceProtocolLink(
     DeviceProtocolDispatcher dispatcher,
     IDeviceLinks links,
     TimeProvider time,
+    IElarionJsonSerialization json,
     IServiceScopeFactory scopeFactory) : IClientConnectionProtocol, IDeviceLinkTarget {
+    private readonly DeviceLinkCalls _calls = new(json, connection.SendTextAsync);
     private DeviceAppliedMessage? _hello;
     private IDeviceLink? _link;
 
@@ -74,9 +78,9 @@ internal sealed class DeviceProtocolLink(
 
     /// <inheritdoc />
     public async ValueTask OnTextAsync(string message, CancellationToken ct) {
-        var (request, refusal) = DeviceProtocolDispatcher.Read(Encoding.UTF8.GetBytes(message));
+        var (request, refusal) = DeviceProtocolDispatcher.Read(Encoding.UTF8.GetBytes(message), _calls.TryTake);
         if (request is null) {
-            await SendAsync(DeviceProtocolDispatcher.Write(refusal!), ct).ConfigureAwait(false);
+            if (refusal is not null) await SendAsync(DeviceProtocolDispatcher.Write(refusal), ct).ConfigureAwait(false);
             return;
         }
 
@@ -94,12 +98,20 @@ internal sealed class DeviceProtocolLink(
         if (answer is not null) await SendAsync(answer, ct).ConfigureAwait(false);
         if (_hello is not { } hello) return;
         _hello = null;
+        _calls.Open();
         // A version that failed is tried again after a start: the device goes on from the one before it.
         _link!.Start(hello.Error is null ? hello.Version : null);
     }
 
     /// <inheritdoc />
+    public ValueTask<TResponse> InvokeAsync<TRequest, TResponse>(string name, TRequest request, ClientInvokeOptions? invokeOptions,
+        CancellationToken ct) where TRequest : class {
+        return _calls.CallAsync<TRequest, TResponse>(name, request, invokeOptions, ct);
+    }
+
+    /// <inheritdoc />
     public async ValueTask OnClosedAsync(ClientConnection closed, ClientConnectionEnd end, CancellationToken ct) {
+        _calls.End(closed);
         if (_link is { } link) await link.DisposeAsync().ConfigureAwait(false);
     }
 

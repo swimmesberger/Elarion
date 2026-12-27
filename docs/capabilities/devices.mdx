@@ -380,6 +380,40 @@ public sealed class NoteTheWatering(ISqlSession db) {
 }
 ```
 
+## Ask the device now
+
+A command waits for the device. When somebody stands in front of a page and wants to know something now, **call** the device: it
+answers within seconds, or you learn at once that it is not connected.
+
+```csharp
+[ClientCall("valve.read", Timeout = "5s")]
+public sealed record ReadValve(int Samples) : IClientCall<ValveReading>;
+
+public sealed record ValveReading(int Percent);
+```
+
+```csharp
+Result<ValveReading> reading = await calls.CallAsync(deviceId, new ReadValve(3), cancellationToken: ct);   // IDeviceCalls
+```
+
+It is a [client call](/docs/capabilities/connections#ask-a-client-and-wait-for-its-answer), which any connection can carry, with the checks of
+a device in front of it: a device the caller does not see is `device.not_found`, one that is not active is `device.state`.
+
+| | Command | Call |
+| --- | --- | --- |
+| The device is away | It is delivered when the device returns, until it expires | `client.not_connected`, at once |
+| Stored | Yes, with its outcome | No: neither a row nor an entry in the history |
+| Who learns the outcome | Whoever consumes `DeviceCommandEnded` | The caller, who waits |
+| Runs | Once, also when the link breaks | At most once; after `client.no_answer` nobody knows whether it ran |
+| A device that only polls | Gets it with its next poll | Cannot be called, although its presence is `Online` |
+
+- **Take a command for whatever must happen**, and a call for a question, or for something a person repeats when it failed.
+- **A device answers one call at a time.** Ten more wait for it, and the next is `client.busy`.
+- **The device's own messages are answered in their order.** While an operation of yours that the device called still runs, the
+  answer to a call waits behind it. An operation that calls the very device that called it therefore waits for itself until the
+  time is over.
+- **Decide who may ask** in the operation that calls. The module `Devices` has no operation that does.
+
 ## Tell the device
 
 The device protocol does this for you. For a protocol of your own:
@@ -429,7 +463,8 @@ var options = new DeviceClientOptions {
     }
     .WithStatus(ValveJson.Default.ValveStatus, () => valve.Read())
     .OnConfiguration(ValveJson.Default.ValveSettings, (settings, ct) => valve.ApplyAsync(settings, ct))
-    .OnCommand("water", ValveJson.Default.Water, ValveJson.Default.Watered, (water, ct) => valve.WaterAsync(water, ct));
+    .OnCommand("water", ValveJson.Default.Water, ValveJson.Default.Watered, (water, ct) => valve.WaterAsync(water, ct))
+    .OnCall("valve.read", ValveJson.Default.ReadValve, ValveJson.Default.ValveReading, (read, ct) => valve.MeasureAsync(read, ct));
 
 await using var client = new DeviceClient(options);
 if (!await client.IsPairedAsync(ct)) await client.PairAsync(code, hardwareId, ct);
@@ -442,7 +477,8 @@ var end = await client.RunAsync(ct);     // holds the link until ct is cancelled
   minutes. It returns by itself only when going on is of no use: `Replaced` (another process uses the same credential), `Unknown`
   (pair again) or `Blocked`.
 - **A device that sleeps** calls `PollAsync` instead each time it wakes. It returns when nothing is open.
-- **What your code throws** is reported as the reason why the configuration or the command failed.
+- **What your code throws** is reported as the reason why the configuration, the command or the call failed.
+- **A call is answered while a command runs**, so guard what both touch. A call without a callback is answered as unknown.
 - **A command runs once.** The client stores that it begins one, and its outcome before it reports it. A command that comes again is
   answered from there; one that was cut off by a restart is reported as failed. That needs a `Memory` that survives the restart:
   without one, the default forgets with the process, the token as well.

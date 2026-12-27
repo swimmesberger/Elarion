@@ -14,6 +14,10 @@ static const char *const left_out[] = {
     "fields the server does not know are ignored",   // it sends none
     "replace the token",                             // it does not; pairing again gives it a new one
     "pair with a wrong code",                        // it always sends a token, the vector none; test_device.c has the answer
+    "a call is answered",                            // it answers none yet, nor the next three
+    "a call fails on the device",
+    "a call the device does not know",
+    "an answer nobody waits for any more",
     NULL,
 };
 

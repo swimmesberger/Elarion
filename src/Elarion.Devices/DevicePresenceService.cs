@@ -43,7 +43,7 @@ internal sealed class DevicePresenceService(
     private IDevicePresenceStore Store => services.GetRequiredService<IDevicePresenceStore>();
 
     // Not a constructor parameter: a host without connections has none.
-    private IClientConnectionRegistry? Registry => services.GetService<IClientConnectionRegistry>();
+    private IClientConnectionRegistry Registry => services.GetRequiredService<IClientConnectionRegistry>();
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
@@ -92,7 +92,7 @@ internal sealed class DevicePresenceService(
     }
 
     private async ValueTask<bool> WriteAsync(bool all, CancellationToken cancellationToken) {
-        foreach (var connection in Registry?.Connections ?? [])
+        foreach (var connection in Registry.Connections)
             if (DevicePrincipal.GetDeviceId(connection.Connection.Principal) is { } deviceId)
                 contacts.Heard(deviceId, connection.LastHeardAt);
 

@@ -133,6 +133,29 @@ the middle and does not know what became of it reports `failed`.
 By `POST`, an answer that has no room for both the configuration and the command leaves the command out. The answer of the next
 report has it.
 
+## Answer a call
+
+Over a link the server can also ask. A message with a `method` **and an `id`** is a call: somebody waits for the answer, usually for a
+few seconds.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"valve.read","params":{"samples":3}}
+{"jsonrpc":"2.0","id":1,"result":{"percent":40}}
+{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"The sensor is broken."}}
+```
+
+- **Answer with the same `id`**, with `result`, or with `error` and a `message` for a person. A call that has nothing to
+  answer is answered `"result":null`.
+- **Answer every call you do not know with the error `-32601`**, also when your firmware has no calls at all. Without an
+  answer the person at the server waits for nothing.
+- The server's `id`s are its own: they count apart from yours, so the same number can be out in both directions.
+- Calls come one at a time, and only after your hello was answered. A command, a configuration or an answer to a report of
+  yours can arrive while you work on a call, and a call while you run a command.
+- Do not store a call and do not answer it over the next link. An answer that comes too late is ignored.
+- Over HTTP there are no calls.
+
+The names and their arguments are the application's, as those of commands are.
+
 ## Install new software
 
 The answer to a hello or a report can hold an `update`: a release of the device's software, when the application rolls one out

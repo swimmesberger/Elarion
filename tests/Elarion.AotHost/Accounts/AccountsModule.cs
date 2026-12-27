@@ -1,5 +1,6 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
+using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Modules;
@@ -167,6 +168,24 @@ public sealed class WaterDevice(IDeviceCommands commands) : IHandler<WaterDevice
 
     public async ValueTask<Result<Guid>> HandleAsync(Command command, CancellationToken ct) {
         return await commands.SendAsync(command.Id, new Water(command.Seconds), cancellationToken: ct);
+    }
+}
+
+/// <summary>Asks a valve how much water it has.</summary>
+[ClientCall("valve.level")]
+public sealed record ReadLevel(string Unit) : IClientCall<WaterLevel>;
+
+/// <summary>How much water a valve has.</summary>
+public sealed record WaterLevel(double Amount, string Unit);
+
+/// <summary>Asks a valve that holds a link, and waits.</summary>
+[Operation("accounts.readLevel")]
+[HttpEndpoint("devices/level")]
+public sealed class ReadDeviceLevel(IDeviceCalls calls) : IHandler<ReadDeviceLevel.Query, Result<WaterLevel>> {
+    public sealed record Query(string Id) : IQuery;
+
+    public ValueTask<Result<WaterLevel>> HandleAsync(Query query, CancellationToken ct) {
+        return calls.CallAsync(query.Id, new ReadLevel("litres"), cancellationToken: ct);
     }
 }
 

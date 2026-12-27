@@ -44,6 +44,10 @@ internal static class DeviceRegistration {
         services.AddScoped<IDeviceConfigurations, DeviceConfigurationService>();
         services.RemoveAll<IDeviceCommands>();
         services.AddScoped<IDeviceCommands, DeviceCommandService>();
+        // A device is asked over its connection.
+        services.AddElarionConnections();
+        services.RemoveAll<IDeviceCalls>();
+        services.AddScoped<IDeviceCalls, DeviceCallService>();
         services.TryAddScoped<DeviceOpenWorkReader>();
         AddDeclarations(services);
         services.TryAddSingleton<DeviceLinkWakes>();
