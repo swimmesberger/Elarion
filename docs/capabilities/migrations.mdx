@@ -536,6 +536,7 @@ their packages are referenced and the host names its database; the others are ho
 | `AddElarionSqlSettings()` | `Elarion.Settings` | `elarion_settings_schema_history` | `elarion_settings` |
 | `AddElarionSqlWebPush()` | `Elarion.WebPush` | `elarion_webpush_schema_history` | `elarion_push_subscriptions` |
 | `AddElarionSqlWebPush()` | `Elarion.WebPush.Keys` (catalog) | `elarion_webpush_keys_schema_history` | `elarion_vapid_keys` |
+| `AddElarionPostgreSqlKeyRing()` | `Elarion.DataProtection` (catalog) | `elarion_data_protection_schema_history` | `elarion_key_ring` |
 
 Version 1 of each creates its tables and indexes only where they are missing, so a database whose EF Core migrations
 created them keeps them and their rows. Each refuses, by name, a database it does not support: the settings, Web

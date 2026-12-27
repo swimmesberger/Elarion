@@ -19,7 +19,8 @@ namespace Elarion.DataProtection;
 public sealed class DataProtectionPackageDefaults : IElarionPackageDefaults {
     /// <summary>The sentence the host refuses to start with when the key ring is not persisted.</summary>
     internal const string UnpersistedKeyRing =
-        "Protected columns need a persisted Data Protection key ring outside Development: call PersistKeysToDbContext, "
+        "Protected columns need a persisted Data Protection key ring outside Development: "
+        + "reference Elarion.DataProtection.PostgreSql, or call PersistKeysToDbContext, "
         + "PersistKeysToFileSystem or another PersistKeysTo… on AddDataProtection(); Data Protection's fallback keeps the "
         + "keys on this machine, or in memory in a container, and every protected column is lost with them.";
 

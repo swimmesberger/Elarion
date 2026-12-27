@@ -368,6 +368,18 @@ The schemes' options are set in code, not configuration: `Realm`, `ForwardWithou
 (`AppPasswordCreateOptions.ExpiresAt`), its holder (`AppPasswordCreateOptions.Holder`) and the overlap of one rotation (`AppPasswordRotateOptions.Overlap`).
 See [App passwords](/docs/capabilities/app-passwords).
 
+## Key ring
+
+Read by `Elarion.DataProtection.PostgreSql` at start, on top of what `AddElarionPostgreSqlKeyRing` sets in code.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Elarion:KeyRing:MasterKey` | none | The master key the key ring in the database is encrypted under, made by `key-ring new-master-key`. Required outside Development. |
+| `Elarion:KeyRing:PreviousMasterKey` | none | The master key before it, while it is being changed. |
+
+Both are secrets: set them as environment variables (`Elarion__KeyRing__MasterKey`) or through a secret store, not in
+`appsettings.json`. See [Key Ring](/docs/capabilities/key-ring).
+
 ## Proxy identity
 
 `AddElarionProxyIdentity(configuration, environment)` binds the `ProxyIdentity` section (package

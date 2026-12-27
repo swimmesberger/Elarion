@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0127: integration events on the journal"
 description: "A publish appends one entry to a journal, whoever listens; each [ConsumeEvent] consumer reads it from a position of its own and gets every event as a message with its own retries, so a consumer an old node does not know misses nothing, and an event can be read again."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-26T12:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0127: integration events on the journal
 
