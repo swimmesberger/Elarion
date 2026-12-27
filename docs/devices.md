@@ -344,8 +344,22 @@ protocol with its next firmware.
   chose, so a firmware cannot tell a server that speaks another version from the upgrade; the first answer has to show it. Its
   update functions ask for no secure boot: an image that Elarion's way of signing vouches for is one they accept. The example
   runs in Espressif's emulator in CI. Nobody has run it on a chip, so WLAN, TLS and the real flash are untested.
-- **One application is the evidence** for most of the table in section 1. The gateway behind ADR-0054 is the second
-  case, and needs sections 3 and 4 but not the rest.
+- **The evidence** for most of the table in section 1 is one application. The gateway behind ADR-0054 is the second case, and
+  needs sections 3 and 4 but not the rest. The requirements of a third one, which sells its hardware to customers and serves them
+  as tenants, were read when all slices were built. It would find these missing:
+  - *A question that is answered now.* Somebody stands in front of a page and wants the device to do or show something, and wants
+    to know at once when it is offline. A command is the wrong shape: it is stored, waits and expires. The link can carry a
+    request with an answer; Elarion has no call for it, and none that finds the node which holds the link.
+  - *Binary messages.* The link speaks JSON alone. Audio, pictures and dense series need frames of their own.
+  - *Rollouts to some devices.* A release goes to every device of its kind. Missing are a chosen group or one tenant, stages by
+    share, and a failed offer that is tried again without resuming the whole rollout.
+  - *A device that changes hands.* From the stock to a customer, from one tenant to another, back for repair, and locked in
+    between: a device's tenant is set when it is created.
+  - *What firmware does around an update.* Keep the new image only after the link held for a while and not after the first
+    answer; refuse to pair or to update while an image is on trial, which means "later" and not "failed"; say whether the
+    download, the check or the start failed.
+  - *Smaller things.* A device that announces what it can do; health in a form Elarion knows (memory, signal, why it
+    restarted); a setup over USB or an access point of the device's own.
 
 ## Sources
 
