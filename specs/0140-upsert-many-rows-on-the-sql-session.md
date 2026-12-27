@@ -1,20 +1,20 @@
 ---
 type: Specification
-title: "Spec 0140: upsert many rows on the SQL session, and copy in a stream"
-description: "A SQL record that has UpsertAsync gets UpsertManyAsync(rows): many rows inserted or updated by key in one set-based write, all or none, a key given twice refused; UpsertManyAsync(rows, clause) takes the caller's ON CONFLICT clause for another match, chosen columns, computed values and conditions; both take a list or a stream; CopyInAsync takes an IAsyncEnumerable, as spec 0091 asks."
+title: "Spec 0140: upsert many rows on the SQL session"
+description: "A SQL record that has UpsertAsync gets UpsertManyAsync(rows): many rows inserted or updated by key in one set-based write, all or none, a key given twice refused; UpsertManyAsync(rows, clause) takes the caller's ON CONFLICT clause for another match, chosen columns, computed values and conditions; both take a list or a stream."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-27T21:30:00Z }
 status: draft
 ---
-# Spec 0140: upsert many rows on the SQL session, and copy in a stream
+# Spec 0140: upsert many rows on the SQL session
 
 ## Intent
 
 The published pages [Bulk operations](../docs/capabilities/bulk-operations.mdx) and
 [SQL mapping](../docs/capabilities/sql-mapping.mdx) are the baseline. An application on the SQL session writes many
 new rows as fast as one on EF Core does, but updating many stored rows and inserting the new ones runs one insert per
-row, and a stream has to be cut into lists by hand. After this change a SQL record is upserted many rows at a time in
-one set-based write, from a list or a stream, matched on its key or as the caller's own `ON CONFLICT` clause says, and
-`CopyInAsync` takes a stream. `InsertManyAsync` keeps its behavior, with and without a suffix.
+row. After this change a SQL record is upserted many rows at a time in one set-based write, from a list or a stream,
+matched on its key or as the caller's own `ON CONFLICT` clause says. `InsertManyAsync` keeps its behavior, with and
+without a suffix.
 
 ## Comparison
 
@@ -23,7 +23,7 @@ What the EF Core bulk verbs offer, what the SQL session offered before this chan
 | EF Core bulk verb | SQL session before | This spec |
 | --- | --- | --- |
 | `ExecuteInsertAsync(list)` | `CopyInAsync`, `InsertManyAsync` | nothing missing |
-| `ExecuteInsertAsync(stream)` | missing; specified in [spec 0091](0091-insert-from-a-query-and-a-streamed-copy-in.md), not built | built (FR-001) |
+| `ExecuteInsertAsync(stream)` | `CopyInAsync`, by [spec 0091](0091-insert-from-a-query-and-a-streamed-copy-in.md) | nothing missing (FR-001) |
 | `ExecuteUpsertAsync(list)`, by primary key | `InsertManyAsync` with a `DO UPDATE` suffix, one insert per row | `UpsertManyAsync(rows)` |
 | `ExecuteUpsertAsync(stream)` | missing | `UpsertManyAsync(stream)` |
 | `Match` on a unique index | the suffix, one insert per row | `UpsertManyAsync(rows, clause)` |
@@ -80,9 +80,9 @@ What the EF Core bulk verbs offer, what the SQL session offered before this chan
 
 ## Requirements
 
-- **FR-001**: The SQL session MUST have `CopyInAsync<T>(IAsyncEnumerable<T> rows)` as FR-019 to FR-025 of
-  [spec 0091](0091-insert-from-a-query-and-a-streamed-copy-in.md) require, and the module write check MUST report it as
-  FR-027 there requires.
+- **FR-001**: An upsert of a stream MUST read, cancel and fail as the copy of a stream does by FR-019 to FR-024 of
+  [spec 0091](0091-insert-from-a-query-and-a-streamed-copy-in.md): the first row awaited before the connection is asked
+  for, the next row read once the one before it is written, and no row stored when the stream throws.
 - **FR-002**: Every SQL record that has `UpsertAsync` MUST have `UpsertManyAsync(rows)` for an `IEnumerable<T>` and for
   an `IAsyncEnumerable<T>`; for any other record the call MUST NOT build.
 - **FR-003**: `UpsertManyAsync(rows)` MUST insert the rows whose key is new, assign the columns `UpsertAsync` assigns to
@@ -132,10 +132,11 @@ What the EF Core bulk verbs offer, what the SQL session offered before this chan
   which.
 - **Declared errors of a unique constraint** ([ADR-0173](../docs/decisions/0173-unique-constraints-are-declared-errors.md)):
   a violation among many rows throws, as with `InsertManyAsync` and `CopyInAsync`.
-- **The rest of spec 0091**: the insert from a query and the read in batches.
+- **An upsert of a query's rows**: `UpsertFromAsync` of spec 0091.
 
 ## Decisions
 
 - [ADR-0289](../docs/decisions/0289-many-rows-are-upserted-in-one-set-based-write.md): the set-based upsert, the key
   given twice, the caller's clause and what each database runs.
-- [ADR-0250](../docs/decisions/0250-a-sql-record-inserts-the-rows-of-a-query-by-column-name.md): the copy of a stream.
+- [ADR-0250](../docs/decisions/0250-a-sql-record-inserts-the-rows-of-a-query-by-column-name.md): the copy of a stream, whose writer and staging
+  table an upserted stream uses.

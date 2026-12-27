@@ -53,6 +53,22 @@ public sealed class EntityWriterAnalyzerTests {
                 public static Task<int> UpsertManyAsync(this ISqlStatementSession session, IEnumerable<Rate> rows) => Task.FromResult(1);
                 public static Task<int> UpsertManyAsync(this ISqlStatementSession session, IAsyncEnumerable<Rate> rows) => Task.FromResult(1);
             }
+            // The contracts the SQL mapper generates for a record (ADR-0250).
+            [WrittenBy("Companies")]
+            public sealed record Level(int Id) : ISqlKeyConflictRecord<Level>, ISqlUpsertableRecord<Level> {
+                public static ISqlRowMapper<Level> SqlMapper => throw new NotSupportedException();
+                public static string InsertCommandText => "";
+                public static string? InsertReturningCommandText => null;
+                public static void BindInsertParameters(System.Data.Common.DbCommand command, Level row) { }
+                public static string InsertMissingFromSuffix => "";
+                public static string UpsertFromSuffix => "";
+            }
+            public sealed record Movement(int Id) : ISqlRecord<Movement> {
+                public static ISqlRowMapper<Movement> SqlMapper => throw new NotSupportedException();
+                public static string InsertCommandText => "";
+                public static string? InsertReturningCommandText => null;
+                public static void BindInsertParameters(System.Data.Common.DbCommand command, Movement row) { }
+            }
             public sealed class Statement { public BankAccount? Account { get; set; } public int AccountId { get; set; } }
             public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options) {
                 public DbSet<BankAccount> Accounts => Set<BankAccount>();
@@ -102,8 +118,14 @@ public sealed class EntityWriterAnalyzerTests {
         "ExecuteUpsertAsync")]
     [InlineData("await session.UpdateAsync(rate);", "ISqlSession.UpdateAsync")]
     [InlineData("await session.UpsertManyAsync(new[] { rate });", "ISqlSession.UpsertManyAsync")]
-    // Spec 0091, FR-027: a stream of rows is a write of its element.
     [InlineData("await session.UpsertManyAsync(default(IAsyncEnumerable<Rate>)!);", "ISqlSession.UpsertManyAsync")]
+    // Spec 0091, FR-026 and FR-027: the record of an insert from a query is its type argument, a stream's its element.
+    [InlineData("await session.InsertFromAsync<Level>($\"SELECT 1 AS id\");", "ISqlSession.InsertFromAsync")]
+    [InlineData("await session.InsertMissingFromAsync<Level>($\"SELECT 1 AS id\");", "ISqlSession.InsertMissingFromAsync")]
+    [InlineData("await session.UpsertFromAsync<Level>($\"SELECT 1 AS id\");", "ISqlSession.UpsertFromAsync")]
+    [InlineData("await session.InsertFromReturningAsync<Level>($\"SELECT 1 AS id\");", "ISqlSession.InsertFromReturningAsync")]
+    [InlineData("IAsyncEnumerable<Level> levels = null!; await session.CopyInAsync(levels);", "ISqlSession.CopyInAsync")]
+    [InlineData("await session.CopyInAsync([new Level(1)]);", "new Level")]
     public async Task Spec0067_FR002_AWriteInAnotherModule_IsReportedOnce(string statement, string what) {
         var diagnostic = (await AnalyzeAsync(Usings + Kernel + Code("App.Banking.Import", statement)))
             .Should().ContainSingle().Subject;
@@ -114,6 +136,21 @@ public sealed class EntityWriterAnalyzerTests {
             .And.Contain("only module 'Companies' writes");
 
         (await AnalyzeAsync(Usings + Kernel + Code("App.Companies.Accounts", statement))).Should().BeEmpty();
+    }
+
+    // Spec 0091, FR-028: the query is SQL text, and reading another module's table is allowed.
+    [Fact]
+    public async Task Spec0091_FR028_AnInsertFromAQueryOverAnotherModulesTable_IntoTheModulesOwn_IsNotReported() {
+        (await AnalyzeAsync(Usings + Kernel + Code("App.Banking.Import",
+            "await session.InsertFromAsync<Movement>($\"SELECT id FROM levels\"); "
+            + "await foreach (var level in session.QueryBatchesAsync<Level>($\"SELECT id FROM levels\")) { }"))).Should().BeEmpty();
+    }
+
+    // Spec 0091, FR-026: written from no module.
+    [Fact]
+    public async Task Spec0091_FR026_AnInsertFromAQueryInNoModule_IsReported() {
+        (await AnalyzeAsync(Usings + Kernel + Code("App.Tools", "await session.UpsertFromAsync<Level>($\"SELECT 1 AS id\");")))
+            .Should().ContainSingle().Which.Id.Should().Be("ELMOD033");
     }
 
     // The read-back verbs of the bulk package (spec 0090, FR-032), with and without a configuration.

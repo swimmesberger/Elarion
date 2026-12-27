@@ -127,12 +127,20 @@ public sealed class EventNode(StoreHostView host, IAsyncDisposable owner) : IAsy
     /// <summary>Until every published event was sent on and no delivery waits or runs.</summary>
     public Task DoneAsync() {
         return WaitAsync(async () => {
-            if (await ValueAsync<long>(new SqlStatement($"SELECT count(*) FROM elarion_journal_inbox")) > 0) return false;
+            if (!await SentOnAsync()) return false;
 
             await using var scope = host.CreateScope();
-            return (await scope.Get<IJournalControl>().ListAsync(Ct)).All(static info => info is { Behind: 0, Waiting: 0 })
+            return (await scope.Get<IJournalControl>().ListAsync(Ct)).All(static info => info.Waiting == 0)
                    && (await DeliveriesAsync()).All(static info => info.State == MessageState.Dead);
         });
+    }
+
+    /// <summary>Whether every consumer has read every published event, each at its own pace, so that all deliveries exist or have ended.</summary>
+    public async Task<bool> SentOnAsync() {
+        if (await ValueAsync<long>(new SqlStatement($"SELECT count(*) FROM elarion_journal_inbox")) > 0) return false;
+
+        await using var scope = host.CreateScope();
+        return (await scope.Get<IJournalControl>().ListAsync(Ct)).All(static info => info.Behind == 0);
     }
 
     public async Task WaitAsync(Func<Task<bool>> condition) {

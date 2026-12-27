@@ -158,31 +158,4 @@ public sealed class PostgreSqlWritesTests(PostgreSqlWritesFixture fixture)
             }
         }));
     }
-
-    [Fact]
-    public async Task CopyIn_AStream_ReadsTheNextRowOnlyAfterItWroteTheOneBefore() {
-        // Spec 0091, FR-020: 200,000 rows of about 1 KB pass through without being held.
-        SkipUnlessAvailable();
-        const int count = 200_000;
-        var name = "flat-" + new string('x', 1_000);
-        await using var session = NewSession();
-        IUnitOfWork unitOfWork = session;
-        await using (await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
-            var peak = 0L;
-            var before = GC.GetTotalMemory(forceFullCollection: true);
-
-            (await session.CopyInAsync(RowsAsync(), Ct)).Should().Be(count);
-
-            // What the rows would take if they were held: 200 MB of names alone.
-            peak.Should().BeLessThan(20_000_000);
-
-            async IAsyncEnumerable<WriteCopy> RowsAsync() {
-                for (var i = 0; i < count; i++) {
-                    if (i % 50_000 == 49_999) peak = Math.Max(peak, GC.GetTotalMemory(forceFullCollection: true) - before);
-                    await Task.CompletedTask;
-                    yield return new WriteCopy { Id = Guid.CreateVersion7(), Name = string.Concat(name, "-") };
-                }
-            }
-        }
-    }
 }

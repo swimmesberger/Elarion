@@ -134,13 +134,22 @@ public sealed partial class SqlRecordMapperGenerator {
                + $"VALUES ({string.Join(", ", written.Select(static c => "@" + c.Parameter))})";
     }
 
+    /// <summary>What an upsert does with a stored row of the same key: every column a whole-row write assigns.</summary>
+    private static string UpsertAction(SqlRecordModel model, KeyShape shape) {
+        return model.Tenant is not null ? TenantUpsertAction(model, shape)
+            : shape.Assignable.Count == 0 ? "DO NOTHING"
+            : "DO UPDATE SET " + string.Join(", ",
+                shape.Assignable.Select(static column => column.SqlName + " = EXCLUDED." + column.SqlName));
+    }
+
     private static string RecordInterface(SqlRecordModel model) {
         if (!model.HasKey) return $"global::Elarion.Sql.ISqlRecord<{model.TypeName}>";
 
         var shape = new KeyShape(model);
-        return shape.Version is null
-            ? $"global::Elarion.Sql.ISqlKeyedRecord<{model.TypeName}, {shape.KeyTypeFqn}>"
-            : $"global::Elarion.Sql.ISqlVersionedRecord<{model.TypeName}, {shape.KeyTypeFqn}, {shape.Version.PropertyTypeFqn}>";
+        return (shape.Version is null
+                   ? $"global::Elarion.Sql.ISqlKeyedRecord<{model.TypeName}, {shape.KeyTypeFqn}>"
+                   : $"global::Elarion.Sql.ISqlVersionedRecord<{model.TypeName}, {shape.KeyTypeFqn}, {shape.Version.PropertyTypeFqn}>")
+               + ConflictInterfaces(model, shape);
     }
 
     private static void EmitKeyConstants(StringBuilder builder, SqlRecordModel model) {
@@ -181,16 +190,12 @@ public sealed partial class SqlRecordMapperGenerator {
                 "InsertOrGet", InsertSql(model) + $" ON CONFLICT ({shape.ConflictTarget}) DO NOTHING" + shape.Returning);
 
         if (shape.HasUpsert) {
-            var conflict = $"ON CONFLICT ({shape.ConflictTarget}) ";
-            var action = model.Tenant is not null ? TenantUpsertAction(model, shape)
-                : shape.Assignable.Count == 0 ? "DO NOTHING"
-                : "DO UPDATE SET " + string.Join(", ",
-                    shape.Assignable.Select(static column => column.SqlName + " = EXCLUDED." + column.SqlName));
-            Constant("The conflict clause of the upserts: the row with the same key is replaced.", "UpsertConflict", conflict + action);
+            var conflict = $"ON CONFLICT ({shape.ConflictTarget}) " + UpsertAction(model, shape);
+            Constant("The conflict clause of the upserts: the row with the same key is replaced.", "UpsertConflict", conflict);
             Constant("The order in which an upsert of many rows writes them, so that two of them cannot deadlock (ADR-0289).",
                 "UpsertManyOrder", $"ORDER BY {shape.ConflictTarget}");
             Constant("The insert that replaces the row with the same key.", "Upsert",
-                InsertSql(model) + " " + conflict + action + (shape.HasGenerated ? shape.Returning : ""));
+                InsertSql(model) + " " + conflict + (shape.HasGenerated ? shape.Returning : ""));
         }
 
         if (shape.Assignable.Count == 0) return;

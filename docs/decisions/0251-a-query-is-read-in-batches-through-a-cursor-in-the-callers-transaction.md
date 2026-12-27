@@ -54,9 +54,11 @@ vacuumed until the commit (E-D).
    Inside a unit of work, a transactional session or an ambient `TransactionScope` the read uses that transaction.
    Without one it throws `InvalidOperationException`, saying to run it in a unit of work or a transaction, before
    anything is sent.
-5. **Ten thousand rows a batch by default** (`SqlBatches.DefaultSize`). At 10,000 the read costs what a stream costs
-   (1.60 s against 1.58 s for 1,000,000 rows), and the batch, at a few hundred bytes a row, holds a few megabytes. At
-   1,000 the round trips add half; below that they dominate.
+5. **Ten thousand rows a batch by default** (`SqlBatches.DefaultSize`). At 10,000 the research note's read cost
+   what a stream costs (1.60 s against 1.58 s for 1,000,000 rows), and the batch, at a few hundred bytes a row, holds a
+   few megabytes. At 1,000 the round trips add half; below that they dominate. The mapped read is faster, so what the
+   server spends on storing each batch shows: about 40 ns a row, 27 % for rows of 20 bytes (measured in the plan of
+   spec 0091).
 6. **PostgreSQL only.** SQLite has no server-side cursor, so the read refuses it with `NotSupportedException` that
    names the provider, before any statement, and points at `QueryUnbufferedAsync` and keyset pages (ADR-0226).
 7. **The tenant and row-level security as for `QueryAsync`.** The query is the caller's and is not rewritten. Under
@@ -85,9 +87,8 @@ vacuumed until the commit (E-D).
   the result, because a cancel would abort the transaction.
 - The test fixture's statement log lists a `FETCH` repeated five times as a repeated statement. A test around a read of
   five batches or more allows for it.
-- Two things are unverified until the first tests run: that Npgsql binds parameters inside `DECLARE … FOR`, and that
-  the counter's names never clash. If PostgreSQL refuses the parameters, values are not inlined: this decision is
-  revisited.
+- The query's parameters are bound on the `DECLARE`, which PostgreSQL accepts, and two enumerations open on one connection
+  have cursors of their own; the tests of spec 0091 hold both.
 
 ## Rejected alternatives
 

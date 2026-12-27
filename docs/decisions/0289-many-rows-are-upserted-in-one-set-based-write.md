@@ -25,6 +25,11 @@ free text, so the session cannot know whether two rows of the list meet. One ins
 fails. The EF tier's `ExecuteUpsertAsync` is set-based, fails on a key given twice, matches on any unique index and takes
 a stream.
 
+The closest calls that exist do not cover it. `UpsertFromAsync` (ADR-0250) is set-based and matches on the key, but its rows
+are a query's, so rows an application holds would first have to be copied into a table. `CopyInAsync` takes the
+application's rows, but `COPY` has no conflict clause. `UpsertAsync` and `OverwriteManyAsync` (ADR-0175) take one row, or
+only rows that are stored.
+
 Two questions had to be answered: what a key given twice means, and how much of the EF tier's builder the SQL tier needs.
 
 ## Decision
@@ -73,8 +78,8 @@ about 3 ms for its temporary table.
 
 - The insert over arrays names its columns (`AS src (…)`), so that the statement can be ordered. Its text changed once for
   every record, also for `InsertManyAsync`.
-- `SqlCopyIn<T>`, the hidden type the generated COPY writers derive from, reads its rows from a `SqlRowSource<T>` instead
-  of an `IEnumerable<T>`: one writer copies lists and streams, and an application rebuilds against the new version.
+- A stream goes through the generated COPY writer and the staging table of the streamed `CopyInAsync` (ADR-0250); the
+  upsert adds only its conflict clause to the move.
 - A list of any length is bound as arrays, so its values are in memory twice while the call runs. A caller with more rows
   than that allows passes a stream.
 - A record of key columns only has nothing to update. Its clause is `DO NOTHING`, so a key a stream yields twice is

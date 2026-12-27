@@ -11,15 +11,12 @@ minor releases may include breaking changes.
 ### Added
 - **Many rows are upserted in one write on the SQL session** (`Elarion.Sql`, spec 0140, ADR-0289). A `[SqlRecord]` that has
   `UpsertAsync` gets `UpsertManyAsync(rows)`: it inserts the rows whose key is new and updates the stored ones, all or none,
-  in one statement on PostgreSQL and row by row in one transaction on SQLite. A key given twice throws `ArgumentException`
+  in one statement on PostgreSQL and row by row in one transaction on SQLite. The rows are a list or an
+  `IAsyncEnumerable<T>`, which is written as it arrives. A key given twice throws `ArgumentException`
   and stores nothing. `UpsertManyAsync(rows, $"ON CONFLICT (…) DO UPDATE SET …")` takes your own conflict clause, to match on
   other columns, update chosen ones, compute a value or add a condition (PostgreSQL). `InsertManyAsync` with a suffix behaves
   as before: a `DO UPDATE` suffix still runs one insert per row, so replace it for many rows. See
   [Upsert many rows](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#upsert-many-rows).
-- **`CopyInAsync` and `UpsertManyAsync` take a stream** (`Elarion.Sql`, specs 0091 and 0140, ADR-0250). Pass an
-  `IAsyncEnumerable<T>`, a parsed upload for example, and it is written as it arrives, without being collected; a stream that
-  throws or is cancelled stores no row. The `[WrittenBy]` check (`ELMOD032`) sees such a write. The generated COPY writers
-  changed with it (`SqlCopyIn<T>`): rebuild every assembly that has SQL records.
 - **A rate limit on an operation** (new package `Elarion.RateLimiting`, spec 0137, ADR-0286). `[RateLimit("pairing")]` on an
   operation names a policy, and `AddElarionRateLimit("pairing", permits: 10, window: TimeSpan.FromMinutes(1))` says in the host what
   it allows. The operation wire, routes, connections, MCP, agents and gRPC share one count per user, device or network address, and
@@ -109,6 +106,16 @@ minor releases may include breaking changes.
 - **A job bound to a role** (`Elarion.Jobs`, `Elarion.Abstractions`, spec 0104, ADR-0232). `JobOptions.Role` names the
   role whose holder alone runs the job (`IRoleLease`). While nobody holds the role, the job waits without using up an
   attempt and without holding up another job; `JobInfo.Role` tells it.
+- **Insert the rows of a query by column name** (`Elarion.Sql`, spec 0091, ADR-0250).
+  `db.InsertFromAsync<StockLevel>($"SELECT … ")` inserts what a query answers in one statement: the record supplies the column
+  list and the current tenant, and the query's columns are matched by name. `InsertMissingFromAsync` leaves a row with a stored
+  key as it is, `UpsertFromAsync` updates it, and `InsertFromReturningAsync` answers the rows as stored. `db snapshot` describes
+  the whole insert, and `ELMOD032` reports one into a record another module writes. Rebuild every project that declares a
+  `[SqlRecord]`.
+- **Copy a stream of rows** (`Elarion.Sql`, spec 0091, ADR-0250). `CopyInAsync` takes an `IAsyncEnumerable<T>` and holds none of
+  its rows; the connection is asked for once the first row is there.
+- **Read a query in batches** (`Elarion.Sql`, spec 0091, ADR-0251). `db.QueryBatchesAsync<T>($"…")` yields lists of 10,000 rows
+  through a cursor in the caller's transaction, and the session can write between two of them. PostgreSQL only.
 - **A permission with alternatives** (`Elarion.Abstractions`, `Elarion.Generators`, `Elarion.ClientEvents`,
   `elarion-client-generator`, `@swimmesberger/elarion-contributions`, spec 0134, ADR-0283):
   `[RequirePermission("costTypes", Verbs.Read, AnyOf = [ElarionPermissions.SupplierInvoices.Read])]` admits a caller who holds

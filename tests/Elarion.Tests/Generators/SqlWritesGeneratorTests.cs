@@ -70,6 +70,39 @@ public sealed class SqlWritesGeneratorTests {
         }
         """;
 
+    // Spec 0091, FR-009: a conflict call exists only for a record that can make it.
+    [Theory]
+    [InlineData("[SqlKey] public required string Code { get; init; }", true, true)]
+    [InlineData("[SqlKey] public required string Code { get; init; } [SqlVersion] public int Version { get; init; }", true, false)]
+    [InlineData("[SqlKey, SqlGenerated] public long Code { get; init; }", false, false)]
+    [InlineData("public required string Code { get; init; }", false, false)]
+    public void TheConflictCallsOfAnInsertFromAQuery_BuildOnlyWhereTheRecordAllowsThem(string key, bool missing, bool upsert) {
+        ErrorsOf("InsertFromAsync").Should().BeEmpty();
+        ErrorsOf("InsertFromReturningAsync").Should().BeEmpty();
+        ErrorsOf("InsertMissingFromAsync").Should().HaveCount(missing ? 0 : 1);
+        ErrorsOf("UpsertFromAsync").Should().HaveCount(upsert ? 0 : 1);
+
+        System.Collections.Generic.IReadOnlyList<Diagnostic> ErrorsOf(string call) {
+            return [.. CompileErrors(Record("[SqlRecord(\"labels\")] public sealed partial record Label { " + key
+                    + " public required string Text { get; init; } }"),
+                "namespace Sample.Domain { using Elarion.Sql; public static class Usage {"
+                + " public static object Run(ISqlStatementSession db) => db." + call + "<Label>($\"SELECT 1\"); } }",
+                Snapshot with {
+                    Tables = [new SchemaTable {
+                        Schema = "public", Name = "labels",
+                        Columns = [
+                            new SchemaColumn { Name = "code", Type = key.Contains("long", StringComparison.Ordinal) ? "int8" : "text" },
+                            new SchemaColumn { Name = "text", Type = "text" },
+                            .. key.Contains("SqlVersion", StringComparison.Ordinal)
+                                ? new[] { new SchemaColumn { Name = "version", Type = "int4" } }
+                                : []
+                        ],
+                        PrimaryKey = ["code"]
+                    }]
+                })];
+        }
+    }
+
     [Fact]
     public void MappedConstraint_TheWholeRowWritesAnswerTheUnionOfTheDeclaredErrors() {
         var errors = CompileErrors(Record(Errors + Client),

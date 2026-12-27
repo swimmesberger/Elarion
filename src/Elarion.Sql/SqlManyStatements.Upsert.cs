@@ -90,10 +90,10 @@ public static partial class SqlManyStatements {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(rows);
         var tenant = SqlTenantRows.For<T>(session);
-        var source = await SqlRowSource<T>.OpenAsync(rows, cancellationToken).ConfigureAwait(false);
-        if (source is null) return 0;
+        var stream = rows.GetAsyncEnumerator(cancellationToken);
+        await using (stream.ConfigureAwait(false)) {
+            if (!await stream.MoveNextAsync().ConfigureAwait(false)) return 0;
 
-        await using (source.ConfigureAwait(false)) {
             var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
             var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
             try {
@@ -102,17 +102,18 @@ public static partial class SqlManyStatements {
                     long read;
                     int stored;
                     if (T.CopyIn is { } copy && copy.CanCopy(connection)) {
-                        (read, stored) = await UpsertStagedAsync(connection, scope.Transaction, copy, source,
-                            SqlStatement.Verbatim(orderBy + " " + conflict), tenant, true, cancellationToken).ConfigureAwait(false);
+                        (read, stored) = await UpsertStagedAsync(connection, scope.Transaction, copy,
+                            () => copy.CopyStreamAsync(connection, stream, tenant, true, cancellationToken),
+                            SqlStatement.Verbatim(orderBy + " " + conflict), true, cancellationToken).ConfigureAwait(false);
                     }
                     else {
                         // The rows are written one by one, so a key twice would update in turn: the keys are compared here.
                         var keys = new HashSet<TKey>();
-                        var distinct = (await SqlRowSource<T>
-                            .OpenAsync(DistinctAsync(source, keys, cancellationToken), cancellationToken).ConfigureAwait(false))!;
+                        var distinct = DistinctAsync(stream, keys, cancellationToken).GetAsyncEnumerator(cancellationToken);
                         await using (distinct.ConfigureAwait(false)) {
-                            stored = await connection.InsertManyAsync(distinct, " " + conflict, scope.Transaction,
-                                cancellationToken, tenant).ConfigureAwait(false);
+                            await distinct.MoveNextAsync().ConfigureAwait(false);
+                            stored = (int)await connection.InsertStreamAsync(distinct, " " + conflict, scope.Transaction, tenant,
+                                cancellationToken).ConfigureAwait(false);
                             read = keys.Count;
                         }
                     }
@@ -161,17 +162,18 @@ public static partial class SqlManyStatements {
         ArgumentNullException.ThrowIfNull(rows);
         EnsureConflictClause<T>(conflict);
         var tenant = SqlTenantRows.For<T>(session);
-        var source = await SqlRowSource<T>.OpenAsync(rows, cancellationToken).ConfigureAwait(false);
-        if (source is null) return 0;
+        var stream = rows.GetAsyncEnumerator(cancellationToken);
+        await using (stream.ConfigureAwait(false)) {
+            if (!await stream.MoveNextAsync().ConfigureAwait(false)) return 0;
 
-        await using (source.ConfigureAwait(false)) {
             var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
             if (T.CopyIn is not { } copy || !copy.CanCopy(connection)) throw NoSetBasedUpsert<T>(connection);
 
             var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
             try {
-                return (await UpsertStagedAsync(connection, session.CurrentTransaction, copy, source, conflict, tenant,
-                    false, cancellationToken).ConfigureAwait(false)).Stored;
+                return (await UpsertStagedAsync(connection, session.CurrentTransaction, copy,
+                    () => copy.CopyStreamAsync(connection, stream, tenant, true, cancellationToken), conflict, false,
+                    cancellationToken).ConfigureAwait(false)).Stored;
             }
             finally {
                 if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
@@ -185,11 +187,10 @@ public static partial class SqlManyStatements {
         bool byKey, CancellationToken cancellationToken)
         where T : ISqlRecord<T> {
         if (T.InsertMany is not { ArrayCommandText: { } arrayText } arrays) {
-            var source = new SqlRowSource<T>(rows);
-            await using (source.ConfigureAwait(false)) {
-                return (await UpsertStagedAsync(connection, transaction, T.CopyIn!, source, conflict, tenant, byKey,
-                    cancellationToken).ConfigureAwait(false)).Stored;
-            }
+            var copy = T.CopyIn!;
+            return (await UpsertStagedAsync(connection, transaction, copy,
+                () => copy.CopyStagedAsync(connection, rows, tenant, cancellationToken), conflict, byKey, cancellationToken)
+                .ConfigureAwait(false)).Stored;
         }
 
         var command = connection.CreateCommand();
@@ -211,10 +212,11 @@ public static partial class SqlManyStatements {
     }
 
     private static async ValueTask<(long Copied, int Stored)> UpsertStagedAsync<T>(
-        DbConnection connection, DbTransaction? transaction, SqlCopyIn<T> copy, SqlRowSource<T> rows,
-        SqlStatement conflict, SqlTenantStamp? tenant, bool byKey, CancellationToken cancellationToken) {
+        DbConnection connection, DbTransaction? transaction, SqlCopyIn<T> copy, Func<ValueTask<long>> copyStaged,
+        SqlStatement conflict, bool byKey, CancellationToken cancellationToken) {
+        var staging = copy.Staging ?? throw new NotSupportedException($"The COPY writer of {typeof(T)} has no staged copy.");
         try {
-            return await copy.Staging.CopyAndMoveAsync(connection, copy, rows, tenant, conflict, transaction, cancellationToken)
+            return await staging.CopyAndMoveAsync(connection, copyStaged, conflict, transaction, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (DbException exception) when (byKey && exception.SqlState == CardinalityViolation) {
@@ -222,16 +224,17 @@ public static partial class SqlManyStatements {
         }
     }
 
+    // The rows of a stream that stands on its first one.
     private static async IAsyncEnumerable<T> DistinctAsync<T, TKey>(
-        SqlRowSource<T> rows, HashSet<TKey> keys, [EnumeratorCancellation] CancellationToken cancellationToken)
+        IAsyncEnumerator<T> rows, HashSet<TKey> keys, [EnumeratorCancellation] CancellationToken cancellationToken)
         where T : ISqlKeyedRecord<T, TKey>
         where TKey : struct {
-        while (await rows.MoveNextAsync().ConfigureAwait(false)) {
+        do {
             cancellationToken.ThrowIfCancellationRequested();
             if (!keys.Add(T.KeyOf(rows.Current))) throw KeyTwice(keys.Count);
 
             yield return rows.Current;
-        }
+        } while (await rows.MoveNextAsync().ConfigureAwait(false));
     }
 
     // A record generated under the Npgsql provider has a COPY writer, and an insert over arrays unless it has an array

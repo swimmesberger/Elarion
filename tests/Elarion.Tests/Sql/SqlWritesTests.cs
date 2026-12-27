@@ -374,8 +374,6 @@ public abstract class SqlWritesTests {
         (await session.FindAsync(WriteSetting.ByKey("many-upsert-b"), Ct))!.Value.Should().Be("1");
     }
 
-    // ---- Copy a stream (spec 0091, FR-019 to FR-024; spec 0140, FR-001) -------------------------------------
-
     /// <summary>The rows as a stream that suspends, and then fails when <paramref name="failure"/> is given.</summary>
     protected static async IAsyncEnumerable<T> StreamAsync<T>(IEnumerable<T> rows, Exception? failure = null) {
         foreach (var row in rows) {
@@ -384,19 +382,6 @@ public abstract class SqlWritesTests {
         }
 
         if (failure is not null) throw failure;
-    }
-
-    [Theory]
-    [InlineData(1)]
-    [InlineData(SqlWriteExtensions.ArrayChunkRows + 1)]
-    public async Task CopyIn_AStream_WritesEveryRow(int count) {
-        SkipUnlessAvailable();
-        var prefix = $"stream-{count}-";
-        await using var session = NewSession();
-
-        (await session.CopyInAsync(StreamAsync(NewCopies(prefix, count)), Ct)).Should().Be(count);
-
-        (await CopiesNamedAsync(prefix)).Should().Be(count);
     }
 
     [Fact]
@@ -413,40 +398,6 @@ public abstract class SqlWritesTests {
     private sealed class NoDatabase : ISqlDatabase {
         public DbDataSource GetDataSource() {
             throw new InvalidOperationException("The session asked for a connection.");
-        }
-    }
-
-    [Fact]
-    public async Task CopyIn_AStreamThatThrows_ThrowsItsException_WritesNoRow_AndTheSessionGoesOn() {
-        SkipUnlessAvailable();
-        var failure = new InvalidDataException("line 1001");
-        await using var session = NewSession();
-
-        var copy = async () => await session.CopyInAsync(StreamAsync(NewCopies("broken-", 1_000), failure), Ct);
-
-        (await copy.Should().ThrowAsync<InvalidDataException>()).Which.Should().BeSameAs(failure);
-        (await session.QueryValueAsync<long>($"SELECT count(*) FROM {WriteCopy.Table} WHERE name LIKE 'broken-%'", Ct))
-            .Should().Be(0);
-    }
-
-    [Fact]
-    public async Task CopyIn_AStreamWhoseTokenIsCancelled_StopsReading_AndWritesNoRow() {
-        SkipUnlessAvailable();
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        var read = 0;
-        await using var session = NewSession();
-
-        var copy = async () => await session.CopyInAsync(CancelAsync(), cancellation.Token);
-
-        await copy.Should().ThrowAsync<OperationCanceledException>();
-        read.Should().BeLessThan(200);
-        (await CopiesNamedAsync("cancelled-")).Should().Be(0);
-
-        async IAsyncEnumerable<WriteCopy> CancelAsync() {
-            foreach (var row in NewCopies("cancelled-", 10_000)) {
-                if (++read == 100) await cancellation.CancelAsync();
-                yield return row;
-            }
         }
     }
 

@@ -746,8 +746,18 @@ the Vite dev server and proxy the operations to the host.
   already, `db.UpsertManyAsync(rows, ct)` inserts or updates by `[SqlKey]` in one statement and refuses a key given
   twice; `db.UpsertManyAsync(rows, $"ON CONFLICT (…) DO UPDATE SET …", ct)` matches on other columns or sets chosen ones
   (PostgreSQL), and `InsertManyAsync(rows, " ON CONFLICT DO NOTHING", ct)` keeps the stored rows. Don't use
-  `InsertManyAsync` with a `DO UPDATE` suffix for many rows: it runs one insert per row. Pass a file or a feed as an
-  `IAsyncEnumerable<T>` to `CopyInAsync` or `UpsertManyAsync` instead of collecting it.
+  `InsertManyAsync` with a `DO UPDATE` suffix for many rows: it runs one insert per row. Both `CopyInAsync` and
+  `UpsertManyAsync` take an `IAsyncEnumerable<T>` as well: stream an upload instead of collecting it.
+- **On the SQL tier, move rows from a query into a record's table with an insert from a query, not a hand-written
+  `INSERT … SELECT`.** `db.InsertFromAsync<StockLevel>($"SELECT sku, quantity FROM {ImportLine.Table} WHERE import_id = {id}", ct)`
+  matches columns by name and writes the current tenant; `InsertMissingFromAsync` keeps a stored key's row,
+  `UpsertFromAsync` updates it, `InsertFromReturningAsync` answers the rows. For a large import, copy chunks into an import
+  table and publish it with one such call
+  ([Insert from a query](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#insert-from-a-query)).
+- **On the SQL tier, read a large result with `db.QueryUnbufferedAsync<T>` when you only read, and with
+  `db.QueryBatchesAsync<T>` when you also write.** The second hands out lists of 10,000 rows inside the unit of work, and
+  the session can write between two of them; it is PostgreSQL only
+  ([Read in batches](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#read-in-batches)).
 - **On the SQL tier, send unrelated statements together with a statement batch.** Two or more statements that do not need
   each other's answers go into `var batch = db.CreateBatch();`: `var open = batch.Query<Order>($"…");`,
   `var total = batch.QueryValue<long>($"…");`, `batch.Execute($"…");`, then `await batch.RunAsync(ct);` and only then
