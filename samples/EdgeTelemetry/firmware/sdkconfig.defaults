@@ -1,0 +1,19 @@
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+
+# New firmware runs on trial: unless it says that it works, the next restart brings the old one back.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Certificates of the usual authorities, and buffers that are only as large as needed: while an update is downloaded
+# there are two TLS connections.
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+
+# A signature is checked and JSON is read on this task.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
+
+# When the one task that does it all hangs, the device restarts. It may wait for a server that answers slowly.
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=60

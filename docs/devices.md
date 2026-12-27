@@ -1,7 +1,7 @@
 ---
 type: Concept
 title: "Devices: a fleet of an application's own hardware, managed on its database"
-description: "Direction, with all but the firmware example built: a device becomes a thing Elarion knows (a row with a kind, a credential, a state, a configuration, commands and a history), reachable over a link or by polling, with an operator's page and firmware updates; the decisions, the packages, what stays the application's, what was rejected, and the order to build it in."
+description: "Direction, built: a device becomes a thing Elarion knows (a row with a kind, a credential, a state, a configuration, commands and a history), reachable over a link or by polling, with an operator's page and firmware updates; the decisions, the packages, what stays the application's, what was rejected, and the order to build it in."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-25T12:00:00Z }
 status: draft
 stale_after: 2027-06-30
@@ -16,7 +16,7 @@ sources:
 Elarion can pair a device and keep a connection open. Everything between the two is left to the application: which
 devices exist, whether one is alive, what it should be configured to, whether it did what it was told, how it gets new
 firmware. This page is the plan for closing that gap. Each decision becomes an ADR and each
-slice of section 9 a spec before code is written. Slices 1 to 6 are built:
+slice of section 9 a spec before code is written. All seven are built:
 [spec 0110](../specs/0110-controlled-connections.md) with
 [ADR-0268](decisions/0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md), and
 [spec 0111](../specs/0111-device-identity.md) with
@@ -29,7 +29,8 @@ slice of section 9 a spec before code is written. Slices 1 to 6 are built:
 [spec 0130](../specs/0130-devices-page.md). Slice 6 is [spec 0131](../specs/0131-device-updates.md) with
 [ADR-0281](decisions/0281-the-build-signs-a-release-and-a-device-is-offered-it-when-it-reports.md), which decides against the blob
 store for images, and [its page](capabilities/device-updates.mdx). Slice 7 is
-[spec 0132](../specs/0132-device-example.md): the EdgeTelemetry sample has moved, and the firmware follows.
+[spec 0132](../specs/0132-device-example.md): the EdgeTelemetry sample and
+[its firmware for an ESP32](../samples/EdgeTelemetry/firmware/README.md).
 
 **In one paragraph.** A **device** is a row in the application's PostgreSQL with a kind, a credential and a state. The
 application declares the **device kind** in C#: the type of its configuration, of the status it reports, and of its
@@ -51,7 +52,7 @@ await configurations.ChangedAsync(plan.DeviceId, ct);
 await commands.SendAsync(plan.DeviceId, new OpenValve(Seconds: 30), cancellationToken: ct);
 ```
 
-The names in the examples of what is not built are proposals; the specs settle them.
+This page keeps the names it proposed; the published pages have those that were built.
 
 ## 1. Why
 
@@ -339,10 +340,26 @@ protocol with its next firmware.
 - **How many links one node holds** was measured with slice 4 (`device-links` of `tests/Elarion.Benchmarks`): 5,000 devices of
   the .NET client on one node, everything on one machine. [Devices](capabilities/devices.mdx) has the figures. Not measured:
   the same over a real network, behind a proxy, or on a database with other traffic.
-- **The ESP32 side**: whether its WebSocket client refuses a server that chooses no subprotocol, and what Espressif's
-  update functions ask of a signed image without secure boot, was not checked.
-- **One application is the evidence** for most of the table in section 1. The gateway behind ADR-0054 is the second
-  case, and needs sections 3 and 4 but not the rest.
+- **The ESP32 side.** Espressif's WebSocket client (ESP-IDF 6.1) sends the subprotocol and does not look at the one the server
+  chose, so a firmware cannot tell a server that speaks another version from the upgrade; the first answer has to show it. Its
+  update functions ask for no secure boot: an image that Elarion's way of signing vouches for is one they accept. The example
+  runs in Espressif's emulator in CI. Nobody has run it on a chip, so WLAN, TLS and the real flash are untested.
+- **The evidence** for most of the table in section 1 is one application. The gateway behind ADR-0054 is the second case, and
+  needs sections 3 and 4 but not the rest. The requirements of a third one, which sells its hardware to customers and serves them
+  as tenants, were read when all slices were built. It would find these missing:
+  - *A question that is answered now.* Somebody stands in front of a page and wants the device to do or show something, and wants
+    to know at once when it is offline. A command is the wrong shape: it is stored, waits and expires. The link can carry a
+    request with an answer; Elarion has no call for it, and none that finds the node which holds the link.
+  - *Binary messages.* The link speaks JSON alone. Audio, pictures and dense series need frames of their own.
+  - *Rollouts to some devices.* A release goes to every device of its kind. Missing are a chosen group or one tenant, stages by
+    share, and a failed offer that is tried again without resuming the whole rollout.
+  - *A device that changes hands.* From the stock to a customer, from one tenant to another, back for repair, and locked in
+    between: a device's tenant is set when it is created.
+  - *What firmware does around an update.* Keep the new image only after the link held for a while and not after the first
+    answer; refuse to pair or to update while an image is on trial, which means "later" and not "failed"; say whether the
+    download, the check or the start failed.
+  - *Smaller things.* A device that announces what it can do; health in a form Elarion knows (memory, signal, why it
+    restarted); a setup over USB or an access point of the device's own.
 
 ## Sources
 

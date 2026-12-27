@@ -221,6 +221,8 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   row is refused with the cell named. Last, the migrated database is compared with the committed schema snapshot
   (`SchemaDrift.CheckAsync`), the check `db status` runs in CI.
 - **`aot-smoke.sh`** — CI publishes the native binary and plays an operator and a device against it.
+- **[`firmware`](firmware/README.md)** — an ESP32 that is an `edge.sensor`, in C on ESP-IDF: pairing, link, readings, interval,
+  `identify` and signed updates. CI runs it in Espressif's emulator against the native binary; nobody has run it on a chip yet.
 - **`EdgeTelemetry.AppHost`** — the one-click dev loop: Aspire provisions the TimescaleDB container
   (the same Postgres resource with a different image — the ADR-0056 posture in one line) and injects
   the connection string plus the OTLP endpoint. **Observability is composition too**: when

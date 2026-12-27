@@ -1,0 +1,23 @@
+menu "Edge sensor"
+
+    config SENSOR_LIGHT_GPIO
+        int "GPIO of the light that identify blinks"
+        range 0 48
+        default 8 if IDF_TARGET_ESP32C3
+        default 2
+
+    config SENSOR_PLAIN_HTTP
+        bool "Allow a server without TLS"
+        default n
+        help
+            For a server on your desk. The token of the device then goes over the air as readable text.
+
+    config SENSOR_EMULATED_NETWORK
+        bool "Use the network of the emulator instead of the WLAN"
+        depends on IDF_TARGET_ESP32
+        select ETH_USE_OPENETH
+        default n
+        help
+            For QEMU, which has no radio. Such a build does not start on a chip.
+
+endmenu

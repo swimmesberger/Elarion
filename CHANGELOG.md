@@ -291,7 +291,7 @@ minor releases may include breaking changes.
   (`ELDUR001`, `ELDUR002`, `ELDUR004`, `ELDUR005`) and warns on a field that can change (`ELDUR003`). A host whose
   modules declare durable objects but that does not reference `Elarion.DurableObjects`, or does not run on
   PostgreSQL, refuses to start and names the object. The host references the package, not a module's assembly,
-  because it brings the Jobs module. The EdgeTelemetry sample detects a silent device with one. See
+  because it brings the Jobs module. See
   [Durable objects](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects).
 - **Workflows: a process of several commands as one method** (`Elarion.Workflows`, `Elarion.Abstractions`,
   `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0241, spec 0083, first part). `[Workflow("stacks.safeDeploy")]` on
