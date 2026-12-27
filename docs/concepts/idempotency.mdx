@@ -227,6 +227,28 @@ Core ships an in-memory store for dev/test; the durable, atomic guarantee comes 
 ([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md)),
 so it works the same in a host with an EF Core context and in a host without one:
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+// The migration plan creates the keys table, before the purge worker starts.
+builder.Services.AddElarionMigrations();
+
+// Optional: tune the purge worker's cadence. Before AddElarion, because the first registration's options hold.
+builder.Services.AddElarionPostgreSqlIdempotency(o => o.PollingInterval = TimeSpan.FromMinutes(30));
+
+// The database registers the SQL session, the unit of work. With Elarion.Idempotency.PostgreSql referenced, this also
+// registers the durable store and the retention purge worker.
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
+
+// Capture the HTTP header into the request scope for [HttpEndpoint] routes (after authentication). The operation
+// wire reads its Idempotency-Key header itself.
+app.UseElarionIdempotencyKey();
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 // The migration plan creates the keys table, before the purge worker starts.
 builder.Services.AddElarionMigrations();
@@ -244,6 +266,9 @@ builder.AddElarion(elarion => elarion
 // wire reads its Idempotency-Key header itself.
 app.UseElarionIdempotencyKey();
 ```
+
+</Tab>
+</DataAccessTabs>
 
 The `elarion_idempotency_keys` table is version 1 of the store's own
 [migration stream](/docs/capabilities/migrations#module-migration-streams), `Elarion.Idempotency`, with its history in
@@ -271,9 +296,9 @@ events share that transaction.
 
 Three properties of that shared unit of work, the scope's SQL session, are worth calling out:
 
-- **Commit flushes the change tracker.** The session calls `SaveChangesAsync` on every enlisted context before
-  committing, so a handler that mutated the `DbContext` but forgot to save still has its writes persisted atomically
-  with the transaction (a no-op when the handler already saved).
+- **Nothing is left to save.** A statement on the session has run when its call returns. On an enlisted EF Core context
+  the session calls `SaveChangesAsync` before committing, so a handler that mutated the `DbContext` but forgot to save
+  still has its writes persisted atomically with the transaction (a no-op when the handler already saved).
 - **Nested transactional handlers join, not clash.** A transactional command that invokes another transactional
   command through `IHandlerSender` on the **same** scope does not open a second physical transaction
   (which the provider would reject). The inner scope joins the ambient transaction with a **savepoint**: its

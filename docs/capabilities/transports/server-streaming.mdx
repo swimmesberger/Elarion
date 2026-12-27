@@ -38,6 +38,42 @@ For machine consumers that must process every independently durable business fac
 
 A stream handler is a distinct shape, rather than a widened unary handler:
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+using System.Runtime.CompilerServices;
+using Elarion.Sql;
+
+[Operation]
+public sealed class ExportRows(ISqlSession db)
+    : IStreamHandler<ExportRows.Query, ExportRows.Row> {
+    public sealed record Query : IQuery {
+        public required Guid ReportId { get; init; }
+    }
+
+    public sealed record Row(Guid Id, string Value);
+
+    public async ValueTask<Result<IAsyncEnumerable<Row>>> HandleAsync(Query query, CancellationToken ct) {
+        var report = await db.FindAsync(Report.ByKey(query.ReportId), ct);
+        if (report is null) return AppError.NotFound($"Report {query.ReportId} not found.");
+
+        return Result.Success(Rows(ct));
+
+        async IAsyncEnumerable<Row> Rows([EnumeratorCancellation] CancellationToken token = default) {
+            var rows = db.QueryUnbufferedAsync<ReportRow>(
+                $"{ReportRow.Select} WHERE report_id = {report.Id} ORDER BY id", token);
+            await foreach (var row in rows) {
+                yield return new Row(row.Id, row.Value);
+            }
+        }
+    }
+}
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 using System.Runtime.CompilerServices;
 
@@ -64,6 +100,9 @@ public sealed class ExportRows(AppDbContext db)
     }
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 `HandleAsync` accepts or rejects the request **before** a transport commits its response. On success,
 the `IAsyncEnumerable<TItem>` remains lazy: completion, cancellation, and faults belong to its
@@ -122,7 +161,7 @@ response.
 - Once accepted, normal completion ends the stream; a disconnect cancels it; a lazy fault ends the
   connection. There is no second `Result` envelope after items begin.
 - The accepted invocation retains its fresh DI/dispatch scope until enumeration completes, faults,
-  cancels, or is disposed. A stream can therefore retain its `DbContext` and reader for its full duration;
+  cancels, or is disposed. A stream can therefore retain its database session or `DbContext`, and its reader, for its full duration;
   use a finite, intentional resource lifetime rather than an accidental infinite response.
 - Normal SSE items have no shared sequence, replay ring, or `Last-Event-ID` resume behavior. If those are
   required, the response is a hot producer-owned `StreamHub`, or a handler of `JournalItem<T>` mapped with

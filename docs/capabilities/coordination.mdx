@@ -241,6 +241,9 @@ a read-then-write that must not interleave with another writer of the same aggre
 tiers take **transaction-scoped** row and advisory locks under the same names, held until the current transaction (a
 command's pipeline transaction, or one you opened) commits or rolls back. They work on PostgreSQL and on SQLite.
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
 On the SQL session, a row lock is a mode of the [find by key](/docs/capabilities/sql-mapping#rows-by-key), and the
 advisory locks are extension methods of `ISqlSession` (`Elarion.Sql`):
 
@@ -261,6 +264,9 @@ if (!await sql.TryAdvisoryLockAsync("statement-run", period, ct))
     return AppError.Conflict("A statement run for this period is already in progress.");
 ```
 
+</Tab>
+<Tab value="EF Core">
+
 On an EF Core context, `Elarion.EntityFrameworkCore.UnitOfWork` adds the same locks to `DbContext`:
 
 ```csharp
@@ -277,7 +283,10 @@ if (!await db.TryAdvisoryLockAsync("statement-run", period, ct))
     return AppError.Conflict("A statement run for this period is already in progress.");
 ```
 
-`LockRowAsync` looks the row up through the entity's own set first, so its query filters (tenant scoping, soft
+</Tab>
+</DataAccessTabs>
+
+On an EF Core context, `LockRowAsync` looks the row up through the entity's own set first, so its query filters (tenant scoping, soft
 delete) and a hierarchy's discriminator apply: a row the context cannot see answers `false` and is never locked, so an
 id from a request cannot probe or stall another tenant's row. A strongly typed key with a value converter is converted
 the way EF converts it; an id of another type throws `ArgumentException`.
@@ -331,18 +340,32 @@ overlapping locks in different orders can each wait for the other, a deadlock Po
 `LockRowsAsync` (on a context) take a set and lock each member once, in one stable order, so every command that locks
 several members of the same set waits instead of deadlocking:
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
 ```csharp
-// Rows on the SQL session: one statement, ascending key order, the rows found and held.
+// One statement, ascending key order, the rows found and held.
 List<Invoice> invoices = await sql.FindManyAsync(Invoice.ByKeys(command.Ids), RowLockMode.NoKeyUpdate, ct);
 if (invoices.Count != command.Ids.Distinct().Count())
     return AppError.NotFound("Some invoices do not exist.");
 
-// Rows on an EF Core context: ascending key order (strings ordinally). The result holds the keys found and locked.
-var locked = await db.LockRowsAsync<Invoice, Guid>(command.Ids, RowLockMode.NoKeyUpdate, ct);
-
 // Advisory keys of one scope: ordinal order of the key.
 await sql.AdvisoryLockAllAsync("invoice-family", familyIds.Select(id => id.ToString()), ct);
 ```
+
+</Tab>
+<Tab value="EF Core">
+
+```csharp
+// Ascending key order (strings ordinally). The result holds the keys found and locked.
+var locked = await db.LockRowsAsync<Invoice, Guid>(command.Ids, RowLockMode.NoKeyUpdate, ct);
+
+// Advisory keys of one scope: ordinal order of the key.
+await db.AdvisoryLockAllAsync("invoice-family", familyIds.Select(id => id.ToString()), ct);
+```
+
+</Tab>
+</DataAccessTabs>
 
 The order only protects callers that use it: lock every set of several rows of an entity, or several keys of a scope,
 through these methods rather than one at a time in the order a request lists them. A command that needs locks of

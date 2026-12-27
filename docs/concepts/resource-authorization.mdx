@@ -14,6 +14,15 @@ breaks pagination and leaks data).
   database is the only external system — there is no relationship/policy-engine dependency.
 </Callout>
 
+<Callout type="warn">
+  **The generated list filter runs on EF Core.** `[ResourceFilter<T>]`, `WhereAuthorized` and the filter check compose
+  LINQ expressions. On [Elarion.Sql](/docs/capabilities/sql-mapping) you write the same rule once as a `SqlStatement`
+  and splice it into the list and the point check, as the Elarion.Sql tabs below show. `[RequireResource]`, sharing
+  through `IResourceGrantStore` and the grants-backed point check work on both. The [complement](#rows-hidden-from-the-caller),
+  the [composition helpers](#composing-filters-membership-tables-and-computed-rules) and
+  [who may see a record](#who-may-see-a-record) have no counterpart on Elarion.Sql yet.
+</Callout>
+
 ## Two questions, two legs
 
 | Question | Leg | Mechanism |
@@ -25,6 +34,54 @@ Both legs read **one rule per entity**: the registered `IQueryAuthorizer<T>`. Th
 the point check asks whether one row is in it, and [the complement](#rows-hidden-from-the-caller) negates it.
 
 ## Leg B — list filtering (push the rule into SQL)
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+Write the rule as a fragment next to the record. Every value stays a parameter, and every statement over the table
+splices the one definition:
+
+```csharp
+public static class ContactAccess {
+    // AND(scopes) AND OR(grants): the caller's tenant, and the owner or a share with the user or one of their roles.
+    public static SqlStatement Allows(ICurrentUser user, ResourceOperation operation) {
+        var tenant = user.GetClaimValues("tenant").SingleOrDefault();
+        if (!user.IsAuthenticated || tenant is null) return new($"FALSE");   // fail closed
+
+        return new($"""
+            (contacts.tenant_id = {tenant} AND (contacts.owner_id = {user.UserId} OR EXISTS (
+                SELECT 1 FROM elarion_resource_grants g
+                WHERE g.resource_type = 'Contact' AND g.resource_id = contacts.id::text AND g.operation = {operation.Name}
+                  AND ((g.principal_kind = 'user' AND g.principal_id = {user.UserId})
+                    OR (g.principal_kind = 'role' AND g.principal_id = ANY({SqlArray.Of(user.Roles)}))))))
+            """);
+    }
+}
+```
+
+Splice it into the list **before** paging:
+
+```csharp
+[Operation]
+public sealed class ListContacts(ISqlSession db, ICurrentUser user)
+    : IHandler<ListContacts.Query, Result<Page<Contact>>> {
+
+    private static readonly SqlSortMap<Contact> Recent = SqlSortMap<Contact>
+        .CreateBuilder("createdAt", Contact.SortBy.CreatedAt, SortDirection.Descending)
+        .ThenBy(Contact.SortBy.Id, SortDirection.Descending)
+        .Build();
+
+    public async ValueTask<Result<Page<Contact>>> HandleAsync(Query request, CancellationToken ct) =>
+        await db.QueryKeysetPageAsync<Contact>(
+            $"""
+             {Contact.Select} WHERE {ContactAccess.Allows(user, ResourceOperation.Read)}   -- owner OR shared
+               AND category = {request.Category}
+             """, request, Recent, cancellationToken: ct);
+}
+```
+
+</Tab>
+<Tab value="EF Core">
 
 Declare a filter for an entity on a dedicated partial class (the entity stays clean, like `[Keyset<T>]`):
 
@@ -53,6 +110,9 @@ public sealed class ListContacts(AppDbContext db, ICurrentUser user, IQueryAutho
             .ToKeysetPageAsync(request, RecentContacts.Definition, c => new ContactDto(c.Id), cancellationToken: ct);
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 The predicate is part of the single SQL statement, so the database filters the rows — pagination and total
 counts are correct, and unauthorized rows are never returned. The rules compose as **`AND(scopes) AND
@@ -418,8 +478,29 @@ the check runs on every call of the handler, also when the application sends it,
 
 ### One rule for the list and the point check
 
-Register a **filter check** for the entity, and its point check asks the same `IQueryAuthorizer<T>` the list uses —
-one `EXISTS` for the row with that key, among the rows the rule lets the caller access for the declared operation:
+Register a check for the entity that asks the rule the list uses — one `EXISTS` for the row with that key, among the
+rows the rule lets the caller access for the declared operation:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+public sealed class ContactAuthorizer(ISqlSession db) : IResourceAuthorizer {
+    public async ValueTask<bool> AuthorizeResourceAsync(ResourceAuthorizationContext context, CancellationToken ct) =>
+        context.ResourceId is Guid id && await db.QueryValueAsync<bool>(
+            $"SELECT EXISTS (SELECT 1 FROM contacts WHERE id = {id} AND {ContactAccess.Allows(context.User, context.Operation)})",
+            ct);
+}
+
+services.AddKeyedScoped<IResourceAuthorizer, ContactAuthorizer>(typeof(Contact));
+
+[Operation]
+[RequireResource(typeof(Contact), Operation = "update", Id = nameof(Command.Id), DenyAs = ResourceDenial.NotFound)]
+public sealed class UpdateContact : IHandler<UpdateContact.Command, Result> { /* ... */ }
+```
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 services.AddElarionResourceFilterCheck<AppDbContext, Contact, Guid>(c => c.Id);
@@ -429,7 +510,10 @@ services.AddElarionResourceFilterCheck<AppDbContext, Contact, Guid>(c => c.Id);
 public sealed class UpdateContact : IHandler<UpdateContact.Command, Result> { /* ... */ }
 ```
 
-Owner, sharing, bypass and every composed alternative apply, because it is the registered authorizer that is asked —
+</Tab>
+</DataAccessTabs>
+
+On EF Core the check is generated from the filter. Owner, sharing, bypass and every composed alternative apply, because it is the registered authorizer that is asked —
 an administrator who sees a contact in the list passes its get-one, and a caller who may read but not change a
 record is denied the update. It needs `Elarion.Authorization.EntityFrameworkCore`, but not the grants table.
 
@@ -489,6 +573,19 @@ override on all three: `[RequireResource(typeof(Contact), ResourceTypeName = "Co
 A handler that loads the record anyway can authorize and load in **one statement**, by the same rule — the
 deliberate alternative to a hidden write interceptor, and one round trip less than `[RequireResource]`:
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+var contact = await db.QueryFirstOrDefaultAsync<Contact>(
+    $"{Contact.Select} WHERE id = {request.Id} AND {ContactAccess.Allows(currentUser, ResourceOperation.Update)}", ct);
+if (contact is null)
+    return AppError.NotFound("The requested resource was not found.");   // hidden and missing answer alike
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 var contact = await db.Contacts
     .WhereAuthorized(access, currentUser, ResourceOperation.Update)
@@ -496,6 +593,9 @@ var contact = await db.Contacts
 if (contact is null)
     return AppError.NotFound("The requested resource was not found.");   // hidden and missing answer alike
 ```
+
+</Tab>
+</DataAccessTabs>
 
 Or inject `IResourceAuthorizer` for a check by id without loading; it routes like `[RequireResource]` does (the
 entity's filter check, else the grants):
@@ -512,7 +612,7 @@ empty there, which denies a positive rule and **allows** a negated one.
 
 <Callout type="info">
   `[ResourceFilter]` predicates are a **read** filter; they do not stop a wrong-owner *write*. Enforce writes
-  with `[RequireResource]` or the escape hatch above. Raw SQL (`FromSqlRaw`) and `IgnoreQueryFilters` bypass the
+  with `[RequireResource]` or the escape hatch above. A statement on the SQL session, raw SQL (`FromSqlRaw`) and `IgnoreQueryFilters` bypass the
   in-app predicate — there is no Postgres RLS backstop, so keep enforcement in your handlers.
 </Callout>
 

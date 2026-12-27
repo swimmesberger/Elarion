@@ -39,6 +39,8 @@ export const metadata: Metadata = {
     'RPC over HTTP',
     'MCP',
     'Model Context Protocol',
+    'PostgreSQL',
+    'SQL mapping',
     'Entity Framework Core',
     'modular monolith',
     'feature flags',

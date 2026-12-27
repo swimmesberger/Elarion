@@ -24,6 +24,14 @@ the **web host** (where `AddElarionIdentity` runs). The data layer composes the 
 web-framework dependency. In a single-project host, reference both.
 </Callout>
 
+<Callout type="info">
+**Identity's own tables need EF Core.** ASP.NET Core Identity keeps users and roles through EF Core stores, and Elarion
+ships none for the [SQL session](/docs/capabilities/sql-mapping). The rest of the application can still be on
+Elarion.Sql: the context below holds the Identity tables only, joins the session's transaction, and handlers inject
+`ISqlSession`. A host that signs users in elsewhere needs neither: see
+[Proxy identity](/docs/capabilities/proxy-identity) and [Current user](/docs/capabilities/current-user).
+</Callout>
+
 ## Wiring
 
 ```csharp

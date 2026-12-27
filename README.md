@@ -27,26 +27,23 @@ definitions or duplicated schemas.
 
 Elarion's central idea is simple: **your application assemblies define modules and handlers; your
 host assembly only wires infrastructure, transport, and deployment.** Everything that can be
-discovered from your code — handlers, services, jobs and schedules, RPC methods, validation metadata, EF Core
-`DbSet`s — is emitted by source generators at compile time instead of scanned by reflection at
+discovered from your code — handlers, services, jobs and schedules, RPC methods, validation metadata, row
+mappers — is emitted by source generators at compile time instead of scanned by reflection at
 startup.
 
 ```csharp
 [Operation("clients.get")]
-public sealed class GetClient(AppDbContext db)
+public sealed class GetClient(ISqlSession db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
     public sealed record Query(Guid Id);
     public sealed record Response(Guid Id, string Name);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var client = await db.Clients
-            .Where(c => c.Id == query.Id)
-            .Select(c => new Response(c.Id, c.Name))
-            .FirstOrDefaultAsync(ct);
+        var client = await db.FindAsync(Client.ByKey(query.Id), ct);
 
         return client is null
             ? AppError.NotFound($"Client {query.Id} was not found.")
-            : client;
+            : new Response(client.Id, client.Name);
     }
 }
 ```
@@ -134,8 +131,8 @@ public package, grouped by capability, with the reason to add each one.
 |-----------------------------|----------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|
 | Application model           | `Elarion`                                          | `Validation`, `Resilience`, caching, and feature-flag providers                                                     |
 | Hosting and transports      | `Elarion.AspNetCore`                               | OpenAPI, MCP, schema generation, Identity, `Elarion.Grpc` for unary/server-streaming mapping, or a custom transport |
-| Persistence                 | `Elarion.EntityFrameworkCore`                      | Unit of work, paging, bulk operations, authorization, idempotency, auditing, scheduling, and coordination           |
-| NativeAOT SQL               | `Elarion.Sql`, `Elarion.Migrations`                | PostgreSQL or SQLite access and the migration plan (SQL + code steps) for an EF-free host                           |
+| Data access                 | `Elarion.Sql`, `Elarion.Migrations`                | PostgreSQL or SQLite access with generated row mappers, and the migration plan (SQL + code steps); no EF Core       |
+| Data access with EF Core    | `Elarion.EntityFrameworkCore`                      | For an application with an EF Core model: unit of work, paging, bulk operations, and data-level authorization       |
 | Migration plan for EF hosts | `Elarion.Migrations.EntityFrameworkCore`           | EF migrations as plan steps, interleaved with SQL scripts and C# backfills in one history                           |
 | Events and live clients     | `Elarion.Queues`, `Elarion.Journals`, `Elarion.Jobs`, `Elarion.Messaging.Journals`, `Elarion.ClientEvents` | PostgreSQL fan-out and SSE transport; `Elarion.WebPush` to notify users whose app is closed                        |
 | Live state and device links | `Elarion.Actors`, `Elarion.Connections`            | PostgreSQL actor state/home, WebSocket/TCP adapters, simulation, and device identity                                |

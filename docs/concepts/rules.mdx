@@ -13,6 +13,12 @@ the one expression both use. It lives in `Elarion.Expressions` in the core `Elar
   in [ADR-0102](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0102-rules-are-expressions-composed-once.md).
 </Callout>
 
+<Callout type="info">
+  **This page is about LINQ queries, so about EF Core.** On [Elarion.Sql](/docs/capabilities/sql-mapping) there is no
+  expression to translate: the condition is SQL text, and one definition for many statements is a `SqlStatement`
+  fragment or a view ([A rule on Elarion.Sql](#a-rule-on-elarionsql)).
+</Callout>
+
 ## Define a rule
 
 `Rule.Create` takes a lambda and infers the types from it. A rule may invoke other rules:
@@ -296,3 +302,25 @@ it. `Expand()` substitutes text, which is what lets the provider translate a rul
 `Where` repeats the subquery too. Only the query's shape gives every provider one evaluation per row, and a
 predicate (`Expression<Func<T, bool>>`) cannot change the shape of the query it is applied to. Repeating a cheap
 indexed `EXISTS` is often fine: read the plan before reshaping a query.
+
+## A rule on Elarion.Sql
+
+A condition that several statements share is a [`SqlStatement` fragment](/docs/capabilities/sql-mapping#safe-sql-interpolation):
+its values stay parameters wherever it is spliced, and fragments compose like rules do.
+
+```csharp
+public static class InvoiceSql {
+    public static readonly SqlStatement OpenAmount = new(
+        $"(gross - (SELECT coalesce(sum(p.amount), 0) FROM payments p WHERE p.invoice_id = invoices.id))");
+
+    public static SqlStatement IsOverdue(DateOnly today) => new($"(due_on < {today} AND {OpenAmount} > 0)");
+}
+
+var overdue = await db.QueryAsync<Invoice>(
+    $"{Invoice.Select} WHERE {InvoiceSql.IsOverdue(today)} ORDER BY due_on", ct);
+```
+
+When the value itself is needed in many places, put it into a view with a
+[record of its own](/docs/capabilities/sql-mapping#views): the aggregate is written once, and the build checks what
+reads it. What the fragment does not give you is the in-memory half. A handler that has loaded the rows computes the value
+in C#, or reads it from the database with the row; keep the two forms next to each other and cover both with one test.

@@ -1,37 +1,53 @@
 ---
 title: Bulk operations
-description: Insert, upsert and read back large entity sets on a DbSet, with no tracking, no registration and no other Elarion package.
+description: Insert and upsert large sets of rows, with the SQL session's own calls on Elarion.Sql, and on EF Core with bulk verbs on a DbSet that need no tracking and no registration.
 ---
 
-`SaveChanges` is the right write path for handlers: change-tracked, batched, transactional. It is the wrong tool for
-volume: importing files, seeding, backfills, or projecting large event streams pushes tens of thousands of rows
-through a tracker that was built for tens. The bulk verbs are for that case:
+Importing files, seeding, backfills, or projecting large event streams writes tens of thousands of rows at once. One
+statement per row is the wrong tool for that volume, and so is `SaveChanges`, whose change tracker was built for tens
+of rows. The bulk calls are for that case:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+await db.CopyInAsync(orders, ct);
+await db.UpsertManyAsync(counters, ct);
+```
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 await db.Orders.ExecuteInsertAsync(orders, ct);
 await db.Counters.ExecuteUpsertAsync(counters, ct);
 ```
 
-They join EF Core's `ExecuteUpdateAsync` and `ExecuteDeleteAsync`: set-based, not tracked, past the change tracker.
+</Tab>
+</DataAccessTabs>
+
+| | Elarion.Sql | EF Core |
+| --- | --- | --- |
+| Insert many rows, a list or a stream | `CopyInAsync(rows)`, or `InsertManyAsync(rows)` for a list of up to a few thousand | `ExecuteInsertAsync` |
+| Upsert by primary key, a list or a stream | `UpsertManyAsync(rows)` | `ExecuteUpsertAsync` |
+| Another match, chosen columns, computed values, a condition | `UpsertManyAsync(rows, $"ON CONFLICT (…) DO UPDATE SET … WHERE …")` | `Match`, `SetProperties`, `SetAllExcept`, `SetProperty`, `Where` |
+| Leave the stored rows | `InsertManyAsync(rows, " ON CONFLICT … DO NOTHING")` | `DoNothing()` |
+| Read back many stored rows | none; `FindManyAsync` by key after the write | `ExecuteInsertReadBackAsync`, `ExecuteUpsertReadBackAsync` |
+
+The Elarion.Sql calls are part of the [SQL session](/docs/capabilities/sql-mapping#copy-many-rows) and run under
+NativeAOT too. The rest of this page, from the setup on, is about the EF Core verbs and their package; the tabs under
+[Insert](#insert) and [Upsert](#upsert) show the SQL session's counterparts.
+
+The EF Core verbs join its `ExecuteUpdateAsync` and `ExecuteDeleteAsync`: set-based, not tracked, past the change
+tracker.
 The verbs and their words (`Match`, `SetProperty`, `Where`, `DoNothing`) are the ones the EF Core team has planned
 ([dotnet/efcore#29897](https://github.com/dotnet/efcore/issues/29897),
 [#4526](https://github.com/dotnet/efcore/issues/4526)); the shape is one builder of this package's own
 ([below](#beside-ef-cores-planned-verbs)).
 
-This page is the EF tier's. A `[SqlRecord]` on the SQL tier has the same writes on the SQL session, generated, so they
-also run under NativeAOT:
-
-| This package | SQL session |
-| --- | --- |
-| `ExecuteInsertAsync(list or stream)` | [`CopyInAsync(rows)`](/docs/capabilities/sql-mapping#copy-many-rows) |
-| `ExecuteUpsertAsync(list or stream)` | [`UpsertManyAsync(rows)`](/docs/capabilities/sql-mapping#upsert-many-rows) |
-| `Match`, `SetProperties`, `SetAllExcept`, `SetProperty`, `Where` | `UpsertManyAsync(rows, $"ON CONFLICT (…) DO UPDATE SET … WHERE …")` |
-| `DoNothing()` | `InsertManyAsync(rows, " ON CONFLICT … DO NOTHING")` |
-| `ExecuteInsertReadBackAsync`, `ExecuteUpsertReadBackAsync` | none for many rows; `FindManyAsync` by key after the write |
-
 ## Setup
 
-Reference one package. There is nothing to register.
+Elarion.Sql needs no further package. For EF Core, reference one package. There is nothing to register.
 
 ```xml
 <PackageReference Include="Elarion.EntityFrameworkCore.BulkOperations" />
@@ -43,6 +59,20 @@ another provider (SQLite, SQL Server) it fails before anything is sent, with a m
 
 ## Insert
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+// A list or any other sequence, enumerated as it is written
+long written = await db.CopyInAsync(orders, ct);
+
+// An asynchronous stream: rows are written as they are produced, the stream is never held
+await db.CopyInAsync(ReadRowsAsync(file, ct), ct);
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 // A list or any other sequence
 long written = await db.Orders.ExecuteInsertAsync(orders, ct);
@@ -50,6 +80,9 @@ long written = await db.Orders.ExecuteInsertAsync(orders, ct);
 // An asynchronous stream: rows are written as they are produced, the stream is never held
 await db.Orders.ExecuteInsertAsync(ReadRowsAsync(file, ct), ct);
 ```
+
+</Tab>
+</DataAccessTabs>
 
 An insert never handles a conflict: a row that violates a constraint fails the call, and none of its rows is stored.
 To insert what is new and update or keep what is stored, use the upsert.
@@ -119,6 +152,33 @@ through the execution strategy, so a stream they write is neither buffered nor r
 
 ## Upsert
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+// Match on the record's key; a stored row takes every incoming value, the others are inserted
+await db.UpsertManyAsync(counters, ct);
+
+// Insert the new tags, leave the stored ones, matched by the unique name
+await db.InsertManyAsync(tags, " ON CONFLICT (name) DO NOTHING", ct);
+
+// Match on a unique index over two columns, take these columns only; a stored reading keeps its primary key
+await db.UpsertManyAsync(readings, $"""
+    ORDER BY device_id, at
+    ON CONFLICT (device_id, at) DO UPDATE
+    SET value = EXCLUDED.value, received_at = EXCLUDED.received_at
+    """, ct);
+```
+
+`UpsertManyAsync(rows)` is generated for a record with a `[SqlKey]` and without a version. It is one set-based write, all
+or none, takes a list or a stream, and refuses a key given twice with `ArgumentException`. The clause of the second form
+is the statement's own `ON CONFLICT`, so it also takes a computed value (`hits = counters.hits + EXCLUDED.hits`) and a
+condition (`WHERE EXCLUDED.last_seen > counters.last_seen`); interpolated values are parameters. It runs on PostgreSQL.
+See [Upsert many rows](/docs/capabilities/sql-mapping#upsert-many-rows).
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 // Match on the primary key; a stored row takes every incoming value, the others are inserted
 await db.Counters.ExecuteUpsertAsync(counters, ct);
@@ -137,6 +197,9 @@ await db.Readings.ExecuteUpsertAsync(readings, u => u
 // Every incoming value but one
 await db.Customers.ExecuteUpsertAsync(customers, u => u.SetAllExcept(c => c.CreatedAt), ct);
 ```
+
+</Tab>
+</DataAccessTabs>
 
 `configure` takes one `UpsertBuilder<TEntity>`:
 

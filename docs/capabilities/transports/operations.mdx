@@ -43,7 +43,7 @@ const client = await rpc.clients.get({ id })
 ```csharp
 // Backend: the handler the call above resolves to
 [Operation("clients.get")]
-public sealed class GetClient(AppDbContext db)
+public sealed class GetClient(ISqlSession db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> { /* ... */ }
 ```
 

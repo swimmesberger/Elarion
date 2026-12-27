@@ -33,7 +33,7 @@ no longer changes the exported schema:
 using System.ComponentModel.DataAnnotations;
 
 [Operation("clients.create")]
-public sealed class CreateClient(BillingDbContext db, ICurrentUser user)
+public sealed class CreateClient(ISqlSession db, ICurrentUser user)
     : IHandler<CreateClient.Command, Result<CreateClient.Response>> {
     public sealed record Command : ICommand {
         [Required, StringLength(200)]   // not blank: rejects "" and whitespace-only names
@@ -336,6 +336,34 @@ handle the conflict regardless.
   in the handler.
 </Callout>
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[SqlQuery("SELECT EXISTS (SELECT 1 FROM clients WHERE owner_id = @ownerId AND email = @email)")]
+private static partial SqlQuery<bool> EmailTaken(string ownerId, string email);
+
+public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
+    // Cross-field rule: field-keyed so the client can bind it to the input.
+    if (command.ValidFrom > command.ValidTo) {
+        return AppError.Validation("Invalid validity range.", new Dictionary<string, string[]> {
+            ["validTo"] = ["Must be on or after validFrom."],
+        });
+    }
+
+    // Database-backed rule: checked inside the transaction, backed by a unique constraint.
+    var exists = await db.RunAsync(EmailTaken(user.UserId, command.Email), ct);
+    if (exists) {
+        return AppError.Conflict($"A client with email {command.Email} already exists.");
+    }
+
+    // ...
+}
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
     // Cross-field rule: field-keyed so the client can bind it to the input.
@@ -354,6 +382,9 @@ public async ValueTask<Result<Response>> HandleAsync(Command command, Cancellati
     // ...
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 The `AppError.Validation(message, fieldErrors)` overload produces the same field-keyed error shape as
 tier 1, so tier-2 failures render identically on every transport. A rule shared by several handlers

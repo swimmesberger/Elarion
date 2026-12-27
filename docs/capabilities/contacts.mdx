@@ -90,6 +90,47 @@ A handler takes the uploaded file and injects `ContactReader`. A small upload ca
 one arrives as an [`UploadedFile`](/docs/capabilities/blob-uploads#passing-an-upload-to-a-handler) with its limits
 declared, which the handler opens through `IUploadedFiles`.
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+using VContact = Elarion.Contacts.Contact;
+
+[Operation("people.import")]
+public sealed class ImportPeople(ContactReader reader, IUploadedFiles uploads, ISqlSession db)
+    : IHandler<ImportPeople.Command, Result<ImportPeople.Response>> {
+    public sealed record Command : ICommand {
+        [UploadLimits(MaxBytes = 32L * 1024 * 1024, FileExtensions = [".vcf", ".vcard"])]
+        public required UploadedFile Contacts { get; init; }
+    }
+
+    public sealed record Response(int Imported);
+
+    public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
+        var opened = await uploads.OpenAsync(command.Contacts, cancellationToken: ct);
+        if (!opened.IsSuccess) return opened.Error;
+        await using var file = opened.Value;
+
+        var result = await reader.ReadAsync(file.Content, cancellationToken: ct);
+        if (result.HasErrors) return result.ToAppError("contacts");
+
+        await db.InsertManyAsync(result.Contacts.Select(ToPerson), ct);
+        return new Response(result.Entries.Count);
+    }
+
+    private static Person ToPerson(VContact contact) => new() {
+        Id = Guid.CreateVersion7(),
+        Name = contact.DisplayName,
+        Email = contact.Emails.FirstOrDefault(static e => e.Preferred)?.Address ?? contact.Emails.FirstOrDefault()?.Address,
+        Mobile = contact.Phones.FirstOrDefault(static p => p.Types.HasFlag(ContactTypes.Cell))?.Number,
+        Birthday = contact.Birthday?.ToDateOnly(),
+    };
+}
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 using VContact = Elarion.Contacts.Contact;
 
@@ -124,6 +165,9 @@ public sealed class ImportPeople(ContactReader reader, IUploadedFiles uploads, C
     };
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 The reader recognizes the vCards from the content, not the file name. It reads 2.1, 3.0 and 4.0, and files that mix
 them; names in any case; CRLF, LF and CR line ends; folded lines whatever their indentation; groups (`item1.TEL`);
@@ -190,6 +234,24 @@ application that refuses broken files tests `result.Errors` the same way.
 
 The handler adds its own errors, under its own code prefix, located like the package's:
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+foreach (var entry in result.Entries.Where(static entry => entry.HasValue)) {
+    var email = entry.Value.Emails.FirstOrDefault()?.Address;
+    if (email is not null && await db.RunAsync(IsStored(email), ct))
+        entry.AddError("import.duplicate", "A person with this e-mail address is already stored.", "EMAIL");
+}
+
+// in the handler, which is partial
+[SqlQuery("SELECT EXISTS (SELECT 1 FROM people WHERE email = @email)")]
+private static partial SqlQuery<bool> IsStored(string email);
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 foreach (var entry in result.Entries.Where(static entry => entry.HasValue)) {
     var email = entry.Value.Emails.FirstOrDefault()?.Address;
@@ -197,6 +259,9 @@ foreach (var entry in result.Entries.Where(static entry => entry.HasValue)) {
         entry.AddError("import.duplicate", "A person with this e-mail address is already stored.", "EMAIL");
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 ## Error codes and wording
 
@@ -253,6 +318,30 @@ through a client that cannot reach internal addresses.
 
 ### A small file for any transport
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[Operation("people.export")]
+public sealed class ExportPeople(ISqlSession db) : IHandler<ExportPeople.Query, Result<ElarionFile>> {
+    public sealed record Query : IQuery;
+
+    public async ValueTask<Result<ElarionFile>> HandleAsync(Query query, CancellationToken ct) {
+        var people = await db.QueryAsync<Person>($"{Person.Select}", ct);
+        return await ContactWriter.ToFileAsync(people.Select(ToContact), "contacts.vcf", cancellationToken: ct);
+    }
+
+    private static Contact ToContact(Person person) => new() {
+        Name = new ContactName(person.LastName, person.FirstName, null, null, null),
+        Emails = person.Email is null ? [] : [new ContactEmail(person.Email) { Types = ContactTypes.Work }],
+        Phones = person.Mobile is null ? [] : [new ContactPhone(person.Mobile) { Types = ContactTypes.Cell, Preferred = true }],
+    };
+}
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 [Operation("people.export")]
 public sealed class ExportPeople(CrmDbContext db) : IHandler<ExportPeople.Query, Result<ElarionFile>> {
@@ -271,6 +360,9 @@ public sealed class ExportPeople(CrmDbContext db) : IHandler<ExportPeople.Query,
 }
 ```
 
+</Tab>
+</DataAccessTabs>
+
 The file is vCard 3.0, which Apple Contacts, Google Contacts, Android and Outlook import, served as
 `text/vcard; charset=utf-8` (`ContactWriter.ContentType` is `text/vcard`). Pass
 `new ContactWriteOptions { Version = ContactFormatVersion.V4_0 }` for vCard 4.0. vCard 2.1 is never written.
@@ -280,10 +372,24 @@ The file is vCard 3.0, which Apple Contacts, Google Contacts, Android and Outloo
 From an HTTP endpoint, return an `ElarionStreamedFile`: the contacts are written to the response body as they are
 produced, and the server holds one contact at a time.
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+return ContactWriter.ToStreamedFile(
+    db.QueryUnbufferedAsync<Person>($"{Person.Select}", ct).Select(p => new Contact { FormattedName = p.Name }), "contacts.vcf");
+```
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 return ContactWriter.ToStreamedFile(
     db.People.AsNoTracking().Select(p => new Contact { FormattedName = p.Name }).AsAsyncEnumerable(), "contacts.vcf");
 ```
+
+</Tab>
+</DataAccessTabs>
 
 `ContactWriter.ToStreamedFile(fileName, async (writer, ct) => …)` hands the writer to a delegate, and
 `ContactWriter.Create(stream)` writes to any stream; `writer.AddAsync(entry.Properties)` writes a card exactly as it

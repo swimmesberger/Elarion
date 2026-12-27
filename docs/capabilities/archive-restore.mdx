@@ -1,27 +1,69 @@
 ---
 title: Archive & restore
-description: Soft delete done deliberately — a nullable ArchivedAt timestamp, explicit query predicates, restore as a first-class command, a real DELETE for retention, and the common alternatives this recipe rejects.
+description: Soft delete done deliberately — an archive table on Elarion.Sql or a nullable ArchivedAt timestamp on EF Core, queries that say what they return, restore as a first-class command, a real DELETE for retention, and the common alternatives this recipe rejects.
 ---
 
 "Delete" in a product UI is usually not `DELETE` in SQL: the user wants the record out of the way,
 and someone else wants it back next quarter. That is a reversible **domain state** — *archived* — not
 a deletion, and modeling it honestly is the whole trick. There is deliberately no
 `Elarion.SoftDelete` package or `[SoftDelete]` attribute: the pattern is a **recipe** composed from
-pieces you already have — an entity property, a partial unique index, two small command handlers, a
+pieces you already have — an archive table or an entity property, two small command handlers, a
 [scheduled job](/docs/capabilities/schedules-and-timers) — and a shipped convention could only hide the two
 decisions that actually matter (what each query returns, and what *delete* means in your domain).
 This page is the recommended shape, and — because every team has met `IsDeleted` and
 `HasQueryFilter` before — [why the usual alternatives are rejected](#alternatives-this-recipe-rejects).
 
-This recipe is for the EF tier. On the EF-free [SQL tier](/docs/capabilities/sql-mapping), where every statement is
-hand-written and a predicate protects only the statements that remember it, a row deleted softly moves to an
-[archive table](/docs/capabilities/sql-mapping#archive-tables) instead, with generated moves by key, a restore and a
-build-time check of the archive against its live table.
+The two data tiers keep the state in different places. On [Elarion.Sql](/docs/capabilities/sql-mapping), where every
+statement is hand-written and a predicate protects only the statements that remember it, an archived row moves to an
+[archive table](/docs/capabilities/sql-mapping#archive-tables), with generated moves by key, a restore and a build-time
+check of the archive against its live table. On EF Core it stays in its table and carries a timestamp. The commands,
+their events and what each screen shows are the same.
 
 ## 1. The state is a nullable timestamp
 
-One property: `ArchivedAt`, `null` while active. A timestamp costs the same as an `IsArchived`
-boolean and answers *when* for free — which the purge job below needs anyway. Add `ArchivedBy` only
+The instant of archiving says that a row is archived and *when*; an `IsArchived` boolean would say only the first, and
+the purge job below needs the second.
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+`[SqlArchive]` on the record, and a second table with the same columns plus `archived_at` and `archived_by`:
+
+```csharp
+[SqlRecord("customers")]
+[SqlArchive(RetentionDays = 180)]              // the archive is customers_archive
+public sealed partial record Customer {
+    [SqlKey] public required Guid Id { get; init; }
+    public required string Name { get; init; }
+    public required string Email { get; init; }
+}
+```
+
+```sql title="Migrations/V20260713093000__customers.sql"
+CREATE TABLE customers (
+    id    uuid PRIMARY KEY,
+    name  text NOT NULL,
+    email text NOT NULL,
+    CONSTRAINT ux_customers_email UNIQUE (email)
+);
+
+CREATE TABLE customers_archive (LIKE customers, archived_at timestamptz NOT NULL, archived_by text NULL);
+
+CREATE INDEX ix_customers_archive_archived_at ON customers_archive (archived_at);
+```
+
+The live table holds active customers only, so its unique constraint reserves an email for them alone, and archiving
+one frees the address for a new registration. A key that must stay reserved forever, an invoice *number* for instance,
+needs a check against the archive when a new one is assigned.
+
+Archive the **aggregate root and its children together**: line items and addresses with a foreign key to the root move
+first, in the same command ([Archive tables](/docs/capabilities/sql-mapping#archive-tables) shows it). A live row of
+another aggregate that references the customer by foreign key blocks the move, as it blocks a delete.
+
+</Tab>
+<Tab value="EF Core">
+
+One property: `ArchivedAt`, `null` while active. Add `ArchivedBy` only
 if the archived-items screen displays it; the [audit trail](/docs/concepts/auditing) already records
 who executed the command.
 
@@ -74,9 +116,37 @@ Archive at the **aggregate root**. Line items, addresses, and other owned childr
 through their root's queries, so they need no flag of their own; a flag on every child row is a sign
 the aggregate boundary — not the archive pattern — needs work.
 
+</Tab>
+</DataAccessTabs>
+
 ## 2. Every query says what it returns
 
-Filtering is **explicit at the call site**, and each read surface decides deliberately:
+What a list returns is **explicit at the call site**, and each read surface decides deliberately:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+// Lists, pickers, lookups, assignment targets: the live table holds active customers only.
+var rows = await db.RunAsync(ActiveCustomers(), ct);
+
+// The archived-items screen reads the other table.
+var archived = await db.RunAsync(ArchivedCustomers(), ct);
+```
+
+```csharp
+[SqlQuery("SELECT id, name FROM customers ORDER BY name")]
+private static partial SqlQuery<List<Row>> ActiveCustomers();
+
+[SqlQuery("SELECT id, name FROM customers_archive ORDER BY archived_at DESC")]
+private static partial SqlQuery<List<Row>> ArchivedCustomers();
+```
+
+The detail query looks in both: `FindAsync(Customer.ByKey(id))`, and `FindArchivedAsync(Customer.ByKey(id))` when the
+live table has no such row.
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 // Lists, pickers, lookups, assignment targets: active only — visible in the query.
@@ -92,7 +162,10 @@ var archived = await db.Customers.WhereArchived()
     .ToListAsync(ct);
 ```
 
-The **detail query deliberately has no filter**: a bookmarked link or a reference from an old
+</Tab>
+</DataAccessTabs>
+
+The **detail query deliberately finds an archived record too**: a bookmarked link or a reference from an old
 invoice should land on the record with its state showing — "this customer is archived", with a
 restore action — not a bewildering 404. Return `ArchivedAt` in the response and let the client
 render the state. (Contrast [feature gates](/docs/concepts/feature-flags), where a generic
@@ -100,6 +173,8 @@ render the state. (Contrast [feature gates](/docs/concepts/feature-flags), where
 user-visible state, not a secret.)
 
 ### Why not a global `HasQueryFilter`
+
+This is a question of the EF tier only; on Elarion.Sql the live table needs no predicate.
 
 EF Core's model-level filter looks like the safer choice — "nobody can forget the predicate" — and
 is the most common way teams do this. This recipe rejects it, for three reasons that compound:
@@ -132,6 +207,37 @@ owns the unit of work, the state change and the [integration event](/docs/capabi
 together, and both transitions are **naturally idempotent** — archiving an archived customer converges
 to success with no `[Idempotent]` machinery needed.
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[Operation("crm.customers.archive")]
+public sealed class ArchiveCustomer(ISqlSession db, TimeProvider clock, ICurrentUser user, IIntegrationEventBus events)
+    : IHandler<ArchiveCustomer.Command> {
+
+    public sealed record Command(Guid Id) : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        var key = Customer.ByKey(command.Id);
+        if (!await db.ArchiveAsync(key, SqlArchiveStamp.Of(clock, user), ct)) {
+            var archived = await db.FindArchivedAsync(key, ct);
+            return archived.Count > 0
+                ? Result.Success()         // already archived — converged, not a conflict
+                : AppError.NotFound($"Customer {command.Id} was not found.");
+        }
+
+        await events.PublishAsync(new CustomerArchivedEvent { CustomerId = command.Id }, ct);
+        return Result.Success();
+    }
+}
+```
+
+The move is one statement on PostgreSQL. The event is not called `CustomerArchived`, because that is the generated
+record of an archived row.
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 [Operation("crm.customers.archive")]
 public sealed class ArchiveCustomer(AppDbContext db, TimeProvider clock, IIntegrationEventBus events)
@@ -156,10 +262,51 @@ public sealed class ArchiveCustomer(AppDbContext db, TimeProvider clock, IIntegr
 }
 ```
 
-Restore is symmetric, plus the one check archiving created: the partial unique index freed the
+</Tab>
+</DataAccessTabs>
+
+Restore is symmetric, plus the one check archiving created: archiving freed the
 natural key, so someone may have taken it. The in-transaction check produces the friendly error;
-the index remains the authority if a race slips past it
+the unique constraint or index remains the authority if a race slips past it
 ([business checks run inside the transaction](/docs/concepts/validation)):
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[Operation("crm.customers.restore")]
+public sealed partial class RestoreCustomer(ISqlSession db, IIntegrationEventBus events)
+    : IHandler<RestoreCustomer.Command> {
+
+    public sealed record Command(Guid Id) : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        var key = Customer.ByKey(command.Id);
+        var archived = await db.FindArchivedAsync(key, ct);
+        if (archived.Count == 0) {
+            return await db.FindAsync(key, ct) is null
+                ? AppError.NotFound($"Customer {command.Id} was not found.")
+                : Result.Success();   // already active
+        }
+
+        var email = archived[0].Customer.Email;
+        if (await db.RunAsync(EmailTaken(email), ct)) {
+            return AppError.Conflict(
+                $"Cannot restore: the email {email} is now used by an active customer.");
+        }
+
+        await db.RestoreAsync(key, ct);
+        await events.PublishAsync(new CustomerRestored { CustomerId = command.Id }, ct);
+        return Result.Success();
+    }
+
+    [SqlQuery("SELECT EXISTS (SELECT 1 FROM customers WHERE email = @email)")]
+    private static partial SqlQuery<bool> EmailTaken(string email);
+}
+```
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 [Operation("crm.customers.restore")]
@@ -192,15 +339,39 @@ public sealed class RestoreCustomer(AppDbContext db, IIntegrationEventBus events
 }
 ```
 
-**Archived means read-only, enforced in handlers.** Every mutating command on the aggregate guards
-the state itself — the frontend hiding an Edit button is a
+</Tab>
+</DataAccessTabs>
+
+**Archived means read-only, enforced in handlers.** Every mutating command on the aggregate answers
+for the state itself — the frontend hiding an Edit button is a
 [UX projection, never the enforcement](/docs/concepts/client-capabilities):
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+var customer = await db.FindAsync(Customer.ByKey(command.Id), ct);
+if (customer is null) {
+    var archived = await db.FindArchivedAsync(Customer.ByKey(command.Id), ct);
+    return archived.Count > 0
+        ? AppError.Conflict($"Customer {command.Id} is archived; restore it before editing.")
+        : AppError.NotFound($"Customer {command.Id} was not found.");
+}
+```
+
+A command that forgets the check still changes nothing: no statement on the live table finds the row.
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 if (customer.ArchivedAt is not null) {
     return AppError.Conflict($"Customer {command.Id} is archived; restore it before editing.");
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 The integration events are the projection seam: other modules react after commit, and a consumer can
 push a [client event](/docs/capabilities/events/client-events) hint so open list screens re-query —
@@ -210,11 +381,32 @@ action; the trail then records who archived what, when, with no extra columns on
 
 ## 4. Delete is still delete
 
-The flag never replaces `DELETE`; it *schedules* it. Two forms remain, both real:
+Archiving never replaces `DELETE`; it *schedules* it. Two forms remain, both real:
 
 - **Retention purge** — a scheduled job hard-deletes rows archived beyond your retention window.
   The window lives in configuration or [runtime settings](/docs/concepts/settings); the
   [schedule](/docs/capabilities/schedules-and-timers) enqueues the job once, however many nodes run.
+
+  <DataAccessTabs>
+  <Tab value="Elarion.Sql">
+
+  ```csharp
+  [Job("crm.customers.purge")]
+  [Schedule(Cron = "0 3 * * *")]
+  public sealed class PurgeArchivedCustomers(ISqlSession db, TimeProvider clock) : IHandler<PurgeArchivedCustomers.Command> {
+      public sealed record Command : ICommand;
+
+      public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+          await CustomerArchived.PurgeExpiredAsync(db, clock.GetUtcNow(), ct);   // RetentionDays of [SqlArchive]
+          return Result.Success();
+      }
+  }
+  ```
+
+  For a window from configuration, write the statement: `DELETE FROM customers_archive WHERE archived_at < {cutoff}`.
+
+  </Tab>
+  <Tab value="EF Core">
 
   ```csharp
   [Job("crm.customers.purge")]
@@ -232,8 +424,11 @@ The flag never replaces `DELETE`; it *schedules* it. Two forms remain, both real
   }
   ```
 
+  </Tab>
+  </DataAccessTabs>
+
 - **Erasure on request** — a GDPR-style erasure obligation is a hard delete (or anonymization)
-  executed *now*, as its own command. An `ArchivedAt` flag does not satisfy it, and neither does
+  executed *now*, as its own command. Archiving does not satisfy it, and neither does
   waiting for the purge window.
 
 Naming the state *archived* rather than *deleted* is what keeps these honest: the UI can say

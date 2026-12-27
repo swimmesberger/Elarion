@@ -7,13 +7,36 @@ icon: BookOpen
 Elarion is a .NET application framework for **module-based handler pipelines and deterministic,
 compile-time wiring**. Its focused packages add HTTP, operation and MCP transports; background work;
 events and realtime delivery; PostgreSQL-backed coordination and persistence; device connections;
-and optional EF Core or NativeAOT-friendly SQL data access.
+and optional data access with NativeAOT-friendly SQL (Elarion.Sql) or EF Core.
 
 The central idea is simple: your application assemblies define modules and handlers; your host
 assembly only wires infrastructure, transport, and deployment concerns. Everything that can be
 discovered from your code — handler pipelines, module registrations, transport maps, serializers,
 jobs, event consumers, policy catalogs, actor facades, and data-access metadata — is emitted by
 source generators at compile time instead of scanned by reflection at startup.
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[Operation("clients.get")]
+public sealed class GetClient(ISqlSession db)
+    : IHandler<GetClient.Query, Result<GetClient.Response>> {
+    public sealed record Query(Guid Id);
+    public sealed record Response(Guid Id, string Name);
+
+    public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
+        var client = await db.FindAsync(Client.ByKey(query.Id), ct);
+
+        return client is null
+            ? AppError.NotFound($"Client {query.Id} was not found.")
+            : new Response(client.Id, client.Name);
+    }
+}
+```
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 [Operation("clients.get")]
@@ -34,6 +57,9 @@ public sealed class GetClient(AppDbContext db)
     }
 }
 ```
+
+</Tab>
+</DataAccessTabs>
 
 That single class is a use case, a registered service, an operation at its own URL
 (`/rpc/clients.get`), an MCP tool for AI agents,
@@ -124,9 +150,9 @@ simplest shape whose correctness contract fits:
   <Card title="One instance owns a role" href="/docs/capabilities/coordination">
     Use a PostgreSQL role lease for a handful of coarse leader roles—not as a per-record distributed lock.
   </Card>
-  <Card title="Data access" href="/docs/capabilities/entity-framework">
-    Choose EF Core for the full application data platform, or generated SQL mapping and migrations for
-    EF-free NativeAOT hosts.
+  <Card title="Data access" href="/docs/capabilities/sql-mapping">
+    Choose Elarion.Sql, your SQL mapped at compile time, NativeAOT included, or
+    EF Core with its model, LINQ and change tracking.
   </Card>
   <Card title="High-rate data" href="/docs/capabilities/data-rate-shaping">
     Batch loss-tolerant writes and conflate latest-wins values before adding a reactive or streaming stack.

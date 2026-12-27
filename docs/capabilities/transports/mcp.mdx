@@ -107,7 +107,7 @@ using Elarion.Abstractions;
 
 [Operation("clients.create")]
 [Description("Creates a new client record.")]            // → tool description
-public sealed class CreateClient(AppDbContext db)
+public sealed class CreateClient(ISqlSession db)
     : IHandler<CreateClient.Command, Result<CreateClient.Response>> {
     public sealed record Command {
         [Description("Human-readable client name.")]      // → input-schema property description
@@ -200,7 +200,7 @@ app.MapElarion().RequireAuthorization();
 ## How tool calls work
 
 Each tool call runs through the MCP adapter onto the shared `OperationDispatcher`, in its own service scope
-(so scoped services such as a pooled `DbContext` are managed correctly) — the same handler and decorator
+(so scoped services such as the `ISqlSession` or a pooled `DbContext` are managed correctly) — the same handler and decorator
 pipeline an operation on the wire invokes, just entered through the MCP adapter instead. A
 successful handler result is returned as JSON text; a failure maps to an MCP error, preserving the
 JSON-RPC error code (from `AppErrorMapper`, see

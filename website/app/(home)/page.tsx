@@ -38,7 +38,7 @@ const heroHandler = `
 [Operation("clients.get")]
 [HttpEndpoint("clients/{id}")]
 [RequirePermission("clients", "read")]
-public sealed class GetClient(AppDbContext db)
+public sealed class GetClient(ISqlSession db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
 
     public sealed record Query(Guid Id) : IQuery;
@@ -46,14 +46,11 @@ public sealed class GetClient(AppDbContext db)
 
     public async ValueTask<Result<Response>> HandleAsync(
         Query q, CancellationToken ct) {
-        var client = await db.Clients
-            .Where(c => c.Id == q.Id)
-            .Select(c => new Response(c.Id, c.Name))
-            .FirstOrDefaultAsync(ct);
+        var client = await db.FindAsync(Client.ByKey(q.Id), ct);
 
         return client is null
             ? AppError.NotFound($"Client {q.Id} was not found.")
-            : client;
+            : new Response(client.Id, client.Name);
     }
 }`;
 
@@ -348,6 +345,12 @@ const capabilityGroups: CapabilityGroup[] = [
     label: 'Data & persistence',
     caps: [
       {
+        name: 'Elarion.Sql',
+        desc: 'You write the SQL; the build checks it and generates the row mappers, the parameters and the writes by key. Runs under NativeAOT.',
+        tag: '[SqlRecord]',
+        href: '/docs/capabilities/sql-mapping',
+      },
+      {
         name: 'EF Core wiring',
         desc: 'DbSets and configuration application emitted from entity configurations — one source of truth.',
         tag: '[GenerateDbSets]',
@@ -355,21 +358,15 @@ const capabilityGroups: CapabilityGroup[] = [
       },
       {
         name: 'Pagination',
-        desc: 'Keyset cursors with provider-aware row-value seeks, plus offset paging over one SortMap.',
-        tag: '[Keyset<T>]',
+        desc: 'Keyset cursors with provider-aware row-value seeks, plus offset paging, sorted by an allow-list you declare.',
+        tag: 'Page<T>',
         href: '/docs/capabilities/pagination',
       },
       {
         name: 'Bulk inserts and upserts',
-        desc: 'Non-tracking insert, upsert and read-back on a DbSet, in one package with nothing to register.',
-        tag: 'ExecuteInsertAsync',
+        desc: 'Thousands of rows in one call, through COPY or one statement over arrays, on Elarion.Sql and on EF Core.',
+        tag: 'CopyInAsync',
         href: '/docs/capabilities/bulk-operations',
-      },
-      {
-        name: 'NativeAOT SQL',
-        desc: 'Generated row mappers, safe interpolation, and ordered SQL migrations without EF Core.',
-        tag: '[SqlRecord]',
-        href: '/docs/capabilities/sql-mapping',
       },
       {
         name: 'Blob storage',
