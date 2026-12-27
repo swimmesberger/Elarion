@@ -51,6 +51,8 @@ Routing to a home is much for one question. It wants an actor per client, every 
 - Arguments and answers between nodes pass through the database in the clear. An unlogged table is not in the write-ahead log or on a replica, but a backup of
   the running database can contain a row.
 - A command handler that makes a call needs `[NoTransaction]`, and opens a short unit of work of its own for what it writes.
+- A scope that has used its session keeps the database connection while it waits. `IDeviceCalls` therefore reads the device on a session of its own. Closing the
+  caller's connection during the wait was rejected: it would silently lose what belongs to it, such as a temporary table or a session lock.
 - A principal with several connections has one of them asked. For a device that is its only link; for a person it is any page, so a handler that means the
   page in front of them uses the connection id.
 - A connection for browsers, when Elarion ships one, finds the server side of calls there and adds only its protocol and its rules.

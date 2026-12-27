@@ -15,7 +15,7 @@ namespace Elarion.Devices.Client;
 /// <summary>
 /// A device in .NET (spec 0121). <see cref="PairAsync"/> makes it one, then either <see cref="RunAsync"/> holds a link to the
 /// server for as long as the device runs, or <see cref="PollAsync"/> asks each time it wakes. Either way it applies
-/// configurations and runs commands by the callbacks of its options.
+/// configurations and runs commands by the callbacks of its options; over a link it also answers calls.
 /// </summary>
 /// <example>
 /// <code>
@@ -36,6 +36,8 @@ public sealed partial class DeviceClient : IAsyncDisposable {
     private static readonly TimeSpan FirstRetry = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan LongestRetry = TimeSpan.FromMinutes(5);
     private const int MaxErrorLength = 500;
+    private const int UnknownCall = -32601;
+    private const int FailedCall = -32000;
 
     private readonly HttpMessageInvoker _http;
     private readonly DeviceClientOptions _options;
@@ -46,6 +48,7 @@ public sealed partial class DeviceClient : IAsyncDisposable {
     private volatile string? _executing;
     private volatile DeviceClientLink? _link;
     private volatile string? _knownToRun;
+    private Task _answering = Task.CompletedTask;
     private int _maxMessageBytes = DeviceProtocolNames.MaxMessageBytes;
     private int _running;
     private DeviceClientState? _state;
@@ -167,6 +170,7 @@ public sealed partial class DeviceClient : IAsyncDisposable {
             await running.CancelAsync().ConfigureAwait(false);
             await worker.ConfigureAwait(false);
             await _update.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await _answering.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             _life = null;
             Volatile.Write(ref _running, 0);
         }
@@ -246,13 +250,17 @@ public sealed partial class DeviceClient : IAsyncDisposable {
         // What comes right after the hello's answer waits until this link is the one to report over.
         var early = new Queue<(string, JsonElement)>();
         var open = false;
+        using var held = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var link = new DeviceClientLink(await ConnectAsync(cancellationToken).ConfigureAwait(false), _options.Time,
             (method, parameters) => {
                 lock (early)
                     if (open) told.TryWrite((method, parameters));
                     else early.Enqueue((method, parameters));
+            }, (asking, id, method, parameters) => {
+                // Read one after the other, so nobody else adds to it. What is left of it has no link to answer over.
+                var answer = TryAsync(() => AnswerAsync(asking, id, method, parameters, held.Token));
+                _answering = _answering.IsCompleted ? answer : Task.WhenAll(_answering, answer);
             });
-        using var held = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var reading = link.ReadAsync(held.Token);
         var reporting = Task.CompletedTask;
         try {
@@ -285,6 +293,28 @@ public sealed partial class DeviceClient : IAsyncDisposable {
             await reporting.ConfigureAwait(false);
             await ((Task)reading).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
+    }
+
+    // Somebody waits for it, so it waits for nothing: not for a command that runs, nor for the configuration.
+    private async Task AnswerAsync(DeviceClientLink link, JsonElement id, string name, JsonElement parameters,
+        CancellationToken cancellationToken) {
+        await Task.Yield(); // the link reads on
+        byte[] message;
+        if (!_options.Calls.TryGetValue(name, out var answer))
+            message = DeviceClientMessages.WriteError(id, UnknownCall, $"This device does not know the call '{Shorten(name)}'.");
+        else
+            try {
+                var result = await answer(parameters.ValueKind == JsonValueKind.Undefined ? JsonElement.Parse("{}") : parameters,
+                    cancellationToken).ConfigureAwait(false);
+                message = DeviceClientMessages.WriteResult(id, result);
+                if (message.Length > _maxMessageBytes)
+                    message = DeviceClientMessages.WriteError(id, FailedCall, $"The answer has {message.Length} bytes; the server takes {_maxMessageBytes}.");
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested) {
+                message = DeviceClientMessages.WriteError(id, FailedCall, Shorten(ex.Message));
+            }
+
+        await link.SendAsync(message, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task ReportRegularlyAsync(CancellationToken cancellationToken) {

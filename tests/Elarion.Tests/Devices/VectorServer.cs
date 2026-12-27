@@ -49,7 +49,7 @@ internal sealed class VectorServer(DeviceVector vector) : HttpMessageHandler {
     /// <summary>The parameters of each message of this method the device sends.</summary>
     public IEnumerable<JsonNode> All(string method) {
         return vector.Steps.Where(step => step.From == "device" && step.Message is JsonObject message
-                                                               && message["method"]!.GetValue<string>() == method)
+                                                               && message["method"]?.GetValue<string>() == method)
             .Select(static step => Fill(step.Message!["params"]!));
     }
 
@@ -71,12 +71,14 @@ internal sealed class VectorServer(DeviceVector vector) : HttpMessageHandler {
             var said = JsonNode.Parse(text)!;
             var id = said["id"]!.GetValue<long>();
             while (_next < vector.Steps.Count && vector.Steps[_next].When is not null) _next++;
-            var method = said["method"]!.GetValue<string>();
+            // Without a method it is the answer to a call.
+            var method = said["method"]?.GetValue<string>();
             if (method == "devices.hello" && First(method) is null)
                 return [$$$"""{"jsonrpc":"2.0","id":{{{id}}},"result":{"time":1,"reportSeconds":300,"reconnectSeconds":30,"maxMessageBytes":65536}}"""];
 
             var expected = _next < vector.Steps.Count ? Fill(vector.Steps[_next].Message!) : null;
-            if (expected is null || expected["method"]!.GetValue<string>() != method || Missing(expected["params"], said["params"])) {
+            if (expected is null || expected["method"]?.GetValue<string>() != method || Missing(expected["params"], said["params"])
+                || Missing(expected["result"], said["result"]) || Missing(expected["error"], said["error"])) {
                 Problem ??= $"The device said {text}, the vector {expected?.ToJsonString() ?? "nothing"}.";
                 return [$$$"""{"jsonrpc":"2.0","id":{{{id}}},"error":{"code":-32603,"message":"unexpected"}}"""];
             }
@@ -86,7 +88,7 @@ internal sealed class VectorServer(DeviceVector vector) : HttpMessageHandler {
             for (; _next < vector.Steps.Count && vector.Steps[_next].From != "device"; _next++)
                 if (vector.Steps[_next].Message is { } message) {
                     var answer = Fill(message);
-                    if (answer["id"] is not null) answer["id"] = id;
+                    if (answer["id"] is not null && answer["method"] is null) answer["id"] = id;
                     // The device returns at once, not within the time a fleet spreads its return over.
                     if (answer["result"]?["reconnectSeconds"] is not null) answer["result"]!["reconnectSeconds"] = 0;
                     answers.Add(answer.ToJsonString());

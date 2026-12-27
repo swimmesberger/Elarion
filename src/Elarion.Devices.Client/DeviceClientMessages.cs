@@ -22,6 +22,39 @@ internal static class DeviceClientMessages {
         return buffer.WrittenSpan.ToArray();
     }
 
+    /// <summary>The answer to a call.</summary>
+    public static byte[] WriteResult(JsonElement id, JsonElement? result) {
+        return WriteAnswer(id, writer => {
+            writer.WritePropertyName("result");
+            if (result is { } value) value.WriteTo(writer);
+            else writer.WriteNullValue();
+        });
+    }
+
+    /// <summary>The answer to a call that failed.</summary>
+    public static byte[] WriteError(JsonElement id, int code, string message) {
+        return WriteAnswer(id, writer => {
+            writer.WriteStartObject("error");
+            writer.WriteNumber("code", code);
+            writer.WriteString("message", message);
+            writer.WriteEndObject();
+        });
+    }
+
+    private static byte[] WriteAnswer(JsonElement id, Action<Utf8JsonWriter> write) {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer)) {
+            writer.WriteStartObject();
+            writer.WriteString("jsonrpc", "2.0");
+            writer.WritePropertyName("id");
+            id.WriteTo(writer);
+            write(writer);
+            writer.WriteEndObject();
+        }
+
+        return buffer.WrittenSpan.ToArray();
+    }
+
     public static Result<TResult> Read<TResult>(JsonElement answer, JsonTypeInfo<TResult> type) {
         if (answer.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object) return ToError(error);
         try {

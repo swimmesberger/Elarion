@@ -1,3 +1,4 @@
+using Elarion.Tests.Connections.Calls;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -621,6 +622,8 @@ internal sealed class ValveSettingsSource(ValveContents contents, IServiceProvid
 [JsonSerializable(typeof(OpenValve))]
 [JsonSerializable(typeof(ValveOpened))]
 [JsonSerializable(typeof(Blink))]
+[JsonSerializable(typeof(ReadValve))]
+[JsonSerializable(typeof(ValveReading))]
 internal sealed partial class DeviceTestJsonContext : JsonSerializerContext;
 
 /// <summary>A node's presence loop, one tick after the other by the test's clock.</summary>

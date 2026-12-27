@@ -11,6 +11,7 @@ using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Devices;
 using Elarion.Devices.AspNetCore;
+using Elarion.Tests.Connections.Calls;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Microsoft.AspNetCore.Authentication;
@@ -59,6 +60,7 @@ internal sealed class DeviceProtocolHost(WebApplication app) : IAsyncDisposable 
             .MapDelegate<Blink, ValveOpened>("greenhouse.forPeople",
                 static (_, _, _) => ValueTask.FromResult<Result<ValveOpened>>(new ValveOpened { Percent = 1 }), OperationTransports.Rpc)
             .Freeze());
+        ClientCallTestsModuleElarionModuleServices.ConfigureDefaultServices(builder.Services);
         services?.Invoke(builder.Services);
         builder.Services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireRole("operator").Build());

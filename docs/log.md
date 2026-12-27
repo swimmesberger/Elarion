@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+* **Update**: [devices](devices.md) says that a device can be asked now, by the client call of spec 0133, instead of naming it a gap.
 * **Update**: the plan of [client calls](../specs/0133-client-calls.plan.md) leaves the moment of sending to the codec and not to a column, and the ADRs it amends say so
 * **Update**: section 12 of [Devices](devices.md) no longer counts binary messages and a device that changes hands as gaps: the application read for it has a protocol of its own, and its customers are not tenants
 * **Creation**: [spec 0133](../specs/0133-client-calls.md) with its plan and [ADR-0282](decisions/0282-a-client-call-reaches-a-connection-on-any-node-and-is-never-kept.md): the client call, which asks a connected client on any node, a device first of all, and waits for its answer

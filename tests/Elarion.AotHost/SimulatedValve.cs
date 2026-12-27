@@ -23,7 +23,9 @@ internal static class SimulatedValve {
                 return ValueTask.CompletedTask;
             })
             .OnCommand("water", ValveJson.Default.Water, ValveJson.Default.Watered,
-                static (water, _) => ValueTask.FromResult(new Watered(water.Seconds / 10.0)));
+                static (water, _) => ValueTask.FromResult(new Watered(water.Seconds / 10.0)))
+            .OnCall("valve.level", ValveJson.Default.ReadLevel, ValveJson.Default.WaterLevel,
+                static (read, _) => ValueTask.FromResult(new WaterLevel(12.5, read.Unit)));
         if (Environment.GetEnvironmentVariable("VALVE_KEY") is { } key)
             options.OnUpdate(new DeviceClientSoftware { Kind = "greenhouse.valve", Number = 30, PublicKeys = [key] }, async (update, ct) => {
                 await File.WriteAllBytesAsync($"{memory}.image", update.Image, ct);
@@ -52,4 +54,6 @@ internal static class SimulatedValve {
 [JsonSerializable(typeof(ValveSettings))]
 [JsonSerializable(typeof(Water))]
 [JsonSerializable(typeof(Watered))]
+[JsonSerializable(typeof(ReadLevel))]
+[JsonSerializable(typeof(WaterLevel))]
 internal sealed partial class ValveJson : JsonSerializerContext;

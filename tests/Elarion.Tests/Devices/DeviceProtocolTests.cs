@@ -2,9 +2,11 @@ using System.Net;
 using System.Net.WebSockets;
 using System.Text.Json.Nodes;
 using AwesomeAssertions;
+using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Devices;
 using Elarion.Devices.Updates;
+using Elarion.Tests.Connections.Calls;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -40,6 +42,7 @@ public sealed class DeviceProtocolTests {
         known["<device>"] = device.Id;
         var socket = vector.OverALink ? await host.ConnectAsync(bearer) : null;
         JsonNode? answer = null;
+        Task<string?>? call = null;
         foreach (var step in vector.Steps)
             switch (step) {
                 case { When: "command" }:
@@ -58,6 +61,11 @@ public sealed class DeviceProtocolTests {
                     });
                     known["<release>"] = release.Id.ToString();
                     break;
+                case { When: "call" }:
+                    call = step.Name == "valve.read"
+                        ? CallAsync(new ReadValve(step.Arguments!["samples"]!.GetValue<int>()), static reading => $"{reading.Percent} %")
+                        : CallAsync(new BlinkLamp(), static _ => "done");
+                    break;
                 case { When: "break" }:
                     socket!.Dispose();
                     socket = await host.ConnectAsync(bearer);
@@ -73,7 +81,18 @@ public sealed class DeviceProtocolTests {
                     break;
             }
 
+        (call is null ? null : await call).Should().Be(name switch {
+            "a call is answered" => "40 %",
+            "a call fails on the device" => ClientCallErrorCodes.CallFailed,
+            "a call the device does not know" => ClientCallErrorCodes.CallUnsupported,
+            _ => null
+        });
         socket?.Dispose();
+
+        async Task<string?> CallAsync<TResult>(IClientCall<TResult> asked, Func<TResult, string> show) {
+            var result = await caller.Services.GetRequiredService<IDeviceCalls>().CallAsync(device.Id, asked, cancellationToken: Ct);
+            return result.IsSuccess ? show(result.Value) : result.Error.Code;
+        }
     }
 
     // FR-024, FR-025.

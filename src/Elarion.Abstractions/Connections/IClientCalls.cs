@@ -15,6 +15,10 @@ namespace Elarion.Abstractions.Connections;
 /// writes.
 /// </para>
 /// <para>
+/// A scope that has used the database keeps its connection while it waits, so many callers at once can use up the pool: ask
+/// first and read afterwards.
+/// </para>
+/// <para>
 /// An answer is input from outside, as a request is. Check it like one.
 /// </para>
 /// </remarks>

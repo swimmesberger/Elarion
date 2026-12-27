@@ -459,14 +459,16 @@ implement `IConfiguredBy<ValveSettingsSource>`, an `IDeviceConfigurationSource<V
 `IDeviceConfigurations.ChangedAsync(deviceIds)` in the unit of work that changes them. Something to do once: declare
 `[DeviceCommand("water", Expires = "10m")] record Water(int Seconds) : IDeviceCommand<Valve, Watered>;`, call
 `IDeviceCommands.SendAsync(id, new Water(30))`, which returns an id and does not wait, and consume `DeviceCommandEnded` or read
-`GetResultAsync<Watered>(id)`. Arguments are stored in the clear, so a secret goes into the configuration. A device that polls gets
+`GetResultAsync<Watered>(id)`. Arguments are stored in the clear, so a secret goes into the configuration. A
+question somebody waits for is neither: declare a `[ClientCall]` and call `IDeviceCalls.CallAsync(id, new ReadValve(3))`, which answers
+within seconds or fails with `client.not_connected`, and works only while the device holds a link. A device that polls gets
 both from `TakeOpenWorkAsync` after its report; one that stays connected through `IDeviceLinks.OpenAsync(identity, target)`.
 Write neither of these, nor a pairing or report operation, for new firmware: `app.UseWebSockets()` and
 `app.MapElarionDeviceProtocol("/device")` (`Elarion.Devices.AspNetCore`) serve pairing, reports, configuration, commands and your
 operations available over connections, by the published protocol
 <https://elarion.wimmesberger.dev/docs/reference/device-protocol>. Add a rate limit to it. Call the services above from code of
 your own only for firmware that already speaks something else. A device or a simulator in .NET is `DeviceClient`
-(`Elarion.Devices.Client`): give it `OnConfiguration` and `OnCommand` callbacks, then `RunAsync`.
+(`Elarion.Devices.Client`): give it `OnConfiguration`, `OnCommand` and `OnCall` callbacks, then `RunAsync`.
 Write no list, rename or block handlers and no device page for operators: the package's module `Devices` has `devices.list`, `.get`, `.history`,
 `.kinds`, `.commands.list`, `.commands.cancel`, `.create`, `.rename`, `.assignKind`, `.issueCode`, `.revokeCodes`, `.block`, `.unblock` and `.retire`; grant
 `ElarionPermissionSets.Devices.Read` or `.Operate`, and mount the module's page with

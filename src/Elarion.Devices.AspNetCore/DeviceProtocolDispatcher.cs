@@ -50,13 +50,16 @@ internal sealed class DeviceProtocolDispatcher {
     }
 
     /// <summary>
-    /// Reads one message; the answer is the error of one that cannot be read, and then there is no request (FR-033).
+    /// Reads one message; the answer is the error of one that cannot be read, and then there is no request (FR-033). It is
+    /// neither when <paramref name="tryTake"/> took the message.
     /// </summary>
-    public static (JsonRpcRequest? Request, JsonRpcResponse? Refusal) Read(ReadOnlyMemory<byte> message) {
+    public static (JsonRpcRequest? Request, JsonRpcResponse? Refusal) Read(ReadOnlyMemory<byte> message,
+        Func<JsonElement, bool>? tryTake = null) {
         try {
             using var document = JsonDocument.Parse(message);
             // A batch too: a device has one thing to say at a time, and an answer to many would not fit its memory.
             if (document.RootElement.ValueKind != JsonValueKind.Object) return (null, JsonRpcResponse.InvalidRequest(null));
+            if (tryTake?.Invoke(document.RootElement) == true) return (null, null);
             try {
                 return (document.RootElement.Deserialize(JsonRpcJsonContext.Default.JsonRpcRequest), null);
             }

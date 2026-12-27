@@ -20,6 +20,13 @@ minor releases may include breaking changes.
   `elarion_client_calls`, and there is no directory of connections. A host without `AddElarion` calls
   `AddElarionPostgreSqlClientCalls()`. `Elarion.Devices` brings the package along, so `AddElarionPostgreSqlDevices()` adds the
   connection kernel and the migration stream `Elarion.Connections` too: one more table with the next migration.
+- **Ask a device and wait for its answer** (`Elarion.Devices`, `Elarion.Devices.AspNetCore`, `Elarion.Devices.Client`, spec 0133).
+  `IDeviceCalls.CallAsync(deviceId, call)` makes a client call to a device the caller sees, for a question that somebody waits
+  for; a command stays the way to have something done later as well. The device protocol carries it as a JSON-RPC request of the
+  server with an `id`, one at a time per device, and `DeviceClientOptions.OnCall` answers it. The subprotocol stays
+  `elarion.device.v1`. Firmware that knows no calls works as before; give it the one new rule, to answer a request it does not
+  know with the error `-32601`, and the caller learns that at once instead of waiting. `AddElarionInMemoryDevices()` now adds
+  the connection kernel too.
 - **A cache header on `ElarionFile`** (`Elarion.Abstractions`, `Elarion.AspNetCore`, spec 0135, ADR-0285): `CacheControl`, as on
   `ElarionStreamedFile`, so a handler says `private, no-store` for a file that is one person's own and the host sets no header
   for it. `ElarionFile` is a record now: `await pdf.ToElarionFileAsync(name, ct) with { CacheControl = "private, no-store" }`.
