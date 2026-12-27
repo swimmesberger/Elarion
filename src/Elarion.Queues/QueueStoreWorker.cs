@@ -632,11 +632,11 @@ internal sealed class QueueStoreWorker(
         var lease = new WorkerLease(sql.IsPostgreSql);
         var asked = Stopwatch.GetTimestamp();
         await using var scope = scopes.CreateAsyncScope();
-        await SessionOf(scope).ExecuteAsync(
+        await sql.WriteLeaseAsync(scope.ServiceProvider, () => new SqlStatement(
                 $"""
                  INSERT INTO {tables.W} (id, node, lease_until)
                  VALUES ({lease.Id}, {Environment.MachineName}, {sql.LeaseClock(Options.LeaseDuration)})
-                 """, ct)
+                 """), ct)
             .ConfigureAwait(false);
         lease.Renewed(Options.LeaseDuration - Stopwatch.GetElapsedTime(asked));
         return lease;
@@ -655,8 +655,8 @@ internal sealed class QueueStoreWorker(
                 // One whose runs have stopped is not renewed: its messages would stay with it and nobody would run them.
                 if (!lease.Lost.IsCancellationRequested) {
                     await using var scope = scopes.CreateAsyncScope();
-                    renewed = await SessionOf(scope).ExecuteAsync(
-                            $"UPDATE {tables.W} SET lease_until = {sql.LeaseClock(Options.LeaseDuration)} WHERE id = {lease.Id}", CancellationToken.None)
+                    renewed = await sql.WriteLeaseAsync(scope.ServiceProvider, () => new SqlStatement(
+                            $"UPDATE {tables.W} SET lease_until = {sql.LeaseClock(Options.LeaseDuration)} WHERE id = {lease.Id}"), CancellationToken.None)
                         .ConfigureAwait(false) > 0;
                 }
 

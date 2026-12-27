@@ -3,6 +3,7 @@ using System.Data.Common;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
 using Elarion.Sql.Stores;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.WorkerStores;
 
@@ -63,6 +64,21 @@ internal sealed class StoreDialect {
     /// </summary>
     public SqlStatement LeaseClock(TimeSpan offset) {
         return IsPostgreSql ? new SqlStatement($"clock_timestamp() + {offset}") : new SqlStatement($"{DateTimeOffset.UtcNow + offset}");
+    }
+
+    /// <summary>
+    /// Writes a lease whose end <see cref="LeaseClock"/> tells, and answers the number of rows. On SQLite the clock is read
+    /// here, not by the database, so <paramref name="statement"/> is made once the file is this node's: after a wait for
+    /// another writer that outlasts the lease, a time read before it would be over when it is written.
+    /// </summary>
+    public async Task<int> WriteLeaseAsync(IServiceProvider services, Func<SqlStatement> statement, CancellationToken ct) {
+        if (IsPostgreSql) return await services.GetRequiredService<ISqlSession>().ExecuteAsync(statement(), ct).ConfigureAwait(false);
+
+        // It takes the write lock at its begin.
+        await using var tx = await services.GetRequiredService<ISqlDatabase>().BeginTransactionAsync(ct).ConfigureAwait(false);
+        var rows = await tx.ExecuteAsync(statement(), ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return rows;
     }
 
     /// <summary>

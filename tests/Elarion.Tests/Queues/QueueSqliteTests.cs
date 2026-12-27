@@ -200,6 +200,21 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task Spec0126_FR015_ARenewalThatWaitedForTheWriter_LastsALeaseFromThen() {
+        await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
+        var lease = TimeSpan.FromSeconds(2);
+        host.Services.GetRequiredService<IOptionsMonitor<QueuesOptions>>().CurrentValue.LeaseDuration = lease;
+        var worker = host.Services.GetRequiredService<QueueWorker>();
+        await worker.StartAsync(Ct);
+        try {
+            await SqliteLeases.AssertRenewalLastsAsync(StoreHostView.Of(host), new SqlStatement($"SELECT lease_until FROM elarion_queue_workers"), lease, Ct);
+        }
+        finally {
+            await worker.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public async Task Spec0126_FR030_ARunningMessage_IsAskedToStop_AndIsGone() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
         var sent = await SendAsync(host, new OutsideMessage("stop", 1));

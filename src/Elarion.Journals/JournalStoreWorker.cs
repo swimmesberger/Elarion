@@ -684,12 +684,12 @@ internal sealed class JournalStoreWorker {
         var lease = new WorkerLease(_sql.IsPostgreSql);
         var asked = Stopwatch.GetTimestamp();
         await using var scope = Scopes.CreateAsyncScope();
-        await SessionOf(scope).ExecuteAsync(
+        await _sql.WriteLeaseAsync(scope.ServiceProvider, () => new SqlStatement(
                 $"""
                  INSERT INTO {_tables.W} (id, node, consumers, started_on, counts_from, silent_from, lease_until)
                  VALUES ({lease.Id}, {Environment.MachineName}, {string.Join(NameSeparator, _catalog.ConsumerNames)}, {_sql.LeaseClock(TimeSpan.Zero)},
                          {_sql.LeaseClock(RenewalInterval)}, {_sql.LeaseClock(SilentAfter)}, {_sql.LeaseClock(Options.LeaseDuration)})
-                 """, ct)
+                 """), ct)
             .ConfigureAwait(false);
         lease.Renewed(Options.LeaseDuration - Stopwatch.GetElapsedTime(asked));
         return lease;
@@ -708,11 +708,11 @@ internal sealed class JournalStoreWorker {
                 // One whose runs have stopped is not renewed: its slices would stay with it and nobody would run them.
                 if (!lease.Lost.IsCancellationRequested) {
                     await using var scope = Scopes.CreateAsyncScope();
-                    renewed = await SessionOf(scope).ExecuteAsync(
+                    renewed = await _sql.WriteLeaseAsync(scope.ServiceProvider, () => new SqlStatement(
                             $"""
                              UPDATE {_tables.W} SET silent_from = {_sql.LeaseClock(SilentAfter)}, lease_until = {_sql.LeaseClock(Options.LeaseDuration)}
                              WHERE id = {lease.Id}
-                             """, CancellationToken.None)
+                             """), CancellationToken.None)
                         .ConfigureAwait(false) > 0;
                 }
 

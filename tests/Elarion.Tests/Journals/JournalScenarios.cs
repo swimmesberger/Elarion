@@ -28,6 +28,15 @@ public sealed class SqliteJournalTests(JournalSqliteFixture fixture) : JournalSc
     protected override Task<JournalNode> StartAsync(bool start = true, Action<IServiceCollection>? services = null) {
         return fixture.StartAsync(start, services);
     }
+
+    [Fact]
+    public async Task Spec0113_FR012_ARenewalThatWaitedForTheWriter_LastsALeaseFromThen() {
+        await using var node = await StartAsync(false);
+        node.Options.LeaseDuration = TimeSpan.FromSeconds(2);
+        await node.StartAsync();
+        await SqliteLeases.AssertRenewalLastsAsync(node.Host, new SqlStatement($"SELECT lease_until FROM elarion_journal_workers"),
+            node.Options.LeaseDuration, TestContext.Current.CancellationToken);
+    }
 }
 
 /// <summary>What a journal does on every database (spec 0113, FR-028).</summary>
