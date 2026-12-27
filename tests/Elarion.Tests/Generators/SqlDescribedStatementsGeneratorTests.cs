@@ -31,6 +31,16 @@ public sealed class SqlDescribedStatementsGeneratorTests {
         PrimaryKey = ["device_id"]
     };
 
+    private static readonly SchemaTable ScopedDevices = new() {
+        Schema = "public",
+        Name = "scoped_devices",
+        Columns = [
+            new SchemaColumn { Name = "device_id", Type = "text" },
+            new SchemaColumn { Name = "tenant_id", Type = "text" }
+        ],
+        PrimaryKey = ["device_id"]
+    };
+
     private static readonly SchemaStatement SelectByIdDescribed = new() {
         Text = SelectById,
         Parameters = ["text"],
@@ -131,6 +141,55 @@ public sealed class SqlDescribedStatementsGeneratorTests {
             "SELECT name FROM devices",
             "SELECT device_id, name, notes FROM devices WHERE 1 = 1",
             "UPDATE devices SET name = @p0 WHERE device_id = @p1");
+    }
+
+    // Spec 0091: the described text is the insert the call runs, byte for byte, as SqlInsertFromCallTests holds the
+    // runtime to it.
+    [Fact]
+    public void AnInsertFromAQuery_IsRegistered_AsTheInsertItRuns() {
+        const string query = "SELECT device_id, name, notes FROM devices WHERE name = ";
+        var result = Generate(Queries(
+            """
+            public static async Task Run(ISqlSession db, string name, CancellationToken ct) {
+                await db.InsertFromAsync<Device>($"{Device.Select} WHERE name = {name}", ct);
+                await db.InsertMissingFromAsync<Device>($"{Device.Select} WHERE name = {name}", ct);
+                await db.UpsertFromAsync<Device>($"{Device.Select} WHERE name = {name}", ct);
+                await db.InsertFromReturningAsync<Device>($"{Device.Select} WHERE name = {name}", ct);
+                await db.InsertFromAsync<ScopedDevice>($"{Device.Select} WHERE name = {name}", ct);
+            }
+
+            public static async Task Read(ISqlSession db, string id, CancellationToken ct) {
+                await foreach (var batch in db.QueryBatchesAsync<Device>($"{Device.Select} WHERE device_id = {id}", 100, ct)) { }
+            }
+            """) + "\n[SqlRecord(\"scoped_devices\")] [SqlTenantScoped] public sealed partial record ScopedDevice {\n"
+                 + "    [SqlKey] public required string DeviceId { get; init; }\n    public string TenantId { get; init; } = \"\";\n}\n",
+            Snapshot());
+
+        const string insert = "INSERT INTO devices (device_id, name, notes) SELECT src.device_id, src.name, src.notes FROM (\n";
+        Catalog(result).Should().BeEquivalentTo(
+            insert + query + "@p0" + SqlInsertFromTexts.Suffix,
+            insert + query + "@p0" + SqlInsertFromTexts.Suffix + " ON CONFLICT (device_id) DO NOTHING",
+            insert + query + "@p0" + SqlInsertFromTexts.Suffix
+            + " ON CONFLICT (device_id) DO UPDATE SET name = EXCLUDED.name, notes = EXCLUDED.notes",
+            insert + query + "@p0" + SqlInsertFromTexts.Suffix + " RETURNING device_id, name, notes",
+            "INSERT INTO scoped_devices (device_id, tenant_id) SELECT src.device_id, @p0 FROM (\n" + query + "@p1"
+            + SqlInsertFromTexts.Suffix,
+            SelectById);
+    }
+
+    [Theory]
+    [InlineData("InsertFromAsync")]
+    [InlineData("QueryBatchesAsync")]
+    public void AnInsertFromAQuery_AndAReadInBatches_TheDatabaseRefuses_AreErrors(string method) {
+        var refused = method == "InsertFromAsync"
+            ? "INSERT INTO devices (device_id, name, notes) SELECT src.device_id, src.name, src.notes FROM (\nSELECT nope FROM devices"
+              + SqlInsertFromTexts.Suffix
+            : "SELECT nope FROM devices";
+        var result = Generate(Queries(
+            "public static object Run(ISqlSession db) => db." + method + "<Device>($\"SELECT nope FROM devices\");"),
+            Snapshot([new SchemaStatement { Text = refused, Error = new SchemaStatementError("42703", "column does not exist") }]));
+
+        Ids(result).Should().Contain("ELSQL037");
     }
 
     [Fact]
@@ -469,7 +528,7 @@ public sealed class SqlDescribedStatementsGeneratorTests {
                     Steps = [new SchemaSnapshotStep("sql", "1", "V1__create_devices.sql", Checksum(ScriptText))]
                 }
             ],
-            Tables = [Devices],
+            Tables = [Devices, ScopedDevices],
             Statements = statements
         };
     }

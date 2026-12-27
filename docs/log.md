@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+* **Update**: ADR-0251 says what a read in batches costs as built, about 40 ns a row over one stream, in [the decision](decisions/0251-a-query-is-read-in-batches-through-a-cursor-in-the-callers-transaction.md)
+* **Update**: spec 0091 is built, so its [plan](../specs/0091-insert-from-a-query-and-a-streamed-copy-in.plan.md) is stable and says where the build differs; [ADR-0250](decisions/0250-a-sql-record-inserts-the-rows-of-a-query-by-column-name.md) binds the tenant as a value, and [ADR-0251](decisions/0251-a-query-is-read-in-batches-through-a-cursor-in-the-callers-transaction.md) no longer waits for its first tests
 * **Update**: approved [spec 0134](../specs/0134-any-of-permissions.md) and accepted [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md)
 * **Creation**: the draft [spec 0134](../specs/0134-any-of-permissions.md) with its plan and the proposed [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md): `[RequirePermission]` takes alternatives as `[RequirePermissionFor]` and `[VisibleWith]` do, because a catalogue two screens read had to be checked by hand; built, waiting for approval. The published page [Authorization](concepts/authorization.mdx) describes it
 * **Update**: [devices](devices.md) says that a device can be asked now, by the client call of spec 0133, instead of naming it a gap.

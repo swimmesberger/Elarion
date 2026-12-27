@@ -114,8 +114,9 @@ of its own:
 Chunks of 10,000 to 50,000 rows, or one to five seconds, whichever comes first, cost little. Collect a chunk in a
 list and await its write before reading on, so the backpressure stays. A chunk that is resent after a failure needs
 a replay guard: a key the source gives (an import id and a line number) and an upsert with `DoNothing()` on it. Or
-copy the chunks into a staging table of the import and publish them with one `INSERT … SELECT` at the end, all or
-nothing, in a short transaction. Chunks inside one transaction buy nothing over one call; an Elarion handler's unit
+copy the chunks into an import table and publish them with one
+[insert from a query](/docs/capabilities/sql-mapping#insert-from-a-query) at the end, all or nothing, in a short
+transaction. Chunks inside one transaction buy nothing over one call; an Elarion handler's unit
 of work is one transaction, so write a restartable import outside it.
 
 `WriteBehindBuffer<T>` is not the tool for an upload: it is loss-tolerant by contract, and drops the oldest rows past

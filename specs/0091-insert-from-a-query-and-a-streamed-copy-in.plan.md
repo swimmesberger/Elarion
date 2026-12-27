@@ -3,7 +3,7 @@ type: Plan
 title: "Plan for spec 0091: the insert from a query, the copy-in of a stream, the write check, and the read in batches"
 description: "How spec 0091 is built: generated texts that wrap the caller's query in the record's column list, two contracts that make the conflict calls exist only where the record allows them, one runtime class on the session, an IAsyncEnumerable path through the COPY writer and the staged copy, the write check reading the type argument, a read in batches over DECLARE, FETCH and CLOSE on the session's connection, and where the tests and the benchmarks sit."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-21T18:20:00Z }
-status: draft
+status: stable
 ---
 # Plan for spec 0091: the insert from a query, the copy-in of a stream, the write check, and the read in batches
 
@@ -23,7 +23,9 @@ For a record `StockLevel(sku, quantity, price_cents)` keyed by `sku`:
 
 ```sql
 INSERT INTO stock_levels (sku, quantity, price_cents)
-SELECT src.sku, src.quantity, src.price_cents FROM (<the caller's query>) AS src WHERE true
+SELECT src.sku, src.quantity, src.price_cents FROM (
+<the caller's query>
+) AS src WHERE true
 -- InsertMissingFromAsync:   ON CONFLICT (sku) DO NOTHING
 -- UpsertFromAsync:          ON CONFLICT (sku) DO UPDATE SET quantity = EXCLUDED.quantity, price_cents = EXCLUDED.price_cents
 -- InsertFromReturningAsync: RETURNING <every column, in the mapper's order>
@@ -32,6 +34,8 @@ SELECT src.sku, src.quantity, src.price_cents FROM (<the caller's query>) AS src
 - **The column list** is the one `InsertSql(model)` writes (every mapped column that is not `[SqlGenerated]`, flattened
   value objects as their columns, quoted where ADR-0185 says), so FR-002 and SC-004 hold by construction. The select
   list is the same names prefixed `src.`.
+- **The line breaks** around the query are the paging calls' (ADR-0168): without the second one, a `-- comment` on the
+  query's last line would swallow the closing parenthesis.
 - **`WHERE true`** is there for SQLite, whose parser needs a `WHERE` between a `SELECT` and `ON CONFLICT`
   ([SQLite upsert](https://www.sqlite.org/lang_upsert.html)); PostgreSQL ignores it. One text for both databases, so
   the provider is not consulted (FR-018).
@@ -40,8 +44,10 @@ SELECT src.sku, src.quantity, src.price_cents FROM (<the caller's query>) AS src
   EXCLUDED.tenant_id`), which is what makes FR-015 hold for the upsert. For `DO NOTHING`, another tenant's row with the
   key is a conflict, so nothing is stored for it (FR-015).
 - **The tenant** (FR-014): the tenant column stays in the column list; in the select list its place holds
-  `@elarion_tenant` (`SqlTenantColumn.ParameterName`) instead of `src.tenant_id`. The runtime binds the current tenant
-  to it, converted by `SqlTenantColumn.Parse`.
+  `@elarion_tenant` (`SqlTenantColumn.ParameterName`) instead of `src.tenant_id`. The runtime puts the current
+  tenant, converted by `SqlTenantColumn.Parse`, in its place as a value of the composed `SqlStatement`, so the statement
+  that runs names it `@p0` and the query's parameters follow: one numbering, and the text the build describes is the text
+  that runs.
 - **A data-modifying query** (FR-012) fails by construction: PostgreSQL refuses `DELETE … RETURNING` as a subquery
   (a syntax error) and a data-modifying `WITH` inside one (`0A000`); SQLite has neither in a subquery. Nothing is
   parsed by the tier. The research note checked both PostgreSQL errors and that the planner flattens the wrapping (the
@@ -82,7 +88,7 @@ SELECT src.sku, src.quantity, src.price_cents FROM (<the caller's query>) AS src
 - The body follows `SqlArchiveStatements.ArchiveWhereAsync`: `EnsureBuilt`, refuse an empty statement
   (`EnsurePredicate`'s rule, FR-011), `SqlTenantRows.For<T>(session)` before the connection, then refuse the system
   scope (FR-016) with a message that says to enter `ITenantContext.Scope(id)` per tenant; compose prefix + query +
-  suffix with the archive's `Compose` (hoisted into `SqlStatement` or a shared internal helper, not copied); open the
+  suffix with `SqlInsertFromTexts.Compose` (the archive's binds its stamp by name, this one the tenant as a value); open the
   connection if closed; one command with `session.CurrentTransaction` (FR-013); bind `elarion_tenant`; run.
 - The count: `ExecuteNonQueryAsync`'s `int`, widened. `RETURNING`: read with `T.SqlMapper` as the insert with
   `InsertReturningCommandText` reads, into a list.
@@ -90,7 +96,16 @@ SELECT src.sku, src.quantity, src.price_cents FROM (<the caller's query>) AS src
 - The build-time statement checks (`SqlRecordMapperGenerator.Statements.cs`, `ExecuteMethodNames`) find statements by
   the name of the call. The four calls join that list, and the described text is the wrapped statement, prefix and
   suffix composed by the generator as the paging calls compose theirs, so a fixed-text query that lacks a column the
-  record writes is reported at build time and `ELSQL068` sees a source over a tenant-scoped table.
+  record writes is reported at build time. `ELSQL068` reads the caller's query alone: the insert around it names a tenant
+  column of its own, which would hide a source over a tenant-scoped table that names none. An insert into a record of
+  another project is not described, because the compilation has no model of that record.
+
+### Where the tests are
+
+`SqlInsertFromTests.cs` holds the scenarios of packages A and B that both databases share, with a derived class per database:
+`SqliteInsertFromTests.cs`, and `PostgreSqlInsertFromTests.cs`, which also holds PostgreSQL's own errors, the reads in
+batches and the two import stories. `SqlInsertFromCallTests.cs` holds what is refused before a connection is asked for, and
+the composed text. The lists of tests below say what each package's tests cover; these files replace the names they give.
 
 ### Tests (`tests/Elarion.Tests/Sql`)
 
@@ -207,9 +222,8 @@ CLOSE elarion_batches_17                                               -- when t
 - **`FETCH n`** takes the count as a literal: `FETCH` accepts no parameter for it, and the count is an `int` the call
   checked (FR-030).
 - **The parameters** of the query are bound on the `DECLARE` command, sent as every tier command is (positional on
-  PostgreSQL, `SqlCommandExecution`, ADR-0193). That Npgsql binds parameters inside `DECLARE … FOR` is unverified: the
-  first test (FR-035) checks it before anything else is built. Should PostgreSQL refuse them, the fallback is not to
-  inline values: the read goes back to ADR-0251 (a portal with a row limit through Npgsql's protocol is not exposed).
+  PostgreSQL, `SqlCommandExecution`, ADR-0193). PostgreSQL binds them inside `DECLARE … FOR`, which the test of FR-035 shows. A line
+  break stands before the query, as above.
 - **The end** is a fetch that answers fewer rows than asked: it is yielded when it has any, and no further `FETCH` is
   sent. A fetch of exactly `n` rows is followed by one more, which may answer none, and nothing is yielded for it
   (FR-034).
@@ -228,9 +242,11 @@ CLOSE elarion_batches_17                                               -- when t
   test #327 uses for the cancel), the connection, the provider (`SqlProviderDetection.IsNpgsql`, else
   `NotSupportedException` naming the provider and pointing at `QueryUnbufferedAsync` and keyset pages, as
   `ThrowIfArrayParametersUnsupported` does, FR-038), then `DECLARE`.
-- Each batch: one `FETCH` command with `session.CurrentTransaction`, its reader read to the end into a new
-  `List<T>` with capacity `batchSize` through `T.SqlMapper`, the reader disposed, then `yield return` (FR-032). The
-  caller owns the list.
+- Each batch: one `FETCH` command with `session.CurrentTransaction`, its reader read to the end into a new `List<T>`
+  through `T.SqlMapper`, the reader disposed, then `yield return` (FR-032). The caller owns the list. It gets its capacity
+  up front, 10,000 at most for the first batch and `batchSize` once a batch was full: a list that grows copies its array,
+  onto the large object heap past 85 KB. The connection is asked of the session before each `FETCH`, so that a loop body
+  that ran in another tenant leaves the next batch in the enumeration's own (FR-042).
 - `finally`: `CLOSE`, with `CancellationToken.None`. A failure of the `CLOSE` is swallowed, never thrown from the
   dispose (FR-040): a cursor without `WITH HOLD` ends with its transaction, so a failed close loses nothing, and the
   common reason it fails is a transaction the caller's exception already aborted (`25P02`).
@@ -268,6 +284,17 @@ A new `tests/Elarion.Benchmarks/SqlMapping/PostgreSqlSqlBatchesBenchmarks.cs` (n
 1,000,000 rows read with `QueryBatchesAsync` at 1,000 and 10,000 rows a batch, against `QueryUnbufferedAsync` as the
 baseline, in a transaction for both, with the allocated bytes. The research note's E-C measured raw Npgsql at 2.39 s (1,000) and 1.60 s (10,000)
 against 1.58 s for a stream.
+
+**SC-006 is not met for small rows.** PostgreSQL keeps each `FETCH`'s rows in a tuple store before it sends them, and a
+batch keeps its rows alive where a stream drops each one. 1,000,000 rows of three columns and about 20 bytes took 140 ms
+as a stream and 178 ms in batches of 10,000, 27 % longer (medians of 15 alternating reads, Apple M4 Pro, PostgreSQL 18 on
+the same machine, which other work loaded). Giving the lists their capacity up front took 17 % off the allocated bytes. The
+same `FETCH`es without any list were still at least 20 % slower than the stream, so no change in the tier reaches 10 % for
+such rows. The difference is about 40 ns a row, which a loop body that transforms and writes the row hides.
+
+The insert from a query was measured the same way (SC-002): 100,000 rows took 130.4 ms with the hand-written
+statement and 130.3 ms with `InsertFromAsync` (medians of 50), and both run one plan, which a test compares. The copy of a
+stream of 10,000 rows took 10.3 ms, the copy of a list 10.2 ms (medians of 100).
 
 ### Published pages
 

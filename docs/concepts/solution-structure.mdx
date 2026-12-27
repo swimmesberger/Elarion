@@ -179,7 +179,9 @@ public interface ICompanyBankAccounts {
 
 The methods of the entity itself count as the writer's code, and so do those of other entities with the same writer.
 That is also the limit of the check: it sees what code writes itself, not a **method of the entity** another module
-calls (`account.Close()`), nor **SQL text** or reflection. Make a method the writer alone should call `internal` where
+calls (`account.Close()`), nor **SQL text** run with `ExecuteAsync`, or reflection. An
+[insert from a query](/docs/capabilities/sql-mapping#insert-from-a-query) is seen, because the call names the record it
+writes; the tables its query reads are not reported. Make a method the writer alone should call `internal` where
 the assemblies allow it, or keep the state settable and the rule in the writer's handlers. There is no check at run
 time; a module that needs one [owns its schema](#graduating-to-a-bounded-context), and PostgreSQL enforces it.
 
