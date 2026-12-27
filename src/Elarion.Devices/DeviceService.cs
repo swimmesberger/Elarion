@@ -11,6 +11,8 @@ internal sealed partial class DeviceService(
     DeviceOptions options,
     DeviceKinds kinds,
     DeviceContacts contacts,
+    IDeviceOpenWorkStore openWork,
+    DeviceOpenWorkReader reader,
     TimeProvider timeProvider,
     IServiceProvider services) : IDevices {
     // Two codes with one hash need the same code twice, so a few attempts are a formality.
@@ -424,10 +426,8 @@ internal sealed partial class DeviceService(
         return CallersTenant() is not { } tenant || device.TenantId == tenant;
     }
 
-    // As exact as PostgreSQL stores it, so what a call returns is what the next one reads.
     private DateTimeOffset Now() {
-        var now = timeProvider.GetUtcNow();
-        return now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
+        return DeviceTimes.Now(timeProvider);
     }
 
     private static bool SameHash(string left, string right) {

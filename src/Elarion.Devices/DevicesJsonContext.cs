@@ -8,4 +8,5 @@ namespace Elarion.Devices;
 /// </summary>
 [JsonSerializable(typeof(DeviceWentOffline))]
 [JsonSerializable(typeof(DeviceCameBack))]
+[JsonSerializable(typeof(DeviceCommandEnded))]
 internal sealed partial class DevicesJsonContext : JsonSerializerContext;

@@ -109,6 +109,45 @@ public sealed class DeviceKindGeneratorTests {
     }
 
     [Fact]
+    public void Spec0121_FR001_AConfiguration_IsRegisteredWithItsSource() {
+        var result = Run(Preamble + """
+                public sealed record ValveSettings(int Seconds);
+
+                internal sealed class ValveSettingsSource : IDeviceConfigurationSource<ValveSettings> {
+                    public System.Threading.Tasks.ValueTask<Elarion.Abstractions.Result<ValveSettings>> GetAsync(
+                        DeviceIdentity device, System.Threading.CancellationToken ct) => throw new NotSupportedException();
+                }
+
+                [DeviceKind("greenhouse.valve")]
+                internal sealed class Valve : IDeviceKind<ValveStatus>, IConfiguredBy<ValveSettingsSource>;
+            }
+            """);
+
+        File(result, "GreenhouseDeviceKindExtensions.g.cs").Should()
+            .Contain("Configuration = global::Elarion.Devices.DeviceConfigurationDescriptor.For<global::Sample.Greenhouse.ValveSettingsSource, global::Sample.Greenhouse.ValveSettings>(),")
+            .And.Contain("TryAddScoped<global::Sample.Greenhouse.ValveSettingsSource>(services);");
+        Generated(result).Should().Contain("JsonTypeInfo<global::Sample.Greenhouse.ValveSettings>");
+    }
+
+    [Theory]
+    [InlineData("public sealed class Source { }", "IConfiguredBy<Source>", "does not implement IDeviceConfigurationSource")]
+    [InlineData("public abstract class Source : IDeviceConfigurationSource<ValveStatus> { public abstract System.Threading.Tasks.ValueTask<Elarion.Abstractions.Result<ValveStatus>> GetAsync(DeviceIdentity device, System.Threading.CancellationToken ct); }",
+        "IConfiguredBy<Source>", "cannot")]
+    [InlineData("public sealed class Source { }", "IConfiguredBy<Source>, IConfiguredBy<ValveStatus>", "more than once")]
+    public void Spec0121_FR001_ASourceThatCannotBeUsed_IsReported(string source, string contracts, string reason) {
+        var result = Run(Preamble + $$"""
+                {{source}}
+                [DeviceKind("a")]
+                public sealed class Valve : IDeviceKind<ValveStatus>, {{contracts}};
+            }
+            """, expectErrors: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELDEV001");
+        diagnostic.GetMessage(CultureInfo.InvariantCulture).Should().Contain(reason == "cannot" ? "not a class" : reason);
+    }
+
+    [Fact]
     public void AnIrrelevantEdit_ReusesTheOutputs() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(new DeviceKindGenerator(),
             Preamble + "[DeviceKind(\"a\", OfflineAfter = \"3m\")] public sealed class Valve : IDeviceKind<ValveStatus>;\n}",

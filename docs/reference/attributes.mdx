@@ -552,6 +552,19 @@ See [Consuming events](/docs/capabilities/events/consuming-events) and [Backends
 | --- | --- | --- | --- |
 | `OfflineAfter` | `string?` (init) | `null` (never offline) | How long a device may be silent before it is offline: `"3m"`, `"2d"`, from one minute to 90 days. A host overrides it with `Elarion:Devices:Kinds:{kind}:OfflineAfter`. |
 
+The class can also implement `IConfiguredBy<TSource>`: its devices then have a [configuration](/docs/capabilities/devices#configuration), which `TSource`, an `IDeviceConfigurationSource<TConfiguration>` the generator registers as a scoped service, answers.
+
+### `[DeviceCommand]`
+
+- **Package:** `Elarion.Devices` · **Applies to:** record or class that implements `IDeviceCommand<TKind>` or `IDeviceCommand<TKind, TResult>`
+- **Triggers:** declares a [command](/docs/capabilities/devices#commands) that `IDeviceCommands.SendAsync` sends to devices of the kind. The record is its arguments; its JSON metadata and that of `TResult` are generated. Constructor arg `name`, of the form of a kind's name, unique for the kind (`ELDEV002`).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `Expires` | `string?` (init) | two minutes | How long after it is sent the command may still start: `"30s"`, `"7d"`, from five seconds to 30 days. The call can set another time. |
+| `RunsFor` | `string?` (init) | ten minutes | How long the device may take once it said the command is running. |
+| `Replace` | `bool` (init) | `false` | Sending one cancels the device's waiting commands of the same name. |
+
 ## Actors
 
 ### `[Actor]`

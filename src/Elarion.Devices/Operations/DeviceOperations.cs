@@ -73,15 +73,22 @@ public sealed record DeviceDetails {
 
     /// <summary>When it reported <see cref="Status"/>.</summary>
     public DateTimeOffset? StatusReportedAt { get; init; }
+
+    /// <summary>
+    /// Which version of its configuration it is to have and which it has; <see langword="null"/> for a kind without one. The
+    /// content is the application's to show.
+    /// </summary>
+    public DeviceConfigurationState? Configuration { get; init; }
 }
 
 /// <summary>Reads one device with its newest status.</summary>
 [Operation(DevicesModule.Get, Transports = DevicesModule.Transports)]
 [RequirePermission(DevicesModule.Resource, "get")]
 [RequirePolicy(DevicesModule.PeoplePolicy)]
-[Description("Reads one device by its id: its state, whether it is there, the versions it runs, and its newest status.")]
+[Description("Reads one device by its id: its state, whether it is there, the versions it runs, its newest status, and which version of its configuration it has.")]
 [ProducesError(DeviceErrorCodes.NotFound, ErrorKind.NotFound)]
-internal sealed class GetDeviceHandler(IDevices devices) : IHandler<GetDevice, Result<DeviceDetails>> {
+internal sealed class GetDeviceHandler(IDevices devices, IDeviceConfigurations configurations)
+    : IHandler<GetDevice, Result<DeviceDetails>> {
     /// <inheritdoc />
     public async ValueTask<Result<DeviceDetails>> HandleAsync(GetDevice query, CancellationToken ct) {
         if (await RequestedDevice.FindAsync(devices, query.Id, ct).ConfigureAwait(false) is not { } device)
@@ -89,7 +96,10 @@ internal sealed class GetDeviceHandler(IDevices devices) : IHandler<GetDevice, R
 
         // The module does not know the application's type of the kind.
         var status = await devices.GetStatusAsync<JsonElement>(device.Id, ct).ConfigureAwait(false);
-        return new DeviceDetails { Device = device, Status = status?.Value, StatusReportedAt = status?.ReportedAt };
+        return new DeviceDetails {
+            Device = device, Status = status?.Value, StatusReportedAt = status?.ReportedAt,
+            Configuration = await configurations.FindAsync(device.Id, ct).ConfigureAwait(false)
+        };
     }
 }
 

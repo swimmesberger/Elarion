@@ -189,6 +189,20 @@ for _ in $(seq 1 100); do # a contact of a device that was heard moments ago is 
 done
 equal "the device that came back" '["Online",true,"online"]' "$(jq -c '[.presence, .cameBack, .history[0]]' "$work/body")"
 
+# It asks what is open: its settings, then a command, whose result an operation reads in its type.
+call 200 POST /devices/ask "${device[@]}" "${as_json[@]}" --data '{}'
+equal "the device's settings" '[1,{"wateringSeconds":90},null]' \
+  "$(jq -c '[.configuration.version, .configuration.content, .command]' "$work/body")"
+call 200 POST /devices/water "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$device_id" '{id: $id, seconds: 30}')"
+watering=$(jq -r . "$work/body")
+call 200 POST /devices/ask "${device[@]}" "${as_json[@]}" --data '{"configuration":{"applied":1}}'
+equal "the command" "[null,\"$watering\",\"water\",{\"seconds\":30}]" \
+  "$(jq -c '[.configuration, .command.id, .command.name, .command.arguments]' "$work/body")"
+call 200 POST /devices/ask "${device[@]}" "${as_json[@]}" \
+  --data "$(jq -cn --arg id "$watering" '{outcome: {id: $id, state: "Succeeded", result: {litres: 1.5}}}')"
+call 200 GET "/devices/watered?command=$watering" "${person[@]}"
+equal "the watering" 1.5 "$(json .litres)"
+
 call 401 GET /whoami -H "Authorization: Bearer $device_id.${device_token}x"
 [[ $(header WWW-Authenticate) == 'Bearer error="invalid_token"' ]] || fail "the challenge of a refused device token: $(header WWW-Authenticate)"
 

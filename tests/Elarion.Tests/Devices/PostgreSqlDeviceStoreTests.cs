@@ -309,18 +309,23 @@ public sealed class PostgreSqlDeviceStoreTests(PostgreSqlDevicesFixture fixture)
         (await ColumnsAsync("elarion_device_pairing_codes")).Should().Be(
             "adopt,code_hash,created_on_utc,device_id,expires_on_utc,paired_device_id,repeat_until,used_token_hash");
         (await ColumnsAsync("elarion_device_status")).Should().Be(
-            "device_id,hardware_model,last_seen_at,offline_since,protocol_version,restart_reason,software_version,"
+            "device_id,hardware_model,last_seen_at,link,offline_since,protocol_version,restart_reason,software_version,"
             + "started_at,status,status_at,uptime_at,watched_from");
         (await ColumnsAsync("elarion_device_history")).Should().Be(
             "at,data,device_at,device_id,entry_key,id,kind,message,source");
+        (await ColumnsAsync("elarion_device_configurations")).Should().Be(
+            "applied,applied_at,device_id,error,failed,failed_at,wanted");
+        (await ColumnsAsync("elarion_device_commands")).Should().Be(
+            "arguments,created_at,device_id,ended_at,error,expires_at,id,kind,name,result,runs_for,sent_at,seq,state,tenant_id");
         (await host.ScalarAsync<string>(
             "SELECT string_agg(indexname, ',' ORDER BY indexname COLLATE \"C\") FROM pg_indexes "
-            + "WHERE tablename LIKE 'elarion_device%' AND tablename <> 'elarion_devices_schema_history'")).Should().Be(
-            "IX_elarion_device_history_at,IX_elarion_device_history_device_id_id,"
+            + "WHERE tablename LIKE 'elarion_device%' AND tablename NOT LIKE '%_schema_history'")).Should().Be(
+            "IX_elarion_device_commands_device_id_seq,IX_elarion_device_commands_ended_at,"
+            + "IX_elarion_device_commands_expires_at,IX_elarion_device_commands_open,IX_elarion_device_history_at,IX_elarion_device_history_device_id_id,"
             + "IX_elarion_device_pairing_codes_device_id,IX_elarion_device_pairing_codes_expires_on_utc,"
             + "IX_elarion_device_pairing_codes_paired_device_id,IX_elarion_devices_tenant_id_device_id,"
-            + "PK_elarion_device_history,PK_elarion_device_keys,PK_elarion_device_pairing_codes,PK_elarion_device_status,"
-            + "PK_elarion_devices,UX_elarion_device_history_entry_key,UX_elarion_devices_hardware_id");
+            + "PK_elarion_device_commands,PK_elarion_device_configurations,PK_elarion_device_history,PK_elarion_device_keys,PK_elarion_device_pairing_codes,PK_elarion_device_status,"
+            + "PK_elarion_devices,UX_elarion_device_commands_sent,UX_elarion_device_history_entry_key,UX_elarion_devices_hardware_id");
 
         Task<string> ColumnsAsync(string table) {
             return host.ScalarAsync<string>(
@@ -333,6 +338,11 @@ public sealed class PostgreSqlDeviceStoreTests(PostgreSqlDevicesFixture fixture)
     private sealed class StoppingStore(PostgreSqlDeviceStore inner, int stopAt) : IDeviceStore {
         public ValueTask<DeviceEntry?> FindAsync(string deviceId, CancellationToken cancellationToken) {
             return inner.FindAsync(deviceId, cancellationToken);
+        }
+
+        public ValueTask<IReadOnlyCollection<DeviceEntry>> FindManyAsync(IReadOnlyCollection<string> deviceIds,
+            CancellationToken cancellationToken) {
+            return inner.FindManyAsync(deviceIds, cancellationToken);
         }
 
         public ValueTask<IReadOnlyList<DeviceEntry>> ListAsync(DeviceQuery query, string? tenant, int limit,

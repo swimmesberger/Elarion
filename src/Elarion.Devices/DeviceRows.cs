@@ -80,6 +80,9 @@ internal sealed record DeviceStatusEntry {
 
     /// <summary>When the last report with an uptime arrived.</summary>
     public DateTimeOffset? UptimeAt { get; init; }
+
+    /// <summary>The number of its newest link; read under the device's lock and written by <see cref="IDeviceLinkStore"/> only.</summary>
+    public long Link { get; init; }
 }
 
 /// <summary>A history entry to write.</summary>
@@ -136,6 +139,10 @@ internal sealed record DeviceCodeEntry {
 internal interface IDeviceStore {
     /// <summary>Reads a device in the caller's unit of work, without a lock.</summary>
     ValueTask<DeviceEntry?> FindAsync(string deviceId, CancellationToken cancellationToken);
+
+    /// <summary>Reads the devices that exist, in the caller's unit of work and without a lock.</summary>
+    ValueTask<IReadOnlyCollection<DeviceEntry>> FindManyAsync(IReadOnlyCollection<string> deviceIds,
+        CancellationToken cancellationToken);
 
     /// <summary>Reads devices in the order of their ids.</summary>
     ValueTask<IReadOnlyList<DeviceEntry>> ListAsync(DeviceQuery query, string? tenant, int limit,

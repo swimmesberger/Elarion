@@ -442,8 +442,15 @@ operation call `ReportAsync(user.GetDeviceId()!, new DeviceReport { SoftwareVers
 and read `Device.Presence`, `LastSeenAt`, `GetStatusAsync<ValveStatus>(id)` and `ListHistoryAsync(id)`. Consume
 `DeviceWentOffline` and `DeviceCameBack` with `[ConsumeEvent]` to tell somebody. Every signed-in request is a contact; on a
 WebSocket set `KeepAliveTimeout`, or a device that sends nothing counts as silent.
+Keep no table of pending settings or instructions for devices, and send neither from a handler (ADR-0280). Settings: let the kind also
+implement `IConfiguredBy<ValveSettingsSource>`, an `IDeviceConfigurationSource<ValveSettings>` that reads your rows, and call
+`IDeviceConfigurations.ChangedAsync(deviceIds)` in the unit of work that changes them. Something to do once: declare
+`[DeviceCommand("water", Expires = "10m")] record Water(int Seconds) : IDeviceCommand<Valve, Watered>;`, call
+`IDeviceCommands.SendAsync(id, new Water(30))`, which returns an id and does not wait, and consume `DeviceCommandEnded` or read
+`GetResultAsync<Watered>(id)`. Arguments are stored in the clear, so a secret goes into the configuration. A device that polls gets
+both from `TakeOpenWorkAsync` after its report; one that stays connected through `IDeviceLinks.OpenAsync(identity, target)`.
 Write no list, rename or block handlers for operators: the package's module `Devices` has `devices.list`, `.get`, `.history`,
-`.create`, `.rename`, `.assignKind`, `.issueCode`, `.revokeCodes`, `.block`, `.unblock` and `.retire`; grant
+`.commands.list`, `.commands.cancel`, `.create`, `.rename`, `.assignKind`, `.issueCode`, `.revokeCodes`, `.block`, `.unblock` and `.retire`; grant
 `ElarionPermissionSets.Devices.Read` or `.Operate`, and let a page follow the client event `devices.changed`. They refuse devices;
 `[RequirePolicy(DevicesModule.PeoplePolicy)]` does the same on an operation of yours.
 Only a device that must not send

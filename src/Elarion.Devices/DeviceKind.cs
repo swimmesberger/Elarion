@@ -4,7 +4,8 @@ namespace Elarion.Devices;
 
 /// <summary>
 /// Declares a device kind of a module: its name, and for how long a device of it may be silent before it is
-/// <see cref="DevicePresence.Offline"/>. The class implements <see cref="IDeviceKind{TStatus}"/> once.
+/// <see cref="DevicePresence.Offline"/>. The class implements <see cref="IDeviceKind{TStatus}"/> once, and
+/// <see cref="IConfiguredBy{TSource}"/> when its devices have a configuration.
 /// </summary>
 /// <remarks>
 /// A kind does not have to be declared: <see cref="IDevices.CreateAsync"/> takes any name. Declaring it gives its status a
@@ -52,4 +53,7 @@ public sealed record DeviceKindDescriptor {
 
     /// <summary>How long a device of it may be silent; null for no limit.</summary>
     public TimeSpan? OfflineAfter { get; init; }
+
+    /// <summary>What answers its configuration; null when it has none.</summary>
+    public DeviceConfigurationDescriptor? Configuration { get; init; }
 }

@@ -121,6 +121,19 @@ public interface IDevices {
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// What is open for an active device now: a newer configuration and the command that is next. For a device that asks, as
+    /// after a report over HTTP; one that holds a link is sent it (<see cref="IDeviceLinks"/>).
+    /// </summary>
+    /// <param name="deviceId">The device, usually the caller.</param>
+    /// <param name="started">
+    /// Whether the device started or connected anew: then it is also answered a version it failed to apply before.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    /// <returns>What is open; or <c>device.not_found</c>, or <c>device.state</c> for a device that is not active.</returns>
+    ValueTask<Result<DeviceOpenWork>> TakeOpenWorkAsync(string deviceId, bool started = false,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// The newest status of a device; <see langword="null"/> when it never reported one, or does not exist.
     /// </summary>
     /// <typeparam name="TStatus">The type its kind declares, or <see cref="System.Text.Json.JsonElement"/>.</typeparam>

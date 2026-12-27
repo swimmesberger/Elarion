@@ -38,6 +38,19 @@ internal static class DeviceRegistration {
         services.RemoveAll<IDeviceStore>();
         services.RemoveAll<IDeviceCredentialStore>();
         services.RemoveAll<IDevicePresenceStore>();
+        services.RemoveAll<IDeviceOpenWorkStore>();
+        services.RemoveAll<IDeviceLinkStore>();
+        services.RemoveAll<IDeviceConfigurations>();
+        services.AddScoped<IDeviceConfigurations, DeviceConfigurationService>();
+        services.RemoveAll<IDeviceCommands>();
+        services.AddScoped<IDeviceCommands, DeviceCommandService>();
+        services.TryAddScoped<DeviceOpenWorkReader>();
+        services.TryAddSingleton<DeviceCommandCatalog>();
+        services.TryAddSingleton<DeviceLinkWakes>();
+        services.TryAddSingleton<DeviceLinks>();
+        services.TryAddSingleton<IDeviceLinks>(static provider => provider.GetRequiredService<DeviceLinks>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, DeviceLinks>(
+            static provider => provider.GetRequiredService<DeviceLinks>()));
         services.TryAddSingleton<DeviceContacts>();
         services.TryAddSingleton<DeviceChangeFeed>();
         services.TryAddSingleton<DeviceKinds>(static provider => new DeviceKinds(

@@ -18,6 +18,10 @@ namespace Elarion.Devices.Operations;
 /// a device calls, to pair and to report, are operations of the application.
 /// </para>
 /// <para>
+/// None of them sends a command to a device: what a command does belongs to a permission of the application (spec 0121,
+/// FR-042).
+/// </para>
+/// <para>
 /// They see what <see cref="IDevices"/> sees for the caller: in a tenant that tenant's devices, in no tenant or the system
 /// scope every device. They are on the operation wire, over connections and on MCP, except <c>devices.issueCode</c>, whose
 /// answer lets somebody in and which is not on MCP. In a host with an audit trail every operation that changes something is
@@ -38,15 +42,15 @@ namespace Elarion.Devices.Operations;
 /// </example>
 [AppModule("Devices")]
 [PermissionSet("read", "Look at devices",
-    Description = "List the devices, and read one with its status and its history. Changes nothing.",
-    Permissions = [DevicesModule.List, DevicesModule.Get, DevicesModule.History])]
+    Description = "List the devices, and read one with its status, its history and its commands. Changes nothing.",
+    Permissions = [DevicesModule.List, DevicesModule.Get, DevicesModule.History, DevicesModule.ListCommands])]
 [PermissionSet("operate", "Operate devices",
-    Description = "Look at the devices, create them, issue the codes they are paired with, rename them, and block, unblock "
-                  + "and retire them.",
+    Description = "Look at the devices, create them, issue the codes they are paired with, rename them, block, unblock and "
+                  + "retire them, and cancel a command that was not sent yet.",
     Permissions = [
         DevicesModule.List, DevicesModule.Get, DevicesModule.History, DevicesModule.Create, DevicesModule.Rename,
         DevicesModule.AssignKind, DevicesModule.IssueCode, DevicesModule.RevokeCodes, DevicesModule.Block,
-        DevicesModule.Unblock, DevicesModule.Retire
+        DevicesModule.Unblock, DevicesModule.Retire, DevicesModule.ListCommands, DevicesModule.CancelCommand
     ])]
 public static partial class DevicesModule {
     /// <summary>The operation <c>devices.list</c>, and its permission.</summary>
@@ -82,6 +86,12 @@ public static partial class DevicesModule {
     /// <summary>The operation <c>devices.retire</c>, and its permission.</summary>
     public const string Retire = "devices.retire";
 
+    /// <summary>The operation <c>devices.commands.list</c>, and its permission.</summary>
+    public const string ListCommands = "devices.commands.list";
+
+    /// <summary>The operation <c>devices.commands.cancel</c>, and its permission.</summary>
+    public const string CancelCommand = "devices.commands.cancel";
+
     /// <summary>
     /// The policy that refuses a caller that is a device: <c>[RequirePolicy(DevicesModule.PeoplePolicy)]</c>. An application
     /// can put it on an operation of its own that no device may call.
@@ -90,6 +100,9 @@ public static partial class DevicesModule {
 
     /// <summary>The first segment of the module's permissions.</summary>
     internal const string Resource = "devices";
+
+    /// <summary>The first segments of the permissions on the commands of devices.</summary>
+    internal const string CommandsResource = "devices.commands";
 
     /// <summary>The transports of the module's operations, never an agent's own tool.</summary>
     internal const OperationTransports Transports = SecretTransports | OperationTransports.Mcp;

@@ -244,12 +244,14 @@ internal sealed partial record DeviceStatusRow {
 
     public DateTimeOffset? UptimeAt { get; init; }
 
+    public required long Link { get; init; }
+
     /// <summary>What the row holds.</summary>
     public DeviceStatusEntry ToEntry() {
         return new DeviceStatusEntry {
             DeviceId = DeviceId, LastSeenAt = LastSeenAt, WatchedFrom = WatchedFrom, OfflineSince = OfflineSince,
             SoftwareVersion = SoftwareVersion, HardwareModel = HardwareModel, ProtocolVersion = ProtocolVersion,
-            StartedAt = StartedAt, RestartReason = RestartReason, UptimeAt = UptimeAt
+            StartedAt = StartedAt, RestartReason = RestartReason, UptimeAt = UptimeAt, Link = Link
         };
     }
 }

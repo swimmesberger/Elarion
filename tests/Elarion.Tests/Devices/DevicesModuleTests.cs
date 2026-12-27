@@ -34,11 +34,14 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
     private const string Operator = "operator";
     private const string Viewer = "viewer";
 
-    private static readonly string[] Reads = [DevicesModule.List, DevicesModule.Get, DevicesModule.History];
+    private static readonly string[] Reads = [
+        DevicesModule.List, DevicesModule.Get, DevicesModule.History, DevicesModule.ListCommands
+    ];
 
     private static readonly string[] Changes = [
         DevicesModule.Create, DevicesModule.Rename, DevicesModule.AssignKind, DevicesModule.IssueCode,
-        DevicesModule.RevokeCodes, DevicesModule.Block, DevicesModule.Unblock, DevicesModule.Retire
+        DevicesModule.RevokeCodes, DevicesModule.Block, DevicesModule.Unblock, DevicesModule.Retire,
+        DevicesModule.CancelCommand
     ];
 
     private readonly RecordingAuditTrail _trail = new();
@@ -140,6 +143,30 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
         JsonSerializer.Serialize(details, json.GetTypeInfo<DeviceDetails>()).Should().Contain("\"state\":\"Active\"");
     }
 
+    // Spec 0121, FR-040.
+    [Fact]
+    public async Task AnOperator_SeesTheConfigurationAndTheCommands_AndCancelsOneThatWaits() {
+        await using var host = await HostAsync();
+        await using var caller = new DeviceCaller(host.Services);
+        var device = await caller.ConfiguredAsync();
+        var command = await caller.SendAsync(device.Id, new OpenValve { Percent = 7 });
+
+        (await OkAsync<GetDevice, DeviceDetails>(host, new GetDevice { Id = device.Id })).Configuration!.Wanted.Should().Be(1);
+        var page = await OkAsync<ListDeviceCommands, DeviceCommandPage>(host, new ListDeviceCommands { Id = device.Id, Limit = 0 });
+        page.Items.Should().ContainSingle().Which.Arguments.GetProperty("percent").GetInt32().Should().Be(7);
+        (await OkAsync<CancelDeviceCommand, SentDeviceCommand>(host, new CancelDeviceCommand { CommandId = command })).State
+            .Should().Be(DeviceCommandState.Cancelled);
+        _trail.Records.Should().ContainSingle(static record => record.Outcome == AuditOutcome.Succeeded)
+            .Which.ResourceId.Should().Be(device.Id);
+
+        var sent = await caller.SendAsync(device.Id, new OpenValve());
+        await caller.TakeAsync(device.Id);
+        (await ErrorAsync<CancelDeviceCommand, SentDeviceCommand>(host, new CancelDeviceCommand { CommandId = sent }))
+            .Should().Be(DeviceErrorCodes.CommandSent);
+        (await CallAsync<CancelDeviceCommand, SentDeviceCommand>(host, new CancelDeviceCommand { CommandId = sent }, Viewer))
+            .Error.Kind.Should().Be(ErrorKind.Forbidden);
+    }
+
     [Fact]
     public async Task ADeviceThatIsNotThere_IsNotFound_WhateverTheRequestNames() {
         await using var host = await HostAsync();
@@ -147,6 +174,7 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
         foreach (var id in new[] { "nobody", "", "a\0b" }) {
             (await ErrorAsync<GetDevice, DeviceDetails>(host, new GetDevice { Id = id })).Should().Be(DeviceErrorCodes.NotFound);
             (await ErrorAsync<GetDeviceHistory, DeviceHistoryPage>(host, new GetDeviceHistory { Id = id })).Should().Be(DeviceErrorCodes.NotFound);
+            (await ErrorAsync<ListDeviceCommands, DeviceCommandPage>(host, new ListDeviceCommands { Id = id })).Should().Be(DeviceErrorCodes.NotFound);
             (await ErrorAsync<RenameDevice, Device>(host, new RenameDevice { Id = id, Name = "x" })).Should().Be(DeviceErrorCodes.NotFound);
             (await ErrorAsync<IssueDeviceCode, DevicePairingCode>(host, new IssueDeviceCode { Id = id })).Should().Be(DeviceErrorCodes.NotFound);
             (await ErrorAsync<RevokeDeviceCodes, RevokedDeviceCodes>(host, new RevokeDeviceCodes { Id = id })).Should().Be(DeviceErrorCodes.NotFound);
@@ -193,7 +221,9 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
             await KindAsync<RevokeDeviceCodes, RevokedDeviceCodes>(new RevokeDeviceCodes { Id = id }),
             await KindAsync<BlockDevice, Device>(new BlockDevice { Id = id }),
             await KindAsync<UnblockDevice, Device>(new UnblockDevice { Id = id }),
-            await KindAsync<RetireDevice, Device>(new RetireDevice { Id = id })
+            await KindAsync<RetireDevice, Device>(new RetireDevice { Id = id }),
+            await KindAsync<ListDeviceCommands, DeviceCommandPage>(new ListDeviceCommands { Id = id }),
+            await KindAsync<CancelDeviceCommand, SentDeviceCommand>(new CancelDeviceCommand { CommandId = Guid.CreateVersion7() })
         ];
 
         kinds.Should().HaveCount(Reads.Length + Changes.Length).And.OnlyContain(static kind => kind == ErrorKind.Forbidden);
@@ -235,6 +265,20 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
             (await start.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
                 .Contain(DevicesPackageDefaults.MissingStore);
         DevicesPackageDefaults.MissingStore.Should().Contain("AddElarionPostgreSqlDevices()").And.Contain("Modules:Devices:Enabled");
+    }
+
+    // The operations need the configurations and commands as well.
+    [Fact]
+    public async Task AHostWithOnlyItsOwnDevices_DoesNotStart() {
+        var builder = Builder();
+        Compose(builder);
+        builder.Services.AddScoped<IDevices>(static _ => throw new NotSupportedException());
+        using var host = builder.Build();
+
+        var start = async () => await host.StartAsync(Ct);
+
+        (await start.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
+            .Contain(DevicesPackageDefaults.MissingStore);
     }
 
     [Fact]

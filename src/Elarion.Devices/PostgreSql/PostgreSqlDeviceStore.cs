@@ -29,6 +29,15 @@ internal sealed class PostgreSqlDeviceStore(
     }
 
     /// <inheritdoc />
+    public async ValueTask<IReadOnlyCollection<DeviceEntry>> FindManyAsync(IReadOnlyCollection<string> deviceIds,
+        CancellationToken cancellationToken) {
+        var rows = await session.QueryAsync<DeviceRow>(
+                $"{DeviceRow.Select} WHERE device_id = ANY({SqlArray.Of(deviceIds)})", cancellationToken)
+            .ConfigureAwait(false);
+        return rows.Select(static row => row.ToEntry()).ToArray();
+    }
+
+    /// <inheritdoc />
     public async ValueTask<IReadOnlyList<DeviceEntry>> ListAsync(DeviceQuery query, string? tenant, int limit,
         CancellationToken cancellationToken) {
         var where = new SqlWhere();

@@ -2,6 +2,7 @@ using Elarion.Abstractions.Connections;
 using Elarion.Devices;
 using Elarion.Devices.PostgreSql;
 using Elarion.Devices.PostgreSql.Migrations;
+using Elarion.Devices.PostgreSql.WorkMigrations;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -15,7 +16,9 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class DevicesPostgreSqlServiceCollectionExtensions {
     /// <summary>
     /// Registers <see cref="IDevices"/>, <see cref="IDeviceCredentials"/> and <see cref="HmacChallengeVerifier"/> on the
-    /// host's PostgreSQL database, and the migration stream <c>Elarion.Devices</c> that creates their tables.
+    /// host's PostgreSQL database, and the migration streams <c>Elarion.Devices</c> and <c>Elarion.Devices.Work</c>
+    /// that create their tables; the second one holds the configuration versions and the commands, in the store of the tenant
+    /// under a store per tenant.
     /// </summary>
     /// <remarks>
     /// The host registers its database (<c>UsePostgreSql</c>), with or without EF Core contexts on it, and runs the migration
@@ -40,6 +43,9 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
         services.AddScoped<IDeviceStore, PostgreSqlDeviceStore>();
         services.AddSingleton<IDeviceCredentialStore, PostgreSqlDeviceCredentialStore>();
         services.AddSingleton<IDevicePresenceStore, PostgreSqlDevicePresenceStore>();
+        services.AddScoped<IDeviceOpenWorkStore, PostgreSqlDeviceOpenWorkStore>();
+        services.AddSingleton<IDeviceLinkStore, PostgreSqlDeviceLinkStore>();
+        services.TryAddScoped<DeviceOpenWorkNotice>();
         services.TryAddSingleton<DeviceKeyCiphers>();
         services.TryAddScoped<DeviceChangeNotice>();
 
@@ -48,6 +54,9 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
         services.AddCodeMigration<DeviceKeyProtectionMigration>();
         services.AddCodeMigration<DevicesTableMigration>();
         services.AddCodeMigration<DeviceStatusTablesMigration>();
+        services.AddCodeMigration<DeviceLinkNumberMigration>();
+        StoreDatabase.AddStream(services, DeviceWorkMigrations.Stream);
+        services.AddCodeMigration<DeviceWorkTablesMigration>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, DeviceKeyProtectionStart>());
         // One object: what it checks at an interval and what it checks when a device connects are the same thing.
         services.TryAddSingleton<DeviceConnectionGuard>();

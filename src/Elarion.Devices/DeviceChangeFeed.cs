@@ -7,12 +7,17 @@ namespace Elarion.Devices;
 
 /// <summary>One change of a device as <c>devices.changed</c> tells it (spec 0120, FR-039).</summary>
 /// <param name="Id">The device's id.</param>
-/// <param name="State">Its state after the change.</param>
-/// <param name="Presence">Its presence after the change.</param>
+/// <param name="State">Its state after the change; null for a change of its configuration or its commands.</param>
+/// <param name="Presence">Its presence after the change; null like <paramref name="State"/>.</param>
 /// <param name="Tenant">Its tenant, or <see langword="null"/>.</param>
-internal sealed record DeviceChange(string Id, DeviceState State, DevicePresence Presence, string? Tenant) {
+internal sealed record DeviceChange(string Id, DeviceState? State, DevicePresence? Presence, string? Tenant) {
     public static DeviceChange Of(DeviceEntry device, DeviceKinds kinds) {
         return new DeviceChange(device.Id, device.State, kinds.PresenceOf(device), device.TenantId);
+    }
+
+    /// <summary>Its configuration was applied or failed, or a command of it was sent or changed its state (spec 0121).</summary>
+    public static DeviceChange OfWork(string deviceId, string? tenant) {
+        return new DeviceChange(deviceId, null, null, tenant);
     }
 }
 
