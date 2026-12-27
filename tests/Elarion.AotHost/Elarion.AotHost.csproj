@@ -2,7 +2,7 @@
 
   <!-- The Native AOT check of the packages no sample uses: the PostgreSQL blob store and its endpoints, app passwords with
        service accounts and their schemes, devices and theirs, the client event a page follows them with, a durable object with
-       an alarm, the job store, proxy identity, and the queues and journals, which carry the devices' events, together in one
+       an alarm, the job store, proxy identity, the key ring in the database, and the queues and journals, which carry the devices' events, together in one
        host as an application composes them. CI
        publishes it, fails on a trimming or AOT warning, and runs aot-smoke.sh against the binary and a PostgreSQL. It is no
        sample: it shows nobody how to build an application, it proves that these packages work in a native one. -->
@@ -22,6 +22,7 @@
     <ProjectReference Include="../../src/Elarion.Blobs.AspNetCore/Elarion.Blobs.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords.PostgreSql/Elarion.AppPasswords.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords.AspNetCore/Elarion.AppPasswords.AspNetCore.csproj"/>
+    <ProjectReference Include="../../src/Elarion.DataProtection.PostgreSql/Elarion.DataProtection.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Devices/Elarion.Devices.csproj"/>
     <ProjectReference Include="../../src/Elarion.Devices.AspNetCore/Elarion.Devices.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Devices.Client/Elarion.Devices.Client.csproj"/>

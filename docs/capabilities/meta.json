@@ -40,6 +40,7 @@
     "migrations",
     "sql-mapping",
     "protected-columns",
+    "key-ring",
     "testing",
     "postgres-extensions",
     "time-series",

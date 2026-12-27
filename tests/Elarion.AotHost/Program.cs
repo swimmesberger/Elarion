@@ -9,8 +9,9 @@ using Elarion.Devices.AspNetCore;
 
 // The host the Native AOT check publishes and aot-smoke.sh calls: people sign in at a reverse proxy, which forwards a JWT;
 // scripts and machines sign in with an API token over Bearer, HTTP Basic or X-Api-Key, devices with the token they paired
-// with; blobs live in PostgreSQL, and so do the messages of a queue, the entries of a journal and the integration events. The
-// script sets everything it configures (the ConnectionStrings, ProxyIdentity and AppPasswords sections) through the environment.
+// with; blobs live in PostgreSQL, and so do the messages of a queue, the entries of a journal, the integration events and the key ring. The
+// script sets everything it configures (the ConnectionStrings, ProxyIdentity, AppPasswords and Elarion:KeyRing sections) through
+// the environment.
 
 // The same binary is a device of the host, so that both ends of a link run without a JIT compiler.
 if (args is ["device", var address, var code, var memory]) return await SimulatedValve.RunAsync(new Uri(address), code, memory);
@@ -54,7 +55,7 @@ builder.Services.AddElarionRateLimit("pairing", permits: 20, window: TimeSpan.Fr
 builder.Services.AddElarionPostgreSqlStagedUploads();
 builder.Services.AddElarionBlobUploads();
 
-// `Elarion.AotHost health` asks the running host, `db status` its database; without a command the host serves.
+// `Elarion.AotHost health` asks the running host, `db status` its database, `key-ring check` its key ring; without a command the host serves.
 if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;
 
 var app = builder.Build();

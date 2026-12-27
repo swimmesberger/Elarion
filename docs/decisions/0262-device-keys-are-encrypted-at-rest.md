@@ -14,7 +14,7 @@ status: stable
   store keeps it.
 - Related: [ADR-0206](0206-a-protected-column-holds-a-protected-value-the-application-protects.md) (protected values and
   `IColumnProtector`), [ADR-0227](0227-a-key-ring-outside-the-file-system-is-encrypted-at-rest.md) (where the key ring
-  may rest), [ADR-0261](0261-the-key-ring-lives-in-the-database-under-one-master-key.md) (proposed: the key ring in the
+  may rest), [ADR-0261](0261-the-key-ring-lives-in-the-database-under-one-master-key.md) (the key ring in the
   database), [ADR-0145](0145-framework-stores-are-written-once-against-the-sql-session.md),
   [spec 0101](../../specs/0101-device-keys-encrypted-at-rest.md)
 

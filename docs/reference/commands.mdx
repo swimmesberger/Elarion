@@ -1,6 +1,6 @@
 ---
 title: Commands
-description: The commands an application runs with dotnet run -- (composition, health, db migrate, db status, db snapshot, db dump, db reset, db seed, db drop-stream, db baseline, jobs status, migration add), their options, the tenant they act on under a store per tenant, and their exit codes.
+description: The commands an application runs with dotnet run -- (composition, health, db migrate, db status, db snapshot, db dump, db reset, db seed, db drop-stream, db baseline, jobs status, key-ring, migration add), their options, the tenant they act on under a store per tenant, and their exit codes.
 ---
 
 The commands run inside the application
@@ -26,7 +26,7 @@ return 0;
 
 `RunElarionCommandAsync(this IHostApplicationBuilder, string[] args, CancellationToken)`, in the
 `Microsoft.Extensions.Hosting` namespace, runs a command when the first argument names one (`composition`,
-`health`, `db`, `migration`, `jobs`) and returns its exit code; for any other arguments it returns `null`. A database command builds its own
+`health`, `db`, `migration`, `jobs`, `key-ring`) and returns its exit code; for any other arguments it returns `null`. A database command builds its own
 service provider from a copy of the builder's registrations and starts no hosted service, so `ApplyOnStartup` does
 not matter to it; `composition` and `health` build none. Output goes to standard output. Run a command with
 `dotnet run -- <command>`, or with the published executable: `./MyApp db status`.
@@ -425,6 +425,30 @@ The document of `--json`:
 `kind` is `Database` on a host with one database, and `Catalog` or `Tenant` under a store per tenant. A store that
 cannot be read carries the sentence in `problem` and empty lists. [Operating jobs](/docs/capabilities/operating-jobs#before-a-deployment-jobs-status)
 shows the text output and how a pipeline uses it.
+
+## key-ring
+
+`Elarion.DataProtection.PostgreSql` adds these for a host that keeps its [key ring](/docs/capabilities/key-ring) in the
+database. They start no hosted service. No output but that of `new-master-key` contains a master key; the others name ids.
+
+```bash
+dotnet run -- key-ring new-master-key
+dotnet run -- key-ring check
+```
+
+| Command | Does |
+| --- | --- |
+| `key-ring new-master-key` | Makes a master key and prints it. Needs no database and no configuration. When the output is not a terminal it prints none and fails, so that no log keeps it |
+| `key-ring new-master-key --output <file>` | Writes it to a new file that only its owner can read. An existing file is not overwritten |
+| `key-ring check` | Says whether the configured master key opens every entry of the key ring, with ids, dates and the application name. Changes nothing. `--json` writes one JSON document |
+| `key-ring retire-master-key` | Ends a [change of the master key](/docs/capabilities/key-ring#change-the-master-key): deletes the copies under every master key but the configured one. Refuses when an entry has no copy under it, or while the previous master key is still configured |
+| `key-ring revoke-keys` | Revokes every key and makes a new one. Everybody has to sign in again, and every node has to be restarted. Outside Development it needs `--force` |
+
+| Exit code | When |
+| --- | --- |
+| `0` | Done; for `check`, every entry opens |
+| `1` | Refused; for `check`, an entry does not open, or the application name is another |
+| `2` | It could not be run: the database does not answer, the table is missing, no valid master key is set, or a usage error |
 
 ## migration add
 
