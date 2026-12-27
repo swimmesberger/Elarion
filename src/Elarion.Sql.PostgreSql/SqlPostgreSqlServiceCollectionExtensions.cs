@@ -75,7 +75,7 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         var resolvedConnectionString = ApplySearchPath(connectionString, schema);
         services.TryAddSingleton<NpgsqlDataSource>(sp => BuildDataSource(sp, resolvedConnectionString, configure));
         // What db migrate connects with on a host that runs as a module: the login, without the start-up role.
-        services.TryAddSingleton(new PostgreSqlLoginConnection(resolvedConnectionString));
+        services.TryAddSingleton(new PostgreSqlLoginConnection(resolvedConnectionString, configure));
         // The data source logs through the application's logger factory: a line per statement in Development, Npgsql's
         // warnings elsewhere, unless the application names a level for "Npgsql" (NpgsqlLogLevelDefault).
         services.TryAddEnumerable(
@@ -87,9 +87,12 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         return services.AddProviderOverDataSource(advisoryLockKey);
     }
 
-    /// <summary>The central data source over <paramref name="connectionString"/>, as the registration builds it.</summary>
+    /// <summary>
+    /// The central data source over <paramref name="connectionString"/>, as the registration builds it; with
+    /// <paramref name="asLogin"/> its connections stay the login's on a host that runs as a module.
+    /// </summary>
     internal static NpgsqlDataSource BuildDataSource(IServiceProvider services, string connectionString,
-        Action<NpgsqlSlimDataSourceBuilder>? configure) {
+        Action<NpgsqlSlimDataSourceBuilder>? configure, bool asLogin = false) {
         var builder = new NpgsqlSlimDataSourceBuilder(connectionString);
         if (!SetsAutoPrepare(connectionString)) builder.ConnectionStringBuilder.MaxAutoPrepare = DefaultMaxAutoPrepare;
         builder.UseLoggerFactory(services.GetService<ILoggerFactory>());
@@ -101,7 +104,7 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         configure?.Invoke(builder);
         // A host that runs as a module (spec 0089, FR-011): after the application's own configuration, so the options it
         // set stay and the role is the last word.
-        RunAsModuleRole.Apply(services, builder.ConnectionStringBuilder);
+        if (!asLogin) RunAsModuleRole.Apply(services, builder.ConnectionStringBuilder);
         return builder.Build();
     }
 
@@ -208,6 +211,10 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
                 sp.GetService<PostgreSqlModuleRoleOptions>(), ModuleRolePlan.ModulesWithoutSchema(sp),
                 sp.GetService<SqlTenantRowsSetting>(), RunAsModuleRole.Module(sp), login);
         });
+        // The wait at the start asks as the login on a host that runs as a module, for the same reason (ADR-0272).
+        services.TryAddSingleton(new SqlPreMigrationDatabase(static sp => RunAsModuleRole.Module(sp) is null
+            ? null
+            : sp.GetService<PostgreSqlLoginConnection>()?.BuildDataSource(sp)));
         // The fixed-text statements db snapshot describes (ADR-0159): the ones the generator registered for the loaded
         // assemblies.
         services.TryAddSingleton<ISchemaStatementSource>(GeneratedStatementSource.Instance);

@@ -38,7 +38,7 @@ internal sealed partial class DatabaseStartWait(
             // Never none or less: a timer may overshoot the limit, and the question needs a moment to be one.
             var left = limit - time.GetElapsedTime(started);
             var patience = left > Patience ? Patience : left < LeastPatience ? LeastPatience : left;
-            var result = await probe.ProbeAsync(patience, cancellationToken).ConfigureAwait(false);
+            var result = await probe.ProbeBeforeMigrationsAsync(patience, cancellationToken).ConfigureAwait(false);
             if (result.HasAnswered) {
                 if (reported is not null) LogAnswered(time.GetElapsedTime(started).TotalSeconds);
                 return;

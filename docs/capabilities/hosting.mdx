@@ -494,7 +494,9 @@ until it answers. The log says that it waits, why, and when the reason changes.
 
 It waits only for a failure that may pass, such as a refused connection, an unknown host name or a database that is
 starting up. A database that answers and refuses, because of a wrong password or an unknown database name, ends the
-start at once. After one minute the start fails with the last reason, and the supervisor's restart policy takes over.
+start at once. A host that [runs as one module](/docs/capabilities/migrations#module-roles) asks as its login, because the
+migrations create the module's role only after the wait. After one minute the start fails with the last reason, and the
+supervisor's restart policy takes over.
 Choose another limit, or none of it:
 
 ```csharp

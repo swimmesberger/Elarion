@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Hosting;
 using Elarion.Migrations;
@@ -357,6 +358,92 @@ public sealed class PostgreSqlModuleRoleTests(PostgreSqlMigrationsFixture fixtur
         (await RefusedAsync(transaction, session, "UPDATE billing.invoices SET total = 0")).Should().BeTrue();
     }
 
+    // Spec 0116, FR-011 and FR-012: the host asks before its migrations create the role its connections start with, so the
+    // start asks as the login; once it runs, the health's question goes through the module's own connections.
+    [Fact]
+    public async Task AHostThatRunsAsAModule_StartsOnAnEmptyDatabase() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var connectionString = await fixture.CreateDatabaseAsync(Ct);
+        using var host = ShippingHost(connectionString);
+        var probe = host.Services.GetRequiredService<IDatabaseProbe>();
+        var before = await probe.ProbeAsync(TimeSpan.FromSeconds(30), Ct);
+
+        await host.StartAsync(Ct);
+
+        before.HasAnswered.Should().BeFalse("the application cannot use the database without its role");
+        before.Reason.Should().Contain($"role \"{_prefix}_shipping\" does not exist");
+        (await probe.ProbeAsync(TimeSpan.FromSeconds(30), Ct)).Should().Be(DatabaseProbeResult.Answered);
+        (await ScalarAsync(connectionString, "SELECT count(*) FROM shipping.parcels")).Should().Be(0L);
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task AHostThatRunsAsAModule_WithAWrongPassword_EndsItsStartAtOnce() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var connectionString = new NpgsqlConnectionStringBuilder(await fixture.CreateDatabaseAsync(Ct)) {
+            Password = "wrong"
+        }.ConnectionString;
+        using var host = ShippingHost(connectionString);
+
+        var start = () => host.StartAsync(Ct);
+
+        // Its own exception, not the wait's: the wait gave up at the first answer.
+        (await start.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should()
+            .Be(PostgresErrorCodes.InvalidPassword);
+    }
+
+    // The start's question connects with what the application configured on its data source, not by the string alone.
+    [Fact]
+    public async Task TheStartsQuestion_OfAHostThatRunsAsAModule_UsesTheApplicationsPasswordProvider() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var database = new NpgsqlConnectionStringBuilder(await fixture.CreateDatabaseAsync(Ct));
+        var password = database.Password!;
+        database.Password = null;
+        await using var services = Registrations("Host=unused", composing => composing.AddElarionPostgreSql(
+                database.ConnectionString, builder => builder.UsePasswordProvider(_ => password, (_, _) => new(password))),
+            true, "Shipping", false).BuildServiceProvider();
+
+        var result = await services.GetRequiredService<IDatabaseProbe>()
+            .ProbeBeforeMigrationsAsync(TimeSpan.FromSeconds(30), Ct);
+
+        result.Should().Be(DatabaseProbeResult.Answered);
+    }
+
+    // A test database that takes the place of a data source the application handed over lets the host run as a module, so its
+    // start asks as the login as well.
+    [Fact]
+    public async Task TheStartsQuestion_AsksAsTheLogin_WhenATestDatabaseReplacesAHandedDataSource() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var connectionString = await fixture.CreateDatabaseAsync(Ct);
+        await using var handed = NpgsqlDataSource.Create("Host=unused");
+        var registrations = new ServiceCollection();
+        registrations.AddElarionPostgreSql(handed);
+        registrations.AddPostgreSqlModuleRoles(new PostgreSqlModuleRoleOptions { RolePrefix = _prefix, RunAs = "Shipping" });
+        registrations.AddSingleton(new ElarionCompositionDescription {
+            Application = Assembly("Host"),
+            Modules = [new ElarionComposedModule { Name = "Shipping", Assembly = Assembly("Shipping"), Schema = "shipping" }]
+        });
+        await using var database = await new PostgreSqlMigrationDatabaseTools(handed, "Host=unused", null)
+            .CreateScratchDatabaseAsync(connectionString, Ct);
+        database.Redirect(registrations);
+        await using var services = registrations.BuildServiceProvider();
+
+        var result = await services.GetRequiredService<IDatabaseProbe>()
+            .ProbeBeforeMigrationsAsync(TimeSpan.FromSeconds(30), Ct);
+
+        result.Should().Be(DatabaseProbeResult.Answered);
+    }
+
+    // The composed host of an application that migrates at its start and runs as Shipping.
+    private IHost ShippingHost(string connectionString) {
+        var builder = Host.CreateEmptyApplicationBuilder(null);
+        foreach (var registration in Registrations(connectionString, null, true, "Shipping", false, true))
+            builder.Services.Add(registration);
+        ElarionComposition.Compose(builder, elarion => elarion.UsePostgreSql(connectionString), static _ => { },
+            static (services, validate) => services.BuildServiceProvider(validate));
+        return builder.Build();
+    }
+
     // Spec 0089, FR-012: the role is checked as though it had logged in, so a superuser login is refused all the same.
     [Fact]
     public async Task AHostThatRunsAsAModule_IsRefusedAnotherModulesPrivateTable_WithALoginThatOwnsEverything() {
@@ -569,6 +656,11 @@ public sealed class PostgreSqlModuleRoleTests(PostgreSqlMigrationsFixture fixtur
     // The registrations of Compose. withOwnSessionSteps adds the two Billing steps that do not use the plan's connection.
     private ServiceCollection Registrations(string connectionString, Action<IServiceCollection>? configure,
         bool moduleRoles, string? runAs, bool withOwnSessionSteps, params ICodeMigration[] steps) {
+        return Registrations(connectionString, configure, moduleRoles, runAs, withOwnSessionSteps, false, steps);
+    }
+
+    private ServiceCollection Registrations(string connectionString, Action<IServiceCollection>? configure,
+        bool moduleRoles, string? runAs, bool withOwnSessionSteps, bool migrateAtStart, params ICodeMigration[] steps) {
         var assembly = typeof(PostgreSqlModuleRoleTests).Assembly;
         var services = new ServiceCollection();
         services.AddLogging();
@@ -585,7 +677,7 @@ public sealed class PostgreSqlModuleRoleTests(PostgreSqlMigrationsFixture fixtur
                 ]
             });
         services.AddElarionMigrations(options => {
-            options.ApplyOnStartup = false;
+            options.ApplyOnStartup = migrateAtStart;
             options.AddStream(new MigrationStream {
                 Name = "Billing", Schema = "billing", ReadSurface = ["billing.invoice_totals"],
                 Scopes = [new MigrationStreamScope(assembly, typeof(BillingStep).Namespace)]
