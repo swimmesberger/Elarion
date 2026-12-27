@@ -5,6 +5,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Results;
+using Elarion.Connections;
 using Elarion.Connections.Diagnostics;
 using Elarion.Connections.Simulation;
 using Elarion.Tests.Connections.Calls;
@@ -77,6 +78,53 @@ public sealed class ClientCallTests {
         await host.ConnectAsync("person", null);
 
         (await host.CallAsync(ClientCallTarget.Principal("person"), new ReadBattery())).Value.Should().Be(42);
+    }
+
+    [Fact]
+    public async Task TheRelay_IsAskedOnlyForWhatIsNotHere() {
+        var relay = new RecordingRelay();
+        await using var host = new CallHost(relay);
+        var here = await host.ConnectAsync("here", static (_, _) => 42);
+        var noCalls = await host.ConnectAsync("no-calls", null);
+
+        (await host.CallAsync(ClientCallTarget.Principal("here"), new ReadBattery())).Value.Should().Be(42);
+        (await host.CallAsync(ClientCallTarget.Connection(here.Connection.ConnectionId), new ReadBattery())).Value.Should().Be(42);
+        Code(await host.CallAsync(ClientCallTarget.Connection(noCalls.Connection.ConnectionId), new ReadBattery()))
+            .Should().Be(ClientCallErrorCodes.CallUnsupported);
+        relay.Asked.Should().BeEmpty("a connection of this node needs no other");
+
+        // Another node may have a connection of the principal that has calls; when none has, this one's answer stands.
+        Code(await host.CallAsync(ClientCallTarget.Principal("no-calls"), new ReadBattery()))
+            .Should().Be(ClientCallErrorCodes.CallUnsupported);
+        Code(await host.CallAsync(ClientCallTarget.Connection("elsewhere"), new ScanForMowers(3)))
+            .Should().Be(ClientCallErrorCodes.NotConnected);
+        relay.Asked.Select(static request => request.Target.PrincipalId ?? request.Target.ConnectionId)
+            .Should().Equal("no-calls", "elsewhere");
+        relay.Asked[1].Should().BeEquivalentTo(new { Name = "mower.scan", Arguments = """{"seconds":3}""" });
+    }
+
+    [Theory]
+    [InlineData("\"secret\"")]
+    [InlineData(null)]
+    public async Task ARelayedAnswerOfAnotherShape_IsNoAnswer_AndIsNotLogged(string? answer) {
+        await using var host = new CallHost(new RecordingRelay {
+            Answer = new ClientCallAnswer { Outcome = ClientCallOutcome.Answered, Result = answer }
+        });
+
+        Code(await host.CallAsync(ClientCallTarget.Principal("elsewhere"), new ReadBattery())).Should().Be(ClientCallErrorCodes.NoAnswer);
+
+        host.Logs.All.Should().ContainSingle().Which.Should().Contain("battery.level").And.NotContain("secret");
+    }
+
+    private sealed class RecordingRelay : IClientCallRelay {
+        public List<ClientCallRequest> Asked { get; } = [];
+
+        public ClientCallAnswer Answer { get; init; } = new() { Outcome = ClientCallOutcome.NotConnected };
+
+        public ValueTask<ClientCallAnswer> RelayAsync(ClientCallRequest request, CancellationToken cancellationToken) {
+            Asked.Add(request);
+            return ValueTask.FromResult(Answer);
+        }
     }
 
     [Theory]
@@ -348,10 +396,11 @@ public sealed class ClientCallTests {
     private sealed class CallHost : IAsyncDisposable {
         private readonly ServiceProvider _provider;
 
-        public CallHost() {
+        public CallHost(IClientCallRelay? relay = null) {
             var services = new ServiceCollection();
             services.AddLogging(logging => logging.AddProvider(Logs));
             services.AddElarionConnections();
+            if (relay is not null) services.AddSingleton(relay);
             services.AddElarionInMemoryStores();
             ClientCallTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
             _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });

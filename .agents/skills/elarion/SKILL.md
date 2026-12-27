@@ -388,7 +388,8 @@ To ask one connected client and wait for its answer, declare a **client call**,
 the codes in `ClientCallErrorCodes` say whether the client can have acted (`client.call_failed`, `client.no_answer`) or did
 nothing (the others). It is sent at most once and never kept; for something to do later use a device command. A command
 handler that calls needs `[NoTransaction]`, or the call throws. Check the answer like a request, and put the permission on
-the handler. In tests, `SimulatedClientConnection.InvokeResponder` answers.
+the handler. In tests, `SimulatedClientConnection.InvokeResponder` answers. On several nodes reference
+`Elarion.Connections.PostgreSql` (`Elarion.Devices` brings it along), or a client of another node is `client.not_connected`.
 
 End a connection with
 `sink.CloseAsync(ClientConnectionCloseReason.Revoked)` (or `Requested`, `Replaced`) on any transport: no further message

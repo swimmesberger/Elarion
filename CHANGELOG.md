@@ -15,6 +15,11 @@ minor releases may include breaking changes.
   that says whether the client can have done something. Every codec that implements `InvokeAsync` carries it; a
   `ClientCallException` lets one say "not ready", "busy", "unknown" or "failed". `IUnitOfWork.IsOpen` says whether a transaction is
   open; a client call refuses to run inside one.
+- **Client calls across nodes** (new package `Elarion.Connections.PostgreSql`, ADR-0282). Referenced by a host that names PostgreSQL,
+  it lets `IClientCalls` reach a client on whichever node it is connected to. The call is a short-lived row in the unlogged table
+  `elarion_client_calls`, and there is no directory of connections. A host without `AddElarion` calls
+  `AddElarionPostgreSqlClientCalls()`. `Elarion.Devices` brings the package along, so `AddElarionPostgreSqlDevices()` adds the
+  connection kernel and the migration stream `Elarion.Connections` too: one more table with the next migration.
 - **A copy button, a segmented control and a field without a form** (`@swimmesberger/elarion-ui`,
   `@swimmesberger/elarion-ui-headless`, spec 0112). `CopyButton` copies a text, shows whether it worked and tells a screen
   reader, also on a page under plain `http` and in a dialog there; `copyText` does it for a control of your own.

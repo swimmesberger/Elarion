@@ -79,6 +79,7 @@ public static class ConnectionsServiceCollectionExtensions {
         services.TryAddSingleton<ClientCallDelivery>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IClientConnectionObserver, ClientCallDelivery>(
             static provider => provider.GetRequiredService<ClientCallDelivery>()));
+        services.TryAddSingleton<IClientCallReceiver>(static provider => provider.GetRequiredService<ClientCallDelivery>());
         services.TryAddScoped<IClientCalls, ClientCalls>();
     }
 }

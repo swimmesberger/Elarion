@@ -10,6 +10,7 @@ namespace Elarion.Connections;
 /// </summary>
 internal sealed class ClientCallCatalog : IHostedService {
     private readonly FrozenDictionary<Type, ClientCallDescriptor> _byType;
+    private readonly FrozenDictionary<string, ClientCallDescriptor> _byName;
 
     public ClientCallCatalog(IEnumerable<ClientCallDescriptor> declared) {
         var byType = new Dictionary<Type, ClientCallDescriptor>();
@@ -24,12 +25,18 @@ internal sealed class ClientCallCatalog : IHostedService {
         }
 
         _byType = byType.ToFrozenDictionary();
+        _byName = _byType.Values.ToFrozenDictionary(static call => call.Name, StringComparer.Ordinal);
     }
 
     public ClientCallDescriptor Get(Type type) {
         return _byType.GetValueOrDefault(type) ?? throw new InvalidOperationException(
             $"{type} is no declared client call of this host. Mark it [ClientCall] in the namespace of a module that is "
             + "switched on.");
+    }
+
+    /// <summary>The call with this name, or null: another node can run a newer application than this one.</summary>
+    public ClientCallDescriptor? Find(string name) {
+        return _byName.GetValueOrDefault(name);
     }
 
     public Task StartAsync(CancellationToken cancellationToken) {

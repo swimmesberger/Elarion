@@ -145,17 +145,6 @@ public sealed class DeviceConnectionGuardTests(PostgreSqlDevicesFixture fixture)
         promoted.CloseReason.Should().Be(ClientConnectionCloseReason.Revoked);
     }
 
-    [Fact]
-    public async Task AHostWithoutConnections_StartsAndStops() {
-        var host = await fixture.GetHostAsync(StoreHost.Sql);
-        await using var peer = fixture.CreatePeer(host);
-        var guard = peer.Services.GetServices<IHostedService>().OfType<DeviceConnectionGuard>().Single();
-
-        await guard.StartAsync(Ct);
-        await guard.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10), Ct);
-        await guard.StopAsync(Ct);
-    }
-
     private static async Task ChangeAsync(IDevices devices, string deviceId, Change change) {
         switch (change) {
             case Change.Block:

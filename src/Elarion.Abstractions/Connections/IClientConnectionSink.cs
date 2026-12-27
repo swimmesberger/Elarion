@@ -8,9 +8,9 @@ namespace Elarion.Abstractions.Connections;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The sink is deliberately <b>node-local</b>: you can only talk to a client you hold. Reaching a client
-/// held elsewhere composes from the shipped pieces (a connection-owning single-homed actor plus the
-/// role-holder proxy), never from a foundation-level connection directory.
+/// The sink is deliberately <b>node-local</b>: you can only talk to a client you hold. <see cref="IClientCalls"/> asks a
+/// client on whichever node it is. A conversation with a client held elsewhere composes from the shipped pieces (a
+/// connection-owning single-homed actor plus the role-holder proxy), never from a foundation-level connection directory.
 /// </para>
 /// <para>
 /// Server→client <b>facts</b> should not go through raw <see cref="SendAsync"/> — client events remain the
