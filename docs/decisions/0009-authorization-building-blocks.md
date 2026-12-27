@@ -8,6 +8,8 @@ status: stable
 
 - Status: Accepted
 - Date: 2026-06-26
+- Amended by: [ADR-0283](0283-a-permission-requirement-carries-its-alternatives.md)
+  (`[RequirePermission]` takes alternatives, so OR no longer lives in `[RequireClaim]` alone)
 - Related: [ADR-0003](0003-decorator-attachment-predicates.md) (decorator attachment),
   [ADR-0006](0006-incremental-source-generator-conventions.md) (generator conventions),
   [ADR-0007](0007-data-is-platform-module-as-plugin.md) (the data layer is application logic),

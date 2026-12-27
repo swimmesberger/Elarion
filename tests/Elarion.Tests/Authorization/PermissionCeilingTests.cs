@@ -108,6 +108,20 @@ public sealed class PermissionCeilingTests {
     }
 
     [Fact]
+    public async Task Spec0134_FR004_ACeilingCutsTheAlternativesOfAPermission() {
+        var caller = User(["admin"], ["ledger.read"]);
+        var authorizer = new ClaimsAuthorizer(caller, [], new StubResourceAuthorizer(), new AuthorizationOptions(),
+            NullLogger<ClaimsAuthorizer>.Instance, permissions: new AdminHoldsEverything(caller));
+
+        AuthorizationRequirements Either(string alternative) => Requirements() with {
+            Permissions = [new PermissionRequirement("ledger.book") { AnyOf = [alternative] }]
+        };
+
+        (await authorizer.AuthorizeAsync(Either("ledger.read"), null, Ct)).Should().BeNull();
+        (await authorizer.AuthorizeAsync(Either("ledger.audit"), null, Ct))!.Kind.Should().Be(ErrorKind.Forbidden);
+    }
+
+    [Fact]
     public async Task Spec0081_FR010_TheSessionSnapshot_ListsOnlyWhatTheCeilingAdmits() {
         using var services = Services(grants => grants.Grant("staff", KeepTheBooks, "ledger.audit"));
         var caller = new FakeCurrentUser {
@@ -195,7 +209,8 @@ public sealed class PermissionCeilingTests {
         bool anonymous = false, bool authenticated = false, IReadOnlyList<string>? permissions = null,
         IReadOnlyList<string>? roles = null, IReadOnlyList<RequireClaimAttribute>? claims = null,
         IReadOnlyList<string>? policies = null, IReadOnlyList<ResourceRequirement>? resources = null) {
-        return new AuthorizationRequirements(anonymous, authenticated, permissions ?? [], roles ?? [], claims ?? [],
+        return new AuthorizationRequirements(anonymous, authenticated,
+            [.. (permissions ?? []).Select(static permission => new PermissionRequirement(permission))], roles ?? [], claims ?? [],
             policies ?? [], resources ?? []);
     }
 

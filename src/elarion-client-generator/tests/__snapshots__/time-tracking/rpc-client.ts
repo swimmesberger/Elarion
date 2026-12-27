@@ -164,14 +164,15 @@ export interface RpcMemberPermission {
 
 /**
  * What a caller needs, as far as a client can tell: `anonymous` (any caller), or `authenticated` with every
- * permission and role listed and every member-scoped permission satisfied (present only on a method that declares
- * one). `serverChecks` marks requirements only the server evaluates (a policy, claim or resource check), so an
+ * permission and role listed, one permission of every list in `anyOfPermissions` and every member-scoped permission
+ * satisfied (both present only on a method that declares one). `serverChecks` marks requirements only the server evaluates (a policy, claim or resource check), so an
  * allowed-looking call may still be refused.
  */
 export interface RpcMethodRequirements {
   readonly anonymous: boolean
   readonly authenticated: boolean
   readonly permissions: readonly string[]
+  readonly anyOfPermissions?: readonly (readonly string[])[]
   readonly roles: readonly string[]
   readonly memberPermissions?: readonly RpcMemberPermission[]
   readonly serverChecks: boolean

@@ -191,7 +191,7 @@ public sealed class PermissionCheckerTests {
     }
 
     private static AuthorizationRequirements Requirements(string permission) {
-        return new AuthorizationRequirements(false, false, [permission], [], [], [], []);
+        return new AuthorizationRequirements(false, false, [new PermissionRequirement(permission)], [], [], [], []);
     }
 
     private sealed class AdminHoldsEverything(ClaimsPermissionChecker claims, ICurrentUser user) : IPermissionChecker {

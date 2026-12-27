@@ -32,6 +32,30 @@ public sealed partial class HandlerRegistrationGenerator {
             report(DiagnosticInfo.Create(CallerStatementWithoutOperationDescriptor, location, handlerFqn, statement));
     }
 
+    /// <summary>
+    /// Reports <c>ELAUTH010</c> for every <c>[RequirePermission]</c> an operation carries or inherits whose arguments
+    /// cannot be read. The pipeline reads the attribute at run time and enforces it all the same, but the permission
+    /// would be missing from the catalog, and the requirement from the exported schema, without a word.
+    /// </summary>
+    internal static void CheckRequirePermissions(
+        INamedTypeSymbol classSymbol,
+        Location? location,
+        string handlerFqn,
+        Compilation compilation,
+        Action<DiagnosticInfo> report) {
+        if (!OperationDefaults.IsOperation(classSymbol))
+            return;
+
+        foreach (var attribute in EnumerateInheritedAttributes(classSymbol))
+            if (attribute.AttributeClass?.ToDisplayString() == RequirePermissionAttributeMetadataName
+                && MemberPermissionDiscovery.ReadArguments(attribute, compilation) is null)
+                report(DiagnosticInfo.Create(
+                    MemberPermissionDiscovery.ArgumentUnreadable,
+                    attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? location,
+                    handlerFqn,
+                    "[RequirePermission]"));
+    }
+
     internal static readonly DiagnosticDescriptor ResourceRuleOnAnonymousOperationDescriptor = new(
         "ELAUTH020",
         "A resource rule contradicts an operation that admits everyone",

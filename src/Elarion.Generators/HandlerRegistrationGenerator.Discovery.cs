@@ -183,6 +183,8 @@ public sealed partial class HandlerRegistrationGenerator {
                               classSymbol, isEventConsumer, classDecl.Identifier.GetLocation(), handlerFqn,
                               diagnostics.Add);
         CheckCallerStatements(classSymbol, classDecl.Identifier.GetLocation(), handlerFqn, diagnostics.Add);
+        CheckRequirePermissions(
+            classSymbol, classDecl.Identifier.GetLocation(), handlerFqn, compilation, diagnostics.Add);
         CheckAnonymousResourceRule(classSymbol, classDecl.Identifier.GetLocation(), handlerFqn, diagnostics.Add);
         var (hasAuthorization, operationPermission, resourceBindings, memberPermissions) = ParseAuthorization(
             classDecl, classSymbol, requestType, responseType, compilation, isOperation, operationName,

@@ -95,7 +95,7 @@ public sealed class ClaimsAuthorizer(
 
         // Member-scoped permissions read the request, so they are not part of the payload-independent gate.
         foreach (var memberPermission in requirements.MemberPermissions)
-            if (!HoldsAny(memberPermission))
+            if (!HoldsAny(memberPermission.Permission, memberPermission.AnyOf))
                 return Forbidden("member permission", memberPermission.Permission ?? memberPermission.Member);
 
         foreach (var policyName in requirements.Policies) {
@@ -148,8 +148,8 @@ public sealed class ClaimsAuthorizer(
     // drift apart.
     private AppError? CheckDeclared(AuthorizationRequirements requirements) {
         foreach (var permission in requirements.Permissions)
-            if (!_permissions.Holds(permission))
-                return Forbidden("permission", permission);
+            if (!HoldsAny(permission.Permission, permission.AnyOf))
+                return Forbidden("permission", string.Join(" or ", permission.Permissions));
 
         foreach (var role in requirements.Roles)
             if (!user.IsInRole(role))
@@ -162,12 +162,12 @@ public sealed class ClaimsAuthorizer(
         return null;
     }
 
-    // The member's permission or any one of the alternatives; a requirement naming none (a null member, an undeclared
-    // value, a missing binding) without alternatives denies.
-    private bool HoldsAny(MemberPermissionRequirement requirement) {
-        if (requirement.Permission is { } permission && _permissions.Holds(permission)) return true;
+    // The permission or any one of the alternatives; a member-scoped requirement naming no permission (a null member, an
+    // undeclared value, a missing binding) without alternatives denies.
+    private bool HoldsAny(string? permission, IReadOnlyList<string> alternatives) {
+        if (permission is not null && _permissions.Holds(permission)) return true;
 
-        foreach (var alternative in requirement.AnyOf)
+        foreach (var alternative in alternatives)
             if (_permissions.Holds(alternative))
                 return true;
 

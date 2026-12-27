@@ -363,6 +363,27 @@ public sealed class StreamPipelineTests {
                                                   m.HasTag("elarion.authorization.outcome", "not_found"));
     }
 
+    [Fact]
+    public async Task Spec0134_AStreamTakesAPermissionWithItsAlternatives() {
+        var authorizer = new RecordingAuthorizer(null);
+        var decorator = new StreamAuthorizationDecorator<Request, int>(
+            new EitherProbeHandler(),
+            new StreamHandlerMetadata(typeof(EitherProbeHandler), typeof(Request), typeof(int)),
+            authorizer);
+
+        await decorator.HandleAsync(new Request(), TestContext.Current.CancellationToken);
+
+        authorizer.Requirements.Permissions.Should().ContainSingle()
+            .Which.Permissions.Should().Equal("probes.read", "reports.read");
+    }
+
+    [RequirePermission("probes", "read", AnyOf = ["reports.read"])]
+    private sealed class EitherProbeHandler : IStreamHandler<Request, int> {
+        public ValueTask<Result<IAsyncEnumerable<int>>> HandleAsync(Request request, CancellationToken ct) {
+            return ValueTask.FromResult<Result<IAsyncEnumerable<int>>>(AppError.NotFound("Probe."));
+        }
+    }
+
     private sealed class DenyingGlobalRule(AppError error) : IGlobalAuthorizationRule {
         public ValueTask<AppError?> EvaluateAsync(AuthorizationContext context, CancellationToken ct) {
             return ValueTask.FromResult<AppError?>(error);

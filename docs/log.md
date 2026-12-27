@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+* **Update**: approved [spec 0134](../specs/0134-any-of-permissions.md) and accepted [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md)
+* **Creation**: the draft [spec 0134](../specs/0134-any-of-permissions.md) with its plan and the proposed [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md): `[RequirePermission]` takes alternatives as `[RequirePermissionFor]` and `[VisibleWith]` do, because a catalogue two screens read had to be checked by hand; built, waiting for approval. The published page [Authorization](concepts/authorization.mdx) describes it
 * **Update**: [devices](devices.md) says that a device can be asked now, by the client call of spec 0133, instead of naming it a gap.
 * **Update**: the plan of [client calls](../specs/0133-client-calls.plan.md) leaves the moment of sending to the codec and not to a column, and the ADRs it amends say so
 * **Update**: section 12 of [Devices](devices.md) no longer counts binary messages and a device that changes hands as gaps: the application read for it has a protocol of its own, and its customers are not tenants

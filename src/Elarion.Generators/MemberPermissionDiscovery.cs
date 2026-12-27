@@ -74,12 +74,13 @@ internal static class MemberPermissionDiscovery {
         true);
 
     // An argument no generator can read would drop the check or check another permission: ELAUTH010, never a skip.
+    // Shared by [RequirePermission], whose catalog entry, schema entry or topic requirement would be dropped with it.
     internal static readonly DiagnosticDescriptor ArgumentUnreadable = new(
         "ELAUTH010",
-        "[RequirePermissionFor] argument cannot be read",
-        "Handler '{0}' declares [RequirePermissionFor] with a member, verb, resource or AnyOf permission the generator "
-        + "cannot read, so it cannot apply the check; write them as literals, nameof, constants declared in source, or "
-        + "ElarionPermissions.Resource.Verb",
+        "Permission requirement argument cannot be read",
+        "'{0}' declares {1} with a member, resource, verb or AnyOf permission the generator cannot read, so it cannot "
+        + "apply the check; write the member with nameof, the resource and the verb as literals or constants declared "
+        + "in source, and each AnyOf permission as one of these or as ElarionPermissions.Resource.Verb",
         "Elarion.Abstractions.Authorization",
         DiagnosticSeverity.Error,
         true);
@@ -113,12 +114,14 @@ internal static class MemberPermissionDiscovery {
 
                 var location = attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation()
                                ?? handler.Locations.FirstOrDefault();
-                if (ReadArguments(attribute, compilation) is not { } arguments) {
-                    report?.Invoke(DiagnosticInfo.Create(ArgumentUnreadable, location, handlerName));
+                if (ReadArguments(attribute, compilation) is not { } arguments
+                    || NormalizePath(arguments.First) is not { } member) {
+                    report?.Invoke(DiagnosticInfo.Create(ArgumentUnreadable, location, handlerName,
+                        "[RequirePermissionFor]"));
                     continue;
                 }
 
-                var (member, verb, anyOf) = arguments;
+                var (_, verb, anyOf) = arguments;
                 if (Resolve(requestType, member) is not { } resolved) {
                     report?.Invoke(DiagnosticInfo.Create(MemberNotFound, location, handlerName, member,
                         requestType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
@@ -179,8 +182,13 @@ internal static class MemberPermissionDiscovery {
             : null;
     }
 
-    // The member path, the verb and the AnyOf expressions; null when one cannot be read or the path or verb is blank.
-    private static (string Member, string Verb, EquatableArray<string> AnyOf)? ReadArguments(
+    /// <summary>
+    /// The arguments of an attribute shaped <c>(string, string verb) { string[]? AnyOf }</c> —
+    /// <c>[RequirePermissionFor(member, verb)]</c> and <c>[RequirePermission(resource, verb)]</c>: both constructor
+    /// arguments, and the distinct <c>AnyOf</c> permissions as C# expressions (<see cref="ResolveCatalog"/>). Null when
+    /// one cannot be read or is blank.
+    /// </summary>
+    public static (string First, string Verb, EquatableArray<string> AnyOf)? ReadArguments(
         AttributeData attribute, Compilation compilation) {
         // An AnyOf entry naming the generated catalog of this compilation does not bind (AttributeBinding), and Roslyn
         // may then leave the constructor unresolved too, so every argument is read from the syntax.
@@ -188,9 +196,7 @@ internal static class MemberPermissionDiscovery {
             return ReadArgumentsFromSyntax(attribute, compilation);
 
         var constructorArguments = attribute.ConstructorArguments;
-        if (constructorArguments.Length != 2
-            || constructorArguments[0].Value is not string member
-            || constructorArguments[1].Value is not string verb)
+        if (constructorArguments.Length != 2)
             return null;
 
         var anyOf = new List<string>();
@@ -206,10 +212,10 @@ internal static class MemberPermissionDiscovery {
             }
         }
 
-        return Normalize(member, verb, anyOf);
+        return Arguments(constructorArguments[0].Value, constructorArguments[1].Value, anyOf);
     }
 
-    private static (string Member, string Verb, EquatableArray<string> AnyOf)? ReadArgumentsFromSyntax(
+    private static (string First, string Verb, EquatableArray<string> AnyOf)? ReadArgumentsFromSyntax(
         AttributeData attribute, Compilation compilation) {
         if (attribute.ApplicationSyntaxReference?.GetSyntax() is not AttributeSyntax syntax)
             return null;
@@ -217,10 +223,12 @@ internal static class MemberPermissionDiscovery {
         var model = compilation.GetSemanticModel(syntax.SyntaxTree);
         var arguments = syntax.ArgumentList?.Arguments ?? default;
         var positional = arguments.Where(static argument => argument.NameEquals is null).ToList();
-        if (positional.Count != 2
-            || model.GetConstantValue(positional[0].Expression) is not { HasValue: true, Value: string member }
-            || model.GetConstantValue(positional[1].Expression) is not { HasValue: true, Value: string verb })
+        if (positional.Count != 2)
             return null;
+
+        // The constructor did not bind, so an argument written with its name (verb: …) is matched by that name.
+        if (positional[0].NameColon?.Name.Identifier.ValueText == "verb")
+            positional.Reverse();
 
         var anyOf = new List<string>();
         foreach (var argument in arguments) {
@@ -240,16 +248,24 @@ internal static class MemberPermissionDiscovery {
                     return null;
         }
 
-        return Normalize(member, verb, anyOf);
+        return Arguments(
+            model.GetConstantValue(positional[0].Expression).Value,
+            model.GetConstantValue(positional[1].Expression).Value,
+            anyOf);
     }
 
-    private static (string Member, string Verb, EquatableArray<string> AnyOf)? Normalize(
-        string member, string verb, List<string> anyOf) {
-        var segments = member.Split('.').Select(static segment => segment.Trim()).ToArray();
-        if (segments.Any(static segment => segment.Length == 0) || string.IsNullOrWhiteSpace(verb))
-            return null;
+    private static (string First, string Verb, EquatableArray<string> AnyOf)? Arguments(
+        object? first, object? verb, List<string> anyOf) {
+        return first is string firstText && !string.IsNullOrWhiteSpace(firstText)
+               && verb is string verbText && !string.IsNullOrWhiteSpace(verbText)
+            ? (firstText, verbText, anyOf.Distinct(StringComparer.Ordinal).ToEquatableArray())
+            : null;
+    }
 
-        return (string.Join(".", segments), verb, anyOf.Distinct(StringComparer.Ordinal).ToEquatableArray());
+    // The member path without spaces around its segments; null when a segment is blank.
+    private static string? NormalizePath(string member) {
+        var segments = member.Split('.').Select(static segment => segment.Trim()).ToArray();
+        return segments.Any(static segment => segment.Length == 0) ? null : string.Join(".", segments);
     }
 
     // The elements of an array written in an attribute: a collection expression or an array creation.
@@ -311,7 +327,8 @@ internal static class MemberPermissionDiscovery {
                 || resourceAttribute.ConstructorArguments.Length != 1
                 || resourceAttribute.ConstructorArguments[0].Value is not string resource
                 || string.IsNullOrWhiteSpace(resource)) {
-                report?.Invoke(DiagnosticInfo.Create(ArgumentUnreadable, location, handlerName));
+                report?.Invoke(DiagnosticInfo.Create(ArgumentUnreadable, location, handlerName,
+                    "[RequirePermissionFor]"));
                 complete = false;
                 continue;
             }

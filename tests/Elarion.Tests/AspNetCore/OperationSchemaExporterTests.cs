@@ -475,6 +475,7 @@ public sealed class OperationSchemaExporterTests {
             .MapDelegate<ImportCommand, PingResponse>("ledger.import", Ok, client: new OperationClientMetadata {
                 RequiresAuthentication = true,
                 Permissions = ["ledger.write", "ledger.import"],
+                AnyOfPermissions = [["ledger.review", "audit.read", "audit.read"], ["ledger.b", "ledger.a"]],
                 Roles = ["Clerk"],
                 HasServerChecks = true,
                 Tags = new Dictionary<string, string> { ["viewAs"] = "refused", ["timeout"] = "180s" }
@@ -492,6 +493,9 @@ public sealed class OperationSchemaExporterTests {
         requires.GetProperty("authenticated").GetBoolean().Should().BeTrue();
         requires.GetProperty("permissions").EnumerateArray().Select(static p => p.GetString())
             .Should().Equal("ledger.import", "ledger.write");
+        // The declared permission stays first, so a client's refusal can name it.
+        requires.GetProperty("anyOfPermissions").GetRawText().Replace(" ", "").ReplaceLineEndings("")
+            .Should().Be("""[["ledger.review","audit.read"],["ledger.b","ledger.a"]]""");
         requires.GetProperty("roles").EnumerateArray().Select(static r => r.GetString()).Should().Equal("Clerk");
         requires.GetProperty("serverChecks").GetBoolean().Should().BeTrue();
         requires.TryGetProperty("anonymous", out _).Should().BeFalse();
