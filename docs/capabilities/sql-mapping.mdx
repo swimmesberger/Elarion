@@ -119,6 +119,7 @@ Per `[SqlRecord]` type, a sealed `partial` `{Type}SqlMapper` **and** a self-mapp
 | `Order.ByKey(…)`, `Order.Set.*`, `OrderSqlKey` | **row** (with `[SqlKey]`) | The key factory, one typed assignment per assignable column, and the key struct the key statements take — see [Rows by key](#rows-by-key). |
 | `FindByKey`, `DeleteByKey`, `UpdateByKeyAndVersion`, `OverwriteByKey`, `Upsert`, … | mapper (with `[SqlKey]`) | The key statements' text: the only generated statements with a predicate, and that predicate is the key, with the version. |
 | `FindAsync`, `FindManyAsync`, `UpdateAsync`, `DeleteAsync`, `OverwriteAsync`, `UpsertAsync` | `{Type}SqlKeyStatements` (with `[SqlKey]`) | Typed extension methods on `ISqlSession`; which exist depends on the record, so a call the record cannot make does not build. |
+| `InsertFromPrefix`, `InsertFromSuffix`, `InsertMissingFromSuffix`, `UpsertFromSuffix` | mapper | The text around the query of an [insert from a query](#insert-from-a-query); the conflict texts exist where the record has the call. |
 | `Order.ByKeys(…)`, `FindByKeys` | row, mapper (with `[SqlKey]`) | The keys of a set, for a key of one column, and the text of [rows by keys](#rows-by-keys). |
 | `OrderLine.ForeignKeys.Order` | **row** (with `[SqlForeignKey]`) | The foreign key that loads and groups the [children by keys](#children-by-keys). |
 | `Order.SortBy.*` | **row** (with a sortable column) | One `SqlSortColumn<Order>` per column that can order a page — see [Pages](#pages). |
@@ -712,13 +713,15 @@ decorator.
 | `QueryFirstOrDefaultAsync<T>($"…")` | first row or `default` |
 | `QuerySingleOrDefaultAsync<T>($"…")` | single row or `default`; **throws** on more than one |
 | `QueryUnbufferedAsync<T>($"…")` | `IAsyncEnumerable<T>` — unbuffered streaming for large exports |
+| `QueryBatchesAsync<T>($"…", batchSize)` | `IAsyncEnumerable<IReadOnlyList<T>>` — through a cursor in the transaction, the connection free between two batches; PostgreSQL only — [Read in batches](#read-in-batches) |
 | `QueryValueAsync<T>($"…")` | the single value: one column of exactly one row; **throws** on no row, more rows or columns, and on NULL unless `T` is a nullable value type — [One value](#one-value) |
 | `QueryValueOrDefaultAsync<T>($"…")` | the single value, or `default` for no row or NULL; **throws** on more than one row |
 | `QueryValuesAsync<T>($"…")` | one column of every row → `List<T>` |
 | `ExecuteAsync($"…")` | affected rows |
 | `InsertAsync(row)` | one full-row insert → the row as stored (`[SqlGenerated]` columns read back with `RETURNING`) |
 | `InsertManyAsync(rows, sqlSuffix?)`, `InsertManyAsync(rows, ct)` | insert of many rows, one statement per chunk on PostgreSQL, all or none (`sqlSuffix` appends `ON CONFLICT …`) → affected rows — [Insert many rows](#insert-many-rows) |
-| `CopyInAsync(rows)` | binary `COPY` on PostgreSQL, one statement in the session's transaction; the batched insert elsewhere → rows written — [Copy many rows](#copy-many-rows) |
+| `CopyInAsync(rows)` | binary `COPY` on PostgreSQL, one statement in the session's transaction; the batched insert elsewhere → rows written; the rows are an `IEnumerable<T>` or a stream, `IAsyncEnumerable<T>` — [Copy many rows](#copy-many-rows) |
+| `InsertFromAsync<T>($"…")`, `InsertMissingFromAsync<T>`, `UpsertFromAsync<T>`, `InsertFromReturningAsync<T>` | the rows of a query inserted into the record's table in one statement, matched by column name → rows written, or the rows as stored — [Insert from a query](#insert-from-a-query) |
 | `FindAsync`, `UpdateAsync`, `DeleteAsync`, `OverwriteAsync`, `UpsertAsync` | the key statements of a record with `[SqlKey]` — [Rows by key](#rows-by-key) |
 
 ### One value
@@ -859,13 +862,7 @@ rows as fast as the client reads them: when the application stops reading, the s
 memory is bounded by Npgsql's read buffer, 8 KB by default, and what the application keeps of each row. A row larger
 than the buffer gets an oversize buffer of its own, because this API does not read with
 `CommandBehavior.SequentialAccess` ([Npgsql performance](https://www.npgsql.org/doc/performance.html#reading-large-values)).
-There is no fetch size to set. JDBC has one because pgjdbc reads the whole result into memory by default, and its
-fetch size is a cursor that takes effect only inside a transaction
-([pgjdbc](https://jdbc.postgresql.org/documentation/query/#getting-results-based-on-a-cursor)). A
-`DECLARE … CURSOR` with `FETCH n` adds two things: the connection is free between batches (Npgsql runs no other
-command on a connection while a reader is open), and the planner picks a plan that returns the first rows fast. In
-exchange, a transaction and its snapshot are held for the whole read. This thin API deliberately does not wrap the
-cursor: hand-write the cursor SQL and map each fetch through the generated mapper if you need it.
+There is no fetch size to set: to have the connection free while the rows are worked on, [read in batches](#read-in-batches).
 
 Leaving the enumeration early, by `break`, `Take` or an exception, cancels the command: the server stops and the
 connection is free within milliseconds. Without the cancel, disposing Npgsql's reader would read every row that is
@@ -878,6 +875,39 @@ The explicit-mapper overloads (`db.QueryAsync(mapper, $"…")`, `db.QueryFirstOr
 remain the escape hatch for hand-written mappers of non-`[SqlRecord]` shapes. Under the hood a closed
 connection is opened for the call and closed afterwards (Dapper semantics); an already-open connection —
 the scoped session's, or one you wrapped — is left open.
+
+### Read in batches
+
+`QueryBatchesAsync<T>` reads a query a batch at a time through a server-side cursor in the caller's transaction
+([ADR-0251](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0251-a-query-is-read-in-batches-through-a-cursor-in-the-callers-transaction.md)).
+Each batch is read to its end before the loop gets it, so the connection is free and the loop body can write on the same
+session, in the same transaction:
+
+```csharp
+// Read, transform and write in one transaction; the lines never sit in memory all at once.
+await foreach (var lines in db.QueryBatchesAsync<ImportLine>(
+                   $"{ImportLine.Select} WHERE import_id = {importId} ORDER BY line", cancellationToken: ct))
+    await db.CopyInAsync(lines.Select(ToMovement), ct);
+```
+
+A batch has 10,000 rows (`SqlBatches.DefaultSize`) unless the call names a `batchSize`; the last one may have fewer, and
+none is empty. The call needs a transaction, a unit of work's or an ambient `TransactionScope`, and throws
+`InvalidOperationException` without one. Leaving the loop early closes the cursor and leaves the transaction usable. On
+SQLite it throws `NotSupportedException`.
+
+- **One snapshot.** Every batch shows the rows as they were when the loop started: rows the body writes into the table
+  being read are not read back.
+- **What it holds.** The snapshot lasts until the transaction ends, and until then vacuum removes no dead row that is newer
+  than it, in any table of the database. Between two batches the session is `idle in transaction`, so
+  `idle_in_transaction_session_timeout` counts while the body works.
+- **What it costs.** One round trip per batch, and the server stores each batch before it sends it: about 40 ns a row more
+  than one stream, which shows only when the rows are small and the loop body does nearly nothing. The command timeout
+  bounds each batch, not the whole read. PostgreSQL plans a cursor to return its first rows fast
+  (`cursor_tuple_fraction`, 0.1 by default), which can pick an index scan where the plain query would sort.
+
+Use `QueryUnbufferedAsync` when nothing else runs on the session while you read; it needs no transaction. Use
+[keyset pages](#pages) when each page is a request or a transaction of its own. When the rows can move in SQL, use an
+[insert from a query](#insert-from-a-query): no row leaves the database.
 
 ### Copy many rows
 
@@ -897,6 +927,15 @@ flattened value objects) and written with a PostgreSQL type. Binary COPY sends a
 must be the column's own: the one the parameter binds with (`[SqlColumn(TypeName = "…")]`, `jsonb`), else the column's
 type in the [schema snapshot](#the-schema-snapshot-in-the-build), else the value's default. A `long` property of an
 `int4` column, which the drift check accepts, needs the snapshot; without one the copy fails at the first row.
+
+**A stream of rows.** `CopyInAsync` also takes an `IAsyncEnumerable<T>`, so an upload goes into the database without being
+held in memory: the next row is read once the one before it is written. The first row is awaited before the connection
+is asked for, and a stream without a row sends nothing. When the stream throws or the token is cancelled, the call
+throws that exception and stores none of the rows. For as long as the stream takes, the copy holds the connection, a
+snapshot and a `ROW EXCLUSIVE` lock on the table, and `statement_timeout` counts the whole copy. Cut a large or slow stream
+into chunks and publish them from an [import table](#insert-from-a-query). The stream must not read from the session it is
+copied on, whose connection is busy. A type that is both an `IEnumerable<T>` and an `IAsyncEnumerable<T>` needs a cast to say
+which one is meant.
 
 On SQLite, or for a record generated without the Npgsql provider, `CopyInAsync` inserts the rows as `InsertManyAsync`
 does, so a handler writes the same call on both databases. A copy has no
@@ -925,6 +964,50 @@ The copy is at parity with the hand-written importer. `InsertManyAsync` sends on
 ([Insert many rows](#insert-many-rows)): at 1,000 rows it is as fast as the copy within the noise of a loaded machine,
 at 10,000 the copy is 1.6 times faster, and the copy always allocates less than half. Before ADR-0179,
 `InsertManyAsync` sent one command per row: 430 ms for 1,000 rows and 1,559 ms for 10,000.
+
+### Insert from a query
+
+An insert from a query writes the rows a query answers into the record's table, in one statement and without a row
+leaving the database ([ADR-0250](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0250-a-sql-record-inserts-the-rows-of-a-query-by-column-name.md)).
+You write the query; the record supplies the column list, the conflict clause and the tenant:
+
+```csharp
+// The upload, chunk by chunk, into an import table. Run it outside a unit of work: each chunk then commits by itself, and
+// a failure keeps the ones before it.
+await foreach (var chunk in lines.Chunk(10_000).WithCancellation(ct))
+    await db.CopyInAsync(chunk, ct);
+
+// The publish: one statement, all or nothing. An existing sku keeps its row.
+var added = await db.InsertMissingFromAsync<StockLevel>(
+    $"SELECT sku, quantity, price_cents FROM {ImportLine.Table} WHERE import_id = {importId}", ct);
+```
+
+| Call | A row whose key is stored already | Answers | Records that have it |
+| --- | --- | --- | --- |
+| `InsertFromAsync<T>` | fails the statement | rows inserted | every one |
+| `InsertMissingFromAsync<T>` | stays as it is | rows inserted | with a `[SqlKey]` that is not `[SqlGenerated]` |
+| `UpsertFromAsync<T>` | gets the columns `UpsertAsync` writes | rows inserted or updated | those with `UpsertAsync`: such a key, and no `[SqlVersion]` |
+| `InsertFromReturningAsync<T>` | fails the statement | the rows as stored, with `[SqlGenerated]` values | every one |
+
+A call the record cannot make does not build.
+
+**Columns match by name**, not by position. Each column an insert of one row writes takes the query's output column of the
+same name, so name a computed one: `sum(quantity) AS quantity`. An output column the record does not write is ignored. A
+column the query lacks fails the statement (`42703` on PostgreSQL), as does a value of a type the column is not assigned
+(`42804`): the tier converts nothing. A fixed-text query is [described](#described-statements), so both already fail the
+build once `db snapshot` ran.
+
+**A repeated key.** When the query answers one key twice, `InsertMissingFromAsync` inserts it once, and `UpsertFromAsync` fails on
+PostgreSQL (`21000`) and stores nothing: choose the row in the query, for example with `DISTINCT ON`. SQLite updates the
+row twice instead.
+
+**The tenant.** The rows of a [tenant-scoped record](#rows-per-tenant) are written in the session's current tenant,
+whatever the query answers for the tenant column. The query itself is yours: filter what it reads by the tenant, which
+`ELSQL068` checks. The conflict calls leave a row of another tenant alone and do not count it. The system scope has no
+current tenant and is refused.
+
+The query is a `SELECT` or a `WITH`. PostgreSQL refuses one that modifies data. A partial insert, another conflict target
+and a condition on the update stay a hand-written `ExecuteAsync`.
 
 ## Rows by key
 
@@ -1554,7 +1637,9 @@ every statement against its description:
 
 Only a **fixed-text statement** is described: an interpolated string passed directly to `QueryAsync`,
 `QueryFirstOrDefaultAsync`, `QuerySingleOrDefaultAsync`, `QueryUnbufferedAsync`, `QueryValueAsync`,
-`QueryValueOrDefaultAsync`, `QueryValuesAsync` or `ExecuteAsync`, or to one of the paging calls `QueryOffsetPageAsync`, `QueryKeysetPageAsync` and
+`QueryValueOrDefaultAsync`, `QueryValuesAsync`, `QueryBatchesAsync` or `ExecuteAsync`, to an
+[insert from a query](#insert-from-a-query) (described as the whole insert, so a missing column or a value of the wrong
+type fails the build), or to one of the paging calls `QueryOffsetPageAsync`, `QueryKeysetPageAsync` and
 `QueryCountAsync` (described as the derived-table read the call runs, see [Described pages](#pages)), or to a method of a
 [statement batch](#several-statements-in-one-round-trip), whose holes are
 values, collections, `SqlArray`, a record's `Table`, `Select` and column tokens, `Verbatim` of a constant, or

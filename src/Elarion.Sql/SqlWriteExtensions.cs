@@ -84,22 +84,58 @@ internal static class SqlWriteExtensions {
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         try {
-            if (T.InsertMany is { ArrayCommandText: { } arrayText } arrays
-                && SuffixHoldsForManyRows(sqlSuffix)                && SqlProviderDetection.IsNpgsql(connection))
-                return await InsertChunksAsync(connection, rows, arrayText + sqlSuffix, arrays, transaction,
-                    cancellationToken, tenant).ConfigureAwait(false);
-
-            var commandText = T.InsertCommandText + sqlSuffix;
-            if (connection.CanCreateBatch)
-                return await InsertChunksAsync(connection, rows, commandText, null, transaction, cancellationToken, tenant)
-                    .ConfigureAwait(false);
-
-            return await InsertRowsAsync(connection, rows, commandText, transaction, cancellationToken, tenant)
+            using var chunks = new RowChunks<T>(rows);
+            return (int)await InsertAllAsync(connection, chunks, sqlSuffix, transaction, cancellationToken, tenant)
                 .ConfigureAwait(false);
         }
         finally {
             if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// Inserts the rows of a stream that stands on its first row as
+    /// <see cref="InsertManyAsync{T}(DbConnection, IEnumerable{T}, string?, DbTransaction?, CancellationToken, SqlTenantStamp?)"/>
+    /// inserts a sequence's, reading the stream one statement's rows at a time; always in <paramref name="transaction"/> or
+    /// in one of its own, since whether more rows follow is only known once the stream answers. The caller disposes the
+    /// stream.
+    /// </summary>
+    public static async Task<long> InsertStreamAsync<T>(
+        this DbConnection connection, IAsyncEnumerator<T> stream, DbTransaction? transaction, SqlTenantStamp? tenant,
+        CancellationToken cancellationToken)
+        where T : ISqlRecord<T> {
+        var wasClosed = connection.State == ConnectionState.Closed;
+        if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+        try {
+            using var chunks = new RowChunks<T>(stream);
+            return await InsertAllAsync(connection, chunks, null, transaction, cancellationToken, tenant)
+                .ConfigureAwait(false);
+        }
+        finally {
+            if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static Task<long> InsertAllAsync<T>(
+        DbConnection connection, RowChunks<T> chunks, string? sqlSuffix, DbTransaction? transaction,
+        CancellationToken cancellationToken, SqlTenantStamp? tenant)
+        where T : ISqlRecord<T> {
+        if (T.InsertMany is { ArrayCommandText: { } arrayText } arrays
+            && SuffixHoldsForManyRows(sqlSuffix)
+            && SqlProviderDetection.IsNpgsql(connection)) {
+            chunks.Size = ArrayChunkRows;
+            return InsertChunksAsync(connection, chunks, arrayText + sqlSuffix, arrays, transaction, cancellationToken, tenant);
+        }
+
+        var commandText = T.InsertCommandText + sqlSuffix;
+        if (connection.CanCreateBatch) {
+            chunks.Size = BatchChunkRows;
+            return InsertChunksAsync(connection, chunks, commandText, null, transaction, cancellationToken, tenant);
+        }
+
+        chunks.Size = 1;
+        return InsertRowsAsync(connection, chunks, commandText, transaction, cancellationToken, tenant);
     }
 
     /// <summary>
@@ -117,18 +153,17 @@ internal static class SqlWriteExtensions {
     /// Sends the rows in chunks, each one statement over arrays (<paramref name="arrays"/>) or one batch of inserts:
     /// one chunk is atomic on its own, more run in the caller's transaction or in one of their own.
     /// </summary>
-    private static async Task<int> InsertChunksAsync<T>(
-        DbConnection connection, IEnumerable<T> rows, string commandText, SqlManyRows<T>? arrays,
+    private static async Task<long> InsertChunksAsync<T>(
+        DbConnection connection, RowChunks<T> chunks, string commandText, SqlManyRows<T>? arrays,
         DbTransaction? transaction, CancellationToken cancellationToken, SqlTenantStamp? tenant)
         where T : ISqlRecord<T> {
-        using var chunks = new RowChunks<T>(rows, arrays is null ? BatchChunkRows : ArrayChunkRows);
-        if (!chunks.MoveNext()) return 0;
+        if (!await chunks.MoveNextAsync().ConfigureAwait(false)) return 0;
 
         var own = transaction is null && !chunks.IsLast
             ? await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false)
             : null;
         try {
-            var written = 0;
+            var written = 0L;
             var first = true;
             do {
                 written += arrays is null
@@ -137,14 +172,15 @@ internal static class SqlWriteExtensions {
                     : await SendArraysAsync(connection, transaction ?? own, commandText, arrays, chunks, first, tenant,
                         cancellationToken).ConfigureAwait(false);
                 first = false;
-            } while (chunks.MoveNext());
+            } while (await chunks.MoveNextAsync().ConfigureAwait(false));
 
             if (own is not null) await own.CommitAsync(cancellationToken).ConfigureAwait(false);
 
             return written;
         }
         catch {
-            if (own is not null) await own.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            // Not the caller's token: a cancelled one would throw from the rollback and hide the failure.
+            if (own is not null) await own.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
 
             throw;
         }
@@ -209,23 +245,23 @@ internal static class SqlWriteExtensions {
     /// One insert per row on a provider without batches, all in the caller's transaction or in one of their own. The
     /// command is created once and bound anew per row, so the provider prepares the statement once.
     /// </summary>
-    private static async Task<int> InsertRowsAsync<T>(
-        DbConnection connection, IEnumerable<T> rows, string commandText, DbTransaction? transaction,
+    private static async Task<long> InsertRowsAsync<T>(
+        DbConnection connection, RowChunks<T> rows, string commandText, DbTransaction? transaction,
         CancellationToken cancellationToken, SqlTenantStamp? tenant)
         where T : ISqlRecord<T> {
         var own = transaction is null
             ? await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false)
             : null;
         try {
-            var written = 0;
+            var written = 0L;
             var command = connection.CreateCommand();
             await using (command.ConfigureAwait(false)) {
                 command.Transaction = transaction ?? own;
                 command.CommandText = commandText;
                 var first = true;
-                foreach (var row in rows) {
+                while (await rows.MoveNextAsync().ConfigureAwait(false)) {
                     command.Parameters.Clear();
-                    T.BindInsertParameters(command, row);
+                    T.BindInsertParameters(command, rows.Current[0]);
                     tenant?.Apply(command);
                     if (first) SqlCommandListeners.Notify(command);
                     first = false;
@@ -238,7 +274,8 @@ internal static class SqlWriteExtensions {
             return written;
         }
         catch {
-            if (own is not null) await own.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            // Not the caller's token: a cancelled one would throw from the rollback and hide the failure.
+            if (own is not null) await own.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
 
             throw;
         }
@@ -267,26 +304,36 @@ internal static class SqlWriteExtensions {
     }
 
     /// <summary>
-    /// The rows of an insert in chunks of at most a given size: slices of an array or a list as they are, any other
-    /// sequence buffered a chunk at a time in a pooled array, with one row read ahead to tell the last chunk.
+    /// The rows of an insert in chunks of at most <see cref="Size"/> rows: slices of an array or a list as they are, any
+    /// other sequence buffered a chunk at a time in a pooled array, with one row read ahead to tell the last chunk. A
+    /// stream is buffered without that row, so its last chunk is not told apart: awaiting a row that may be long in coming
+    /// would hold back the rows already read.
     /// </summary>
     private sealed class RowChunks<T> : IDisposable {
         private readonly T[]? _array;
         private readonly List<T>? _list;
         private readonly IEnumerator<T>? _enumerator;
-        private readonly int _size;
+        private readonly IAsyncEnumerator<T>? _stream;
         private T[]? _buffer;
         private int _start;
         private int _count;
         private bool _readAhead;
         private bool _done;
 
-        public RowChunks(IEnumerable<T> rows, int size) {
-            _size = size;
+        public RowChunks(IEnumerable<T> rows) {
             if (rows is T[] array) _array = array;
             else if (rows is List<T> list) _list = list;
             else _enumerator = rows.GetEnumerator();
         }
+
+        /// <summary>The chunks of a stream that stands on its first row; the caller disposes the stream.</summary>
+        public RowChunks(IAsyncEnumerator<T> stream) {
+            _stream = stream;
+            _readAhead = true;
+        }
+
+        /// <summary>The most rows of a chunk, set before the first one is read.</summary>
+        public int Size { get; set; }
 
         /// <summary>The rows of the current chunk.</summary>
         public ReadOnlySpan<T> Current =>
@@ -294,16 +341,43 @@ internal static class SqlWriteExtensions {
             : _list is not null ? CollectionsMarshal.AsSpan(_list).Slice(_start, _count)
             : _buffer.AsSpan(0, _count);
 
-        /// <summary>Whether no row follows the current chunk.</summary>
+        /// <summary>Whether no row is known to follow the current chunk; never for the chunk of a stream.</summary>
         public bool IsLast { get; private set; }
 
-        public bool MoveNext() {
+        public ValueTask<bool> MoveNextAsync() {
+            return _stream is null ? new ValueTask<bool>(MoveNext()) : ReadChunkAsync(_stream);
+        }
+
+        private async ValueTask<bool> ReadChunkAsync(IAsyncEnumerator<T> stream) {
+            // Standing on a row no chunk holds happens once, on the first row.
+            if (_done || (!_readAhead && !await stream.MoveNextAsync().ConfigureAwait(false))) {
+                _done = true;
+                return false;
+            }
+
+            _readAhead = false;
+            _buffer ??= ArrayPool<T>.Shared.Rent(Size);
+            _count = 0;
+            _buffer[_count++] = stream.Current;
+            while (_count < Size) {
+                if (!await stream.MoveNextAsync().ConfigureAwait(false)) {
+                    _done = true;
+                    break;
+                }
+
+                _buffer[_count++] = stream.Current;
+            }
+
+            return true;
+        }
+
+        private bool MoveNext() {
             if (_enumerator is null) {
                 var length = _array?.Length ?? _list!.Count;
                 _start += _count;
                 if (_start >= length) return false;
 
-                _count = Math.Min(_size, length - _start);
+                _count = Math.Min(Size, length - _start);
                 IsLast = _start + _count >= length;
                 return true;
             }
@@ -313,10 +387,10 @@ internal static class SqlWriteExtensions {
                 return false;
             }
 
-            _buffer ??= ArrayPool<T>.Shared.Rent(_size);
+            _buffer ??= ArrayPool<T>.Shared.Rent(Size);
             _count = 0;
             _buffer[_count++] = _enumerator.Current;
-            while (_count < _size) {
+            while (_count < Size) {
                 if (!_enumerator.MoveNext()) {
                     _done = IsLast = true;
                     return true;

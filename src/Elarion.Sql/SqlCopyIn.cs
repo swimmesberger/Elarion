@@ -6,7 +6,7 @@ namespace Elarion.Sql;
 /// <summary>
 /// The binary COPY writer of a record (ADR-0174), generated under
 /// <c>[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]</c> and reached through
-/// <see cref="ISqlRecord{TSelf}.CopyIn"/>. Call <see cref="SqlSessionExtensions.CopyInAsync{T}"/> instead; this type is
+/// <see cref="ISqlRecord{TSelf}.CopyIn"/>. Call <see cref="SqlSessionExtensions.CopyInAsync{T}(ISqlStatementSession, IEnumerable{T}, CancellationToken)"/> instead; this type is
 /// the seam that keeps <c>Elarion.Sql</c> free of a provider reference.
 /// </summary>
 /// <typeparam name="T">The record the writer copies.</typeparam>
@@ -46,5 +46,22 @@ public abstract class SqlCopyIn<T> {
     public virtual ValueTask<long> CopyStagedAsync(DbConnection connection, IEnumerable<T> rows, SqlTenantStamp? tenant,
         CancellationToken cancellationToken) {
         throw new NotSupportedException($"The COPY writer of {typeof(T)} has no staged copy.");
+    }
+
+    /// <summary>
+    /// Copies the rows of a stream (ADR-0250) as <see cref="CopyAsync(DbConnection, IEnumerable{T}, SqlTenantStamp, CancellationToken)"/>
+    /// copies a sequence, or as <see cref="CopyStagedAsync"/> does when <paramref name="staged"/>. The next row is read
+    /// only once the row before it is written, so nothing of the stream is held.
+    /// </summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="rows">The stream, standing on its first row; the caller disposes it.</param>
+    /// <param name="tenant">The tenant the rows of a tenant-scoped record are written in, else <see langword="null"/>.</param>
+    /// <param name="staged">Whether to write the staging table instead of the record's.</param>
+    /// <param name="cancellationToken">Cancels the copy.</param>
+    public virtual ValueTask<long> CopyStreamAsync(DbConnection connection, IAsyncEnumerator<T> rows,
+        SqlTenantStamp? tenant, bool staged, CancellationToken cancellationToken) {
+        throw new NotSupportedException(
+            $"The COPY writer of {typeof(T)} copies no stream: its generated code is older than this version of " +
+            "Elarion.Sql; rebuild the project that declares it.");
     }
 }

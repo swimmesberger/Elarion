@@ -68,7 +68,7 @@ form that keeps the query in SQL and still matches by name.
    into the query. A query that answers one key twice is inserted once under `DO NOTHING` and fails under `DO UPDATE`
    ("cannot affect row a second time"), which the published page says, not the tier hides.
 4. **The tenant is the session's.** For a tenant-scoped record the tenant column stays in the column list and its place
-   in the select list is the current tenant, bound as `@elarion_tenant`; the query's own tenant column, if it has one,
+   in the select list is the current tenant, bound as a parameter; the query's own tenant column, if it has one,
    is not read, so no row lands in another tenant. The conflict calls reuse the upsert's tenant-guarded action (`DO
    UPDATE … WHERE t.tenant_id = EXCLUDED.tenant_id`) and `DO NOTHING`, so a key another tenant holds is skipped and not
    counted, where `UpsertAsync` of one row throws. In the system scope, or without a tenant, the calls throw

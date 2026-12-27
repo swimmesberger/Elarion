@@ -194,6 +194,44 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
         (await CountAsync(services, null, system: true)).Should().Be(3L);
     }
 
+    // Spec 0091, FR-017, FR-019 and FR-042.
+    [Fact]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Elarion.Sql", "ELSQL068",
+        Justification = "The statements leave the tenant out so that only the policy can keep them in it.")]
+    public async Task AnInsertFromAQuery_ACopiedStream_AndAReadInBatches_UnderTheForcedPolicy_StayInTheTenant() {
+        var services = await MigratedAsync();
+        await InsertAsync(services, TenantB, "b1");
+        await using var scope = services.CreateAsyncScope();
+        var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using (tenant.Scope(TenantA)) {
+            (await session.CopyInAsync(Streamed(3), Ct)).Should().Be(3);
+            (await session.InsertFromAsync<TenantProject>(
+                $"SELECT gen_random_uuid() AS id, name || ' again' AS name FROM tenant_projects", Ct)).Should().Be(3);
+
+            await using var transaction = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
+            var read = new List<TenantProject>();
+            await foreach (var batch in session.QueryBatchesAsync<TenantProject>(
+                               $"SELECT id, tenant_id, name FROM tenant_projects", 4, Ct)) {
+                read.AddRange(batch);
+                // The body works for another tenant: the next batch is fetched in the enumeration's own again.
+                using (tenant.Scope(TenantB)) (await UnscopedCountAsync(session)).Should().Be(1);
+            }
+
+            read.Should().HaveCount(6).And.OnlyContain(static row => row.TenantId == Guid.Parse(TenantA));
+        }
+
+        (await CountAsync(services, TenantB)).Should().Be(1L);
+
+        static async IAsyncEnumerable<TenantProject> Streamed(int count) {
+            for (var i = 0; i < count; i++) {
+                await Task.Yield();
+                yield return new TenantProject { Id = Guid.CreateVersion7(), Name = "stream" + i };
+            }
+        }
+    }
+
     [Fact]
     public async Task CopyIn_UnderTheForcedPolicy_JoinsTheSessionsTransaction_TwiceInOne_AndGoesWithItsRollback() {
         var services = await MigratedAsync();
