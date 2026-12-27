@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0283: A permission requirement carries its alternatives"
 description: "[RequirePermission] takes AnyOf like its siblings; the authorizer receives a list of PermissionRequirement instead of strings, so an authorizer that does not know alternatives stops compiling, and the schema lists such a requirement in a member of its own."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-27T15:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0283: A permission requirement carries its alternatives
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-27
 - Amends: [ADR-0009](0009-authorization-building-blocks.md) ("OR lives inside a single `[RequireClaim]`")
 - Related: [ADR-0103](0103-one-permission-decision-and-members-visible-by-permission.md) (`[VisibleWith]` and its `AnyOf`),

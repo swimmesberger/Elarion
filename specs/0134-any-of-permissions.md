@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0134: A permission with alternatives"
 description: "[RequirePermission] takes AnyOf, as [RequirePermissionFor] and [VisibleWith] do: the caller needs the named permission or any one of the alternatives, at the gate, on a client-event topic, in the exported schema and in canCall."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-27T15:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0134: A permission with alternatives
 
