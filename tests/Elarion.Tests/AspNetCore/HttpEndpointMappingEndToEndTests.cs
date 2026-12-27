@@ -70,6 +70,8 @@ public sealed class HttpEndpointMappingEndToEndTests {
             return request.Kind switch {
                 "named" => ValueTask.FromResult<Result<ElarionFile>>(
                     new ElarionFile("id;name"u8.ToArray(), "text/csv") { FileName = "clients.csv" }),
+                "own" => ValueTask.FromResult<Result<ElarionFile>>(
+                    new ElarionFile("mine"u8.ToArray(), "text/csv") { CacheControl = "private, no-store" }),
                 "inline" => ValueTask.FromResult<Result<ElarionFile>>(
                     new ElarionFile("inline-content"u8.ToArray(), "application/octet-stream")),
                 _ => ValueTask.FromResult<Result<ElarionFile>>(AppError.NotFound("no such export"))
@@ -415,6 +417,14 @@ public sealed class HttpEndpointMappingEndToEndTests {
             named.Content.Headers.ContentDisposition!.ToString()
                 .Should().Contain("attachment").And.Contain("clients.csv");
             (await named.Content.ReadAsStringAsync(ct)).Should().Be("id;name");
+            named.Headers.CacheControl.Should().BeNull("a file that states none sends none");
+
+            // Spec 0135, FR-001: the file's own Cache-Control, next to the nosniff every file response has.
+            var own = await client.GetAsync("/exports/own", ct);
+            own.StatusCode.Should().Be(HttpStatusCode.OK);
+            own.Headers.CacheControl!.Private.Should().BeTrue();
+            own.Headers.CacheControl.NoStore.Should().BeTrue();
+            own.Headers.GetValues("X-Content-Type-Options").Should().Equal("nosniff");
 
             // A payload without a file name is served inline (no Content-Disposition).
             var inline = await client.GetAsync("/exports/inline", ct);

@@ -20,21 +20,29 @@ public sealed class TypstUnavailableException : TypstException {
 }
 
 /// <summary>
-/// Typst rejected the document (exit code other than zero): a template or data defect. <see cref="Diagnostics"/> holds
-/// Typst's error output.
+/// Typst rejected the document (exit code other than zero): a template or data defect, or content the requested
+/// PDF standard refuses. <see cref="Diagnostics"/> says which.
 /// </summary>
 public sealed class TypstCompilationException : TypstException {
     /// <summary>Creates the exception.</summary>
-    public TypstCompilationException(string message, int exitCode, string diagnostics) : base(message) {
+    public TypstCompilationException(string message, int exitCode, IReadOnlyList<TypstDiagnostic> diagnostics, string output)
+        : base(message) {
         ExitCode = exitCode;
         Diagnostics = diagnostics;
+        Output = output;
     }
 
     /// <summary>The process exit code.</summary>
     public int ExitCode { get; }
 
-    /// <summary>Typst's diagnostics (standard error, then standard output).</summary>
-    public string Diagnostics { get; }
+    /// <summary>What Typst reports, errors and warnings, in its order. Empty when the process ended without a word.</summary>
+    public IReadOnlyList<TypstDiagnostic> Diagnostics { get; }
+
+    /// <summary>
+    /// Everything Typst printed, for a log: the diagnostics with an excerpt of the source, and the signal that ended the process,
+    /// if one did.
+    /// </summary>
+    public string Output { get; }
 }
 
 /// <summary>A compilation exceeded its timeout and its process was killed.</summary>
@@ -53,10 +61,12 @@ public sealed class TypstTimeoutException : TypstException {
 /// </summary>
 public sealed class TypstPackageNotFoundException : TypstException {
     /// <summary>Creates the exception.</summary>
-    public TypstPackageNotFoundException(string message, string package, int exitCode, string diagnostics) : base(message) {
+    public TypstPackageNotFoundException(
+        string message, string package, int exitCode, IReadOnlyList<TypstDiagnostic> diagnostics, string output) : base(message) {
         Package = package;
         ExitCode = exitCode;
         Diagnostics = diagnostics;
+        Output = output;
     }
 
     /// <summary>The package Typst searched for, as Typst names it (<c>@local/acme-documents:1.0.0</c>).</summary>
@@ -65,6 +75,9 @@ public sealed class TypstPackageNotFoundException : TypstException {
     /// <summary>The process exit code.</summary>
     public int ExitCode { get; }
 
-    /// <summary>Typst's diagnostics (standard error, then standard output).</summary>
-    public string Diagnostics { get; }
+    /// <inheritdoc cref="TypstCompilationException.Diagnostics"/>
+    public IReadOnlyList<TypstDiagnostic> Diagnostics { get; }
+
+    /// <inheritdoc cref="TypstCompilationException.Output"/>
+    public string Output { get; }
 }

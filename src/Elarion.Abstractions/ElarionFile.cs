@@ -5,7 +5,7 @@ namespace Elarion.Abstractions;
 
 /// <summary>
 /// An in-memory binary file payload for handler requests and responses: the content bytes, the MIME content
-/// type, and an optional file name. Declaring it says "this handler receives/returns a file" once — every
+/// type, an optional file name, and how long a response may be cached. Declaring it says "this handler receives/returns a file" once — every
 /// transport then carries it the way that suits it best: the generated <c>[HttpEndpoint]</c> mapping turns a
 /// <c>Result&lt;ElarionFile&gt;</c> response into a real file download
 /// (<c>Elarion.AspNetCore.ElarionHttpResults.ToFileResult</c>), and the JSON surfaces (JSON-RPC params and
@@ -30,6 +30,9 @@ namespace Elarion.Abstractions;
 ///     FileName = "clients.xlsx",
 /// };
 ///
+/// // A file another package built, kept by no cache:
+/// return await pdf.ToElarionFileAsync("statement.pdf", ct) with { CacheControl = "private, no-store" };
+///
 /// // Upload (any transport; the client sends the base64 envelope):
 /// public sealed record Command : ICommand {
 ///     public required string Container { get; init; }
@@ -39,7 +42,7 @@ namespace Elarion.Abstractions;
 /// </example>
 /// </remarks>
 [JsonConverter(typeof(ElarionFileJsonConverter))]
-public sealed class ElarionFile {
+public sealed record ElarionFile {
     /// <summary>Creates a file payload from <paramref name="content"/>.</summary>
     /// <param name="content">The file content. A <c>byte[]</c> converts implicitly.</param>
     /// <param name="contentType">The MIME content type (e.g. <c>"application/pdf"</c>).</param>
@@ -61,4 +64,12 @@ public sealed class ElarionFile {
     /// leave <c>null</c> for inline content (e.g. an image rendered by the browser).
     /// </summary>
     public string? FileName { get; init; }
+
+    /// <summary>
+    /// The <c>Cache-Control</c> value of an HTTP file response, such as <c>private, no-store</c> for a file that is one
+    /// person's own; <see langword="null"/> sends none. Keep files behind authorization <c>private</c>, so no shared
+    /// cache hands them to another user. The JSON envelope carries it, so a file replayed by <c>[Cacheable]</c> or
+    /// <c>[Idempotent]</c> still has it; on an upload it is what the client sent.
+    /// </summary>
+    public string? CacheControl { get; init; }
 }
