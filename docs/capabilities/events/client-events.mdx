@@ -67,7 +67,8 @@ renames cannot break deployed frontends.
 
 Registration is **generated**, in every assembly that references Elarion: every `IClientEvent` contract under an `[AppModule]` becomes a topic named `{module}.{name}`
 — both parts camel-cased, a trailing `Event` suffix stripped, so `InvoiceChanged` in the Invoicing module is
-`"invoicing.invoiceChanged"`. Attributes on the contract become subscribe-time requirements, and
+`"invoicing.invoiceChanged"`. `[RequirePermission]`, `[RequireRole]` and `[RequirePolicy]` on the contract become
+subscribe-time requirements, all of which must pass (a policy sees the user and no request), and
 `[ClientEvent("…")]` pins the full wire name across a type rename:
 
 ```csharp
@@ -189,8 +190,8 @@ public sealed record QuoteChanged : IClientEvent {
 }
 ```
 
-Any caller who passes the topic's other requirements (authenticated, plus any `[RequirePermission]`/
-`[RequireRole]` on the contract) may subscribe to any resource of *this* topic. The declaration is
+Any caller who passes the topic's other requirements (authenticated, plus any `[RequirePermission]`,
+`[RequireRole]` or `[RequirePolicy]` on the contract) may subscribe to any resource of *this* topic. The declaration is
 deliberately per-topic: a global "allow everything" authorizer would silently open every future
 resource-scoped topic too. (Imperative form: `AllowAnyResource()` on the topic options in
 `AddElarionClientEvents`.)

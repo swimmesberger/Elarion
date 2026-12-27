@@ -72,7 +72,7 @@ public sealed class DeviceEndToEndTests {
             """
             app.UseAuthentication(); app.UseElarion(); app.UseAuthorization();
             app.MapGroup("/api").MapElarion().RequireAuthorization();
-            """));
+            """, composition: "elarion.UseInMemory().UseMcp(static mcp => mcp.Module(\"Devices\"))", devices: true));
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -83,7 +83,7 @@ public sealed class DeviceEndToEndTests {
             builder.Services.AddElarionInMemoryDevices();
             builder.Services.AddElarionTenantScoping();
             builder.Services.AddElarionAuthorization(static grants =>
-                grants.Grant("device:greenhouse.valve", "watering.read"));
+                grants.Grant("device:greenhouse.valve", "watering.read", "devices.list"));
             builder.Services.AddAuthorization();
             builder.Services.AddAuthentication(DeviceAuthenticationDefaults.AuthenticationScheme)
                 .AddScheme<AuthenticationSchemeOptions, NobodyHandler>(Browser, null)
@@ -102,6 +102,11 @@ public sealed class DeviceEndToEndTests {
         body["tenant"]!.GetValue<string>().Should().Be("acme");
         (await GetPlanAsync(scale.Bearer)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await GetPlanAsync(null)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        // Spec 0120, FR-035: the module is composed, and holding its permission does not let a device in.
+        using var list = new HttpRequestMessage(HttpMethod.Post, "/api/rpc/devices.list");
+        list.Headers.Add("Authorization", valve.Bearer);
+        list.Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json");
+        (await client.SendAsync(list, Ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
         async Task<(string Id, string Bearer)> PairAsync(string kind) {
             string code;

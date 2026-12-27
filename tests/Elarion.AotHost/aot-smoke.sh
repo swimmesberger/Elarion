@@ -63,6 +63,10 @@ jwt() { # jwt SUBJECT AUDIENCE SECONDS-UNTIL-EXPIRY [KEY]
   printf '%s.%s' "$signed" "$(printf '%s' "$signed" | openssl dgst -sha256 -sign "${4:-$work/key.pem}" | base64url)"
 }
 
+# The build of the devices' software, whose public half the host and the device know.
+openssl ecparam -name prime256v1 -genkey -noout -out "$work/release-key.pem"
+DeviceUpdates__PublicKey=$(openssl pkey -in "$work/release-key.pem" -pubout)
+export DeviceUpdates__PublicKey
 export ASPNETCORE_URLS=$base ASPNETCORE_ENVIRONMENT=Production AppPasswords__SecretPrefix=aot_
 export ProxyIdentity__Enabled=true ProxyIdentity__Issuer=$issuer ProxyIdentity__Audiences__0=aot-host
 export ProxyIdentity__JwksUrl="http://127.0.0.1:$keys_port/jwks.json" ProxyIdentity__RequireHttpsMetadata=false
@@ -163,11 +167,154 @@ equal "the repeated pairing" "$device_id" "$(json .id)"
 call 200 GET /whoami -H "Authorization: Bearer $device_id.$device_token"
 equal "the device" "[\"$device_id\",\"greenhouse.valve\",[\"device\",\"device:greenhouse.valve\"]]" \
   "$(jq -c '[.userId, .deviceKind, .roles]' "$work/body")"
+# It reports how it is; marked offline, its next contact brings it back, and the package's event reaches this host's
+# consumer over the outbox.
+device=(-H "Authorization: Bearer $device_id.$device_token")
+call 200 POST /devices/report "${device[@]}" "${as_json[@]}" \
+  --data '{"softwareVersion":"2.4.1","status":{"open":true,"battery":0.5},"entry":"sensor.failed"}'
+call 200 GET "/devices/show?id=$device_id" "${person[@]}"
+equal "the device's report" '["2.4.1",{"open":true,"battery":0.5},["sensor.failed","paired","created"]]' \
+  "$(jq -c '[.softwareVersion, .status, .history]' "$work/body")"
+for _ in $(seq 1 60); do # its first contact is written within seconds
+  call 200 GET "/devices/show?id=$device_id" "${person[@]}"
+  [[ $(json .presence) == Online ]] && break
+  sleep 0.5
+done
+equal "the device's presence" Online "$(json .presence)"
+call 200 POST /devices/silence "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$device_id" '{id: $id}')"
+equal "the marked devices" 1 "$(cat "$work/body")"
+call 200 GET "/devices/show?id=$device_id" "${person[@]}"
+equal "the silent device's presence" Offline "$(json .presence)"
+call 200 GET /whoami "${device[@]}"
+for _ in $(seq 1 100); do # a contact of a device that was heard moments ago is written with the others, within 30 seconds
+  call 200 GET "/devices/show?id=$device_id" "${person[@]}"
+  [[ $(json .cameBack) == true ]] && break
+  sleep 0.5
+done
+equal "the device that came back" '["Online",true,"online"]' "$(jq -c '[.presence, .cameBack, .history[0]]' "$work/body")"
+
+# It asks what is open: its settings, then a command, whose result an operation reads in its type.
+call 200 POST /devices/ask "${device[@]}" "${as_json[@]}" --data '{}'
+equal "the device's settings" '[1,{"wateringSeconds":90},null]' \
+  "$(jq -c '[.configuration.version, .configuration.content, .command]' "$work/body")"
+call 200 POST /devices/water "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$device_id" '{id: $id, seconds: 30}')"
+watering=$(jq -r . "$work/body")
+call 200 POST /devices/ask "${device[@]}" "${as_json[@]}" --data '{"configuration":{"applied":1}}'
+equal "the command" "[null,\"$watering\",\"water\",{\"seconds\":30}]" \
+  "$(jq -c '[.configuration, .command.id, .command.name, .command.arguments]' "$work/body")"
+call 200 POST /devices/ask "${device[@]}" "${as_json[@]}" \
+  --data "$(jq -cn --arg id "$watering" '{outcome: {id: $id, state: "Succeeded", result: {litres: 1.5}}}')"
+call 200 GET "/devices/watered?command=$watering" "${person[@]}"
+equal "the watering" 1.5 "$(json .litres)"
+
+# The same by the device protocol, which needs no operation of the application: a hello, a command, and a call as the device.
+says() { # says <method> <params> [curl options...]
+  local method="$1" params="$2"
+  shift 2
+  call 200 POST /device "${as_json[@]}" "$@" \
+    --data "$(jq -cn --arg method "$method" --argjson params "$params" '{jsonrpc: "2.0", id: 1, method: $method, params: $params}')"
+}
+call 200 POST /devices/water "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$device_id" '{id: $id, seconds: 45}')"
+watering=$(jq -r . "$work/body")
+says devices.hello '{"softwareVersion":"2.5.0"}' "${device[@]}"
+equal "the hello" "[60,30,1,{\"wateringSeconds\":90},\"$watering\",{\"seconds\":45},600]" \
+  "$(jq -c '.result | [.reportSeconds, .reconnectSeconds, .configuration.version, .configuration.content, .command.id, .command.arguments, .command.runsForSeconds]' "$work/body")"
+says devices.report "$(jq -cn --arg id "$watering" '{configuration: {version: 1}, command: {id: $id, state: "succeeded", result: {litres: 2.5}}}')" "${device[@]}"
+equal "the report" '[0,null,null]' "$(jq -c '.result | [.droppedEntries, .configuration, .command]' "$work/body")"
+call 200 GET "/devices/watered?command=$watering" "${person[@]}"
+equal "the second watering" 2.5 "$(json .litres)"
+says accounts.whoAmI '{}' "${device[@]}"
+equal "the device that calls an operation" "$device_id" "$(json .result.userId)"
+says devices.list '{}' "${device[@]}"
+equal "an operation for people" -32003 "$(json .error.code)"
+says devices.pair '{"code":"0000-0000"}'
+equal "a wrong code" device.code_invalid "$(json .error.data.code)"
+call 401 POST /device "${as_json[@]}" --data '{}'
+
 call 401 GET /whoami -H "Authorization: Bearer $device_id.${device_token}x"
 [[ $(header WWW-Authenticate) == 'Bearer error="invalid_token"' ]] || fail "the challenge of a refused device token: $(header WWW-Authenticate)"
-curl -fsS -X POST "$base/devices/block" "${person[@]}" "${as_json[@]}" \
-  --data "$(jq -cn --arg id "$device_id" '{id: $id}')" >/dev/null
+
+# The module of the package: an operator's page reads the device and follows it while it is blocked; no device may.
+this_device=$(jq -cn --arg id "$device_id" '{id: $id}')
+call 200 POST /rpc/devices.get "${person[@]}" "${as_json[@]}" --data "$this_device"
+equal "the device's details" '["Active","Online",{"open":true,"battery":0.5}]' \
+  "$(jq -c '[.device.state, .device.presence, .status]' "$work/body")"
+call 403 POST /rpc/devices.list "${device[@]}" "${as_json[@]}" --data '{}'
+curl -sSN -G "$base/events" --data-urlencode 'subscriptions=[{"topic":"devices.changed"}]' "${person[@]}" >"$work/events" &
+pids+=($!)
+for _ in $(seq 1 50); do [[ -s "$work/events" ]] && break; sleep 0.1; done
+call 200 POST /rpc/devices.block "${person[@]}" "${as_json[@]}" --data "$this_device"
+for _ in $(seq 1 50); do grep -q Blocked "$work/events" && break; sleep 0.1; done
+grep -q "\"id\":\"$device_id\",\"state\":\"Blocked\"" "$work/events" || fail "devices.changed: $(cat "$work/events")"
 call 403 GET /whoami -H "Authorization: Bearer $device_id.$device_token"
+
+# A device that holds a link: the binary plays it with the .NET client. It is told its settings and to water, and that it is blocked.
+call 200 POST /devices "${person[@]}" "${as_json[@]}" --data '{"name":"South 1"}'
+linked_id=$(json .id)
+"$binary" device "$base/device" "$(json .code)" "$work/device.json" >"$work/device.log" 2>&1 &
+device_pid=$!
+pids+=("$device_pid")
+for _ in $(seq 1 100); do grep -q waters "$work/device.log" && break; sleep 0.1; done
+equal "the settings over the link" "waters 90 seconds" "$(cat "$work/device.log")"
+call 200 POST /devices/water "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$linked_id" '{id: $id, seconds: 45}')"
+watering=$(jq -r . "$work/body")
+for _ in $(seq 1 100); do
+  curl -sS -o "$work/body" "$base/devices/watered?command=$watering" "${person[@]}"
+  [[ $(json .litres) == 4.5 ]] && break
+  sleep 0.1
+done
+equal "the watering over the link" 4.5 "$(json .litres)"
+call 200 POST /rpc/devices.block "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$linked_id" '{id: $id}')"
+for _ in $(seq 1 100); do kill -0 "$device_pid" 2>/dev/null || break; sleep 0.1; done
+equal "the end of the blocked device" Blocked "$(tail -1 "$work/device.log")"
+
+# New software for the devices (spec 0131): a build signs it with openssl, an operator rolls it out, and the device checks it, installs
+# it and returns with it.
+openssl rand -out "$work/valve.bin" 1500000
+jq -cn --arg sha256 "$(sha256 "$work/valve.bin")" \
+  '{format: "elarion.device.release.v1", kind: "greenhouse.valve", version: "3.1.0", number: 31, size: 1500000, sha256: $sha256}' \
+  | tr -d '\n' >"$work/valve.json"
+openssl dgst -sha256 -sign "$work/release-key.pem" -out "$work/valve.sig" "$work/valve.json"
+openssl base64 -A -in "$work/valve.bin" -out "$work/valve.b64"
+jq -cn --rawfile manifest "$work/valve.json" --arg signature "$(openssl base64 -A -in "$work/valve.sig")" --rawfile image "$work/valve.b64" \
+  '{manifest: $manifest, signature: $signature, image: {data: $image, contentType: "application/octet-stream"}}' >"$work/release.json"
+call 200 POST /rpc/deviceUpdates.releases.add "${person[@]}" "${as_json[@]}" --data "@$work/release.json"
+release=$(json .id)
+call 409 POST /rpc/deviceUpdates.releases.add "${person[@]}" "${as_json[@]}" --data "@$work/release.json"
+call 200 POST /rpc/deviceUpdates.rollouts.start "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$release" '{releaseId: $id}')"
+equal "the rollout" '["Running",1,10,3]' "$(jq -c '[.state, .options.first, .options.atOnce, .options.stopAfter]' "$work/body")"
+call 200 POST /devices "${person[@]}" "${as_json[@]}" --data '{"name":"East 2"}'
+code=$(json .code)
+VALVE_KEY=$DeviceUpdates__PublicKey "$binary" device "$base/device" "$code" "$work/east.json" >"$work/east.log" 2>&1 &
+device_pid=$!
+pids+=("$device_pid")
+for _ in $(seq 1 100); do kill -0 "$device_pid" 2>/dev/null || break; sleep 0.1; done
+grep -q "installs 3.1.0" "$work/east.log" || fail "the update: $(cat "$work/east.log")"
+cmp "$work/valve.bin" "$work/east.json.image" || fail "the installed image is another one"
+VALVE_VERSION=3.1.0 "$binary" device "$base/device" "$code" "$work/east.json" >"$work/east.log" 2>&1 &
+pids+=($!)
+for _ in $(seq 1 100); do
+  call 200 POST /rpc/deviceUpdates.rollouts.list "${person[@]}" "${as_json[@]}" --data '{}'
+  [[ $(json '.items[0].progress.updated') == 1 ]] && break
+  sleep 0.1
+done
+equal "the updated devices" '[0,1,0]' "$(jq -c '.items[0].progress | [.updating, .updated, .failed]' "$work/body")"
+
+# A durable object: its calls and its state, one object per key, and the alarm that a job of the job store wakes it with.
+call 404 GET /reminders/tea "${person[@]}"
+call 200 POST /reminders "${person[@]}" "${as_json[@]}" --data '{"id":"coffee","milliseconds":3600000}'
+for expected in 1 2; do
+  call 200 POST /reminders "${person[@]}" "${as_json[@]}" --data '{"id":"tea","milliseconds":500}'
+  equal "how often the reminder was set" "$expected" "$(cat "$work/body")"
+done
+for _ in $(seq 1 100); do
+  call 200 GET /reminders/tea "${person[@]}"
+  [[ $(json .rung) == true ]] && break
+  sleep 0.2
+done
+equal "the reminder that rang" '{"set":2,"rung":true}' "$(jq -c . "$work/body")"
+call 200 GET /reminders/coffee "${person[@]}"
+equal "the other reminder" '{"set":1,"rung":false}' "$(jq -c . "$work/body")"
 
 # A staged upload in three parts, 5 MiB in all and so several content rows, completed with the SHA-256 of the whole; then
 # the package's download endpoint, whole, in part and with HEAD.

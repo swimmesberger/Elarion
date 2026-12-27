@@ -9,8 +9,7 @@ public static class DevicesServiceCollectionExtensions {
     /// <summary>
     /// Registers <see cref="IDevices"/>, <see cref="IDeviceCredentials"/> and <see cref="HmacChallengeVerifier"/> with the
     /// devices in memory: for tests and single-node demos, because the devices are gone with the process and a call is
-    /// not part of the caller's unit of work. An application registers <c>AddElarionPostgreSqlDevices()</c> from
-    /// <c>Elarion.Devices.PostgreSql</c>.
+    /// not part of the caller's unit of work. An application registers <c>AddElarionPostgreSqlDevices()</c>.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="configure">Changes the options; a repeated call changes the same ones.</param>
@@ -21,6 +20,11 @@ public static class DevicesServiceCollectionExtensions {
         services.AddSingleton<InMemoryDeviceStore>();
         services.AddSingleton<IDeviceStore>(static provider => provider.GetRequiredService<InMemoryDeviceStore>());
         services.AddSingleton<IDeviceCredentialStore>(
+            static provider => provider.GetRequiredService<InMemoryDeviceStore>());
+        services.AddSingleton<InMemoryDeviceOpenWorkStore>();
+        services.AddSingleton<IDeviceOpenWorkStore>(static provider => provider.GetRequiredService<InMemoryDeviceOpenWorkStore>());
+        services.AddSingleton<IDeviceLinkStore>(static provider => provider.GetRequiredService<InMemoryDeviceOpenWorkStore>());
+        services.AddSingleton<IDevicePresenceStore>(
             static provider => provider.GetRequiredService<InMemoryDeviceStore>());
         return services;
     }

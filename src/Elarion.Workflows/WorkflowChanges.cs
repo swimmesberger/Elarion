@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Elarion.Abstractions.Workflows;
+using Elarion.ClientEventFeeds;
 using Elarion.Jobs;
 using Elarion.Sql;
 using Elarion.Workflows.Operations;

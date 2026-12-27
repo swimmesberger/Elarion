@@ -12,7 +12,7 @@ namespace Elarion.Generators;
 /// implementing <c>IClientEvent</c>, groups it under its owning <c>[AppModule]</c> by longest-prefix
 /// namespace match, infers the topic name <c>{module}.{name}</c> (camel-cased, a trailing <c>Event</c>
 /// suffix stripped; <c>[ClientEvent("name")]</c> overrides the full name), reads the contract's
-/// <c>[RequirePermission]</c>/<c>[RequireRole]</c> attributes as subscribe-time requirements (plus
+/// <c>[RequirePermission]</c>/<c>[RequireRole]</c>/<c>[RequirePolicy]</c> attributes as subscribe-time requirements (plus
 /// <c>[AllowAnyResource]</c> as the routing-key declaration for the resource segment, <c>[PerTenant]</c> as the
 /// cut per tenant, and <c>[SubscriptionObserver&lt;T&gt;]</c> as the producer-side lifecycle hook), and emits
 /// <c>Add{Module}ClientEvents(this IServiceCollection)</c> — wired into the module's
@@ -24,6 +24,9 @@ namespace Elarion.Generators;
 public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
     private const string ClientEventInterfaceMetadataName = "Elarion.Abstractions.ClientEvents.IClientEvent";
     private const string ClientEventAttributeMetadataName = "Elarion.Abstractions.ClientEvents.ClientEventAttribute";
+
+    private const string RequirePolicyAttributeMetadataName =
+        "Elarion.Abstractions.Authorization.RequirePolicyAttribute";
 
     private const string RequirePermissionAttributeMetadataName =
         "Elarion.Abstractions.Authorization.RequirePermissionAttribute";
@@ -83,6 +86,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         EquatableArray<PermissionRequirement> Permissions,
         bool HasUnreadablePermission,
         EquatableArray<string> Roles,
+        EquatableArray<string> Policies,
         bool AllowAnyResource,
         bool PerTenant,
         string? ObserverFqn,
@@ -143,9 +147,11 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         var permissions = ImmutableArray.CreateBuilder<PermissionRequirement>();
         var hasUnreadablePermission = false;
         var roles = ImmutableArray.CreateBuilder<string>();
+        var policies = ImmutableArray.CreateBuilder<string>();
         var overrideAttribute = compilation.GetTypeByMetadataName(ClientEventAttributeMetadataName);
         var permissionAttribute = compilation.GetTypeByMetadataName(RequirePermissionAttributeMetadataName);
         var roleAttribute = compilation.GetTypeByMetadataName(RequireRoleAttributeMetadataName);
+        var policyAttribute = compilation.GetTypeByMetadataName(RequirePolicyAttributeMetadataName);
         var allowAnyResourceAttribute = compilation.GetTypeByMetadataName(AllowAnyResourceAttributeMetadataName);
         var perTenantAttribute = compilation.GetTypeByMetadataName(PerTenantAttributeMetadataName);
         var observerAttribute = compilation.GetTypeByMetadataName(SubscriptionObserverAttributeMetadataName);
@@ -170,6 +176,11 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
                      attribute.ConstructorArguments.Length >= 1 &&
                      attribute.ConstructorArguments[0].Value is string role) {
                 roles.Add(role);
+            }
+            else if (SymbolEqualityComparer.Default.Equals(attributeClass, policyAttribute) &&
+                     attribute.ConstructorArguments.Length >= 1 &&
+                     attribute.ConstructorArguments[0].Value is string policy) {
+                policies.Add(policy);
             }
             else if (SymbolEqualityComparer.Default.Equals(attributeClass, allowAnyResourceAttribute)) {
                 allowAnyResource = true;
@@ -199,6 +210,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             permissions.ToImmutable(),
             hasUnreadablePermission,
             roles.ToImmutable(),
+            policies.ToImmutable(),
             allowAnyResource,
             perTenant,
             observerFqn,
@@ -313,7 +325,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
 
             foreach (var (fqn, topic, clientEvent) in kvp.Value.OrderBy(static x => x.Topic, StringComparer.Ordinal)) {
                 var topicLiteral = SymbolDisplay.FormatLiteral(topic, true);
-                if (clientEvent.Permissions.Count == 0 && clientEvent.Roles.Count == 0 &&
+                if (clientEvent.Permissions.Count == 0 && clientEvent.Roles.Count == 0 && clientEvent.Policies.Count == 0 &&
                     !clientEvent.AllowAnyResource && !clientEvent.PerTenant && clientEvent.ObserverFqn is null) {
                     sb.AppendLine($"            events.AddTopic<{fqn}>({topicLiteral});");
                     continue;
@@ -330,6 +342,9 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
                 foreach (var role in clientEvent.Roles)
                     requirementLines.Add(
                         $"                .RequireRole({SymbolDisplay.FormatLiteral(role, true)})");
+                foreach (var policy in clientEvent.Policies)
+                    requirementLines.Add(
+                        $"                .RequirePolicy({SymbolDisplay.FormatLiteral(policy, true)})");
                 if (clientEvent.AllowAnyResource) requirementLines.Add("                .AllowAnyResource()");
                 if (clientEvent.PerTenant) requirementLines.Add("                .PerTenant()");
                 if (clientEvent.ObserverFqn is not null) {

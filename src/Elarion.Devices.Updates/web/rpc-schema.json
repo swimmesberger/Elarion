@@ -1,0 +1,1278 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Elarion operation schema",
+  "prefix": "/rpc",
+  "module": "DeviceUpdates",
+  "methods": {
+    "deviceUpdates.releases.add": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "manifest": {
+            "type": "string",
+            "description": "The text of the manifest the build signed, unchanged."
+          },
+          "signature": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "description": "The signature of the manifest: ECDSA over P-256 with SHA-256 in DER, as base64."
+          },
+          "image": {
+            "type": "object",
+            "x-elarion-file": true,
+            "description": "The image, at most 8 MB.",
+            "properties": {
+              "contentType": {
+                "type": "string"
+              },
+              "fileName": {
+                "type": "string"
+              },
+              "data": {
+                "type": "string",
+                "format": "byte"
+              }
+            },
+            "required": [
+              "contentType",
+              "data"
+            ]
+          }
+        },
+        "required": [
+          "manifest",
+          "signature",
+          "image"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "size": {
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "version",
+          "number",
+          "models",
+          "size",
+          "sha256",
+          "createdAt"
+        ]
+      },
+      "module": "DeviceUpdates",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "device_update.application_wide": {
+          "kind": "forbidden"
+        },
+        "device_update.release_exists": {
+          "kind": "conflict"
+        },
+        "device_update.release_invalid": {
+          "kind": "validation"
+        },
+        "device_update.signature_invalid": {
+          "kind": "validation"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "deviceUpdates.releases.add"
+        ],
+        "serverChecks": true
+      }
+    },
+    "deviceUpdates.releases.delete": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The release\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "module": "DeviceUpdates",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "device_update.application_wide": {
+          "kind": "forbidden"
+        },
+        "device_update.release_not_found": {
+          "kind": "not_found"
+        },
+        "device_update.rollout_running": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "deviceUpdates.releases.delete"
+        ],
+        "serverChecks": true
+      },
+      "resources": [
+        "deviceUpdates.releases",
+        "deviceUpdates.rollouts"
+      ]
+    },
+    "deviceUpdates.releases.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The kind of device; every one when omitted."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": "integer"
+                },
+                "models": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "size": {
+                  "type": "integer"
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "version",
+                "number",
+                "models",
+                "size",
+                "sha256",
+                "createdAt"
+              ]
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "module": "DeviceUpdates",
+      "errors": {
+        "device_update.application_wide": {
+          "kind": "forbidden"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "deviceUpdates.releases.list"
+        ],
+        "serverChecks": true
+      },
+      "readOnly": true
+    },
+    "deviceUpdates.rollouts.failures": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The rollout\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "deviceId": {
+                  "type": "string"
+                },
+                "deviceName": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "deviceId",
+                "deviceName",
+                "error",
+                "at"
+              ]
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "module": "DeviceUpdates",
+      "errors": {
+        "device_update.application_wide": {
+          "kind": "forbidden"
+        },
+        "device_update.rollout_not_found": {
+          "kind": "not_found"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "deviceUpdates.rollouts.failures"
+        ],
+        "serverChecks": true
+      },
+      "readOnly": true
+    },
+    "deviceUpdates.rollouts.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The kind of device; every one when omitted."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "release": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "size": {
+                      "type": "integer"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind",
+                    "version",
+                    "number",
+                    "models",
+                    "size",
+                    "sha256",
+                    "createdAt"
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "Running",
+                    "Stopped",
+                    "Failed"
+                  ]
+                },
+                "options": {
+                  "type": "object",
+                  "properties": {
+                    "first": {
+                      "type": "integer"
+                    },
+                    "firstDevices": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "atOnce": {
+                      "type": "integer"
+                    },
+                    "stopAfter": {
+                      "type": "integer"
+                    },
+                    "window": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "from": {
+                          "type": "string",
+                          "format": "time"
+                        },
+                        "to": {
+                          "type": "string",
+                          "format": "time"
+                        },
+                        "timeZone": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to",
+                        "timeZone"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "first",
+                    "firstDevices",
+                    "atOnce",
+                    "stopAfter"
+                  ]
+                },
+                "progress": {
+                  "type": "object",
+                  "properties": {
+                    "updating": {
+                      "type": "integer"
+                    },
+                    "updated": {
+                      "type": "integer"
+                    },
+                    "failed": {
+                      "type": "integer"
+                    },
+                    "others": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "updating",
+                    "updated",
+                    "failed",
+                    "others"
+                  ]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "changedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "id",
+                "release",
+                "state",
+                "options",
+                "progress",
+                "createdAt",
+                "changedAt"
+              ]
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "module": "DeviceUpdates",
+      "errors": {
+        "device_update.application_wide": {
+          "kind": "forbidden"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "deviceUpdates.rollouts.list"
+        ],
+        "serverChecks": true
+      },
+      "readOnly": true
+    },
+    "deviceUpdates.rollouts.resume": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The rollout\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "release": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "number": {
+                "type": "integer"
+              },
+              "models": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "size": {
+                "type": "integer"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "version",
+              "number",
+              "models",
+              "size",
+              "sha256",
+              "createdAt"
+            ]
+          },
+          "state": {
+            "enum": [
+              "Running",
+              "Stopped",
+              "Failed"
+            ]
+          },
+          "options": {
+            "type": "object",
+            "properties": {
+              "first": {
+                "type": "integer"
+              },
+              "firstDevices": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "atOnce": {
+                "type": "integer"
+              },
+              "stopAfter": {
+                "type": "integer"
+              },
+              "window": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "format": "time"
+                  },
+                  "to": {
+                    "type": "string",
+                    "format": "time"
+                  },
+                  "timeZone": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to",
+                  "timeZone"
+                ]
+              }
+            },
+            "required": [
+              "first",
+              "firstDevices",
+              "atOnce",
+              "stopAfter"
+            ]
+          },
+          "progress": {
+            "type": "object",
+            "properties": {
+              "updating": {
+                "type": "integer"
+              },
+              "updated": {
+                "type": "integer"
+              },
+              "failed": {
+                "type": "integer"
+              },
+              "others": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "updating",
+              "updated",
+              "failed",
+              "others"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "changedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "release",
+          "state",
+          "options",
+          "progress",
+          "createdAt",
+          "changedAt"
+        ]
+      },
+      "module": "DeviceUpdates",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "device_update.application_wide": {
+          "kind": "forbidden"
+        },
+        "device_update.rollout_not_found": {
+          "kind": "not_found"
+        },
+        "device_update.rollout_running": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "deviceUpdates.rollouts.resume"
+        ],
+        "serverChecks": true
+      }
+    },
+    "deviceUpdates.rollouts.start": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "releaseId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of the release."
+          },
+          "options": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "first": {
+                "type": "integer"
+              },
+              "firstDevices": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "atOnce": {
+                "type": "integer"
+              },
+              "stopAfter": {
+                "type": "integer"
+              },
+              "window": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "format": "time"
+                  },
+                  "to": {
+                    "type": "string",
+                    "format": "time"
+                  },
+                  "timeZone": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to",
+                  "timeZone"
+                ]
+              }
+            },
+            "description": "How the release goes to the devices: one device first and then ten at once, unless set."
+          }
+        },
+        "required": [
+          "releaseId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "release": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "number": {
+                "type": "integer"
+              },
+              "models": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "size": {
+                "type": "integer"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "version",
+              "number",
+              "models",
+              "size",
+              "sha256",
+              "createdAt"
+            ]
+          },
+          "state": {
+            "enum": [
+              "Running",
+              "Stopped",
+              "Failed"
+            ]
+          },
+          "options": {
+            "type": "object",
+            "properties": {
+              "first": {
+                "type": "integer"
+              },
+              "firstDevices": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "atOnce": {
+                "type": "integer"
+              },
+              "stopAfter": {
+                "type": "integer"
+              },
+              "window": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "format": "time"
+                  },
+                  "to": {
+                    "type": "string",
+                    "format": "time"
+                  },
+                  "timeZone": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to",
+                  "timeZone"
+                ]
+              }
+            },
+            "required": [
+              "first",
+              "firstDevices",
+              "atOnce",
+              "stopAfter"
+            ]
+          },
+          "progress": {
+            "type": "object",
+            "properties": {
+              "updating": {
+                "type": "integer"
+              },
+              "updated": {
+                "type": "integer"
+              },
+              "failed": {
+                "type": "integer"
+              },
+              "others": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "updating",
+              "updated",
+              "failed",
+              "others"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "changedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "release",
+          "state",
+          "options",
+          "progress",
+          "createdAt",
+          "changedAt"
+        ]
+      },
+      "module": "DeviceUpdates",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "device_update.application_wide": {
+          "kind": "forbidden"
+        },
+        "device_update.release_not_found": {
+          "kind": "not_found"
+        },
+        "device_update.rollout_invalid": {
+          "kind": "validation"
+        },
+        "device_update.rollout_running": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "deviceUpdates.rollouts.start"
+        ],
+        "serverChecks": true
+      }
+    },
+    "deviceUpdates.rollouts.stop": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The rollout\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "release": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "number": {
+                "type": "integer"
+              },
+              "models": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "size": {
+                "type": "integer"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "version",
+              "number",
+              "models",
+              "size",
+              "sha256",
+              "createdAt"
+            ]
+          },
+          "state": {
+            "enum": [
+              "Running",
+              "Stopped",
+              "Failed"
+            ]
+          },
+          "options": {
+            "type": "object",
+            "properties": {
+              "first": {
+                "type": "integer"
+              },
+              "firstDevices": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "atOnce": {
+                "type": "integer"
+              },
+              "stopAfter": {
+                "type": "integer"
+              },
+              "window": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "format": "time"
+                  },
+                  "to": {
+                    "type": "string",
+                    "format": "time"
+                  },
+                  "timeZone": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to",
+                  "timeZone"
+                ]
+              }
+            },
+            "required": [
+              "first",
+              "firstDevices",
+              "atOnce",
+              "stopAfter"
+            ]
+          },
+          "progress": {
+            "type": "object",
+            "properties": {
+              "updating": {
+                "type": "integer"
+              },
+              "updated": {
+                "type": "integer"
+              },
+              "failed": {
+                "type": "integer"
+              },
+              "others": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "updating",
+              "updated",
+              "failed",
+              "others"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "changedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "release",
+          "state",
+          "options",
+          "progress",
+          "createdAt",
+          "changedAt"
+        ]
+      },
+      "module": "DeviceUpdates",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "device_update.application_wide": {
+          "kind": "forbidden"
+        },
+        "device_update.rollout_not_found": {
+          "kind": "not_found"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "deviceUpdates.rollouts.stop"
+        ],
+        "serverChecks": true
+      }
+    }
+  },
+  "capabilities": {
+    "modules": {
+      "DeviceUpdates": {
+        "features": []
+      }
+    },
+    "permissions": [
+      {
+        "permission": "deviceUpdates.releases.add",
+        "resource": "deviceUpdates.releases",
+        "verb": "add"
+      },
+      {
+        "permission": "deviceUpdates.releases.delete",
+        "resource": "deviceUpdates.releases",
+        "verb": "delete"
+      },
+      {
+        "permission": "deviceUpdates.releases.list",
+        "resource": "deviceUpdates.releases",
+        "verb": "list"
+      },
+      {
+        "permission": "deviceUpdates.rollouts.failures",
+        "resource": "deviceUpdates.rollouts",
+        "verb": "failures"
+      },
+      {
+        "permission": "deviceUpdates.rollouts.list",
+        "resource": "deviceUpdates.rollouts",
+        "verb": "list"
+      },
+      {
+        "permission": "deviceUpdates.rollouts.resume",
+        "resource": "deviceUpdates.rollouts",
+        "verb": "resume"
+      },
+      {
+        "permission": "deviceUpdates.rollouts.start",
+        "resource": "deviceUpdates.rollouts",
+        "verb": "start"
+      },
+      {
+        "permission": "deviceUpdates.rollouts.stop",
+        "resource": "deviceUpdates.rollouts",
+        "verb": "stop"
+      }
+    ],
+    "permissionSets": [
+      {
+        "id": "deviceUpdates:operate",
+        "module": "DeviceUpdates",
+        "name": "operate",
+        "label": "Update devices",
+        "description": "Look at releases and rollouts, add and delete a release, and start, stop and resume a rollout.",
+        "permissions": [
+          "deviceUpdates.releases.add",
+          "deviceUpdates.releases.delete",
+          "deviceUpdates.releases.list",
+          "deviceUpdates.rollouts.failures",
+          "deviceUpdates.rollouts.list",
+          "deviceUpdates.rollouts.resume",
+          "deviceUpdates.rollouts.start",
+          "deviceUpdates.rollouts.stop"
+        ]
+      },
+      {
+        "id": "deviceUpdates:read",
+        "module": "DeviceUpdates",
+        "name": "read",
+        "label": "Look at device updates",
+        "description": "List the releases of device software, and the rollouts with their progress and failures. Changes nothing.",
+        "permissions": [
+          "deviceUpdates.releases.list",
+          "deviceUpdates.rollouts.failures",
+          "deviceUpdates.rollouts.list"
+        ]
+      }
+    ]
+  }
+}

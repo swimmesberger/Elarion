@@ -1,3 +1,7 @@
+using Elarion.Identity;
+using Elarion.MultiTenancy;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -16,19 +20,54 @@ internal static class DeviceRegistration {
         if (options is null) {
             options = new DeviceOptions();
             services.AddSingleton(options);
+            services.ConfigureElarionJson(static json => json.TypeInfoResolvers.Add(DevicesJsonContext.Default));
         }
 
         configure?.Invoke(options);
         options.Validate();
 
         services.TryAddSingleton(TimeProvider.System);
+        // The module's operations name the device they changed in the audit scope; the trail is the host's choice.
+        services.AddElarionAuditing();
+        // The JSON contracts a status is read and written with.
+        services.AddElarionJson();
         services.RemoveAll<IDevices>();
         services.AddScoped<IDevices, DeviceService>();
         services.RemoveAll<IDeviceCredentials>();
         services.AddSingleton<IDeviceCredentials, DeviceCredentialService>();
         services.RemoveAll<IDeviceStore>();
         services.RemoveAll<IDeviceCredentialStore>();
-        services.TryAddSingleton<HmacChallengeVerifier>();
+        services.RemoveAll<IDevicePresenceStore>();
+        services.RemoveAll<IDeviceOpenWorkStore>();
+        services.RemoveAll<IDeviceLinkStore>();
+        services.RemoveAll<IDeviceConfigurations>();
+        services.AddScoped<IDeviceConfigurations, DeviceConfigurationService>();
+        services.RemoveAll<IDeviceCommands>();
+        services.AddScoped<IDeviceCommands, DeviceCommandService>();
+        services.TryAddScoped<DeviceOpenWorkReader>();
+        AddDeclarations(services);
+        services.TryAddSingleton<DeviceLinkWakes>();
+        services.TryAddSingleton<DeviceLinks>();
+        services.TryAddSingleton<IDeviceLinks>(static provider => provider.GetRequiredService<DeviceLinks>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, DeviceLinks>(
+            static provider => provider.GetRequiredService<DeviceLinks>()));
+        services.TryAddSingleton<DeviceContacts>();
+        services.TryAddSingleton<DeviceChangeFeed>();
+        services.TryAddSingleton<HmacChallengeVerifier>(static provider => new HmacChallengeVerifier(
+            provider.GetRequiredService<IDeviceCredentials>(), provider.GetService<ClaimsCurrentUserOptions>(),
+            provider.GetService<TenantScopingOptions>()) {
+            Contacts = provider.GetRequiredService<DeviceContacts>()
+        });
+        services.TryAddSingleton<DevicePresenceService>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, DevicePresenceService>(
+            static provider => provider.GetRequiredService<DevicePresenceService>()));
+    }
+
+    /// <summary>What the application's modules declare: device kinds and commands. It needs no store.</summary>
+    public static void AddDeclarations(IServiceCollection services) {
+        services.TryAddSingleton<DeviceCommandCatalog>();
+        services.TryAddSingleton<DeviceKinds>(static provider => new DeviceKinds(
+            provider.GetServices<DeviceKindDescriptor>(), provider.GetService<IConfiguration>()));
     }
 
     /// <summary>The options an earlier call registered, or null.</summary>

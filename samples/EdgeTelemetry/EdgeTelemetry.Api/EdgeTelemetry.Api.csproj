@@ -30,11 +30,12 @@
     <ProjectReference Include="..\..\..\src\Elarion.Idempotency.PostgreSql\Elarion.Idempotency.PostgreSql.csproj"/>
   </ItemGroup>
 
-  <!-- Durable objects (spec 0074): DeviceSilence keeps each device's heartbeat and marks it silent with an alarm, a job of
-       the job store that comes with the package. The composition entry registers both on PostgreSQL; each ships its tables
-       as a migration stream of its own. -->
+  <!-- The devices: who they are, how they sign in and whether they are there, the protocol they speak, and the firmware an
+       operator rolls out to them. Their tables are migration streams of their own on the same database. -->
   <ItemGroup>
-    <ProjectReference Include="..\..\..\src\Elarion.DurableObjects\Elarion.DurableObjects.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Devices\Elarion.Devices.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Devices.AspNetCore\Elarion.Devices.AspNetCore.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Devices.Updates\Elarion.Devices.Updates.csproj"/>
   </ItemGroup>
 
   <!-- Readings as spreadsheets (ADR-0108): [SpreadsheetRecord] mappers export and import .xlsx without reflection, and

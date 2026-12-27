@@ -521,6 +521,15 @@ generator, ELDUR004 and ELDUR005 by an analyzer that reads the methods' bodies.
 | ELDUR004 | Error | A `[ReadsOnly]` method assigns the state or calls `Clear`, `SetAlarm` or `ClearAlarm`, itself or through a method of the same class that it calls. A `[ReadsOnly]` call saves nothing, so the change would be lost. | Remove `[ReadsOnly]`, or make the change in a method without it. |
 | ELDUR005 | Error | The object sets an alarm but does not implement `IDurableAlarm`, so nothing would run when it is due. | Implement `IDurableAlarm.OnAlarmAsync`, or do not set the alarm. |
 
+## ELDEV — Device kinds
+
+The declaration of a [device kind](/docs/capabilities/devices#declare-a-kind) (`Elarion.Devices`).
+
+| Id | Severity | Meaning | Fix |
+| --- | --- | --- | --- |
+| ELDEV001 | Error | A `[DeviceKind]` cannot be used: its name is not 1 to 64 lowercase letters, digits, `-` and `.` starting with a letter, or is used by another class of the project; its `OfflineAfter` is no duration or is outside one minute to 90 days; the class does not implement `IDeviceKind<TStatus>` exactly once; its `IConfiguredBy<TSource>` names a class that does not implement `IDeviceConfigurationSource<TConfiguration>` once or cannot be created; or it stands in no module, so nothing would register it. The message says which. | Change what the message names. |
+| ELDEV002 | Error | A `[DeviceCommand]` cannot be used: its name does not have the form of a kind's name, or another type of the project declares it for the same kind; `Expires` or `RunsFor` is no duration or is outside one second to 30 days; the type is abstract, generic or private, or does not implement `IDeviceCommand<TKind>` for exactly one class marked `[DeviceKind]`; or it stands in no module. The message says which. | Change what the message names. |
+
 ## ELCEV — Client events
 
 Generated client-event topic registration for `IClientEvent` contracts. See

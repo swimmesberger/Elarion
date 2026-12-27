@@ -4,7 +4,10 @@ using System.Security.Cryptography;
 namespace Elarion.Devices;
 
 /// <summary>The rules of <see cref="IDeviceCredentials"/>, over the rows of an <see cref="IDeviceCredentialStore"/>.</summary>
-internal sealed class DeviceCredentialService(IDeviceCredentialStore store, DeviceOptions options) : IDeviceCredentials {
+internal sealed class DeviceCredentialService(
+    IDeviceCredentialStore store,
+    DeviceOptions options,
+    DeviceContacts contacts) : IDeviceCredentials {
     /// <inheritdoc />
     public async ValueTask<DeviceTokenMatch?> VerifyTokenAsync(string deviceId, string token,
         CancellationToken cancellationToken = default) {
@@ -21,6 +24,7 @@ internal sealed class DeviceCredentialService(IDeviceCredentialStore store, Devi
         var blocked = device.State == DeviceState.Blocked;
         // The first use of the new token ends the old one; a blocked device did not get in, so it did not use it.
         if (isNext && !blocked) await store.PromoteTokenAsync(deviceId, hash, cancellationToken).ConfigureAwait(false);
+        if (!blocked) contacts.Heard(deviceId);
         return new DeviceTokenMatch { Device = device.ToIdentity(), IsBlocked = blocked };
     }
 

@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Elarion.Devices;
 using Elarion.Devices.PostgreSql;
 using Elarion.Devices.PostgreSql.Migrations;
+using Elarion.Devices.PostgreSql.WorkMigrations;
 using Elarion.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -38,13 +39,16 @@ public sealed class DeviceRegistrationTests {
         services.AddElarionPostgreSqlDevices();
 
         using var provider = services.BuildServiceProvider();
-        var stream = provider.GetServices<MigrationStream>().Should().ContainSingle().Subject;
-        stream.Name.Should().Be("Elarion.Devices");
+        var streams = provider.GetServices<MigrationStream>().ToArray();
+        streams.Select(static stream => stream.Name).Should().Equal("Elarion.Devices", "Elarion.Devices.Work");
+        streams[1].HistoryTableName.Should().Be("elarion_device_work_schema_history");
+        var stream = streams[0];
         stream.Schema.Should().BeNull();
         stream.HistoryTableName.Should().Be("elarion_devices_schema_history");
         provider.GetServices<ICodeMigration>().Select(static step => (step.GetType(), step.Version)).Should().Equal(
             (typeof(DeviceIdentityTablesMigration), "1"), (typeof(DeviceKeyProtectionMigration), "2"),
-            (typeof(DevicesTableMigration), "3"));
+            (typeof(DevicesTableMigration), "3"), (typeof(DeviceStatusTablesMigration), "4"),
+            (typeof(DeviceLinkNumberMigration), "5"), (typeof(DeviceWorkTablesMigration), "1"));
         services.Should().ContainSingle(static descriptor => descriptor.ImplementationType == typeof(DeviceKeyProtectionStart));
     }
 

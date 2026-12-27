@@ -5,6 +5,7 @@ using Elarion.Hosting;
 using Elarion.Testing;
 using Elarion.Testing.PostgreSql;
 using Elarion.Testing.Sql;
+using Elarion.Tests.Devices;
 using Npgsql;
 using Xunit;
 
@@ -17,11 +18,13 @@ namespace Elarion.Tests.Testing;
 [Trait("Category", "Integration")]
 public sealed class ElarionHostProcessTests : IDisposable {
     private readonly TestIdentityProxy _proxy = new();
+    private readonly DeviceBuild _build = new();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public void Dispose() {
         _proxy.Dispose();
+        _build.Dispose();
     }
 
     [Fact]
@@ -181,7 +184,8 @@ public sealed class ElarionHostProcessTests : IDisposable {
         return new ElarionHostProcessOptions {
             Executable = Published ?? Built,
             Settings = new Dictionary<string, string?>(_proxy.Settings) {
-                ["ConnectionStrings:Default"] = connectionString, ["AppPasswords:SecretPrefix"] = "test_"
+                ["ConnectionStrings:Default"] = connectionString, ["AppPasswords:SecretPrefix"] = "test_",
+                ["DeviceUpdates:PublicKey"] = _build.PublicKey
             }
         };
     }

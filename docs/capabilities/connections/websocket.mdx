@@ -149,7 +149,7 @@ costing the server more than it should:
 
 Turn on `KeepAliveTimeout` for devices. Without it the server learns of a cut power only when a send fails, which can take
 minutes. The connection ends at the latest one `KeepAliveInterval` and one `KeepAliveTimeout` after the device was gone,
-so set both:
+so set both. Without a `KeepAliveInterval` it is 30 seconds:
 
 ```csharp
 app.MapElarionConnectionSocket<GatewaySocketHandler>("/gateway/ws", o => {
@@ -160,6 +160,9 @@ app.MapElarionConnectionSocket<GatewaySocketHandler>("/gateway/ws", o => {
 ```
 
 WebSocket clients answer pings without code of their own as long as they read.
+
+It is also what keeps a silent [device](/docs/capabilities/devices#is-it-still-there) online: an answered ping proves that the
+device is there, and an open connection without pings does not.
 
 ## Closing and shutdown
 

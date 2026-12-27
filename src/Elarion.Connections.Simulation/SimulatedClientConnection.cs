@@ -43,6 +43,7 @@ public sealed class SimulatedClientConnection : IClientConnectionSink {
             ConnectedAt = DateTimeOffset.UtcNow,
             Metadata = metadata ?? ReadOnlyDictionary<string, string>.Empty
         });
+        LastHeardAt = Connection.ConnectedAt;
     }
 
     /// <inheritdoc />
@@ -50,6 +51,10 @@ public sealed class SimulatedClientConnection : IClientConnectionSink {
 
     /// <inheritdoc />
     public ClientConnection Connection => ConnectionState.Current;
+
+    /// <inheritdoc />
+    /// <remarks>The time the double was made, until a test sets another.</remarks>
+    public DateTimeOffset LastHeardAt { get; set; }
 
     /// <summary>Everything sent through the neutral sink, in order; completes when closed.</summary>
     public ChannelReader<SentMessage> Sent => _sent.Reader;

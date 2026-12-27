@@ -14,7 +14,8 @@ namespace Elarion.Generators;
 /// (<c>Result&lt;T&gt;</c> unwrapped), the request and item of each stream handler, every
 /// <c>IIntegrationEvent</c> and <c>IClientEvent</c> it declares, the state behind each <c>IActorState&lt;T&gt;</c> an
 /// actor of it takes, the state behind the <c>IDurableObjectContext&lt;TKey, TState&gt;</c> of each durable object of
-/// it, each <c>[SqlJson]</c> property of its <c>[SqlRecord]</c> types, and the value type of each
+/// it, the status and the configuration behind each <c>[DeviceKind]</c>, each <c>[DeviceCommand]</c> with its
+/// result, each <c>[SqlJson]</c> property of its <c>[SqlRecord]</c> types, and the value type of each
 /// <c>SettingDefinition&lt;T&gt;</c> its <c>[SettingDefinitions]</c> containers declare, which the settings manager
 /// stores as JSON. A job's saved state is a root too: the <c>T</c> of each <c>IJobContext.SaveAsync&lt;T&gt;</c> and
 /// <c>LoadAsync&lt;T&gt;</c> call written in the module (spec 0082). A call is in a method body, not a declaration, so
@@ -63,6 +64,8 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _signal1;
     private readonly INamedTypeSymbol? _durableObjectAttribute;
     private readonly INamedTypeSymbol? _durableContext2;
+    private readonly INamedTypeSymbol? _deviceKindAttribute;
+    private readonly INamedTypeSymbol? _deviceCommandAttribute;
     private readonly INamedTypeSymbol? _converter;
     private readonly bool _hasUnsafeAccessor;
     private readonly Dictionary<ITypeSymbol, TypeShape> _shapes = new(SymbolEqualityComparer.Default);
@@ -93,6 +96,9 @@ internal sealed class JsonMetadataPlanner {
         _durableObjectAttribute =
             compilation.GetTypeByMetadataName(DurableObjectRegistrationGenerator.DurableObjectAttributeMetadataName);
         _durableContext2 = compilation.GetTypeByMetadataName(DurableObjectRegistrationGenerator.ContextMetadataName);
+        _deviceKindAttribute = compilation.GetTypeByMetadataName(DeviceKindGenerator.DeviceKindAttributeMetadataName);
+        _deviceCommandAttribute =
+            compilation.GetTypeByMetadataName(DeviceCommandGenerator.DeviceCommandAttributeMetadataName);
         _converter = compilation.GetTypeByMetadataName("System.Text.Json.Serialization.JsonConverter");
         _hasUnsafeAccessor =
             compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.UnsafeAccessorAttribute") is not null;
@@ -190,6 +196,23 @@ internal sealed class JsonMetadataPlanner {
                         if (member is IFieldSymbol { IsStatic: true, Type: INamedTypeSymbol { TypeArguments.Length: 1 } signal } field
                             && Is(signal.OriginalDefinition, _signal1))
                             yield return new Root(signal.TypeArguments[0], "signal value", field, true);
+            }
+
+            // What a device of the kind reports is stored as JSON (spec 0120), so it is checked like the state of an actor.
+            if (_deviceKindAttribute is not null && HasAttribute(type, _deviceKindAttribute))
+                foreach (var contract in type.AllInterfaces)
+                    if (DeviceKindGenerator.IsKindInterface(contract))
+                        yield return new Root(contract.TypeArguments[0], "device status", type, true);
+                    else if (DeviceKindGenerator.IsConfiguredBy(contract)
+                             && DeviceKindGenerator.ConfigurationOf(contract) is { } configuration)
+                        yield return new Root(configuration, "device configuration", type, true);
+
+            // Its arguments are stored and sent as JSON, and its result is read from it (spec 0121).
+            if (_deviceCommandAttribute is not null && HasAttribute(type, _deviceCommandAttribute)) {
+                yield return new Root(type, "device command", type, true);
+                foreach (var contract in type.AllInterfaces)
+                    if (DeviceCommandGenerator.IsCommandInterface(contract, 2))
+                        yield return new Root(contract.TypeArguments[1], "device command result", type, true);
             }
 
             foreach (var constructor in type.InstanceConstructors)

@@ -1,0 +1,155 @@
+{
+  "protocol": "elarion.device.v1",
+  "about": "What a device and a server say to each other, message by message. An implementation of either side plays the other one from this file. In a text, <code>, <token>, <device>, <command>, <release> and <time> stand for a pairing code, a token, a device id, a command id, the id of a release and a number of Unix milliseconds; <text> is a sentence for people. A step with \"when\" is something that happens on the server; \"break\" is the end of the link, and the device opens a new one. Fields may come in any order, and a message may hold fields that are not named here.",
+  "vectors": [
+    {
+      "name": "pair, with a token the device made",
+      "way": "post",
+      "anonymous": true,
+      "steps": [
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 1, "method": "devices.pair", "params": { "code": "<code>", "token": "<token>", "hardwareId": "240ac4c0ffee" } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": { "deviceId": "<device>" } } }
+      ]
+    },
+    {
+      "name": "pair with a wrong code",
+      "way": "post",
+      "anonymous": true,
+      "steps": [
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 1, "method": "devices.pair", "params": { "code": "0000-0000" } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "error": { "code": -32001, "message": "<text>", "data": { "code": "device.code_invalid" } } } }
+      ]
+    },
+    {
+      "name": "say hello on a link and get the configuration",
+      "way": "link",
+      "steps": [
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 1, "method": "devices.hello", "params": { "softwareVersion": "1.4.2", "hardwareModel": "valve-r3", "uptimeSeconds": 4, "restartReason": "power-on" } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": { "time": "<time>", "reportSeconds": 300, "reconnectSeconds": 30, "maxMessageBytes": 65536 } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "method": "device.configure", "params": { "version": 1, "content": { "text": "on" } } } },
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 2, "method": "devices.report", "params": { "configuration": { "version": 1 } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "result": { "time": "<time>", "droppedEntries": 0 } } }
+      ]
+    },
+    {
+      "name": "a configuration that changes, and one that cannot be applied",
+      "way": "link",
+      "steps": [
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 1, "method": "devices.hello", "params": { "configuration": { "version": 1 } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": { "time": "<time>", "reportSeconds": 300, "reconnectSeconds": 30, "maxMessageBytes": 65536 } } },
+        { "when": "configuration", "text": "off" },
+        { "from": "server", "message": { "jsonrpc": "2.0", "method": "device.configure", "params": { "version": 2, "content": { "text": "off" } } } },
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 2, "method": "devices.report", "params": { "configuration": { "version": 2, "error": "pin 9 is in use" } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "result": { "time": "<time>", "droppedEntries": 0 } } }
+      ]
+    },
+    {
+      "name": "run a command that takes a while",
+      "way": "link",
+      "steps": [
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 1, "method": "devices.hello", "params": { "configuration": { "version": 1 } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": { "time": "<time>", "reportSeconds": 300, "reconnectSeconds": 30, "maxMessageBytes": 65536 } } },
+        { "when": "command", "name": "open", "arguments": { "percent": 40 } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "method": "device.command", "params": { "id": "<command>", "name": "open", "arguments": { "percent": 40 }, "expiresInSeconds": 120, "runsForSeconds": 600 } } },
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 2, "method": "devices.report", "params": { "command": { "id": "<command>", "state": "running" } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "result": { "time": "<time>", "droppedEntries": 0 } } },
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 3, "method": "devices.report", "params": { "command": { "id": "<command>", "state": "succeeded", "result": { "percent": 39 } } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 3, "result": { "time": "<time>", "droppedEntries": 0 } } }
+      ]
+    },
+    {
+      "name": "a command that arrives again after the link broke",
+      "way": "link",
+      "steps": [
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 1, "method": "devices.hello", "params": { "configuration": { "version": 1 } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": { "time": "<time>", "reportSeconds": 300, "reconnectSeconds": 30, "maxMessageBytes": 65536 } } },
+        { "when": "command", "name": "open", "arguments": { "percent": 40 } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "method": "device.command", "params": { "id": "<command>", "name": "open", "arguments": { "percent": 40 }, "expiresInSeconds": 120, "runsForSeconds": 600 } } },
+        { "when": "break" },
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 1, "method": "devices.hello", "params": { "configuration": { "version": 1 } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": { "time": "<time>", "reportSeconds": 300, "reconnectSeconds": 30, "maxMessageBytes": 65536 } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "method": "device.command", "params": { "id": "<command>", "name": "open", "arguments": { "percent": 40 }, "expiresInSeconds": 120, "runsForSeconds": 600 } } },
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 2, "method": "devices.report", "params": { "command": { "id": "<command>", "state": "running" } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "result": { "time": "<time>", "droppedEntries": 0 } } },
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 3, "method": "devices.report", "params": { "command": { "id": "<command>", "state": "succeeded", "result": { "percent": 39 } } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 3, "result": { "time": "<time>", "droppedEntries": 0 } } }
+      ]
+    },
+    {
+      "name": "a command that fails",
+      "way": "link",
+      "steps": [
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 1, "method": "devices.hello", "params": { "configuration": { "version": 1 } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": { "time": "<time>", "reportSeconds": 300, "reconnectSeconds": 30, "maxMessageBytes": 65536 } } },
+        { "when": "command", "name": "open", "arguments": { "percent": 100 } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "method": "device.command", "params": { "id": "<command>", "name": "open", "arguments": { "percent": 100 }, "expiresInSeconds": 120, "runsForSeconds": 600 } } },
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 2, "method": "devices.report", "params": { "command": { "id": "<command>", "state": "failed", "error": "stuck" } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "result": { "time": "<time>", "droppedEntries": 0 } } }
+      ]
+    },
+    {
+      "name": "a device that sleeps asks by POST",
+      "way": "post",
+      "steps": [
+        { "when": "command", "name": "blink", "arguments": {} },
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 1, "method": "devices.hello", "params": { "softwareVersion": "1.4.2", "uptimeSeconds": 1, "restartReason": "deep-sleep", "status": { "level": 81 } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": { "time": "<time>", "reportSeconds": 300, "reconnectSeconds": 30, "maxMessageBytes": 65536, "configuration": { "version": 1, "content": { "text": "on" } }, "command": { "id": "<command>", "name": "blink", "arguments": {}, "expiresInSeconds": 120, "runsForSeconds": 600 } } } },
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 2, "method": "devices.report", "params": { "configuration": { "version": 1 }, "command": { "id": "<command>", "state": "succeeded" } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "result": { "time": "<time>", "droppedEntries": 0 } } }
+      ]
+    },
+    {
+      "name": "a release that is signed with a key the device does not have",
+      "way": "post",
+      "steps": [
+        { "when": "update", "arguments": { "manifest": "{\"format\":\"elarion.device.release.v1\",\"kind\":\"greenhouse.valve\",\"version\":\"1.5.0\",\"number\":15,\"models\":[\"valve-r3\"],\"size\":1024,\"sha256\":\"785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9\"}", "signature": "MEYCIQC2lTm+/5FrHkr2R4zl4z9D65QSlOANGkg0pgs0veE/LQIhAORP0euIDrZ4r0Y9byaqatGZjW5kRYIpwAk2FmM0fVfW" } },
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 1, "method": "devices.hello", "params": { "softwareVersion": "1.4.2", "hardwareModel": "valve-r3", "configuration": { "version": 1 } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": { "time": "<time>", "reportSeconds": 300, "reconnectSeconds": 30, "maxMessageBytes": 65536, "update": { "id": "<release>", "manifest": "{\"format\":\"elarion.device.release.v1\",\"kind\":\"greenhouse.valve\",\"version\":\"1.5.0\",\"number\":15,\"models\":[\"valve-r3\"],\"size\":1024,\"sha256\":\"785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9\"}", "signature": "MEYCIQC2lTm+/5FrHkr2R4zl4z9D65QSlOANGkg0pgs0veE/LQIhAORP0euIDrZ4r0Y9byaqatGZjW5kRYIpwAk2FmM0fVfW" } } } },
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 2, "method": "devices.report", "params": { "update": { "id": "<release>", "error": "<text>" } } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "result": { "time": "<time>", "droppedEntries": 0 } } }
+      ]
+    },
+    {
+      "name": "report a status and what happened, again after a lost answer",
+      "way": "link",
+      "steps": [
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 1, "method": "devices.report", "params": { "status": { "level": 12 }, "entries": [ { "kind": "valve.stuck", "message": "at 40 %", "data": { "attempts": 3 }, "at": 1785000000000, "key": "4711" } ] } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": { "time": "<time>", "droppedEntries": 0 } } },
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 2, "method": "devices.report", "params": { "status": { "level": 12 }, "entries": [ { "kind": "valve.stuck", "message": "at 40 %", "data": { "attempts": 3 }, "at": 1785000000000, "key": "4711" } ] } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "result": { "time": "<time>", "droppedEntries": 0 } } }
+      ]
+    },
+    {
+      "name": "replace the token",
+      "way": "post",
+      "steps": [
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 1, "method": "devices.replaceToken", "params": { "token": "<token>" } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": { "deviceId": "<device>" } } }
+      ]
+    },
+    {
+      "name": "fields the server does not know are ignored",
+      "way": "link",
+      "steps": [
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": 1, "method": "devices.report", "trace": "a", "params": { "softwareVersion": "2.0.0", "moonPhase": "full" } } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": { "time": "<time>", "droppedEntries": 0 } } }
+      ]
+    },
+    {
+      "name": "a method that does not exist",
+      "way": "link",
+      "steps": [
+        { "from": "device", "message": { "jsonrpc": "2.0", "id": "a-1", "method": "greenhouse.unknown", "params": {} } },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": "a-1", "error": { "code": -32601, "message": "<text>", "data": { "code": "method_not_found" } } } }
+      ]
+    },
+    {
+      "name": "a batch is refused",
+      "way": "link",
+      "steps": [
+        { "from": "device", "message": [ { "jsonrpc": "2.0", "id": 1, "method": "devices.report", "params": {} } ] },
+        { "from": "server", "message": { "jsonrpc": "2.0", "id": null, "error": { "code": -32600, "message": "<text>", "data": { "code": "invalid_request" } } } }
+      ]
+    }
+  ]
+}

@@ -11,6 +11,9 @@ using Elarion.Devices.AspNetCore;
 // with; blobs live in PostgreSQL. The script sets everything it configures (the ConnectionStrings, ProxyIdentity and
 // AppPasswords sections) through the environment.
 
+// The same binary is a device of the host, so that both ends of a link run without a JIT compiler.
+if (args is ["device", var address, var code, var memory]) return await SimulatedValve.RunAsync(new Uri(address), code, memory);
+
 var builder = WebApplication.CreateSlimBuilder(args);
 
 builder.Services.AddElarionMigrations();
@@ -22,10 +25,12 @@ builder.Services.AddElarionProxyIdentitySessionSection();
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("Default"))
     .UseAuthorization(grants => grants.GrantAll("member").GrantAll("robot")
-        .Grant("device:greenhouse.valve", ElarionPermissions.Accounts.WhoAmI)));
+        .Grant("device:greenhouse.valve", ElarionPermissions.Accounts.WhoAmI, ElarionPermissions.Accounts.ReportDevice, ElarionPermissions.Accounts.AskDevice)));
 
 builder.Services.AddElarionPostgreSqlAppPasswords(builder.Configuration.GetSection(AppPasswordOptions.SectionName));
 builder.Services.AddElarionPostgreSqlDevices();
+builder.Services.AddElarionDeviceUpdates(options =>
+    options.PublicKeys.Add(builder.Configuration["DeviceUpdates:PublicKey"] ?? throw new InvalidOperationException("Set DeviceUpdates:PublicKey.")));
 // The default scheme is the devices'; another bearer token is an API token, and a request without one is the proxy's.
 builder.Services.AddAuthentication(DeviceAuthenticationDefaults.AuthenticationScheme)
     .AddElarionDevices(static options =>
@@ -53,13 +58,16 @@ var app = builder.Build();
 
 app.MapElarionHealth();
 
+app.UseWebSockets();
 app.UseAuthentication();
 app.UseElarion();
 app.UseAuthorization();
 
 app.MapElarion().RequireAuthorization();
+app.MapElarionClientEvents().RequireAuthorization();
 app.MapElarionBlobUploads().RequireAuthorization();
 app.MapElarionBlobDownloads().RequireAuthorization();
+app.MapElarionDeviceProtocol("/device");
 StagedUploadEndpoints.Map(app);
 
 await app.RunAsync();

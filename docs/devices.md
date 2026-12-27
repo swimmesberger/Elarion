@@ -1,7 +1,7 @@
 ---
 type: Concept
 title: "Devices: a fleet of an application's own hardware, managed on its database"
-description: "Direction, with its first two slices built: a device becomes a thing Elarion knows (a row with a kind, a credential, a state, a configuration, commands and a history), reachable over a link or by polling, with an operator's page and firmware updates; the decisions, the packages, what stays the application's, what was rejected, and the order to build it in."
+description: "Direction, built: a device becomes a thing Elarion knows (a row with a kind, a credential, a state, a configuration, commands and a history), reachable over a link or by polling, with an operator's page and firmware updates; the decisions, the packages, what stays the application's, what was rejected, and the order to build it in."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-25T12:00:00Z }
 status: draft
 stale_after: 2027-06-30
@@ -16,12 +16,21 @@ sources:
 Elarion can pair a device and keep a connection open. Everything between the two is left to the application: which
 devices exist, whether one is alive, what it should be configured to, whether it did what it was told, how it gets new
 firmware. This page is the plan for closing that gap. Each decision becomes an ADR and each
-slice of section 9 a spec before code is written. Slices 1 and 2 are built, nothing else is:
+slice of section 9 a spec before code is written. All seven are built:
 [spec 0110](../specs/0110-controlled-connections.md) with
 [ADR-0268](decisions/0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md), and
 [spec 0111](../specs/0111-device-identity.md) with
 [ADR-0269](decisions/0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md). Where they say more than sections 3 and
-4, they win, and [the published page](capabilities/devices.mdx) says how devices are used today.
+4, they win, and [the published page](capabilities/devices.mdx) says how devices are used today. Slice 3 is
+[spec 0120](../specs/0120-device-registry.md) with
+[ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md). Slice 4 is
+[spec 0121](../specs/0121-device-protocol.md) with
+[ADR-0280](decisions/0280-a-device-is-told-by-rows-over-one-address.md). Slice 5 is
+[spec 0130](../specs/0130-devices-page.md). Slice 6 is [spec 0131](../specs/0131-device-updates.md) with
+[ADR-0281](decisions/0281-the-build-signs-a-release-and-a-device-is-offered-it-when-it-reports.md), which decides against the blob
+store for images, and [its page](capabilities/device-updates.mdx). Slice 7 is
+[spec 0132](../specs/0132-device-example.md): the EdgeTelemetry sample and
+[its firmware for an ESP32](../samples/EdgeTelemetry/firmware/README.md).
 
 **In one paragraph.** A **device** is a row in the application's PostgreSQL with a kind, a credential and a state. The
 application declares the **device kind** in C#: the type of its configuration, of the status it reports, and of its
@@ -32,18 +41,18 @@ and update devices, as `Elarion.Jobs` does for jobs.
 
 ```csharp
 [DeviceKind("greenhouse.valve", OfflineAfter = "3m")]
-public sealed class Valve : IDeviceKind<ValveConfig, ValveStatus>;
+public sealed class Valve : IDeviceKind<ValveStatus>, IConfiguredBy<ValveConfig>;
 
 [DeviceCommand("valve.open", Expires = "2m")]
 public sealed record OpenValve(int Seconds) : IDeviceCommand<Valve, OpenValveResult>;
 
 // In a handler: the plan, the new configuration version and the command commit together, or not at all.
 await db.UpdateAsync(plan, ct);
-await devices.ConfigurationChangedAsync(plan.DeviceId, ct);
-await devices.SendAsync(plan.DeviceId, new OpenValve(Seconds: 30), ct);
+await configurations.ChangedAsync(plan.DeviceId, ct);
+await commands.SendAsync(plan.DeviceId, new OpenValve(Seconds: 30), cancellationToken: ct);
 ```
 
-The names in the examples are proposals; the specs settle them.
+This page keeps the names it proposed; the published pages have those that were built.
 
 ## 1. Why
 
@@ -165,11 +174,13 @@ facts every device has as columns: software version, hardware model, protocol ve
 restart. The newest status is kept, not a series: measurements are the application's tables
 ([time series](capabilities/time-series.mdx)).
 
-**Presence is computed, not stored.** `last_seen_at` is written at most every 30 seconds per device: 1,000 devices cost
-about 33 small updates per second at worst. A device is offline when it was not heard from for the kind's
-`OfflineAfter`. One scheduled job per minute finds the devices that crossed the line and publishes `DeviceWentOffline`,
-once per silence; the next contact publishes `DeviceCameBack`. A closed link alone says nothing, because a WLAN drops
-for a second all the time. This keeps ADR-0053's rule that there is no presence store.
+**Presence is a mark that is set once.** The last contact is written at most every 30 seconds per device, in batches. A
+device is offline when it was not heard from for the kind's `OfflineAfter`; the node that notices marks its row and publishes
+`DeviceWentOffline` in the same transaction, and the next contact clears the mark and publishes `DeviceCameBack`. This page
+first had presence computed at each read. That would call the whole fleet dead after an outage of the server, so a node
+judges only after it could listen that long itself ([ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md)). A
+closed link alone says nothing, because a WLAN drops for a second all the time. ADR-0053's rule that there is no directory of
+connections holds.
 
 **Configuration has a version, and the application keeps the content.** Elarion stores two numbers per device: the
 version wanted and the version applied, with the error if applying failed. The application answers the content when it is
@@ -177,11 +188,11 @@ asked for:
 
 ```csharp
 public sealed class ValveConfigSource(ISqlSession db) : IDeviceConfigurationSource<ValveConfig> {
-    public ValueTask<Result<ValveConfig>> GetAsync(DeviceId device, CancellationToken ct) { … }
+    public ValueTask<Result<ValveConfig>> GetAsync(DeviceIdentity device, CancellationToken ct) { … }
 }
 ```
 
-`ConfigurationChangedAsync` raises the wanted version in the caller's unit of work. Elarion reads the version first and
+`IDeviceConfigurations.ChangedAsync` raises the wanted version in the caller's unit of work. Elarion reads the version first and
 the content after it, so the content is never older than its version, and sends one configuration at a time per device,
 so an old one never arrives last. The device compares the version in its hello, ignores a lower one, and reports what it
 applied. Storing the content in Elarion was rejected: it would copy the application's data, and put WLAN passwords into
@@ -214,8 +225,8 @@ rule of the claim (lease, retry, limit per node) would have to be switched off f
 ## 7. What travels: the device protocol
 
 **JSON-RPC 2.0 in both directions**, over a WebSocket with the subprotocol `elarion.device.v1`. It has ids, errors and
-one-way messages, small libraries exist for it, and `Elarion.JsonRpc` already holds a dispatcher a custom transport may
-use. Whether that dispatcher fits a link as it is, slice 4 has to show first.
+one-way messages, small libraries exist for it, and the dispatcher of `Elarion.JsonRpc` serves it; it only had to learn
+which transport it serves. [The protocol page](reference/device-protocol.mdx) has every message.
 
 | Direction | Message | Meaning |
 |---|---|---|
@@ -225,12 +236,12 @@ use. Whether that dispatcher fits a link as it is, slice 4 has to show first.
 | device → server | `devices.report` | status, configuration applied or failed, command states, history entries |
 | device → server | any operation of the application | allowed by the kind's role, as over HTTP |
 
-- **Polling is the same call.** `devices.hello` and `devices.report` are operations, so a device that sleeps calls them
-  over HTTP. The answer of `devices.hello` holds the open configuration and commands.
+- **Polling is the same call.** A device that sleeps sends `devices.hello` and `devices.report` by `POST` to the same
+  address. The answers hold the open configuration and the next command.
 - **Bytes do not travel on the link.** Photos and firmware use HTTP with the same token, where uploads, ranges and
   limits already exist.
 - **Time and patience are the server's.** The hello answers the server's time, the interval to report at and the largest
-  message. When a node stops, the close carries a spread, so a fleet does not return in the same second.
+  message. The hello also names a spread, so that after a restart a fleet does not return in the same second.
 - **Versions.** The number in the subprotocol changes only for a break. Within one version unknown fields are ignored on
   both sides, because firmware in the field is older than the server for years.
 - **It is a document, not only code.** The page in `docs/reference/` has every message with an example, and a file of
@@ -282,7 +293,7 @@ ADR-0053 still holds.
 
 | Package | Holds | Change |
 |---|---|---|
-| `Elarion.Devices` | the module, its store on PostgreSQL, its migration stream, its UI package | takes in `Elarion.Devices.PostgreSql`, as [consolidation](consolidation.md) did for other stores, in slice 4 with the client package |
+| `Elarion.Devices` | the module, its store on PostgreSQL, its migration stream, its UI package | took in `Elarion.Devices.PostgreSql`, as [consolidation](consolidation.md) did for other stores ([ADR-0280](decisions/0280-a-device-is-told-by-rows-over-one-address.md)) |
 | `Elarion.Devices.AspNetCore` | the authentication scheme, the link endpoint, limits | new |
 | `Elarion.Devices.Client` | a device written in .NET, and the simulator for tests; no database | new; takes over the reason `Elarion.Devices` was kept free of one |
 | `Elarion.Devices.Updates` | releases and rollouts | new, slice 6 |
@@ -321,17 +332,34 @@ protocol with its next firmware.
 
 - **Store per tenant.** The device's row and its credential live in the tenant catalog, because a device signs in before
   its tenant is known; spec 0111 lets the device repeat a pairing whose second commit failed. Configuration and commands
-  have to commit with the tenant's data, so slice 4 puts them into the tenant's store and has to say what a device whose
-  tenant is not active gets.
-- **One link per device across nodes.** A device that changes nodes leaves an old link behind. The plan is a link number
-  on the device's row, raised at connect, so that the older node ends its link on the hint and its late reports are
-  refused. Not tried.
-- **How many links one node holds** has not been measured, nor how a fleet behaves that returns at once after a restart.
-  Slice 4 measures both.
-- **The ESP32 side**: whether its WebSocket client refuses a server that chooses no subprotocol, and what Espressif's
-  update functions ask of a signed image without secure boot, was not checked.
-- **One application is the evidence** for most of the table in section 1. The gateway behind ADR-0054 is the second
-  case, and needs sections 3 and 4 but not the rest.
+  have to commit with the tenant's data, so they are in the tenant's store, and a device whose tenant's store is not
+  available is answered `503`.
+- **One link per device across nodes.** A device that changes nodes leaves an old link behind. A link number
+  on the device's row, raised at connect, ends it: the older node hears of it, and late reports are refused. Tested with
+  several nodes on one database, not in a deployment.
+- **How many links one node holds** was measured with slice 4 (`device-links` of `tests/Elarion.Benchmarks`): 5,000 devices of
+  the .NET client on one node, everything on one machine. [Devices](capabilities/devices.mdx) has the figures. Not measured:
+  the same over a real network, behind a proxy, or on a database with other traffic.
+- **The ESP32 side.** Espressif's WebSocket client (ESP-IDF 6.1) sends the subprotocol and does not look at the one the server
+  chose, so a firmware cannot tell a server that speaks another version from the upgrade; the first answer has to show it. Its
+  update functions ask for no secure boot: an image that Elarion's way of signing vouches for is one they accept. The example
+  runs in Espressif's emulator in CI. Nobody has run it on a chip, so WLAN, TLS and the real flash are untested.
+- **The evidence** for most of the table in section 1 is one application. The gateway behind ADR-0054 is the second case, and
+  needs sections 3 and 4 but not the rest. The requirements of a third one, which sells its hardware to customers and serves them
+  as tenants, were read when all slices were built. It would find these missing:
+  - *A question that is answered now.* Somebody stands in front of a page and wants the device to do or show something, and wants
+    to know at once when it is offline. A command is the wrong shape: it is stored, waits and expires. The link can carry a
+    request with an answer; Elarion has no call for it, and none that finds the node which holds the link.
+  - *Binary messages.* The link speaks JSON alone. Audio, pictures and dense series need frames of their own.
+  - *Rollouts to some devices.* A release goes to every device of its kind. Missing are a chosen group or one tenant, stages by
+    share, and a failed offer that is tried again without resuming the whole rollout.
+  - *A device that changes hands.* From the stock to a customer, from one tenant to another, back for repair, and locked in
+    between: a device's tenant is set when it is created.
+  - *What firmware does around an update.* Keep the new image only after the link held for a while and not after the first
+    answer; refuse to pair or to update while an image is on trial, which means "later" and not "failed"; say whether the
+    download, the check or the start failed.
+  - *Smaller things.* A device that announces what it can do; health in a form Elarion knows (memory, signal, why it
+    restarted); a setup over USB or an access point of the device's own.
 
 ## Sources
 

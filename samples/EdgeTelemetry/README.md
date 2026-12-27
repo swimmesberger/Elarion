@@ -1,16 +1,15 @@
 # EdgeTelemetry — the Elarion EF-free NativeAOT tier, on TimescaleDB
 
-A telemetry ingest node published as a **native binary**: devices POST readings, operators query
+A telemetry ingest node published as a **native binary**: devices send readings, operators query
 latest values, recent history, and hourly aggregates from a **TimescaleDB hypertable**. The use case
 is **cold-start speed and footprint** — edge boxes, scale-to-zero deployments, sidecars, CLI-style
 lifetimes — and the business logic lives in **`[Operation]` handlers like every Elarion app**: dropping
 EF for this tier does not mean dropping the programming model.
 
-Each ingested batch also tells every device in it of its latest reading through a
-[durable object](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects), `DeviceSilence`, one per device. Its
-alarm marks the device silent when no newer reading comes within fifteen minutes. The calls of one device run one at a
-time on every node, in the batch's transaction, and the handler calls the devices in the order of their ids so that two
-batches never wait for each other in a circle.
+The devices are those of [Elarion.Devices](https://elarion.wimmesberger.dev/docs/capabilities/devices). Each has a credential
+of its own, which it gets by pairing with a code; is offline when it was silent for fifteen minutes; has a configuration, how
+often it measures; and one command, `identify`, which makes it blink. What the sample keeps about a device itself is one row, the
+installation: where it hangs and its interval.
 
 Recent history has two deliberately different read shapes: `/history` buffers a bounded JSON array for
 ordinary UI queries, while `/history/stream` is a finite, cold SSE export. The latter keeps its PostgreSQL
@@ -56,7 +55,7 @@ claim that a specialized workload is a *recipe over the one PostgreSQL*, never a
 | --- | --- |
 | Publish output | **21 MB** self-contained native executable, **zero** trim/AOT warnings (17 MB without the OpenTelemetry pipeline) |
 | Publish output with spreadsheets (.NET 11, osx-arm64, 2026-11) | **26 MB** with the spreadsheet records, their reader and validation added, still **zero** trim/AOT warnings; CI publishes it on Linux and fails on any IL2xxx/IL3xxx warning |
-| Publish output with a durable object (.NET 11, osx-arm64, 2026-12) | **36 MB** with `DeviceSilence` and the job store that runs its alarm, still **zero** trim/AOT warnings. Most of the growth is the job store and the Jobs module, whose operator page's static files are published as well although this host serves no static files |
+| Publish output with the devices (.NET 11, osx-arm64, 2026-12) | **37 MB** with devices, their protocol and firmware updates, still **zero** trim/AOT warnings. The two modules' operator pages are published beside it as static files, which this host does not serve |
 | Cold start, fresh database | **≈630 ms** to the first `200 /healthz` — dominated by the one-time `CREATE EXTENSION timescaledb` + `create_hypertable`; the runner, lock, and history bookkeeping are noise |
 | Warm restarts (schema current) | **≈115–160 ms** to first response, migration validation and handler registration included — the handler pipeline costs nothing measurable |
 
@@ -85,21 +84,30 @@ dotnet publish samples/EdgeTelemetry/EdgeTelemetry.Api -c Release -o out
 ./out/EdgeTelemetry.Api
 ```
 
-Every call carries the device key: each operation requires a signed-in caller holding the permission named like it
-([ADR-0141](../../docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md)), and the
-host signs a device in from the `X-Device-Key` header (`Telemetry:DeviceKey` in `appsettings.json`) with the
-`device` role, which one line in `AddElarion` grants the Telemetry module's permissions:
-`UseAuthorization(grants => grants.Grant("device", ElarionPermissions.ByModule["Telemetry"]))`. The operations of the Jobs
-module, which comes with the job store that runs the alarms, stay refused to a device.
+There are two kinds of callers, and each operation asks for the permission named like it
+([ADR-0141](../../docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md)):
+
+- **The operator** has a key in the `X-Operator-Key` header (`Telemetry:OperatorKey` in `appsettings.json`), and may do everything of
+  this application, of the `Devices` module and of `DeviceUpdates`. One key keeps the sample short; an application has accounts.
+- **A device** has the token it paired with, and the permission for `telemetry.ingest` alone.
 
 ```bash
-alias curl='curl -H "X-Device-Key: local-development-key"'
+alias curl='curl -H "X-Operator-Key: local-development-key"'
 
-curl -X POST localhost:5217/readings -H 'Content-Type: application/json' -d '[
-  {"deviceId":"edge-1","metric":"temperature","value":21.5,"recordedAt":"2026-07-14T10:00:00Z"},
-  {"deviceId":"edge-1","metric":"temperature","value":23.0,"recordedAt":"2026-07-14T10:30:00Z",
-   "meta":{"unit":"°C","source":"sensor-a","quality":3}}]'
-# → {"written":2}   — POST the same batch again: {"written":0}, idempotent by constraint
+# Register a device and get the code it pairs with
+curl -X POST localhost:5217/devices -H 'Content-Type: application/json' \
+  -d '{"deviceId":"edge-1","name":"Roof","place":"North side","mount":"Outdoor","intervalSeconds":60}'
+# → {"deviceId":"edge-1","code":"…","expiresAt":"…"}
+
+# Be the device: make a token, pair with the code, send readings (`command curl` goes without the operator's key)
+token=$(openssl rand 32 | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+command curl -X POST localhost:5217/device -H 'Content-Type: application/json' \
+  -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"devices.pair\",\"params\":{\"code\":\"<code>\",\"token\":\"$token\"}}"
+command curl -X POST localhost:5217/readings -H "Authorization: Bearer edge-1.$token" -H 'Content-Type: application/json' -d '[
+  {"metric":"temperature","value":21.5},
+  {"metric":"temperature","value":23.0,"recordedAt":"'$(date -u +%Y-%m-%dT%H:%M:%SZ)'","meta":{"unit":"°C","source":"sensor-a","quality":3}}]'
+# → {"written":2}; the readings are the device's that sent them, so the request names none. A batch whose readings carry
+#   their time can be sent again: {"written":0}, idempotent by constraint
 
 curl "localhost:5217/devices/edge-1/latest?metric=temperature"
 curl "localhost:5217/readings/latest?metric=temperature&deviceIds=edge-1&deviceIds=edge-2"  # one array parameter
@@ -114,15 +122,20 @@ curl -X POST localhost:5217/readings/import -H 'Content-Type: application/json' 
   -d "{\"workbook\":{\"contentType\":\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\",\"data\":\"$(base64 < edge-1.xlsx | tr -d '\n')\"}}"
 # → {"written":0} for the file just downloaded; a broken row answers 400 with one located problem per cell
 
-# The device registry: rows by key, with a version
-curl -X POST localhost:5217/devices -H 'Content-Type: application/json' -d '{"deviceId":"edge-1","name":"Roof","kind":"Gateway"}'
-curl -X POST localhost:5217/devices/rename -H 'Content-Type: application/json' -d '{"deviceId":"edge-1","name":"Roof north","version":1}'
-# → {"deviceId":"edge-1","name":"Roof north","kind":"Gateway","version":2}; the same request again answers 409 (concurrency.conflict)
+# Change where it hangs and how often it measures: a row by key, with a version
+curl -X POST localhost:5217/devices/change -H 'Content-Type: application/json' \
+  -d '{"deviceId":"edge-1","place":"South side","mount":"Outdoor","intervalSeconds":30,"version":1}'
+# → version 2, and a connected device measures every 30 seconds at once; the same request again answers 409 (concurrency.conflict)
 curl localhost:5217/devices/edge-1
+curl -X POST localhost:5217/devices/identify -H 'Content-Type: application/json' -d '{"deviceId":"edge-1","seconds":10}'
+
+# The operations of the Devices module: who is there, block a device, what became of its commands
+curl -X POST localhost:5217/rpc/devices.list -H 'Content-Type: application/json' -d '{}'
+curl -X POST localhost:5217/rpc/devices.block -H 'Content-Type: application/json' -d '{"id":"edge-1"}'
 
 # Lists on the SQL session (spec 0031): a numbered page with its total, and a feed paged by cursor
-curl "localhost:5217/devices?page=1&size=20&sort=kind,-name"              # {"items":[…],"total":…,"hasNext":…}
-curl "localhost:5217/devices?kind=Gateway"                                # the filter the "gateways" preset sends
+curl "localhost:5217/devices?page=1&size=20&sort=mount,-place"           # {"items":[…],"total":…,"hasNext":…}
+curl "localhost:5217/devices?mount=Outdoor"                               # the filter the "outdoor" preset sends
 curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50"  # newest first, with endCursor
 curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<endCursor>"
 ```
@@ -150,6 +163,16 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   user-context enrichment — the `Elarion.Handlers` span + `handler.execution.duration` metric per call, near-zero
   cost when nothing listens), and the authorization decorator checks each operation's own permission (ADR-0141); a
   stage such as `[Idempotent]` joins the chain only when its attribute is added.
+- **`Modules/Telemetry/EdgeSensor.cs`** — the kind `edge.sensor`: the status a device reports, the source of its configuration and
+  the command it understands. Elarion keeps the devices, their credentials and presence, the number of the configuration and the
+  commands in tables of its own on the same database, so `RegisterDevice` writes the device, the installation and the event as one
+  unit of work, and `ChangeInstallation` tells the device its new interval in the transaction that stores it
+  (`IDeviceConfigurations.ChangedAsync`). `IngestReadings` takes the device's id from the caller (`user.GetDeviceId()`); it works the
+  same over a device's link, by `POST /device` and at `/readings`.
+- **Firmware updates** ([device updates](https://elarion.wimmesberger.dev/docs/capabilities/device-updates)) are on when
+  `Telemetry:ReleaseKey` holds the public key of the build that signs the firmware, as PEM. Without one the module `DeviceUpdates` is
+  off and its tables are not created. The schema snapshot is written without the key; on a node with one, `db status` names the three
+  tables as not in the snapshot.
 - **`Modules/Telemetry/ReadingSheetRow.cs`** and the two spreadsheet handlers — readings as
   [spreadsheet records](https://elarion.wimmesberger.dev/docs/capabilities/spreadsheets) (ADR-0108).
   `[SpreadsheetRecord]` generates the mapping both ways, so the native binary writes and reads workbooks
@@ -157,21 +180,21 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   unbuffered query: the workbook streams to the response while rows come off the reader.
   `ImportReadingsSpreadsheet` reads an uploaded `.xlsx`, `.xlsb` or `.xls` through `SpreadsheetReader`,
   which checks the record's DataAnnotations on every row (the validator `Elarion.Validation` registers), and answers
-  `result.ToAppError("workbook")` (one 400 entry per located problem) or inserts the readings.
+  `result.ToAppError("workbook")` (one 400 entry per located problem) or inserts the readings. Its rows name their device, so
+  this is also how an operator brings in readings of another source.
 - **`Modules/Telemetry/TelemetryContracts.cs`** — the whole data contract. `ReadingRow` is a
   `[SqlRecord]`: the generated `ReadingRowSqlMapper` carries ordinal-cached typed reads, typed
   `BindParameters`, and the `TableName`/`Columns` constants the handlers compose SQL from.
   `MetricBucket` shows that a `[SqlRecord]` needs no physical table — it binds the `time_bucket`
   projection. The `[SqlJson]` meta column rides the module's generated JSON metadata, which the
   bootstrapper contributes to the canonical options (ADR-0023) — one JSON config for HTTP bodies,
-  ProblemDetails, and the jsonb column. `DeviceRow` marks its key `[SqlKey]` and its version
-  `[SqlVersion]`, so `RegisterDevice`, `GetDevice` and `RenameDevice` hold no SQL: `db.FindAsync(DeviceRow.ByKey(id))`,
-  `db.InsertAsync(row)`, and `db.FindAsync(key, command.Version)` followed by `db.UpdateAsync(device with { Name = … })`,
-  whose stale-version result the handler returns as it is (`409`, ADR-0137). Its `DeviceKind` enum is stored by
-  its name in a `text` column, the generator's default for an enum
-  ([mapped types](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping), spec 0017).
-  `ListDevices` and `ListReadings` page a statement they write without paging (`db.QueryOffsetPageAsync`,
-  `db.QueryKeysetPageAsync`); their `SqlSortMap` names the generated sortable columns (`DeviceRow.SortBy.Name`).
+  ProblemDetails, and the jsonb column. `InstallationRow` marks its key `[SqlKey]` and its version `[SqlVersion]`, so `RegisterDevice`, `GetInstallation`
+  and `ChangeInstallation` hold no SQL: `db.FindAsync(InstallationRow.ByKey(id))`, `db.InsertAsync(row)`, and
+  `db.FindAsync(key, command.Version)` followed by `db.UpdateAsync(installation with { … })`, whose stale-version result the
+  handler returns as it is (`409`, ADR-0137). Its `Mount` enum is stored by its name in a `text` column, the generator's
+  default for an enum ([mapped types](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping), spec 0017).
+  `ListInstallations` and `ListReadings` page a statement they write without paging (`db.QueryOffsetPageAsync`,
+  `db.QueryKeysetPageAsync`); their `SqlSortMap` names the generated sortable columns (`InstallationRow.SortBy.Place`).
   `ProvisioningRow` declares nothing: `[SqlRecord("device_provisioning", FromSchema = true)]` takes its properties
   and its key from the table in the schema snapshot.
 - **`elarion-sql-schema.json`** — the schema snapshot (ADR-0150): every table the plan creates, the outbox's and the
@@ -191,11 +214,15 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   `ElarionHttpResults.ToStreamResult`; that lazy result owns native SSE framing and invocation lifetime,
   while the stream operation's pipeline owns validation and SQL.
 - **`EdgeTelemetry.Tests`** — the whole slice end-to-end against real TimescaleDB (Testcontainers,
-  Docker-gated skip): startup migrates (extension + hypertable included), ingest flows through the
+  Docker-gated skip): startup migrates (extension + hypertable included), a device played by `Elarion.Devices.Client` pairs, takes
+  its configuration, runs a command and installs a signed release, ingest flows through the
   handler pipeline into the generated mapper, a retransmit writes zero rows, the rollup reads
   back through the projection mapper, and a spreadsheet export reads back while an import with a broken
   row is refused with the cell named. Last, the migrated database is compared with the committed schema snapshot
   (`SchemaDrift.CheckAsync`), the check `db status` runs in CI.
+- **`aot-smoke.sh`** — CI publishes the native binary and plays an operator and a device against it.
+- **[`firmware`](firmware/README.md)** — an ESP32 that is an `edge.sensor`, in C on ESP-IDF: pairing, link, readings, interval,
+  `identify` and signed updates. CI runs it in Espressif's emulator against the native binary; nobody has run it on a chip yet.
 - **`EdgeTelemetry.AppHost`** — the one-click dev loop: Aspire provisions the TimescaleDB container
   (the same Postgres resource with a different image — the ADR-0056 posture in one line) and injects
   the connection string plus the OTLP endpoint. **Observability is composition too**: when

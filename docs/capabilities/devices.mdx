@@ -1,29 +1,86 @@
 ---
 title: Devices
-description: A row for each piece of your own hardware, paired with a code in the same transaction as your data, blocked or retired by an operator, and signed in with a token or a key.
+description: A row for each piece of your own hardware, paired with a code in the same transaction as your data, signed in with a token or a key, with what it last reported, whether it is still there, its configuration, its commands and its history.
 ---
 
 A **device** is a piece of your own hardware: a valve, a scale, a reader. `Elarion.Devices` knows each one as a row with
 an id, a kind, a name and a state, pairs it with a short code a person types, and checks its credential
 ([ADR-0269](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md)).
+It keeps what the device last said about itself, says when it has gone silent, and has a history of what happened to it
+([ADR-0270](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0270-a-silent-device-is-marked-offline-once.md)).
+It tells the device what changed: the newest [configuration](#configuration) and the [commands](#commands) that are open
+([ADR-0280](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0280-a-device-is-told-by-rows-over-one-address.md)).
 What the device is for stays yours: its place, its schedule and its readings are rows of your own that refer to its id.
 
-Configuration, commands, an operator's page and firmware updates are not part of it today.
+Devices speak a published [device protocol](/docs/reference/device-protocol) to one address you map
+([below](#serve-the-device-protocol)), or whatever protocol you have: everything here is also a C# call. Operators get
+[a page](#the-page), and [new software](/docs/capabilities/device-updates) for the devices is a package of its own.
+
+A complete application with devices is the
+[EdgeTelemetry sample](https://github.com/swimmesberger/Elarion/tree/main/samples/EdgeTelemetry): it registers them, takes their
+readings and sets how often they measure. Its [firmware](https://github.com/swimmesberger/Elarion/tree/main/samples/EdgeTelemetry/firmware)
+is such a device in C, for an ESP32.
 
 ## Wiring
 
 ```csharp
 builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // the database, for the SQL session
-builder.Services.AddElarionMigrations();                      // creates the tables (stream Elarion.Devices)
+builder.Services.AddElarionMigrations();                      // creates the tables (streams Elarion.Devices and .Work)
 builder.Services.AddElarionPostgreSqlDevices();
 ```
 
 `IDevices` is a scoped service. It works on the request's SQL session, with or without EF Core, so whatever it writes is
 part of your unit of work: the device, its code and your own row commit together or not at all. Without a unit of work each
-call commits when it returns. The tables are `elarion_devices`, `elarion_device_pairing_codes` and `elarion_device_keys`.
-SQLite is refused.
+call commits when it returns. The tables are `elarion_devices`, `elarion_device_pairing_codes`, `elarion_device_keys`,
+`elarion_device_status`, `elarion_device_history`, `elarion_device_configurations` and `elarion_device_commands`. SQLite is
+refused.
 
 Tests can use `AddElarionInMemoryDevices()`, which has the same rules and no unit of work.
+
+## Serve the device protocol
+
+```csharp
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie()
+    .AddElarionDevices();                                     // Elarion.Devices.AspNetCore
+builder.Services.AddRateLimiter(o => o.AddPolicy("devices", context =>
+    RateLimitPartition.GetTokenBucketLimiter(DeviceRateLimit.PartitionKey(context), _ => perDevice)));
+// ...
+app.UseWebSockets();
+app.MapElarionDeviceProtocol("/device").RequireRateLimiting("devices");
+```
+
+At this address a device pairs with its code, says what it reports, gets its configuration and its commands, renews its token
+and calls your operations. You write no handler for any of that. A device with power holds a WebSocket, a **device link**; one
+that sleeps sends a `POST` and finds what is open in the answer. The
+[protocol page](/docs/reference/device-protocol) has each message and is what you give to whoever writes the firmware.
+
+- **The address checks the device token itself**, whatever your default scheme and fallback policy are. Only `devices.pair` needs
+  none, so put a rate limit on it.
+- **Your operations** are callable by their name when they are available
+  [over connections](/docs/capabilities/transports) and the role of the device's kind may call them. They run as the device.
+- **One link per device.** A newer one ends the older, on whichever node, and a report that still arrives over the older one
+  changes nothing.
+- **Under a store per tenant** a device whose tenant's store is not available is answered `503` and comes back.
+
+| Option | Default | |
+| --- | --- | --- |
+| `MaxMessageBytes` | 64 KB | The largest message; a configuration can be 48 KB |
+| `ReconnectSpread` | 30 s | The time over which devices spread their return after a restart; raise it for thousands on one node |
+| `ReportInterval` | 5 min | How often a device reports when its kind has no `OfflineAfter`; with one, three times within it |
+| `PingInterval` | 30 s | How often a link is pinged; without an answer within 15 seconds it is over |
+
+One node holds thousands of links. Measured with 5,000 devices of the [.NET client](#a-device-in-net), each reporting every
+five minutes, with the node, the devices and PostgreSQL 17 on one Apple M4 Pro with 48 GB:
+
+| | |
+| --- | --- |
+| Managed memory per link | 29 KB |
+| Statements at rest | 50 per second |
+| From sending a command until its device has it, 5,000 sent within 1.3 s | 0.2 s for half of them, 0.36 s at most |
+| Until all devices are back after the node restarted, with a `ReconnectSpread` of 30 s | 30 s |
+
+An application with firmware in the field keeps its protocol: the sections below say what to call from it.
 
 ## Create a device and issue a code
 
@@ -51,7 +108,7 @@ public sealed class AddValve(IDevices devices, ISqlSession db)
 ```
 
 - The **kind** says what sort of device it is, in your words: 1 to 64 lowercase letters, digits, `-` and `.`, starting with a
-  letter.
+  letter. Any name works; [declaring it](#declare-a-kind) gives its status a type and lets Elarion notice silence.
 - The **id** is made by Elarion, or yours: `Id` takes 1 to 128 letters, digits, `-`, `_` and `:`.
 - A **code** has 8 characters without `0`, `1`, `I`, `L`, `O` and `U`, so it survives being read aloud, and lasts
   10 minutes. It is stored as a hash. A new code for a device ends the earlier one, and `RevokeCodesAsync` ends it without a new one. Expired codes
@@ -123,8 +180,7 @@ A blocked device, or one of another kind, is not adopted. Retiring a device free
 | `Retired` | Final. Its credential is deleted, the row stays. | nothing |
 
 Any other change fails with `device.state`. A change holds for the first request that begins after its commit, on every
-node, because a credential is checked against the row each time. `ListAsync` pages through the devices by kind and state, and
-`RenameAsync` renames one.
+node, because a credential is checked against the row each time. `RenameAsync` renames a device.
 
 ### Open connections end
 
@@ -139,6 +195,416 @@ node holds them. There is nothing to call:
 
 The principal must be the one the device scheme, `HmacChallengeVerifier` or `DevicePrincipal.Create` made, with claims of your
 own added or not. A principal you build yourself is not recognized as a device.
+
+## Declare a kind
+
+```csharp
+[DeviceKind("greenhouse.valve", OfflineAfter = "3m")]
+public sealed class Valve : IDeviceKind<ValveStatus>;
+
+public sealed record ValveStatus(bool Open, double Battery);
+```
+
+The class stands in a [module](/docs/concepts/modules), whose generated registration brings it along. It says two things:
+
+- **What a device of the kind reports** as its status: a type of yours, with JSON metadata generated at build time.
+- **How long it may be silent** before it is offline: a number with `s`, `m`, `h` or `d`, from one minute to 90 days. There
+  is no default, because a sensor that wakes twice a day and a valve on a cable have none in common.
+
+A host sets the limit for any kind, declared or not, and its value wins:
+
+```json
+{ "Elarion": { "Devices": { "Kinds": { "greenhouse.valve": { "OfflineAfter": "10m" } } } } }
+```
+
+## Reports
+
+A device says how it is through an operation of yours, over HTTP or a connection. Everything in a report is optional, and what
+it leaves out stays as it was.
+
+```csharp
+[Operation("valves.report")]
+public sealed class ReportValve(IDevices devices, ICurrentUser user) : IHandler<ReportValve.Command> {
+    public sealed record Command(string Firmware, long UptimeSeconds, string? RestartReason, bool Open, double Battery);
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        var receipt = await devices.ReportAsync(user.GetDeviceId()!, new DeviceReport {
+            SoftwareVersion = command.Firmware,
+            Uptime = TimeSpan.FromSeconds(command.UptimeSeconds),
+            RestartReason = command.RestartReason,
+            Status = new ValveStatus(command.Open, command.Battery)
+        }, ct);
+        return receipt.IsSuccess ? Result.Success() : receipt.Error;
+    }
+}
+```
+
+- **Versions** (`SoftwareVersion`, `HardwareModel`, `ProtocolVersion`) are properties of `Device` afterwards, and the list
+  filters by the software.
+- The **status** is one JSON object of at most 16 KB and replaces the one before. `GetStatusAsync<ValveStatus>(deviceId)`
+  returns it with the time it was reported. Measurements you want to keep as a series belong into a
+  [time series](/docs/capabilities/time-series) of yours.
+- **`Uptime`** is how long ago the device started. The first report after a new start adds one entry to its history, with
+  `RestartReason`. A device that sleeps, and so starts at each contact, leaves the uptime out.
+- **`Entries`** are things that happened to the device, for its [history](#history).
+
+A report is part of your unit of work: when the handler fails, the earlier status is still there. Only an active device can
+report; for any other the call fails with `device.state`. A text that is too long, or an entry that breaks a limit, fails with
+`device.report_invalid`, and a status that is too large or no object of the declared type with `device.status_invalid`.
+
+## Is it still there?
+
+`Device.LastSeenAt` is when the device last made **contact**, and `Device.Presence` says what follows from it:
+
+| Presence | Means |
+| --- | --- |
+| `Online` | It made contact within its kind's `OfflineAfter`. |
+| `Offline` | It has been silent for longer. |
+| `Unknown` | It is not active, was never heard from since it was paired or unblocked, or its kind has no `OfflineAfter`. |
+
+Each of these is a contact: pairing, a request it signs in for, a report, a message on its
+[connection](/docs/capabilities/connections), and an open WebSocket on an endpoint with
+[`KeepAliveTimeout`](/docs/capabilities/connections/websocket#clients-that-do-not-read-or-are-gone). An open connection alone
+is none, because a device without power leaves one behind. A refused credential is none either. An idle connection proves
+itself only as often as it is pinged, so keep `KeepAliveInterval` and `KeepAliveTimeout` together well below `OfflineAfter`.
+
+A device that is silent for too long is marked once, by one node, and the application is told:
+
+```csharp
+[Service]
+public sealed class TellTheGardener(IMailer mail) {
+    [ConsumeEvent]
+    public async ValueTask HandleAsync(DeviceWentOffline e, CancellationToken ct) =>
+        await mail.SendAsync($"{e.Name} has been silent since {e.LastSeenAt:t}", ct);
+}
+```
+
+`DeviceCameBack` follows at its next contact and says since when it was offline. Both are
+[integration events](/docs/capabilities/events/consuming-events), published in the transaction that sets or clears the mark
+and consumed in the device's tenant. Without an integration event bus the marks work and nobody is told. Blocking or
+retiring a device publishes neither.
+
+- **Never early, a little late.** Contacts are collected in memory and written about every 25 seconds, so they add no statement
+  to a request. A device is marked between its limit and 90 seconds after it; its return shows within seconds.
+- **An outage of your own alarms nobody.** After a start, and after a time without the database, a node waits the full
+  `OfflineAfter` before it calls a device silent.
+- **Raising a limit** does not clear a mark. The next contact does.
+
+## Configuration
+
+What a device is set to is your data, and Elarion does not copy it. It keeps the number of the version each device is to have and
+of the one it applied, and asks you for the content when a device needs it:
+
+```csharp
+[DeviceKind("greenhouse.valve", OfflineAfter = "3m")]
+public sealed class Valve : IDeviceKind<ValveStatus>, IConfiguredBy<ValveSettingsSource>;
+
+public sealed record ValveSettings(int WateringSeconds, string Wlan);
+
+public sealed class ValveSettingsSource(ISqlSession db) : IDeviceConfigurationSource<ValveSettings> {
+    public async ValueTask<Result<ValveSettings>> GetAsync(DeviceIdentity device, CancellationToken ct) =>
+        await db.QuerySingleAsync<ValveSettings>(
+            $"SELECT watering_seconds, wlan FROM valves WHERE device_id = {device.Id}", ct);
+}
+```
+
+The source is a scoped service that the generated registration brings along. It runs in the tenant of the device. A handler that
+changes what the source reads says so in the same unit of work, for one device or for many:
+
+```csharp
+await db.ExecuteAsync($"UPDATE valves SET watering_seconds = {command.Seconds} WHERE bed = {command.Bed}", ct);
+await configurations.ChangedAsync(deviceIds, ct);   // IDeviceConfigurations
+```
+
+- **A device needs only the newest version.** Three changes while it slept are one configuration when it wakes. A device that is
+  paired gets version 1 without anybody asking.
+- **Call `ChangedAsync` last** when one handler also renames, blocks or pairs the device. A report of the device takes the same
+  locks in that order, and the other order can end one of the two in a deadlock.
+- **`FindAsync(deviceId)`** returns the version wanted, the version applied and when, and the version that failed with the error of
+  the device. A failure is also in the [history](#history), as `configuration.failed`. A version that failed is offered again when
+  the device starts, or as the next version after another change.
+- **The content is a JSON object of at most 48 KB.** A source that throws, returns an error or answers more is logged by version and
+  device, never with the content, and asked again after 30 seconds; the device keeps what it has.
+- **Secrets such as a WLAN password belong here**, because Elarion neither stores nor logs the content.
+
+## Commands
+
+A command is something a device is to do once. You declare it as a record for one kind, with the type of its result if it has one:
+
+```csharp
+[DeviceCommand("water", Expires = "10m")]
+public sealed record Water(int Seconds) : IDeviceCommand<Valve, Watered>;
+
+public sealed record Watered(double Litres);
+```
+
+```csharp
+var sent = await commands.SendAsync(deviceId, new Water(30), cancellationToken: ct);   // IDeviceCommands
+var result = await commands.GetResultAsync<Watered>(sent.Value, ct);                   // later
+```
+
+`SendAsync` stores the command in your unit of work and returns its id at once. It does not wait for the device. From there the
+command is in one of these states:
+
+| State | Means |
+| --- | --- |
+| `Waiting` | The device was not sent it yet. Only now can it be cancelled. |
+| `Sent` | The device was sent it and did not answer. |
+| `Running` | The device says it is at it. |
+| `Succeeded`, `Failed` | The device said how it ended, with a result of at most 16 KB or an error. |
+| `Expired` | Its time was over. |
+| `Cancelled` | Somebody cancelled it, or a newer one replaced it. |
+
+- **It always expires**, after two minutes unless the declaration (`Expires`) or the call says otherwise, from five seconds to 30 days.
+  A valve that was offline for an hour does not open an hour late. Once the device says `Running`, it has the time of `RunsFor`, ten
+  minutes unless set.
+- **One at a time, in order.** The next command is sent after the one before ended.
+- **At least once.** The link can break after the device acted and before it said so, and then the device is sent the same command
+  with the same id. It must remember the ids of its last commands with their outcome, and answer from memory.
+- **`Replace = true`** cancels the waiting commands of the same name when a new one is sent, for a command of which only the newest
+  counts, such as a blink.
+- **Arguments and results are stored in the clear**, and deleted with the history's retention. A secret belongs into the
+  configuration.
+- A device can have 100 open commands. More fail with `device.commands_full`.
+
+The end of a command is an integration event, published once, in the transaction that notes it and in the tenant of the device:
+
+```csharp
+[Service]
+public sealed class NoteTheWatering(ISqlSession db) {
+    [ConsumeEvent]
+    public async ValueTask HandleAsync(DeviceCommandEnded e, CancellationToken ct) {
+        if (e is { Name: "water", State: DeviceCommandState.Succeeded })
+            await db.ExecuteAsync($"UPDATE beds SET watered_at = {e.EndedAt} WHERE device_id = {e.DeviceId}", ct);
+    }
+}
+```
+
+## Tell the device
+
+The device protocol does this for you. For a protocol of your own:
+
+A device that **polls** asks in your operation, after its report:
+
+```csharp
+var device = user.GetDeviceId()!;
+await devices.ReportAsync(device, new DeviceReport {
+    Configuration = new DeviceConfigurationReport { Applied = command.ConfigurationVersion },
+    Command = command.Outcome
+}, ct);
+var open = await devices.TakeOpenWorkAsync(device, started: command.IsFirst, ct);
+return new Answer(open.Value.Configuration, open.Value.Command);
+```
+
+`TakeOpenWorkAsync` returns a configuration newer than the one applied, if there is one, and the command that is next, and notes
+that it was sent. With `started` it also returns a version the device failed to apply before.
+
+A device that **stays connected** is told as soon as a change commits. The code that serves its connection opens a link and gives it
+an `IDeviceLinkTarget`, which writes to the connection in your format:
+
+```csharp
+await using var link = await links.OpenAsync(identity, target, ct);   // IDeviceLinks
+link.Start(appliedConfiguration: hello.ConfigurationVersion);         // the device said what it has
+```
+
+From `Start` on, the target's `SendAsync` is called with what is open and then with each change, one call at a time. It works on
+whichever node the device is connected to: the row is the truth, a PostgreSQL notification wakes the link, and every 30 seconds each
+node compares its links with the rows in case a notification was lost.
+
+- **A device has one link.** When it opens another, the older one ends within 60 seconds, normally at once, through
+  `ReplacedAsync`. Close the connection there.
+- **Put `link.Number` into the `Link` of each report** that arrives over it. A report of a link that was replaced then fails with
+  `device.link_replaced` and changes nothing.
+- What a device reports about a command that has ended, or that is not its own, is ignored and does not fail the report.
+
+## A device in .NET
+
+`Elarion.Devices.Client` is the device's side of the protocol, for a device that runs .NET, for a simulator and for your tests:
+
+```csharp
+var options = new DeviceClientOptions {
+        Address = new Uri("https://example.org/device"),
+        Memory = new DeviceClientFile("/var/lib/valve/device.json"),
+        SoftwareVersion = "1.4.2"
+    }
+    .WithStatus(ValveJson.Default.ValveStatus, () => valve.Read())
+    .OnConfiguration(ValveJson.Default.ValveSettings, (settings, ct) => valve.ApplyAsync(settings, ct))
+    .OnCommand("water", ValveJson.Default.Water, ValveJson.Default.Watered, (water, ct) => valve.WaterAsync(water, ct));
+
+await using var client = new DeviceClient(options);
+if (!await client.IsPairedAsync(ct)) await client.PairAsync(code, hardwareId, ct);
+var end = await client.RunAsync(ct);     // holds the link until ct is cancelled
+```
+
+- **The wire is camel case**: put `[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]` on your JSON context, the default writes
+  `Text` for `text`.
+- **`RunAsync` opens a lost link again**: after a random part of the time the server names, then with growing pauses up to five
+  minutes. It returns by itself only when going on is of no use: `Replaced` (another process uses the same credential), `Unknown`
+  (pair again) or `Blocked`.
+- **A device that sleeps** calls `PollAsync` instead each time it wakes. It returns when nothing is open.
+- **What your code throws** is reported as the reason why the configuration or the command failed.
+- **A command runs once.** The client stores that it begins one, and its outcome before it reports it. A command that comes again is
+  answered from there; one that was cut off by a restart is reported as failed. That needs a `Memory` that survives the restart:
+  without one, the default forgets with the process, the token as well.
+- **The file holds the device's token.** On Unix only its owner may read it.
+- `ReportAsync` reports in between, `CallAsync` calls one of your operations, `ReplaceTokenAsync` renews the token.
+
+A test needs no network: give the client the test server's handler as `Http` and a `Connect` that opens a socket on it.
+
+## History
+
+Elarion notes when a device was created, paired, renamed, blocked, unblocked or retired, was refused because its chip is
+another device, restarted, could not apply a configuration, went offline and came back, and what became of its
+[updates](/docs/capabilities/device-updates). The entry commits with the change. The device adds its own in a report:
+
+```csharp
+Entries = [new DeviceReportEntry { Kind = "sensor.failed", Message = "no answer on I2C 0x44", Key = "boot-17-3" }]
+```
+
+The kind needs no declaration, so newer firmware can send one the server has never seen. With a **`Key`** the device can send an
+entry again when the answer was lost, and it is stored once. `Data` takes a JSON object of up to 4 KB, and `At` the time by the
+device's clock; the server's time is always there.
+
+A device's reports add at most 100 entries an hour, its restarts included. Beyond that a report still succeeds and says how many
+were dropped, and the history says so once an hour, so a device in a boot loop does not fill the table.
+
+```csharp
+var page = await devices.ListHistoryAsync(deviceId, new DeviceHistoryQuery { Limit = 50 }, ct);   // newest first
+var next = await devices.ListHistoryAsync(deviceId, new DeviceHistoryQuery { Before = page.Next }, ct);
+```
+
+Entries are deleted after 90 days, or after `DeviceOptions.HistoryRetention`. The history is no
+[audit trail](/docs/concepts/auditing): it says what happened to a device, not who did it.
+
+## Find devices
+
+`ListAsync` pages through the devices by kind, state, presence and software version, and `Search` finds a text in the name, the
+id or the hardware id, whatever its case:
+
+```csharp
+var silent = await devices.ListAsync(new DeviceQuery { Presence = DevicePresence.Offline, Search = "north" }, ct);
+```
+
+## Operations for people
+
+A host that references the package has the module `Devices`, so an admin page, a script or an agent's MCP client needs no
+handlers of yours to look at devices and change them. Each operation follows the rules of `IDevices` and requires the
+permission of its own name. No role holds one until you grant it, alone or as a set:
+
+```csharp
+builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
+    .Grant("support", ElarionPermissionSets.Devices.Read)        // "devices:read"
+    .Grant("operator", ElarionPermissionSets.Devices.Operate))); // "devices:operate"
+```
+
+| Operation | What it does | In the set |
+| --- | --- | --- |
+| `devices.list` | The devices by kind, state, presence, software version and text, at most 100 a page | both |
+| `devices.get` | One device, with its newest status as the JSON it reported and the versions of its configuration | both |
+| `devices.history` | What happened to it, newest first | both |
+| `devices.kinds` | The kinds you [declared](#declare-a-kind), with how long each may be silent and the names of its commands | both |
+| `devices.commands.list` | The commands sent to it with their outcome, newest first | both |
+| `devices.commands.cancel` | Cancels a command that waits | `devices:operate` |
+| `devices.create`, `.rename`, `.assignKind` | Creates a device; changes its name; sets the kind of one that [needs it](#upgrade-from-pairing-without-devices) | `devices:operate` |
+| `devices.issueCode`, `.revokeCodes` | Issues the code a person types, or withdraws it | `devices:operate` |
+| `devices.block`, `.unblock`, `.retire` | The [states](#states) | `devices:operate` |
+
+- **No device can call them**, whatever it is granted: under `GrantAllToAuthenticated()` a stolen device would otherwise block the
+  others. Put `[RequirePolicy(DevicesModule.PeoplePolicy)]` on an operation of your own to refuse devices the same way.
+- They are on the operation wire, on connections and on MCP, except `devices.issueCode`: its answer lets somebody in, and a model
+  may repeat what it reads.
+- None of them sends a [command](#commands): what one does is for a permission of yours, on an operation of yours.
+- With an [audit trail](/docs/concepts/auditing) each change is recorded with its device, and never with the code.
+- `devices.create` cannot write your own row. An application whose devices belong to a bed or a door keeps an
+  [operation of its own](#create-a-device-and-issue-a-code) and gives its operators the rest of the set.
+
+A host without a device store does not start, and says so. To use only `IDevices`, name the module switchable and switch it off
+with `Modules:Devices:Enabled`; the operations and the client event are gone, and everything else works as before:
+
+```csharp
+[assembly: SwitchableModules("Devices")]
+```
+
+### The page
+
+The package carries a page for operators, as the module's [UI package](/docs/concepts/frontend-modules/packaged-ui-modules)
+inside the NuGet package: the devices with their filter, and one device with its status, the state of its configuration, its
+commands, its history and its pairing. The application mounts it in its own shell:
+
+```tsx title="app.tsx"
+import {routes as devices} from "@swimmesberger/elarion-devices"
+
+const routeTree = rootRoute.addChildren([
+  // … the application's routes
+  ...devices(rootRoute),         // below /devices; a second argument names another path
+])
+```
+
+```ts title="labels.ts"
+import {labels as devicesLabels} from "@swimmesberger/elarion-devices"
+
+export const labels = createLabels({
+  ...devicesLabels,
+  "devices.nav.devices": "Valves",   // the application's own text replaces a label
+})
+```
+
+| Route | Shows | Needs |
+| --- | --- | --- |
+| `/devices` | The devices by kind, state, presence, software version and text; creates one | `devices.list` |
+| `/devices/$deviceId` | One device, and what the operator may do with it | `devices.get` |
+
+- **A control is offered only to a user who holds the permission of its operation**, and a part of the page only to one who may
+  read it. The operations check the permissions themselves.
+- **Pairing** shows the code, the same as a QR code, and until when it works. When the device has paired the page says so by
+  itself, and the code is gone. It is kept nowhere: whoever closes the dialog issues another one.
+- **The page follows `devices.changed`** when the host maps the client-event endpoint and the shell has the events client
+  (`createShell({ …, events })`). A contact alone sends no event, so an open page also reads once a minute, which keeps "last
+  heard" true. Without events it reads after its own changes, once a minute and on its refresh button, and asks for the
+  device every few seconds only while a pairing code is shown.
+- **It sends no command.** What one does is for a permission of yours; put the button on the panel of the kind.
+
+#### Show what you know about a kind
+
+Without your help the page shows a status as the names and values the device reported. A module of the application adds what it
+knows at one extension point, and its contribution shows for that kind alone:
+
+```ts title="greenhouse/module.ts"
+import {lazy} from "react"
+import {contribute, defineModule} from "@swimmesberger/elarion-contributions"
+import {deviceKinds} from "@swimmesberger/elarion-devices"
+
+export const manifest = defineModule({
+  name: "Greenhouse",
+  contributes: [
+    contribute(deviceKinds, [{
+      id: "greenhouse.valve",
+      kind: "greenhouse.valve",                       // as [DeviceKind] names it
+      label: "greenhouse.valve.name",                 // a label, instead of the name of the kind
+      panel: lazy(() => import("./ValvePanel.js")),   // in the place of the reported status
+      pairingText: ({code}) => `http://192.168.4.1/?code=${code}`,   // what the QR code holds, instead of the code
+    }]),
+  ],
+})
+```
+
+```tsx title="greenhouse/ValvePanel.tsx"
+export default function ValvePanel({device, status}: DevicePanelProps) {
+  const valve = status as ValveStatus | undefined          // undefined before the first report
+  return <><Moisture percent={valve?.moisture}/><WaterButton deviceId={device.id}/></>
+}
+```
+
+### Follow the changes
+
+The [client event](/docs/capabilities/events/client-events) `devices.changed` tells a page that a device was created or refused a
+chip, that its name, kind, state, presence, versions or status changed, that a configuration was applied or failed, or that a command
+was sent or changed its state. It carries the id, and the state and the presence unless only the configuration or a command
+changed; the page reads the rest again. It takes `AddElarionClientEvents()`, and the permission of `devices.get` to subscribe. Subscribers
+in the device's tenant receive it, and those in no tenant. That a device was heard again and nothing else changed is no event.
+
+When more than 50 devices change within a quarter of a second, one event with `readAgain` and no id stands for all of them. Like
+every client event it is a hint that can be lost, so a page reads again when it reconnects.
 
 ## Device tokens
 
@@ -218,7 +684,13 @@ A device belongs to the tenant it was created in. A caller in a tenant sees and 
 without one, such as the device that is being paired, is not limited. On a host with a
 [store per tenant](/docs/capabilities/tenant-stores) the devices live in the catalog, because a device signs in before its tenant is
 known. Each call of `IDevices` is then a transaction of its own. When a pairing handler fails afterwards, the device is
-paired and your rows are not there: the device repeats its request, and the handler writes them then.
+paired and your rows are not there: the device repeats its request, and the handler writes them then. Reports, contacts and
+history are in the catalog too. `DeviceWentOffline` and `DeviceCameBack` reach the consumers of the device's tenant, twice if a
+crash comes between the event and the mark, and not at all for a tenant that is not active or a device without one.
+
+Configurations and commands are different: `elarion_device_configurations` and `elarion_device_commands` are in the tenant's
+store, so a change commits with the tenant's data. A device in no tenant has neither on such a host. Both are written before
+the rest of a report, so a crash in between repeats the part in the catalog.
 
 ## Device keys
 
@@ -321,7 +793,7 @@ A device is a signed-in caller like a person, so a rule that asks only for a sig
 
 Before you let the first device in, look for these in your application. Give an operation that is only for people a permission or
 a role that no device has, and grant permissions to roles instead of to every signed-in caller. An endpoint of your own can
-refuse devices with a policy:
+refuse devices with a policy, and an operation with `[RequirePolicy(DevicesModule.PeoplePolicy)]`:
 
 ```csharp
 app.MapGet("/account", ShowAccount)
@@ -329,6 +801,11 @@ app.MapGet("/account", ShowAccount)
         .RequireAuthenticatedUser()
         .RequireAssertion(context => !DevicePrincipal.IsDevice(context.User)));
 ```
+
+## Upgrade from devices without configuration and commands
+
+The migrations add one column with a default to `elarion_device_status`, and two empty tables in a second stream,
+`Elarion.Devices.Work`. Under a store per tenant that stream runs in every store.
 
 ## Upgrade from pairing without devices
 
@@ -340,3 +817,9 @@ Earlier versions had `IDevicePairingService` and stored a key per device id. The
 - A device that a node of the earlier version pairs during the rolling deployment is added when it signs in.
 - An id with other characters than those above keeps working with its key. It cannot be paired with a token, which fails with
   `device.id_unsupported`.
+
+## Upgrade from devices without presence
+
+The migration adds two tables and writes no rows. Every device is `Unknown` until its first contact, and none becomes
+offline before it. During a rolling deployment a node of the earlier version notes no contacts, so a device that moves from a new
+node to an old one can be marked offline until the old node is gone; it comes back with its next contact on a new one.

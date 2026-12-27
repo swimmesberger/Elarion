@@ -383,6 +383,8 @@ public sealed class SingleConnectionPerPrincipalTests {
 
         public ClientConnectionState ConnectionState => _inner.ConnectionState;
 
+        public DateTimeOffset LastHeardAt => _inner.LastHeardAt;
+
         public ValueTask SendAsync<TPayload>(string name, TPayload payload, CancellationToken ct = default)
             where TPayload : class {
             return _inner.SendAsync(name, payload, ct);

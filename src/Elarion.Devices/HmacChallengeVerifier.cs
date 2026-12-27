@@ -24,6 +24,9 @@ public sealed class HmacChallengeVerifier(
     IDeviceCredentials credentials,
     ClaimsCurrentUserOptions? user = null,
     TenantScopingOptions? tenancy = null) {
+    /// <summary>Where a device that proved itself is noted as heard.</summary>
+    internal DeviceContacts? Contacts { get; init; }
+
     /// <summary>The HMAC-SHA256 response length in bytes.</summary>
     public const int ResponseSizeBytes = 32;
 
@@ -66,6 +69,9 @@ public sealed class HmacChallengeVerifier(
         var material = match is null ? DecoyKey : match.Key.Span;
         var expected = HMACSHA256.HashData(material, nonce.Span);
         var matches = CryptographicOperations.FixedTimeEquals(expected, response.Span);
-        return matches && match is not null ? DevicePrincipal.Create(match.Device, null, user, tenancy) : null;
+        if (!matches || match is null) return null;
+
+        Contacts?.Heard(match.Device.Id);
+        return DevicePrincipal.Create(match.Device, null, user, tenancy);
     }
 }

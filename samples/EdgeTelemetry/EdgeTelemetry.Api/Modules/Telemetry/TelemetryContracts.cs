@@ -51,18 +51,21 @@ public sealed partial record MetricBucket {
 }
 
 /// <summary>
-/// A registered device — a row with a key and a version (ADR-0137). The generator adds <c>DeviceRow.ByKey(id)</c>
-/// and the key statements, so the handlers load, change and save a device without writing a statement, and a save
-/// from a stale read answers <c>409</c> with the code <c>concurrency.conflict</c> instead of overwriting.
+/// Where a device hangs and how often it measures: what this application knows about a device of Elarion.Devices, under the
+/// same id. A row with a key and a version (ADR-0137): the generator adds <c>InstallationRow.ByKey(id)</c> and the key
+/// statements, so the handlers load, change and save it without writing a statement, and a save from a stale read answers
+/// <c>409</c> with the code <c>concurrency.conflict</c> instead of overwriting.
 /// </summary>
-[SqlRecord("devices")]
-public sealed partial record DeviceRow {
+[SqlRecord("installations")]
+public sealed partial record InstallationRow {
     [SqlKey] public required string DeviceId { get; init; }
 
-    public required string Name { get; init; }
+    public required string Place { get; init; }
 
     /// <summary>Stored by its name in a <c>text</c> column; the generated mapper converts it both ways.</summary>
-    public DeviceKind Kind { get; init; }
+    public Mount Mount { get; init; }
+
+    public required int IntervalSeconds { get; init; }
 
     [SqlVersion] public int Version { get; init; }
 }
@@ -75,17 +78,15 @@ public sealed partial record DeviceRow {
 [SqlRecord("device_provisioning", FromSchema = true)]
 public sealed partial record ProvisioningRow;
 
-/// <summary>What a device is: written to the database and to JSON by its name.</summary>
-[JsonConverter(typeof(JsonStringEnumConverter<DeviceKind>))]
-public enum DeviceKind {
-    Sensor,
-    Gateway
+/// <summary>How a device is mounted: written to the database and to JSON by its name.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<Mount>))]
+public enum Mount {
+    Indoor,
+    Outdoor
 }
 
-/// <summary>One ingested sample; the server defaults the timestamp.</summary>
+/// <summary>One sample of the device that sends it; the server defaults the timestamp.</summary>
 public sealed record ReadingInput {
-    public required string DeviceId { get; init; }
-
     public required string Metric { get; init; }
 
     public required double Value { get; init; }
