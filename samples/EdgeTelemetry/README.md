@@ -8,8 +8,8 @@ EF for this tier does not mean dropping the programming model.
 
 The devices are those of [Elarion.Devices](https://elarion.wimmesberger.dev/docs/capabilities/devices). Each has a credential
 of its own, which it gets by pairing with a code; is offline when it was silent for fifteen minutes; has a configuration, how
-often it measures; and one command, `identify`, which makes it blink. What the sample keeps about a device itself is one row, the
-installation: where it hangs and its interval.
+often it measures; one command, `identify`, which makes it blink; and one call, `sensor.read`, which answers what it measures
+now. What the sample keeps about a device itself is one row, the installation: where it hangs and its interval.
 
 Recent history has two deliberately different read shapes: `/history` buffers a bounded JSON array for
 ordinary UI queries, while `/history/stream` is a finite, cold SSE export. The latter keeps its PostgreSQL
@@ -128,6 +128,8 @@ curl -X POST localhost:5217/devices/change -H 'Content-Type: application/json' \
 # → version 2, and a connected device measures every 30 seconds at once; the same request again answers 409 (concurrency.conflict)
 curl localhost:5217/devices/edge-1
 curl -X POST localhost:5217/devices/identify -H 'Content-Type: application/json' -d '{"deviceId":"edge-1","seconds":10}'
+curl localhost:5217/devices/edge-1/now
+# → {"signal":-61,"freeMemory":183000} from a device that holds a link, else 409 (client.not_connected): the curl device above holds none
 
 # The operations of the Devices module: who is there, block a device, what became of its commands
 curl -X POST localhost:5217/rpc/devices.list -H 'Content-Type: application/json' -d '{}'
@@ -164,7 +166,7 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   cost when nothing listens), and the authorization decorator checks each operation's own permission (ADR-0141); a
   stage such as `[Idempotent]` joins the chain only when its attribute is added.
 - **`Modules/Telemetry/EdgeSensor.cs`** — the kind `edge.sensor`: the status a device reports, the source of its configuration and
-  the command it understands. Elarion keeps the devices, their credentials and presence, the number of the configuration and the
+  the command and the call it understands. Elarion keeps the devices, their credentials and presence, the number of the configuration and the
   commands in tables of its own on the same database, so `RegisterDevice` writes the device, the installation and the event as one
   unit of work, and `ChangeInstallation` tells the device its new interval in the transaction that stores it
   (`IDeviceConfigurations.ChangedAsync`). `IngestReadings` takes the device's id from the caller (`user.GetDeviceId()`); it works the
@@ -215,7 +217,7 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   while the stream operation's pipeline owns validation and SQL.
 - **`EdgeTelemetry.Tests`** — the whole slice end-to-end against real TimescaleDB (Testcontainers,
   Docker-gated skip): startup migrates (extension + hypertable included), a device played by `Elarion.Devices.Client` pairs, takes
-  its configuration, runs a command and installs a signed release, ingest flows through the
+  its configuration, runs a command, answers a call and installs a signed release, ingest flows through the
   handler pipeline into the generated mapper, a retransmit writes zero rows, the rollup reads
   back through the projection mapper, and a spreadsheet export reads back while an import with a broken
   row is refused with the cell named. Last, the migrated database is compared with the committed schema snapshot

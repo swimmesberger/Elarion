@@ -51,6 +51,15 @@ typedef struct {
     cJSON *result;      // when it succeeded and has one; device.c deletes it
 } command_outcome_t;
 
+// The answer to a question of the server, for which somebody waits. The firmware answers each name it does not know with
+// is_unknown, so that nobody waits for nothing.
+typedef struct {
+    bool is_unknown;
+    const char *error;  // why it cannot answer, or NULL
+    cJSON *result;      // or NULL when there is nothing to say; device.c deletes it
+} device_answer_t;
+
+// How a call of the device's own ended.
 typedef enum {
     CALL_DONE,
     CALL_REFUSED,  // the same call would be refused again
@@ -66,6 +75,8 @@ typedef struct {
     // Applies and stores a configuration. Returns NULL, or why it cannot.
     const char *(*configure)(void *context, const cJSON *content);
     command_outcome_t (*run)(void *context, const char *name, const cJSON *arguments);
+    // Answers at once: the task of the device does nothing else meanwhile.
+    device_answer_t (*answer)(void *context, const char *name, const cJSON *arguments);
     // Installs a release that passed the checks, and calls device_update_starts,
     // device_update_failed or device_update_gone.
     void (*update)(void *context, const char *id, const release_t *release);
@@ -96,6 +107,7 @@ typedef struct {
     char offered[DEVICE_UUID_SIZE];  // the release that is being installed or was refused
     bool updating;
     char update_error[DEVICE_ERROR_SIZE];
+    char *answer;  // to a question of the server, not sent yet
     char call_method[64];
     cJSON *call_params;
 } device_t;
@@ -109,7 +121,8 @@ void device_connected(device_t *device);
 // It ended. What was not answered is said again on the next one.
 void device_disconnected(device_t *device);
 
-// The next message, which the caller sends and frees, or NULL when there is nothing to say or an answer is awaited.
+// The next message, which the caller sends and frees, or NULL when there is nothing to say. While an answer is awaited that is
+// only the answer to a question of the server.
 char *device_next(device_t *device, int64_t uptime_seconds);
 // A message of the server. False when this link is of no use any more: close it and return later.
 bool device_received(device_t *device, const char *text, size_t length);

@@ -67,6 +67,10 @@ hello=$(call 200 POST /device "${device[@]}" --data '{"jsonrpc":"2.0","id":1,"me
 [[ $(jq -c '.result | [.configuration.content, .command.name, .command.arguments]' <<<"$hello") == \
   '[{"intervalSeconds":30},"identify",{"seconds":3}]' ]] || fail "hello: $hello"
 
+# A device that is no longer there cannot be asked, and its operator hears that at once.
+away=$(call 409 GET "/devices/$id/now" "${operator[@]}")
+[[ $(jq -r .code <<<"$away") == client.not_connected ]] || fail "a device that holds no link: $away"
+
 call 401 GET /devices >/dev/null
 call 403 GET /devices "${device[@]}" >/dev/null
 call 403 POST /readings "${operator[@]}" --data '[{"metric":"signal","value":-61}]' >/dev/null

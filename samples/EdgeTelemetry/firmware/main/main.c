@@ -56,6 +56,13 @@ void event_post(event_t event) {
 // ---------------------------------------------------------------------------------------------------------------------------
 // What the server wants from the device
 
+static cJSON *measured(void) {
+    cJSON *status = cJSON_CreateObject();
+    cJSON_AddNumberToObject(status, "signal", wlan_signal());
+    cJSON_AddNumberToObject(status, "freeMemory", (double)esp_get_free_heap_size());
+    return status;
+}
+
 static bool remember(void *context, const device_memory_t *memory) {
     (void)context;
     return store_write_memory(memory);
@@ -90,6 +97,13 @@ static command_outcome_t run(void *context, const char *name, const cJSON *argum
     return (command_outcome_t){.state = COMMAND_RUNNING};  // EVENT_LIGHT_DONE ends it
 }
 
+// What it measures now, for somebody who waits. It is the status, taken afresh.
+static device_answer_t answer(void *context, const char *name, const cJSON *arguments) {
+    (void)context, (void)arguments;
+    if (strcmp(name, "sensor.read") != 0) return (device_answer_t){.is_unknown = true};
+    return (device_answer_t){.result = measured()};
+}
+
 static void update(void *context, const char *id, const release_t *release) {
     (void)context;
     ESP_LOGI(TAG, "installing %s", release->version);
@@ -107,7 +121,8 @@ static void called(void *context, call_end_t end, const cJSON *result) {
 }
 
 static const device_actions_t actions = {
-    .remember = remember, .heard = heard, .configure = configure, .run = run, .update = update, .called = called,
+    .remember = remember, .heard = heard, .configure = configure, .run = run, .answer = answer, .update = update,
+    .called = called,
 };
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -151,10 +166,7 @@ static void begin(const device_memory_t *memory) {
 }
 
 static void set_status(void) {
-    cJSON *status = cJSON_CreateObject();
-    cJSON_AddNumberToObject(status, "signal", wlan_signal());
-    cJSON_AddNumberToObject(status, "freeMemory", (double)esp_get_free_heap_size());
-    device_set_status(&device, status);
+    device_set_status(&device, measured());
 }
 
 static void tell_of_a_crash(void) {
@@ -316,9 +328,10 @@ static void speak(void) {
         cJSON *readings = readings_next();
         if (readings != NULL) device_call(&device, "telemetry.ingest", readings);
     }
+    bool waited = device_waits(&device);  // what is sent then is the answer to a question, which gets none
     char *text = device_next(&device, now() / SECOND);
     if (text == NULL) return;
-    answer_by = now() + ANSWER_WITHIN;
+    if (!waited) answer_by = now() + ANSWER_WITHIN;
     if (!link_send(text)) end_link(RETURN_SOON);
     free(text);
 }
