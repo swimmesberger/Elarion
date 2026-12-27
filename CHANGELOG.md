@@ -1777,6 +1777,11 @@ minor releases may include breaking changes.
   `new PermissionRequirement("x.read")`.
 - **A `[RequirePermission]` the generator cannot read is `ELAUTH010`** (`Elarion.Generators`, spec 0134). It used to be left out
   of the permission catalog and the schema, and on a client event out of the topic's requirements, without a word.
+- **Breaking: Typst's errors and warnings are data** (`Elarion.Typst`, spec 0136, ADR-0284). `TypstCompilationException.Diagnostics`
+  and `TypstPackageNotFoundException.Diagnostics` were a text and are now a list of `TypstDiagnostic` with the message, the
+  place, the hints and, when a PDF standard refuses the content, a `Violation`: a character no font has, a CMYK color,
+  transparency, an embedded PDF. The text is in the new `Output`; write `exception.Output` where you logged or searched
+  `Diagnostics`. `TypstPdf.Warnings` is such a list too, empty instead of `null`. The exceptions' constructors take both.
 - **`Labels` has `formatRelativeTime`** (`@swimmesberger/elarion-ui-headless`, spec 0114) **[BREAKING]**. What users must do:
   nothing with `createLabels`; an application that implements the interface itself adds the method. `ErrorState` now shows
   nothing for `undefined` and `null`, and the messages of a `CommandForm` that belong to no field show in an `Alert`.

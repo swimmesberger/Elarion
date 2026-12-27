@@ -32,7 +32,7 @@ public sealed class TypstCompilerTests : IDisposable {
 
         pdf.Length.Should().BeGreaterThan(0);
         (await ReadHeaderAsync(pdf)).Should().Be("%PDF-");
-        pdf.Warnings.Should().BeNull();
+        pdf.Warnings.Should().BeEmpty();
     }
 
     [Fact]
@@ -100,7 +100,8 @@ public sealed class TypstCompilerTests : IDisposable {
 
         var exception = (await act.Should().ThrowAsync<TypstCompilationException>()).Which;
         exception.ExitCode.Should().NotBe(0);
-        exception.Diagnostics.Should().Contain("the template is broken");
+        exception.Diagnostics.Should().ContainSingle().Which.Message.Should().Contain("the template is broken");
+        exception.Output.Should().Contain("the template is broken");
         Directory.GetFileSystemEntries(_workingDirectory).Should().BeEmpty();
     }
 
@@ -115,7 +116,8 @@ public sealed class TypstCompilerTests : IDisposable {
         var exception = (await act.Should().ThrowAsync<TypstPackageNotFoundException>()).Which;
         exception.Package.Should().Be("@local/elarion-missing:1.0.0");
         exception.ExitCode.Should().NotBe(0);
-        exception.Diagnostics.Should().Contain("package not found");
+        exception.Diagnostics.Should().ContainSingle().Which.Message.Should().Contain("package not found");
+        exception.Output.Should().Contain("package not found");
         Directory.GetFileSystemEntries(_workingDirectory).Should().BeEmpty();
     }
 
