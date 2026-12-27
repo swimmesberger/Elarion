@@ -137,11 +137,20 @@ internal sealed record PostgreSqlHandedDataSource(NpgsqlDataSource DataSource) {
 /// <summary>
 /// The connection string the framework builds the application's data source from, with its password and without a
 /// start-up role: what the migration database of a host that runs as a module connects with, as the login (spec 0089,
-/// FR-014). A class, not a record, so that nothing prints it: its <see cref="ToString"/> names the type alone.
+/// FR-014), and its wait at the start, which comes before the migrations create the role (ADR-0272). A class, not a
+/// record, so that nothing prints it: its <see cref="ToString"/> names the type alone.
 /// </summary>
-internal sealed class PostgreSqlLoginConnection(string connectionString) {
+internal sealed class PostgreSqlLoginConnection(string connectionString, Action<NpgsqlSlimDataSourceBuilder>? configure) {
     /// <summary>The connection string, password included; read only to connect.</summary>
     public string ConnectionString => connectionString;
+
+    /// <summary>
+    /// A data source the caller disposes, built as the application's but without the start-up role. It has the
+    /// application's own configuration, which may hold what the server asks for, such as a password provider.
+    /// </summary>
+    public NpgsqlDataSource BuildDataSource(IServiceProvider services) {
+        return SqlPostgreSqlServiceCollectionExtensions.BuildDataSource(services, connectionString, configure, asLogin: true);
+    }
 
     /// <inheritdoc />
     public override string ToString() {

@@ -26,7 +26,7 @@ public sealed class TypstProcessTests : IDisposable {
 
         var exception = (await act.Should().ThrowAsync<TypstCompilationException>()).Which;
         exception.ExitCode.Should().Be(1);
-        exception.Diagnostics.Length.Should().BeGreaterThanOrEqualTo(2 * 1024 * 1024);
+        exception.Output.Length.Should().BeGreaterThanOrEqualTo(2 * 1024 * 1024);
     }
 
     [Fact]
@@ -37,7 +37,8 @@ public sealed class TypstProcessTests : IDisposable {
 
         var exception = (await act.Should().ThrowAsync<TypstCompilationException>()).Which;
         exception.ExitCode.Should().Be(137);
-        exception.Diagnostics.Should().Contain("SIGKILL", ".NET 11 reports the terminating signal");
+        exception.Output.Should().Contain("SIGKILL", ".NET 11 reports the terminating signal");
+        exception.Diagnostics.Should().BeEmpty("Typst itself said nothing");
     }
 
     [Fact]
