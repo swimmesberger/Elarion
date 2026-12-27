@@ -20,6 +20,22 @@ public interface ISqlRecord<TSelf> where TSelf : ISqlRecord<TSelf> {
     /// <summary>The row's generated mapper (a cached singleton).</summary>
     static abstract ISqlRowMapper<TSelf> SqlMapper { get; }
 
+    /// <summary>The table's name as a trusted SQL fragment: the generated <c>Order.Table</c>, for code generic in the record.</summary>
+    static abstract SqlStatement Table { get; }
+
+    /// <summary>
+    /// The <c>SELECT</c>-list prefix over the mapped columns as a trusted SQL fragment: the generated <c>Order.Select</c>, for
+    /// code generic in the record.
+    /// </summary>
+    static abstract SqlStatement Select { get; }
+
+    /// <summary>
+    /// The mapped columns in declaration order, for a statement composed over a record known only as a type argument
+    /// (ADR-0288). A new list per call: read it once, when the statement is composed.
+    /// </summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    static abstract IReadOnlyList<SqlMappedColumn> MappedColumns { get; }
+
     /// <summary>
     /// The full-row <c>INSERT</c> command text over every column that is not
     /// <see cref="SqlGeneratedAttribute">[SqlGenerated]</see>, parameters matching

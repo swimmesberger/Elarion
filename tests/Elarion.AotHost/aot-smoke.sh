@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the published Elarion.AotHost binary against a PostgreSQL and calls it as its clients do: people behind a proxy that
 # forwards a JWT, scripts and machines with API tokens, a device with its own, uploads and downloads of blobs, messages of a
-# queue, entries of a journal. It proves that the packages the
+# queue, entries of a journal, accounts with a password. It proves that the packages the
 # host combines work without a JIT compiler and without reflection:
 #
 #   dotnet publish tests/Elarion.AotHost -c Release -r linux-x64 -o artifacts/aot-host
@@ -376,6 +376,24 @@ equal "the queue's messages, by way of the journal" '[true,"one x2","two x2"]' \
 curl -sN --max-time 3 "${person[@]}" "$base/notes/two/stream?after=0" >"$work/events" || true
 grep -q '^data: {"copies":2}$' "$work/events" || fail "the stream of the journal: $(head -c 2000 "$work/events")"
 call 409 GET "/notes/two/stream?after=99" "${person[@]}"
+
+# ASP.NET Core Identity on the SQL session: an account with a role, claims and a passkey signs in with its password, two wrong
+# ones lock it out, and a second one of the same name is refused.
+secret="Aa1!$(openssl rand -hex 16)"
+account=$(jq -cn --arg password "$secret" '{name: "grace", password: $password, displayName: "Grace"}')
+call 200 POST /members "${person[@]}" "${as_json[@]}" --data "$account"
+call 409 POST /members "${person[@]}" "${as_json[@]}" --data "$account"
+call 200 POST /members/sign-in "${person[@]}" "${as_json[@]}" --data "$account"
+equal "the member" \
+  '["Succeeded","Grace",["editors"],["pages.read","pages.write"],["pages.read","pages.write"],3]' \
+  "$(jq -c '[.outcome, .name, .roles, .permissions, .stored, .passkeySignCount]' "$work/body")"
+header Set-Cookie | grep -q '^\.AspNetCore\.Identity\.Application=' || fail "the cookie of the sign-in"
+for outcome in Failed LockedOut; do
+  call 200 POST /members/sign-in "${person[@]}" "${as_json[@]}" --data '{"name":"grace","password":"wrong"}'
+  equal "a wrong password" "$outcome" "$(json .outcome)"
+done
+call 200 POST /members/sign-in "${person[@]}" "${as_json[@]}" --data "$account"
+equal "the right password of a locked account" LockedOut "$(json .outcome)"
 
 # A generic contract type: the generated metadata sets the init-only members of a page and writes them again.
 page='{"items":[{"id":"0199a1c4-0000-7000-8000-000000000001","name":"North"}],"page":2,"size":1,"total":3,"hasNext":true,"hasPrevious":true}'

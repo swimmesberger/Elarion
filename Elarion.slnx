@@ -26,6 +26,7 @@
     <Project Path="src/Elarion.AppPasswords/Elarion.AppPasswords.csproj"/>
     <Project Path="src/Elarion.AppPasswords.AspNetCore/Elarion.AppPasswords.AspNetCore.csproj"/>
     <Project Path="src/Elarion.AppPasswords.PostgreSql/Elarion.AppPasswords.PostgreSql.csproj"/>
+    <Project Path="src/Elarion.Identity.PostgreSql/Elarion.Identity.PostgreSql.csproj"/>
     <Project Path="src/Elarion.Authorization.EntityFrameworkCore/Elarion.Authorization.EntityFrameworkCore.csproj"/>
     <Project Path="src/Elarion.Authorization.PostgreSql/Elarion.Authorization.PostgreSql.csproj"/>
     <Project Path="src/Elarion.Coordination.PostgreSql/Elarion.Coordination.PostgreSql.csproj"/>

@@ -92,6 +92,7 @@
     <ProjectReference Include="../../src/Elarion.AppPasswords/Elarion.AppPasswords.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords.AspNetCore/Elarion.AppPasswords.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords.PostgreSql/Elarion.AppPasswords.PostgreSql.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Identity.PostgreSql/Elarion.Identity.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.CalDav/Elarion.CalDav.csproj"/>
     <ProjectReference Include="../../src/Elarion.CardDav/Elarion.CardDav.csproj"/>
     <ProjectReference Include="../../src/Elarion.WebDav/Elarion.WebDav.csproj"/>

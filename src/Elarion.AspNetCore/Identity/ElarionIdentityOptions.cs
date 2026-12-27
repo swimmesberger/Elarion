@@ -4,7 +4,10 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.AspNetCore.Identity;
 
-/// <summary>Options for <see cref="ElarionIdentityServiceCollectionExtensions.AddElarionIdentity{TUser, TRole, TDbContext}"/>.</summary>
+/// <summary>
+/// Options for <see cref="ElarionAspNetIdentityServiceCollectionExtensions.AddElarionIdentity{TUser, TRole}"/>, and for the
+/// overload of <c>Elarion.AspNetCore.Identity</c> that adds the EF Core stores.
+/// </summary>
 public sealed class ElarionIdentityOptions {
     /// <summary>Whether to register Identity's default token providers (for password reset, 2FA, etc.). Defaults to <c>true</c>.</summary>
     public bool AddDefaultTokenProviders { get; set; } = true;

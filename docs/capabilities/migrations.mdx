@@ -526,6 +526,7 @@ their packages are referenced and the host names its database; the others are ho
 | `AddElarionPostgreSqlRoleLease(…)`, `AddElarionPostgreSqlRolePartition(…)` | `Elarion.Coordination` | `elarion_coordination_schema_history` | `elarion_role_leases` |
 | `AddElarionPostgreSqlActorSnapshots()` | `Elarion.Actors` | `elarion_actor_schema_history` | `elarion_actor_snapshots` |
 | `AddElarionPostgreSqlAppPasswords()` | `Elarion.AppPasswords` | `elarion_app_passwords_schema_history` | `elarion_app_passwords`, `elarion_service_accounts` |
+| `AddElarionPostgreSqlStores<TUser, TRole, TKey>()` ([Identity](/docs/capabilities/identity#on-the-sql-session)) | `Elarion.Identity` | `elarion_identity_schema_history` | `users`, `roles`, `user_claims`, `user_roles`, `user_logins`, `user_tokens`, `user_passkeys`, `role_claims`, in the schema and with the prefix the host sets |
 | `AddElarionPostgreSqlDevices()` | `Elarion.Devices` | `elarion_devices_schema_history` | `elarion_devices`, `elarion_device_keys`, `elarion_device_pairing_codes` |
 | `AddElarionPostgreSqlAuditing()` | `Elarion.Auditing` | `elarion_audit_schema_history` | `elarion_audit_log` |
 | `AddElarionAuditSealing(…)` | `Elarion.Auditing.Sealing` | `elarion_audit_seal_schema_history` | `elarion_audit_seals`, and the column `seal_no` on `elarion_audit_log` |
@@ -550,7 +551,8 @@ every active tenant's store, a few at a time, and records in the catalog where e
 tenant whose store is behind its plan. On a host with one database both sets run there, in the order above.
 
 The role leases, app passwords, device identity and the jobs across tenants are the catalog's; every other store above
-is the tenant's, because it commits with the tenant's data. `MigrationStreamInfo.Store` says which set a stream of
+is the tenant's, because it commits with the tenant's data. The host chooses for the Identity tables
+(`PostgreSqlIdentityOptions.Store`), which are the tenant's by default. `MigrationStreamInfo.Store` says which set a stream of
 `DescribePlan()` belongs to, and `MigrationRunnerFactory` builds a runner of one set over a database of your choosing.
 
 **Moving an existing module into a stream.** Until a module declares its schema, nothing changes. A module whose

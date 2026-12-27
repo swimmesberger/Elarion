@@ -2,7 +2,7 @@
 
   <!-- The Native AOT check of the packages no sample uses: the PostgreSQL blob store and its endpoints, app passwords with
        service accounts and their schemes, devices and theirs, the client event a page follows them with, a durable object with
-       an alarm, the job store, proxy identity, and the queues and journals, which carry the devices' events, together in one
+       an alarm, the job store, proxy identity, the accounts of ASP.NET Core Identity on the SQL session, and the queues and journals, which carry the devices' events, together in one
        host as an application composes them. CI
        publishes it, fails on a trimming or AOT warning, and runs aot-smoke.sh against the binary and a PostgreSQL. It is no
        sample: it shows nobody how to build an application, it proves that these packages work in a native one. -->
@@ -29,6 +29,7 @@
     <ProjectReference Include="../../src/Elarion.DurableObjects/Elarion.DurableObjects.csproj"/>
     <ProjectReference Include="../../src/Elarion.ClientEvents.AspNetCore/Elarion.ClientEvents.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Jobs/Elarion.Jobs.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Identity.PostgreSql/Elarion.Identity.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Idempotency.PostgreSql/Elarion.Idempotency.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.ProxyIdentity/Elarion.AspNetCore.ProxyIdentity.csproj"/>
     <ProjectReference Include="../../src/Elarion.Journals/Elarion.Journals.csproj"/>
@@ -44,8 +45,12 @@
     <ProjectReference Include="../../src/Elarion.Migrations/Elarion.Migrations.csproj"/>
   </ItemGroup>
 
-  <!-- Building from source, the generator is referenced as an analyzer; from NuGet it ships inside the Elarion package. -->
+  <!-- Building from source, the generators are referenced as analyzers; from NuGet they ship inside the Elarion and Elarion.Sql
+       packages. -->
   <ItemGroup>
+    <ProjectReference Include="../../src/Elarion.Sql.Generators/Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
     <ProjectReference Include="../../src/Elarion.Generators/Elarion.Generators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"/>

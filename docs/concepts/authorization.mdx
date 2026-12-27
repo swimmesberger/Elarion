@@ -572,6 +572,33 @@ authentication provider. Two setups, identical handlers:
 
 ### ASP.NET Core Identity
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+The accounts are records of the application, kept on the SQL session by `Elarion.Identity.PostgreSql`, and
+`AddElarionIdentity` maps the current user to the Identity claim types:
+
+```csharp
+[SqlRecord("users")]
+public sealed partial class ApplicationUser : IdentityUser<Guid> {
+    [SqlKey] public override Guid Id { get; set; }
+}
+// ApplicationRole : IdentityRole<Guid> likewise, on "roles"
+
+// Program.cs
+builder.Services
+    .AddElarionIdentity<ApplicationUser, ApplicationRole>()
+    .AddElarionPostgreSqlStores<ApplicationUser, ApplicationRole, Guid>();
+builder.Services.AddElarionMigrations();   // creates the tables
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
+// cookie policy, AddAuthorization policies, UseAuthentication/UseElarion stay host-owned
+```
+
+See [Identity on the SQL session](/docs/capabilities/identity#on-the-sql-session).
+
+</Tab>
+<Tab value="EF Core">
+
 The optional Identity packages wire Identity onto a **plain** `DbContext` (no `IdentityDbContext`
 inheritance) and map the current user to the Identity claim types — `[GenerateElarionIdentity]` (the
 web-free model, in `Elarion.EntityFrameworkCore.Identity`) on the context, `AddElarionIdentity` (the host
@@ -594,6 +621,9 @@ builder.AddElarion(elarion => elarion
 
 The generator emits the Identity `DbSet`s (`db.Users`, `db.Roles`, …) and the snake_case model, so the
 context never inherits `IdentityDbContext` — see the [Identity capability](/docs/capabilities/identity).
+
+</Tab>
+</DataAccessTabs>
 
 ### Entra ID (no ASP.NET Identity)
 

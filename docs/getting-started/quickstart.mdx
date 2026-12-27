@@ -294,7 +294,7 @@ answer, and for serving `https://localhost` with HTTP/2 in development.
   except which database they live in.
 
 <Callout type="info">
-  **With EF Core instead.** An application that already has an EF Core model, or uses ASP.NET Core Identity, keeps its
+  **With EF Core instead.** An application that already has an EF Core model keeps its
   `DbContext`: the host adds `UseDbContext<TContext>(…)` after `UsePostgreSql`, handlers inject the context, and it
   joins the same unit of work. See [Entity Framework Core](/docs/capabilities/entity-framework).
 </Callout>

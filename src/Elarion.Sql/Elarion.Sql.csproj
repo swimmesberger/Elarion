@@ -58,6 +58,8 @@
     <InternalsVisibleTo Include="Elarion.Sql.Tenancy"/>
     <!-- The job worker's claim sends its statements in one round trip (ADR-0260), in the form the tier runs them. -->
     <InternalsVisibleTo Include="Elarion.Jobs"/>
+    <!-- The Identity stores compose their writes over the application's own user and role records (ADR-0288). -->
+    <InternalsVisibleTo Include="Elarion.Identity.PostgreSql"/>
     <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
 

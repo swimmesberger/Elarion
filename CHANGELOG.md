@@ -9,6 +9,16 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **ASP.NET Core Identity without EF Core** (`Elarion.Identity.PostgreSql`, new; `Elarion.Sql`, `Elarion.AspNetCore`, ADR-0288, spec
+  0139). `AddElarionIdentity<TUser, TRole>().AddElarionPostgreSqlStores<TUser, TRole, TKey>()` keeps users, roles, claims, external
+  logins, tokens, second factors, lockout and passkeys on the SQL session, so they commit with the handler's other writes. The user and
+  role are the application's own `[SqlRecord]` types, and a property more is a column more. The migration stream `Elarion.Identity`
+  creates the tables, takes over those of Elarion's EF Core model as they are, and renames a stock `IdentityDbContext`'s
+  `AspNet*` tables in place with `AspNetTables = AspNetIdentityTables.Rename`; no row is copied. The people directory over them is
+  `AddElarionPostgreSqlIdentityPeopleDirectory`, and `ISqlPrincipalDirectory<TKey>` is the principal directory of the SQL tier. The stores
+  work with Native AOT; ASP.NET Core's `AddIdentity` does not, so a native host registers its parts, as the page shows.
+  `AddElarionIdentity` with a `DbContext` is unchanged; `ElarionIdentityOptions` is now in the assembly `Elarion.AspNetCore`. A hand-written `ISqlRecord<TSelf>` has three more members to
+  implement. See [Identity on the SQL session](https://elarion.wimmesberger.dev/docs/capabilities/identity#on-the-sql-session).
 - **Queues** (`Elarion.Queues`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0275, spec
   0126). `[Queue("media.make-thumbnail")]` on a record makes it a message: `IQueue<T>.EnqueueAsync` sends it in the
   caller's transaction, and its one handler, an `IHandler<T>` or an `IHandler<Batch<T>>`, takes it in a transaction that

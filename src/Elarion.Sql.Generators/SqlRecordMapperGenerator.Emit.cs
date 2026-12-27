@@ -297,6 +297,9 @@ public sealed partial class SqlRecordMapperGenerator {
 
         builder.AppendLine("    }");
 
+        EmitMappedColumns(builder, model.TypeName, model.Columns.Select(static column =>
+            (column.SqlName, column.IsKey, column.IsGenerated, column.IsVersion)));
+
         EmitSortColumns(builder, model);
 
         EmitTenantRows(builder, model, mapperRef);
@@ -319,6 +322,25 @@ public sealed partial class SqlRecordMapperGenerator {
         if (model.HasKey) EmitManyStatements(builder, model, mapperRef);
 
         context.AddSource($"{model.HintName}.SqlRecord.g.cs", SourceText.From(builder.ToString(), Encoding.UTF8));
+    }
+
+    // The columns for a statement composed over the record as a type argument (ADR-0288). Implemented explicitly and built
+    // per call, so a record gains no visible member and no static state for it.
+    private static void EmitMappedColumns(
+        StringBuilder builder, string typeName, IEnumerable<(string Name, bool IsKey, bool IsGenerated, bool IsVersion)> columns) {
+        const string column = "global::Elarion.Sql.SqlMappedColumn";
+        builder.AppendLine();
+        builder.AppendLine(
+            $"    static global::System.Collections.Generic.IReadOnlyList<{column}> global::Elarion.Sql.ISqlRecord<{typeName}>.MappedColumns => new {column}[] {{");
+        foreach (var (name, isKey, isGenerated, isVersion) in columns)
+            builder.AppendLine(
+                $"        new({SourceLiterals.String(name)}, isKey: {Bool(isKey)}, isGenerated: {Bool(isGenerated)}, isVersion: {Bool(isVersion)}),");
+
+        builder.AppendLine("    };");
+
+        static string Bool(bool value) {
+            return value ? "true" : "false";
+        }
     }
 
     private static void EmitReadBody(StringBuilder builder, SqlRecordModel model) {
