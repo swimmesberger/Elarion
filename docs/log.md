@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+* **Update**: approved [spec 0136](../specs/0136-typst-diagnostics.md) and accepted [ADR-0284](decisions/0284-typst-diagnostics-are-read-from-its-output.md)
 * **Creation**: [ADR-0284](decisions/0284-typst-diagnostics-are-read-from-its-output.md) (proposed) and spec 0136, for Typst's errors as data and the reasons a PDF standard refuses content; the ADR also records why page count and joining stay out of `Elarion.Typst`
 
 ## 2026-12-26

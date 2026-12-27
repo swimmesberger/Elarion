@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0136: Typst's diagnostics as data"
 description: "A failed compilation lists each error with its message, place and hints, and says when a PDF standard refuses the document's content and why, so an application need not match Typst's sentences."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-27T17:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0136: Typst's diagnostics as data
 

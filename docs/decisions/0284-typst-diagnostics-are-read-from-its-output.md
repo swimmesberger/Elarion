@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0284: Typst's diagnostics are read from its output"
 description: "Elarion.Typst parses the text the Typst CLI prints into diagnostics and names the reasons a PDF standard refuses content, pinned by tests against the bundled version; counting pages and joining PDFs stay out of the package."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-27T17:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0284: Typst's diagnostics are read from its output
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-27
 - Related: [ADR-0093](0093-typst-pdf-rendering.md) (the package drives the pinned Typst CLI),
   [ADR-0094](0094-in-process-typst-engine.md) (an engine inside the process), [spec 0136](../../specs/0136-typst-diagnostics.md)
