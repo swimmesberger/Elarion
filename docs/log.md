@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+* **Update**: [AGENTS.md](../AGENTS.md) has the rule "One building block per behavior": compare an abstraction with the existing ones by what it does before adding it, and extend or rename the one that fits; the `adr` and `spec` skills ask for the comparison.
 * **Update**: approved [spec 0134](../specs/0134-any-of-permissions.md) and accepted [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md)
 * **Creation**: the draft [spec 0134](../specs/0134-any-of-permissions.md) with its plan and the proposed [ADR-0283](decisions/0283-a-permission-requirement-carries-its-alternatives.md): `[RequirePermission]` takes alternatives as `[RequirePermissionFor]` and `[VisibleWith]` do, because a catalogue two screens read had to be checked by hand; built, waiting for approval. The published page [Authorization](concepts/authorization.mdx) describes it
 * **Update**: [devices](devices.md) says that a device can be asked now, by the client call of spec 0133, instead of naming it a gap.
