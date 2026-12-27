@@ -45,7 +45,9 @@ the health itself. Elarion knows the host's database, so it provides all three
    server starts, **Then** it ends at once with the reason.
 3. **Given** a database that never comes, **When** the limit has passed, **Then** the server ends with the reason, so
    that whatever supervises it sees the failure.
-4. **Given** a server that waits, **When** it is told to stop, **Then** it stops without waiting any longer.
+4. **Given** a host that runs as one module and an empty database, **When** the server starts, **Then** it does not take
+   the module's role, which its migrations create, for a refusal, and it starts.
+5. **Given** a server that waits, **When** it is told to stop, **Then** it stops without waiting any longer.
 
 ## Requirements
 
@@ -67,6 +69,8 @@ the health itself. Elarion knows the host's database, so it provides all three
 - **FR-011** A host that names a PostgreSQL database MUST wait for it before any other hosted service starts, while the
   failure is a passing one.
 - **FR-012** A failure that is not a passing one MUST end the start at once.
+  What only the host's migrations create, such as the role of a host that runs as one module, is no failure of the
+  database.
 - **FR-013** The wait MUST end the start with the last reason after one minute, unless the host sets another limit with
   `elarion.WaitForDatabase(limit)`; a limit of zero turns the wait off.
 - **FR-014** The log MUST name the reason when the wait begins and when the reason changes, not on every attempt, and

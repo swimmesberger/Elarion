@@ -12,6 +12,18 @@ public interface IDatabaseProbe {
     /// <param name="cancellationToken">Cancels the question.</param>
     /// <returns>Whether the database answered, and if not, why and whether that may pass.</returns>
     Task<DatabaseProbeResult> ProbeAsync(TimeSpan timeout, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Asks the database once before the host's migrations ran, as the wait at the start does. A database that lacks only
+    /// what the migrations create has answered. The same question as <see cref="ProbeAsync"/> unless the application's own
+    /// connections need something the migrations create, such as the role of a host that runs as one module.
+    /// </summary>
+    /// <param name="timeout">As for <see cref="ProbeAsync"/>.</param>
+    /// <param name="cancellationToken">Cancels the question.</param>
+    /// <returns>As for <see cref="ProbeAsync"/>.</returns>
+    Task<DatabaseProbeResult> ProbeBeforeMigrationsAsync(TimeSpan timeout, CancellationToken cancellationToken) {
+        return ProbeAsync(timeout, cancellationToken);
+    }
 }
 
 /// <summary>What <see cref="IDatabaseProbe"/> found.</summary>
