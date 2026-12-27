@@ -334,7 +334,8 @@ Use the PDF in one of three ways:
   document in memory.
 - **Return it from a handler.** `await pdf.ToElarionFileAsync("invoice-2026-0042.pdf")` buffers it into an
   [`ElarionFile`](/docs/capabilities/transports/http-endpoints#files-downloads-and-uploads), which the generated HTTP mapping serves as a file download. This is the
-  small-file tier: fine for typical business documents of a few hundred kilobytes.
+  small-file tier: fine for typical business documents of a few hundred kilobytes. For a document that is one person's
+  own, add `with { CacheControl = "private, no-store" }`.
 - **Offer a large download.** Store it as a pending blob with an expiry and return the blob reference, as
   [blob storage](/docs/capabilities/blob-storage) describes for large exports.
 
