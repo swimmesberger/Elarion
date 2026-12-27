@@ -186,7 +186,11 @@
           "deviceUpdates.releases.delete"
         ],
         "serverChecks": true
-      }
+      },
+      "resources": [
+        "deviceUpdates.releases",
+        "deviceUpdates.rollouts"
+      ]
     },
     "deviceUpdates.releases.list": {
       "params": {

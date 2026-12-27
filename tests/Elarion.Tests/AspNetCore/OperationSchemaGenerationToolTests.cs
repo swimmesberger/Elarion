@@ -352,6 +352,7 @@ public sealed class OperationSchemaGenerationToolTests {
     // The clients of the pages the packages carry are generated from committed schemas: each is its module's.
     [Theory]
     [InlineData("Elarion.Devices")]
+    [InlineData("Elarion.Devices.Updates")]
     public async Task TheSchemaOfAPackagesPage_IsTheModules(string package) {
         var root = FindRepositoryRoot();
         var directory = Directory.CreateTempSubdirectory("elarion-package-schema-").FullName;

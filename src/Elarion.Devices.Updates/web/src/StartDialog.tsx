@@ -4,7 +4,8 @@ import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, ErrorState, Field, Input, Label, Textarea,
 } from "@swimmesberger/elarion-ui"
 import {useCommand, useLabels} from "@swimmesberger/elarion-ui-headless/react"
-import {useUpdatesClient, type Release} from "./client.js"
+import {useDeviceUpdatesClient} from "./generated/module-client.js"
+import type {Release} from "./types.js"
 import {updatesErrorText} from "./errors.js"
 
 export function StartDialog({release, name, onClose}: {
@@ -30,7 +31,7 @@ export function StartDialog({release, name, onClose}: {
 
 function Form({releaseId, onClose}: { readonly releaseId: string; readonly onClose: () => void }) {
   const labels = useLabels()
-  const start = useCommand(useUpdatesClient(), "deviceUpdates.rollouts.start", {notifyErrors: false, onSuccess: onClose})
+  const start = useCommand(useDeviceUpdatesClient(), "deviceUpdates.rollouts.start", {notifyErrors: false, onSuccess: onClose})
   const [form, setForm] = useState(() => ({
     first: "1", firstDevices: "", atOnce: "10", stopAfter: "3", from: "02:00", to: "05:00",
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
