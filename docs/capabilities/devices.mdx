@@ -56,7 +56,7 @@ that sleeps sends a `POST` and finds what is open in the answer. The
 [protocol page](/docs/reference/device-protocol) has each message and is what you give to whoever writes the firmware.
 
 - **The address checks the device token itself**, whatever your default scheme and fallback policy are. Only `devices.pair` needs
-  none, so put a rate limit on it.
+  none, so put a rate limit on the address, as above: it is no operation, and `[RateLimit]` does not reach it.
 - **Your operations** are callable by their name when they are available
   [over connections](/docs/capabilities/transports) and the role of the device's kind may call them. They run as the device.
 - **One link per device.** A newer one ends the older, on whichever node, and a report that still arrives over the older one
@@ -119,11 +119,13 @@ public sealed class AddValve(IDevices devices, ISqlSession db)
 ## Pair
 
 The device sends the code to an operation of yours. It is anonymous, because the device has no credential yet, so
-[limit its rate](/docs/capabilities/transports/operations).
+[limit its rate](/docs/capabilities/rate-limiting): the host registers the policy with
+`AddElarionRateLimit("pairing", permits: 10, window: TimeSpan.FromMinutes(1))`.
 
 ```csharp
 [Operation("devices.pair")]
 [AllowAnonymous]
+[RateLimit("pairing")]
 public sealed class PairDevice(IDevices devices) : IHandler<PairDevice.Command, Result<PairDevice.Response>> {
     public sealed record Command(string Code, string? Token, string? HardwareId);
     public sealed record Response(string DeviceId, string? Token);

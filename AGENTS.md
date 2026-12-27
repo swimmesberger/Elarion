@@ -160,6 +160,12 @@ instead of weakening a guarantee silently. What SQLite does support must be corr
   exist, choose the simplest coherent one, implement it, and record the choice and the rejected alternatives in
   the ADR as revisable. A pre-1.0 decision can be revisited; an unshipped feature helps nobody. Defer only when
   no answer makes sense yet, or when the choice would be unsafe (a default that fails open).
+- One building block per behavior. Before you add an abstraction, look for one that already does this under another name:
+  compare what it does (what it is addressed by, what it keeps, who may call, what happens when the other side is away or a node
+  stops), not what it is called. Read `GLOSSARY.md`, `docs/reference/packages.mdx` and the ADR index for it. When one fits, extend
+  it; when its name is what hides it, rename it in the same change. A feature for one kind of thing (a device, an agent, a job) is
+  built from the general blocks and keeps only what is its own. A new block's ADR names the closest existing ones and says what
+  each cannot do; "it is called differently" is no reason.
 - Remove, do not deprecate. A replaced attribute, type, option or diagnostic is deleted in the change that replaces
   it. `CHANGELOG.md` names what went and what to write instead, and the published page shows the new form: a person
   or an agent migrates from those. No `[Obsolete]` stub, transitional warning or compatibility switch stays behind

@@ -1006,6 +1006,10 @@ describe('RPC client generator', () => {
     expect(await failWith(problemResponse(409, {code: 'user.renamed'}))).toMatchObject({
       code: 'user.renamed', kind: 'conflict', isConflict: true, isDecisionRequired: false,
     })
+    // Spec 0137, FR-020
+    expect(await failWith(problemResponse(429, {code: 'mail.too_many', data: {retryAfterSeconds: 12}}))).toMatchObject({
+      code: 'mail.too_many', kind: 'rate_limited', isRateLimited: true, data: {retryAfterSeconds: 12},
+    })
     // 409 answers a decision too; the code decides.
     expect(await failWith(problemResponse(409, {code: 'decision_required'}))).toMatchObject({
       kind: 'decision_required', isDecisionRequired: true, isConflict: false,

@@ -122,6 +122,8 @@ export const defaultLabels: Readonly<Record<string, string>> = {
   "elarion.error.unauthorized.description": "Sign in again to continue.",
   "elarion.error.business_rule.title": "Not possible",
   "elarion.error.decision_required.title": "A decision is needed",
+  "elarion.error.rate_limited.title": "Too many attempts",
+  "elarion.error.rate_limited.description": "Wait a moment, then try again.",
   "elarion.error.internal.title": "Something went wrong",
   "elarion.error.internal.description": "Try again. If it keeps failing, quote the reference below.",
   "elarion.error.internal.reference": "Reference: {reference}",

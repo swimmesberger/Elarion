@@ -420,6 +420,11 @@ internal static class ElarionManifest {
             model.Client is null ? null : ElarionManifestCodec.EncodeClientMetadata(model.Client),
             model.Resources is null ? null : ElarionManifestCodec.EncodeResources(model.Resources),
             EncodeBool(model.OnAgent));
+        // The request limit, then the rate limit policy (ADR-0286): each appended only when set, or when a later field is.
+        if (model.RateLimit is { } rateLimit)
+            return fields
+                   + (model.MaxRequestBytes is { } limit ? EncodeLong(limit) : ElarionManifestCodec.EncodeFields((string?)null))
+                   + ElarionManifestCodec.EncodeFields(rateLimit);
         return model.MaxRequestBytes is { } maxRequestBytes ? fields + EncodeLong(maxRequestBytes) : fields;
     }
 
@@ -724,7 +729,8 @@ internal static class ElarionManifest {
         // 14 = before resources existed (ADR-0124); its operations' resources are unknown.
         // 15 = before the agent surface existed (ADR-0207); its operations are not offered to agents.
         // 17 = the handler declares a request limit (ADR-0220).
-        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (13 or 14 or 15 or 16 or 17))
+        // 18 = it names a rate limit policy (ADR-0286), and the request limit may be null.
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (13 or 14 or 15 or 16 or 17 or 18))
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null || fields[3] is null ||
             fields[8] is null || fields[9] is null || fields[10] is null || fields[12] is null)
@@ -754,7 +760,7 @@ internal static class ElarionManifest {
             return false;
 
         long? maxRequestBytes = null;
-        if (fields.Count == 17 && !TryDecodeLong(fields[16], out maxRequestBytes))
+        if (fields.Count >= 17 && (fields.Count == 17 || fields[16] is not null) && !TryDecodeLong(fields[16], out maxRequestBytes))
             return false;
 
         model = new RpcMethodEmission.Model(
@@ -774,7 +780,8 @@ internal static class ElarionManifest {
             Client: client,
             Resources: resources,
             OnAgent: onAgent,
-            MaxRequestBytes: maxRequestBytes);
+            MaxRequestBytes: maxRequestBytes,
+            RateLimit: fields.Count == 18 ? fields[17] : null);
         return true;
     }
 

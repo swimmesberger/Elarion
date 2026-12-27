@@ -62,6 +62,7 @@
     <Project Path="src/Elarion.Workflows/Elarion.Workflows.csproj"/>
     <Project Path="src/Elarion.DurableObjects/Elarion.DurableObjects.csproj"/>
     <Project Path="src/Elarion.Paging/Elarion.Paging.csproj"/>
+    <Project Path="src/Elarion.RateLimiting/Elarion.RateLimiting.csproj"/>
     <Project Path="src/Elarion.Resilience/Elarion.Resilience.csproj"/>
     <Project Path="src/Elarion.Settings/Elarion.Settings.csproj"/>
     <Project Path="src/Elarion.Settings.Sql/Elarion.Settings.Sql.csproj"/>

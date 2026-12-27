@@ -212,6 +212,7 @@ is the error kind's, from `HttpAppErrorMapper`, the mapping `[HttpEndpoint]` use
 | `NotFound` | `404` | the error's code (default `not_found`) |
 | `Conflict` and `DecisionRequired` | `409` | the error's code; the code tells them apart (`decision_required` for a decision) |
 | `BusinessRule` | `422` | the error's code (default `business_rule`) |
+| `RateLimited`, also a call over the operation's [rate limit](/docs/capabilities/rate-limiting) | `429` with `Retry-After` | the error's code (default `rate_limited`, `data.retryAfterSeconds`) |
 | An exception that escapes the handler pipeline | `500` | `internal`, with `reference` |
 | A name the wire does not serve, an operation that is not on the wire included | `404` | `operation.not_found` |
 | A command called under `QUERY` | `405` | `request.method_not_allowed` |
@@ -266,7 +267,8 @@ app.MapElarion();   // leaves the operations where the host put them
 ```
 
 `MapElarionOperations(prefix = "/rpc")` maps one endpoint per operation, named after the operation, in a
-`RouteGroupBuilder` it returns, so the host adds a rate limit, CORS or an endpoint filter to all of them. Authorization
+`RouteGroupBuilder` it returns, so the host adds a rate limit, CORS or an endpoint filter to all of them. To limit one
+operation, put [`[RateLimit]`](/docs/capabilities/rate-limiting) on it. Authorization
 stays in the handler pipeline; `RequireAuthorization()` on the group adds a host condition and replaces nothing.
 `""` maps the operations directly under the route builder. The operations are mapped once per host: a second call
 throws.

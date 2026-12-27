@@ -140,21 +140,22 @@ An error answer with a problem details body is thrown as a typed `RpcError`:
 
 - `status`: the HTTP status.
 - `code`: the stable string error code, the body's `code` member, else the status's default (`400` `validation`,
-  `401` `unauthorized`, `403` `forbidden`, `404` `not_found`, `409` `conflict`, `422` `business_rule`, any other
-  `internal`).
+  `401` `unauthorized`, `403` `forbidden`, `404` `not_found`, `409` `conflict`, `422` `business_rule`, `429`
+  `rate_limited`, any other `internal`).
 - `message`: the body's `detail`, else its `title`, else the status text.
 - `data`: the body's `data` member, the typed payload the method declares for the code. A validation problem carries
   its messages as `errors` (by field path, `""` for the ones that belong to no field); the client turns them into the
   data of a validation error, `{ errors, fieldErrors }`: every message in order, and the map by path.
 - `reference`: the support reference of an unexpected error (code `internal`).
 - `kind`: the coarse category (`RpcErrorKind`: `validation`, `not_found`, `conflict`, `forbidden`, `unauthorized`,
-  `business_rule`, `decision_required`, `internal`). The status alone does not tell it, since `409` answers a conflict
+  `business_rule`, `decision_required`, `rate_limited`, `internal`). The status alone does not tell it, since `409` answers a conflict
   and a decision alike: the client takes the kind the called method declares for the code in the schema, else the
   kind of the status (`409` with the code `decision_required` is a decision).
 
 Methods list their declared errors in the schema, so `RpcMethodError<'method'>` is a union discriminated by `code`
 with typed `data`, and `isRpcMethodError('method', error)` narrows a caught error. A getter per kind (`isValidation`,
-`isNotFound`, `isConflict`, `isForbidden`, `isUnauthorized`, `isBusinessRule`, `isDecisionRequired`, `isInternal`)
+`isNotFound`, `isConflict`, `isForbidden`, `isUnauthorized`, `isBusinessRule`, `isDecisionRequired`,
+`isRateLimited`, `isInternal`)
 lets a page branch on the kind without re-wrapping:
 
 ```ts

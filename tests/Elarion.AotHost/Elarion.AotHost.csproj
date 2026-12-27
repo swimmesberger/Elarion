@@ -27,6 +27,7 @@
     <ProjectReference Include="../../src/Elarion.Devices.Client/Elarion.Devices.Client.csproj"/>
     <ProjectReference Include="../../src/Elarion.Devices.Updates/Elarion.Devices.Updates.csproj"/>
     <ProjectReference Include="../../src/Elarion.DurableObjects/Elarion.DurableObjects.csproj"/>
+    <ProjectReference Include="../../src/Elarion.RateLimiting/Elarion.RateLimiting.csproj"/>
     <ProjectReference Include="../../src/Elarion.ClientEvents.AspNetCore/Elarion.ClientEvents.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Jobs/Elarion.Jobs.csproj"/>
     <ProjectReference Include="../../src/Elarion.Idempotency.PostgreSql/Elarion.Idempotency.PostgreSql.csproj"/>

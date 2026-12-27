@@ -49,6 +49,7 @@ builder.Services.AddAuthentication(DeviceAuthenticationDefaults.AuthenticationSc
 
 builder.Services.AddSingleton<PrintedNotes>();
 builder.Services.AddAuthorization();
+builder.Services.AddElarionRateLimit("pairing", permits: 20, window: TimeSpan.FromHours(1));
 
 builder.Services.AddElarionPostgreSqlStagedUploads();
 builder.Services.AddElarionBlobUploads();

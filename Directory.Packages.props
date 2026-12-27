@@ -99,6 +99,7 @@
     <PackageVersion Include="Microsoft.Extensions.Http" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Extensions.Logging" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Extensions.Resilience" Version="11.0.0"/>
+    <PackageVersion Include="System.Threading.RateLimiting" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Extensions.Validation" Version="11.0.0"/>
   </ItemGroup>

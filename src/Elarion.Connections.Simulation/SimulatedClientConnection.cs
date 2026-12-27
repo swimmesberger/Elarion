@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Net;
 using System.Security.Claims;
 using System.Threading.Channels;
 using Elarion.Abstractions.Connections;
@@ -29,17 +30,20 @@ public sealed class SimulatedClientConnection : IClientConnectionSink {
     /// <param name="connectionId">Explicit id (e.g. to provoke duplicate registration); default a fresh v7.</param>
     /// <param name="principal">The connect-time principal; default an authenticated test identity.</param>
     /// <param name="metadata">Adapter-style metadata.</param>
+    /// <param name="remoteAddress">The client's network address; none by default.</param>
     public SimulatedClientConnection(
         string? principalId = null,
         string transport = "test",
         string? connectionId = null,
         ClaimsPrincipal? principal = null,
-        IReadOnlyDictionary<string, string>? metadata = null) {
+        IReadOnlyDictionary<string, string>? metadata = null,
+        IPAddress? remoteAddress = null) {
         ConnectionState = new ClientConnectionState(new ClientConnection {
             ConnectionId = connectionId ?? Guid.CreateVersion7().ToString("N"),
             Transport = transport,
             Principal = principal ?? new ClaimsPrincipal(new ClaimsIdentity("test")),
             PrincipalId = principalId,
+            RemoteAddress = remoteAddress,
             ConnectedAt = DateTimeOffset.UtcNow,
             Metadata = metadata ?? ReadOnlyDictionary<string, string>.Empty
         });

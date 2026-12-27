@@ -365,11 +365,13 @@ public sealed class ConnectionOperationInvoker : IAsyncDisposable {
 
         if (_scopeMode == ConnectionDispatchScopeMode.PerConnection) {
             var provider = SeedConnectionScope(snapshot, enrichContext);
+            if (await route.AdmitAsync(provider, null, ct).ConfigureAwait(false) is { } limited) return limited;
             return await route.InvokeAsync(request, provider, ct).ConfigureAwait(false);
         }
 
         var context = CreateContext(snapshot, enrichContext);
         await using var scope = _services.CreateDispatchScope(context);
+        if (await route.AdmitAsync(scope.ServiceProvider, null, ct).ConfigureAwait(false) is { } refused) return refused;
         return await route.InvokeAsync(request, scope.ServiceProvider, ct).ConfigureAwait(false);
     }
 

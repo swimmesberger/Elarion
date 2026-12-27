@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Elarion.Abstractions.Dispatch;
 
 /// <summary>
@@ -37,6 +39,12 @@ public sealed record OperationRoute(
     public long? MaxRequestBytes { get; init; }
 
     /// <summary>
+    /// The rate limit policy the operation names (<see cref="RateLimitAttribute"/>), or <see langword="null"/> when it names
+    /// none. A transport asks it with <see cref="AdmitAsync"/>.
+    /// </summary>
+    public string? RateLimit { get; init; }
+
+    /// <summary>
     /// The service the route resolves from the call scope: the operation's way in,
     /// <see cref="IOperation{TRequest,TResponse}"/> of <see cref="RequestType"/> and a <see cref="Result{T}"/> of
     /// <see cref="ResponseType"/>, for a route <see cref="OperationDispatcher.Map{TRequest,TResponse}"/> built
@@ -44,6 +52,24 @@ public sealed record OperationRoute(
     /// known, so a check at start can ask the container whether it is registered without closing a type at run time.
     /// </summary>
     public Type? ServiceType { get; init; }
+
+    /// <summary>
+    /// Asks the rate limit policy of the operation (ADR-0286). A transport calls it as soon as it has the route and the
+    /// scope the operation runs in, before it reads the arguments, and answers the error when there is one. Without a
+    /// policy it answers at once.
+    /// </summary>
+    /// <param name="scope">The scope the operation runs in, seeded with the caller.</param>
+    /// <param name="caller">
+    /// The address the call came from, when the scope was not seeded with it; <see langword="null"/> keeps the scope's.
+    /// </param>
+    /// <param name="ct">A cancellation token.</param>
+    /// <returns><see langword="null"/> when the call is let in.</returns>
+    public ValueTask<AppError?> AdmitAsync(IServiceProvider scope, CallerAddress? caller, CancellationToken ct) {
+        ArgumentNullException.ThrowIfNull(scope);
+        return RateLimit is { } policy
+            ? scope.GetRequiredService<IOperationAdmission>().AdmitAsync(RequestType, policy, Name, caller, ct)
+            : default;
+    }
 
     /// <summary>
     /// Evaluates the handler's request-independent admission check (see <see cref="IOperationGate"/>). A transport

@@ -51,7 +51,7 @@ internal static partial class HttpEndpointEmission {
         sb.AppendLine($"{indent}{endpointLocal}{target}.{map}");
         sb.AppendLine(
             $"{inner}({RequestDelegateFqn})({(bodyTypeFqn is null ? "static " : string.Empty)}async __context => {{");
-        AppendDelegateBody(sb, entry, body, index);
+        AppendDelegateBody(sb, entry, body, moduleTag, index);
         sb.AppendLine($"{inner}}}))");
 
         // Fluent metadata chain: order is deterministic so the emitted text stays a byte-identical contract.
@@ -250,12 +250,18 @@ internal static partial class HttpEndpointEmission {
         return ShapeMethodName(entry) + "_Signature";
     }
 
-    private static void AppendDelegateBody(StringBuilder sb, Model entry, string indent, int index) {
+    private static void AppendDelegateBody(StringBuilder sb, Model entry, string indent, string? moduleTag,
+        int index) {
         var resultCall = entry.ResponseIsFile ? "ToFileResult"
             : entry.ResponseIsStreamedFile ? "ToStreamedFileResult"
             : entry.ResponseIsCreated ? "ToCreatedResult"
             : entry.ResponseIsEmpty ? "ToNoContentResult"
             : "ToResult";
+
+        // Before anything of the request is read (ADR-0286).
+        if (entry.ClientContract is { RateLimit: { } policy } contract)
+            sb.AppendLine(
+                $"{indent}if (!await {BinderFqn}.TryAdmitCallAsync<{entry.RequestTypeFqn}>(__context, {Literal(policy)}, {Literal(ClientName(contract, moduleTag))})) return;");
 
         if (entry.UseAsParameters)
             AppendMemberBinding(sb, entry, indent, index);

@@ -125,7 +125,7 @@ the host keeps a [store per tenant](/docs/capabilities/tenant-stores), each stor
 ## When a consumer fails
 
 The answers mean what they mean for a [message of a queue](/docs/capabilities/queues#handling): a success is done, an
-exception or an internal error is tried again, `AppError.RetryAfter` waits, any other error is final.
+exception, an internal error or `RateLimited` is tried again, `AppError.RetryAfter` waits, any other error is final.
 
 A failing entry holds up its key and nothing else:
 

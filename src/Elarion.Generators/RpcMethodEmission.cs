@@ -184,7 +184,9 @@ internal static class RpcMethodEmission {
         // written before the flag existed carries false: that compilation never opted into the agent surface.
         bool OnAgent = false,
         // [RequestLimits] on the handler (ADR-0220), which the operation wire enforces; null without one.
-        long? MaxRequestBytes = null
+        long? MaxRequestBytes = null,
+        // [RateLimit] on the handler (ADR-0286), the policy every transport asks; null without one.
+        string? RateLimit = null
     );
 
     /// <summary>
@@ -214,6 +216,7 @@ internal static class RpcMethodEmission {
             + (entry.MaxRequestBytes is { } maxRequestBytes
                 ? FormattableString.Invariant($", maxRequestBytes: {maxRequestBytes}L")
                 : "")
+            + (entry.RateLimit is { } rateLimit ? $", rateLimit: {Literal(rateLimit)}" : "")
             + ");");
     }
 
@@ -506,7 +509,8 @@ internal static class RpcMethodEmission {
             ReadClientMetadata(type, requestType, compilation),
             ReadResources(type, requestType, report),
             onAgent,
-            onRpc ? RequestLimitsDiscovery.ReadMaxBytes(type) : null);
+            onRpc ? RequestLimitsDiscovery.ReadMaxBytes(type) : null,
+            RateLimitDiscovery.ReadPolicy(type));
         return true;
     }
 
@@ -558,7 +562,8 @@ internal static class RpcMethodEmission {
             isIdempotent,
             errors,
             ModuleScanner.BuildMetadataName(type),
-            ReadClientMetadata(type, requestType, compilation));
+            ReadClientMetadata(type, requestType, compilation),
+            RateLimit: RateLimitDiscovery.ReadPolicy(type));
     }
 
     private const string ReadsAttributeMetadataName = "Elarion.Abstractions.ReadsAttribute";

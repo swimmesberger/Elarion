@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
@@ -135,6 +136,7 @@ internal static class TcpConnectionRunner {
                 Principal = ticket.Principal,
                 PrincipalId = ticket.PrincipalId,
                 Metadata = ticket.Metadata,
+                RemoteAddress = (peer.RemoteEndPoint as IPEndPoint)?.Address,
                 ConnectedAt = timeProvider.GetUtcNow()
             };
             writer = new TcpOutboundWriter(

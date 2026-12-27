@@ -125,6 +125,10 @@ public sealed class JsonRpcDispatcher {
         _logger?.LogDebug("Dispatching JSON-RPC method {Method} (id={Id})", request.Method, request.Id);
 
         try {
+            // Before the params are read (ADR-0286); each call of a batch is one.
+            if (await route.AdmitAsync(scopeProvider, null, ct).ConfigureAwait(false) is { } limited)
+                return Refuse(request, limited, scopeProvider, activity, method, startTimestamp);
+
             // Omitted params are treated identically to `params: {}` and deserialized through the configured
             // (source-gen) resolver — reflection-free / Native-AOT-safe, and applies the request record's
             // constructor defaults (an all-optional positional record has no parameterless constructor).
@@ -224,8 +228,11 @@ public sealed class JsonRpcDispatcher {
         JsonRpcRequest request, OperationRoute route, IServiceProvider scopeProvider, Activity? activity, string method,
         long startTimestamp, CancellationToken ct) {
         var denial = await route.EvaluateGateAsync(scopeProvider, ct).ConfigureAwait(false);
-        if (denial is null) return null;
+        return denial is null ? null : Refuse(request, denial, scopeProvider, activity, method, startTimestamp);
+    }
 
+    private JsonRpcResponse Refuse(JsonRpcRequest request, AppError denial, IServiceProvider scopeProvider,
+        Activity? activity, string method, long startTimestamp) {
         var translator = scopeProvider.GetService<IAppErrorTranslator<RpcError>>() ?? JsonRpcAppErrorTranslator.Default;
         var rpcError = translator.Translate(denial);
         _logger?.LogWarning(
