@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-27
+
+* **Creation**: the draft [spec 0135](../specs/0135-cache-header-of-a-small-file.md) and the proposed [ADR-0285](decisions/0285-a-small-file-states-how-it-may-be-cached.md): `ElarionFile` states its `Cache-Control`, because a host had to find the generated endpoint of a personal document by its name to set it; built, waiting for approval. The published page [HTTP endpoints](capabilities/transports/http-endpoints.mdx) describes it
+
 ## 2026-12-26
 
 * **Update**: [ADR-0272](decisions/0272-a-host-asks-its-database-before-it-starts-and-for-its-health.md) and [spec 0116](../specs/0116-health-and-a-late-database.md) say that the wait at the start asks before the migrations ran, and as the login on a host that runs as one module: the first version took the role the migrations create for a refusal, so such a host could not start on an empty database
