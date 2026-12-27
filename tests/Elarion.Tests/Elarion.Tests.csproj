@@ -166,6 +166,7 @@
     <ProjectReference Include="../../src/Elarion.FeatureFlags.FeatureManagement/Elarion.FeatureFlags.FeatureManagement.csproj"/>
     <ProjectReference Include="../../src/Elarion.Caching/Elarion.Caching.csproj"/>
     <ProjectReference Include="../../src/Elarion.Caching.PostgreSql/Elarion.Caching.PostgreSql.csproj"/>
+    <ProjectReference Include="../../src/Elarion.RateLimiting/Elarion.RateLimiting.csproj"/>
     <ProjectReference Include="../../src/Elarion.Resilience/Elarion.Resilience.csproj"/>
     <ProjectReference Include="../../src/Elarion.Testing/Elarion.Testing.csproj"/>
     <ProjectReference Include="../../src/Elarion.Testing.AspNetCore/Elarion.Testing.AspNetCore.csproj"/>

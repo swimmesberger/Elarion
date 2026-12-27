@@ -1,0 +1,101 @@
+---
+title: Rate limiting
+description: Say on an operation how often one caller may call it, and have every transport refuse the rest before it reads the request.
+---
+
+An operation names a policy, and the host says what the policy allows:
+
+```csharp
+[Operation("devices.pair")]
+[AllowAnonymous]
+[RateLimit("pairing")]
+public sealed class PairDevice(IDevices devices) : IHandler<PairDevice.Command, Result<PairDevice.Response>> { /* … */ }
+```
+
+```csharp
+// The host, with the package Elarion.RateLimiting:
+builder.Services.AddElarionRateLimit("pairing", permits: 10, window: TimeSpan.FromMinutes(1));
+```
+
+One caller may now pair ten times a minute, over whichever transport it calls. The eleventh call is refused with the code
+`rate_limited` and the seconds to wait. The host does not start when an operation names a policy it did not register.
+
+## What counts
+
+- **The caller** is the signed-in user or device, and for everybody else the network address. An IPv6 address counts by its
+  first 64 bits, because whoever has one has the whole network behind it.
+- **Each call counts once**, on the [operation wire](/docs/capabilities/transports/operations), a
+  [route](/docs/capabilities/transports/http-endpoints), a [connection](/docs/capabilities/connections), over
+  [MCP](/docs/capabilities/transports/mcp), by an [agent](/docs/capabilities/agents) and over
+  [gRPC](/docs/capabilities/transports/grpc). They share one count. The start of a stream or a download is one call.
+- **Operations that name the same policy count together.** Give each its own policy to count them apart.
+- **A refused call counts too** when it is authorization or validation that refuses it, because the limit comes first. That is what
+  slows down somebody who tries codes or passwords.
+- **Your own code does not count.** A job, a consumer or another handler that sends the command through `IHandlerSender`
+  is no caller.
+
+Anonymous callers over MCP are one caller together: the MCP library does not say which address a tool call came from.
+
+Behind a proxy the address is the proxy's until the host uses `UseForwardedHeaders()`. Without it all anonymous callers are one.
+
+### Count by something else
+
+Pass a function that returns the key. It gets the operation, the user and the address:
+
+```csharp
+builder.Services.AddElarionRateLimit("export", 100, TimeSpan.FromHours(1),
+    call => call.User?.GetClaimValues("tenant").FirstOrDefault() ?? call.CallerKey);
+```
+
+`CallerKey` is what counts when you pass nothing. The request is not there, since it was not read yet. To limit by a value of
+it, such as the mail address of a password reset, count in the handler and answer `AppError.RateLimited(message, retryAfter)`,
+which every transport translates the same way.
+
+## Several nodes
+
+Each node counts for itself, so three nodes allow up to three times as many calls. That is enough to stop somebody who tries codes.
+When the number has to be exact, give the policy a limiter that counts for all of them. Any `RateLimiter` of
+`System.Threading.RateLimiting` works, such as the ones of the package
+[RedisRateLimiting](https://www.nuget.org/packages/RedisRateLimiting):
+
+```csharp
+builder.Services.AddElarionRateLimit("export", (services, key) =>
+    new RedisFixedWindowRateLimiter<string>(key, new RedisFixedWindowRateLimiterOptions {
+        PermitLimit = 100,
+        Window = TimeSpan.FromDays(1),
+        ConnectionMultiplexerFactory = services.GetRequiredService<IConnectionMultiplexer>
+    }));
+```
+
+The key already contains the policy's name, so several policies can use one store. When the store does not answer, the call fails;
+it is not let in. The same overload takes the platform's other limiters, a `TokenBucketRateLimiter` for example, which allows a burst.
+Use `AutoReplenishment = false` there: Elarion refills them together, without a timer per caller. A `ConcurrencyLimiter` is refused,
+because a call holds nothing until its end.
+
+To replace the counting as a whole, register your own `IOperationRateLimiter` before `AddElarionRateLimit`.
+
+## What a caller gets
+
+| Transport | Answer |
+| --- | --- |
+| Operation wire, `[HttpEndpoint]`, streams over SSE | `429` with `Retry-After`, a problem details body with `data.retryAfterSeconds` |
+| Connections, the device protocol | JSON-RPC error `-32007`, or the `AppError` for a codec of your own |
+| MCP, agents | A failed tool call whose text says how many seconds to wait |
+| gRPC | `ResourceExhausted` |
+
+The code is in the operation's [error contract](/docs/reference/result-and-errors#the-declared-error-contract) without declaring it, and
+so in the schema, the OpenAPI document and the generated client, whose `RpcError.isRateLimited` tells it.
+
+The HTTP transports ask before they read the body, and connections, MCP and agents before they read the arguments. gRPC, a
+[transport of your own](/docs/capabilities/transports/custom-transports#ask-the-rate-limit-before-the-payload) and `IOperationSender` are
+asked at the [start of the pipeline](/docs/concepts/decorator-pipelines#the-stages-and-the-slots). Refused calls do not appear in the
+audit trail.
+
+The meter `Elarion.Handlers` counts `elarion.rate_limit.calls` by `elarion.rate_limit.policy`, `elarion.operation` and
+`elarion.rate_limit.outcome` (`admitted` or `refused`), never by caller.
+
+## A flood
+
+This is a limit per caller on one operation. It protects what the operation guards, a code or an expensive export. A flood of requests
+has to be stopped before it reaches the application: at a proxy, or with ASP.NET Core's `UseRateLimiter()` in front of all
+requests, which works beside this one.

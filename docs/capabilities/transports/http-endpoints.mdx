@@ -324,6 +324,11 @@ pipeline (`[Require*]` — see [authorization](/docs/concepts/authorization)); t
 HTTP-tier policy (`RequireAuthorization("policy")`) goes when one endpoint genuinely differs from its
 module's group.
 
+### How often a caller may call
+
+[`[RateLimit("name")]`](/docs/capabilities/rate-limiting) on the handler limits it on its route and on every other transport together.
+Over the limit the route answers `429` before it reads the request.
+
 ### The largest request body
 
 A handler states how large a request it takes with `[RequestLimits]`. It is in `Elarion.Abstractions`, so a module
@@ -713,6 +718,7 @@ code comes from `AppError.Kind` through `HttpAppErrorMapper`, the same mapping t
 | `Conflict` | `409` |
 | `DecisionRequired` | `409` (the code `decision_required` tells it from a conflict) |
 | `BusinessRule` | `422` |
+| `RateLimited` | `429` with `Retry-After` |
 | `Internal` | `500` |
 
 Every ProblemDetails carries the error's stable `code` (and a `data` member for a typed payload), so a client

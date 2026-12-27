@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Net;
 using System.Security.Claims;
 
 namespace Elarion.Abstractions.Connections;
@@ -60,6 +61,12 @@ public sealed record ClientConnection {
     /// default minted v7-GUID device ids are safe by construction.
     /// </remarks>
     public string? PrincipalId { get; init; }
+
+    /// <summary>
+    /// The network address of the client; <see langword="null"/> when the adapter knows none. The rate limit of an operation
+    /// counts a client that is not signed in by it (<see cref="RateLimitAttribute"/>).
+    /// </summary>
+    public IPAddress? RemoteAddress { get; init; }
 
     /// <summary>When the connection was established.</summary>
     public required DateTimeOffset ConnectedAt { get; init; }

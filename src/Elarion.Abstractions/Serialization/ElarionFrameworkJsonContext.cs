@@ -43,6 +43,7 @@ namespace Elarion.Abstractions.Serialization;
 [JsonSerializable(typeof(UploadedFile))]
 [JsonSerializable(typeof(UploadTooLargeData))]
 [JsonSerializable(typeof(RequestTooLargeData))]
+[JsonSerializable(typeof(RateLimitedData))]
 [JsonSerializable(typeof(UploadContentTypeData))]
 [JsonSerializable(typeof(UploadFileExtensionData))]
 [JsonSerializable(typeof(RetryAfterData))]

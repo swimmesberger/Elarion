@@ -285,6 +285,14 @@ public sealed partial class HandlerRegistrationGenerator {
         // Declared upload limits (ADR-0100) get the upload-limits decorator; an event is never an upload request.
         var uploadLimits = isEventConsumer ? null : ParseUploadLimits(requestType, compilation, diagnostics);
         VerifySortMaps(classDecl, classSymbol, diagnostics);
+        var rateLimit = isOperation && RateLimitDiscovery.ReadPolicy(classSymbol) is { } policy
+            ? new RateLimitInfo(policy, operationName)
+            : null;
+        if (rateLimit is not null && !ResponseSupportsFailure(responseType, compilation)) {
+            diagnostics.Add(DiagnosticInfo.Create(
+                RateLimitResponseNotFailureCapable, classDecl.Identifier.GetLocation(), handlerFqn, responseFqn));
+            rateLimit = null;
+        }
 
         if (scopeValue == 1) {
             VerifySingletonHandler(
@@ -292,7 +300,7 @@ public sealed partial class HandlerRegistrationGenerator {
                 decorators, hasTransaction, cacheable, cacheInvalidation, hasAuthorization, operationPermission is not null,
                 hasFeatureGates, hasValidation,
                 idempotent, audit, variantContractDeps, diagnostics, visibility is not null,
-                uploadLimits is { Members.IsEmpty: false });
+                uploadLimits is { Members.IsEmpty: false }, rateLimit is not null);
             VerifySingletonPreview(classDecl, handlerFqn, previewOutcomeFqn, diagnostics);
         }
 
@@ -335,7 +343,8 @@ public sealed partial class HandlerRegistrationGenerator {
             isOperation,
             hasNoTransaction,
             queue,
-            journal);
+            journal,
+            rateLimit);
     }
 
     private const string OptionalSourceAttributeMetadataName = "Elarion.Abstractions.Modules.OptionalSourceAttribute";
@@ -531,7 +540,8 @@ public sealed partial class HandlerRegistrationGenerator {
         EquatableArray<string> variantContractDeps,
         ImmutableArray<DiagnosticInfo>.Builder diagnostics,
         bool hasVisibility,
-        bool hasUploadLimits) {
+        bool hasUploadLimits,
+        bool hasRateLimit) {
         var location = classDecl.Identifier.GetLocation();
 
         // ELSG013: every pipeline feature whose decorator resolves per-dispatch services when the chain is
@@ -557,6 +567,7 @@ public sealed partial class HandlerRegistrationGenerator {
         if (hasValidation) ScopedPipelineFeature("request validation");
         if (hasVisibility) ScopedPipelineFeature("a response member visible by permission ([VisibleWith])");
         if (hasUploadLimits) ScopedPipelineFeature("declared upload limits ([UploadLimits])");
+        if (hasRateLimit) ScopedPipelineFeature("a rate limit ([RateLimit])");
         if (!variantContractDeps.IsEmpty) ScopedPipelineFeature("a feature-variant dependency");
 
         foreach (var decorator in decorators)

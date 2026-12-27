@@ -102,6 +102,7 @@
     <PackageVersion Include="Microsoft.Extensions.Identity.Stores" Version="11.0.1"/>
     <PackageVersion Include="Microsoft.Extensions.Logging" Version="11.0.1"/>
     <PackageVersion Include="Microsoft.Extensions.Resilience" Version="11.0.0"/>
+    <PackageVersion Include="System.Threading.RateLimiting" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Extensions.Validation" Version="11.0.0"/>
   </ItemGroup>

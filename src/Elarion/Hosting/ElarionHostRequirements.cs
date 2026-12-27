@@ -399,6 +399,7 @@ public static class ElarionHostRequirements {
             ElarionCapability.Journals => "consumers of a journal",
             ElarionCapability.Workflows => "workflows",
             ElarionCapability.DurableObjects => "durable objects",
+            ElarionCapability.RateLimiting => "[RateLimit] operations",
             _ => $"handlers that use {capability}"
         };
     }

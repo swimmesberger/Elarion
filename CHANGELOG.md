@@ -19,6 +19,18 @@ minor releases may include breaking changes.
   work with Native AOT; ASP.NET Core's `AddIdentity` does not, so a native host registers its parts, as the page shows.
   `AddElarionIdentity` with a `DbContext` is unchanged; `ElarionIdentityOptions` is now in the assembly `Elarion.AspNetCore`. A hand-written `ISqlRecord<TSelf>` has three more members to
   implement. See [Identity on the SQL session](https://elarion.wimmesberger.dev/docs/capabilities/identity#on-the-sql-session).
+- **A rate limit on an operation** (new package `Elarion.RateLimiting`, spec 0137, ADR-0286). `[RateLimit("pairing")]` on an
+  operation names a policy, and `AddElarionRateLimit("pairing", permits: 10, window: TimeSpan.FromMinutes(1))` says in the host what
+  it allows. The operation wire, routes, connections, MCP, agents and gRPC share one count per user, device or network address, and
+  refuse a call over it before the handler runs, most of them before they read the request. A policy also takes a key of the host
+  and any `RateLimiter`, so that one that counts for all nodes can be used. The host does not start without a policy an operation
+  names. `ClientConnection.RemoteAddress` and `CallerAddress` say where a caller is; a transport of your own can ask early with
+  `OperationRoute.AdmitAsync`.
+- **An error kind for a caller that called too often** (ADR-0286): `ErrorKind.RateLimited`, `AppError.RateLimited(message, retryAfter)`
+  and the code `rate_limited` with `RateLimitedData`. It answers `429` with `Retry-After` over HTTP, `ResourceExhausted` over gRPC and
+  `-32007` in JSON-RPC; the generated client has `isRateLimited`; a job, a queue message or a journal
+  entry whose handler answers it is tried again. A `switch` over
+  `ErrorKind`, or over the generated client's `RpcErrorKind`, has one more case.
 - **Queues** (`Elarion.Queues`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0275, spec
   0126). `[Queue("media.make-thumbnail")]` on a record makes it a message: `IQueue<T>.EnqueueAsync` sends it in the
   caller's transaction, and its one handler, an `IHandler<T>` or an `IHandler<Batch<T>>`, takes it in a transaction that

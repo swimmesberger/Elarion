@@ -1,6 +1,7 @@
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Caching;
+using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Features;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Idempotency;
@@ -133,6 +134,7 @@ public static class ElarionComposition {
         var services = elarion.Services;
         services.AddElarionHandlerSender();
         services.AddElarionOperationSender();
+        services.AddElarionOperationAdmission();
         services.AddElarionAfterCommit();
         services.AddElarionJobContext();
         services.AddElarionErrorContractMonitor();
@@ -218,6 +220,8 @@ public static class ElarionComposition {
             // Elarion.DurableObjects registers IDurableObjects on PostgreSQL only (spec 0074, FR-028).
             ElarionCapability.DurableObjects => (typeof(IDurableObjects),
                 "reference Elarion.DurableObjects, and run the host on PostgreSQL (UsePostgreSql)"),
+            ElarionCapability.RateLimiting => (typeof(IOperationRateLimiter),
+                "reference Elarion.RateLimiting, and register each policy with AddElarionRateLimit"),
             _ => null
         };
     }
@@ -238,6 +242,7 @@ public static class ElarionComposition {
             ElarionCapability.Journals => "consumes a journal",
             ElarionCapability.Workflows => "is a workflow",
             ElarionCapability.DurableObjects => "is a durable object",
+            ElarionCapability.RateLimiting => "names a rate limit policy ([RateLimit])",
             _ => "uses " + capability
         };
     }

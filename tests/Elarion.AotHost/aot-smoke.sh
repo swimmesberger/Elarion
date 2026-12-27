@@ -400,5 +400,14 @@ page='{"items":[{"id":"0199a1c4-0000-7000-8000-000000000001","name":"North"}],"p
 call 200 POST /pages/echo "${person[@]}" "${as_json[@]}" --data "{\"page\":$page}"
 equal "the page" "$(jq -cS . <<<"$page")" "$(jq -cS . "$work/body")"
 
+# The rate limit of an operation: whoever tries codes is refused after twenty calls, before the request is read.
+for _ in $(seq 1 21); do
+  status=$(curl -sS -X POST "$base/devices/pair" -o "$work/body" -D "$work/headers" -w '%{http_code}' "${as_json[@]}" --data '{"code":"AAAAAAAA","token":"x"}')
+  [[ $status == 429 ]] && break
+done
+call 429 POST /devices/pair "${as_json[@]}" --data 'not read'
+equal "the refused call" rate_limited "$(json .code)"
+[[ $(header Retry-After) =~ ^[0-9]+$ && $(header Retry-After) == "$(json .data.retryAfterSeconds)" ]] || fail "the wait: $(header Retry-After)"
+
 if grep -E '^(fail|crit):|Exception' "$log" >/dev/null; then fail "the binary logged an error"; fi
 echo "Elarion.AotHost smoke test passed against $binary"

@@ -48,13 +48,17 @@ public sealed class OperationDispatcher {
     /// <param name="maxRequestBytes">
     /// The largest request body in bytes (<see cref="RequestLimitsAttribute"/>); <see langword="null"/> for no declared limit.
     /// </param>
+    /// <param name="rateLimit">
+    /// The rate limit policy the operation names (<see cref="RateLimitAttribute"/>); <see langword="null"/> for none.
+    /// </param>
     public OperationDispatcher Map<TRequest, TResponse>(
         string name,
         OperationTransports transports = OperationTransports.All,
         bool idempotent = false,
         IReadOnlyList<ErrorContract>? errors = null,
         OperationClientMetadata? client = null,
-        long? maxRequestBytes = null)
+        long? maxRequestBytes = null,
+        string? rateLimit = null)
         where TRequest : class {
         if (_frozen is not null)
             throw new InvalidOperationException("Cannot register handlers after Freeze() has been called.");
@@ -79,7 +83,7 @@ public sealed class OperationDispatcher {
             },
             idempotent,
             errors,
-            client) { MaxRequestBytes = maxRequestBytes, ServiceType = typeof(IOperation<TRequest, Result<TResponse>>) };
+            client) { MaxRequestBytes = maxRequestBytes, RateLimit = rateLimit, ServiceType = typeof(IOperation<TRequest, Result<TResponse>>) };
 
         return this;
     }
@@ -91,7 +95,8 @@ public sealed class OperationDispatcher {
     /// </summary>
     /// <remarks>
     /// The delegate is the route's way in: the dispatcher checks no caller for it. A delegate that sends an operation
-    /// for a caller resolves its <see cref="IOperation{TRequest,TResponse}"/>, or <see cref="IOperationSender"/>.
+    /// for a caller resolves its <see cref="IOperation{TRequest,TResponse}"/>, or <see cref="IOperationSender"/>. For the
+    /// same reason only a transport that calls <see cref="OperationRoute.AdmitAsync"/> asks its rate limit policy.
     /// </remarks>
     public OperationDispatcher MapDelegate<TRequest, TResponse>(
         string name,
@@ -100,7 +105,8 @@ public sealed class OperationDispatcher {
         bool idempotent = false,
         IReadOnlyList<ErrorContract>? errors = null,
         OperationClientMetadata? client = null,
-        long? maxRequestBytes = null)
+        long? maxRequestBytes = null,
+        string? rateLimit = null)
         where TRequest : class {
         if (_frozen is not null)
             throw new InvalidOperationException("Cannot register handlers after Freeze() has been called.");
@@ -123,7 +129,7 @@ public sealed class OperationDispatcher {
             },
             idempotent,
             errors,
-            client) { MaxRequestBytes = maxRequestBytes };
+            client) { MaxRequestBytes = maxRequestBytes, RateLimit = rateLimit };
 
         return this;
     }
