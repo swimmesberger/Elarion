@@ -1,4 +1,5 @@
 using Elarion.Abstractions.Connections;
+using Elarion.Connections;
 using Elarion.Devices;
 using Elarion.Devices.PostgreSql;
 using Elarion.Devices.PostgreSql.Migrations;
@@ -30,8 +31,9 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
     /// Register the migration plan before this call, because the start looks at the keys after the plan has run.
     /// </para>
     /// <para>
-    /// On a host with <c>AddElarionConnections()</c> the open connections of a device that is blocked, retired or paired
-    /// again end on every node.
+    /// The open connections of a device that is blocked, retired or paired again end on every node, and a client call
+    /// (<c>IClientCalls</c>) reaches a device on whichever node it is: this adds the connection kernel and
+    /// <c>AddElarionPostgreSqlClientCalls()</c>.
     /// </para>
     /// </remarks>
     /// <param name="services">The service collection.</param>
@@ -64,6 +66,10 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
             static provider => provider.GetRequiredService<DeviceConnectionGuard>()));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IClientConnectionObserver, DeviceConnectionGuard>(
             static provider => provider.GetRequiredService<DeviceConnectionGuard>()));
+        services.AddElarionConnections();
+        // A relay the host brought itself stays.
+        if (services.All(static descriptor => descriptor.ServiceType != typeof(IClientCallRelay)))
+            services.AddElarionPostgreSqlClientCalls();
         return services;
     }
 }

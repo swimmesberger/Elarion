@@ -11,9 +11,7 @@ namespace Elarion.Tests.Connections;
 /// <summary>A host whose modules declare client calls.</summary>
 public sealed class ClientCallsFixture : PostgreSqlStoreFixture {
     protected override void AddStore(IServiceCollection services) {
-        services.AddElarionConnections();
-        // The fixture migrates, which needs a store.
-        services.AddElarionPostgreSqlDevices();
+        services.AddElarionPostgreSqlClientCalls();
         ClientCallTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
     }
 }

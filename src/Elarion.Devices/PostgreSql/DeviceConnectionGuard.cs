@@ -14,8 +14,7 @@ namespace Elarion.Devices.PostgreSql;
 /// </summary>
 /// <remarks>
 /// It asks the device's row each time and compares the pairing the connection signed in with. It looks only at connections
-/// whose principal says it is a device, never at a principal id: a person's may have the same text. A host without
-/// connections has no registry, and then it does nothing.
+/// whose principal says it is a device, never at a principal id: a person's may have the same text.
 /// </remarks>
 internal sealed class DeviceConnectionGuard(
     IServiceProvider services,
@@ -31,7 +30,7 @@ internal sealed class DeviceConnectionGuard(
         new UnboundedChannelOptions { SingleReader = true });
 
     // Not a constructor parameter: the registry asks for its observers, and this is one.
-    private IClientConnectionRegistry? Registry => services.GetService<IClientConnectionRegistry>();
+    private IClientConnectionRegistry Registry => services.GetRequiredService<IClientConnectionRegistry>();
 
     /// <inheritdoc />
     public void Received(string name) {
@@ -58,20 +57,18 @@ internal sealed class DeviceConnectionGuard(
     /// <inheritdoc />
     public ValueTask OnIdentityPromotedAsync(ClientConnection previous, ClientConnection current,
         CancellationToken ct = default) {
-        return Registry is { } registry && registry.TryGet(current.ConnectionId, out var connection)
+        return Registry.TryGet(current.ConnectionId, out var connection)
             ? OnConnectedAsync(connection, ct)
             : ValueTask.CompletedTask;
     }
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
-        if (Registry is not { } registry) return;
-
         var listening = hints?.Listen(DeviceChangeNotice.Channel, this);
         var timer = time.CreateTimer(static state => ((DeviceConnectionGuard)state!).CheckAll(), this, Interval, Interval);
         try {
             while (await _due.Reader.WaitToReadAsync(stoppingToken).ConfigureAwait(false))
-                await CheckDueAsync(registry, stoppingToken).ConfigureAwait(false);
+                await CheckDueAsync(stoppingToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) {
             // The host stops, and its connections end with it.
@@ -86,7 +83,7 @@ internal sealed class DeviceConnectionGuard(
         _due.Writer.TryWrite(null);
     }
 
-    private async Task CheckDueAsync(IClientConnectionRegistry registry, CancellationToken cancellationToken) {
+    private async Task CheckDueAsync(CancellationToken cancellationToken) {
         var all = false;
         var changed = new HashSet<string>(StringComparer.Ordinal);
         while (_due.Reader.TryRead(out var deviceId))
@@ -94,7 +91,7 @@ internal sealed class DeviceConnectionGuard(
             else changed.Add(deviceId);
 
         var connected = new List<Claimed>();
-        foreach (var connection in registry.Connections)
+        foreach (var connection in Registry.Connections)
             if (Claimed.Of(connection) is { } claimed && (all || changed.Contains(claimed.DeviceId)))
                 connected.Add(claimed);
         if (connected.Count == 0) return;

@@ -163,6 +163,30 @@ The codes are constants in `ClientCallErrorCodes`, and all of them are conflicts
 - **Who may ask is yours to decide.** The call knows connections and principals and nothing about what they stand for, so the
   permission belongs on the handler that calls.
 
+### On several nodes
+
+`IClientCalls` reaches the clients of its own node. For those of the other nodes reference `Elarion.Connections.PostgreSql`,
+which [`Elarion.Devices`](/docs/capabilities/devices) brings along:
+
+```bash
+dotnet add package Elarion.Connections.PostgreSql
+```
+
+A host composed with `AddElarion` that names PostgreSQL needs no more; another one calls `AddElarionPostgreSqlClientCalls()`.
+**Without the package, a client of another node is `client.not_connected`.** If that code comes back for some requests and not
+for others while the client is connected, this is why.
+
+The call travels as a short-lived row in the table `elarion_client_calls`, and the nodes wake each other over the connection
+they listen on anyway. No node keeps a list of who is connected where, so none can be wrong about it. What to know:
+
+- **Arguments and answers pass through the database in the clear** when two nodes are involved, and the row is deleted when the
+  call ends. The table is not in the write-ahead log, so neither backups made from the log nor replicas have it. Do not put a
+  secret into a call.
+- **A client nobody has costs up to two seconds**, because only silence says that no node has it.
+- **When a node is killed during a call**, the caller hears `client.no_answer` when its time is over. What the node left behind
+  is deleted within ten minutes.
+- **Nodes on different versions**: a node that does not declare the call answers `client.call_unsupported`.
+
 A codec carries calls when it implements `InvokeAsync`; see [device gateways](/docs/capabilities/connections/device-gateway)
 for one. `ClientConnectionClosedException` and `TimeoutException` are `client.no_answer`, and the default
 `NotSupportedException` is `client.call_unsupported`. To say more, throw a `ClientCallException` with the reason `NotReady`,
@@ -291,7 +315,8 @@ indistinguishable).
 - **One device, many connections**: give every channel the same `PrincipalId` and let a
   [digital-twin actor](/docs/concepts/actors) keyed by device id serialize the shared state —
   per-connection ordering comes from the receive loop, cross-channel consistency from the actor.
-- **The registry is node-local by design.** Multi-node deployments co-locate device ingress with the
+- **The registry is node-local by design.** A question to a client of another node is a
+  [client call](#on-several-nodes). For a conversation, multi-node deployments co-locate device ingress with the
   single-homed twin: put the socket route below a prefix of the
   [role-holder proxy](/docs/capabilities/coordination#route-http-to-the-holder), which forwards a
   WebSocket opened on any node to the home. TCP devices connect to the home directly. A replicated

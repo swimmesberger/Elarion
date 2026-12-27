@@ -16,9 +16,10 @@ namespace Elarion.Connections;
 /// </remarks>
 internal sealed class ClientCallDelivery(
     IServiceProvider services,
+    ClientCallCatalog catalog,
     IElarionJsonSerialization json,
     TimeProvider? timeProvider = null,
-    ILogger<ClientCallDelivery>? logger = null) : IClientConnectionObserver {
+    ILogger<ClientCallDelivery>? logger = null) : IClientCallReceiver, IClientConnectionObserver {
     private readonly ILogger<ClientCallDelivery> _logger = logger ?? NullLogger<ClientCallDelivery>.Instance;
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
 
@@ -41,18 +42,56 @@ internal sealed class ClientCallDelivery(
     public async ValueTask<ClientCallReply> DeliverAsync(ClientCallTarget target, ClientCallDescriptor declared, object call,
         TimeSpan timeout, Func<CancellationToken, ValueTask>? beforeSend, CancellationToken cancellationToken) {
         var started = _time.GetTimestamp();
-        var reply = new ClientCallReply(ClientCallOutcome.NotConnected);
+        var reply = new ClientCallReply(ClientCallOutcome.NotConnected) { PassedOver = true };
         foreach (var connection in Find(target)) {
             var left = timeout - _time.GetElapsedTime(started);
             if (left <= TimeSpan.Zero) return new ClientCallReply(ClientCallOutcome.Busy);
 
-            var (asked, passedOver) = await AskAsync(connection, declared, call, left, beforeSend, cancellationToken)
+            var asked = await AskAsync(connection, declared, call, left, beforeSend, cancellationToken)
                 .ConfigureAwait(false);
-            if (!passedOver) return asked;
+            if (!asked.PassedOver) return asked;
             if (asked.Outcome == ClientCallOutcome.Unsupported) reply = asked;
         }
 
         return reply;
+    }
+
+    /// <inheritdoc />
+    public bool Holds(ClientCallTarget target) {
+        ArgumentNullException.ThrowIfNull(target);
+        return Find(target).Any();
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<ClientCallAnswer> ReceiveAsync(ClientCallRequest request,
+        Func<CancellationToken, ValueTask> beforeSend, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(beforeSend);
+        if (catalog.Find(request.Name) is not { } declared) {
+            _logger.LogWarning(
+                "The client call {ClientCall} of another node is not declared on this one, which has the connection. Do both "
+                + "nodes run the same version, with the same modules switched on?", request.Name);
+            return new ClientCallAnswer { Outcome = ClientCallOutcome.Unsupported };
+        }
+
+        object call;
+        try {
+            call = JsonSerializer.Deserialize(request.Arguments, json.GetTypeInfo(declared.CallType))
+                   ?? throw new JsonException();
+        }
+        catch (JsonException) {
+            _logger.LogWarning(
+                "The arguments of the client call {ClientCall} from another node do not fit its declaration on this one.",
+                request.Name);
+            return new ClientCallAnswer { Outcome = ClientCallOutcome.Unsupported };
+        }
+
+        var reply = await DeliverAsync(request.Target, declared, call, request.Timeout, beforeSend, cancellationToken)
+            .ConfigureAwait(false);
+        return new ClientCallAnswer {
+            Outcome = reply.Outcome, Error = reply.Error,
+            Result = reply.Result is null or Unit ? null : JsonSerializer.Serialize(reply.Result, json.GetTypeInfo(declared.ResultType))
+        };
     }
 
     /// <inheritdoc />
@@ -83,7 +122,7 @@ internal sealed class ClientCallDelivery(
         return Registry.GetForPrincipal(target.PrincipalId!).OrderByDescending(static sink => sink.Connection.ConnectedAt);
     }
 
-    private async ValueTask<(ClientCallReply Reply, bool PassedOver)> AskAsync(IClientConnectionSink connection,
+    private async ValueTask<ClientCallReply> AskAsync(IClientConnectionSink connection,
         ClientCallDescriptor declared, object call, TimeSpan left, Func<CancellationToken, ValueTask>? beforeSend,
         CancellationToken cancellationToken) {
         var connectionId = connection.Connection.ConnectionId;
@@ -94,23 +133,23 @@ internal sealed class ClientCallDelivery(
         Task<object?>? asked = null;
         try {
             // Its end is told once, and that can have been before the line above.
-            if (!Registry.TryGet(connectionId, out _)) return (new ClientCallReply(ClientCallOutcome.NotConnected), true);
+            if (!Registry.TryGet(connectionId, out _)) return new ClientCallReply(ClientCallOutcome.NotConnected) { PassedOver = true };
 
             var options = new ClientInvokeOptions { Timeout = ClientCallLimits.Within(left), BeforeSend = beforeSend };
             asked = declared.InvokeAsync(connection, call, options, stop.Token).AsTask();
             var result = await asked.WaitAsync(left, _time, stop.Token).ConfigureAwait(false);
-            return (Check(declared, result), false);
+            return Check(declared, result);
         }
         catch (ClientCallException refused) {
             return refused.Reason switch {
-                ClientCallFailureReason.NotReady => (new ClientCallReply(ClientCallOutcome.NotConnected), true),
-                ClientCallFailureReason.Busy => (new ClientCallReply(ClientCallOutcome.Busy), false),
-                ClientCallFailureReason.Unknown => (new ClientCallReply(ClientCallOutcome.Unsupported), false),
-                _ => (new ClientCallReply(ClientCallOutcome.Failed) { Error = ClientCallLimits.Cut(refused.Message) }, false)
+                ClientCallFailureReason.NotReady => new ClientCallReply(ClientCallOutcome.NotConnected) { PassedOver = true },
+                ClientCallFailureReason.Busy => new ClientCallReply(ClientCallOutcome.Busy),
+                ClientCallFailureReason.Unknown => new ClientCallReply(ClientCallOutcome.Unsupported),
+                _ => new ClientCallReply(ClientCallOutcome.Failed) { Error = ClientCallLimits.Cut(refused.Message) }
             };
         }
         catch (NotSupportedException) when (asked is { IsFaulted: true }) {
-            return (new ClientCallReply(ClientCallOutcome.Unsupported), true);
+            return new ClientCallReply(ClientCallOutcome.Unsupported) { PassedOver = true };
         }
         catch (Exception) when (cancellationToken.IsCancellationRequested) {
             // Whatever the codec made of it, the caller has gone.
@@ -118,14 +157,14 @@ internal sealed class ClientCallDelivery(
         }
         catch (Exception failure) when (failure is TimeoutException or OperationCanceledException
                                             or ClientConnectionClosedException) {
-            return (new ClientCallReply(ClientCallOutcome.NoAnswer), false);
+            return new ClientCallReply(ClientCallOutcome.NoAnswer);
         }
         catch (Exception failure) {
             // Not its message, which can quote the answer.
             _logger.LogWarning(
                 "The client call {ClientCall} got no usable answer: {Exception}{StackTrace}", declared.Name,
                 failure.GetType().FullName, Environment.NewLine + failure.StackTrace);
-            return (new ClientCallReply(ClientCallOutcome.NoAnswer), false);
+            return new ClientCallReply(ClientCallOutcome.NoAnswer);
         }
         finally {
             _out.TryRemove(ended, out _);

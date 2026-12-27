@@ -802,6 +802,11 @@ app.MapGet("/account", ShowAccount)
         .RequireAssertion(context => !DevicePrincipal.IsDevice(context.User)));
 ```
 
+## Upgrade from devices without client calls
+
+`Elarion.Devices` brings `Elarion.Connections.PostgreSql` along, which adds one empty table, `elarion_client_calls`, in a stream of
+its own, `Elarion.Connections`. Under a store per tenant it is in the catalog.
+
 ## Upgrade from devices without configuration and commands
 
 The migrations add one column with a default to `elarion_device_status`, and two empty tables in a second stream,

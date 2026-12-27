@@ -15,6 +15,11 @@ minor releases may include breaking changes.
   that says whether the client can have done something. Every codec that implements `InvokeAsync` carries it; a
   `ClientCallException` lets one say "not ready", "busy", "unknown" or "failed". `IUnitOfWork.IsOpen` says whether a transaction is
   open; a client call refuses to run inside one.
+- **Client calls across nodes** (new package `Elarion.Connections.PostgreSql`, ADR-0282). Referenced by a host that names PostgreSQL,
+  it lets `IClientCalls` reach a client on whichever node it is connected to. The call is a short-lived row in the unlogged table
+  `elarion_client_calls`, and there is no directory of connections. A host without `AddElarion` calls
+  `AddElarionPostgreSqlClientCalls()`. `Elarion.Devices` brings the package along, so `AddElarionPostgreSqlDevices()` adds the
+  connection kernel and the migration stream `Elarion.Connections` too: one more table with the next migration.
 - **A cache header on `ElarionFile`** (`Elarion.Abstractions`, `Elarion.AspNetCore`, spec 0135, ADR-0285): `CacheControl`, as on
   `ElarionStreamedFile`, so a handler says `private, no-store` for a file that is one person's own and the host sets no header
   for it. `ElarionFile` is a record now: `await pdf.ToElarionFileAsync(name, ct) with { CacheControl = "private, no-store" }`.
