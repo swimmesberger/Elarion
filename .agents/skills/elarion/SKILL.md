@@ -399,10 +399,12 @@ the handler. In tests, `SimulatedClientConnection.InvokeResponder` answers. On s
 `Elarion.Connections.PostgreSql` (`Elarion.Devices` brings it along), or a client of another node is `client.not_connected`.
 
 Connections and streams end by themselves, on every node, when their sign-in no longer holds: a revoked app password, a
-disabled service account, a blocked device. Never write a loop, a hub message or a poll for that. For accounts of the
+disabled service account, a blocked device, and with `AddElarionIdentity` a person who was locked out, deleted, lost a role or changed
+the password. Never write a loop, a hub message or a poll for that. A flag of your own on the Identity user is a rule:
+`AddElarionIdentitySignInCheck<TUser, TRole>((user, _) => …)`. For accounts of the
 application's own, implement `ISignInCheck` (gets the principals of what is open, returns those that may sign in no longer, one
 statement for all), register it with `AddElarionSignInCheck<T>()`, and call `ISignIns.ChangedAsync(userId, ct)` in the command
-that closes an account. An endpoint of yours that keeps an answer open enters it with `IOpenSignIns.OpenAsync`. See
+that closes an account or locks somebody out: a second instead of a minute. An endpoint of yours that keeps an answer open enters it with `IOpenSignIns.OpenAsync`. See
 <https://elarion.wimmesberger.dev/docs/capabilities/open-sign-ins>.
 
 End a connection with

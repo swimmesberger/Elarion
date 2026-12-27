@@ -2,6 +2,8 @@
 
 ## 2026-12-28
 
+* **Update**: a review of [spec 0141](../specs/0141-open-connections-end-with-the-sign-in.md): SC-003 names the 50 seconds the checks are asked at, FR-014 says that a role deleted for everybody is not noticed, and FR-018 that the call throws in a unit of work no handler owns. [ADR-0290](decisions/0290-what-is-open-is-asked-again-whether-its-sign-in-holds.md) compares the relay with the hints, and the glossary has the open sign-in
+* **Update**: [Open connections end with the sign-in](capabilities/open-sign-ins.mdx) and [ASP.NET Core Identity](capabilities/identity.mdx) describe the check of Identity. [Spec 0141](../specs/0141-open-connections-end-with-the-sign-in.md) and its plan say what Identity 11.0 showed: a removed passkey does not change the security stamp, and telling a lost role needs the role type
 * **Creation**: the published page [Open connections end with the sign-in](capabilities/open-sign-ins.mdx), with links from connections, streams, client events, devices and app passwords. [Spec 0141](../specs/0141-open-connections-end-with-the-sign-in.md), its plan and [ADR-0290](decisions/0290-what-is-open-is-asked-again-whether-its-sign-in-holds.md) say what building it showed: app passwords send their notice at once, and an entry of the list has a token instead of a callback
 
 ## 2026-12-27
