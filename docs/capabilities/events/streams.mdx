@@ -9,6 +9,15 @@ when *element identity* matters. When a consumer needs **the current value and e
 order, with completion, resumable across reconnects** — that is a stream, and it needs a different
 contract ([ADR-0052](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0052-ordered-streams.md)).
 
+<Callout type="info">
+**`StreamHub` or a journal?** Both give a reader every element in order and let it go on where it was. A `StreamHub`, which
+this page describes, numbers elements in the memory of one node: publishing writes nothing to the database, and the recent
+elements it keeps are gone after a restart. A [journal](/docs/capabilities/journals#reading-it-as-a-stream) keeps its entries in
+the database: each costs a write, and a reader goes on from any node, also after a restart. Take a journal for facts you would
+store anyway, such as the course of an order, and a `StreamHub` for values that change too often for a write each, such as
+prices.
+</Callout>
+
 The litmus test is one question: **if a message is lost, is the consumer merely *stale*, or is it
 *wrong*?** Client events are at-most-once and self-healing — a lost hint means showing a value slightly
 longer (the next event or the reconnect greeting carries the complete current truth). Use a stream only
