@@ -44,6 +44,7 @@
     <None Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest"/>
     <!-- Workbooks saved by other applications, which the spreadsheet reader tests read from the output directory. -->
     <None Include="Spreadsheets/Fixtures/**" CopyToOutputDirectory="PreserveNewest"/>
+    <None Include="../device-protocol/vectors.json" Link="device-protocol/vectors.json" CopyToOutputDirectory="PreserveNewest"/>
     <!-- The timeout-tag cases the generated TypeScript client is tested with; ClientTagAnalyzerTests reads the same. -->
     <None Include="../../src/elarion-client-generator/tests/timeout-tag-cases.json"
           Link="Analyzers/Fixtures/timeout-tag-cases.json" CopyToOutputDirectory="PreserveNewest"/>

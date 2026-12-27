@@ -12,8 +12,9 @@ It tells the device what changed: the newest [configuration](#configuration) and
 ([ADR-0280](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0280-a-device-is-told-by-rows-over-one-address.md)).
 What the device is for stays yours: its place, its schedule and its readings are rows of your own that refer to its id.
 
-A wire protocol of its own, an operator's page and firmware updates are not part of it today: your operations and your
-[connections](/docs/capabilities/connections) carry what a device says and is told.
+Devices speak a published [device protocol](/docs/reference/device-protocol) to one address you map
+([below](#serve-the-device-protocol)), or whatever protocol you have: everything here is also a C# call. An operator's page
+and firmware updates are not part of it today.
 
 ## Wiring
 
@@ -30,6 +31,41 @@ call commits when it returns. The tables are `elarion_devices`, `elarion_device_
 refused.
 
 Tests can use `AddElarionInMemoryDevices()`, which has the same rules and no unit of work.
+
+## Serve the device protocol
+
+```csharp
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie()
+    .AddElarionDevices();                                     // Elarion.Devices.AspNetCore
+builder.Services.AddRateLimiter(o => o.AddPolicy("devices", context =>
+    RateLimitPartition.GetTokenBucketLimiter(DeviceRateLimit.PartitionKey(context), _ => perDevice)));
+// ...
+app.UseWebSockets();
+app.MapElarionDeviceProtocol("/device").RequireRateLimiting("devices");
+```
+
+At this address a device pairs with its code, says what it reports, gets its configuration and its commands, renews its token
+and calls your operations. You write no handler for any of that. A device with power holds a WebSocket, a **device link**; one
+that sleeps sends a `POST` and finds what is open in the answer. The
+[protocol page](/docs/reference/device-protocol) has each message and is what you give to whoever writes the firmware.
+
+- **The address checks the device token itself**, whatever your default scheme and fallback policy are. Only `devices.pair` needs
+  none, so put a rate limit on it.
+- **Your operations** are callable by their name when they are available
+  [over connections](/docs/capabilities/transports) and the role of the device's kind may call them. They run as the device.
+- **One link per device.** A newer one ends the older, on whichever node, and a report that still arrives over the older one
+  changes nothing.
+- **Under a store per tenant** a device whose tenant's store is not available is answered `503` and comes back.
+
+| Option | Default | |
+| --- | --- | --- |
+| `MaxMessageBytes` | 64 KB | The largest message; a configuration can be 48 KB |
+| `ReconnectSpread` | 30 s | The time over which devices spread their return after a restart; raise it for thousands on one node |
+| `ReportInterval` | 5 min | How often a device reports when its kind has no `OfflineAfter`; with one, three times within it |
+| `PingInterval` | 30 s | How often a link is pinged; without an answer within 15 seconds it is over |
+
+An application with firmware in the field keeps its protocol: the sections below say what to call from it.
 
 ## Create a device and issue a code
 
@@ -330,6 +366,8 @@ public sealed class NoteTheWatering(ISqlSession db) {
 ```
 
 ## Tell the device
+
+The device protocol does this for you. For a protocol of your own:
 
 A device that **polls** asks in your operation, after its report:
 

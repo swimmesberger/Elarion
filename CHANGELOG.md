@@ -101,6 +101,16 @@ minor releases may include breaking changes.
   the state of the configuration. `State` and `Presence` of the client event `devices.changed` are absent when only the
   configuration or a command changed. The tables come with the migration stream `Elarion.Devices.Work` and version 5 of
   `Elarion.Devices`. New diagnostic `ELDEV002`.
+- **Devices connect without a protocol of yours** (`Elarion.Devices.AspNetCore`, spec 0121, ADR-0280).
+  `app.MapElarionDeviceProtocol("/device")` serves the published device protocol, JSON-RPC 2.0 over a WebSocket with the
+  subprotocol `elarion.device.v1` and by `POST` for devices that sleep: pairing, reports, configurations, commands, token
+  renewal and the application's operations that are available over connections. It signs devices in by their token itself,
+  needs `UseWebSockets()`, and has no rate limit until the host adds one. The page
+  [Device protocol](docs/reference/device-protocol.mdx) is for whoever writes firmware, with test vectors in
+  `tests/device-protocol/vectors.json`.
+- **`JsonRpcDispatcher` serves the operations of the transport it is given** (`Elarion.JsonRpc`): a new last constructor
+  parameter, `OperationTransports.Rpc` as before unless a host says otherwise. One behind a socket passes
+  `OperationTransports.Connection`.
 - **A client event can require a policy** (`Elarion.ClientEvents`, `Elarion.Generators`): `[RequirePolicy("…")]` on an
   `IClientEvent` contract, or `RequirePolicy("…")` on the topic options, is checked when a client subscribes, together with
   the permissions and roles. It had no effect on a contract before.

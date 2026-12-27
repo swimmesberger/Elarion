@@ -449,6 +449,11 @@ implement `IConfiguredBy<ValveSettingsSource>`, an `IDeviceConfigurationSource<V
 `IDeviceCommands.SendAsync(id, new Water(30))`, which returns an id and does not wait, and consume `DeviceCommandEnded` or read
 `GetResultAsync<Watered>(id)`. Arguments are stored in the clear, so a secret goes into the configuration. A device that polls gets
 both from `TakeOpenWorkAsync` after its report; one that stays connected through `IDeviceLinks.OpenAsync(identity, target)`.
+Write neither of these, nor a pairing or report operation, for new firmware: `app.UseWebSockets()` and
+`app.MapElarionDeviceProtocol("/device")` (`Elarion.Devices.AspNetCore`) serve pairing, reports, configuration, commands and your
+operations available over connections, by the published protocol
+<https://elarion.wimmesberger.dev/docs/reference/device-protocol>. Add a rate limit to it. Call the services above from code of
+your own only for firmware that already speaks something else.
 Write no list, rename or block handlers for operators: the package's module `Devices` has `devices.list`, `.get`, `.history`,
 `.commands.list`, `.commands.cancel`, `.create`, `.rename`, `.assignKind`, `.issueCode`, `.revokeCodes`, `.block`, `.unblock` and `.retire`; grant
 `ElarionPermissionSets.Devices.Read` or `.Operate`, and let a page follow the client event `devices.changed`. They refuse devices;

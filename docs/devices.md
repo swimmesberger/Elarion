@@ -16,7 +16,7 @@ sources:
 Elarion can pair a device and keep a connection open. Everything between the two is left to the application: which
 devices exist, whether one is alive, what it should be configured to, whether it did what it was told, how it gets new
 firmware. This page is the plan for closing that gap. Each decision becomes an ADR and each
-slice of section 9 a spec before code is written. Slices 1 to 3 are built, and of slice 4 the configuration and the commands:
+slice of section 9 a spec before code is written. Slices 1 to 3 are built, and of slice 4 all but the .NET client:
 [spec 0110](../specs/0110-controlled-connections.md) with
 [ADR-0268](decisions/0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md), and
 [spec 0111](../specs/0111-device-identity.md) with
@@ -220,8 +220,8 @@ rule of the claim (lease, retry, limit per node) would have to be switched off f
 ## 7. What travels: the device protocol
 
 **JSON-RPC 2.0 in both directions**, over a WebSocket with the subprotocol `elarion.device.v1`. It has ids, errors and
-one-way messages, small libraries exist for it, and `Elarion.JsonRpc` already holds a dispatcher a custom transport may
-use. Whether that dispatcher fits a link as it is, slice 4 has to show first.
+one-way messages, small libraries exist for it, and the dispatcher of `Elarion.JsonRpc` serves it; it only had to learn
+which transport it serves. [The protocol page](reference/device-protocol.mdx) has every message.
 
 | Direction | Message | Meaning |
 |---|---|---|
@@ -231,12 +231,12 @@ use. Whether that dispatcher fits a link as it is, slice 4 has to show first.
 | device → server | `devices.report` | status, configuration applied or failed, command states, history entries |
 | device → server | any operation of the application | allowed by the kind's role, as over HTTP |
 
-- **Polling is the same call.** `devices.hello` and `devices.report` are operations, so a device that sleeps calls them
-  over HTTP. The answer of `devices.hello` holds the open configuration and commands.
+- **Polling is the same call.** A device that sleeps sends `devices.hello` and `devices.report` by `POST` to the same
+  address. The answers hold the open configuration and the next command.
 - **Bytes do not travel on the link.** Photos and firmware use HTTP with the same token, where uploads, ranges and
   limits already exist.
 - **Time and patience are the server's.** The hello answers the server's time, the interval to report at and the largest
-  message. When a node stops, the close carries a spread, so a fleet does not return in the same second.
+  message. The hello also names a spread, so that after a restart a fleet does not return in the same second.
 - **Versions.** The number in the subprotocol changes only for a break. Within one version unknown fields are ignored on
   both sides, because firmware in the field is older than the server for years.
 - **It is a document, not only code.** The page in `docs/reference/` has every message with an example, and a file of
@@ -327,11 +327,11 @@ protocol with its next firmware.
 
 - **Store per tenant.** The device's row and its credential live in the tenant catalog, because a device signs in before
   its tenant is known; spec 0111 lets the device repeat a pairing whose second commit failed. Configuration and commands
-  have to commit with the tenant's data, so slice 4 puts them into the tenant's store and has to say what a device whose
-  tenant is not active gets.
-- **One link per device across nodes.** A device that changes nodes leaves an old link behind. The plan is a link number
-  on the device's row, raised at connect, so that the older node ends its link on the hint and its late reports are
-  refused. Not tried.
+  have to commit with the tenant's data, so they are in the tenant's store, and a device whose tenant's store is not
+  available is answered `503`.
+- **One link per device across nodes.** A device that changes nodes leaves an old link behind. A link number
+  on the device's row, raised at connect, ends it: the older node hears of it, and late reports are refused. Tested with
+  several nodes on one database, not in a deployment.
 - **How many links one node holds** has not been measured, nor how a fleet behaves that returns at once after a restart.
   Slice 4 measures both.
 - **The ESP32 side**: whether its WebSocket client refuses a server that chooses no subprotocol, and what Espressif's

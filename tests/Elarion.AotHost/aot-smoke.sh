@@ -203,6 +203,30 @@ call 200 POST /devices/ask "${device[@]}" "${as_json[@]}" \
 call 200 GET "/devices/watered?command=$watering" "${person[@]}"
 equal "the watering" 1.5 "$(json .litres)"
 
+# The same by the device protocol, which needs no operation of the application: a hello, a command, and a call as the device.
+says() { # says <method> <params> [curl options...]
+  local method="$1" params="$2"
+  shift 2
+  call 200 POST /device "${as_json[@]}" "$@" \
+    --data "$(jq -cn --arg method "$method" --argjson params "$params" '{jsonrpc: "2.0", id: 1, method: $method, params: $params}')"
+}
+call 200 POST /devices/water "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$device_id" '{id: $id, seconds: 45}')"
+watering=$(jq -r . "$work/body")
+says devices.hello '{"softwareVersion":"2.5.0"}' "${device[@]}"
+equal "the hello" "[60,30,1,{\"wateringSeconds\":90},\"$watering\",{\"seconds\":45},600]" \
+  "$(jq -c '.result | [.reportSeconds, .reconnectSeconds, .configuration.version, .configuration.content, .command.id, .command.arguments, .command.runsForSeconds]' "$work/body")"
+says devices.report "$(jq -cn --arg id "$watering" '{configuration: {version: 1}, command: {id: $id, state: "succeeded", result: {litres: 2.5}}}')" "${device[@]}"
+equal "the report" '[0,null,null]' "$(jq -c '.result | [.droppedEntries, .configuration, .command]' "$work/body")"
+call 200 GET "/devices/watered?command=$watering" "${person[@]}"
+equal "the second watering" 2.5 "$(json .litres)"
+says accounts.whoAmI '{}' "${device[@]}"
+equal "the device that calls an operation" "$device_id" "$(json .result.userId)"
+says devices.list '{}' "${device[@]}"
+equal "an operation for people" -32003 "$(json .error.code)"
+says devices.pair '{"code":"0000-0000"}'
+equal "a wrong code" device.code_invalid "$(json .error.data.code)"
+call 401 POST /device "${as_json[@]}" --data '{}'
+
 call 401 GET /whoami -H "Authorization: Bearer $device_id.${device_token}x"
 [[ $(header WWW-Authenticate) == 'Bearer error="invalid_token"' ]] || fail "the challenge of a refused device token: $(header WWW-Authenticate)"
 
