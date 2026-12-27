@@ -106,9 +106,9 @@ registration list.
     enters, the same on the operation wire, MCP, and HTTP, and fails closed. No ASP.NET coupling.
   </Card>
   <Card title="Resource & data-level access control" href="/docs/concepts/resource-authorization">
-    Point-check a resource with `[RequireResource]`, or filter whole result sets at the database with
-    `[ResourceFilter<TEntity>]` + `WhereAuthorized(authorizer, user)` — owner/tenant/role sharing compiled into
-    EF Core predicates, no in-memory post-filter.
+    Declare who may access which rows once, with `[SqlResourceFilter<TRecord>]` or, on EF Core, `[ResourceFilter<TEntity>]`:
+    the list filters at the database and `[RequireResource]` checks one record by the same rule — owner, tenant and
+    role sharing, no in-memory post-filter.
   </Card>
   <Card title="Blob storage" href="/docs/capabilities/blob-storage">
     Depend on provider-neutral blob contracts in application code and choose PostgreSQL- or

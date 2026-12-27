@@ -648,6 +648,10 @@ the Vite dev server and proxy the operations to the host.
   data that belongs to a record (notes, files) uses `WhereAuthorizedVia(...)` on its owner's filter; extra rules are
   composed with `QueryAuthorizers.AnyOf/AllOf`; a hidden record's point check is
   `[RequireResource(..., DenyAs = ResourceDenial.NotFound)]` — never a hand-copied visibility predicate per table.
+  On `Elarion.Sql` the rule is `[SqlResourceFilter<TRecord>]` on a partial class: splice
+  `ContactAccess.Allows(user, ResourceOperation.Read)` into every list statement (nothing adds it for you); the point
+  check of `[RequireResource]` is registered with the module. Further rules are static methods named in `Allow` (grants)
+  and `Require` (scopes).
 - **The UI reads requirements from the contract.** The schema exports each method's `requires`, `readOnly` and
   `[ClientTag]` hints; gate actions with `canCall(rpcMethodInfo[method], capabilities)` instead of repeating
   permission names at call sites (pass `{ params }` for a member-scoped permission).

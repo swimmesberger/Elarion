@@ -9,6 +9,15 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Resource filters on the SQL tier** (`Elarion.Sql`, `Elarion.Authorization.PostgreSql`, `Elarion.Generators`, ADR-0287,
+  spec 0138). `[SqlResourceFilter<Contact>]` on a partial class declares which rows of a `[SqlRecord]` a caller may access:
+  owner, tenant claim, shares, a bypass permission or role, and further grants (`Allow`) and scopes (`Require`) as static
+  methods that answer a `SqlStatement`. A list splices `ContactAccess.Allows(user, operation)`, and
+  `[RequireResource(typeof(Contact))]` runs the same predicate for one key, registered with the module. `Denies` answers the
+  hidden rows. An anonymous caller and one without the tenant claim get nothing. The build reports `ELSQL080`, and
+  `ELMOD007` for two registered filters of one record. `ResourceGrantSql.SharedWith` is the share lookup for a statement of
+  your own. A keyed `IResourceAuthorizer` written by hand for such a record can go. See
+  [Resource authorization](https://elarion.wimmesberger.dev/docs/concepts/resource-authorization#on-elarionsql).
 - **A rate limit on an operation** (new package `Elarion.RateLimiting`, spec 0137, ADR-0286). `[RateLimit("pairing")]` on an
   operation names a policy, and `AddElarionRateLimit("pairing", permits: 10, window: TimeSpan.FromMinutes(1))` says in the host what
   it allows. The operation wire, routes, connections, MCP, agents and gRPC share one count per user, device or network address, and

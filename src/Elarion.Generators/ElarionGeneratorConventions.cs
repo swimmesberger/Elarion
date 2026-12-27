@@ -53,6 +53,12 @@ internal static class ElarionGeneratorConventions {
     public const string ResourceFilterAttribute =
         "Elarion.Abstractions.Authorization.ResourceFilterAttribute`1";
 
+    /// <summary>
+    /// <c>[SqlResourceFilter&lt;TRecord&gt;]</c>, the resource filter of the SQL tier (ADR-0287): completed by the SQL
+    /// generator, published and registered like <see cref="ResourceFilterAttribute"/>, as the record's point check.
+    /// </summary>
+    public const string SqlResourceFilterAttribute = "Elarion.Sql.SqlResourceFilterAttribute`1";
+
     // --- Transport response types -------------------------------------------------------------------------
 
     /// <summary>
@@ -122,4 +128,8 @@ internal static class ElarionGeneratorConventions {
     /// generator emits this member; the host bootstrapper registers against it.
     /// </summary>
     public const string ResourceFilterSpecificationMember = "Specification";
+
+    /// <summary>The registration of a <see cref="SqlResourceFilterAttribute"/>'s point check, a <c>TryAdd</c>.</summary>
+    public const string AddSqlResourceFilterFqn =
+        "global::Microsoft.Extensions.DependencyInjection.SqlResourceFilterServiceCollectionExtensions.AddElarionSqlResourceFilter";
 }

@@ -66,10 +66,10 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
     private static readonly DiagnosticDescriptor DuplicateResourceFilter = new(
         "ELMOD007",
-        "Entity has more than one registered [ResourceFilter]",
-        "Entity '{0}' has more than one registered [ResourceFilter] ({1}); an injected IQueryAuthorizer and the "
-        + "filter-backed [RequireResource] check resolve only one of them. Set Register = false on the filters that "
-        + "are building blocks and register the composed authorizer.",
+        "Entity has more than one registered resource filter",
+        "Entity '{0}' has more than one registered [ResourceFilter] or [SqlResourceFilter] ({1}); an injected "
+        + "IQueryAuthorizer and the filter-backed [RequireResource] check resolve only one of them. Set Register = false "
+        + "on the filters that are building blocks, and keep the one that is the whole rule.",
         "Elarion.Modules",
         DiagnosticSeverity.Warning,
         true);
@@ -331,17 +331,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .Select(static (source, ct) => HostPipelineEmission.Build(source.Left, source.Right, ct))
             .WithTrackingName("BootstrapperHostPipeline");
 
-        var currentResourceFilters = context.SyntaxProvider
-            .ForAttributeWithMetadataName(
-                ElarionGeneratorConventions.ResourceFilterAttribute,
-                static (node, _) => node is ClassDeclarationSyntax,
-                static (ctx, _) => ResourceFilterDiscovery.CreateResourceFilter(ctx))
-            .Where(static filter => filter is not null)
-            .Select(static (filter, _) => filter!)
-            .Collect()
-            .Select(static (filters, _) => filters
-                .OrderBy(static f => f.SpecFqn, StringComparer.Ordinal)
-                .ToEquatableArray())
+        var currentResourceFilters = ResourceFilterDiscovery.Collect(context)
             .WithTrackingName("BootstrapperResourceFilters");
 
         // Deliberately compilation-fresh, cheap per-keystroke probes (symbol-table lookups only): the assembly
@@ -898,13 +888,14 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     private static void ReportDuplicateResourceFilters(
         List<ElarionManifest.ResourceFilter> filters, List<DiagnosticInfo> diagnostics) {
         foreach (var group in filters
-                     .GroupBy(static filter => filter.EntityFqn, StringComparer.Ordinal)
+                     .GroupBy(static filter => (filter.EntityFqn, filter.IsSql))
                      .Where(static group => group.Count() > 1)
-                     .OrderBy(static group => group.Key, StringComparer.Ordinal))
+                     .OrderBy(static group => group.Key.EntityFqn, StringComparer.Ordinal)
+                     .ThenBy(static group => group.Key.IsSql))
             diagnostics.Add(DiagnosticInfo.Create(
                 DuplicateResourceFilter,
                 (Location?)null,
-                DisplayName(group.Key),
+                DisplayName(group.Key.EntityFqn),
                 string.Join(", ", group.Select(static filter => DisplayName(filter.SpecFqn)))));
 
         static string DisplayName(string fqn) {
@@ -1848,7 +1839,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         StringBuilder sb, string moduleName, IReadOnlyList<ElarionManifest.ResourceFilter> filters) {
         sb.AppendLine();
         sb.AppendLine(
-            $"    /// <summary>Registers the [ResourceFilter] data-level authorizers in the '{moduleName}' module as IQueryAuthorizer&lt;T&gt;.</summary>");
+            $"    /// <summary>Registers the resource filters of the '{moduleName}' module: [ResourceFilter] as IQueryAuthorizer&lt;T&gt;, [SqlResourceFilter] as its record's point check.</summary>");
         sb.AppendLine(
             $"    public static global::Microsoft.Extensions.DependencyInjection.IServiceCollection {ResourceFiltersMethodName(moduleName)}(");
         sb.AppendLine("        this global::Microsoft.Extensions.DependencyInjection.IServiceCollection services)");
@@ -1860,17 +1851,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                 continue;
             }
 
-            var serviceType = $"{ElarionGeneratorConventions.QueryAuthorizerTypeFqn}<{filter.EntityFqn}>";
-            // TryAdd: an IQueryAuthorizer<T> the application registered itself (a composed rule, from a module's
-            // ConfigureServices or the host) is the whole rule and must not be replaced by one of its building blocks.
-            if (filter.IsShared)
-                // A shared filter consults the grants set (an EXISTS), so it is a scoped service.
-                sb.AppendLine(
-                    $"        {TryAddExtensions}.TryAddScoped<{serviceType}, {filter.SpecFqn}>(services);");
-            else
-                // A field-only filter is a stateless singleton exposed as the static Specification.
-                sb.AppendLine(
-                    $"        {TryAddExtensions}.TryAddSingleton<{serviceType}>(services, {filter.SpecFqn}.{ElarionGeneratorConventions.ResourceFilterSpecificationMember});");
+            sb.AppendLine($"        {ResourceFilterDiscovery.Registration(filter)}");
         }
 
         sb.AppendLine("        return services;");

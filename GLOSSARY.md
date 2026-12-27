@@ -421,9 +421,10 @@ _Avoid_: caller attribute, exposure attribute
 
 **Resource rule**:
 The rule that decides which records of a type a principal may access for a resource operation, one per entity
-(`IQueryAuthorizer<T>`): the list filter composes it into a query, and `[RequireResource]` asks it about the one record
-a request names (the point check), on every call of the handler that declares it, against the scope's user (ADR-0095,
-ADR-0245).
+(`IQueryAuthorizer<T>`) or SQL record (`[SqlResourceFilter<T>]`): the list filter composes it into a query, and
+`[RequireResource]` asks it about the one record a request names (the point check), on every call of the handler that
+declares it, against the scope's user (ADR-0095, ADR-0245, ADR-0287). It is made of grants, of which a row needs one, and
+scopes, of which it needs all.
 _Avoid_: record rule, row rule, resource policy
 
 **Operation permission**:

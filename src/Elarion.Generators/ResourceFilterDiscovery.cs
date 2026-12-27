@@ -1,15 +1,58 @@
+using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Elarion.Generators;
 
 /// <summary>
-/// Shared discovery for <c>[ResourceFilter&lt;TEntity&gt;]</c> specs, consumed by
+/// Shared discovery for <c>[ResourceFilter&lt;TEntity&gt;]</c> and <c>[SqlResourceFilter&lt;TRecord&gt;]</c> specs, consumed by
 /// <see cref="ElarionManifestGenerator"/> (publishing into the assembly manifest) and
 /// <see cref="AppModuleDiscoveryGenerator"/> (registering specs declared in the bootstrapper compilation
 /// itself), so the two discoveries cannot drift.
 /// </summary>
 internal static class ResourceFilterDiscovery {
-    public static ElarionManifest.ResourceFilter? CreateResourceFilter(GeneratorAttributeSyntaxContext ctx) {
+    /// <summary>Every registered resource filter of the compilation, of the EF Core and of the SQL tier, sorted.</summary>
+    public static IncrementalValueProvider<EquatableArray<ElarionManifest.ResourceFilter>> Collect(
+        IncrementalGeneratorInitializationContext context) {
+        return Find(ElarionGeneratorConventions.ResourceFilterAttribute)
+            .Combine(Find(ElarionGeneratorConventions.SqlResourceFilterAttribute))
+            .Select(static (pair, _) => pair.Left.Concat(pair.Right.Select(static filter => filter with { IsSql = true }))
+                .OrderBy(static filter => filter.SpecFqn, StringComparer.Ordinal)
+                .ToEquatableArray());
+
+        IncrementalValueProvider<ImmutableArray<ElarionManifest.ResourceFilter>> Find(string attribute) {
+            return context.SyntaxProvider
+                .ForAttributeWithMetadataName(
+                    attribute,
+                    static (node, _) => node is ClassDeclarationSyntax,
+                    static (ctx, _) => CreateResourceFilter(ctx))
+                .Where(static filter => filter is not null)
+                .Select(static (filter, _) => filter!)
+                .Collect();
+        }
+    }
+
+    /// <summary>
+    /// The registration of <paramref name="filter"/> as a statement over <c>services</c>, for the bootstrapper and for the
+    /// registrar of a non-public filter. Each is a TryAdd: what the application registered itself (a composed rule, a
+    /// check of its own) is the whole rule and stays.
+    /// </summary>
+    public static string Registration(ElarionManifest.ResourceFilter filter) {
+        if (filter.IsSql)
+            return $"{ElarionGeneratorConventions.AddSqlResourceFilterFqn}<{filter.EntityFqn}, {filter.SpecFqn}>(services);";
+
+        var serviceType = $"{ElarionGeneratorConventions.QueryAuthorizerTypeFqn}<{filter.EntityFqn}>";
+        return filter.IsShared
+            // A shared filter consults the grants set (an EXISTS), so it is a scoped service.
+            ? $"{TryAddExtensions}.TryAddScoped<{serviceType}, {filter.SpecFqn}>(services);"
+            // A field-only filter is a stateless singleton exposed as the static Specification.
+            : $"{TryAddExtensions}.TryAddSingleton<{serviceType}>(services, {filter.SpecFqn}.{ElarionGeneratorConventions.ResourceFilterSpecificationMember});";
+    }
+
+    private const string TryAddExtensions =
+        "global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions";
+
+    private static ElarionManifest.ResourceFilter? CreateResourceFilter(GeneratorAttributeSyntaxContext ctx) {
         if (ctx.TargetSymbol is not INamedTypeSymbol specType)
             return null;
 

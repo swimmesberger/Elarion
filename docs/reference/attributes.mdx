@@ -1392,6 +1392,26 @@ table (`ELSQL032`–`ELSQL034`), and a [`[SqlForeignKey]`](#sqlforeignkey) colum
 | --- | --- | --- | --- |
 | `Prefix` | `string?` (init) | `null` | The prefix of the member columns, or `null` for the property's column name and `_`. `""` uses the members' own names. |
 
+### `[SqlResourceFilter<TRecord>]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** class (partial, top-level)
+- **Triggers:** declares which rows of a `[SqlRecord]` a caller may access ([ADR-0287](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md)). The generator adds `Allows(user, operation, alias)` and `Denies(…)`, predicates a statement splices, and the module's registration adds the point check of `[RequireResource(typeof(TRecord))]` over the same rule. A row meets every scope and one grant. See [Resource authorization](/docs/concepts/resource-authorization#on-elarionsql). Diagnostics `ELSQL080`, `ELMOD007`.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `TRecord` | type parameter | required | The record, of the same project. |
+| `OwnerProperty` | `string?` (init) | `null` | A **grant**: the column equals the caller's `UserId`. `Guid`, `string`, `int`, `long`, or a type whose converter stores one of these. |
+| `TenantProperty` | `string?` (init) | `null` | A **scope**: the column equals the caller's tenant claim. The same types. |
+| `TenantClaimType` | `string` (init) | `"tenant"` | The claim the tenant is read from. |
+| `Shared` | `bool` (init) | `false` | A **grant**: a share in the grants table for the caller's user id or one of its roles, for the operation asked. Needs `Elarion.Authorization.PostgreSql`. |
+| `ResourceTypeName` | `string?` (init) | the record's full type name | The discriminator the shares are recorded under. |
+| `IdProperty` | `string?` (init) | the `[SqlKey]` | The property an id names a row by. Required for a composite key, unless the filter is neither registered nor shared. |
+| `BypassPermission` | `string?` (init) | `null` | Holders of this permission need no grant; the scopes still apply. |
+| `BypassRole` | `string?` (init) | `null` | Members of this role need no grant. With both set, either one bypasses. |
+| `Allow` | `string[]` (init) | `[]` | Further grants: names of `static SqlStatement` methods of the class that take a `SqlResourceRequest<TRecord>`. |
+| `Require` | `string[]` (init) | `[]` | Further scopes: methods of the same shape, which hold for a bypass too. |
+| `Register` | `bool` (init) | `true` | Whether the filter is the record's point check. |
+
 ### `[SqlQuery]`
 
 - **Package:** `Elarion.Sql` · **Applies to:** method

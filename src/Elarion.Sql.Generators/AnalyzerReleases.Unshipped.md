@@ -65,3 +65,4 @@
  ELSQL077 | Elarion.Sql | Error    | A result column of a declared query is read into no member of its plain row type
  ELSQL078 | Elarion.Sql | Error    | A declared query's array parameter stands in an IN list, which takes one value per item
  ELSQL079 | Elarion.Sql | Warning  | A statement batch is created, or a declared query called, and neither run, returned nor passed on
+ ELSQL080 | Elarion.Sql | Error    | [SqlResourceFilter] names a property, a method or a package the generator cannot use, or declares no rule

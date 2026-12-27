@@ -2315,6 +2315,85 @@ public sealed class ModuleBootstrapperTransportTests {
             .And.Contain("Register = false");
     }
 
+    private const string SqlResourceFilterModule =
+        """
+        using System;
+        using Elarion.Abstractions.Modules;
+        using Elarion.Sql;
+
+        [assembly: Elarion.Abstractions.Modules.SwitchableModules("Notes")]
+
+        namespace SqlFilters.Notes {
+            [AppModule("Notes")]
+            public static class NotesModule { }
+
+            ACCESS sealed class Note : ISqlRecord<Note> {
+                public static ISqlRowMapper<Note> SqlMapper => throw new NotSupportedException();
+                public static string InsertCommandText => "";
+                public static string InsertReturningCommandText => null;
+                public static void BindInsertParameters(System.Data.Common.DbCommand command, Note row) { }
+            }
+
+            [SqlResourceFilter<Note>(TenantProperty = "TenantId", Register = false)]
+            ACCESS sealed class NoteTenant : ISqlResourceFilter<Note> {
+                static SqlResourceRule<Note> ISqlResourceFilter<Note>.Rule => new();
+            }
+
+            [SqlResourceFilter<Note>(OwnerProperty = "OwnerId"REGISTER)]
+            ACCESS sealed class NoteAccess : ISqlResourceFilter<Note> {
+                static SqlResourceRule<Note> ISqlResourceFilter<Note>.Rule => new();
+            }
+
+            [SqlResourceFilter<Note>(OwnerProperty = "OwnerId", Register = SECOND)]
+            ACCESS sealed class NoteSecond : ISqlResourceFilter<Note> {
+                static SqlResourceRule<Note> ISqlResourceFilter<Note>.Rule => new();
+            }
+        }
+        """;
+
+    private static string SqlFilters(string access, string second = "false") {
+        return SqlResourceFilterModule.Replace("ACCESS", access).Replace("REGISTER", "").Replace("SECOND", second);
+    }
+
+    private const string RegisterNoteAccess =
+        "global::Microsoft.Extensions.DependencyInjection.SqlResourceFilterServiceCollectionExtensions"
+        + ".AddElarionSqlResourceFilter<global::SqlFilters.Notes.Note, global::SqlFilters.Notes.NoteAccess>(services);";
+
+    [Fact]
+    public void Bootstrapper_RegistersASqlResourceFilterAsAPointCheck_WithItsModule() {
+        var generated = RunGenerator(SqlFilters("public"), [], out var compilation);
+
+        Slice(generated, "internal static void Compose(")
+            .Should().Contain("if (IsModuleEnabled(configuration, \"Notes\"))")
+            .And.Contain("AddNotesResourceFilters(services);");
+        Slice(generated, "IServiceCollection AddNotesResourceFilters(")
+            .Should().Contain(RegisterNoteAccess)
+            .And.NotContain("NoteTenant").And.NotContain("NoteSecond").And.NotContain("IQueryAuthorizer<");
+        compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("public", "AddElarionSqlResourceFilter<global::SqlFilters.Notes.Note, global::SqlFilters.Notes.NoteAccess>(services);")]
+    [InlineData("internal", "global::SqlFilters.Notes.NoteAccessElarionRegistration.")]
+    public void Bootstrapper_RegistersASqlResourceFilterOfAReferencedAssembly(string access, string registration) {
+        var generated = RunGenerator("public static class HostMarker { }",
+            [CompileToImage(SqlFilters(access), "SqlFilters")], out var compilation);
+
+        Slice(generated, "IServiceCollection AddNotesResourceFilters(").Should().Contain(registration);
+        compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Bootstrapper_ReportsTwoRegisteredSqlResourceFiltersForOneRecord() {
+        RunGeneratorRunWithReferences(SqlFilters("public", "true"), []).Diagnostics
+            .Should().ContainSingle(static diagnostic => diagnostic.Id == "ELMOD007").Which.GetMessage()
+            .Should().Contain("SqlFilters.Notes.Note'").And.Contain("NoteAccess").And.Contain("NoteSecond");
+        RunGeneratorRunWithReferences(SqlFilters("public"), []).Diagnostics
+            .Should().NotContain(static diagnostic => diagnostic.Id == "ELMOD007");
+    }
+
     [Fact]
     public void Bootstrapper_RegistersResourceFiltersFromHostCompilation_Gated() {
         const string hostSource =

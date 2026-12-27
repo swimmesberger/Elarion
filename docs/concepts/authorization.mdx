@@ -879,8 +879,8 @@ builder.AddElarion(elarion => elarion
 ```
 
 The session snapshot lists the permission claims plus every catalog permission the checker grants, so the
-client's `permissions` stay what the gate answers. The SQL tier's permission gates (`[ResourceFilter]`'s
-`BypassPermission`, `QueryAuthorizers.WhenPermission`) ask `ICurrentUser.HoldsPermission`, which decides by the same
+client's `permissions` stay what the gate answers. The permission gates of row rules (`BypassPermission` of
+`[SqlResourceFilter]` and `[ResourceFilter]`, `QueryAuthorizers.WhenPermission`) ask `ICurrentUser.HoldsPermission`, which decides by the same
 grants, sets expanded, and the permission claims; their inverse lists the claim holders and the members of the roles the
 grants give the permission to. A replacement checker's own decision (the support session above) is not part of a SQL
 filter: a SQL filter cannot ask a delegate which principals it admits.
@@ -969,16 +969,14 @@ public sealed record Response(
     Guid Id, string Title,
     [property: VisibleWith(ElarionPermissions.Prospects.Read)] LinkedRecord? Prospect);
 
-// The row rule is part of the statement.
-[SqlQuery("SELECT id, name FROM prospects WHERE id = @id AND owner_id = @userId")]
-private static partial SqlQuery<LinkedRecord?> VisibleProspect(Guid id, string userId);
-
 // In the handler: a prospect the caller's row rule hides is not read, so the member is null.
-var prospect = await db.RunAsync(VisibleProspect(appointment.ProspectId, currentUser.UserId), ct);
+// ProspectAccess is the [SqlResourceFilter<Prospect>], LinkedRecord a [SqlRecord].
+var prospect = await db.QuerySingleOrDefaultAsync<LinkedRecord>(
+    $"""
+     SELECT id, name FROM prospects
+     WHERE id = {appointment.ProspectId} AND {ProspectAccess.Allows(currentUser, ResourceOperation.Read)}
+     """, ct);
 ```
-
-Resource filters compile to EF Core predicates. With Elarion.Sql, write the row rule as a predicate of the statement,
-here "the caller owns the prospect".
 
 </Tab>
 <Tab value="EF Core">

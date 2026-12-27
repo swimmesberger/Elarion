@@ -101,7 +101,10 @@ internal static class ElarionManifest {
         string EntityFqn,
         string Namespace,
         bool IsShared,
-        string? RegistrarFqn = null
+        string? RegistrarFqn = null,
+        // A [SqlResourceFilter] of the SQL tier: registered as its record's point check, not as an IQueryAuthorizer
+        // (ADR-0287).
+        bool IsSql = false
     );
 
     // An [AppModule] of the assembly. DependsOn holds the modules its types inject a type of (ADR-0140), derived by
@@ -440,6 +443,16 @@ internal static class ElarionManifest {
     }
 
     public static string EncodeResourceFilter(ResourceFilter filter) {
+        // The SQL tier's filter has a sixth field, so the forms of the others stay as they were.
+        if (filter.IsSql)
+            return ElarionManifestCodec.EncodeFields(
+                filter.SpecFqn,
+                filter.EntityFqn,
+                filter.Namespace,
+                EncodeBool(filter.IsShared),
+                filter.RegistrarFqn,
+                EncodeBool(true));
+
         return filter.RegistrarFqn is null
             ? ElarionManifestCodec.EncodeFields(
                 filter.SpecFqn,
@@ -457,14 +470,18 @@ internal static class ElarionManifest {
 
     public static bool TryDecodeResourceFilter(string value, out ResourceFilter? filter) {
         filter = null;
-        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (4 or 5))
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (4 or 5 or 6))
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null)
             return false;
         if (!TryDecodeBool(fields[3], out var isShared))
             return false;
+        var isSql = false;
+        if (fields.Count == 6 && !TryDecodeBool(fields[5], out isSql))
+            return false;
 
-        filter = new ResourceFilter(fields[0]!, fields[1]!, fields[2]!, isShared, fields.Count == 5 ? fields[4] : null);
+        filter = new ResourceFilter(fields[0]!, fields[1]!, fields[2]!, isShared, fields.Count >= 5 ? fields[4] : null,
+            isSql);
         return true;
     }
 
