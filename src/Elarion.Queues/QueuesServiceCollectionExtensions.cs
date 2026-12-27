@@ -7,6 +7,7 @@ using Elarion.Queues.Migrations.Catalog;
 using Elarion.Sql.Stores;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 // A registration extension lives in the namespace of the type it extends (ADR-0189).
@@ -16,7 +17,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>DI registration for the queues (ADR-0275).</summary>
 public static class QueuesServiceCollectionExtensions {
     /// <summary>
-    /// Registers <see cref="IQueue{T}"/>, <see cref="IQueueStore"/>, <see cref="IQueueControl"/>, the queue's tables as a
+    /// Registers <see cref="IQueue{T}"/>, <see cref="IOutsideConsumer{T}"/>, <see cref="IQueueStore"/>, <see cref="IQueueControl"/>, the queue's tables as a
     /// migration stream and, unless <see cref="QueuesOptions.RunWorker"/> is off, the worker that runs the messages.
     /// </summary>
     /// <param name="services">The service collection.</param>
@@ -25,7 +26,10 @@ public static class QueuesServiceCollectionExtensions {
     /// is read again when it changes.
     /// </param>
     /// <param name="configure">The options from code.</param>
-    /// <remarks>A host that keeps a store per tenant adds the stores first.</remarks>
+    /// <remarks>
+    /// A host that keeps a store per tenant adds the stores before its own call. A second call, by the host or by a package whose messages the
+    /// queue keeps, adds its options to those of the first.
+    /// </remarks>
     public static IServiceCollection AddElarionQueues(this IServiceCollection services, IConfiguration? configuration = null,
         Action<QueuesOptions>? configure = null) {
         ArgumentNullException.ThrowIfNull(services);
@@ -37,7 +41,27 @@ public static class QueuesServiceCollectionExtensions {
             services.AddSingleton<IOptionsChangeTokenSource<QueuesOptions>>(new QueuesOptionsChangeTokenSource(section));
         }
 
-        if (services.Any(static d => d.ServiceType == typeof(QueueCatalog))) return services;
+        // A layer may have added the queues before the host did, without options: every call counts, whichever comes first.
+        var registration = services.Select(static d => d.ImplementationInstance).OfType<QueuesRegistration>().FirstOrDefault();
+        var isFirst = registration is null;
+        registration ??= new QueuesRegistration();
+        configure?.Invoke(registration.Options);
+        if (section is not null) registration.Options.ReadFrom(section);
+        registration.AddOrRemoveWorker(services);
+        if (isFirst) AddOnce(services, registration);
+        // The stores may have been added since the first call.
+        if (services.Any(static d => d.ServiceType == typeof(IStoreLoop)) && services.All(static d => d.ServiceType != typeof(QueuesOwnStoreTables))) {
+            services.AddSingleton<QueuesOwnStoreTables>();
+            StoreDatabase.AddStream(services, QueuesCatalogMigrations.Stream);
+            services.AddCodeMigration<QueueCatalogTablesMigration>();
+            services.AddCodeMigration<QueueCatalogExpiryMigration>();
+        }
+
+        return services;
+    }
+
+    private static void AddOnce(IServiceCollection services, QueuesRegistration registration) {
+        services.AddSingleton(registration);
 
         services.AddElarionJson();
         services.AddElarionMessageContext();
@@ -51,24 +75,28 @@ public static class QueuesServiceCollectionExtensions {
         services.AddScoped<IQueueStore>(static sp => sp.GetRequiredService<SqlQueueStore>());
         services.AddScoped<IQueueControl, SqlQueueControl>();
         services.AddScoped(typeof(IQueue<>), typeof(SqlQueue<>));
+        services.AddScoped(typeof(IOutsideConsumer<>), typeof(SqlOutsideConsumer<>));
         services.AddSingleton<IQueueTestSupport, QueueTestSupport>();
         StoreDatabase.AddStream(services, QueuesMigrations.Stream);
         services.AddCodeMigration<QueueTablesMigration>();
-        if (services.Any(static d => d.ServiceType == typeof(IStoreLoop))) {
-            services.AddSingleton<QueuesOwnStoreTables>();
-            StoreDatabase.AddStream(services, QueuesCatalogMigrations.Stream);
-            services.AddCodeMigration<QueueCatalogTablesMigration>();
-        }
+        services.AddCodeMigration<QueueExpiryMigration>();
+    }
 
-        // Read once: whether this node runs messages is decided when the host starts.
-        var initial = new QueuesOptions();
-        configure?.Invoke(initial);
-        if (section is not null) initial.ReadFrom(section);
-        if (initial.RunWorker) {
-            services.AddSingleton<QueueWorker>();
-            services.AddHostedService(static sp => sp.GetRequiredService<QueueWorker>());
-        }
+    /// <summary>What the calls so far said. Whether this node runs messages is decided by them, not by a later change.</summary>
+    private sealed class QueuesRegistration {
+        private readonly ServiceDescriptor[] _worker = [
+            ServiceDescriptor.Singleton<QueueWorker, QueueWorker>(),
+            ServiceDescriptor.Singleton<IHostedService>(static sp => sp.GetRequiredService<QueueWorker>())
+        ];
 
-        return services;
+        public QueuesOptions Options { get; } = new();
+
+        public void AddOrRemoveWorker(IServiceCollection services) {
+            foreach (var descriptor in _worker) {
+                var has = services.Contains(descriptor);
+                if (Options.RunWorker && !has) services.Add(descriptor);
+                else if (!Options.RunWorker && has) services.Remove(descriptor);
+            }
+        }
     }
 }

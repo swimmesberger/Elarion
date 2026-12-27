@@ -8,6 +8,7 @@ internal sealed class QueueCatalog {
     private readonly Dictionary<string, Consumed> _byQueue = new(StringComparer.Ordinal);
     private readonly Dictionary<Type, QueueHandlerDescriptor> _byType = [];
     private readonly Dictionary<string, QueueHandlerDescriptor> _byDead = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, QueueHandlerDescriptor> _outside = new(StringComparer.Ordinal);
 
     /// <summary>What the consumers of one queue say about it.</summary>
     /// <param name="Name">Its name.</param>
@@ -18,6 +19,7 @@ internal sealed class QueueCatalog {
 
     public QueueCatalog(IEnumerable<QueueHandlerDescriptor> descriptors, IEnumerable<IQueueHandlerSource> sources) {
         foreach (var descriptor in descriptors.Concat(sources.SelectMany(static source => source.Handlers))) {
+            Check(descriptor);
             foreach (var name in descriptor.Aliases.Prepend(descriptor.Name))
                 if (!_byName.TryAdd(name, descriptor))
                     throw new InvalidOperationException(
@@ -31,15 +33,39 @@ internal sealed class QueueCatalog {
             if (descriptor.MessageType is { } type) _byType.Add(type, descriptor);
         }
 
-        Names = [.. _byName.Keys];
+        foreach (var (queue, consumer) in _outside)
+            if (_byQueue.ContainsKey(queue))
+                throw new InvalidOperationException(
+                    $"The consumer '{consumer.Name}', which is outside the application, shares the queue '{queue}' with a handler. A worker would "
+                    + "claim for one of them only; give each a queue of its own.");
+
+        Names = [.. _byName.Where(static consumer => !consumer.Value.Outside).Select(static consumer => consumer.Key)];
+        OutsideNames = [.. _byName.Where(static consumer => consumer.Value.Outside).Select(static consumer => consumer.Key)];
+        OutsideQueues = [.. _outside.Keys.Order(StringComparer.Ordinal)];
         Queues = [.. _byQueue.Values.OrderBy(static queue => queue.Name, StringComparer.Ordinal)];
     }
 
-    /// <summary>Every name a message may be stored under.</summary>
+    /// <summary>Every name the messages of a handler may be stored under: what a worker claims.</summary>
     public IReadOnlyList<string> Names { get; }
 
-    /// <summary>Every queue, by name.</summary>
+    /// <summary>Every name the messages of a consumer outside the application may be stored under.</summary>
+    public IReadOnlyList<string> OutsideNames { get; }
+
+    /// <summary>Every queue of a handler, by name.</summary>
     public IReadOnlyList<Consumed> Queues { get; }
+
+    /// <summary>The queues whose consumer is outside the application, by name.</summary>
+    public IReadOnlyList<string> OutsideQueues { get; }
+
+    /// <summary>Whether a handler or a consumer outside takes the messages of the queue.</summary>
+    public bool IsConsumed(string queue) {
+        return _byQueue.ContainsKey(queue) || IsOutside(queue);
+    }
+
+    /// <summary>Whether the consumer of the queue is outside the application.</summary>
+    public bool IsOutside(string queue) {
+        return _outside.ContainsKey(queue);
+    }
 
     public QueueHandlerDescriptor? Find(string name) {
         return _byName.GetValueOrDefault(name);
@@ -57,7 +83,8 @@ internal sealed class QueueCatalog {
     public QueueHandlerDescriptor For(Type messageType) {
         return _byType.GetValueOrDefault(messageType) ?? throw new InvalidOperationException(
             $"No composed module has a handler of the queue message '{messageType.FullName}'. Mark the type with [Queue(\"name\")], "
-            + "and add an IHandler of it, or of a Batch of it, to a module this host composes.");
+            + "and add an IHandler of it, or of a Batch of it, to a module this host composes. When its consumer is outside the "
+            + "application, mark it with [ConsumedOutside] instead.");
     }
 
     /// <summary>The queue a message of <paramref name="name"/> waits in when it names <paramref name="queue"/>.</summary>
@@ -74,11 +101,28 @@ internal sealed class QueueCatalog {
                                           + $"{string.Join(", ", queues.Select(static known => $"'{known}'"))}.", nameof(queue));
     }
 
-    private static IReadOnlyList<string> QueuesOf(QueueHandlerDescriptor descriptor) {
+    private static void Check(QueueHandlerDescriptor descriptor) {
+        if (descriptor.Outside) {
+            if (descriptor.OpenAsync is not null || descriptor.DispatchAsync is not null || descriptor.BatchSize > 1 || descriptor.OwnPlaces is not null)
+                throw new InvalidOperationException(
+                    $"The consumer '{descriptor.Name}' is outside the application, so it has no OpenAsync, DispatchAsync, BatchSize or OwnPlaces.");
+        }
+        else if (descriptor.OpenAsync is null || descriptor.DispatchAsync is null)
+            throw new InvalidOperationException(
+                $"The consumer '{descriptor.Name}' has no OpenAsync or no DispatchAsync. Only one outside the application (Outside) goes without.");
+    }
+
+    /// <summary>The queues the messages of a consumer may wait in, the one they wait in unless they say otherwise in front.</summary>
+    public static IReadOnlyList<string> QueuesOf(QueueHandlerDescriptor descriptor) {
         return descriptor.Queues.Count > 0 ? descriptor.Queues : [descriptor.Name];
     }
 
     private void Add(QueueHandlerDescriptor descriptor, string queue) {
+        if (descriptor.Outside) {
+            _outside.TryAdd(queue, descriptor);
+            return;
+        }
+
         if (!_byQueue.TryGetValue(queue, out var known)) {
             _byQueue.Add(queue, new Consumed(queue, descriptor.BatchSize, descriptor.ExclusiveKeys, descriptor.OwnPlaces));
             return;

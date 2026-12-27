@@ -28,8 +28,8 @@ public static class QueueTelemetry {
     public const string MessageTag = "elarion.queue.message";
 
     /// <summary>
-    /// The tag of an outcome: <c>done</c>, <c>dead</c>, <c>worker_lost</c>, <c>cancelled</c> or <c>superseded</c> on
-    /// <see cref="Ended"/>; <c>done</c> or <c>failed</c> on a call.
+    /// The tag of an outcome: <c>done</c>, <c>dead</c>, <c>worker_lost</c>, <c>cancelled</c>, <c>superseded</c> or <c>expired</c>
+    /// on <see cref="Ended"/>; <c>done</c> or <c>failed</c> on a call.
     /// </summary>
     public const string OutcomeTag = "elarion.queue.outcome";
 
@@ -48,13 +48,13 @@ public static class QueueTelemetry {
 
     private static readonly ConcurrentDictionary<object, Measurement<long>[]> WaitingByWorker = new();
 
-    /// <summary>Counts the messages a worker claimed, by queue.</summary>
+    /// <summary>Counts the messages a worker claimed, or a consumer outside the application took, by queue.</summary>
     public static readonly Counter<long> Started = MeterInstance.CreateCounter<long>(
-        "elarion.queues.started", "{message}", "Messages a worker claimed");
+        "elarion.queues.started", "{message}", "Messages a worker claimed or a consumer outside took");
 
     /// <summary>Counts the messages that ended, by queue and outcome.</summary>
     public static readonly Counter<long> Ended = MeterInstance.CreateCounter<long>(
-        "elarion.queues.ended", "{message}", "Messages that ended: done, dead, worker_lost, cancelled or superseded");
+        "elarion.queues.ended", "{message}", "Messages that ended: done, dead, worker_lost, cancelled, superseded or expired");
 
     /// <summary>Counts the failed attempts whose message waits for its next one, by queue.</summary>
     public static readonly Counter<long> Retried = MeterInstance.CreateCounter<long>(
@@ -136,6 +136,7 @@ public static class QueueTelemetry {
             MessageOutcome.Dead => "dead",
             MessageOutcome.WorkerLost => "worker_lost",
             MessageOutcome.Cancelled => "cancelled",
+            MessageOutcome.Expired => "expired",
             _ => "superseded"
         };
     }

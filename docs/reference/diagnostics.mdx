@@ -266,9 +266,10 @@ The declaration of a [queue](/docs/capabilities/queues) and its handlers.
 | --- | --- | --- | --- |
 | ELQUE001 | Error | A `[Queue]` declares a name or a former name (`Aliases`) that cannot be used: empty, too long, or not made of segments of letters, digits, `_` and `-` that each start with a letter and are separated by dots. | Give the queue a name such as `"media.make-thumbnail"`. |
 | ELQUE002 | Error | Two handlers of one compilation take the messages of one queue, and a message is handled once. | Keep one handler, or publish an [event](/docs/capabilities/events), which every consumer gets. |
-| ELQUE003 | Error | The `Key` names no member that can be a key (a non-nullable `string`, `Guid`, integral type or enum), or an order or another setting is declared that needs a key or does not fit beside another one. | Name a member with `nameof`, or remove the setting. |
+| ELQUE003 | Error | The `Key` names no member that can be a key (a non-nullable `string`, `Guid`, integral type or enum), an order or another setting is declared that needs a key or does not fit beside another one, or `Expires` is no time above zero. | Name a member with `nameof`, remove the setting, or write a time such as `"15m"`. |
 | ELQUE004 | Error | `[ConsumeQueue]` is on a class that handles no message of a queue, or has a value out of range. | Put it on the handler of the message, with values from 1. |
 | ELQUE005 | Error | A handler takes a `Batch<T>` or a `DeadMessage<T>` of a type that is no message of a queue, so nothing would ever call it. | Mark the message with `[Queue("name")]`. |
+| ELQUE006 | Error | `[ConsumedOutside]` cannot be used: the type has no `[Queue]`, is generic, abstract, not visible to the generated code or under no `[AppModule]`, `MaxAttempts` is not above zero, another type uses its name, or the application has a handler of the message. | Correct the type, or remove the handler or the attribute: a message has one consumer. A handler of `DeadMessage<T>` is allowed. |
 
 ## ELJRN — Journals
 

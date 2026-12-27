@@ -2,7 +2,8 @@ namespace Elarion.Abstractions.Queues;
 
 /// <summary>
 /// Makes a type the message of a queue (ADR-0275): <see cref="IQueue{T}"/> sends it, and the one handler of it, an
-/// <c>IHandler&lt;T&gt;</c> or an <c>IHandler&lt;Batch&lt;T&gt;&gt;</c>, consumes it.
+/// <c>IHandler&lt;T&gt;</c> or an <c>IHandler&lt;Batch&lt;T&gt;&gt;</c>, consumes it, or with
+/// <see cref="ConsumedOutsideAttribute"/> a program outside the application.
 /// </summary>
 /// <example>
 /// <code>
@@ -42,6 +43,14 @@ public sealed class QueueAttribute(string name) : Attribute {
     /// that already runs is no waiting one: the new message runs after it.
     /// </summary>
     public OneWaiting OneWaiting { get; init; }
+
+    /// <summary>
+    /// How long after it was sent a message may still begin, as a time span (<c>"01:00:00"</c>) or a number with a unit
+    /// (<c>"90s"</c>, <c>"15m"</c>, <c>"1h"</c>, <c>"7d"</c>). One that did not begin by then is taken out of the queue with the outcome
+    /// <see cref="MessageOutcome.Expired"/>, and one that began in time is handled to its end. Without it a message never expires;
+    /// <see cref="EnqueueOptions.ExpiresAt"/> says it for one message.
+    /// </summary>
+    public string? Expires { get; init; }
 }
 
 /// <summary>Whether at most one message of a key waits, and which one (ADR-0275, point 9).</summary>

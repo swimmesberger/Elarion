@@ -40,8 +40,13 @@ messages of another queue:
   `IOutsideConsumer<T>` is the typed side, as `IQueue<T>` is of the sends. The rules for a failure move out of
   `QueueStoreWorker.FailInAsync` into one place both use.
 - **Take.** What is over for the key, or for the first messages of the queue, is ended first, in the same call; then the claim, with `FOR
-  UPDATE SKIP LOCKED`, on the scope's session. Exclusive keys without an order go the way of `TakeByKeyAsync`. In a transaction above read
-  committed the next message may stay blocked, as today; `QueueCommitted.OrderMissed` tells the worker.
+  UPDATE SKIP LOCKED`, on the scope's session. For one key in order the claim comes first: if it finds the first message, nothing before
+  it is over. A take of any key leaves lost messages with `OneWaiting` to the upkeep, because one that waits again may have to wait for a
+  send at the unique index, and that send for a row the take has locked. Exclusive keys without an order go the way of `TakeByKeyAsync`.
+  In a transaction above read committed the next message may stay blocked, as today; `QueueCommitted.OrderMissed` tells the worker.
+- **Cancel.** `CancelAsync` takes the lock of the key before the row, in the order of a transaction that sends to the key and then cancels
+  a message of it, as `Replace` of a device command does. The other order deadlocked.
+- **Tenant.** `StoredMessage.TenantId`, for a layer that sends in the system scope what a tenant's consumer takes.
 - **Expiry in the claim.** `DueAsync`, `ClaimAsync` and `FirstDueAsync` get `(expires_on_utc IS NULL OR expires_on_utc > now)`. Check the
   plans of the claim with the queue benchmark before and after; it must not get slower for queues without an expiry.
 - **Upkeep.** Beside the takeover of lost workers, every ten seconds and in each store: expired messages and taken ones whose time is

@@ -431,7 +431,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         var host = await DrainHostAsync();
         await using (var scope = host.CreateScope()) {
             foreach (var (minutes, text) in new[] { (first, "first"), (second, "second") })
-                await QueueStoreWorker.HoldAsync(scope.Get<ISqlSession>(), QueueTables.Default, Reports,
+                await MessageEndings.HoldQueueAsync(scope.Get<ISqlSession>(), QueueTables.Default, Reports,
                     _clock.GetUtcNow() + TimeSpan.FromMinutes(minutes), text, Ct);
         }
 
@@ -732,7 +732,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
 
     private async Task HoldAsync(JobTestHost host, TimeSpan time) {
         await using var scope = host.CreateScope();
-        await QueueStoreWorker.HoldAsync(scope.Get<ISqlSession>(), QueueTables.Default, Reports,
+        await MessageEndings.HoldQueueAsync(scope.Get<ISqlSession>(), QueueTables.Default, Reports,
                     _clock.GetUtcNow() + time, Busy, Ct);
     }
 

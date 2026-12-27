@@ -14,12 +14,12 @@ public sealed partial class HandlerRegistrationGenerator {
     private const string BatchDisplay = "Elarion.Abstractions.Queues.Batch<T>";
     private const string DeadMessageDisplay = "Elarion.Abstractions.Queues.DeadMessage<T>";
     private const string DeadSuffix = ".dead"; // DeadMessageBody.Suffix
-    private const int DefaultMaxAttempts = 10;
+    internal const int DefaultMaxAttempts = 10; // ConsumeQueueAttribute.DefaultMaxAttempts
     private const int DefaultBatchSize = 100;
 
     // The handler of a queue as the generator emits it: the name and former names, the message type, the queue whose dead
     // messages it takes when it takes those, whether the handler takes a batch, its tuning, and the message's key: the expression that makes its text from `request`, whether its
-    // messages run in order and go on after a dead one, and what a send does while one waits.
+    // messages run in order and go on after a dead one, what a send does while one waits, and how long a message may wait to begin.
     internal sealed record QueueInfo(
         string Name,
         EquatableArray<string> Aliases,
@@ -32,6 +32,7 @@ public sealed partial class HandlerRegistrationGenerator {
         bool InOrder,
         bool ContinueAfterFailure,
         int OneWaitingValue,
+        long? ExpiresTicks,
         LocationInfo Location);
 
     private static readonly DiagnosticDescriptor QueueNameDescriptor = new(
@@ -53,7 +54,7 @@ public sealed partial class HandlerRegistrationGenerator {
 
     private static readonly DiagnosticDescriptor QueueKeyDescriptor = new(
         "ELQUE003",
-        "The key or order of a queue cannot be used",
+        "The key, order or expiry of a queue cannot be used",
         "The message '{0}' declares [Queue(\"{1}\")]: {2}",
         "Elarion.Generators",
         DiagnosticSeverity.Error,
@@ -123,11 +124,81 @@ public sealed partial class HandlerRegistrationGenerator {
         var location = queue.ApplicationSyntaxReference?.SyntaxTree is { } tree && classDecl.SyntaxTree is { } own && tree == own
             ? AttributeLocation(queue, classDecl)
             : classDecl.Identifier.GetLocation();
+        var problems = new List<DiagnosticInfo>();
+        var declared = ReadQueue(messageType, queue, location, problems);
+        foreach (var problem in problems) diagnostics.Add(problem);
+        var usable = declared is not null;
+
+        var batchSize = DefaultBatchSize;
+        var maxAttempts = DefaultMaxAttempts;
+        var element = Unwrap(requestType, BatchDisplay);
+        var isBatch = !SymbolEqualityComparer.Default.Equals(element, requestType);
+        var isDead = !SymbolEqualityComparer.Default.Equals(message, element);
+        if (!isDead && FindAttribute(messageType, OutsideConsumerGenerator.AttributeMetadataName) is not null) {
+            diagnostics.Add(DiagnosticInfo.Create(OutsideConsumerGenerator.InvalidOutside, classDecl.Identifier.GetLocation(), Short(messageType),
+                $"'{handlerFqn}' handles it in the application, and a message has one consumer; remove the handler, or [ConsumedOutside]"));
+            usable = false;
+        }
+
+        if (isDead) usable &= CheckQueueName(name + DeadSuffix, "name of the dead messages of");
+        if (tuning is not null)
+            foreach (var named in tuning.NamedArguments) {
+                var problem = named.Key switch {
+                    "BatchSize" when !isBatch => "its handler takes one message at a time, so BatchSize has no effect; take a "
+                                                 + $"Batch<{messageType.Name}>, or remove BatchSize",
+                    "BatchSize" or "MaxAttempts" when named.Value.Value is not (int and > 0) => $"{named.Key} is not above zero",
+                    _ => null
+                };
+                if (problem is not null) {
+                    diagnostics.Add(DiagnosticInfo.Create(ConsumeQueueDescriptor, AttributeLocation(tuning, classDecl), handlerFqn, problem));
+                    usable = false;
+                    continue;
+                }
+
+                if (named.Key == "BatchSize") batchSize = (int)named.Value.Value!;
+                if (named.Key == "MaxAttempts") maxAttempts = (int)named.Value.Value!;
+            }
+
+        if (!usable) return null;
+
+        var messageFqn = message.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        if (!isBatch) batchSize = 1;
+        // Its dead messages are messages of a queue of their own, with nothing of the key and no expiry.
+        return isDead
+            ? new QueueInfo(name + DeadSuffix, declared!.Aliases.Select(static alias => alias + DeadSuffix).ToImmutableArray(), messageFqn, name,
+                isBatch, batchSize, maxAttempts, null, false, false, 0, null, LocationInfo.From(classDecl.Identifier.GetLocation()))
+            : new QueueInfo(name, declared!.Aliases, messageFqn, null, isBatch, batchSize, maxAttempts, declared.KeyExpression, declared.InOrder,
+                declared.ContinueAfterFailure, declared.OneWaitingValue, declared.ExpiresTicks, LocationInfo.From(location));
+
+        bool CheckQueueName(string value, string what) {
+            if (QueueNameProblem(messageType, value, what, location) is not { } problem) return true;
+
+            diagnostics.Add(problem);
+            return false;
+        }
+
+        static string Short(ITypeSymbol type) {
+            return type.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
+        }
+    }
+
+    /// <summary>What <c>[Queue]</c> of a message says, for its handler and for its consumer outside the application alike.</summary>
+    internal sealed record QueueDeclaration(string Name, EquatableArray<string> Aliases, string? KeyExpression, bool InOrder,
+        bool ContinueAfterFailure, int OneWaitingValue, long? ExpiresTicks);
+
+    /// <summary>
+    /// Reads <paramref name="queue"/>, the <c>[Queue]</c> of <paramref name="messageType"/>, or adds what is wrong with it
+    /// (<c>ELQUE001</c>, <c>ELQUE003</c>) and returns <see langword="null"/>.
+    /// </summary>
+    internal static QueueDeclaration? ReadQueue(INamedTypeSymbol messageType, AttributeData queue, Location location, List<DiagnosticInfo> diagnostics) {
+        if (queue.ConstructorArguments.Length == 0 || queue.ConstructorArguments[0].Value is not string name) return null;
+
         var aliases = ImmutableArray<string>.Empty;
         string? keyMember = null;
         var inOrder = false;
         var continues = false;
         var oneWaiting = 0;
+        string? expiresText = null;
         foreach (var named in queue.NamedArguments)
             switch (named.Key) {
                 case "Aliases" when named.Value.Kind == TypedConstantKind.Array:
@@ -144,6 +215,9 @@ public sealed partial class HandlerRegistrationGenerator {
                     break;
                 case "OneWaiting" when named.Value.Value is int value:
                     oneWaiting = value;
+                    break;
+                case "Expires":
+                    expiresText = named.Value.Value as string;
                     break;
             }
 
@@ -169,56 +243,35 @@ public sealed partial class HandlerRegistrationGenerator {
         else if (inOrder && oneWaiting != 0)
             usable = KeyProblem("InOrder handles every message of the key, and OneWaiting keeps one in place of several; remove one of them");
 
-        var batchSize = DefaultBatchSize;
-        var maxAttempts = DefaultMaxAttempts;
-        var element = Unwrap(requestType, BatchDisplay);
-        var isBatch = !SymbolEqualityComparer.Default.Equals(element, requestType);
-        var isDead = !SymbolEqualityComparer.Default.Equals(message, element);
-        if (isDead) usable &= CheckQueueName(name + DeadSuffix, "name of the dead messages of");
-        if (tuning is not null)
-            foreach (var named in tuning.NamedArguments) {
-                var problem = named.Key switch {
-                    "BatchSize" when !isBatch => "its handler takes one message at a time, so BatchSize has no effect; take a "
-                                                 + $"Batch<{messageType.Name}>, or remove BatchSize",
-                    "BatchSize" or "MaxAttempts" when named.Value.Value is not (int and > 0) => $"{named.Key} is not above zero",
-                    _ => null
-                };
-                if (problem is not null) {
-                    diagnostics.Add(DiagnosticInfo.Create(ConsumeQueueDescriptor, AttributeLocation(tuning, classDecl), handlerFqn, problem));
-                    usable = false;
-                    continue;
-                }
+        TimeSpan? expires = null;
+        if (expiresText is not null) {
+            expires = ParseDuration(expiresText.Trim());
+            if (expires is not { Ticks: > 0 })
+                usable = KeyProblem($"Expires '{expiresText}' is no time above zero; use a time span (\"01:00:00\") or a number with ms, s, m, h or d "
+                                    + "(\"15m\")");
+        }
 
-                if (named.Key == "BatchSize") batchSize = (int)named.Value.Value!;
-                if (named.Key == "MaxAttempts") maxAttempts = (int)named.Value.Value!;
-            }
-
-        if (!usable) return null;
-
-        var messageFqn = message.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-        if (!isBatch) batchSize = 1;
-        // Its dead messages are messages of a queue of their own, with nothing of the key.
-        return isDead
-            ? new QueueInfo(name + DeadSuffix, aliases.Select(static alias => alias + DeadSuffix).ToImmutableArray(), messageFqn, name, isBatch,
-                batchSize, maxAttempts, null, false, false, 0, LocationInfo.From(classDecl.Identifier.GetLocation()))
-            : new QueueInfo(name, aliases, messageFqn, null, isBatch, batchSize, maxAttempts, key, inOrder, continues, oneWaiting,
-                LocationInfo.From(location));
+        return usable ? new QueueDeclaration(name, aliases, key, inOrder, continues, oneWaiting, expires?.Ticks) : null;
 
         bool CheckQueueName(string value, string what) {
-            if (JobNameProblem(value) is not { } problem) return true;
+            if (QueueNameProblem(messageType, value, what, location) is not { } problem) return true;
 
-            diagnostics.Add(DiagnosticInfo.Create(QueueNameDescriptor, location, Short(messageType), what, value, problem));
+            diagnostics.Add(problem);
             return false;
         }
 
         bool KeyProblem(string problem) {
-            diagnostics.Add(DiagnosticInfo.Create(QueueKeyDescriptor, location, Short(messageType), name, problem));
+            diagnostics.Add(DiagnosticInfo.Create(QueueKeyDescriptor, location,
+                messageType.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat), name, problem));
             return false;
         }
+    }
 
-        static string Short(ITypeSymbol type) {
-            return type.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
-        }
+    private static DiagnosticInfo? QueueNameProblem(INamedTypeSymbol messageType, string value, string what, Location location) {
+        return JobNameProblem(value) is { } problem
+            ? DiagnosticInfo.Create(QueueNameDescriptor, location, messageType.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat), what, value,
+                problem)
+            : null;
     }
 
     /// <summary>The expression of a key's text from the member of <c>request</c>, or <see langword="null"/> when it cannot be one.</summary>
@@ -270,6 +323,26 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine($"{indent}}}");
     }
 
+    /// <summary>The members of a descriptor that say what <c>[Queue]</c> does.</summary>
+    internal static void AppendQueueRules(StringBuilder sb, string indent, string? keyOf, bool inOrder, bool continues, int oneWaiting,
+        long? expiresTicks) {
+        if (keyOf is not null) {
+            sb.AppendLine($"{indent}KeyOf = {keyOf},");
+            if (!inOrder)
+                sb.AppendLine($"{indent}ExclusiveKeys = true,");
+        }
+
+        if (inOrder)
+            sb.AppendLine($"{indent}InOrder = true,");
+        if (continues)
+            sb.AppendLine($"{indent}ContinueAfterFailure = true,");
+        if (oneWaiting != 0)
+            sb.AppendLine(
+                $"{indent}OneWaiting = (global::Elarion.Abstractions.Queues.OneWaiting){oneWaiting.ToString(CultureInfo.InvariantCulture)},");
+        if (expiresTicks is { } ticks)
+            sb.AppendLine($"{indent}Expires = new global::System.TimeSpan({ticks.ToString(CultureInfo.InvariantCulture)}L),");
+    }
+
     private static void AppendQueueMembers(StringBuilder sb, HandlerInfo handler) {
         if (handler.Queue is not { } queue)
             return;
@@ -288,18 +361,8 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine($"        Aliases = {FormatStringArray(queue.Aliases.AsImmutableArray)},");
         sb.AppendLine($"        BatchSize = {queue.BatchSize.ToString(CultureInfo.InvariantCulture)},");
         sb.AppendLine($"        MaxAttempts = {queue.MaxAttempts.ToString(CultureInfo.InvariantCulture)},");
-        if (queue.KeyExpression is not null) {
-            sb.AppendLine("        KeyOf = __QueueKey,");
-            if (!queue.InOrder)
-                sb.AppendLine("        ExclusiveKeys = true,");
-        }
-
-        if (queue.InOrder)
-            sb.AppendLine("        InOrder = true,");
-        if (queue.ContinueAfterFailure)
-            sb.AppendLine("        ContinueAfterFailure = true,");
-        if (queue.OneWaitingValue != 0)
-            sb.AppendLine($"        OneWaiting = ({queues}.OneWaiting){queue.OneWaitingValue.ToString(CultureInfo.InvariantCulture)},");
+        AppendQueueRules(sb, "        ", queue.KeyExpression is null ? null : "__QueueKey", queue.InOrder, queue.ContinueAfterFailure, queue.OneWaitingValue,
+            queue.ExpiresTicks);
         if (queue.DeadOf is not null) {
             sb.AppendLine($"        DeadOf = {FormatStringLiteral(queue.DeadOf)},");
         }
