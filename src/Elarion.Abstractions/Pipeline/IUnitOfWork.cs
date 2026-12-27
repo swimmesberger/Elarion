@@ -46,6 +46,13 @@ public interface IUnitOfWork {
     /// </remarks>
     bool SupportsRollback => false;
 
+    /// <summary>
+    /// Whether a unit of work is open in this scope, so that waiting now would hold its transaction. Something that waits for
+    /// somebody outside asks it first and refuses (a client call, <c>IClientCalls</c>).
+    /// </summary>
+    /// <remarks>The default is <see langword="false"/>: an implementation without transactions has none to hold.</remarks>
+    bool IsOpen => false;
+
     /// <summary>Opens a new unit-of-work scope.</summary>
     ValueTask<IUnitOfWorkScope> BeginAsync(UnitOfWorkOptions options, CancellationToken ct);
 

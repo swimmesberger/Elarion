@@ -15,4 +15,11 @@ public sealed record ClientInvokeOptions {
     /// without reconfiguring the default.
     /// </summary>
     public TimeSpan? Timeout { get; init; }
+
+    /// <summary>
+    /// What a codec awaits right before it writes the call to the wire, when it let the call wait for its turn first. When it
+    /// throws, the caller has gone in the meantime: the codec does not send the call and lets the exception pass. A codec that
+    /// sends at once need not know of it.
+    /// </summary>
+    public Func<CancellationToken, ValueTask>? BeforeSend { get; init; }
 }

@@ -6,19 +6,41 @@ namespace Elarion.Connections.Diagnostics;
 
 /// <summary>
 /// Central OpenTelemetry-compatible instrumentation for client connections. Signals are collected only when
-/// a host registers <see cref="MeterName"/> with its OpenTelemetry providers; without listeners every call
+/// a host registers <see cref="MeterName"/> and <see cref="ActivitySourceName"/> with its OpenTelemetry providers; without listeners every call
 /// site is a no-op.
 /// </summary>
 /// <remarks>
 /// Tags stay <b>bounded</b> per the framework telemetry rules: the transport name (a handful of adapters),
 /// never connection ids or principal ids — high-cardinality identity belongs on spans, and per-message
-/// spans are the codec's/adapter's business (the kernel never sees individual messages).
+/// spans are the codec's/adapter's business (the kernel never sees individual messages). A client call is the exception
+/// the kernel does see: its span has the declared name and how it ended, never its arguments or its answer.
 /// </remarks>
 public static class ConnectionTelemetry {
     /// <summary>The meter name to register with OpenTelemetry metrics.</summary>
     public const string MeterName = "Elarion.Connections";
 
+    /// <summary>The activity source name to register with OpenTelemetry tracing, for the client calls.</summary>
+    public const string ActivitySourceName = "Elarion.Connections";
+
+    private static readonly ActivitySource Source = new(ActivitySourceName);
     private static readonly Meter MeterInstance = new(MeterName);
+
+    // Seconds; a call ends within a minute.
+    private static readonly InstrumentAdvice<double> CallAdvice = new() {
+        HistogramBucketBoundaries = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10, 30, 60]
+    };
+
+    /// <summary>
+    /// Records how long callers waited for a client call, by its declared name (<c>elarion.client_call.name</c>) and how it
+    /// ended (<c>elarion.client_call.outcome</c>: <c>answered</c>, <c>cancelled</c> or one of
+    /// <see cref="ClientCallErrorCodes"/>).
+    /// </summary>
+    public static readonly Histogram<double> CallDuration =
+        MeterInstance.CreateHistogram<double>(
+            "client_call.duration",
+            "s",
+            "How long callers waited for a client call",
+            advice: CallAdvice);
 
     /// <summary>Tracks currently registered client connections by transport.</summary>
     public static readonly UpDownCounter<long> ActiveConnections =
@@ -52,6 +74,21 @@ public static class ConnectionTelemetry {
         MeterInstance.CreateCounter<long>(
             "connection.identity_promotions",
             description: "Total number of connection identity promotion attempts by outcome");
+
+    internal static Activity? StartCall(string name) {
+        var activity = Source.StartActivity("client_call " + name, ActivityKind.Client);
+        activity?.SetTag("elarion.client_call.name", name);
+        return activity;
+    }
+
+    internal static void RecordCall(Activity? activity, string name, string? code, TimeSpan duration) {
+        var outcome = code ?? "answered";
+        activity?.SetTag("elarion.client_call.outcome", outcome);
+        if (code is not null) activity?.SetStatus(ActivityStatusCode.Error, code);
+        CallDuration.Record(duration.TotalSeconds, new TagList {
+            { "elarion.client_call.name", name }, { "elarion.client_call.outcome", outcome }
+        });
+    }
 
     internal static void RecordPromotion(string transport, ClientConnectionPromotionStatus status) {
         IdentityPromotions.Add(1, new TagList {

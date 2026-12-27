@@ -16,6 +16,18 @@ connect it to a listener (or wrap the accepted side of a fake device an Elarion 
 speak whole messages through the endpoint's own framer, with text helpers for challenge/response
 handshakes.
 
+`InvokeResponder` also answers the [client calls](/docs/capabilities/connections#ask-a-client-and-wait-for-its-answer) of a
+handler under test, by name and with the typed arguments. Throw a `ClientCallException` to refuse one:
+
+```csharp
+var gateway = new SimulatedClientConnection("gateway-1") {
+    InvokeResponder = (name, arguments) => arguments is ScanForMowers scan
+        ? ValueTask.FromResult<object>(new FoundMowers(["Robo"]))
+        : throw new ClientCallException(ClientCallFailureReason.Unknown)
+};
+await registry.RegisterAsync(gateway, ct);
+```
+
 The default for codec/handler-level work is **fully in-memory** — no OS sockets, ports, or firewall
 prompts: `InMemoryTcpLink.Start(handler, registry, o => o.Framer = …)` runs the complete connection
 lifecycle (per-connection sessions, handshake, framing, registry, codec, idle hook) over an in-memory

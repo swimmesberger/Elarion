@@ -9,6 +9,12 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Ask one connected client and wait for its answer** (`Elarion.Connections`, spec 0133, ADR-0282). `[ClientCall("mower.scan")]`
+  on a record that implements `IClientCall<TResult>` declares a client call, and `IClientCalls.CallAsync` asks a connection, or one
+  connection of a principal, with it. The call is sent at most once and never kept, ends within its time, and fails with a code
+  that says whether the client can have done something. Every codec that implements `InvokeAsync` carries it; a
+  `ClientCallException` lets one say "not ready", "busy", "unknown" or "failed". `IUnitOfWork.IsOpen` says whether a transaction is
+  open; a client call refuses to run inside one.
 - **A copy button, a segmented control and a field without a form** (`@swimmesberger/elarion-ui`,
   `@swimmesberger/elarion-ui-headless`, spec 0112). `CopyButton` copies a text, shows whether it worked and tells a screen
   reader, also on a page under plain `http` and in a dialog there; `copyText` does it for a control of your own.
