@@ -1,0 +1,32 @@
+using Elarion.Migrations;
+
+namespace Elarion.Queues.Migrations.Catalog;
+
+/// <summary>
+/// The migration stream of the queues in the application's own store, where the host keeps a store per tenant: the same
+/// tables under names of their own (<see cref="QueueTables.Own"/>).
+/// </summary>
+internal static class QueuesCatalogMigrations {
+    public static readonly MigrationStream Stream = new() {
+        Name = "Elarion.Queues.Catalog",
+        HistoryTableName = "elarion_catalog_queues_schema_history",
+        Scopes = [new MigrationStreamScope(typeof(QueuesCatalogMigrations).Assembly, typeof(QueuesCatalogMigrations).Namespace)],
+        Store = MigrationStore.Catalog
+    };
+}
+
+/// <summary>Version 1: what <see cref="QueueTablesMigration"/> creates in every other store.</summary>
+internal sealed class QueueCatalogTablesMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "1";
+
+    /// <inheritdoc />
+    public string Description => "Create the queue tables of the application's own store";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(QueuesMigrations.Tables(context, QueueTables.OwnMessages, QueueTables.OwnWorkers, QueueTables.OwnStates),
+            cancellationToken);
+    }
+}

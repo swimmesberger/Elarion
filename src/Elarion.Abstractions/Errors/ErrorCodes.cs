@@ -68,6 +68,12 @@ public static class ErrorCodes {
     public const string ConcurrencyLocked = "concurrency.locked";
 
     /// <summary>
+    /// The handler of a job or of a queue's message asked to run again after a delay (<see cref="AppError.RetryAfter"/>,
+    /// <see cref="ErrorKind.Internal"/>).
+    /// </summary>
+    public const string RetryAfter = "retry_after";
+
+    /// <summary>
     /// A previewable command's outcome no longer matches the preview the caller confirmed; nothing was committed and
     /// the error's data is the new outcome (<see cref="ErrorKind.Conflict"/>).
     /// </summary>

@@ -148,9 +148,9 @@ public sealed partial class HandlerRegistrationGenerator {
     }
 
     // The inbox retention is deliberately NOT per-consumer: the invariant it serves — retention must exceed the
-    // delivery tier's maximum retry window — is a transport property (OutboxOptions), not a business one. 24 h
-    // is ~33× the default outbox retry window; a global knob can be added if a deployment ever configures
-    // retries beyond it.
+    // delivery tier's maximum retry window — is a transport property, not a business one. The in-memory bus does not
+    // retry and the job store needs no inbox, so the 24 h serve a broker's redeliveries; a global knob can be added
+    // if a deployment ever configures retries beyond it.
     private const int InboxRetentionHours = 24;
 
     // Mirrors IdempotentAttribute.Permanent and IdempotentAttribute.MaxRetentionHours.

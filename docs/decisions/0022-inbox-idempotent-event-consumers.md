@@ -12,6 +12,10 @@ status: stable
 > between a consumer commit and its group finalize are still at-least-once. Historical
 > whole-message analysis below explains the design this ADR originally hardened.
 
+> **Amended by [ADR-0232](0232-an-integration-event-is-delivered-as-one-job-per-consumer.md) (2026-12-23):** the outbox is
+> gone. On the job store each consumer has a delivery of its own that a handler-form consumer completes in its own
+> transaction, so it needs no inbox. The inbox stays for the in-memory bus, for brokers and for `[Idempotent]`.
+
 - Status: Accepted
 - Date: 2026-07-01 (proposed) · 2026-07-04 (accepted, implemented)
 - Related: [ADR-0021](0021-idempotency.md) (the idempotency store/decorator this reuses),

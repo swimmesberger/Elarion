@@ -1,0 +1,953 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using Elarion.Abstractions;
+using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Queues;
+using Elarion.AmbientTenant;
+using Elarion.Retries;
+using Elarion.Sql;
+using Elarion.StoredErrorJson;
+using Elarion.Threading;
+using Elarion.WorkerStores;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Elarion.Queues;
+
+/// <summary>Which messages a claim takes: by how many workers died with them.</summary>
+internal enum Losses { None, One, More }
+
+/// <summary>The worker's statements in one store of queues, and its lease there.</summary>
+internal sealed class QueueStoreWorker(
+    string key, IServiceScopeFactory scopes, StoreDialect sql, QueueTables tables, QueueCatalog catalog,
+    IOptionsMonitor<QueuesOptions> options, TimeProvider time, QueueHints hints, ILogger logger,
+    IConcurrencyFailureClassifier[] classifiers, IReadOnlyList<string>? only = null) {
+    // A message whose worker died so often is dead, however many attempts it has left: each one cost a process.
+    internal const int LossesBeforeDead = 3;
+    private static readonly TimeSpan MinPostponement = TimeSpan.FromSeconds(1);
+    private static readonly DateTimeOffset Never = new(9999, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    // How long the takeover of lost messages waits for an open command, in PostgreSQL's words.
+    private const string LockWait = "100ms";
+    private static readonly TimeSpan OldTransaction = TimeSpan.FromMinutes(5);
+    // Long enough for the node of a rolling deployment that knows a new name to take its messages.
+    private static readonly TimeSpan Overdue = TimeSpan.FromMinutes(10);
+
+    // The names whose messages it claims: every one the host handles, unless a test runs some of them.
+    private readonly IReadOnlyList<string> _names = only ?? catalog.Names;
+    private readonly CancellationTokenSource _ended = new();
+    private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _cancellable = new();
+    // The messages it claimed whose run has not ended.
+    private readonly ConcurrentDictionary<Guid, bool> _held = new();
+    // SQLite: the workers whose lease was over in the last round, and when it was first seen.
+    private Dictionary<Guid, long> _suspected = [];
+    private HashSet<Guid> _withoutRun = [];
+    private volatile WorkerLease? _lease;
+    private Task _renewing = Task.CompletedTask;
+    private Task _tending = Task.CompletedTask;
+    private volatile bool _crashed;
+    private int _calls;
+    private int _orderMissed;
+    private OpenTransaction? _oldTransaction;
+    private string? _unconsumed;
+
+    /// <summary>The tenant whose store it is; empty on one database and in the application's own store.</summary>
+    public string Key => key;
+
+    public IServiceScopeFactory Scopes => scopes;
+    public QueueShares Shares { get; } = new();
+
+    /// <summary>What the last poll left due, and when it asked: a full node does not ask again for every place that frees.</summary>
+    public (List<DueQueue> Queues, long AskedAt) Left { get; set; } = ([], 0);
+
+    /// <summary>How often the worker looked into this store.</summary>
+    public int Polls;
+
+    /// <summary>Set while a message that was lost with two workers runs: one at a time, so it is found when it happens again.</summary>
+    public int AloneRunning;
+
+    public WorkerLease Lease => _lease ?? throw new InvalidOperationException("The worker is not registered.");
+
+    public bool IsRegistered => _lease is not null;
+
+    private QueuesOptions Options => options.CurrentValue;
+
+    // ---- Claiming ---------------------------------------------------------------------------------
+
+    /// <summary>The queues of <paramref name="queues"/> that have a message this node may start.</summary>
+    public async Task<List<DueQueue>> DueAsync(IReadOnlyList<string> queues, IReadOnlyCollection<string> roles, CancellationToken ct) {
+        var now = time.GetUtcNow();
+        var due = new SqlStatement(
+            $"m.queue = n.name AND m.state = 'waiting' AND m.due_on_utc <= {now} AND m.name {sql.In(_names)}{RoleIsHeld(roles)}");
+        // The first one by the index's order and not EXISTS, for which PostgreSQL reads the whole table wherever a queue is empty.
+        var first = SqlStatement.Verbatim("ORDER BY m.due_on_utc, m.id LIMIT 1");
+        await using var scope = scopes.CreateAsyncScope();
+        return await SessionOf(scope).QueryAsync<DueQueue>(
+                $"""
+                 SELECT queue, fresh, suspect, alone FROM (
+                     SELECT n.name AS queue,
+                            (SELECT m.id FROM {tables.M} m WHERE {due} AND m.losses = 0 {first}) IS NOT NULL AS fresh,
+                            (SELECT m.id FROM {tables.M} m WHERE {due} AND m.losses = 1 {first}) IS NOT NULL AS suspect,
+                            (SELECT m.id FROM {tables.M} m WHERE {due} AND m.losses > 1 {first}) IS NOT NULL AS alone
+                     FROM {sql.Rows(queues)}
+                     WHERE {IsOpen(SqlStatement.Verbatim("n.name"), now)}) due
+                 WHERE fresh OR suspect OR alone
+                 """, ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Claims due messages of a queue for up to <paramref name="calls"/> calls of <paramref name="batch"/>.</summary>
+    /// <returns>The messages in the order they are due, and whether more may be there.</returns>
+    public async Task<(List<MessageRow> Messages, bool More)> ClaimAsync(QueueCatalog.Consumed queue, Losses lost, int calls, int batch,
+        IReadOnlyCollection<string> roles, CancellationToken ct) {
+        var across = Options.ByName.TryGetValue(queue.Name, out var limits) ? limits.AcrossNodes : null;
+        var losses = lost switch {
+            Losses.None => SqlStatement.Verbatim("m.losses = 0"),
+            Losses.One => SqlStatement.Verbatim("m.losses = 1"),
+            _ => SqlStatement.Verbatim("m.losses > 1")
+        };
+        // The calls of a batch queue are told apart by a number, one claim for each, where they are counted across nodes.
+        if (across is not null && batch > 1) calls = 1;
+        var count = calls * batch;
+        var now = time.GetUtcNow();
+        await using var scope = scopes.CreateAsyncScope();
+        (List<MessageRow> Messages, bool More) claim;
+        // SQLite waits for another writer only where a transaction begins, not at a statement that answers what it changed.
+        if (across is null && !queue.ExclusiveKeys && sql.IsPostgreSql) {
+            // Not cancelled half-way: a claim the server made and this node never saw would wait for the lease.
+            var rows = await TakeAsync(SessionOf(scope), Due(), count, null, now, CancellationToken.None).ConfigureAwait(false);
+            claim = (rows, rows.Count == count);
+        }
+        else {
+            await using var tx = await scope.ServiceProvider.GetRequiredService<ISqlDatabase>().BeginTransactionAsync(ct).ConfigureAwait(false);
+            if (across is { } limit) {
+                if (sql.IsPostgreSql)
+                    await tx.ExecuteAsync($"SELECT pg_advisory_xact_lock(hashtextextended({$"elarion.queue.limit:{tables.Name}:{queue.Name}"}, 0))", ct)
+                        .ConfigureAwait(false);
+                var running = await tx.QueryValueAsync<long>(
+                        $"""
+                         SELECT count(DISTINCT coalesce(CAST(worker_id AS text) || ':' || CAST(call_no AS text), CAST(id AS text)))
+                         FROM {tables.M} WHERE queue = {queue.Name} AND state = 'running'
+                         """, ct)
+                    .ConfigureAwait(false);
+                calls = (int)Math.Min(calls, limit - running);
+                if (calls <= 0) return ([], false);
+                count = calls * batch;
+            }
+
+            // The transaction may have waited for another writer or for the limit's lock, and a message starts after that.
+            now = time.GetUtcNow();
+            int? callNo = across is not null && batch > 1 ? Interlocked.Increment(ref _calls) : null;
+            if (queue.ExclusiveKeys) claim = await TakeByKeyAsync(tx, Due(), count, callNo, now, ct).ConfigureAwait(false);
+            else {
+                var rows = await TakeAsync(tx, Due(), count, callNo, now, ct).ConfigureAwait(false);
+                claim = (rows, rows.Count == count);
+            }
+
+            await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+        // UPDATE answers in no order.
+        foreach (var row in claim.Messages) _held[row.Id] = true;
+        claim.Messages.Sort(static (a, b) => a.DueOnUtc != b.DueOnUtc ? a.DueOnUtc.CompareTo(b.DueOnUtc) : a.Id.CompareTo(b.Id));
+        QueueTelemetry.RecordStarted(claim.Messages, now);
+        return claim;
+
+        SqlStatement Due() {
+            return new SqlStatement(
+                $"""
+                 m.queue = {queue.Name} AND m.state = 'waiting' AND {losses} AND m.due_on_utc <= {now}
+                     AND m.name {sql.In(_names)}{RoleIsHeld(roles)} AND {IsOpen(new SqlStatement($"{queue.Name}"), now)}
+                 """);
+        }
+    }
+
+    // The lock on its own row: a node that was taken over claims nothing, and one that is claiming is not taken over before
+    // its claim shows. Without it a message would belong to a worker that no longer exists, for ever.
+    private Task<List<MessageRow>> TakeAsync(ISqlStatementSession on, SqlStatement due, int count, int? callNo, DateTimeOffset now,
+        CancellationToken ct) {
+        var worker = Lease.Id;
+        return on.QueryAsync<MessageRow>(
+            $"""
+             WITH me AS MATERIALIZED (
+                 SELECT id FROM {tables.W} WHERE id = {worker}{sql.KeyShare}),
+             due AS MATERIALIZED (
+                 SELECT m.id FROM {tables.M} m WHERE EXISTS (SELECT 1 FROM me) AND {due}
+                 ORDER BY m.due_on_utc, m.id LIMIT {count}{sql.SkipLockedOfM})
+             UPDATE {tables.M} SET state = 'running', worker_id = {worker}, call_no = {callNo}, attempt = attempt + 1,
+                 started_on_utc = {now}
+             WHERE id IN (SELECT id FROM due)
+             RETURNING *
+             """, ct);
+    }
+
+    // Messages of one key never run beside each other, and a key's order would say so by itself. Without one the claim has to:
+    // it takes the locks of the keys it finds, and only then, in a statement with a snapshot of its own, looks which of them
+    // run. A key another claim holds is passed over, so no claim waits for another.
+    private async Task<(List<MessageRow>, bool)> TakeByKeyAsync(ISqlStatementSession tx, SqlStatement due, int count, int? callNo,
+        DateTimeOffset now, CancellationToken ct) {
+        var worker = Lease.Id;
+        // More than there is room for, since the messages of one key take one place between them.
+        var window = Math.Max(count, Math.Min(count * 4, 1000));
+        var keyIsFree = sql.IsPostgreSql
+            ? SqlStatement.Verbatim("key IS NULL OR pg_try_advisory_xact_lock(hashtextextended('elarion.queue.claim:' || key, 0))")
+            : SqlStatement.Verbatim("1 = 1");
+        var candidates = await tx.QueryAsync<Candidate>(
+                $"""
+                 WITH me AS MATERIALIZED (
+                     SELECT id FROM {tables.W} WHERE id = {worker}{sql.KeyShare}),
+                 due AS MATERIALIZED (
+                     SELECT m.id, m.key, m.due_on_utc FROM {tables.M} m WHERE EXISTS (SELECT 1 FROM me) AND {due}
+                       AND NOT EXISTS (SELECT 1 FROM {tables.M} r WHERE r.key = m.key AND r.state = 'running')
+                     ORDER BY m.due_on_utc, m.id LIMIT {window}{sql.SkipLockedOfM})
+                 SELECT id, key FROM due WHERE {keyIsFree} ORDER BY due_on_utc, id
+                 """, ct)
+            .ConfigureAwait(false);
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        var ids = candidates.Where(candidate => candidate.Key is null || keys.Add(candidate.Key)).Take(count)
+            .Select(static candidate => candidate.Id).ToArray();
+        if (ids.Length == 0) return ([], false);
+
+        var rows = await tx.QueryAsync<MessageRow>(
+                $"""
+                 UPDATE {tables.M} AS m SET state = 'running', worker_id = {worker}, call_no = {callNo}, attempt = m.attempt + 1,
+                     started_on_utc = {now}
+                 WHERE m.id {sql.In(ids)}
+                   AND NOT EXISTS (SELECT 1 FROM {tables.M} r WHERE r.key = m.key AND r.state = 'running')
+                 RETURNING *
+                 """, ct)
+            .ConfigureAwait(false);
+        return (rows, rows.Count == count || candidates.Count == window);
+    }
+
+    private SqlStatement IsOpen(SqlStatement queue, DateTimeOffset now) {
+        return new SqlStatement(
+            $"NOT EXISTS (SELECT 1 FROM {tables.S} s WHERE s.queue = {queue} AND (s.paused_on_utc IS NOT NULL OR s.held_until > {now}))");
+    }
+
+    private SqlStatement RoleIsHeld(IReadOnlyCollection<string> roles) {
+        return roles.Count == 0 ? SqlStatement.Verbatim(" AND m.role IS NULL") : new SqlStatement($" AND (m.role IS NULL OR m.role {sql.In(roles)})");
+    }
+
+    /// <summary>The run of claimed messages ended, however it did.</summary>
+    public void LetGo(IReadOnlyList<MessageRow> messages) {
+        foreach (var row in messages) _held.TryRemove(row.Id, out _);
+    }
+
+    // ---- Ending -----------------------------------------------------------------------------------
+
+    /// <summary>Ends the messages of a call in its handler's transaction: done, or failed one by one as the batch said.</summary>
+    /// <exception cref="MessagesTakenOverException">They belong to another worker.</exception>
+    public async ValueTask EndAsync(IServiceProvider services, WorkerLease lease, QueueHandlerDescriptor queue,
+        IReadOnlyList<MessageRow> messages, object request, MessageTally count, CancellationToken ct) {
+        count.Forget();
+        var failures = (request as IMessageBatch)?.Failures;
+        var done = failures is { Count: > 0 } ? [.. messages.Where((_, index) => !failures.ContainsKey(index))] : messages;
+        var session = services.GetRequiredService<ISqlSession>();
+        if (done.Count > 0) {
+            // Every end names the worker and the attempt, so a run that lost its messages changes nothing.
+            var ended = sql.IsPostgreSql
+                ? await session.ExecuteAsync(
+                        $"""
+                         DELETE FROM {tables.M} m
+                         USING unnest({SqlArray.Of(done.Select(static row => row.Id))}, {SqlArray.Of(done.Select(static row => row.Attempt))}) AS e(id, attempt)
+                         WHERE m.id = e.id AND m.attempt = e.attempt AND m.worker_id = {lease.Id} AND m.state = 'running'
+                         """, ct)
+                    .ConfigureAwait(false)
+                : await session.ExecuteAsync(
+                        $"DELETE FROM {tables.M} WHERE id {sql.In(Ids(done))} AND worker_id = {lease.Id} AND state = 'running'", ct)
+                    .ConfigureAwait(false);
+            if (ended != done.Count) throw new MessagesTakenOverException();
+
+            foreach (var row in done)
+                await EndedAsync(services, row, MessageOutcome.Done, null, count, ct).ConfigureAwait(false);
+        }
+
+        if (failures is not null)
+            foreach (var (index, error) in failures)
+                await FailInAsync(services, lease, queue, messages[index], error, count, ct).ConfigureAwait(false);
+
+        // Its triggers read an old snapshot, so the next message of a key may still be blocked.
+        if (queue.InOrder && sql.MayMissOrder(session.CurrentTransaction))
+            services.GetRequiredService<QueueCommitted>().OrderMissed(key);
+    }
+
+    public Task EndAsync(WorkerLease lease, QueueHandlerDescriptor queue, IReadOnlyList<MessageRow> messages, object request) {
+        return InTransactionAsync((services, count) =>
+            EndAsync(services, lease, queue, messages, request, count, CancellationToken.None), request);
+    }
+
+    /// <summary>Whether this worker still holds one of the messages: the transaction in which their handler ended them did not commit.</summary>
+    public async Task<bool> HoldsAnyAsync(WorkerLease lease, IReadOnlyList<MessageRow> messages) {
+        await using var scope = scopes.CreateAsyncScope();
+        return await SessionOf(scope).QueryValueAsync<bool>(
+                $"SELECT EXISTS (SELECT 1 FROM {tables.M} WHERE id {sql.In(Ids(messages))} AND worker_id = {lease.Id} AND state = 'running')",
+                CancellationToken.None)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Lets a message wait for its next attempt, or makes it dead.</summary>
+    public Task FailAsync(WorkerLease lease, QueueHandlerDescriptor queue, MessageRow message, AppError error, object? request) {
+        return InTransactionAsync((services, count) =>
+            FailInAsync(services, lease, queue, message, error, count, CancellationToken.None), request);
+    }
+
+    private async ValueTask FailInAsync(IServiceProvider services, WorkerLease lease, QueueHandlerDescriptor queue, MessageRow message,
+        AppError error, MessageTally count, CancellationToken ct) {
+        var session = services.GetRequiredService<ISqlSession>();
+        if ((await CancelRequestedAsync(services, lease.Id, [message], count, ct).ConfigureAwait(false)).Count > 0) return;
+
+        var text = StoredError.Write(error);
+        // A lost attempt did not fail: the losses have a limit of their own.
+        var failures = message.Attempt - message.Losses;
+        if (RetryableError.Is(error) && failures < queue.MaxAttempts) {
+            var due = time.GetUtcNow() + (queue.RetryDelay ?? Options.RetryDelay)(failures);
+            await SupersedeAsync(services, lease.Id, [message], count, ct).ConfigureAwait(false);
+            var waits = await session.ExecuteAsync(
+                    $"""
+                     UPDATE {tables.M}
+                     SET state = 'waiting', worker_id = NULL, error = {text}, postponed_reason = NULL, due_on_utc = {due}{Renamed([message])}
+                     WHERE id = {message.Id} AND attempt = {message.Attempt} AND worker_id = {lease.Id} AND state = 'running'
+                     """, ct)
+                .ConfigureAwait(false);
+            if (waits == 0) return;
+
+            count.Retried(message);
+            await WaitsAgainAsync(services, queue, message, message.Attempt, due, error, false, count, ct).ConfigureAwait(false);
+            return;
+        }
+
+        await DieAsync(services, lease, queue, message, MessageOutcome.Dead, error, count, ct).ConfigureAwait(false);
+    }
+
+    private static async ValueTask WaitsAgainAsync(IServiceProvider services, QueueHandlerDescriptor queue, MessageRow message, int attempts,
+        DateTimeOffset due, AppError error, bool postponed, MessageTally count, CancellationToken ct) {
+        if (queue.WaitsAgainAsync is not { } waits) return;
+
+        using var tenant = TenantLabel.Enter(services, message.TenantId);
+        await waits(services, new MessageWait {
+            Id = message.Id, Name = message.Name, Queue = message.Queue, Attempts = attempts, DueAt = due, Error = error, Postponed = postponed,
+            Request = count.Request
+        }, ct).ConfigureAwait(false);
+    }
+
+    // Whether the message was still this worker's.
+    private async ValueTask<bool> DieAsync(IServiceProvider services, WorkerLease lease, QueueHandlerDescriptor queue, MessageRow message,
+        MessageOutcome outcome, AppError error, MessageTally count, CancellationToken ct) {
+        var text = StoredError.Write(error);
+        var dies = queue.KeepDead
+            ? new SqlStatement($"UPDATE {tables.M} SET state = 'dead', worker_id = NULL, error = {text}")
+            : new SqlStatement($"DELETE FROM {tables.M}");
+        var dead = await services.GetRequiredService<ISqlSession>().ExecuteAsync(
+                $"""
+                 {dies}
+                 WHERE id = {message.Id} AND attempt = {message.Attempt} AND worker_id = {lease.Id} AND state = 'running'
+                 """, ct)
+            .ConfigureAwait(false);
+        if (dead == 0) return false;
+
+        await EndedAsync(services, message, outcome, error, count, ct).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>Lets messages wait again with the attempt the claim counted given back.</summary>
+    public Task GiveBackAsync(WorkerLease lease, IReadOnlyList<MessageRow> messages, TimeSpan delay, AppError? error) {
+        var text = error is null ? null : StoredError.Write(error);
+        return InTransactionAsync(async (services, count) => {
+            await CancelRequestedAsync(services, lease.Id, messages, count, CancellationToken.None).ConfigureAwait(false);
+            await SupersedeAsync(services, lease.Id, messages, count, CancellationToken.None).ConfigureAwait(false);
+            var due = time.GetUtcNow() + delay;
+            var later = delay > TimeSpan.Zero ? new SqlStatement($", due_on_utc = {due}") : SqlStatement.Empty;
+            await services.GetRequiredService<ISqlSession>().ExecuteAsync(
+                    $"""
+                     UPDATE {tables.M} SET state = 'waiting', worker_id = NULL, attempt = attempt - 1, error = coalesce({text}, error){later}{Renamed(messages)}
+                     WHERE id {sql.In(Ids(messages))} AND worker_id = {lease.Id} AND state = 'running'
+                     """, CancellationToken.None)
+                .ConfigureAwait(false);
+        });
+    }
+
+    /// <summary>The messages of a call whose handler asked to wait: no attempt is used up, but the time counts.</summary>
+    public Task PostponeAsync(WorkerLease lease, QueueHandlerDescriptor queue, IReadOnlyList<MessageRow> messages, TimeSpan delay,
+        AppError error, object? request) {
+        // A second at least, so a service that says "now" is not asked in a loop.
+        if (delay < MinPostponement) delay = MinPostponement;
+        return InTransactionAsync(async (services, count) => {
+            var ct = CancellationToken.None;
+            var session = services.GetRequiredService<ISqlSession>();
+            var cancelled = await CancelRequestedAsync(services, lease.Id, messages, count, ct).ConfigureAwait(false);
+            var due = After(time.GetUtcNow(), delay);
+            var waiting = new List<MessageRow>(messages.Count);
+            var held = cancelled.Count > 0;
+            foreach (var row in messages) {
+                if (cancelled.Exists(ended => ended.Id == row.Id)) continue;
+
+                var before = TimeSpan.FromMilliseconds(row.PostponedMs ?? 0);
+                // Compared by subtraction: the sum of two long delays could overflow.
+                if (queue.MaxPostponed is { } limit && delay > limit - before)
+                    held |= await DieAsync(services, lease, queue, row, MessageOutcome.Dead, AppError.Internal(
+                            $"The message was postponed for {before} in all and asked for {delay} more, over its limit of {limit} "
+                            + $"(MaxPostponed): {error.Message}", QueueErrors.PostponedTooLong), count, ct)
+                        .ConfigureAwait(false);
+                else waiting.Add(row);
+            }
+
+            if (waiting.Count > 0) {
+                var superseded = await SupersedeAsync(services, lease.Id, waiting, count, ct).ConfigureAwait(false);
+                var waits = await session.ExecuteAsync(
+                        $"""
+                         UPDATE {tables.M}
+                         SET state = 'waiting', worker_id = NULL, attempt = attempt - 1, due_on_utc = {due},
+                             postponed_count = coalesce(postponed_count, 0) + 1,
+                             postponed_ms = coalesce(postponed_ms, 0) + {(long)delay.TotalMilliseconds}, postponed_reason = {error.Message}{Renamed(waiting)}
+                         WHERE id {sql.In(Ids(waiting))} AND worker_id = {lease.Id} AND state = 'running'
+                         """, ct)
+                    .ConfigureAwait(false);
+                held |= waits > 0 || superseded.Count > 0;
+                if (waits > 0)
+                    foreach (var row in waiting)
+                        if (!superseded.Exists(ended => ended.Id == row.Id))
+                            await WaitsAgainAsync(services, queue, row, row.Attempt - 1, due, error, true, count, ct).ConfigureAwait(false);
+            }
+
+            // A run that lost its messages holds nothing: another one asks the service now.
+            if (!held || error.Data is not RetryAfterData { HoldQueue: true }) return;
+
+            var until = queue.MaxPostponed is { } most && most < delay ? After(time.GetUtcNow(), most) : due;
+            await HoldAsync(session, tables, messages[0].Queue, until, error.Message, ct).ConfigureAwait(false);
+        }, request);
+    }
+
+    // A delay of centuries is allowed and pointless; the time stays one both databases can keep.
+    private static DateTimeOffset After(DateTimeOffset now, TimeSpan delay) {
+        return delay < Never - now ? now + delay : Never;
+    }
+
+    /// <summary>The messages of a call that was cut off, which are not to run again.</summary>
+    public Task LoseAsync(WorkerLease lease, QueueHandlerDescriptor queue, IReadOnlyList<MessageRow> messages, string why,
+        object? request = null) {
+        return InTransactionAsync(async (services, count) => {
+            foreach (var row in messages)
+                await DieAsync(services, lease, queue, row, MessageOutcome.WorkerLost, AppError.Internal(why, QueueErrors.Lost), count,
+                    CancellationToken.None).ConfigureAwait(false);
+        }, request);
+    }
+
+    /// <summary>
+    /// Whether the messages are still this worker's, and keeps them so until the session's transaction ends: a worker that
+    /// takes them over waits for the lock.
+    /// </summary>
+    public async ValueTask HoldAsync(IServiceProvider services, WorkerLease lease, IReadOnlyList<MessageRow> messages, CancellationToken ct) {
+        var held = await services.GetRequiredService<ISqlSession>().QueryValuesAsync<int>(
+                $"""
+                 SELECT attempt FROM {tables.M} WHERE id {sql.In(Ids(messages))} AND worker_id = {lease.Id} AND state = 'running'{sql.KeyShare}
+                 """, ct)
+            .ConfigureAwait(false);
+        if (_crashed || held.Count != messages.Count) throw new MessagesTakenOverException();
+    }
+
+    /// <summary>
+    /// Lets messages wait whose end could not be written, with their attempt used. This worker lives and renews its lease, so
+    /// nobody else would ever take them: it goes on until the write succeeds or they belong to another node.
+    /// </summary>
+    public async Task ReleaseAsync(WorkerLease lease, QueueHandlerDescriptor queue, IReadOnlyList<MessageRow> messages, CancellationToken stopping) {
+        while (!lease.Lost.IsCancellationRequested) {
+            try {
+                if (!queue.RunsAgainWhenLost) {
+                    await LoseAsync(lease, queue, messages, "The end of the message could not be recorded.").ConfigureAwait(false);
+                    return;
+                }
+
+                await InTransactionAsync(async (services, count) => {
+                    await CancelRequestedAsync(services, lease.Id, messages, count, CancellationToken.None).ConfigureAwait(false);
+                    await SupersedeAsync(services, lease.Id, messages, count, CancellationToken.None).ConfigureAwait(false);
+                    await services.GetRequiredService<ISqlSession>().ExecuteAsync(
+                            $"""
+                             UPDATE {tables.M}
+                             SET state = 'waiting', worker_id = NULL, due_on_utc = {time.GetUtcNow() + Options.RetryDelay(Math.Max(1, messages[0].Attempt - messages[0].Losses))}{Renamed(messages)}
+                             WHERE id {sql.In(Ids(messages))} AND worker_id = {lease.Id} AND state = 'running'
+                             """, CancellationToken.None)
+                        .ConfigureAwait(false);
+                }).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception ex) {
+                logger.LogWarning(ex, "{Count} message(s) could not be released; trying again.", messages.Count);
+                // A stopping host leaves them to its lease, which ends with it.
+                if (stopping.IsCancellationRequested) return;
+                await Task.Delay(Options.PollingInterval, stopping).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
+        }
+    }
+
+    // Messages that would wait again, or are dead, though someone asked them to stop: they end instead.
+    private async ValueTask<List<MessageRow>> CancelRequestedAsync(IServiceProvider services, Guid workerId, IReadOnlyList<MessageRow> messages,
+        MessageTally count, CancellationToken ct) {
+        var cancelled = await services.GetRequiredService<ISqlSession>().QueryAsync<MessageRow>(
+                $"""
+                 DELETE FROM {tables.M} WHERE id {sql.In(Ids(messages))} AND worker_id = {workerId} AND state = 'running' AND cancel_requested
+                 RETURNING *
+                 """, ct)
+            .ConfigureAwait(false);
+        foreach (var row in cancelled)
+            await EndedAsync(services, row, MessageOutcome.Cancelled, null, count, ct).ConfigureAwait(false);
+        return cancelled;
+    }
+
+    /// <summary>Lets <see cref="Cancel"/> stop the call of a message until the answer is disposed.</summary>
+    public Cancellable MayCancel(Guid message, CancellationTokenSource call) {
+        _cancellable[message] = call;
+        return new Cancellable(this, message);
+    }
+
+    /// <summary>Stops the call of a message that runs here.</summary>
+    public bool Cancel(Guid message) {
+        if (!_cancellable.TryGetValue(message, out var call)) return false;
+
+        try {
+            call.Cancel();
+        }
+        catch (ObjectDisposedException) {
+            return false; // The call has just ended.
+        }
+
+        return true;
+    }
+
+    internal readonly struct Cancellable(QueueStoreWorker store, Guid message) : IDisposable {
+        public void Dispose() {
+            store?._cancellable.TryRemove(message, out _);
+        }
+    }
+
+    // A hint may be lost, or come before the call began.
+    private async Task CancelMissedAsync(WorkerLease lease) {
+        if (_cancellable.IsEmpty) return;
+
+        await using var scope = scopes.CreateAsyncScope();
+        foreach (var message in await SessionOf(scope).QueryValuesAsync<Guid>(
+                         $"SELECT id FROM {tables.M} WHERE worker_id = {lease.Id} AND state = 'running' AND cancel_requested", CancellationToken.None)
+                     .ConfigureAwait(false))
+            Cancel(message);
+    }
+
+    // Messages that would wait again while a newer one of their key waits, of which only one may: they end instead, before
+    // the others are written. The unique index decides a race with a send: the write that loses rolls back and is repeated.
+    private async ValueTask<List<MessageRow>> SupersedeAsync(IServiceProvider services, Guid workerId, IReadOnlyList<MessageRow> messages, MessageTally count,
+        CancellationToken ct) {
+        List<MessageRow> superseded = [];
+        foreach (var consumer in messages.Where(static row => row.OneWaiting).GroupBy(row => NameOf(row.Name))) {
+            IReadOnlyCollection<string> names = catalog.Find(consumer.Key) is { } known ? [known.Name, .. known.Aliases] : [consumer.Key];
+            superseded.AddRange(await services.GetRequiredService<ISqlSession>().QueryAsync<MessageRow>(
+                    $"""
+                     DELETE FROM {tables.M} AS m
+                     WHERE m.id {sql.In(Ids([.. consumer]))} AND m.worker_id = {workerId} AND m.state = 'running'
+                       AND m.one_waiting AND EXISTS (
+                           SELECT 1 FROM {tables.M} w WHERE w.name {sql.In(names)} AND coalesce(w.key, '') = coalesce(m.key, '')
+                             AND coalesce(w.tenant_id, '') = coalesce(m.tenant_id, '') AND w.state = 'waiting' AND w.one_waiting)
+                     RETURNING *
+                     """, ct)
+                .ConfigureAwait(false));
+        }
+
+        foreach (var row in superseded)
+            await EndedAsync(services, row, MessageOutcome.Superseded, null, count, ct).ConfigureAwait(false);
+        return superseded;
+    }
+
+    // The name its consumer has now: the unique index of waiting messages goes by the stored one.
+    private string NameOf(string stored) {
+        return catalog.Find(stored)?.Name ?? stored;
+    }
+
+    // Messages of one consumer that wait again do so under its present name.
+    private SqlStatement Renamed(IReadOnlyList<MessageRow> messages) {
+        var name = NameOf(messages[0].Name);
+        return messages.All(row => row.Name == name) ? SqlStatement.Empty : new SqlStatement($", name = {name}");
+    }
+
+    private async ValueTask EndedAsync(IServiceProvider services, MessageRow row, MessageOutcome outcome, AppError? error, MessageTally count,
+        CancellationToken ct) {
+        count.Ended(row, outcome);
+        if (catalog.Find(row.Name) is not { } consumer) return;
+
+        await QueueEnds.TellAsync(services, catalog, consumer, row.ToEnd(outcome, error, count.Request), row.Body, row.TenantId, ct)
+            .ConfigureAwait(false);
+    }
+
+    internal static Task HoldAsync(ISqlStatementSession session, QueueTables tables, string queue, DateTimeOffset until, string? reason,
+        CancellationToken ct) {
+        return session.ExecuteAsync(
+            $"""
+             INSERT INTO {tables.S} AS s (queue, held_until, hold_reason) VALUES ({queue}, {until}, {reason})
+             ON CONFLICT (queue) DO UPDATE SET held_until = excluded.held_until, hold_reason = excluded.hold_reason
+             WHERE s.held_until IS NULL OR s.held_until < excluded.held_until
+             """, ct);
+    }
+
+    private async Task InTransactionAsync(Func<IServiceProvider, MessageTally, ValueTask> write, object? request = null) {
+        if (_crashed) return;
+
+        for (var round = 1;; round++)
+            try {
+                var count = new MessageTally(request);
+                await using var scope = scopes.CreateAsyncScope();
+                await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+                    .BeginAsync(UnitOfWorkOptions.Default, CancellationToken.None).ConfigureAwait(false);
+                await write(scope.ServiceProvider, count).ConfigureAwait(false);
+                await unit.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                count.Record();
+                return;
+            }
+            catch (Exception ex) when (round < 3 && StoreDialect.IsUniqueViolation(ex)) {
+                // A message of the key was sent meanwhile; the next round sees it.
+            }
+            catch (Exception ex) when (!_ended.IsCancellationRequested && StoreDialect.IsBusy(ex, classifiers)) {
+                // The driver waited already. What a handler did is done, so its end is written however long that takes.
+                logger.LogDebug(ex, "The queue waited for a busy database; trying again.");
+                round = 0;
+            }
+    }
+
+    private static Guid[] Ids(IReadOnlyList<MessageRow> messages) {
+        return [.. messages.Select(static row => row.Id)];
+    }
+
+    private static ISqlSession SessionOf(AsyncServiceScope scope) {
+        return scope.ServiceProvider.GetRequiredService<ISqlSession>();
+    }
+
+    // ---- The lease --------------------------------------------------------------------------------
+
+    /// <summary>Registers this node in the store, unless it is, and renews its lease from then on.</summary>
+    public async Task RegisterAsync(CancellationToken ct) {
+        if (_lease is not null) return;
+
+        _lease = await NewLeaseAsync(ct).ConfigureAwait(false);
+        _renewing = OwnFlow.Start(this, static store => store.RenewAsync(store._ended.Token));
+        _tending = OwnFlow.Start(this, static store => store.TendAsync(store._ended.Token));
+    }
+
+    private async Task<WorkerLease> NewLeaseAsync(CancellationToken ct) {
+        var lease = new WorkerLease(sql.IsPostgreSql);
+        var asked = Stopwatch.GetTimestamp();
+        await using var scope = scopes.CreateAsyncScope();
+        await sql.WriteLeaseAsync(scope.ServiceProvider, () => new SqlStatement(
+                $"""
+                 INSERT INTO {tables.W} (id, node, lease_until)
+                 VALUES ({lease.Id}, {Environment.MachineName}, {sql.LeaseClock(Options.LeaseDuration)})
+                 """), ct)
+            .ConfigureAwait(false);
+        lease.Renewed(Options.LeaseDuration - Stopwatch.GetElapsedTime(asked));
+        return lease;
+    }
+
+    // It goes on while the runs of a stopping host end, so their messages stay theirs.
+    private async Task RenewAsync(CancellationToken ended) {
+        while (true) {
+            await Task.Delay(Options.LeaseDuration / 5, ended).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            if (ended.IsCancellationRequested) return;
+
+            var lease = Lease;
+            try {
+                var asked = Stopwatch.GetTimestamp();
+                var renewed = false;
+                // One whose runs have stopped is not renewed: its messages would stay with it and nobody would run them.
+                if (!lease.Lost.IsCancellationRequested) {
+                    await using var scope = scopes.CreateAsyncScope();
+                    renewed = await sql.WriteLeaseAsync(scope.ServiceProvider, () => new SqlStatement(
+                            $"UPDATE {tables.W} SET lease_until = {sql.LeaseClock(Options.LeaseDuration)} WHERE id = {lease.Id}"), CancellationToken.None)
+                        .ConfigureAwait(false) > 0;
+                }
+
+                if (renewed) lease.Renewed(Options.LeaseDuration - Stopwatch.GetElapsedTime(asked));
+                else await StartAnewAsync(lease).ConfigureAwait(false);
+
+                if (renewed) await CancelMissedAsync(lease).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (StoreDialect.IsBusy(ex, classifiers)) {
+                logger.LogDebug(ex, "The renewal of the queue's lease waited for a busy database.");
+            }
+            catch (Exception ex) {
+                logger.LogWarning(ex, "The queue's lease could not be renewed.");
+            }
+        }
+    }
+
+    // What a node does for the others. Not in the loop that renews: a command that holds a message would cost this node its lease.
+    private async Task TendAsync(CancellationToken ended) {
+        long? repaired = null; // The first round does everything, so a node says at its start what waits for no one.
+        while (true) {
+            await Task.Delay(Options.LeaseDuration / 5, ended).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            if (ended.IsCancellationRequested) return;
+
+            try {
+                await TakeOverAsync().ConfigureAwait(false);
+                await GiveBackWithoutRunAsync().ConfigureAwait(false);
+                if (repaired is { } last && Stopwatch.GetElapsedTime(last) < MessageOrder.RepairInterval) continue;
+
+                await FreeBlockedAsync().ConfigureAwait(false);
+                await WarnOfOldTransactionAsync(OldTransaction).ConfigureAwait(false);
+                await WarnOfUnconsumedAsync(Overdue).ConfigureAwait(false);
+                repaired = Stopwatch.GetTimestamp();
+            }
+            catch (Exception ex) when (StoreDialect.IsBusy(ex, classifiers)) {
+                logger.LogDebug(ex, "The queue's care for lost workers waited for a busy database.");
+            }
+            catch (Exception ex) {
+                logger.LogWarning(ex, "The messages of lost workers could not be taken over; the next round tries again.");
+            }
+        }
+    }
+
+    private async Task StartAnewAsync(WorkerLease lost) {
+        logger.LogWarning("This node's lease on its messages ended, so other nodes take them over; it starts anew.");
+        lost.Lose();
+        _lease = await NewLeaseAsync(CancellationToken.None).ConfigureAwait(false);
+        hints.WakeOwn(key);
+    }
+
+    /// <summary>
+    /// Takes the messages of the workers whose lease ended: they wait again as suspects, or are dead. One that an open
+    /// command holds stays for the next round.
+    /// </summary>
+    public async Task TakeOverAsync() {
+        try {
+            await TakeOverAsync(null).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!StoreDialect.IsBusy(ex, classifiers)) {
+            // One of them held them all up: it waited for a command, or its layer threw. Each by itself, so the others go on.
+            logger.LogDebug(ex, "The messages of lost workers could not be taken over together; trying one by one.");
+            await TakeOverOneByOneAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task TakeOverOneByOneAsync() {
+        List<Guid> lost;
+        await using (var scope = scopes.CreateAsyncScope())
+            lost = await SessionOf(scope).QueryValuesAsync<Guid>(
+                    $"""
+                     SELECT m.id FROM {tables.M} m JOIN {tables.W} w ON w.id = m.worker_id
+                     WHERE m.state = 'running' AND w.lease_until < {sql.LeaseClock(TimeSpan.Zero)}
+                     """, CancellationToken.None)
+                .ConfigureAwait(false);
+        var ids = lost.ToArray();
+        // In no order: the ones that cannot be taken may use up the time of a round, and would again.
+        Random.Shared.Shuffle(ids);
+        var started = Stopwatch.GetTimestamp();
+        Exception? failure = null;
+        foreach (var id in ids) {
+            if (Stopwatch.GetElapsedTime(started) > Options.LeaseDuration) break;
+
+            try {
+                await TakeOverAsync(id).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (sql.IsLockTimeout(ex)) {
+                logger.LogDebug(ex, "The message {MessageId} of a lost worker is held by an open command; the next round tries again.", id);
+            }
+            catch (Exception ex) {
+                failure = ex;
+            }
+        }
+
+        if (failure is not null)
+            logger.LogWarning(failure, "Messages of lost workers could not be taken over; the next round tries again.");
+    }
+
+    private Task TakeOverAsync(Guid? only) {
+        return InTransactionAsync(async (services, count) => {
+            var session = services.GetRequiredService<ISqlSession>();
+            var gone = await session.QueryValuesAsync<Guid>(
+                    $"SELECT id FROM {tables.W} WHERE lease_until < {sql.LeaseClock(TimeSpan.Zero)}{sql.SkipLocked}", CancellationToken.None)
+                .ConfigureAwait(false);
+            if (!sql.IsPostgreSql) gone = StillGone(gone);
+            if (gone.Count == 0) return;
+
+            // What a layer writes for a lost message may meet an open command too, as an enqueue that holds the newer one of a key.
+            if (sql.IsPostgreSql)
+                await session.ExecuteAsync($"SELECT set_config('lock_timeout', {LockWait}, true)", CancellationToken.None).ConfigureAwait(false);
+            var one = only is { } id ? new SqlStatement($" AND id = {id}") : SqlStatement.Empty;
+            var messages = await session.QueryAsync<MessageRow>(
+                    $"SELECT * FROM {tables.M} WHERE worker_id {sql.In(gone)} AND state = 'running'{one}{sql.SkipLocked}", CancellationToken.None)
+                .ConfigureAwait(false);
+            foreach (var worker in messages.Where(static row => row.CancelRequested).GroupBy(static row => row.WorkerId!.Value))
+                await CancelRequestedAsync(services, worker.Key, [.. worker], count, CancellationToken.None).ConfigureAwait(false);
+            var again = messages.Where(static row => !row.CancelRequested).ToArray();
+            var dead = again.Where(row => catalog.Find(row.Name) is { } queue
+                                          && (!queue.RunsAgainWhenLost || row.Losses + 1 >= LossesBeforeDead)).ToArray();
+            var lost = AppError.Internal("The process that ran the message died or lost its lease.", QueueErrors.Lost);
+            var text = StoredError.Write(lost);
+            foreach (var worker in again.Except(dead).GroupBy(static row => row.WorkerId!.Value))
+                await SupersedeAsync(services, worker.Key, [.. worker], count, CancellationToken.None).ConfigureAwait(false);
+            foreach (var rows in again.GroupBy(row => (Consumer: NameOf(row.Name), Dead: dead.Contains(row))))
+                await session.ExecuteAsync(
+                        $"""
+                         UPDATE {tables.M}
+                         SET state = {(rows.Key.Dead ? MessageStates.Dead : MessageStates.Waiting)}, worker_id = NULL, losses = losses + 1,
+                             error = {text}{Renamed([.. rows])}
+                         WHERE id {sql.In(Ids([.. rows]))}
+                         """, CancellationToken.None)
+                    .ConfigureAwait(false);
+            var unkept = dead.Where(row => !catalog.Find(row.Name)!.KeepDead).ToArray();
+            if (unkept.Length > 0)
+                await session.ExecuteAsync($"DELETE FROM {tables.M} WHERE id {sql.In(Ids(unkept))}", CancellationToken.None).ConfigureAwait(false);
+            foreach (var row in dead)
+                await EndedAsync(services, row, MessageOutcome.WorkerLost, lost, count, CancellationToken.None).ConfigureAwait(false);
+
+            // One whose messages are not all taken stays, or nobody would find them.
+            await session.ExecuteAsync(
+                    $"""
+                     DELETE FROM {tables.W} WHERE id {sql.In(gone)}
+                       AND NOT EXISTS (SELECT 1 FROM {tables.M} m WHERE m.worker_id = {tables.W}.id AND m.state = 'running')
+                     """, CancellationToken.None)
+                .ConfigureAwait(false);
+            if (messages.Count > 0) logger.LogWarning("Took over {Count} message(s) of lost workers.", messages.Count);
+        });
+    }
+
+    // On SQLite a live worker cannot renew while another transaction keeps the file busy, and this node may be the first to
+    // write again. So a lease has to be over in two rounds, with the time for a renewal between them.
+    private List<Guid> StillGone(List<Guid> gone) {
+        var seen = gone.ToDictionary(static id => id, id => _suspected.GetValueOrDefault(id, Stopwatch.GetTimestamp()));
+        _suspected = seen;
+        return [.. gone.Where(id => Stopwatch.GetElapsedTime(seen[id]) > Options.LeaseDuration / 4)];
+    }
+
+    /// <summary>
+    /// Lets messages wait again that this worker has in the database but never got: the answer of their claim was lost, and
+    /// since the worker lives, nobody else would take them. Seen in two rounds, as a claim may be on its way.
+    /// </summary>
+    internal async Task GiveBackWithoutRunAsync() {
+        var lease = Lease;
+        List<MessageRow> without;
+        await using (var scope = scopes.CreateAsyncScope())
+            without = [
+                .. (await SessionOf(scope).QueryAsync<MessageRow>(
+                        $"SELECT * FROM {tables.M} WHERE worker_id = {lease.Id} AND state = 'running'", CancellationToken.None)
+                    .ConfigureAwait(false)).Where(row => !_held.ContainsKey(row.Id))
+            ];
+        var again = without.Where(row => _withoutRun.Contains(row.Id)).ToArray();
+        _withoutRun = [.. without.Select(static row => row.Id)];
+        foreach (var consumer in again.GroupBy(row => NameOf(row.Name)))
+            await GiveBackAsync(lease, [.. consumer], TimeSpan.Zero, null).ConfigureAwait(false);
+        if (again.Length > 0) {
+            logger.LogWarning("{Count} message(s) were claimed without this node getting to know; they wait again.", again.Length);
+            hints.WakeOwn(key);
+        }
+    }
+
+    /// <summary>A transaction above read committed ended or sent a message in order: the next poll looks for one it left blocked.</summary>
+    public void OrderMissed() {
+        Volatile.Write(ref _orderMissed, 1);
+    }
+
+    public async Task FreeMissedAsync() {
+        if (Interlocked.Exchange(ref _orderMissed, 0) == 1) await FreeBlockedAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Logs the oldest transaction that has been open for longer than <paramref name="age"/>, once: while it is, no message
+    /// that ended is cleaned up, and every claim reads past all of them.
+    /// </summary>
+    internal async Task WarnOfOldTransactionAsync(TimeSpan age) {
+        if (!sql.IsPostgreSql) return;
+
+        await using var scope = scopes.CreateAsyncScope();
+        // Another user's sessions show no start unless this one may read all statistics; those are left out.
+        var oldest = await SessionOf(scope).QueryFirstOrDefaultAsync<OpenTransaction>(
+                $"""
+                 SELECT pid, application_name, state, xact_start AS started_on_utc FROM pg_stat_activity
+                 WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid()
+                   AND (backend_xmin IS NOT NULL OR backend_xid IS NOT NULL) AND xact_start < clock_timestamp() - {age}
+                 ORDER BY xact_start LIMIT 1
+                 """, CancellationToken.None)
+            .ConfigureAwait(false);
+        if (oldest is null || oldest == _oldTransaction) return;
+
+        _oldTransaction = oldest;
+        logger.LogWarning(
+            "A transaction of the database session {Pid} ('{Application}', {State}) is open since {StartedAt}. While it is, PostgreSQL cannot "
+            + "remove the messages that ended, and the queues get slower. End it, or keep long reads off this database.",
+            oldest.Pid, oldest.ApplicationName, oldest.State, oldest.StartedOnUtc);
+    }
+
+    /// <summary>
+    /// Logs the names this application has no consumer of whose messages are due for longer than <paramref name="overdue"/>,
+    /// once for the same names: nobody would notice a message whose name was changed without an alias. One of a paused or
+    /// held queue waits for a reason.
+    /// </summary>
+    internal async Task WarnOfUnconsumedAsync(TimeSpan overdue) {
+        var now = time.GetUtcNow();
+        await using var scope = scopes.CreateAsyncScope();
+        var names = await SessionOf(scope).QueryValuesAsync<string>(
+                $"""
+                 SELECT DISTINCT m.name FROM {tables.M} m
+                 WHERE m.state = 'waiting' AND m.due_on_utc < {now - overdue} AND NOT (m.name {sql.In(catalog.Names)})
+                   AND {IsOpen(SqlStatement.Verbatim("m.queue"), now)}
+                 ORDER BY m.name LIMIT 20
+                 """, CancellationToken.None)
+            .ConfigureAwait(false);
+        var unconsumed = string.Join(", ", names);
+        if (unconsumed == (_unconsumed ?? "")) return;
+
+        _unconsumed = unconsumed;
+        if (names.Count > 0)
+            logger.LogWarning(
+                "Messages of names this application has no handler of are overdue and wait untouched: {Names}. Deploy the version that "
+                + "handles them, switch its module on, or list a renamed queue's former name in its Aliases.", unconsumed);
+    }
+
+    /// <summary>Lets messages wait that are blocked although none is before them, and counts them.</summary>
+    public async Task<int> FreeBlockedAsync() {
+        await using var scope = scopes.CreateAsyncScope();
+        return await MessageOrder.FreeBlockedAsync(SessionOf(scope), sql, tables, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>The one of <paramref name="queues"/> whose message is due first, or <see langword="null"/>.</summary>
+    public async Task<string?> FirstDueAsync(IReadOnlyList<string> queues, IReadOnlyCollection<string> roles, CancellationToken ct) {
+        var now = time.GetUtcNow();
+        await using var scope = scopes.CreateAsyncScope();
+        return await SessionOf(scope).QueryValueOrDefaultAsync<string?>(
+                $"""
+                 SELECT m.queue FROM {tables.M} m
+                 WHERE m.queue {sql.In(queues)} AND m.state = 'waiting' AND m.due_on_utc <= {now} AND m.name {sql.In(_names)}{RoleIsHeld(roles)}
+                 ORDER BY m.due_on_utc, m.id LIMIT 1
+                 """, ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>The waiting messages by queue, for the metrics.</summary>
+    public async Task<List<StateCount>> CountWaitingAsync(CancellationToken ct) {
+        await using var scope = scopes.CreateAsyncScope();
+        return await SessionOf(scope).QueryAsync<StateCount>(
+                $"SELECT queue, state, count(*) AS messages, NULL AS oldest_due FROM {tables.M} WHERE state = 'waiting' GROUP BY queue, state", ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// As when the process is gone, for tests of the takeover: the lease ends by itself, and no message ends here any more.
+    /// </summary>
+    public void Crash() {
+        _crashed = true;
+        _ended.Cancel();
+    }
+
+    /// <summary>Ends the lease once no message runs any more.</summary>
+    public async Task UnregisterAsync() {
+        await _ended.CancelAsync().ConfigureAwait(false);
+        await Task.WhenAll(_renewing, _tending).ConfigureAwait(false);
+        if (_lease is not { } lease) return;
+
+        await using var scope = scopes.CreateAsyncScope();
+        await SessionOf(scope).ExecuteAsync(
+                $"""
+                 DELETE FROM {tables.W} WHERE id = {lease.Id}
+                   AND NOT EXISTS (SELECT 1 FROM {tables.M} WHERE worker_id = {lease.Id} AND state = 'running')
+                 """, CancellationToken.None)
+            .ConfigureAwait(false);
+        _lease = null;
+    }
+}
+
+/// <summary>The messages of a run belong to another worker: the handler's transaction rolls back.</summary>
+internal sealed class MessagesTakenOverException() : Exception("The messages belong to another worker.");

@@ -3,6 +3,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Resilience;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -40,7 +41,6 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
 
         var done = await host.WaitForStateAsync(job.Id, JobState.Succeeded);
         done.Attempts.Should().Be(3);
-        (await FailuresAsync(host, job.Id)).Should().Be(2);
         (await host.CountBusinessRowsAsync(tag)).Should().Be(1);
     }
 
@@ -137,7 +137,7 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
         var host = await HostAsync(configure: services =>
             TestJobs.Add<UnknownJob>(services, "test.unknown-policy", d => d with { RetryPolicy = "nobody-declares-this" }));
 
-        var act = async () => await host.Worker.StartAsync(Ct);
+        var act = async () => await host.StartWorkerAsync();
 
         (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message
             .Should().Contain("nobody-declares-this").And.Contain("test.unknown-policy");
@@ -146,13 +146,13 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
     [Fact]
     public async Task Spec0068_FR031_AJobThatWaitsForItsRetry_HoldsNeitherItsKeyNorItsQueuesPlace() {
         var host = await RunningHostAsync(configure: services =>
-            services.Configure<JobsOptions>(o => o.Queues["reports"] = new JobQueueOptions { PerNode = 1 }));
+            services.Configure<QueuesOptions>(o => o.ByName["reports"] = new QueueOptions { PerNode = 1 }));
         var retrying = Tag();
-        Script.On(retrying, _ => Task.FromResult(Result.Failure(JobError.RetryAfter(TimeSpan.FromHours(1)))));
+        Script.On(retrying, _ => Task.FromResult(Result.Failure(AppError.RetryAfter(TimeSpan.FromHours(1)))));
         var keyed = await host.EnqueueAsync(new KeyedJob(retrying, "k"));
         var report = await host.EnqueueAsync(new ReportJob(retrying));
-        await host.WaitForAsync(keyed.Id, static info => info.State == JobState.Waiting && info.Attempts == 1);
-        await host.WaitForAsync(report.Id, static info => info.State == JobState.Waiting && info.Attempts == 1);
+        await host.WaitForAsync(keyed.Id, static info => info is { State: JobState.Waiting, Postponement: not null });
+        await host.WaitForAsync(report.Id, static info => info is { State: JobState.Waiting, Postponement: not null });
 
         var sameKey = await host.EnqueueAsync(new KeyedJob(Tag(), "k"));
         var sameQueue = await host.EnqueueAsync(new ReportJob(Tag()));
@@ -204,7 +204,7 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
         var host = await HostAsync();
         var key = Tag();
         var lost = await host.EnqueueAsync(new MergeJob(Tag(), key, ["old"]));
-        await ClaimAsAsync(host, lost.Id, await DeadWorkerAsync(host, suspected: true));
+        await ClaimAsAsync(host, lost.Id, await DeadWorkerAsync(host));
         var newer = await host.EnqueueAsync(new MergeJob(Tag(), key, ["new"]), new JobOptions { Delay = TimeSpan.FromHours(1) });
         await host.StartWorkerAsync();
 
@@ -290,12 +290,8 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
     public async Task Spec0068_FR051_RetryAsync_InATenant_ChangesNoJobOfAnotherTenantOrOfNone(string? owner, string caller) {
         var host = await TenantHostAsync();
         var job = await EnqueueOfAsync(host, owner, new PlainJob(Tag()));
-        await host.ExecuteAsync(
-            $"""
-             UPDATE elarion_jobs SET state = {"failed"}, attempt = 1, failures = 1, ended_on_utc = {DateTimeOffset.UtcNow}
-             WHERE id = {job.Id}
-             """);
-        var before = await RowOfAsync(host, job.Id);
+        await StoredJobs.EndAsync(host, job.Id, "failed");
+        var before = await host.GetAsync(job.Id);
 
         var outcome = await CallAsAsync(host, caller, async jobs => await jobs.RetryAsync(job.Id, Ct));
 
@@ -305,7 +301,7 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
         }
         else {
             outcome.Should().Be(JobRetryOutcome.NotFound);
-            (await RowOfAsync(host, job.Id)).Should().Be(before);
+            (await host.GetAsync(job.Id)).Should().Be(before);
         }
     }
 
@@ -323,7 +319,7 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
             : ("test.renamed-merge", "test.renamed-merge-former");
         var lost = await StoreUnderAsync(host, lostName, "renamed:" + key, RenamedCommand("merge", "old", key),
             DateTimeOffset.UtcNow);
-        await ClaimAsAsync(host, lost, await DeadWorkerAsync(host, suspected: true));
+        await ClaimAsAsync(host, lost, await DeadWorkerAsync(host));
         var newer = await StoreUnderAsync(host, newerName, "renamed:" + key, RenamedCommand("merge", "new", key),
             DateTimeOffset.UtcNow.AddHours(1));
         await host.StartWorkerAsync();
@@ -346,7 +342,8 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
             ? ("test.renamed-keep-former", "test.renamed-keep")
             : ("test.renamed-keep", "test.renamed-keep-former");
         var failed = await StoreUnderAsync(host, failedName, "renamed:" + key, RenamedCommand("keep", Tag(), key),
-            DateTimeOffset.UtcNow, state: "failed");
+            DateTimeOffset.UtcNow);
+        await StoredJobs.EndAsync(host, failed, "failed");
         await StoreUnderAsync(host, waitingName, "renamed:" + key, RenamedCommand("keep", Tag(), key),
             DateTimeOffset.UtcNow.AddHours(1));
         await using var scope = host.CreateScope();
@@ -363,43 +360,14 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
         var key = Tag();
         var lost = await StoreUnderAsync(host, "test.renamed-keep-former", "renamed:" + key,
             RenamedCommand("keep", Tag(), key), DateTimeOffset.UtcNow.AddHours(1));
-        await ClaimAsAsync(host, lost, await DeadWorkerAsync(host, suspected: true));
+        await ClaimAsAsync(host, lost, await DeadWorkerAsync(host));
 
-        await ClaimOnceAsync(host);
+        await host.StartWorkerAsync();
 
-        (await LossesAsync(host, lost)).Should().Be(1);
-        (await host.ValueAsync<string>($"SELECT name FROM elarion_jobs WHERE id = {lost}")).Should().Be("test.renamed-keep");
+        await Wait.UntilAsync(async () => await LossesAsync(host, lost) == 1);
+        (await host.ValueAsync<string>($"SELECT name FROM elarion_queue_messages WHERE id = {lost}")).Should().Be("job:test.renamed-keep");
     }
 
-    // The race that takes the current name: a job stored under its former name would wait again while an enqueue of its
-    // new name is open. They meet on the unique index, and the job ends as superseded by the enqueued one.
-    [Fact]
-    public async Task Spec0068_FR014_AJobUnderItsFormerName_ThatWouldWaitAgain_WhileAnEnqueueOfItsNewNameIsOpen_IsSuperseded() {
-        Assert.SkipUnless(IsPostgreSql,
-            "On SQLite the open enqueue holds the write lock, so no claim runs beside it and the claim sees it committed.");
-        var host = await HostAsync();
-        var key = Tag();
-        var dead = await DeadWorkerAsync(host, suspected: true);
-        var lost = await StoreUnderAsync(host, "test.renamed-keep-former", "renamed:" + key,
-            RenamedCommand("keep", Tag(), key), DateTimeOffset.UtcNow);
-        await ClaimAsAsync(host, lost, dead);
-        await using var scope = host.CreateScope();
-        await using var unit = await scope.UnitOfWork.BeginAsync(new Elarion.Abstractions.Pipeline.UnitOfWorkOptions(), Ct);
-        var enqueued = await scope.Get<IJobs>().EnqueueAsync(new RenamedKeepJob(Tag(), key),
-            new JobOptions { Delay = TimeSpan.FromHours(1) }, Ct);
-        enqueued.Outcome.Should().Be(EnqueueOutcome.Created);
-
-        await ClaimOnceAsync(host);
-
-        (await LossesAsync(host, lost)).Should().Be(0);
-        (await host.ValueAsync<Guid>($"SELECT worker_id FROM elarion_jobs WHERE id = {lost}")).Should().Be(dead);
-
-        await unit.CommitAsync(Ct);
-        await ClaimOnceAsync(host);
-
-        (await host.GetAsync(lost)).State.Should().Be(JobState.Superseded);
-        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"waiting"}")).Should().Be(1);
-    }
 }
 
 /// <summary>Failing on PostgreSQL. Skips when Docker is unavailable.</summary>

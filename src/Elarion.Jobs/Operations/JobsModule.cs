@@ -10,7 +10,7 @@ namespace Elarion.Jobs.Operations;
 
 /// <summary>
 /// The Jobs module (spec 0082): the operations an operator, a script, a page and an agent's MCP client call to look at
-/// and operate the application's durable jobs, queues and schedules. A host that references <c>Elarion.Jobs</c> and names a SQL
+/// and operate the application's durable jobs, queues, schedules and dead messages. A host that references <c>Elarion.Jobs</c> and names a SQL
 /// database composes it; each operation requires the permission of its own name, which no role holds until the host
 /// grants it, alone or through the sets <c>jobs:read</c> and <c>jobs:operate</c>
 /// (<c>ElarionPermissionSets.Jobs.Read</c>, <c>ElarionPermissionSets.Jobs.Operate</c>).
@@ -57,26 +57,29 @@ namespace Elarion.Jobs.Operations;
 [DeclarePermission("workflows.runs", "acceptChange")]
 [DeclarePermission("workflows.runs", "signal")]
 [PermissionSet("read", "Look at jobs",
-    Description = "List the jobs, the queues, the schedules and the workflow runs, read one job with its stored command, "
-                  + "and read one run with its steps. Changes nothing.",
+    Description = "List the jobs, the queues, the schedules, the dead messages and the workflow runs, read one job with its "
+                  + "stored command, one dead message with its body, and one run with its steps. Changes nothing.",
     Permissions = [
-        JobsModule.List, JobsModule.Get, JobsModule.ListQueues, JobsModule.ListSchedules, JobsModule.ListRuns,
-        JobsModule.GetRun
+        JobsModule.List, JobsModule.Get, JobsModule.ListQueues, JobsModule.ListSchedules, JobsModule.ListDeadMessages,
+        JobsModule.GetDeadMessage, JobsModule.ListRuns, JobsModule.GetRun
     ])]
 [PermissionSet("operate", "Operate jobs",
-    Description = "Look at the jobs, the queues, the schedules and the workflow runs, retry and cancel jobs one at a time "
-                  + "or by a filter, pause and resume queues, pause, resume and run schedules, and cancel, signal and "
-                  + "repair workflow runs.",
+    Description = "Look at the jobs, the queues, the schedules, the dead messages and the workflow runs, retry and cancel "
+                  + "jobs one at a time or by a filter, pause and resume queues, pause, resume and run schedules, send dead "
+                  + "messages again or remove them, and cancel, signal and repair workflow runs.",
     Permissions = [
         JobsModule.List, JobsModule.Get, JobsModule.Retry, JobsModule.Cancel, JobsModule.RetryMany,
         JobsModule.CancelMany, JobsModule.ListQueues, JobsModule.PauseQueue, JobsModule.ResumeQueue,
         JobsModule.ListSchedules, JobsModule.PauseSchedule, JobsModule.ResumeSchedule, JobsModule.RunScheduleNow,
+        JobsModule.ListDeadMessages, JobsModule.GetDeadMessage, JobsModule.RetryDeadMessage, JobsModule.RemoveDeadMessage,
+        JobsModule.RetryManyDeadMessages,
         JobsModule.ListRuns, JobsModule.GetRun, JobsModule.CancelRun, JobsModule.RetryRunFrom, JobsModule.AcceptRunChange,
         JobsModule.SignalRun
     ])]
 public static partial class JobsModule {
     /// <summary>
-    /// The most jobs one call of <c>jobs.retryMany</c> or <c>jobs.cancelMany</c> changes: 1,000. The answer says whether
+    /// The most jobs one call of <c>jobs.retryMany</c> or <c>jobs.cancelMany</c>, and the most messages one of
+    /// <c>jobs.deadMessages.retryMany</c>, changes: 1,000. The answer says whether
     /// more match; the caller calls again, with the answer's <see cref="RetriedJobs.Next"/> or
     /// <see cref="CancelledJobs.Next"/> to go on after the jobs it looked at.
     /// </summary>
@@ -125,6 +128,24 @@ public static partial class JobsModule {
     public const string RunScheduleNow = "jobs.schedules.runNow";
 
     /// <summary>
+    /// The operation <c>jobs.deadMessages.list</c>, and its permission: the messages of the queues that are no job's and failed
+    /// for good (spec 0122).
+    /// </summary>
+    public const string ListDeadMessages = "jobs.deadMessages.list";
+
+    /// <summary>The operation <c>jobs.deadMessages.get</c>, and its permission: one dead message with its body.</summary>
+    public const string GetDeadMessage = "jobs.deadMessages.get";
+
+    /// <summary>The operation <c>jobs.deadMessages.retry</c>, and its permission.</summary>
+    public const string RetryDeadMessage = "jobs.deadMessages.retry";
+
+    /// <summary>The operation <c>jobs.deadMessages.remove</c>, and its permission.</summary>
+    public const string RemoveDeadMessage = "jobs.deadMessages.remove";
+
+    /// <summary>The operation <c>jobs.deadMessages.retryMany</c>, and its permission.</summary>
+    public const string RetryManyDeadMessages = "jobs.deadMessages.retryMany";
+
+    /// <summary>
     /// The operation <c>workflows.runs.list</c> and its permission: the workflow runs, a page at a time (spec 0083,
     /// FR-042). The operations on runs exist on a host that references <c>Elarion.Workflows</c>, which carries them as a
     /// part of this module; their permissions are declared here, so the module's sets hold them.
@@ -161,6 +182,9 @@ public static partial class JobsModule {
 public static class JobsErrors {
     /// <summary>No job has the id, or, called in a tenant, the job is one of another tenant or of none.</summary>
     public const string NotFound = "jobs.not_found";
+
+    /// <summary>No dead message has the id: it is not dead, belongs to a job, or is none the caller sees.</summary>
+    public const string DeadMessageNotFound = "jobs.dead_message_not_found";
 
     /// <summary>A change by filter names no part of the filter: it would change every job of the store.</summary>
     public const string EmptyFilter = "jobs.empty_filter";

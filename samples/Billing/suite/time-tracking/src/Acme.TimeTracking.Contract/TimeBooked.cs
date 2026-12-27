@@ -3,9 +3,8 @@ using Elarion.Abstractions.Messaging;
 namespace Acme.TimeTracking.Contract;
 
 /// <summary>
-/// Announced when time is booked: an integration event, recorded with the booking and delivered after it commits,
-/// through the outbox. Other modules react to it without calling the module; delivery is at least once, so a consumer
-/// keys its work on <paramref name="EntryId"/>.
+/// Announced when time is booked: an integration event, recorded with the booking and delivered after it commits.
+/// Other modules react to it without calling the module; delivery is at least once, so a consumer keys its work on <paramref name="EntryId"/>.
 /// </summary>
 /// <param name="EntryId">The booked entry.</param>
 /// <param name="Person">Who booked it, the caller's user id.</param>

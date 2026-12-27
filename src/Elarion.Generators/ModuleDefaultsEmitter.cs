@@ -43,6 +43,7 @@ internal static class ModuleDefaultsEmitter {
     public const string AddNodeTimersMethod = "AddNodeTimers";
     public const string AddWorkflowsMethod = "AddWorkflows";
     public const string AddDurableObjectsMethod = "AddDurableObjects";
+    public const string AddJournalsMethod = "AddJournals";
     public const string AddDeviceKindsMethod = "AddDeviceKinds";
     public const string AddDeviceCommandsMethod = "AddDeviceCommands";
     public const string AddClientCallsMethod = "AddClientCalls";
@@ -75,6 +76,7 @@ internal static class ModuleDefaultsEmitter {
         AddNodeTimersMethod,
         AddWorkflowsMethod,
         AddDurableObjectsMethod,
+        AddJournalsMethod,
         AddDeviceKindsMethod,
         AddDeviceCommandsMethod,
         AddClientCallsMethod

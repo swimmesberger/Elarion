@@ -18,8 +18,8 @@ namespace Elarion.Messaging.InMemory;
 /// <remarks>
 /// This is the in-memory delivery tier. It is best-effort: events flushed but not yet delivered
 /// when the process exits are lost. A consumer failure is logged and isolated so it neither fails
-/// the originating command nor blocks other consumers; the in-memory tier does not retry. Use the
-/// EF Core transactional outbox for at-least-once guarantees.
+/// the originating command nor blocks other consumers; the in-memory tier does not retry. Use
+/// <c>Elarion.Messaging.Journals</c> for durable delivery.
 /// </remarks>
 internal sealed class EventDispatchPump : BackgroundService {
     // Ambient state (ADR-0247): whether a publish comes from the flow that reads this pump's channel, which must not wait
@@ -179,7 +179,7 @@ internal sealed class EventDispatchPump : BackgroundService {
     private void LogDropped(EventEnvelope envelope, string when, string reason) {
         _logger.LogError(
             "Dropped integration event '{Event}' {When}: {Reason} (capacity {Capacity}). Increase "
-            + "EventBus:DeliveryChannelCapacity, or use the transactional outbox for durable delivery.",
+            + "EventBus:DeliveryChannelCapacity, or reference Elarion.Jobs for durable delivery.",
             envelope.EventType,
             when,
             reason,
@@ -233,7 +233,7 @@ internal sealed class EventDispatchPump : BackgroundService {
         await using var scope = _scopeFactory.CreateAsyncScope();
 
         // Enter the publisher's tenant, so a consumer reads and writes where the event was published (under a store
-        // per tenant, the tenant's store), as the outbox's delivery does (ADR-0166).
+        // per tenant, the tenant's store), as a durable delivery does (ADR-0166).
         using var tenant = envelope.TenantId is { } tenantId
             ? scope.ServiceProvider.GetService<ITenantContext>()?.Scope(tenantId)
             : null;

@@ -5,9 +5,9 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.DurableObjects;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
 using Elarion.AmbientTenant;
-using Elarion.Jobs;
 using Elarion.Pipeline;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,7 +17,7 @@ namespace Elarion.DurableObjects;
 /// <summary>
 /// The durable objects of one scope (spec 0074, plan "A turn"): hands out the handles, and runs each call of a handle as a
 /// turn, with the object's row locked, its state loaded, the method called on a new instance, and its changes saved or
-/// undone; runs a due alarm as a turn of the alarm's job.
+/// undone; runs a due alarm as a turn of the alarm's message.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -40,7 +40,7 @@ internal sealed class DurableObjectRuntime(
     DurableObjectCatalog catalog,
     DurableObjectGate gate,
     ISqlSession session,
-    ISqlDatabase database,
+    IQueueStore queue,
     IUnitOfWork unitOfWork,
     IElarionJsonSerialization json,
     TimeProvider time) : IDurableObjects, IDurableObjectCalls {
@@ -98,22 +98,22 @@ internal sealed class DurableObjectRuntime(
     }
 
     /// <summary>
-    /// Runs the due alarm of the object of <paramref name="command"/> (plan, "The alarm"), in the scope of its job's run:
-    /// locks the object, ends when no alarm is set, enqueues the job again for an alarm that was moved to a later time,
-    /// and otherwise empties the alarm and calls <see cref="IDurableAlarm.OnAlarmAsync"/> as a turn; the job is marked
-    /// done in the turn's transaction, so the alarm runs once (FR-024 to FR-026).
+    /// Runs the due alarm of the object of <paramref name="alarm"/> (plan, "The alarm"), in the scope of its message's
+    /// run: locks the object, ends when no alarm is set, sends the message again for an alarm that was moved to a later
+    /// time, and otherwise empties the alarm and calls <see cref="IDurableAlarm.OnAlarmAsync"/> as a turn; the message ends
+    /// in the turn's transaction, so the alarm runs once (FR-024 to FR-026).
     /// </summary>
     public async ValueTask<AppError?> RunAlarmAsync<TKey, TState>(DurableObjectDescriptor<TKey, TState> descriptor,
-        DurableAlarmCommand command, CancellationToken ct) where TKey : notnull where TState : class {
+        DurableAlarm alarm, CancellationToken ct) where TKey : notnull where TState : class {
         var tenant = TenantLabel.Read(services) ?? "";
-        if (!string.Equals(tenant, command.Tenant, StringComparison.Ordinal))
+        if (!string.Equals(tenant, alarm.Tenant, StringComparison.Ordinal))
             return AppError.Internal(
                 $"The alarm of the durable object '{descriptor.Name}' runs in the tenant '{tenant}', but belongs to "
-                + $"'{command.Tenant}'.", "durable_object.alarm_tenant");
+                + $"'{alarm.Tenant}'.", "durable_object.alarm_tenant");
 
-        var id = new DurableObjectId(tenant, descriptor.Name, command.Key);
-        var key = DurableObjectKeys.Parse<TKey>(command.Key);
-        var job = services.GetRequiredService<JobRun>();
+        var id = new DurableObjectId(tenant, descriptor.Name, alarm.Key);
+        var key = DurableObjectKeys.Parse<TKey>(alarm.Key);
+        var message = services.GetRequiredService<IMessageContext>();
         var activity = DurableObjectTelemetry.StartCall(descriptor.Name, DurableObjectTelemetry.AlarmMethod);
         var outcome = DurableObjectTelemetry.Error;
         string? error = null;
@@ -128,18 +128,17 @@ internal sealed class DurableObjectRuntime(
                         new UnitOfWorkOptions { IsolationLevel = IsolationLevel.ReadCommitted, LockTimeout = Options.LockTimeout },
                         ct)
                     .ConfigureAwait(false);
-                job.StartTransactionRun();
                 var row = await DurableObjectStore.LockExistingAsync(session, id, ct).ConfigureAwait(false);
                 DurableObjectTelemetry.EndWait(waitStarted, descriptor.Name);
                 if (row?.AlarmOnUtc is { } at && at > time.GetUtcNow()) {
-                    // Moved to a later time: the job waits for it again, so the alarm does not run for the old one (FR-025).
-                    await EnsureAlarmAsync(descriptor, id, at, resetAttempts: false, ct).ConfigureAwait(false);
+                    // Moved to a later time: a message waits for it again, so the alarm does not run for the old one (FR-025).
+                    await EnsureAlarmAsync(descriptor, id, at, ct).ConfigureAwait(false);
                     row = null;
                 }
 
                 if (row?.AlarmOnUtc is null) {
-                    // Cleared, moved, or the object is gone: nothing runs, and the job is done.
-                    await job.CompleteAsync(CancellationToken.None).ConfigureAwait(false);
+                    // Cleared, moved, or the object is gone: nothing runs, and the message is done.
+                    await message.CompleteAsync(CancellationToken.None).ConfigureAwait(false);
                     await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                     outcome = DurableObjectTelemetry.Succeeded;
                     return null;
@@ -168,7 +167,7 @@ internal sealed class DurableObjectRuntime(
 
                 await SaveAsync(descriptor, id, row, inserted: false, baselineAlarm: null, context, info, ct)
                     .ConfigureAwait(false);
-                await job.CompleteAsync(CancellationToken.None).ConfigureAwait(false);
+                await message.CompleteAsync(CancellationToken.None).ConfigureAwait(false);
                 await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 outcome = DurableObjectTelemetry.Succeeded;
                 return null;
@@ -191,7 +190,7 @@ internal sealed class DurableObjectRuntime(
     }
 
     // FR-005: the object belongs to the caller's tenant. Under a store per tenant a call outside a tenant has no store to
-    // find it in, as a job's enqueue has none.
+    // find it in, as a message has none.
     private string TenantOf(DurableObjectDescriptor descriptor) {
         var label = TenantLabel.Read(services);
         if (label is null && services.GetService(typeof(IStoreLoop)) is not null)
@@ -215,7 +214,7 @@ internal sealed class DurableObjectRuntime(
         }
     }
 
-    // FR-013: one plain select, no wait, no lock, no transaction of its own.
+    // FR-013: a plain select, no wait, no lock, no transaction of its own, and one more for an object with an alarm.
     private async ValueTask<TResult> ReadAsync<TKey, TState, TArgs, TResult>(Call<TKey, TState, TArgs, TResult> call,
         CancellationToken ct) where TKey : notnull where TState : class {
         var descriptor = call.Descriptor;
@@ -225,12 +224,11 @@ internal sealed class DurableObjectRuntime(
         var previous = _running;
         _running = new RunningCall(call.Id, previous);
         try {
-            var row = await DurableObjectStore.ReadAsync(session, call.Id,
-                    DurableObjectCatalog.AlarmJobName(descriptor.Name), ct)
-                .ConfigureAwait(false);
+            var row = await DurableObjectStore.ReadAsync(session, call.Id, ct).ConfigureAwait(false);
+            var alarm = await LiveAlarmAsync(descriptor, call.Id, row, ct).ConfigureAwait(false);
             var info = descriptor.StateJson(json.Options);
             var state = DurableObjectState.Read(row?.State, info, call.Id.Name, call.Id.Key);
-            var context = new DurableObjectContext<TKey, TState>(descriptor, call.Key, state, row?.AlarmOnUtc,
+            var context = new DurableObjectContext<TKey, TState>(descriptor, call.Key, state, alarm,
                 call.Method.Name);
             TResult result;
             try {
@@ -394,14 +392,11 @@ internal sealed class DurableObjectRuntime(
         var (row, inserted) = await DurableObjectStore.LockAsync(session, call.Id, time.GetUtcNow(), ct)
             .ConfigureAwait(false);
         DurableObjectTelemetry.EndWait(waitStarted, descriptor.Name);
-        var alarmLive = row.AlarmOnUtc is not null
-                        && await DurableObjectStore.AlarmLiveAsync(session, call.Id,
-                                DurableObjectCatalog.AlarmJobName(descriptor.Name), ct)
-                            .ConfigureAwait(false);
+        // Asked after the lock, so it sees the message a call that held the object before committed.
+        var alarm = await LiveAlarmAsync(descriptor, call.Id, row, ct).ConfigureAwait(false);
         var info = descriptor.StateJson(json.Options);
         var state = DurableObjectState.Read(row.State, info, call.Id.Name, call.Id.Key);
-        var context = new DurableObjectContext<TKey, TState>(descriptor, call.Key, state,
-            alarmLive ? row.AlarmOnUtc : null, null);
+        var context = new DurableObjectContext<TKey, TState>(descriptor, call.Key, state, alarm, null);
         TResult result;
         try {
             // FR-015: a new instance per call, from the caller's scope; the module was entered by the caller of this turn.
@@ -419,15 +414,15 @@ internal sealed class DurableObjectRuntime(
     }
 
     // Plan, step 5: delete the row when the state and the alarm are empty (FR-018); otherwise write it when its text or its
-    // alarm changed, with the unknown members of the loaded state (FR-019), and make the alarm's job wait for a set alarm.
+    // alarm changed, with the unknown members of the loaded state (FR-019), and make a message wait for a set alarm.
     // baselineAlarm: the alarm the row keeps unless the method changed it; an alarm's own run empties it.
     private async Task SaveAsync<TKey, TState>(DurableObjectDescriptor<TKey, TState> descriptor, DurableObjectId id,
         DurableObjectRow row, bool inserted, DateTimeOffset? baselineAlarm,
         DurableObjectContext<TKey, TState> context, JsonTypeInfo<TState> info, CancellationToken ct)
         where TKey : notnull where TState : class {
         var alarm = context.AlarmChanged ? context.FinalAlarm : baselineAlarm;
-        // The stored time is kept whatever its job's fate: AlarmAt answers nothing for an alarm whose job failed for good
-        // or was cancelled (FR-023), but an operator's retry of that job must still find the time and run it (FR-026).
+        // The stored time is kept whatever became of its message: AlarmAt answers nothing for an alarm whose message is dead
+        // or was cancelled (FR-023), but one an operator sends again must still find the time and run it (FR-026).
         // Only Clear() or ClearAlarm() empty the column, and only then does an object without state go.
         if (context.FinalState is null && alarm is null) {
             // The row is locked: the object's, or the one this call inserted.
@@ -440,36 +435,37 @@ internal sealed class DurableObjectRuntime(
             await DurableObjectStore.SaveAsync(session, id, text, alarm, time.GetUtcNow(), ct).ConfigureAwait(false);
 
         if (context.AlarmSet && alarm is { } at)
-            await EnsureAlarmAsync(descriptor, id, at, resetAttempts: true, ct).ConfigureAwait(false);
+            await EnsureAlarmAsync(descriptor, id, at, ct).ConfigureAwait(false);
     }
 
-    // Plan, "The alarm": the one job of the object waits for the alarm. A waiting job is moved to the earlier of its time
-    // and the alarm's; a set alarm also gives a job that waits for a retry its attempts back (FR-026). Without a waiting
-    // job, one is inserted. A job that runs, or that failed for good or was cancelled, is not touched.
-    // The update writes only when it changes the job (ADR-0231, point 4): a countdown moved later on every event finds its
-    // job waiting early enough and leaves the row as it is. RETURNING then gives no row: a job already waits, so there is
-    // nothing to announce and no worker to wake.
-    private async Task EnsureAlarmAsync(DurableObjectDescriptor descriptor, DurableObjectId id, DateTimeOffset at,
-        bool resetAttempts, CancellationToken ct) {
-        var job = catalog.AlarmJob(descriptor);
-        var row = SqlJobs.NewRow(job, new DurableAlarmCommand(id.Tenant, id.Key), json.Options, time.GetUtcNow(), at,
-            enqueuedBy: null, tenantId: TenantLabel.Read(services));
-        await using var store = JobStores.Open(services, session, database, ownStore: false, refuseIn: job);
-        var update = resetAttempts ? DurableAlarmStatements.MoveAndReset : DurableAlarmStatements.Move;
-        var jobId = await store.Session.QueryValueOrDefaultAsync<Guid?>(
-                $"""
-                 {store.Tables.Insert(row)}
-                 {JobStatements.SingleWaitingConflict}
-                 DO UPDATE SET {update}
-                 RETURNING id
-                 """,
-                ct)
-            .ConfigureAwait(false);
-        if (jobId is not { } changed) return;
+    // FR-023: the alarm's time while its message waits or runs; none once it is dead or was cancelled.
+    private async ValueTask<DateTimeOffset?> LiveAlarmAsync(DurableObjectDescriptor descriptor, DurableObjectId id,
+        DurableObjectRow? row, CancellationToken ct) {
+        if (row?.AlarmOnUtc is not { } at) return null;
 
-        // Inserted, or a waiting job moved earlier or given its attempts back: wake the worker for it.
-        SqlJobs.EnqueuedAfterCommit(store.Session, store.Services, store.Key, row.Queue, at);
-        if (changed == row.Id) JobChangeFeed.AfterCommit(store.Session, store.Services, JobChange.Of(row, store.Key));
+        var messages = await queue.FindAsync(DurableObjectCatalog.AlarmName(descriptor.Name), id.AlarmKey, ct)
+            .ConfigureAwait(false);
+        return messages.Any(static message => message.State != MessageState.Dead) ? at : null;
+    }
+
+    // Plan, "The alarm": one message of the object waits for the alarm. One that runs or is dead is not touched. One that
+    // waits early enough is left as it is (ADR-0231, point 4), so a countdown moved later on every event writes nothing: its
+    // run finds the later time and sends the message again. The object is locked, so no other call decides at the same time,
+    // and a run that starts meanwhile waits for the object and compares the time then.
+    private async Task EnsureAlarmAsync(DurableObjectDescriptor descriptor, DurableObjectId id, DateTimeOffset at,
+        CancellationToken ct) {
+        var name = DurableObjectCatalog.AlarmOf(descriptor);
+        var messages = await queue.FindAsync(name, id.AlarmKey, ct).ConfigureAwait(false);
+        if (messages.FirstOrDefault(static message => message.State == MessageState.Waiting) is { Error: null } waiting
+            && waiting.DueAt <= at)
+            return;
+
+        // In the place of one that waits for a retry or for later: a set alarm is a new alarm, with fresh attempts (FR-026).
+        await queue.EnqueueAsync(new StoredMessage {
+                Id = Guid.CreateVersion7(), Name = name, Key = id.AlarmKey, Body = new DurableAlarm(id.Tenant, id.Key).Write(),
+                DueAt = at, OneWaiting = OneWaiting.Replace
+            }, ct)
+            .ConfigureAwait(false);
     }
 
     private bool IsLocked(Exception exception) {
@@ -532,23 +528,4 @@ internal sealed class DurableObjectRuntime(
             return descriptor.CreateHandle(runtime, converted);
         }
     }
-}
-
-/// <summary>
-/// The updates of an alarm's job that waits, when its object's alarm is set or its own run enqueues it again. Each carries
-/// the WHERE that keeps it from writing a new row version when it would change nothing (ADR-0231, point 4).
-/// </summary>
-internal static class DurableAlarmStatements {
-    /// <summary>The earlier time of the two, written only when the alarm's is earlier.</summary>
-    public static readonly SqlStatement Move = SqlStatement.Verbatim(
-        "due_on_utc = excluded.due_on_utc WHERE excluded.due_on_utc < elarion_jobs.due_on_utc");
-
-    /// <summary>
-    /// The earlier time of the two, and fresh attempts: a set alarm is a new alarm (FR-026). Written only when the alarm's
-    /// time is earlier or the job waits for a retry.
-    /// </summary>
-    public static readonly SqlStatement MoveAndReset = SqlStatement.Verbatim(
-        "due_on_utc = LEAST(elarion_jobs.due_on_utc, excluded.due_on_utc), failures = 0, losses = 0, error = NULL "
-        + "WHERE excluded.due_on_utc < elarion_jobs.due_on_utc OR elarion_jobs.failures > 0 OR elarion_jobs.losses > 0 "
-        + "OR elarion_jobs.error IS NOT NULL");
 }

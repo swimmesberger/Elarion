@@ -210,6 +210,498 @@
         ]
       }
     },
+    "jobs.deadMessages.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The message\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "queue": {
+                "type": "string"
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "attempts": {
+                "type": "integer"
+              },
+              "enqueuedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "startedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "error": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "Validation",
+                      "NotFound",
+                      "Conflict",
+                      "Forbidden",
+                      "BusinessRule",
+                      "Internal",
+                      "Unauthorized",
+                      "DecisionRequired"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "data": true
+                },
+                "required": [
+                  "kind",
+                  "message",
+                  "code"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "queue",
+              "attempts",
+              "enqueuedAt"
+            ]
+          },
+          "body": true
+        },
+        "required": [
+          "message",
+          "body"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.dead_message_not_found": {
+          "kind": "not_found"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.deadMessages.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "jobs.deadMessages.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The messages of one name, as the list shows it, such as event:orders.mail."
+              },
+              "queue": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The messages of one queue; events holds the deliveries of integration events."
+              }
+            },
+            "description": "Which messages; leave it out for every dead message."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The endCursor of the page before, to read the page after it."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The startCursor of the page after, to read the page before it."
+          },
+          "size": {
+            "type": "integer",
+            "description": "How many messages a page holds: 20 unless set, at most 100."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "queue": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "attempts": {
+                  "type": "integer"
+                },
+                "enqueuedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "startedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "error": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "Validation",
+                        "NotFound",
+                        "Conflict",
+                        "Forbidden",
+                        "BusinessRule",
+                        "Internal",
+                        "Unauthorized",
+                        "DecisionRequired"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "data": true
+                  },
+                  "required": [
+                    "kind",
+                    "message",
+                    "code"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "queue",
+                "attempts",
+                "enqueuedAt"
+              ]
+            }
+          },
+          "startCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasNext",
+          "hasPrevious"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.malformed_cursor": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.deadMessages.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "jobs.deadMessages.remove": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The message\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "enum": [
+              "Removed",
+              "NotDead"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.deadMessages.remove"
+        ]
+      }
+    },
+    "jobs.deadMessages.retry": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The message\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "enum": [
+              "Waiting",
+              "AnotherWaits",
+              "NotDead"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.deadMessages.retry"
+        ]
+      }
+    },
+    "jobs.deadMessages.retryMany": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The messages of one name, as the list shows it, such as event:orders.mail."
+              },
+              "queue": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The messages of one queue; events holds the deliveries of integration events."
+              }
+            },
+            "description": "Which messages, as jobs.deadMessages.list takes it; at least one part must be set."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The next of the call before, to go on after the messages it looked at."
+          },
+          "countOnly": {
+            "type": "boolean",
+            "description": "Only count the messages the call would look at, at most 1000, and change none."
+          }
+        },
+        "required": [
+          "filter"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "retried": {
+            "type": "integer"
+          },
+          "anotherWaits": {
+            "type": "integer"
+          },
+          "notDead": {
+            "type": "integer"
+          },
+          "matched": {
+            "type": "integer"
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "retried",
+          "anotherWaits",
+          "notDead",
+          "matched",
+          "more"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.empty_filter": {
+          "kind": "validation"
+        },
+        "jobs.malformed_cursor": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.deadMessages.retryMany"
+        ]
+      }
+    },
     "jobs.get": {
       "params": {
         "type": "object",
@@ -246,6 +738,12 @@
               "queue": {
                 "type": "string"
               },
+              "role": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "state": {
                 "enum": [
                   "Waiting",
@@ -267,6 +765,12 @@
               "dueAt": {
                 "type": "string",
                 "format": "date-time"
+              },
+              "blocked": {
+                "type": "boolean"
+              },
+              "holdsKey": {
+                "type": "boolean"
               },
               "startedAt": {
                 "type": [
@@ -401,7 +905,9 @@
               "state",
               "attempts",
               "enqueuedAt",
-              "dueAt"
+              "dueAt",
+              "blocked",
+              "holdsKey"
             ]
           },
           "command": true,
@@ -555,6 +1061,12 @@
                 "queue": {
                   "type": "string"
                 },
+                "role": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "state": {
                   "enum": [
                     "Waiting",
@@ -576,6 +1088,12 @@
                 "dueAt": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "blocked": {
+                  "type": "boolean"
+                },
+                "holdsKey": {
+                  "type": "boolean"
                 },
                 "startedAt": {
                   "type": [
@@ -710,7 +1228,9 @@
                 "state",
                 "attempts",
                 "enqueuedAt",
-                "dueAt"
+                "dueAt",
+                "blocked",
+                "holdsKey"
               ]
             }
           },
@@ -1704,6 +2224,828 @@
           "jobs.schedules.runNow"
         ]
       }
+    },
+    "workflows.runs.acceptChange": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The run\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reopened": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "from",
+          "deleted",
+          "reopened"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.not_found": {
+          "kind": "not_found"
+        },
+        "workflows.not_stalled": {
+          "kind": "conflict"
+        },
+        "workflows.run_advancing": {
+          "kind": "conflict"
+        },
+        "workflows.step_job_open": {
+          "kind": "conflict"
+        },
+        "workflows.step_undone": {
+          "kind": "conflict"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.acceptChange"
+        ]
+      }
+    },
+    "workflows.runs.cancel": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The run\u0027s id."
+          },
+          "undo": {
+            "type": "boolean",
+            "description": "Whether the run first runs the undos of its recorded steps, newest first."
+          }
+        },
+        "required": [
+          "id",
+          "undo"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "enum": [
+              "Cancelled",
+              "Undoing",
+              "StopRequested",
+              "AlreadyEnded",
+              "NotFound"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.cancel"
+        ]
+      }
+    },
+    "workflows.runs.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The run\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "workflow": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "Running",
+                  "Succeeded",
+                  "Failed",
+                  "Cancelled",
+                  "Stalled"
+                ]
+              },
+              "advances": {
+                "type": "integer"
+              },
+              "startedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "endedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "stalledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "undoIncomplete": {
+                "type": "boolean"
+              },
+              "waitsFor": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "Signal",
+                      "Delay",
+                      "Job"
+                    ]
+                  },
+                  "record": {
+                    "type": "string"
+                  },
+                  "signal": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "jobId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "until": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "record"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "workflow",
+              "key",
+              "state",
+              "advances",
+              "startedAt",
+              "undoIncomplete"
+            ]
+          },
+          "dueAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "input": true,
+          "error": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "Validation",
+                  "NotFound",
+                  "Conflict",
+                  "Forbidden",
+                  "BusinessRule",
+                  "Internal",
+                  "Unauthorized",
+                  "DecisionRequired"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string"
+              },
+              "data": true
+            },
+            "required": [
+              "kind",
+              "message",
+              "code"
+            ]
+          },
+          "stallReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cancelRequested": {
+            "type": "boolean"
+          },
+          "undoing": {
+            "type": "boolean"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "position": {
+                  "type": "integer"
+                },
+                "kind": {
+                  "enum": [
+                    "Step",
+                    "Signal",
+                    "Delay",
+                    "Undo"
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "Succeeded",
+                    "Failed",
+                    "Waiting",
+                    "TimedOut"
+                  ]
+                },
+                "stepId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "recordedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "until": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "answer": true,
+                "error": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "Validation",
+                        "NotFound",
+                        "Conflict",
+                        "Forbidden",
+                        "BusinessRule",
+                        "Internal",
+                        "Unauthorized",
+                        "DecisionRequired"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "data": true
+                  },
+                  "required": [
+                    "kind",
+                    "message",
+                    "code"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "position",
+                "kind",
+                "state",
+                "stepId",
+                "recordedAt"
+              ]
+            }
+          }
+        },
+        "required": [
+          "run",
+          "input",
+          "cancelRequested",
+          "undoing",
+          "steps"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.not_found": {
+          "kind": "not_found"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "workflows.runs.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "workflow": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The runs of one workflow, such as orders.fulfil."
+              },
+              "state": {
+                "enum": [
+                  "Running",
+                  "Succeeded",
+                  "Failed",
+                  "Cancelled",
+                  "Stalled",
+                  null
+                ],
+                "description": "The runs in one state: Running, Stalled, Succeeded, Failed or Cancelled."
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The runs of one key, as it was started with."
+              }
+            },
+            "description": "Which runs; leave it out for every run."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The endCursor of the page before, to read the page after it."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The startCursor of the page after, to read the page before it."
+          },
+          "size": {
+            "type": "integer",
+            "description": "How many runs a page holds: 20 unless set, at most 100."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "workflow": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "Running",
+                    "Succeeded",
+                    "Failed",
+                    "Cancelled",
+                    "Stalled"
+                  ]
+                },
+                "advances": {
+                  "type": "integer"
+                },
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "endedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "stalledAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "undoIncomplete": {
+                  "type": "boolean"
+                },
+                "waitsFor": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "Signal",
+                        "Delay",
+                        "Job"
+                      ]
+                    },
+                    "record": {
+                      "type": "string"
+                    },
+                    "signal": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "jobId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "until": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "record"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "workflow",
+                "key",
+                "state",
+                "advances",
+                "startedAt",
+                "undoIncomplete"
+              ]
+            }
+          },
+          "startCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasNext",
+          "hasPrevious"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.malformed_cursor": {
+          "kind": "validation"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "workflows.runs.retryFrom": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The run\u0027s id."
+          },
+          "step": {
+            "type": "string",
+            "description": "The name of the step to run again from, as workflows.runs.get shows it."
+          }
+        },
+        "required": [
+          "id",
+          "step"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reopened": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "from",
+          "deleted",
+          "reopened"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.newer_run": {
+          "kind": "conflict"
+        },
+        "workflows.not_found": {
+          "kind": "not_found"
+        },
+        "workflows.not_retryable": {
+          "kind": "conflict"
+        },
+        "workflows.run_advancing": {
+          "kind": "conflict"
+        },
+        "workflows.step_job_open": {
+          "kind": "conflict"
+        },
+        "workflows.step_not_found": {
+          "kind": "not_found"
+        },
+        "workflows.step_undone": {
+          "kind": "conflict"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.retryFrom"
+        ]
+      }
+    },
+    "workflows.runs.signal": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run\u0027s id; or leave it out and name the workflow and the key."
+          },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow, with the key: the signal goes to the latest run of the key."
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The run\u0027s key, with the workflow."
+          },
+          "signal": {
+            "type": "string",
+            "description": "The signal\u0027s name, as the workflow declares it, such as approval."
+          },
+          "value": true
+        },
+        "required": [
+          "signal",
+          "value"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "enum": [
+              "Accepted",
+              "NoSuchRun",
+              "Finished"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.invalid_request": {
+          "kind": "validation"
+        },
+        "workflows.not_found": {
+          "kind": "not_found"
+        },
+        "workflows.signal_not_found": {
+          "kind": "not_found"
+        },
+        "workflows.signal_unreadable": {
+          "kind": "validation"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.signal"
+        ]
+      }
     }
   },
   "capabilities": {
@@ -1722,6 +3064,31 @@
         "permission": "jobs.cancelMany",
         "resource": "jobs",
         "verb": "cancelMany"
+      },
+      {
+        "permission": "jobs.deadMessages.get",
+        "resource": "jobs.deadMessages",
+        "verb": "get"
+      },
+      {
+        "permission": "jobs.deadMessages.list",
+        "resource": "jobs.deadMessages",
+        "verb": "list"
+      },
+      {
+        "permission": "jobs.deadMessages.remove",
+        "resource": "jobs.deadMessages",
+        "verb": "remove"
+      },
+      {
+        "permission": "jobs.deadMessages.retry",
+        "resource": "jobs.deadMessages",
+        "verb": "retry"
+      },
+      {
+        "permission": "jobs.deadMessages.retryMany",
+        "resource": "jobs.deadMessages",
+        "verb": "retryMany"
       },
       {
         "permission": "jobs.get",
@@ -1815,10 +3182,15 @@
         "module": "Jobs",
         "name": "operate",
         "label": "Operate jobs",
-        "description": "Look at the jobs, the queues, the schedules and the workflow runs, retry and cancel jobs one at a time or by a filter, pause and resume queues, pause, resume and run schedules, and cancel, signal and repair workflow runs.",
+        "description": "Look at the jobs, the queues, the schedules, the dead messages and the workflow runs, retry and cancel jobs one at a time or by a filter, pause and resume queues, pause, resume and run schedules, send dead messages again or remove them, and cancel, signal and repair workflow runs.",
         "permissions": [
           "jobs.cancel",
           "jobs.cancelMany",
+          "jobs.deadMessages.get",
+          "jobs.deadMessages.list",
+          "jobs.deadMessages.remove",
+          "jobs.deadMessages.retry",
+          "jobs.deadMessages.retryMany",
           "jobs.get",
           "jobs.list",
           "jobs.queues.list",
@@ -1843,8 +3215,10 @@
         "module": "Jobs",
         "name": "read",
         "label": "Look at jobs",
-        "description": "List the jobs, the queues, the schedules and the workflow runs, read one job with its stored command, and read one run with its steps. Changes nothing.",
+        "description": "List the jobs, the queues, the schedules, the dead messages and the workflow runs, read one job with its stored command, one dead message with its body, and one run with its steps. Changes nothing.",
         "permissions": [
+          "jobs.deadMessages.get",
+          "jobs.deadMessages.list",
           "jobs.get",
           "jobs.list",
           "jobs.queues.list",
@@ -1935,6 +3309,53 @@
             "type": [
               "boolean",
               "null"
+            ]
+          },
+          "readAgain": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "readAgain"
+        ]
+      }
+    },
+    "workflows.changed": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "Succeeded",
+              "Failed",
+              "Waiting",
+              "TimedOut",
+              null
             ]
           },
           "readAgain": {

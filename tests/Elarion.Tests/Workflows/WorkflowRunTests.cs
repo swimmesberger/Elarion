@@ -25,8 +25,8 @@ public sealed class SqliteWorkflowRunTests(SqliteJobStoreFixture fixture)
     : WorkflowRunTests(fixture), IClassFixture<SqliteJobStoreFixture>;
 
 /// <summary>
-/// Runs, steps and replay (spec 0083, FR-001 to FR-011, FR-013 to FR-016, FR-023, FR-024, FR-029, FR-041): a run is a job
-/// of the job store whose advance replays the workflow's method against the run's record, on nodes of their own on a
+/// Runs, steps and replay (spec 0083, FR-001 to FR-011, FR-013 to FR-016, FR-023, FR-024, FR-029, FR-041): a run goes
+/// on by a message whose advance replays the workflow's method against the run's record, on nodes of their own on a
 /// fresh database per test. The runs advance on the test support's drain unless a test starts a worker.
 /// </summary>
 public abstract class WorkflowRunTests(IJobStoreFixture fixture) : JobStoreTestBase(fixture) {
@@ -102,7 +102,7 @@ public abstract class WorkflowRunTests(IJobStoreFixture fixture) : JobStoreTestB
             "the recorded step answered from its record on the other node, without its handler");
         var notify = Steps.CallsOf(gated);
         notify.Should().HaveCount(2, "a [NoTransaction] step that was cut off runs again");
-        notify.Select(static c => c.JobId).Distinct().Should().ContainSingle()
+        notify.Select(static c => c.Id).Distinct().Should().ContainSingle()
             .Which.Should().Be(run.Steps.Single(s => s.Name == "notify").StepId, "the step id is the same in every attempt");
         (await host.CountBusinessRowsAsync(tag)).Should().Be(2, "a command step's writes commit once, with its record");
         await Task.Delay(200, Ct);
@@ -176,7 +176,7 @@ public abstract class WorkflowRunTests(IJobStoreFixture fixture) : JobStoreTestB
         }
 
         (await RunsOfKeyAsync(host, "rolled")).Should().Be(0);
-        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs")).Should().Be(1);
+        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_messages")).Should().Be(1, "only the committed start sent a message");
         (await GetAsync(host, committed.RunId))!.State.Should().Be(WorkflowRunState.Running);
     }
 
@@ -223,7 +223,7 @@ public abstract class WorkflowRunTests(IJobStoreFixture fixture) : JobStoreTestB
         first.Should().ContainSingle().Which.Error!.Message.Should().Contain("'book'").And.Contain("The ledger is down.");
         (await host.CountBusinessRowsAsync(tag)).Should().Be(0, "the row rolled back with the step");
         (await GetAsync(host, start.RunId))!.Steps.Should().BeEmpty("the record rolled back with the row");
-        (await host.GetAsync(start.RunId)).State.Should().Be(JobState.Waiting, "an internal error retries the advance");
+        (await GetAsync(host, start.RunId))!.State.Should().Be(WorkflowRunState.Running, "an internal error retries the advance");
 
         await DueNowAsync(host, start.RunId);
         await DrainAsync(host);
@@ -248,17 +248,18 @@ public abstract class WorkflowRunTests(IJobStoreFixture fixture) : JobStoreTestB
         });
 
         var start = await StartAsync<ScriptedWorkflow>(host, tag, "mail:1");
-        var first = await DrainAsync(host);
+        await DrainAsync(host);
+        var failed = await GetAsync(host, start.RunId);
         await DueNowAsync(host, start.RunId);
         await DrainAsync(host);
 
-        first.Should().ContainSingle().Which.Error!.Code.Should().Be("job.exception");
+        failed!.Error!.Code.Should().Be("workflow.exception");
+        failed.Error.Message.Should().Contain("The mail server hung up.");
         var run = await GetAsync(host, start.RunId);
         run!.State.Should().Be(WorkflowRunState.Succeeded);
         var calledWith = Steps.CallsOf(tag);
         calledWith.Should().HaveCount(2);
-        calledWith.Should().OnlyContain(static c => c.IsJob);
-        calledWith.Select(static c => c.JobId).Distinct().Should().ContainSingle()
+        calledWith.Select(static c => c.Id).Distinct().Should().ContainSingle()
             .Which.Should().Be(run.Steps.Single().StepId).And.NotBe(start.RunId, "the step has an id of its own");
         run.Steps.Single().StepId.Should().Be(StepIds.Of(start.RunId, "mail"));
     }
@@ -405,9 +406,10 @@ public abstract class WorkflowRunTests(IJobStoreFixture fixture) : JobStoreTestB
         var failedAdvance = await DrainAsync(host);
 
         failedAdvance.Should().ContainSingle().Which.Error!.Message.Should().Contain("A bug after the first step.");
-        var waiting = await host.GetAsync(start.RunId);
-        waiting.State.Should().Be(JobState.Waiting, "the advance is retried as a job's attempt");
-        (await GetAsync(host, start.RunId))!.State.Should().Be(WorkflowRunState.Running);
+        (await host.DueAtAsync(start.RunId)).Should().NotBeNull("the queue tries the advance again");
+        var waiting = await GetAsync(host, start.RunId);
+        waiting!.State.Should().Be(WorkflowRunState.Running);
+        waiting.Error!.Message.Should().Contain("A bug after the first step.", "the run says why it did not go on");
 
         Volatile.Write(ref broken, false);
         await DueNowAsync(host, start.RunId);
@@ -528,7 +530,7 @@ public abstract class WorkflowRunTests(IJobStoreFixture fixture) : JobStoreTestB
         var reports = await DrainAsync(host);
 
         reports.Should().ContainSingle().Which.Error!.Message.Should().Contain("Later.");
-        (await host.GetAsync(start.RunId)).State.Should().Be(JobState.Waiting, "the run suspended, it did not end");
+        (await GetAsync(host, start.RunId))!.State.Should().Be(WorkflowRunState.Running, "the run suspended, it did not end");
         var canary = canaries[tag];
         for (var i = 0; i < 10 && canary.IsAlive; i++) {
             GC.Collect();
@@ -574,16 +576,11 @@ public abstract class WorkflowRunTests(IJobStoreFixture fixture) : JobStoreTestB
     }
 
     // The test support's drain: the worker's own claim and end, with the test host's replay check (FR-040, FR-041).
-    private static async Task<IReadOnlyList<JobAttemptReport>> DrainAsync(JobTestHost host) {
-        return await host.Services.GetRequiredService<IJobTestSupport>()
-            .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+    private static async Task<IReadOnlyList<DrainReport>> DrainAsync(JobTestHost host) {
+        return await host.DrainDueAsync();
     }
 
-    // The retry of an advance waits by the job's policy (ten seconds at first): the test makes it due at once.
-    private static Task<int> DueNowAsync(JobTestHost host, Guid runId) {
-        return host.ExecuteAsync(
-            $"UPDATE elarion_jobs SET due_on_utc = {DateTimeOffset.UtcNow.AddMinutes(-1)} WHERE id = {runId}");
-    }
+    private static Task DueNowAsync(JobTestHost host, Guid runId) => host.MakeDueAsync(runId);
 
     private static Task<long> RunsOfKeyAsync(JobTestHost host, string key) {
         return host.ValueAsync<long>($"SELECT count(*) FROM elarion_workflow_runs WHERE run_key = {key}");

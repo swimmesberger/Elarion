@@ -4,12 +4,14 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Sql.Sqlite;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Migrations;
 using Elarion.Tests.SqlTenancy;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Elarion.Tests.Jobs;
@@ -47,7 +49,7 @@ public sealed class JobTenantStoreTests(SqliteMigrationsFixture fixture) : IClas
 
         var acme = await EnqueueAsync(host, "acme", "wile");
         var globex = await EnqueueAsync(host, "globex", "hank");
-        var worker = host.Services.GetRequiredService<JobWorker>();
+        var worker = host.Services.GetRequiredService<QueueWorker>();
         await worker.StartAsync(Ct);
         try {
             await Wait.UntilAsync(async () => await StateAsync(host, "acme", acme) == JobState.Succeeded
@@ -58,7 +60,8 @@ public sealed class JobTenantStoreTests(SqliteMigrationsFixture fixture) : IClas
             (await host.ContactsAsync("globex", Ct)).Should().Contain("job-hank").And.NotContain("job-wile");
             // Each store has its own job: the other tenant does not see it.
             (await StateAsync(host, "acme", globex)).Should().BeNull();
-            worker.WorkerIds.Keys.Should().BeEquivalentTo("acme", "globex");
+            await Wait.UntilAsync(() => worker.WorkerIds.Count == 3);
+            worker.WorkerIds.Keys.Should().BeEquivalentTo("acme", "globex", "");
         }
         finally {
             await worker.StopAsync(CancellationToken.None);
@@ -78,10 +81,10 @@ public sealed class JobTenantStoreTests(SqliteMigrationsFixture fixture) : IClas
             services.AddLogging();
             JobStoreRegistration.Add(services, StoreHost.Sql, script);
             TestJobs.AddTiers(services);
-            services.Configure<JobsOptions>(static options => {
-                options.MaxConcurrentJobs = 1;
-                options.Queues[BatchJob.Queue] = new JobQueueOptions { Weight = 3 };
-                options.Queues[TierJob.Premium] = new JobQueueOptions { Weight = 8 };
+            services.Configure<QueuesOptions>(static options => {
+                options.MaxConcurrency = 1;
+                options.ByName[BatchJob.Queue] = new QueueOptions { Weight = 3 };
+                options.ByName[TierJob.Premium] = new QueueOptions { Weight = 8 };
             });
         });
         await host.MigrateAsync(Ct);
@@ -97,7 +100,7 @@ public sealed class JobTenantStoreTests(SqliteMigrationsFixture fixture) : IClas
             }
         }
 
-        var worker = host.Services.GetRequiredService<JobWorker>();
+        var worker = host.Services.GetRequiredService<QueueWorker>();
         await Wait.UntilAsync(async () => {
             await worker.PollOnceAsync(Ct);
             return tenants.All(tenant => Order(tenant).Length >= 12);
@@ -123,8 +126,8 @@ public sealed class JobTenantStoreTests(SqliteMigrationsFixture fixture) : IClas
         await host.MigrateAsync(Ct);
         await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
         script.On("busy", static _ => Task.FromResult(
-            Result.Failure(JobError.RetryAfter(TimeSpan.FromHours(1), "Busy.", holdQueue: true))));
-        var worker = host.Services.GetRequiredService<JobWorker>();
+            Result.Failure(AppError.RetryAfter(TimeSpan.FromHours(1), "Busy.", holdQueue: true))));
+        var worker = host.Services.GetRequiredService<QueueWorker>();
         await worker.StartAsync(Ct);
         try {
             await using var scope = host.Services.CreateAsyncScope();

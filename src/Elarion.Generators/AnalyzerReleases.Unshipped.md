@@ -38,6 +38,8 @@
  ELEVT003   | Elarion.Generators                 | Warning  | Event consumer is not in any module
  ELEVT005   | Elarion.Generators                 | Error    | Invalid handler-form event consumer
  ELEVT006   | Elarion.Generators                 | Error    | Event consumers have the same durable identity
+ ELEVT007   | Elarion.Generators                 | Warning  | A setting of an event consumer has no effect
+ ELEVT008   | Elarion.Generators                 | Error    | The name of an event consumer cannot be used
  ELMCP003   | Elarion.Mcp                        | Warning  | MCP customization is ignored when MCP does not carry the operation
  ELHTTP001  | Elarion.Http                       | Warning  | HTTP endpoint handler has no resolvable request/response shape
  ELHTTP002  | Elarion.Http                       | Warning  | Duplicate HTTP endpoint route
@@ -245,4 +247,14 @@ ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a
  ELDUR003   | Elarion.Generators                 | Warning  | A durable object keeps nothing in its fields
  ELDUR004   | Elarion.Generators                 | Error    | A [ReadsOnly] method of a durable object changes it
  ELDUR005   | Elarion.Generators                 | Error    | A durable object sets an alarm without IDurableAlarm
+ ELQUE001   | Elarion.Generators                 | Error    | Queue name cannot be used
+ ELQUE002   | Elarion.Generators                 | Error    | Two handlers take the messages of one queue
+ ELQUE003   | Elarion.Generators                 | Error    | The key or order of a queue cannot be used
+ ELQUE004   | Elarion.Generators                 | Error    | [ConsumeQueue] cannot be used
+ ELQUE005   | Elarion.Generators                 | Error    | A handler takes messages of no queue
+ ELJRN001   | Elarion.Generators                 | Error    | [Journal] cannot be used
+ ELJRN002   | Elarion.Generators                 | Error    | A type cannot be an entry of a journal
+ ELJRN003   | Elarion.Generators                 | Error    | [ConsumeJournal] cannot be used
+ ELJRN004   | Elarion.Generators                 | Error    | Two consumers of a journal share a name
+ ELJRN005   | Elarion.Generators                 | Error    | A type that derives from a journal is no entry of it
  ELCALL001  | Elarion.Generators                 | Error    | [ClientCall] cannot be used

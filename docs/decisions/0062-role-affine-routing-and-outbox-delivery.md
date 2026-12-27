@@ -6,6 +6,10 @@ status: stable
 ---
 # ADR-0062: Role-affine routing and target-group outbox delivery
 
+> **Amended by [ADR-0232](0232-an-integration-event-is-delivered-as-one-job-per-consumer.md) (2026-12-23):** the outbox is
+> gone. A delivery is a job, one per consumer, and names the role it is bound to (`JobOptions.Role`); role routing of
+> requests stays as decided here.
+
 - Status: Accepted
 - Date: 2026-07-15
 - Related: [ADR-0049](0049-role-leases.md), [ADR-0050](0050-role-holder-proxy.md),

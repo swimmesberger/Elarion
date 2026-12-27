@@ -9,7 +9,7 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 
 /// <summary>
 /// Registers a device and answers the code it pairs with. The device and its code are rows of Elarion.Devices, the
-/// installation is this application's, and <see cref="DeviceRegistered"/> goes to the outbox: one unit of work, so they
+/// installation is this application's, and <see cref="DeviceRegistered"/> goes to the journal of the events: one unit of work, so they
 /// commit together or not at all.
 /// </summary>
 [Operation("telemetry.register_device")]

@@ -88,7 +88,7 @@ and `Replace` first update a job that waits under a former name, in one statemen
   merges them afterwards.
 
 **Claim** (FR-018 to FR-020, FR-024, FR-025). One transaction under one advisory transaction lock, on SQLite under its
-write lock: sweep, then per queue with room take due rows of known names whose key is not running, one per key, with
+write lock; on PostgreSQL the lock has two modes (below, ADR-0260). Sweep, then per queue with room take due rows of known names whose key is not running, one per key, with
 `FOR UPDATE SKIP LOCKED`, and set worker, attempt and start. The unique index on running keys is the second line.
 
 - **The claim does what the poll's read found.** That read says which reasons hold: a due job, a worker or a lost job to
@@ -99,10 +99,25 @@ write lock: sweep, then per queue with room take due rows of known names whose k
 - **On PostgreSQL that read looks for a due job per queue**, in the order of the index over the waiting jobs, so its
   estimate does not grow with them ([measured](#the-polls-read-with-many-waiting-jobs-2026-12-23)). SQLite keeps one read
   over all queues.
-- **One statement takes the lock and renews the worker** on PostgreSQL. A claim for due jobs of one queue then waits
-  four times for the database: lock and renewal, due rows, start, commit.
-- **The room is counted once the lock is held.** Runs that end while the claim waits for its turn leave places it can
-  fill, so a busy worker takes ten jobs per claim, without a delay that holds a job back.
+- **On PostgreSQL a claim shares the lock when nothing in it needs to be alone** (`JobStoreWorker.MayShare`, ADR-0260).
+  The read also returns a row per queue with a due job, which says whether the one due first has a key. A claim is shared
+  when it has only due jobs to start (and cancel requests to read), no such first job has a key and none of these queues
+  has a limit across nodes. It starts rows without a key only; one it passes over is the first of its queue at the next
+  poll, whose claim is then exclusive. So nothing depends on what the running build declares. Every other claim is
+  exclusive: a sweep, a lost job, a schedule, a due renewal, `DrainAsync`.
+- **A shared claim for one queue is one round trip** (`ClaimQueueAsync`): a batch of `BEGIN`, lock with renewal, one
+  `UPDATE` that looks for the jobs and starts them, `COMMIT`. The batch is not cancelled once it is sent, since its commit
+  could then take jobs no run owns. With due jobs in several queues the claim keeps the form of the exclusive one, because
+  the turns of the weights (spec 0093) decide between the queues row by row.
+- **A look starts where the last shared claim of the queue found work**, in the read and in the claim, so it does not walk
+  over the index entries that an open transaction anywhere in the database keeps. It starts from the beginning once a
+  second, after a claim that found less than it had room for, at once when nothing is due from there on, and always in a
+  queue with keys.
+- **One statement takes the lock and renews the worker** on PostgreSQL. An exclusive claim for due jobs of one queue then
+  waits four times for the database: lock and renewal, due rows, start, commit.
+- **An exclusive claim counts its room once the lock is held.** Runs that end while it waits for its turn leave places it
+  can fill, so a busy worker takes ten jobs per claim, without a delay that holds a job back. A shared claim for one queue
+  counts before it sends its batch.
 
 **Lease** (FR-033 to FR-037). Renewed every 10 seconds for 30. The sweep marks an expired worker as suspected and,
 when 10 seconds later the mark still stands, moves its jobs by their rules. A renewal clears the mark. The renewal and
@@ -235,6 +250,38 @@ second, but for two of the former read with 10,000 jobs (**†**):
   five minutes, and the count for `elarion.jobs.waiting`, every 15 seconds while someone records it.
 - **Running the statement with `jit` off was rejected.** It costs a statement or a transaction per poll, or a setting on
   the application's connections, and it leaves the scan of a paused queue's backlog.
+
+### With claims that share the lock, 2026-12-23
+
+The claim was changed as **Claim** above describes (ADR-0260, steps 2 and 3). `jobs-load --arms Transactional --paced 20
+--timeout 60`, 10,000 jobs at one node and with 5 ms of work and 20,000 in the other rows: the computer of the tables
+below, PostgreSQL 17 in the Podman machine. The former code (with the poll's read above) and the new one ran in turns,
+three runs each. Every run in the table had the processor at least 62 % idle right before and after; one that did not was
+repeated. "Open" is `--open-transaction`: another connection holds a transaction with a snapshot while the jobs drain.
+
+| Work | Nodes | Claim | Per second | Per claim |
+| --- | ---: | --- | ---: | ---: |
+| none | 1 | former | 2,435 to 2,662 | 9.6 to 9.7 |
+| | | new | 2,705 to 2,901 | 6.8 to 7.3 |
+| none | 10 | former | 3,643 to 3,741 | 10.0 |
+| | | new | 5,444 to 5,609 | 5.1 to 5.2 |
+| 5 ms | 10 | former | 2,857 to 3,538 | 9.9 to 10.0 |
+| | | new | 4,375 to 4,546 | 4.4 |
+| none, open | 10 | former | 2,777 to 2,893 | 10.0 |
+| | | new | 4,373 to 4,523 | 7.6 to 7.7 |
+| | | new, every look from the beginning | 3,859 to 3,882 | 8.0 to 8.1 |
+
+- **The bar of twice the former rate at ten nodes is missed: it is 1.5 times.** One node gains about a tenth.
+- **The lock no longer limits the rate.** In a sample of `pg_stat_activity` over three seconds of a drain at ten nodes,
+  7 sessions on average waited for the claim's lock with the former code; with the new one fewer than 0.3 did. There about
+  11 waited for the log at the commit of a job's own transaction, against 2 to 3 before. The statement that takes the lock
+  took 34 ms on average before and 0.04 ms now.
+- **The poll's read costs about as much as the claim**, 0.85 ms with its parsing and planning. The new worker reads more
+  often, since a claim takes five jobs where the former one took ten while it waited.
+- **Beside an open transaction the rate falls by a fifth with either claim.** Starting a look where the last claim found
+  work keeps 15 % of the rate; without it the new claim loses three tenths.
+- **The limits held under load.** In a run of 20,000 jobs at ten nodes with 5 ms of work no node ran more than its ten
+  jobs at once, no claim took more than ten, and every job had one attempt.
 
 ### With the cheaper claim, 2026-12-22
 

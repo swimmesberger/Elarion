@@ -12,7 +12,7 @@ namespace Elarion.Tests.Jobs;
 /// <summary>
 /// The composed jobs (spec 0068, ADR-0221): the catalog finds a job by its command and by its name or former name, a
 /// command no composed job takes is refused with its name (FR-006), two composed jobs that share a name or a former
-/// name stop the host from starting (FR-003), and a handler asks for a later attempt with <see cref="JobError.RetryAfter"/>.
+/// name stop the host from starting (FR-003), and a handler asks for a later attempt with <see cref="AppError.RetryAfter"/>.
 /// </summary>
 public sealed class JobCatalogTests {
     [Fact]
@@ -92,26 +92,26 @@ public sealed class JobCatalogTests {
 
     [Fact]
     public void RetryAfter_CarriesTheDelay_AndIsReadBack() {
-        var error = JobError.RetryAfter(TimeSpan.FromMinutes(5), "The mail server is busy.");
+        var error = AppError.RetryAfter(TimeSpan.FromMinutes(5), "The mail server is busy.");
 
-        error.Code.Should().Be(JobError.RetryAfterCode);
+        error.Code.Should().Be(ErrorCodes.RetryAfter);
         error.Message.Should().Be("The mail server is busy.");
-        JobError.TryGetRetryAfter(error, out var delay).Should().BeTrue();
+        AppError.TryGetRetryAfter(error, out var delay).Should().BeTrue();
         delay.Should().Be(TimeSpan.FromMinutes(5));
-        JobError.TryGetRetryAfter(AppError.Conflict("No.", "test.no"), out _).Should().BeFalse();
+        AppError.TryGetRetryAfter(AppError.Conflict("No.", "test.no"), out _).Should().BeFalse();
     }
 
     [Fact]
     public void RetryAfter_RefusesANegativeDelay() {
-        var act = () => JobError.RetryAfter(TimeSpan.FromSeconds(-1));
+        var act = () => AppError.RetryAfter(TimeSpan.FromSeconds(-1));
 
         act.Should().Throw<ArgumentOutOfRangeException>();
     }
 
     [Fact]
     public void RetryAfter_SurvivesTheFrameworksJsonContext() {
-        var data = new JobRetryAfterData { Delay = TimeSpan.FromSeconds(90) };
-        var info = Elarion.Abstractions.Serialization.ElarionFrameworkJsonContext.Default.GetTypeInfo(typeof(JobRetryAfterData));
+        var data = new RetryAfterData { Delay = TimeSpan.FromSeconds(90) };
+        var info = Elarion.Abstractions.Serialization.ElarionFrameworkJsonContext.Default.GetTypeInfo(typeof(RetryAfterData));
 
         info.Should().NotBeNull();
         var json = System.Text.Json.JsonSerializer.Serialize(data, info!);

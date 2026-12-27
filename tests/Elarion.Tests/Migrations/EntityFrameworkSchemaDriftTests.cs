@@ -122,7 +122,7 @@ public sealed class EntityFrameworkSchemaDriftTests(SqliteMigrationsFixture fixt
                 .. ShopSnapshot().Tables,
                 Table("public", "audit_entries", ["id"], Column("id", "int8")),
                 Table("public", "order_totals", [], Column("total", "numeric")) with { Kind = SchemaTableKind.View },
-                Table("public", "elarion_outbox_messages", ["id"], Column("id", "int8")) with { Stream = "Elarion.Outbox" },
+                Table("public", "elarion_audit_log", ["id"], Column("id", "int8")) with { Stream = "Elarion.Auditing" },
                 Table("reporting", "daily_sales", ["day"], Column("day", "date"))
             ]
         };

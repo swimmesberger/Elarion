@@ -53,7 +53,7 @@ neither lists nor orders the stages.
 _Avoid_: built-in decorator, default pipeline
 
 **Transaction stage**:
-The pipeline stage that wraps a command, or an `[AllowDuplicates]` integration-event consumer, in one unit of work.
+The pipeline stage that wraps a command, or an integration-event consumer, in one unit of work.
 It stays off for `[NoTransaction]`, and where an outer stage (idempotency, the inbox) already owns the unit of work.
 _Avoid_: transaction decorator (for the stage; `TransactionDecorator` is the class that implements it)
 
@@ -575,7 +575,8 @@ _Avoid_: internal event, in-process event, notification
 
 **Integration event**:
 An event recorded with the caller's unit of work and delivered after commit in an independent scope; the only
-broker-portable plane.
+broker-portable plane. The durable bus keeps it as an entry of a journal and
+delivers it to each consumer (ADR-0275).
 _Avoid_: external event, message (alone), domain event (a different plane)
 
 **Event plane**:
@@ -584,17 +585,19 @@ one.
 _Avoid_: channel, bus (which names the pub/sub mechanism), tier
 
 **Consumer**:
-Code that reacts to an event. The handler form runs the full handler pipeline; the method form is for a
-lightweight side effect that does not need it. A consumer never returns a reply.
+Code that reacts to an event, or a handler that reads a journal from a position of its own (`[ConsumeJournal]`). The
+handler form runs the full handler pipeline; the method form is for a lightweight side effect of an event that does not
+need it, and for an actor, which gets events or the entries of its key. A consumer never returns a reply.
 _Avoid_: subscriber, listener, event handler (which reads as a handler)
 
-**Outbox**:
-The framework store in which integration events are written with the caller's unit of work, from which they are
-delivered durably after commit.
-_Avoid_: message queue, event log, EF Core outbox (it is not part of a `DbContext`)
+**Delivery**:
+One integration event on its way to one consumer: a message of the queue `events`, written when the consumer's position in
+the journal passes the event, named after the consumer, retried and dead on its own.
+_Avoid_: outbox message, outbox row, dispatch, subscription
 
 **Inbox**:
-The durable idempotency store, a framework store, as it dedupes handler-form integration consumers.
+The idempotency store as it dedupes the handler-form integration consumers of a bus other than the journal (the
+in-memory bus, a broker). A delivery of the journal needs none: its message ends in the consumer's transaction.
 _Avoid_: dedupe table, processed-messages table
 
 **Client event**:
@@ -607,9 +610,40 @@ A client-event topic whose subscribers receive only what was published for their
 they are in none; the server takes the tenant from the request, and a publish that names no tenant is refused.
 _Avoid_: tenant channel, tenant-scoped event
 
+**Message**:
+One piece of work in a queue: claimed by one worker, tried again when it fails, and deleted when it is done
+(ADR-0275). It is sent under a **name**, which its one handler is found by.
+_Avoid_: task, item, envelope
+
+**Dead message**:
+A message that is not tried again, because its attempts are used up or its error allows no retry. It is kept with its
+error until an operator sends it again or takes it out (ADR-0275).
+_Avoid_: poison message, dead letter
+
+**Journal**:
+Entries of one kind in the order of their commits, kept for a time and read by any number of consumers, each with a
+position of its own. Reading takes nothing out (ADR-0275). The change journal of a calendar collection is
+not one.
+_Avoid_: log, topic, event store, stream
+
+**Entry**:
+One fact in a journal. It gets its number after its commit and is never changed (ADR-0275).
+_Avoid_: record, event (an integration event becomes an entry)
+
+**Position**:
+The number of the last entry a consumer of a journal is done with. It moves in the transaction of the consumer's writes
+(ADR-0275).
+_Avoid_: offset, cursor, checkpoint
+
+**Private queue**:
+The queue of one consumer of a journal, `journal:{consumer}`: an entry it failed for waits there, and the later ones of its
+key behind it, while the consumer goes on with the others (ADR-0275).
+_Avoid_: retry queue, dead letter queue, error topic
+
 **Ordered stream**:
-A sequenced stream for a key that has one live sequencer, used only when a lost message makes the consumer
-wrong and not merely stale.
+A stream whose items carry a number, so a reader sees each one in order and goes on where it was; used only when a lost
+message makes the consumer wrong and not merely stale. The numbers come from one live sequencer per key (`StreamHub`) or
+from a journal (`IJournalReader<T>`).
 _Avoid_: event stream, feed, client event (a different guarantee)
 
 ### Actors and connections
@@ -627,13 +661,14 @@ _Avoid_: single-homed flag, clustering, distribution mode
 
 **Job**:
 A command whose handler declares `[Job("name")]`, stored in the caller's unit of work and run later by a worker of any
-node, whoever enqueued it: a command, a schedule or an operator (ADR-0221). Its handler is no operation unless it also
+node, whoever enqueued it: a command, a schedule or an operator (ADR-0221). It is a message of a queue and a record with
+the same id, which keeps what people see of it (ADR-0275). Its handler is no operation unless it also
 carries `[Operation]`, which lets callers run it now (ADR-0245).
 _Avoid_: task, background job, message, ticker
 
 **Worker lease**:
-The row one running process renews to show that it lives; its jobs go to others when the renewal stops. A job has no
-lease of its own: its attempt number keeps a worker that was given up from finishing it.
+The row one running process renews to show that it lives; its messages go to others when the renewal stops. A message has
+no lease of its own: the worker and the attempt it was claimed with keep a worker that was given up from finishing it.
 _Avoid_: heartbeat, visibility timeout, job lease
 
 **Job across tenants**:
@@ -657,19 +692,25 @@ retry or history.
 _Avoid_: background job, scheduled job, local schedule
 
 **Queue**:
-The name a job waits under: the `Queue` of its `[Job]` (`"default"` otherwise), or one of its `OtherQueues` that the
-enqueue names in `JobOptions.Queue`. A queue has limits per node and across nodes, a priority and a weight, and an
-operator can pause it: no node starts a job of a paused queue until it is resumed, while enqueues are accepted.
-_Avoid_: message queue, topic, channel, lane
+Where messages wait (ADR-0275): each name has one of its own unless its handler shares one. A job waits in a queue as
+well: the `Queue` of its `[Job]` (`"default"` otherwise), or one of its `OtherQueues` that the enqueue names in
+`JobOptions.Queue`. A queue has limits per node and across nodes, a priority and a weight, and an operator can pause it:
+no node starts anything of a paused queue until it is resumed, while sends are accepted.
+_Avoid_: topic, channel, lane
+
+**Blocked job**:
+A job that waits behind an earlier one of its key, whose jobs run in order (`[JobKey(…, InOrder = true)]`), and is not due
+until that one gives its place up: when it succeeds, is cancelled or is skipped (`JobInfo.Blocked`, ADR-0260).
+_Avoid_: pending job, stuck job, queued job
 
 **Queue priority**:
-A whole number in the configuration of a queue (`Elarion:Jobs:Queues:{name}:Priority`, `0` when unset). A node offers
+A whole number in the configuration of a queue (`Elarion:Queues:ByName:{name}:Priority`, `0` when unset). A node offers
 its free places to the queue of the highest priority first; a queue below gets what the queues above did not take.
 It belongs to the queue, never to a single job.
 _Avoid_: job priority, weight (which shares places among queues of one priority), share
 
 **Queue weight**:
-A whole number in the configuration of a queue (`Elarion:Jobs:Queues:{name}:Weight`, `1` when unset). The queues of one
+A whole number in the configuration of a queue (`Elarion:Queues:ByName:{name}:Weight`, `1` when unset). The queues of one
 priority share the jobs a node starts in proportion to their weights while they have due work; a queue alone takes every
 place. It counts starts, not running time, and belongs to the queue, never to a single job (ADR-0253).
 _Avoid_: share, quota, tier priority, job weight
@@ -680,7 +721,7 @@ a paused queue.
 _Avoid_: late job, stuck job
 
 **Postponed job**:
-A waiting job whose handler answered `JobError.RetryAfter(delay)`: nothing failed, so it waits for the delay and uses up
+A waiting job whose handler answered `AppError.RetryAfter(delay)`: nothing failed, so it waits for the delay and uses up
 none of its attempts. The delays add up to its postponed time, and a postponement past the bound `[Job(MaxPostponed)]`
 (a day by default) ends the job as failed (ADR-0252).
 _Avoid_: snoozed job, busy wait (which spins), rescheduled job, deferred job
@@ -715,7 +756,7 @@ _Avoid_: grain, entity, virtual object, persistent actor, durable state (as a th
 
 **Alarm**:
 The one moment at which a durable object acts by itself. It is stored with the object's state, setting it again replaces
-it, and a job merely wakes the object for it.
+it, and a message merely wakes the object for it.
 _Avoid_: timer, reminder, schedule
 
 **Job progress**:
@@ -1004,7 +1045,7 @@ directly and repeats it after a crash.
 _Avoid_: fan-out, broadcast, tenant dispatch
 
 **Loop across stores**:
-`IStoreLoop.ForEachStoreAsync`: how a framework background worker (the outbox's delivery, a purge, a sweep) reaches the
+`IStoreLoop.ForEachStoreAsync`: how a framework background worker (the job worker, a purge, a sweep) reaches the
 store its data lives in. A host with one database has none, and the worker runs once; under a store per tenant the work
 runs in every tenant store the node serves, a few at a time, given a scope factory whose scopes are inside the tenant,
 with one result per tenant (ADR-0164). An application's job uses the loop across tenants instead. Its second question,
@@ -1026,7 +1067,7 @@ that records the purge.
 _Avoid_: audit hash chain, tamper-proof log, audit block, checkpoint
 
 **Framework store**:
-A table-backed store a framework package ships (the outbox, the idempotency keys, the jobs, the audit
+A table-backed store a framework package ships (the idempotency keys, the jobs with the events they deliver, the audit
 trail, the role leases, the actor snapshots, app passwords, device identity, the resource grants, settings, Web Push,
 WebDAV, the PostgreSQL blob and staged-upload stores), written once against the SQL session so it works with or without EF Core,
 its tables a migration stream of its own and nothing of it in the application's `DbContext` (ADR-0145).
@@ -1042,12 +1083,12 @@ _Avoid_: attach, register (a context with the session), subscribe
 **After-commit work**:
 Best-effort, in-process work a handler enqueues on `IAfterCommit`; it runs once the outermost handler of the scope
 succeeded, so after every unit of work inside it committed, and never on a failure, a preview or an idempotent replay.
-Work that must survive a crash is durable work instead (the outbox, leased work).
+Work that must survive a crash is durable work instead (a job, an integration event, a message of a queue).
 _Avoid_: post-commit hook, on-committed callback, transactional listener
 
 **Bring forward**:
-To make a leased work row that recurs due sooner on request (`BringForwardAsync`): at the earliest time a minimum
-spacing after its last attempt allows, never later than it was due, and never while it backs off.
+To make the waiting messages of a key due earlier on request (`BringForwardAsync`), in the caller's transaction and never
+later than they were.
 _Avoid_: reschedule, trigger now, wake, kick, poke
 
 **Key statement**:

@@ -14,7 +14,7 @@ internal static class StoreDatabase {
     /// its first start which store needs PostgreSQL, instead of failing on the first claim.
     /// </summary>
     /// <param name="connection">The migration plan's connection.</param>
-    /// <param name="store">The store, as the message names it ("The Elarion outbox").</param>
+    /// <param name="store">The store, as the message names it ("The Elarion audit trail").</param>
     /// <param name="reason">Why the store needs PostgreSQL, as the message's parenthesis says it.</param>
     /// <exception cref="NotSupportedException">The connection is not an Npgsql connection.</exception>
     public static void ThrowUnlessPostgreSql(
@@ -53,6 +53,19 @@ internal static class StoreDatabase {
             $"{store} keeps its tables on PostgreSQL or SQLite, but the migration plan runs on a {type} connection. " +
             "Run the host on PostgreSQL (AddElarionPostgreSql) or SQLite (AddElarionSqlite), or leave the store out " +
             "of this host.");
+    }
+
+    /// <summary>
+    /// Whether <paramref name="exception"/> says that a table or a column is not there: the store's migrations did not run,
+    /// or the database is behind the build. PostgreSQL's 42P01 and 42703; SQLite's own text, as its driver keeps the code in
+    /// a type of its own.
+    /// </summary>
+    public static bool IsMissingTableOrColumn(Exception exception) {
+        return exception is DbException { SqlState: "42P01" or "42703" }
+               || (exception is DbException
+                   && exception.GetType().FullName?.StartsWith("Microsoft.Data.Sqlite.", StringComparison.Ordinal) == true
+                   && (exception.Message.Contains("no such table", StringComparison.Ordinal)
+                       || exception.Message.Contains("no such column", StringComparison.Ordinal)));
     }
 
     /// <summary>

@@ -37,9 +37,9 @@ const batteries: {
   },
   {
     seam: 'IIntegrationEventBus',
-    name: 'A transactional outbox',
-    body: 'Events recorded in the same transaction as your data, delivered at-least-once after commit. An in-memory bus for development — same interface.',
-    packages: 'Elarion.Messaging.Outbox · .InMemory',
+    name: 'Events as durable jobs',
+    body: 'One job per consumer, written in the same transaction as your data, retried on its own after commit. An in-memory bus for events you can lose — same interface.',
+    packages: 'Elarion.Jobs · Elarion.Messaging.InMemory',
     icon: 'mail',
   },
   {

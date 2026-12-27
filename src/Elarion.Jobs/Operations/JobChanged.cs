@@ -1,3 +1,4 @@
+using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Jobs;
@@ -53,7 +54,7 @@ public sealed record JobChanged : IClientEvent {
     public DateTimeOffset? EndedAt { get; init; }
 
     /// <summary>
-    /// Whether the job waits because its handler postponed it (<see cref="JobError.RetryAfter"/>, spec 0092), rather than
+    /// Whether the job waits because its handler postponed it (<see cref="AppError.RetryAfter"/>, spec 0092), rather than
     /// for its first attempt or a retry after a failure; <see langword="null"/> on an event that tells to read again. The
     /// reason is in what <c>jobs.get</c> answers.
     /// </summary>

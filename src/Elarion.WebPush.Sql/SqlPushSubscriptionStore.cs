@@ -83,12 +83,21 @@ internal sealed class SqlPushSubscriptionStore(ISqlSession session) : IPushSubsc
         return rows.ConvertAll(static row => row.ToSubscription());
     }
 
+    /// <summary>The subscription of the id, or <see langword="null"/> when it is gone or not <paramref name="userId"/>'s.</summary>
+    public async ValueTask<PushSubscription?> FindAsync(Guid id, string userId, CancellationToken cancellationToken) {
+        var stored = await IdAsync(id, cancellationToken).ConfigureAwait(false);
+        var row = await session.QuerySingleOrDefaultAsync<PushSubscriptionRow>(
+                $"{PushSubscriptionRow.Select} WHERE id = {stored} AND user_id = {userId}", cancellationToken)
+            .ConfigureAwait(false);
+        return row?.ToSubscription();
+    }
+
     /// <inheritdoc />
     public async ValueTask<IReadOnlyList<string>> ListSubscribedUserIdsAsync(IReadOnlyCollection<string>? among = null,
         CancellationToken cancellationToken = default) {
-        List<PushSubscriptionOwnerRow> rows;
+        List<string> ids;
         if (among is null) {
-            rows = await session.QueryAsync<PushSubscriptionOwnerRow>(
+            ids = await session.QueryValuesAsync<string>(
                     $"SELECT DISTINCT user_id FROM elarion_push_subscriptions", cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -96,14 +105,13 @@ internal sealed class SqlPushSubscriptionStore(ISqlSession session) : IPushSubsc
             if (among.Count == 0) return [];
 
             var owners = among.Distinct(StringComparer.Ordinal).ToList();
-            rows = await session.QueryAsync<PushSubscriptionOwnerRow>(
+            ids = await session.QueryValuesAsync<string>(
                     $"SELECT DISTINCT user_id FROM elarion_push_subscriptions WHERE user_id IN {owners}",
                     cancellationToken)
                 .ConfigureAwait(false);
         }
 
         // Ordinal order is applied in memory: a database collation would order differently per provider.
-        var ids = rows.ConvertAll(static row => row.UserId);
         ids.Sort(StringComparer.Ordinal);
         return ids;
     }

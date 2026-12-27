@@ -4,8 +4,7 @@ using Elarion.Sql.Stores;
 namespace Elarion.DurableObjects.Migrations;
 
 /// <summary>
-/// The migration stream of the durable object store (spec 0074, FR-028): its own history table, after the job store's
-/// stream, whose <c>elarion_jobs</c> holds the objects' alarms. A host without the package has none of its tables.
+/// The migration stream of the durable object store (spec 0074, FR-028): its own history table. A host without the package has none of its tables.
 /// </summary>
 internal static class DurableObjectsMigrations {
     /// <summary>The store's name in the refusal of a database it does not support.</summary>
@@ -15,7 +14,6 @@ internal static class DurableObjectsMigrations {
     public static readonly MigrationStream Stream = new() {
         Name = "Elarion.DurableObjects",
         HistoryTableName = "elarion_durable_objects_schema_history",
-        DependsOn = ["Elarion.Jobs"],
         Scopes = [new MigrationStreamScope(typeof(DurableObjectsMigrations).Assembly, typeof(DurableObjectsMigrations).Namespace)]
     };
 }
@@ -29,8 +27,8 @@ internal static class DurableObjectsMigrations {
 /// An object is its tenant, its class's stored name and its key; an object outside a tenant has the empty tenant, because
 /// a key column cannot be null. The state is <c>json</c>, not <c>jsonb</c>: <c>json</c> keeps the text as written, so the
 /// discriminator of a polymorphic state stays its first member, which the reader needs. It is null while only an alarm is
-/// set. <c>version</c> counts the saves; <c>alarm_on_utc</c> is the time of the object's one alarm, whose job waits in
-/// <c>elarion_jobs</c>.
+/// set. <c>version</c> counts the saves; <c>alarm_on_utc</c> is the time of the object's one alarm, whose message waits in
+/// the queue.
 /// </para>
 /// <para>
 /// A call locks the object's row; an object nobody saved has no row, and its first call inserts one under the lock and

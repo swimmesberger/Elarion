@@ -1,4 +1,3 @@
-using Elarion.Jobs;
 using Elarion.Sql;
 
 namespace Elarion.DurableObjects;
@@ -18,7 +17,7 @@ internal sealed partial record DurableObjectRow {
 
 /// <summary>
 /// The statements of the object table (spec 0074, plan "A turn" and "The alarm"), on PostgreSQL: the lock, the read, the
-/// save and the delete of one object's row, and whether its alarm's job still waits or runs.
+/// save and the delete of one object's row.
 /// </summary>
 internal static class DurableObjectStore {
     /// <summary>How often a call inserts the row of an object nobody saved and selects it again before it gives up.</summary>
@@ -77,46 +76,14 @@ internal static class DurableObjectStore {
     }
 
     /// <summary>
-    /// Whether the job of the object's alarm still waits or runs (FR-023), asked after the lock, so it sees the job a call
-    /// that held the object before committed: the select that waited for the lock re-reads the row, not its subqueries.
-    /// </summary>
-    public static Task<bool> AlarmLiveAsync(ISqlStatementSession session, DurableObjectId id, string alarmJob,
-        CancellationToken ct) {
-        var jobKey = id.AlarmJobKey;
-        return session.QueryValueAsync<bool>(
-            $"""
-             SELECT EXISTS (
-                 SELECT 1 FROM elarion_jobs
-                 WHERE state = {JobStates.Waiting} AND single_waiting AND coalesce(tenant_id, '') = {id.Tenant}
-                   AND name = {alarmJob} AND coalesce(job_key, '') = {jobKey}
-             ) OR EXISTS (
-                 SELECT 1 FROM elarion_jobs WHERE state = {JobStates.Running} AND job_key = {jobKey}
-             )
-             """,
-            ct);
-    }
-
-    /// <summary>
     /// Reads the object's row without a lock and without waiting (FR-013): the state last committed, or the one the
-    /// caller's transaction saved, with the alarm only when its job still waits or runs. One plain select.
+    /// caller's transaction saved.
     /// </summary>
-    public static Task<DurableObjectRow?> ReadAsync(ISqlStatementSession session, DurableObjectId id, string alarmJob,
-        CancellationToken ct) {
-        var jobKey = id.AlarmJobKey;
+    public static Task<DurableObjectRow?> ReadAsync(ISqlStatementSession session, DurableObjectId id, CancellationToken ct) {
         return session.QueryFirstOrDefaultAsync<DurableObjectRow>(
             $"""
-             SELECT o.state::text AS state, o.version,
-                 CASE WHEN o.alarm_on_utc IS NOT NULL AND (
-                     EXISTS (
-                         SELECT 1 FROM elarion_jobs j
-                         WHERE j.state = {JobStates.Waiting} AND j.single_waiting AND coalesce(j.tenant_id, '') = {id.Tenant}
-                           AND j.name = {alarmJob} AND coalesce(j.job_key, '') = {jobKey}
-                     ) OR EXISTS (
-                         SELECT 1 FROM elarion_jobs j WHERE j.state = {JobStates.Running} AND j.job_key = {jobKey}
-                     )
-                 ) THEN o.alarm_on_utc END AS alarm_on_utc
-             FROM elarion_durable_objects o
-             WHERE o.tenant_id = {id.Tenant} AND o.name = {id.Name} AND o.key = {id.Key}
+             SELECT state::text AS state, version, alarm_on_utc FROM elarion_durable_objects
+             WHERE tenant_id = {id.Tenant} AND name = {id.Name} AND key = {id.Key}
              """,
             ct);
     }
@@ -147,11 +114,11 @@ internal static class DurableObjectStore {
 /// <summary>One object: its tenant (empty outside one), its class's stored name and its key's text.</summary>
 internal readonly record struct DurableObjectId(string Tenant, string Name, string Key) {
     /// <summary>
-    /// The key of the object's alarm job: unique across names and tenants, since the job store's index of running keys is
-    /// global (ADR-0221). The tenant's length comes first, so no tenant and key run into another's.
+    /// The key of the object's alarm in the queue: unique across names and tenants, since a queue's keys are the store's.
+    /// The tenant's length comes first, so no tenant and key run into another's.
     /// </summary>
-    public string AlarmJobKey => $"{Name}:{Tenant.Length}:{Tenant}:{Key}";
+    public string AlarmKey => $"{Name}:{Tenant.Length}:{Tenant}:{Key}";
 
     /// <summary>The key of the object's wait in memory (<see cref="DurableObjectGate"/>).</summary>
-    public string GateKey => AlarmJobKey;
+    public string GateKey => AlarmKey;
 }

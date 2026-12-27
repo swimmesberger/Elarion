@@ -47,7 +47,7 @@ public sealed record JobDescriptor {
     public string? RetryPolicy { get; init; }
 
     /// <summary>
-    /// How long the job may be postponed in all by <see cref="JobError.RetryAfter"/>
+    /// How long the job may be postponed in all by <see cref="AppError.RetryAfter"/>
     /// (<see cref="JobAttribute.MaxPostponed"/>), one day unless declared.
     /// </summary>
     public TimeSpan MaxPostponed { get; init; } = TimeSpan.FromDays(1);
@@ -78,6 +78,18 @@ public sealed record JobDescriptor {
     /// <see cref="JobKeyAttribute"/>; <see langword="null"/> when the job declares none.
     /// </summary>
     public Func<object, string>? Key { get; init; }
+
+    /// <summary>
+    /// Whether the jobs of one key run in the order in which their enqueues committed (<see cref="JobKeyAttribute.InOrder"/>).
+    /// Needs a <see cref="Key"/> and <see cref="WhenWaiting.Add"/>.
+    /// </summary>
+    public bool InOrder { get; init; }
+
+    /// <summary>
+    /// Whether the jobs behind one that failed for good go on (<see cref="JobKeyAttribute.ContinueAfterFailure"/>). Only
+    /// with <see cref="InOrder"/>.
+    /// </summary>
+    public bool ContinueAfterFailure { get; init; }
 
     /// <summary>
     /// The scope of the job's <see cref="JobKeyAttribute"/> when it names a member: what the key of a value given to

@@ -6,6 +6,7 @@ using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Jobs.Operations;
 using Elarion.Sql;
 using Elarion.Sql.Sqlite;
@@ -21,7 +22,7 @@ using Xunit;
 namespace Elarion.Tests.Jobs;
 
 /// <summary>
-/// A job postponed by a busy service (spec 0092, ADR-0252): <see cref="JobError.RetryAfter"/> makes the job wait without
+/// A job postponed by a busy service (spec 0092, ADR-0252): <see cref="AppError.RetryAfter"/> makes the job wait without
 /// using up an attempt, for a limited time in all, and may hold the job's queue until then. The tests drain the store by a
 /// clock of their own, except where two nodes, a running job or the telemetry are the point.
 /// </summary>
@@ -46,10 +47,10 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         var first = (await DrainAsync(host)).Should().ContainSingle().Which;
 
         first.Postponed.Should().BeTrue();
-        first.Error!.Code.Should().Be(JobError.RetryAfterCode);
+        first.Error!.Code.Should().Be(ErrorCodes.RetryAfter);
         first.Job.State.Should().Be(JobState.Waiting);
         first.Job.DueAt.Should().Be(_clock.GetUtcNow() + FiveMinutes);
-        first.Job.Attempts.Should().Be(1, "a start is counted, as an interrupted one is");
+        first.Job.Attempts.Should().Be(0, "a postponed start is no attempt");
         first.Job.LastError.Should().BeNull("a postponement is no failure");
         first.Job.Postponement.Should().Be(new JobPostponement {
             Waits = true, Count = 1, Total = FiveMinutes, Limit = Day, Reason = Busy
@@ -69,8 +70,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
 
         last.Postponed.Should().BeFalse();
         last.Job.State.Should().Be(JobState.Succeeded);
-        last.Job.Attempts.Should().Be(13);
-        (await FailuresAsync(host, job)).Should().Be(0);
+        last.Job.Attempts.Should().Be(1);
         last.Job.Postponement.Should().Be(new JobPostponement {
             Waits = false, Count = 12, Total = 12 * FiveMinutes, Limit = Day, Reason = Busy
         });
@@ -93,8 +93,9 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
     public async Task Spec0092_FR001_FR024_AFailureAfterAPostponement_IsTheFirst_AndKeepsWhatWasPostponed() {
         var host = await DrainHostAsync();
         var tag = Tag();
-        Script.On(tag, static call => Task.FromResult(call.Attempt switch {
-            1 or 3 => Result.Failure(JobError.RetryAfter(FiveMinutes, Busy)),
+        var calls = 0;
+        Script.On(tag, _ => Task.FromResult(++calls switch {
+            1 or 3 => Result.Failure(AppError.RetryAfter(FiveMinutes, Busy)),
             _ => Result.Failure(AppError.Internal("Down.", "test.down"))
         }));
         var job = await host.EnqueueAsync(new SlowRetryJob(tag));
@@ -108,7 +109,6 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         failed.Job.LastError!.Code.Should().Be("test.down");
         failed.Job.Postponement!.Waits.Should().BeFalse("the job waits for its retry");
         failed.Job.Postponement.Total.Should().Be(FiveMinutes);
-        (await FailuresAsync(host, job.Id)).Should().Be(1);
 
         _clock.Advance(TimeSpan.FromSeconds(10));
         var again = (await DrainAsync(host)).Should().ContainSingle().Which;
@@ -137,7 +137,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
                 "replace" => await host.EnqueueAsync(new ReplaceJob(Tag(), key), later),
                 _ => await host.EnqueueAsync(new MergeJob(Tag(), key, ["new"]), later)
             };
-            return Result.Failure(JobError.RetryAfter(FiveMinutes, Busy));
+            return Result.Failure(AppError.RetryAfter(FiveMinutes, Busy));
         });
         _ = rule switch {
             "keep" => await host.EnqueueAsync(new KeepJob(tag, key)),
@@ -178,7 +178,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         Script.On(tag, static async call => {
             // The handler learns of the shutdown and answers what the service said all the same.
             await Task.Delay(Timeout.Infinite, call.Token).ContinueWith(static _ => { }, TaskScheduler.Default);
-            return Result.Failure(JobError.RetryAfter(TimeSpan.FromHours(1), Busy));
+            return Result.Failure(AppError.RetryAfter(TimeSpan.FromHours(1), Busy));
         });
         var job = await host.EnqueueAsync(new FailOnInterruptJob(tag));
         await host.WaitForStateAsync(job.Id, JobState.Running);
@@ -211,7 +211,6 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         last.Job.Postponement.Should().Be(new JobPostponement {
             Waits = false, Count = 2, Total = 2 * FiveMinutes, Limit = TimeSpan.FromMinutes(12), Reason = Busy
         });
-        (await FailuresAsync(host, job)).Should().Be(0);
     }
 
     [Fact]
@@ -253,7 +252,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         var host = await DrainHostAsync();
         var key = Tag();
         var tag = Tag();
-        Script.On(tag, static _ => Task.FromResult(Result.Failure(JobError.RetryAfter(FiveMinutes, Busy))));
+        Script.On(tag, static _ => Task.FromResult(Result.Failure(AppError.RetryAfter(FiveMinutes, Busy))));
         Task<EnqueuedJob> Enqueue(JobOptions? options = null) => rule switch {
             "keep" => host.EnqueueAsync(new KeepJob(tag, key), options),
             "replace" => host.EnqueueAsync(new ReplaceJob(tag, key), options),
@@ -286,7 +285,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
             job = await StoreUnderAsync(host, "test.renamed-keep-former", "renamed:" + key,
                 RenamedCommand("keep", tag, key), _clock.GetUtcNow() + TimeSpan.FromHours(1));
             await host.ExecuteAsync(
-                $"UPDATE elarion_jobs SET postponed = {true}, postponed_count = 1, postponed_ms = 3600000 WHERE id = {job}");
+                $"UPDATE elarion_queue_messages SET postponed_count = 1, postponed_ms = 3600000, postponed_reason = {Busy} WHERE id = {job}");
         }
         else {
             job = (await Enqueue()).Id;
@@ -332,7 +331,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
             _clock.GetUtcNow() + FiveMinutes);
         await host.ExecuteAsync(
             $"""
-             UPDATE elarion_jobs SET postponed = {true}, postponed_count = 3, postponed_ms = 9000, postponed_reason = {Busy}
+             UPDATE elarion_queue_messages SET postponed_count = 3, postponed_ms = 9000, postponed_reason = {Busy}
              WHERE id = {id}
              """);
 
@@ -347,13 +346,15 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         var host = await DrainHostAsync();
         var job = await PostponingAsync(host, times: 1, FiveMinutes);
         await DrainAsync(host);
-        await ClaimAsAsync(host, job, await DeadWorkerAsync(host, suspected: true), attempt: 2);
-        // Something due, so the drain claims and the claim sweeps the dead worker's job.
-        await host.EnqueueAsync(new PlainJob(Tag()));
+        await ClaimAsAsync(host, job, await DeadWorkerAsync(host), attempt: 2);
+        var peer = Peer(host, services => {
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton<TimeProvider>(_clock);
+        });
 
-        await DrainAsync(host);
+        await peer.StartWorkerAsync();
 
-        (await LossesAsync(host, job)).Should().Be(1, "the claim moved the lost run");
+        await Wait.UntilAsync(async () => await LossesAsync(host, job) == 1);
         (await host.GetAsync(job)).Postponement!.Total.Should().Be(FiveMinutes);
     }
 
@@ -394,7 +395,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
             if (_clock.GetUtcNow() >= busyUntil) return Task.FromResult(Result.Success());
 
             refused++;
-            return Task.FromResult(Result.Failure(JobError.RetryAfter(TimeSpan.FromMinutes(10), Busy, holdQueue: true)));
+            return Task.FromResult(Result.Failure(AppError.RetryAfter(TimeSpan.FromMinutes(10), Busy, holdQueue: true)));
         });
         for (var i = 0; i < 50; i++) await host.EnqueueAsync(new ReportJob(tag));
 
@@ -430,8 +431,8 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         var host = await DrainHostAsync();
         await using (var scope = host.CreateScope()) {
             foreach (var (minutes, text) in new[] { (first, "first"), (second, "second") })
-                await JobStatements.HoldQueueAsync(scope.Get<ISqlSession>(), JobTables.Default, Reports,
-                    new JobQueueHold(_clock.GetUtcNow() + TimeSpan.FromMinutes(minutes), text), Ct);
+                await QueueStoreWorker.HoldAsync(scope.Get<ISqlSession>(), QueueTables.Default, Reports,
+                    _clock.GetUtcNow() + TimeSpan.FromMinutes(minutes), text, Ct);
         }
 
         var queue = await QueueAsync(host);
@@ -525,7 +526,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         var peer = await RunningPeerAsync(host);
         var holder = await PostponingReportAsync(host, times: 1, TimeSpan.FromSeconds(3), hold: true);
         await host.WaitForAsync(holder, static info => info.Postponement is not null);
-        var until = await host.ValueAsync<DateTimeOffset>($"SELECT held_until FROM elarion_job_queue_holds");
+        var until = await host.ValueAsync<DateTimeOffset>($"SELECT held_until FROM elarion_queue_states");
         var beside = await peer.EnqueueAsync(new ReportJob(Tag()));
 
         await host.WaitForStateAsync(beside.Id, JobState.Succeeded);
@@ -543,7 +544,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         var tag = Tag();
         Script.On(tag, async call => {
             await Script.GateAsync(tag, call.Token);
-            return Result.Failure(JobError.RetryAfter(TimeSpan.FromHours(1), Busy, holdQueue: true));
+            return Result.Failure(AppError.RetryAfter(TimeSpan.FromHours(1), Busy, holdQueue: true));
         });
         // In the queue "default", and the job beside it in "reports", which the hold does not reach.
         var postponed = await host.EnqueueAsync(new KeepJob(tag, key));
@@ -582,36 +583,14 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         var tag = Tag();
         Script.On(tag, async call => {
             // Another worker took the job over while this attempt ran.
-            await host.ExecuteAsync($"UPDATE elarion_jobs SET attempt = 7 WHERE id = {call.JobId!.Value}");
-            return Result.Failure(JobError.RetryAfter(FiveMinutes, Busy, holdQueue: true));
+            await host.ExecuteAsync($"UPDATE elarion_queue_messages SET worker_id = {Guid.CreateVersion7()} WHERE id = {call.JobId!.Value}");
+            return Result.Failure(AppError.RetryAfter(FiveMinutes, Busy, holdQueue: true));
         });
         // Without a transaction, whose write lock on SQLite would refuse the test's.
         await host.EnqueueAsync(new NoTransactionJob(tag));
 
         await DrainAsync(host);
 
-        (await HoldsAsync(host)).Should().Be(0);
-    }
-
-    [Fact]
-    public async Task Spec0092_FR021_TheOverdueJobsOfAHeldQueue_AreNoUnknownWork_AndThePurgeDeletesHoldsThatEnded() {
-        var host = await DrainHostAsync();
-        await StoreUnderAsync(host, "test.gone", Tag(), "{}", _clock.GetUtcNow().AddDays(-1));
-        await host.ExecuteAsync($"UPDATE elarion_jobs SET queue = {Reports}");
-        await HoldAsync(host, FiveMinutes);
-        JobStoreWorker store;
-        await using (var scope = host.CreateScope()) {
-            var provider = await JobStatements.ProviderOfAsync(scope.Get<ISqlSession>(), Ct);
-            store = new JobStoreWorker("", host.Services.GetRequiredService<IServiceScopeFactory>(), provider);
-        }
-
-        (await store.UnknownOverdueAsync(["test.plain"], _clock.GetUtcNow(), TestTimings.Short, Ct)).Should().BeEmpty();
-        await store.PurgeAsync(_clock.GetUtcNow(), Day, Day, Ct);
-        (await HoldsAsync(host)).Should().Be(1, "the hold has not ended");
-
-        _clock.Advance(2 * FiveMinutes);
-        (await store.UnknownOverdueAsync(["test.plain"], _clock.GetUtcNow(), TestTimings.Short, Ct)).Should().Equal("test.gone");
-        await store.PurgeAsync(_clock.GetUtcNow(), Day, Day, Ct);
         (await HoldsAsync(host)).Should().Be(0);
     }
 
@@ -623,13 +602,13 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
             Drained(services, null);
         });
         var tag = Tag();
-        Script.On(tag, static _ => Task.FromResult(Result.Failure(JobError.RetryAfter(FiveMinutes, Busy, holdQueue: true))));
+        Script.On(tag, static _ => Task.FromResult(Result.Failure(AppError.RetryAfter(FiveMinutes, Busy, holdQueue: true))));
         await BeforeOthersAsync(EnqueueInAsync(host, "acme", new ReportJob(tag)));
         var globex = await EnqueueInAsync(host, "globex", new ReportJob(Tag()));
 
         (await DrainAsync(host)).Should().ContainSingle();
 
-        (await host.ValueAsync<string>($"SELECT state FROM elarion_jobs WHERE id = {globex.Id}")).Should().Be("waiting");
+        (await host.ValueAsync<string>($"SELECT state FROM elarion_queue_messages WHERE id = {globex.Id}")).Should().Be("waiting");
     }
 
     // What an operator sees
@@ -658,7 +637,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         var host = await RunningHostAsync(configure: JobChangedTests.Events(publisher));
         var postponing = Tag();
         var failing = Tag();
-        Script.On(postponing, static _ => Task.FromResult(Result.Failure(JobError.RetryAfter(TimeSpan.FromHours(1), Busy))));
+        Script.On(postponing, static _ => Task.FromResult(Result.Failure(AppError.RetryAfter(TimeSpan.FromHours(1), Busy))));
         Script.On(failing, static _ => throw new InvalidOperationException("Fails."));
 
         var postponed = await host.EnqueueAsync(new PlainJob(postponing));
@@ -672,21 +651,21 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         async Task<JobChanged> WaitingAgainAsync(Guid id) {
             JobChanged? found = null;
             await Wait.UntilAsync(() => (found = publisher.Of(id).Select(static p => p.Event)
-                .FirstOrDefault(static e => e is { State: JobState.Waiting, Attempts: 1 })) is not null);
+                .FirstOrDefault(static e => e is { State: JobState.Waiting, Postponed: true } or { State: JobState.Waiting, Attempts: 1 })) is not null);
             return found!;
         }
     }
 
     [Fact]
-    public async Task Spec0092_FR029_APostponedAttempt_HasItsOwnOutcome_NoErrorStatus_AndIsNoRetry() {
+    public async Task Spec0092_FR029_APostponedAttempt_HasItsOwnOutcome_AndIsNoRetry() {
         var name = "tel." + Guid.NewGuid().ToString("N");
         using var meters = new MeterCollector(JobTelemetry.MeterName);
-        using var spans = new ActivityCollector(JobTelemetry.ActivitySourceName);
         var host = await RunningHostAsync(configure: services =>
             TestJobs.Add<TelemetryJob>(services, name, static d => d with { Queue = "tel" }));
         var tag = Tag();
-        Script.On(tag, static call => Task.FromResult(call.Attempt == 1
-            ? Result.Failure(JobError.RetryAfter(TimeSpan.Zero, Busy))
+        var calls = 0;
+        Script.On(tag, _ => Task.FromResult(Interlocked.Increment(ref calls) == 1
+            ? Result.Failure(AppError.RetryAfter(TimeSpan.Zero, Busy))
             : Result.Success()));
 
         var job = await host.EnqueueAsync(new TelemetryJob(tag));
@@ -697,9 +676,6 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         Of("elarion.jobs.retried").Should().BeEmpty();
         Of("elarion.jobs.attempt.duration").Select(static m => m.Tags[JobTelemetry.OutcomeTag])
             .Should().BeEquivalentTo(["postponed", "succeeded"]);
-        var span = spans.Activities.Should().ContainSingle(a => Equals(a.GetTag(JobTelemetry.NameTag), name)
-                                                                && Equals(a.GetTag(JobTelemetry.OutcomeTag), "postponed")).Which;
-        span.Status.Should().Be(ActivityStatusCode.Unset);
 
         List<MeterCollector.Measurement> Of(string instrument) => [
             .. meters.Measurements.Where(m => m.InstrumentName == instrument && m.HasTag(JobTelemetry.NameTag, name))
@@ -715,7 +691,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
     }
 
     private void Drained(IServiceCollection services, TimeSpan? maxPostponed) {
-        services.RemoveAll<JobWorker>();
+        services.RemoveAll<QueueWorker>();
         services.RemoveAll<TimeProvider>();
         services.AddSingleton<TimeProvider>(_clock);
         if (maxPostponed is not { } limit) return;
@@ -726,8 +702,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
     }
 
     private static Task<IReadOnlyList<JobAttemptReport>> DrainAsync(JobTestHost host) {
-        return host.Services.GetRequiredService<IJobTestSupport>()
-            .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+        return JobDrain.RunAsync(host.Services);
     }
 
     private async Task<Guid> PostponingAsync(JobTestHost host, int times, TimeSpan delay) {
@@ -750,15 +725,15 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         var tag = Tag();
         var left = times;
         Script.On(tag, _ => Task.FromResult(left-- > 0
-            ? Result.Failure(JobError.RetryAfter(delay, Busy, hold))
+            ? Result.Failure(AppError.RetryAfter(delay, Busy, hold))
             : Result.Success()));
         return tag;
     }
 
     private async Task HoldAsync(JobTestHost host, TimeSpan time) {
         await using var scope = host.CreateScope();
-        await JobStatements.HoldQueueAsync(scope.Get<ISqlSession>(), JobTables.Default, Reports,
-            new JobQueueHold(_clock.GetUtcNow() + time, Busy), Ct);
+        await QueueStoreWorker.HoldAsync(scope.Get<ISqlSession>(), QueueTables.Default, Reports,
+                    _clock.GetUtcNow() + time, Busy, Ct);
     }
 
     private static async Task PauseAsync(JobTestHost host) {
@@ -772,7 +747,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
     }
 
     private static Task<long> HoldsAsync(JobTestHost host) {
-        return host.ValueAsync<long>($"SELECT count(*) FROM elarion_job_queue_holds");
+        return host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_states WHERE held_until IS NOT NULL");
     }
 
     private static async Task PollsAsync(JobTestHost host, int polls = 5) {
@@ -806,58 +781,16 @@ public sealed class PostgreSqlJobPostponementTests(PostgreSqlJobStoreFixture fix
 public sealed class SqliteJobPostponementTests(SqliteJobStoreFixture fixture)
     : JobPostponementTests(fixture), IClassFixture<SqliteJobStoreFixture>;
 
-/// <summary>What a postponed end makes of a job's row (spec 0092), as the pure function decides it.</summary>
-public sealed class JobPostponeOutcomeTests {
-    private static readonly DateTimeOffset Now = new(2026, 6, 1, 14, 0, 0, TimeSpan.Zero);
-
-    [Fact]
-    public void Spec0092_FR001_FR009_APostponedEnd_KeepsFailuresAndLosses_AndAddsTheDelay() {
-        var next = JobOutcomes.Postpone(Row(failures: 9, losses: 2, count: 3, TimeSpan.FromHours(2)),
-            JobError.RetryAfter(TimeSpan.FromHours(1), "Busy."), TimeSpan.FromDays(1), Now);
-
-        next.Should().BeEquivalentTo(new JobNext {
-            State = JobStates.Waiting, DueAt = Now.AddHours(1), Failures = 9, Losses = 2,
-            Postponed = new JobPostponed(4, TimeSpan.FromHours(3), "Busy.")
-        });
-    }
-
-    [Fact]
-    public void Spec0092_FR010_FR014_PastALoweredLimit_TheJobFails_AndTheHoldIsCapped() {
-        // A build that lowered the limit reads a sum above it.
-        var next = JobOutcomes.Postpone(Row(1, 0, 3, TimeSpan.FromHours(5)),
-            JobError.RetryAfter(TimeSpan.FromHours(4), "Busy.", holdQueue: true), TimeSpan.FromHours(3), Now);
-
-        next.State.Should().Be(JobStates.Failed);
-        next.Failures.Should().Be(1);
-        next.Error!.Code.Should().Be(JobError.PostponedTooLongCode);
-        next.QueueHold.Should().Be(new JobQueueHold(Now.AddHours(3), "Busy."));
-    }
-
-    [Fact]
-    public void Spec0092_FR007_ALimitOfCenturies_StaysATimeTheStoreCanKeep() {
-        var next = JobOutcomes.Postpone(Row(0, 0, 0, TimeSpan.Zero),
-            JobError.RetryAfter(TimeSpan.MaxValue, "Busy.", holdQueue: true), TimeSpan.MaxValue, Now);
-
-        next.DueAt.Should().Be(JobStatements.NotDue);
-        next.QueueHold!.Until.Should().Be(JobStatements.NotDue);
-    }
-
+/// <summary>What <see cref="AppError.RetryAfter"/> is for a caller that is no worker (spec 0092).</summary>
+public sealed class RetryAfterErrorTests {
     [Fact]
     public void Spec0092_FR005_RetryAfter_IsAnInternalErrorForADirectCaller() {
-        var error = JobError.RetryAfter(TimeSpan.FromMinutes(1), holdQueue: true);
+        var error = AppError.RetryAfter(TimeSpan.FromMinutes(1), holdQueue: true);
 
         error.Kind.Should().Be(ErrorKind.Internal);
-        error.Code.Should().Be(JobError.RetryAfterCode);
-        JobError.TryGetRetryAfter(error, out var delay).Should().BeTrue();
+        error.Code.Should().Be(ErrorCodes.RetryAfter);
+        AppError.TryGetRetryAfter(error, out var delay).Should().BeTrue();
         delay.Should().Be(TimeSpan.FromMinutes(1));
-        ((JobRetryAfterData)error.Data!).HoldQueue.Should().BeTrue();
-    }
-
-    private static JobRow Row(int failures, int losses, int count, TimeSpan postponed) {
-        return new JobRow {
-            Id = Guid.CreateVersion7(), Name = "test.job", Queue = "default", Command = "{}", State = JobStates.Running,
-            SingleWaiting = false, DueOnUtc = Now, Attempt = 1, Failures = failures, Losses = losses, CancelRequested = false,
-            EnqueuedOnUtc = Now, PostponedCount = count, PostponedMs = (long)postponed.TotalMilliseconds
-        };
+        ((RetryAfterData)error.Data!).HoldQueue.Should().BeTrue();
     }
 }

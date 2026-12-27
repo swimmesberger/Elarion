@@ -19,7 +19,7 @@ namespace Elarion.Testing.Sql;
 /// <para>
 /// A test picks one of two clean states. A test that runs handlers in a <see cref="BeginScopeAsync">test scope</see>
 /// gets a transaction that is rolled back afterwards. A test whose code commits — HTTP requests, background services,
-/// the outbox — calls <see cref="ResetAsync"/> first, which empties the tables and writes the required data again. The
+/// jobs and integration events — calls <see cref="ResetAsync"/> first, which empties the tables and writes the required data again. The
 /// fixture remembers that a test committed, and the next test scope resets first, so the two kinds of test mix in one
 /// class.
 /// </para>
@@ -61,6 +61,9 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     private IServiceProvider? _services;
     private SqlStatementLog? _statements;
     private ElarionTestJobs? _jobs;
+    private ElarionTestQueues? _queues;
+    private ElarionTestJournals? _journals;
+    private ElarionTestEvents? _events;
     private ElarionTestWorkflows? _workflows;
     private bool _hostStarted;
     private bool _committed;
@@ -107,6 +110,27 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     /// tenant, <see cref="TenantStoreTestFixture.JobsIn"/> gives them for one tenant.
     /// </summary>
     public ElarionTestJobs Jobs => _jobs ??= new ElarionTestJobs(this, null);
+
+    /// <summary>
+    /// The queues of the host (spec 0126, FR-029): the committed messages of a type, and a run of the due ones on the test,
+    /// without a worker. Running them commits, so the next test scope starts from a reset. Under a store per tenant,
+    /// <see cref="TenantStoreTestFixture.QueuesIn"/> gives them for one tenant.
+    /// </summary>
+    public ElarionTestQueues Queues => _queues ??= new ElarionTestQueues(this, null);
+
+    /// <summary>
+    /// The journals of the host (spec 0113, FR-030): the committed entries of one, and a run of its consumers on the test,
+    /// without a worker. Running them commits, so the next test scope starts from a reset. Under a store per tenant,
+    /// <see cref="TenantStoreTestFixture.JournalsIn"/> gives them for one tenant.
+    /// </summary>
+    public ElarionTestJournals Journals => _journals ??= new ElarionTestJournals(this, null);
+
+    /// <summary>
+    /// The integration events of the host (spec 0127, FR-012): the committed ones of a type, and a run of their deliveries on
+    /// the test, without a worker. Running them commits, so the next test scope starts from a reset. Under a store per tenant,
+    /// <see cref="TenantStoreTestFixture.EventsIn"/> gives them for one tenant.
+    /// </summary>
+    public ElarionTestEvents Events => _events ??= new ElarionTestEvents(this, null);
 
     /// <summary>
     /// The workflow runs of the host (spec 0083, FR-040): a run with its steps, as committed, after

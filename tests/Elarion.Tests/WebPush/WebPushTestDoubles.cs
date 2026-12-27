@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Buffers.Text;
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using Elarion.WebPush;
 using Microsoft.Extensions.Logging;
@@ -100,9 +101,11 @@ internal sealed class FakePushService {
 
     public ConcurrentQueue<RecordedPushRequest> Requests { get; } = new();
 
-    public void Respond(string endpoint, HttpStatusCode status, string? body = null) {
-        _responses[endpoint] = () => new HttpResponseMessage(status) {
-            Content = body is null ? null : new StringContent(body)
+    public void Respond(string endpoint, HttpStatusCode status, string? body = null, TimeSpan? retryAfter = null) {
+        _responses[endpoint] = () => {
+            var response = new HttpResponseMessage(status) { Content = body is null ? null : new StringContent(body) };
+            if (retryAfter is { } delay) response.Headers.RetryAfter = new RetryConditionHeaderValue(delay);
+            return response;
         };
     }
 

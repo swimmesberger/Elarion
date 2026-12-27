@@ -36,7 +36,7 @@ public sealed record QueueInfo {
 
     /// <summary>
     /// How many of the queue's jobs one node runs at once, as the answering node is configured
-    /// (<c>Elarion:Jobs:Queues</c>); <see langword="null"/> for no limit of its own.
+    /// (<c>Elarion:Queues:ByName</c>); <see langword="null"/> for no limit of its own.
     /// </summary>
     public int? PerNode { get; init; }
 
@@ -47,16 +47,16 @@ public sealed record QueueInfo {
     public int? AcrossNodes { get; init; }
 
     /// <summary>
-    /// The queue's priority, as the answering node is configured (<c>Elarion:Jobs:Queues:{name}:Priority</c>, spec 0084):
+    /// The queue's priority, as the answering node is configured (<c>Elarion:Queues:ByName:{name}:Priority</c>, spec 0084):
     /// a node serves a queue of a higher priority first, and the queues below get the places that remain. 0 unless set.
     /// </summary>
     public int Priority { get; init; }
 
     /// <summary>
-    /// The queue's weight, as the answering node is configured (<c>Elarion:Jobs:Queues:{name}:Weight</c>, spec 0093): the
+    /// The queue's weight, as the answering node is configured (<c>Elarion:Queues:ByName:{name}:Weight</c>, spec 0093): the
     /// queues of one priority share the jobs a node starts in proportion to their weights. 1 unless set.
     /// </summary>
-    public int Weight { get; init; } = JobQueueOptions.DefaultWeight;
+    public int Weight { get; init; } = 1;
 
     /// <summary>When an operator paused the queue; <see langword="null"/> when it is not paused.</summary>
     public DateTimeOffset? PausedAt { get; init; }
@@ -65,7 +65,7 @@ public sealed record QueueInfo {
     public string? PauseNote { get; init; }
 
     /// <summary>
-    /// Until when a job holds the queue because the service it calls is busy (<see cref="JobError.RetryAfter"/>, spec
+    /// Until when a job holds the queue because the service it calls is busy (<see cref="AppError.RetryAfter"/>, spec
     /// 0092): no node starts a job of the queue before. <see langword="null"/> when the queue is not held.
     /// </summary>
     public DateTimeOffset? HeldUntil { get; init; }

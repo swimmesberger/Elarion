@@ -30,13 +30,21 @@ using BenchmarkDotNet.Running;
 // End-to-end web throughput (not BenchmarkDotNet): three arms on Kestrel under concurrent load; see Web/WebLoadRunner.cs.
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- web-load
 //
-// Load of the job store and the outbox with their real workers (not BenchmarkDotNet): a backlog drained by 1, 3 and 10
+// Load of the job store with its real worker (not BenchmarkDotNet): a backlog drained by 1, 3 and 10
 // nodes on one PostgreSQL, and the delay from enqueue to start; see Jobs/JobsLoadRunner.cs.
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- jobs-load
 if (args is ["web-load", .. var loadArgs])
     return await Elarion.Benchmarks.Web.WebLoadRunner.RunAsync(loadArgs);
 // SC-002 of spec 0073, the delay from an enqueue's commit to the job's start on another node: see Jobs/JobWakeUpLatencyRunner.cs.
 if (args is ["jobs-wake-up", .. var wakeUpArgs]) return await Elarion.Benchmarks.Jobs.JobWakeUpLatencyRunner.RunAsync(wakeUpArgs);
+
+// The queue beside the jobs on it, and after crashes (ADR-0275): queue-run load, queue-run crash; see
+// Queues/QueueLoadRunner.cs.
+if (args is ["queue-run", .. var queueArgs]) return await Elarion.Benchmarks.Queues.QueueLoadRunner.RunAsync(queueArgs);
+
+// The journal after crashes, idle, and its rate and latency: journal-run crash | idle | load; see
+// Journals/JournalLoadRunner.cs.
+if (args is ["journal-run", .. var journalArgs]) return await Elarion.Benchmarks.Journals.JournalLoadRunner.RunAsync(journalArgs);
 
 if (args is ["jobs-load", .. var jobsLoadArgs])
     return await Elarion.Benchmarks.Jobs.JobsLoadRunner.RunAsync(jobsLoadArgs);

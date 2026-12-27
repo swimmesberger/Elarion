@@ -10,7 +10,6 @@ namespace Elarion.Idempotency.PostgreSql;
 /// <summary>
 /// Periodically deletes expired (past-retention) completed idempotency records. Records are self-expiring — each
 /// carries its handler's retention window — so the purge is a simple indexed delete of everything past due.
-/// Mirrors the outbox delivery/retention worker.
 /// </summary>
 /// <remarks>
 /// Under a store per tenant the keys live in each tenant store (ADR-0160), and the purge runs in every tenant store the

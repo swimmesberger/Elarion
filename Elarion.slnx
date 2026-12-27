@@ -53,12 +53,14 @@
     <Project Path="src/Elarion.Devices.Updates/Elarion.Devices.Updates.csproj"/>
     <Project Path="src/Elarion.EntityFrameworkCore.Generators/Elarion.EntityFrameworkCore.Generators.csproj"/>
     <Project Path="src/Elarion.Messaging.InMemory/Elarion.Messaging.InMemory.csproj"/>
+    <Project Path="src/Elarion.Messaging.Journals/Elarion.Messaging.Journals.csproj"/>
     <Project Path="src/Elarion.Migrations/Elarion.Migrations.csproj"/>
     <Project Path="src/Elarion.Migrations.EntityFrameworkCore/Elarion.Migrations.EntityFrameworkCore.csproj"/>
     <Project Path="src/Elarion.Jobs/Elarion.Jobs.csproj"/>
+    <Project Path="src/Elarion.Journals/Elarion.Journals.csproj"/>
+    <Project Path="src/Elarion.Queues/Elarion.Queues.csproj"/>
     <Project Path="src/Elarion.Workflows/Elarion.Workflows.csproj"/>
     <Project Path="src/Elarion.DurableObjects/Elarion.DurableObjects.csproj"/>
-    <Project Path="src/Elarion.Messaging.Outbox/Elarion.Messaging.Outbox.csproj"/>
     <Project Path="src/Elarion.Paging/Elarion.Paging.csproj"/>
     <Project Path="src/Elarion.Resilience/Elarion.Resilience.csproj"/>
     <Project Path="src/Elarion.Settings/Elarion.Settings.csproj"/>
@@ -78,7 +80,6 @@
     <Project Path="src/Elarion.EntityFrameworkCore.BulkOperations/Elarion.EntityFrameworkCore.BulkOperations.csproj"/>
     <Project Path="src/Elarion.EntityFrameworkCore.Design/Elarion.EntityFrameworkCore.Design.csproj"/>
     <Project Path="src/Elarion.EntityFrameworkCore.UnitOfWork/Elarion.EntityFrameworkCore.UnitOfWork.csproj"/>
-    <Project Path="src/Elarion.EntityFrameworkCore.LeasedWork/Elarion.EntityFrameworkCore.LeasedWork.csproj"/>
     <Project Path="src/Elarion.Idempotency.PostgreSql/Elarion.Idempotency.PostgreSql.csproj"/>
     <Project Path="src/Elarion.Grpc/Elarion.Grpc.csproj"/>
     <Project Path="src/Elarion.Grpc.AspNetCore/Elarion.Grpc.AspNetCore.csproj"/>

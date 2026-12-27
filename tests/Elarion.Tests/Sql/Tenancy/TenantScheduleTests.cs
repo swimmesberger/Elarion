@@ -4,6 +4,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Sql.Sqlite;
 using Elarion.Sql.Tenancy;
@@ -42,8 +43,7 @@ public sealed class TenantScheduleTests(SqliteMigrationsFixture fixture) : IClas
         };
         await using var host = await StartAsync(script);
 
-        var worker = host.Services.GetRequiredService<JobWorker>();
-        await worker.StartAsync(Ct);
+        var worker = await JobNode.StartAsync(host.Services);
         try {
             await Wait.UntilAsync(() => seen.Count >= 2);
             // A few more polls of every store: an interval of an hour runs once now, and not again.
@@ -57,7 +57,7 @@ public sealed class TenantScheduleTests(SqliteMigrationsFixture fixture) : IClas
             (await JobsInAsync(host, "globex")).Should().Be(1);
         }
         finally {
-            await worker.StopAsync(CancellationToken.None);
+            await JobNode.StopAsync(host.Services);
         }
     }
 
@@ -81,8 +81,7 @@ public sealed class TenantScheduleTests(SqliteMigrationsFixture fixture) : IClas
             return Result.Success();
         };
         await using var host = await StartAsync(script);
-        var worker = host.Services.GetRequiredService<JobWorker>();
-        await worker.StartAsync(Ct);
+        await JobNode.StartAsync(host.Services);
         try {
             await Wait.UntilAsync(() => refusals.Count >= 2);
             refusals.Should().AllSatisfy(static message => message.Should()
@@ -97,7 +96,7 @@ public sealed class TenantScheduleTests(SqliteMigrationsFixture fixture) : IClas
             refusals.Should().HaveCount(2);
         }
         finally {
-            await worker.StopAsync(CancellationToken.None);
+            await JobNode.StopAsync(host.Services);
         }
     }
 

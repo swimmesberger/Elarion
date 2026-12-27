@@ -129,6 +129,24 @@ public sealed class ModuleModelGeneratorTests {
         run.AssertCompiles();
     }
 
+    // An event nobody consumes is stored too, so the module describes the events of its contract assembly, and only its own.
+    [Fact]
+    public void Spec0127_FR014_TheEventsOfItsContractAssembly_AreInTheModulesJsonMetadata() {
+        var contract = Image(
+            PricingContract + """
+
+                              namespace Acme.Pricing.Contract {
+                                  public sealed record PriceChanged(string Sku) : Elarion.Abstractions.Messaging.IIntegrationEvent;
+                              }
+                              """, "Acme.Pricing.Contract");
+
+        GeneratedSources(PricingModule, "Acme.Pricing", contract)
+            .Should().Contain(source => source.Contains("PricingModuleElarionJsonMetadata", StringComparison.Ordinal)
+                                        && source.Contains("global::Acme.Pricing.Contract.PriceChanged", StringComparison.Ordinal));
+        GeneratedSources(InvoicingModule, "Acme.Invoicing", contract)
+            .Should().NotContain(source => source.Contains("PriceChanged", StringComparison.Ordinal));
+    }
+
     // ADR-0143: a module that declares its schema gets a migration stream, which the bootstrapper registers outside the
     // module's switch, scoped to the module's assembly under its namespace and to each of its parts.
     [Fact]

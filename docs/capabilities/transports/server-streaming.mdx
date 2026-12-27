@@ -17,20 +17,22 @@ the consumer needs, not the wire protocol:
 | --- | --- | --- | --- | --- |
 | One request returns a deferred sequence | **`IStreamHandler`** | Cold; each request owns a new enumeration | Upfront accept/reject, then lazy completion, cancellation, and faults | Shared producer, ordering across requests, replay, or resume |
 | Every item from one live producer matters | [Actor-owned `StreamHub`](/docs/capabilities/events/streams) | Hot; one sequencer per key owns the hub | Ordered items, completion, bounded replay, and reconnect resume | Durable history beyond the retained hub and its activation epoch |
+| Every committed fact matters, on any node and after a restart | [A stream from a journal](/docs/capabilities/journals#reading-it-as-a-stream) | Entries of the database; an `IStreamHandler` that reads `IJournalReader<T>` | Items in the order of their commits, resumed from their number for as long as the journal keeps them | An end; values that come too often for a write each |
 | A browser should refresh after a change | [Client events](/docs/capabilities/events/client-events) | Hot fan-out from any publisher/node | At-most-once hint; an authorized re-query converges | Replay, gap-free sequence delivery, or a delivery receipt |
 | The conversation itself is interactive or stateful | [Client connections](/docs/capabilities/connections) | Long-lived, codec-owned link | Per-connection conversation and explicit request/reply when the protocol supports it | A pub/sub, ordered-stream, or durable-message guarantee |
 
 Use this selection flow:
 
 1. Is the output the deferred response to **one request**? Use `IStreamHandler`.
-2. Otherwise, does a missed item make the consumer **wrong**, and can one live producer own the sequence?
-   Use an actor-owned `StreamHub`.
+2. Otherwise, does a missed item make the consumer **wrong**? When the items are facts that commit to the database, read
+   them from a journal. When they come too often for a write each and one live producer can own the sequence, use an
+   actor-owned `StreamHub`.
 3. Otherwise, can a recipient re-query authoritative state after a loss? Use client events.
 4. Separately, if either direction needs an interactive/stateful conversation, add a connection as the
    carrier. A connection does not replace the delivery contract above.
 
 For machine consumers that must process every independently durable business fact, use an
-[integration event](/docs/capabilities/events) and its outbox instead of holding a client connection.
+[integration event](/docs/capabilities/events) and its durable delivery instead of holding a client connection.
 
 ## The handler contract
 
@@ -123,7 +125,8 @@ response.
   cancels, or is disposed. A stream can therefore retain its `DbContext` and reader for its full duration;
   use a finite, intentional resource lifetime rather than an accidental infinite response.
 - Normal SSE items have no shared sequence, replay ring, or `Last-Event-ID` resume behavior. If those are
-  required, the response is a hot producer-owned `StreamHub`, not this contract.
+  required, the response is a hot producer-owned `StreamHub`, or a handler of `JournalItem<T>` mapped with
+  `ToJournalStreamResult`.
 
 See [HTTP endpoints](/docs/capabilities/transports/http-endpoints) for ordinary generated unary routes.
 The complete working cold-export example is [EdgeTelemetry](https://github.com/swimmesberger/Elarion/tree/main/samples/EdgeTelemetry),

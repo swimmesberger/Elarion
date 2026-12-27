@@ -10,7 +10,7 @@ fixed virtual-shard placement, without a clustered actor runtime.
 
 <Callout type="warn" title="Default to the database">
 Most applications need zero actors. If the solution sketches cleanly as a table with a version column,
-use optimistic concurrency, constraints, idempotency, jobs, and the outbox. An actor is justified only
+use optimistic concurrency, constraints, idempotency, jobs, and integration events. An actor is justified only
 when the consistency unit is a live in-memory thing.
 </Callout>
 
@@ -29,8 +29,8 @@ An actor earns its place in exactly three shapes:
 | Symptom | Reach for |
 | --- | --- |
 | Two users race to update a record | Optimistic concurrency |
-| A webhook can arrive twice | `[Idempotent]` or the consumer inbox |
-| A follow-up must survive the request | Outbox integration event |
+| A webhook can arrive twice | `[Idempotent]` |
+| A follow-up must survive the request | Integration event, or a durable job |
 | One import per tenant | A durable job with a `[JobKey]` |
 | One ordered TCP/API session per key | Actor owning the resource |
 | Live, disposable per-key readings | Actor with no snapshot |

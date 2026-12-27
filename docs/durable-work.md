@@ -46,7 +46,7 @@ public sealed class SendInvoiceEmail(ISqlSession db, IInvoiceEmailSender email) 
 | Need | Today |
 |---|---|
 | Recurring work, once per cluster | `[ScheduledJob]` with claims: once, but a run is lost when its process dies, and missed when all nodes are down |
-| React to a fact after the commit | Integration event, outbox, inbox. Sound; stays |
+| React to a fact after the commit | Integration event, outbox, inbox. Since replaced by one job per consumer ([ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md)) |
 | "Do this once, soon or on Friday" | `IJobScheduler`, in memory: lost on a restart, known to one node only |
 | Work of minutes or hours | nothing; the outbox delivers one group at a time per node, under a two-minute lease for the whole batch |
 | Several steps over days | nothing |
@@ -132,7 +132,7 @@ length of a network call. The worker logs a warning when a transactional job hol
 |---|---|
 | An exception, `ErrorKind.Internal`, or the framework's own `concurrency.*` conflict | retried: 10 attempts, 10 seconds doubling to an hour, with jitter. A `[ResiliencePolicy]` replaces that |
 | Any other failed `Result` | **failed at once**. "The invoice is already paid" does not change by trying again |
-| The handler answers `JobError.RetryAfter(…)` | postponed until then, no attempt used up, for a day in all by default ([ADR-0252](decisions/0252-a-postponed-job-uses-up-no-attempt-and-may-hold-its-queue.md)) |
+| The handler answers `AppError.RetryAfter(…)` | postponed until then, no attempt used up, for a day in all by default ([ADR-0252](decisions/0252-a-postponed-job-uses-up-no-attempt-and-may-hold-its-queue.md)) |
 | The host shuts down, or the worker died | `OnInterrupted` decides: `Retry` (the default; no attempt is used up, and a job whose worker died three times ends) or `Fail` |
 
 `OnInterrupted = Fail` ends in a state of its own, *interrupted*, and is for work that must not start again unasked: an
@@ -191,13 +191,14 @@ The two fit on different things, and only the first knows a cron expression: "8:
 process. Both replace `[ScheduledJob]`. Of its twelve options four remain, because the rest are rules now: runs of one
 schedule never overlap, at most one waits, one run catches up after a downtime, and `Every` counts from the last run.
 
-A schedule is a row of its own, so an operator can pause it or run the job now without a deployment. `[Schedule]` will
-stand on a workflow as well, because a run is a job.
+A schedule is a row of its own, so an operator can pause it or run the job now without a deployment. `[Schedule]` stands
+on a workflow as well: a job of the schedule starts the run.
 
 ### 3.7 What else a job row gives
 
-**The job row is the only thing in Elarion that wakes up later.** A delay, a retry, a schedule, an alarm and a
-workflow's sleep are the same due time, found by the same worker. Two small calls come with it
+**The job row is the only thing in Elarion that wakes up later.** A delay, a retry and a schedule are the
+same due time, found by the same worker. (A durable object's alarm and a workflow's sleep were jobs too; they are messages
+of a queue since [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md).) Two small calls come with it
 ([spec 0073](../specs/0073-durable-primitives.md)):
 
 | Call | For |
@@ -216,13 +217,16 @@ would no longer commit with the caller's data.
 
 ## 4. The machine
 
-- **One package, `Elarion.Jobs`**, on the SQL session and with its own migration stream, like the outbox, for
+- **One package, `Elarion.Jobs`**, on the SQL session and with its own migration stream, for
   **PostgreSQL**, with SQLite following from the first version. Contracts live in `Elarion.Abstractions`. A host that
   composes a job without a database refuses to start. Under a store per tenant the worker visits every store (ADR-0164).
 - **One due-time column** is delay, retry time and wake-up. A partial index covers waiting rows only.
 - **The claim** is one short transaction: return the jobs of dead workers, then take due rows whose name this node
   knows, whose key is free and whose queue has room. It runs under one advisory lock, so limits and keys are exact; a
-  unique index on the key of running rows is the second line. At ten nodes one claim at a time is enough.
+  unique index on the key of running rows is the second line. On PostgreSQL claims of jobs without a key,
+  in queues without a limit across nodes, run side by side
+  ([ADR-0260](decisions/0260-the-job-store-is-the-queue-and-its-claim-stops-waiting-for-the-store.md)); every other claim
+  is alone in its store.
   "Whose name this node knows" is what makes a rolling deployment safe.
 - **The lease belongs to the worker process, not to the job.** A worker has a random id and one row it renews every
   ten seconds; a job names its worker and its attempt number. Every later write checks that attempt, so a worker that
@@ -436,7 +440,9 @@ commits the rest.*
    scanners open links; a module for tasks people claim; strict order per key; encrypted payloads.
 
 Slices 1 and 2 supersede ADR-0025 and amend ADR-0123 (which names the outbox and leased work as the durable ways).
-[Leased work rows](decisions/0073-leased-work-rows.md) stay for tables whose rows are the application's own.
+The outbox itself is gone since [ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md). Integration events are kept in a journal and delivered through a queue
+([ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 20).
+[Leased work rows](decisions/0073-leased-work-rows.md) are gone: a queue of [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) does their work.
 
 ## 9. Rejected
 
@@ -461,7 +467,8 @@ Slices 1 and 2 supersede ADR-0025 and amend ADR-0123 (which names the outbox and
   Neither ran under load, with several real nodes, or under NativeAOT. Slice 1 starts with both lease tests as real
   tests.
 - **Not measured**: the claim across many tenant stores. The claim under load is measured: with ten nodes one database
-  starts 2,700 to 3,200 jobs per second ([plan 0068](../specs/0068-durable-jobs.plan.md), "With the cheaper claim").
+  starts 5,400 to 5,600 jobs per second ([plan 0068](../specs/0068-durable-jobs.plan.md), "With claims that share the
+  lock").
 - **Work for the whole application under a store per tenant.** Jobs live in the tenants' stores.
   [ADR-0224](decisions/0224-tenancy-builds-on-jobs.md) keeps a job across tenants in the catalog.
 - **Durable objects**: a review ran a model of them with plain SQL, not with Elarion's worker. Whether the class earns

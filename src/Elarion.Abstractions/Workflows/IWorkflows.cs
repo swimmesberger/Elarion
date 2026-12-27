@@ -23,7 +23,7 @@ namespace Elarion.Abstractions.Workflows;
 /// the system scope, every run of the store.
 /// </para>
 /// <para>
-/// Where the host keeps a store per tenant, a run is kept in the store of its tenant, with its job, and the tenant catalog
+/// Where the host keeps a store per tenant, a run is kept in the store of its tenant, and the tenant catalog
 /// has no workflows: every call is refused in no tenant and in the system scope, with an
 /// <see cref="InvalidOperationException"/> that says so, and a tenant's calls see only its own store.
 /// </para>
@@ -147,7 +147,7 @@ public interface IWorkflows {
     /// <b>A run that waits</b>, for a signal, a time, a step that runs as a job or its next attempt, ends as cancelled at
     /// once (<see cref="WorkflowCancelOutcome.Cancelled"/>); with undo it is due at once instead, and its next advance runs
     /// the undos of its recorded steps, the last step's first, and ends it as cancelled
-    /// (<see cref="WorkflowCancelOutcome.Undoing"/>). <b>A run that advances</b> is asked to stop as a running job is
+    /// (<see cref="WorkflowCancelOutcome.Undoing"/>). <b>A run that advances</b> is asked to stop
     /// (<see cref="WorkflowCancelOutcome.StopRequested"/>): its cancellation token is cancelled, and it sends no further step;
     /// it then ends as cancelled, or runs its undos first. Either way the job a step runs as is cancelled when it waits, and
     /// asked to stop when it runs; with undo, the run waits for that job's end before it takes the step back.
@@ -159,7 +159,7 @@ public interface IWorkflows {
     /// </para>
     /// <para>
     /// Inside a unit of work the cancel is written in its transaction, and changes nothing when the caller rolls back. It
-    /// locks the run's job row as a signal does, so a cancel that races the end of an advance is never lost: the end sees
+    /// locks the run's row as a signal does, so a cancel that races the end of an advance is never lost: the end sees
     /// it and leaves the run due, or the cancel waits for the end and finds the run waiting. A later cancel replaces the
     /// earlier one's choice of undo while the run has not ended.
     /// </para>
@@ -293,7 +293,7 @@ public enum WorkflowStepState {
 
 /// <summary>A workflow run as <see cref="IWorkflows"/> reads it.</summary>
 public sealed record WorkflowRunInfo {
-    /// <summary>The run's id: the id of the job that advances it.</summary>
+    /// <summary>The run's id.</summary>
     public required Guid Id { get; init; }
 
     /// <summary>The workflow's name the run was stored under: its current name, or a former one.</summary>

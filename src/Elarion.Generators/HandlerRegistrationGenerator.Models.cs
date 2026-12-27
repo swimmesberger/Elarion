@@ -74,10 +74,10 @@ public sealed partial class HandlerRegistrationGenerator {
         IdempotentInfo? Idempotent,
         AuditInfo? Audit,
         EquatableArray<string> VariantContractDeps,
-        // The DI service key for event-consumer handlers (their FQN); null for commands/queries, which stay
-        // registered unkeyed so exactly one handler resolves per request. Keying event consumers lets multiple
-        // consumers (incl. actor relays) coexist for one event without colliding on IHandler<TEvent, Result<Unit>>.
-        string? EventConsumerKey,
+        // The DI service key of a consumer of events or of a journal (its FQN); null for commands/queries, which stay
+        // registered unkeyed so exactly one handler resolves per request. The key lets any number of consumers (incl. actor
+        // relays) take one event or entry type without colliding on IHandler<T, Result<Unit>>.
+        string? ConsumerKey,
         // The effective [HandlerTelemetry] resolution (handler over module over assembly, default Full): false
         // means the observability decorator is not generated at all for this handler (ADR-0066).
         bool EmitObservability,
@@ -121,7 +121,14 @@ public sealed partial class HandlerRegistrationGenerator {
         // The handler carries [Operation] (ADR-0245): a caller may reach it, so it is registered a second time as its way
         // in, IOperation<TReq, TResp>, whose authorization stage checks who may call (ADR-0246). A handler that is no
         // operation has no way in. An event consumer is never an operation (ELAUTH022).
-        bool IsOperation = false
+        bool IsOperation = false,
+        // [NoTransaction]: an integration-event consumer whose delivery is a job then runs without a transaction, and the
+        // worker writes its end (spec 0104). Every other handler says it with HasTransaction.
+        bool HasNoTransaction = false,
+        // The queue whose messages the handler takes (ADR-0275), alone or as a batch; null for every other handler.
+        QueueInfo? Queue = null,
+        // The journal whose entries the handler consumes (ADR-0275); null for every other handler.
+        JournalInfo? Journal = null
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.

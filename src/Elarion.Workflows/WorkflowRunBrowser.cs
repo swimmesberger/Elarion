@@ -1,17 +1,14 @@
-// ELMOD035: the statements join the Jobs module's own jobs table, which JobTables picks at run time from its two sets.
-#pragma warning disable ELMOD035
-
 using Elarion.Abstractions.Paging;
+using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Workflows;
 using Elarion.AmbientTenant;
-using Elarion.Jobs;
 using Elarion.Paging;
 using Elarion.Sql;
 using Elarion.Workflows.Operations;
 
 namespace Elarion.Workflows;
 
-/// <summary>A run joined with its job, as the operations on runs list and read it (spec 0083, FR-042, FR-043).</summary>
+/// <summary>A run as the operations on runs list and read it (spec 0083, FR-042, FR-043).</summary>
 [SqlRecord("elarion_workflow_runs")]
 internal sealed partial record WorkflowRunListRow {
     [SqlKey]
@@ -23,20 +20,13 @@ internal sealed partial record WorkflowRunListRow {
 
     public required DateTimeOffset StartedOnUtc { get; init; }
 
-    /// <summary>The job's state.</summary>
     public required string State { get; init; }
 
-    /// <summary>The job's attempts: the advances a worker started.</summary>
-    public required int Attempt { get; init; }
+    public required int Advances { get; init; }
 
-    /// <summary>The job's last error.</summary>
     public string? Error { get; init; }
 
-    /// <summary>When the job ended.</summary>
     public DateTimeOffset? EndedOnUtc { get; init; }
-
-    /// <summary>When the job is due: the run's next advance.</summary>
-    public required DateTimeOffset DueOnUtc { get; init; }
 
     public bool UndoIncomplete { get; init; }
 
@@ -48,13 +38,11 @@ internal sealed partial record WorkflowRunListRow {
 
     public bool Undoing { get; init; }
 
-    /// <summary>The columns of a select from the runs (<c>r</c>) joined with their jobs (<c>j</c>), in the record's order.</summary>
-    public static readonly SqlStatement JoinedColumns = SqlStatement.Verbatim(
-        "r.id, r.workflow, r.run_key, r.started_on_utc, j.state, j.attempt, j.error, j.ended_on_utc, j.due_on_utc, "
-        + "r.undo_incomplete, r.stalled_on_utc, r.stall_reason, r.cancel_mode, r.undoing");
+    /// <summary>The columns, for a <c>SELECT</c>.</summary>
+    public static readonly SqlStatement Columns = SqlStatement.Verbatim(WorkflowRunListRowSqlMapper.Columns.All);
 
     /// <summary>Whether the run is stalled: a state of an open run (FR-030).</summary>
-    public bool IsStalled => StalledOnUtc is not null && WorkflowStates.IsOpen(State);
+    public bool IsStalled => StalledOnUtc is not null && WorkflowRunStates.IsOpen(State);
 }
 
 /// <summary>
@@ -64,10 +52,10 @@ internal sealed partial record WorkflowRunListRow {
 /// caller: in a tenant that tenant's runs, in no tenant every run of the store.
 /// </summary>
 /// <remarks>
-/// Newest first is by id: a run's id is its job's, a version 7 GUID minted when it was started, so the primary key serves a
+/// Newest first is by id: a run's id is a version 7 GUID minted when it was started, so the primary key serves a
 /// list without a filter and a page continues after the last id of the page before it.
 /// </remarks>
-internal sealed class WorkflowRunBrowser(ISqlSession session, ISqlDatabase database, WorkflowCatalog catalog,
+internal sealed class WorkflowRunBrowser(ISqlSession session, WorkflowCatalog catalog, WorkflowRunStore runs,
     IServiceProvider services) {
     private static readonly SqlSortMap<WorkflowRunListRow> NewestFirst = SqlSortMap<WorkflowRunListRow>
         .CreateBuilder("newest", WorkflowRunListRow.SortBy.Id, SortDirection.Descending)
@@ -78,21 +66,19 @@ internal sealed class WorkflowRunBrowser(ISqlSession session, ISqlDatabase datab
     public async Task<(Page<WorkflowRunListRow> Page, IReadOnlyDictionary<Guid, WorkflowStepRow> Waiting)> ListAsync(
         WorkflowRunFilter? filter, IKeysetPageRequest request, int maxSize, CancellationToken ct) {
         var tenant = TenantLabel.Read(services);
-        await using var store = JobStores.Open(services, session, database, ownStore: false);
-        var page = await store.Session.QueryKeysetPageAsync(
+        var page = await session.QueryKeysetPageAsync(
                 $"""
-                 SELECT {WorkflowRunListRow.JoinedColumns}
-                 FROM elarion_workflow_runs r JOIN {store.Tables.Jobs} j ON j.id = r.id
+                 SELECT {WorkflowRunListRow.Columns} FROM elarion_workflow_runs
                  WHERE {Matching(filter, tenant)}
                  """,
                 request, NewestFirst, null, maxSize, ct)
             .ConfigureAwait(false);
         var waiting = new Dictionary<Guid, WorkflowStepRow>();
-        var open = page.Items.Where(static run => WorkflowStates.IsOpen(run.State)).Select(static run => run.Id).ToArray();
+        var open = page.Items.Where(static run => WorkflowRunStates.IsOpen(run.State)).Select(static run => run.Id).ToArray();
         if (open.Length == 0) return (page, waiting);
 
         // A run sends one step at a time: it has at most one waiting record, the last.
-        var records = await store.Session.QueryAsync<WorkflowStepRow>(
+        var records = await session.QueryAsync<WorkflowStepRow>(
                 $"""
                  SELECT {WorkflowStepRow.Columns} FROM elarion_workflow_steps
                  WHERE run_id IN {open} AND state = {WorkflowStepStates.Waiting}
@@ -104,98 +90,69 @@ internal sealed class WorkflowRunBrowser(ISqlSession session, ISqlDatabase datab
         return (page, waiting);
     }
 
-    /// <summary>The run with <paramref name="runId"/> if the caller sees it, its input as its job stores it, and its records.</summary>
-    public async Task<(WorkflowRunListRow Run, string Input, List<WorkflowStepRow> Records)?> FindAsync(Guid runId,
+    /// <summary>The run with <paramref name="runId"/> if the caller sees it, its input, its records, and when its next advance is due.</summary>
+    public async Task<(WorkflowRunListRow Run, string Input, List<WorkflowStepRow> Records, DateTimeOffset? DueAt)?> FindAsync(Guid runId,
         CancellationToken ct) {
         var tenant = TenantLabel.Read(services);
-        await using var store = JobStores.Open(services, session, database, ownStore: false);
-        var run = await store.Session.QueryFirstOrDefaultAsync<WorkflowRunListRow>(
+        var run = await session.QueryFirstOrDefaultAsync<WorkflowRunListRow>(
                 $"""
-                 SELECT {WorkflowRunListRow.JoinedColumns}
-                 FROM elarion_workflow_runs r JOIN {store.Tables.Jobs} j ON j.id = r.id
-                 WHERE r.id = {runId}{OfTenant(tenant)}
+                 SELECT {WorkflowRunListRow.Columns} FROM elarion_workflow_runs
+                 WHERE id = {runId}{TenantLabel.Matches(tenant)}
                  """,
                 ct)
             .ConfigureAwait(false);
         if (run is null) return null;
 
-        var input = await store.Session.QueryValueAsync<string>(
-                $"SELECT command FROM {store.Tables.Jobs} WHERE id = {runId}", ct)
+        var input = await session.QueryValueAsync<string>(
+                $"SELECT input FROM elarion_workflow_runs WHERE id = {runId}", ct)
             .ConfigureAwait(false);
-        var records = await store.Session.QueryAsync<WorkflowStepRow>(
+        var records = await session.QueryAsync<WorkflowStepRow>(
                 $"SELECT {WorkflowStepRow.Columns} FROM elarion_workflow_steps WHERE run_id = {runId} ORDER BY position",
                 ct)
             .ConfigureAwait(false);
-        return (run, input, records);
+        // One that an advance handles is due no more; another may wait behind it.
+        var messages = WorkflowRunStates.IsOpen(run.State)
+            ? await runs.FindMessagesAsync(run.Workflow, runId, ct).ConfigureAwait(false)
+            : [];
+        var due = messages.FirstOrDefault(static message => message.State != MessageState.Running);
+        return (run, input, records, due?.DueAt);
     }
 
-    /// <summary>
-    /// The run a signal by <paramref name="runId"/> goes to, with the workflow's name it is stored under, if the caller sees
-    /// it.
-    /// </summary>
-    public async Task<WorkflowSignalTarget?> TargetAsync(Guid runId, CancellationToken ct) {
-        var tenant = TenantLabel.Read(services);
-        await using var store = JobStores.Open(services, session, database, ownStore: false);
-        return await store.Session.QueryFirstOrDefaultAsync<WorkflowSignalTarget>(
+    /// <summary>The name the run <paramref name="runId"/> is stored under, if the caller sees it.</summary>
+    public async Task<string?> WorkflowOfAsync(Guid runId, CancellationToken ct) {
+        return await session.QueryValueOrDefaultAsync<string?>(
                 $"""
-                 SELECT r.id, r.workflow, j.state FROM elarion_workflow_runs r LEFT JOIN {store.Tables.Jobs} j ON j.id = r.id
-                 WHERE r.id = {runId}{OfTenant(tenant)}
+                 SELECT workflow FROM elarion_workflow_runs
+                 WHERE id = {runId}{TenantLabel.Matches(TenantLabel.Read(services))}
                  """,
                 ct)
             .ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// The latest run of <paramref name="workflow"/> and <paramref name="key"/> in the caller's tenant, under every name of
-    /// the workflow, as a start and a signal find it; an open one before an ended one.
-    /// </summary>
-    public async Task<WorkflowSignalTarget?> LatestAsync(WorkflowDescriptor workflow, string key, CancellationToken ct) {
-        var tenantId = TenantLabel.Read(services) ?? "";
-        string[] names = [workflow.Name, .. workflow.Aliases];
-        await using var store = JobStores.Open(services, session, database, ownStore: false);
-        var latest = await store.Session.QueryAsync<WorkflowSignalTarget>(
-                $"""
-                 SELECT r.id, r.workflow, j.state FROM elarion_workflow_runs r LEFT JOIN {store.Tables.Jobs} j ON j.id = r.id
-                 WHERE r.tenant_id = {tenantId} AND r.workflow IN {names} AND r.run_key = {key} AND r.latest
-                 """,
-                ct)
-            .ConfigureAwait(false);
-        return latest.OrderByDescending(static run => WorkflowStates.IsOpen(run.State)).FirstOrDefault();
     }
 
     // The condition of a filter: the caller's tenant first, as every read of IWorkflows adds it (FR-007), then each part the
     // filter sets. A workflow's name finds its runs stored under its former names too.
     private SqlStatement Matching(WorkflowRunFilter? filter, string? tenant) {
-        var where = new SqlStatement($"1 = 1{OfTenant(tenant)}");
+        var where = new SqlStatement($"1 = 1{TenantLabel.Matches(tenant)}");
         if (filter is null) return where;
 
         if (filter.Workflow is { } name) {
             string[] names = catalog.TryGetByName(name, out var workflow) ? [workflow.Name, .. workflow.Aliases] : [name];
             where += names.Length == 1
-                ? new SqlStatement($" AND r.workflow = {name}")
-                : new SqlStatement($" AND r.workflow IN {names}");
+                ? new SqlStatement($" AND workflow = {name}")
+                : new SqlStatement($" AND workflow IN {names}");
         }
 
-        if (filter.Key is { } key) where += new SqlStatement($" AND r.run_key = {key}");
+        if (filter.Key is { } key) where += new SqlStatement($" AND run_key = {key}");
         if (filter.State is { } state)
             where += state switch {
                 WorkflowRunState.Running => new SqlStatement(
-                    $" AND j.state IN {Open} AND r.stalled_on_utc IS NULL"),
+                    $" AND state = {WorkflowRunStates.Running} AND stalled_on_utc IS NULL"),
                 WorkflowRunState.Stalled => new SqlStatement(
-                    $" AND j.state IN {Open} AND r.stalled_on_utc IS NOT NULL"),
-                WorkflowRunState.Succeeded => new SqlStatement($" AND j.state = {JobStates.Succeeded}"),
-                WorkflowRunState.Cancelled => new SqlStatement($" AND j.state = {JobStates.Cancelled}"),
-                _ => new SqlStatement($" AND j.state IN {Failed}")
+                    $" AND state = {WorkflowRunStates.Running} AND stalled_on_utc IS NOT NULL"),
+                WorkflowRunState.Succeeded => new SqlStatement($" AND state = {WorkflowRunStates.Succeeded}"),
+                WorkflowRunState.Cancelled => new SqlStatement($" AND state = {WorkflowRunStates.Cancelled}"),
+                _ => new SqlStatement($" AND state = {WorkflowRunStates.Failed}")
             };
         return where;
-    }
-
-    // The job states of an open run, and of a run that ended without its method's success (WorkflowStates.Of).
-    private static readonly string[] Open = [JobStates.Waiting, JobStates.Running];
-    private static readonly string[] Failed = [JobStates.Failed, JobStates.Interrupted, JobStates.Superseded];
-
-    // FR-007: a caller in a tenant sees that tenant's runs only; one in no tenant or in the system scope every run.
-    private static SqlStatement OfTenant(string? tenant) {
-        return tenant is null ? SqlStatement.Empty : new SqlStatement($" AND r.tenant_id = {tenant}");
     }
 }

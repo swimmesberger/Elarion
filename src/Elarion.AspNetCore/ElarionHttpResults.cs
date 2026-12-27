@@ -3,6 +3,7 @@ using System.Security.Claims;
 using Elarion;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
+using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -131,6 +132,34 @@ public static class ElarionHttpResults {
     public static IResult ToStreamResult<TRequest, TItem>(TRequest request, SseKeepAlive keepAlive)
         where TRequest : notnull {
         return new StreamHandlerSseResult<TRequest, TItem>(request, keepAlive);
+    }
+
+    /// <summary>
+    /// Returns a lazy SSE result for a stream handler that reads a journal (<see cref="IJournalReader{T}"/>, ADR-0275). Each
+    /// value is an event whose <c>id:</c> is its number, so a browser that reconnects, to whatever node, goes on behind the
+    /// last one it got.
+    /// </summary>
+    /// <remarks>
+    /// An item without a value is an event <c>elarion.keepAlive</c> with an id. When the position is lost the answer is a 409,
+    /// after which <c>EventSource</c> does not try again by itself: load the state and open a new one.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// endpoints.MapGet("orders/{orderId}/stream", static (Guid orderId) =>
+    ///     ElarionHttpResults.ToJournalStreamResult&lt;WatchOrder.Query, OrderUpdate&gt;(after => new(orderId, after)));
+    /// </code>
+    /// </example>
+    /// <typeparam name="TRequest">The handler request type.</typeparam>
+    /// <typeparam name="TItem">What an item's value is, present in a canonical source-generated JSON context.</typeparam>
+    /// <param name="request">
+    /// Makes the request from the position the caller reached: its <c>Last-Event-ID</c> header, or its query value
+    /// <c>after</c>, or <see langword="null"/>.
+    /// </param>
+    public static IResult ToJournalStreamResult<TRequest, TItem>(Func<long?, TRequest> request)
+        where TRequest : notnull
+        where TItem : class {
+        ArgumentNullException.ThrowIfNull(request);
+        return new JournalStreamSseResult<TRequest, TItem>(request);
     }
 
     /// <summary>Converts an <see cref="AppError"/> into an RFC 7807 ProblemDetails <see cref="IResult"/>.</summary>
@@ -275,37 +304,65 @@ public static class ElarionHttpResults {
 
     private sealed class StreamHandlerSseResult<TRequest, TItem>(TRequest request, SseKeepAlive keepAlive) : IResult
         where TRequest : notnull {
-        public async Task ExecuteAsync(HttpContext context) {
-            var dispatch = new DispatchScopeContext();
-            dispatch.Set<ClaimsPrincipal>(context.User);
-            var started = await StreamOperationInvoker.InvokeAsync<TRequest, TItem>(
-                context.RequestServices, request, dispatch, context.RequestAborted).ConfigureAwait(false);
-            if (!started.IsSuccess) {
-                await ToProblem(started.Error).ExecuteAsync(context).ConfigureAwait(false);
-                return;
-            }
-
-            await using var invocation = started.Value;
-            var typeInfo = context.RequestServices.GetRequiredService<IElarionJsonSerialization>().GetTypeInfo<TItem>();
-            var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
-            try {
+        public Task ExecuteAsync(HttpContext context) {
+            return StreamAsync<TRequest, TItem>(context, request, async items => {
+                var typeInfo = context.RequestServices.GetRequiredService<IElarionJsonSerialization>().GetTypeInfo<TItem>();
                 if (keepAlive is SseKeepAlive.Comment)
                     await StreamEndpointRouteBuilderExtensions.WriteHandlerStreamWithCommentsAsync(
-                        context, invocation, typeInfo, timeProvider, context.RequestAborted).ConfigureAwait(false);
+                        context, items, typeInfo, TimeOf(context), context.RequestAborted).ConfigureAwait(false);
                 else
                     await StreamEndpointRouteBuilderExtensions.CreateHandlerStreamResult(
-                            invocation, typeInfo, timeProvider, context.RequestAborted)
+                            items, typeInfo, TimeOf(context), context.RequestAborted)
                         .ExecuteAsync(context)
                         .ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) {
-                // Browser disconnects are normal termination; disposing the result releases the stream scope.
-            }
-            catch {
-                // SSE cannot change to an HTTP problem once items have been written. Abort to make the terminal
-                // fault visible to the client instead of falsely signalling a clean completion.
-                context.Abort();
-            }
+            });
+        }
+    }
+
+    private sealed class JournalStreamSseResult<TRequest, TItem>(Func<long?, TRequest> request) : IResult
+        where TRequest : notnull
+        where TItem : class {
+        public Task ExecuteAsync(HttpContext context) {
+            // A position that cannot be read must not become a start at the end, which would skip entries silently.
+            if (!StreamEndpointRouteBuilderExtensions.TryReadResumePoint(context.Request, out var after))
+                return ToProblem(AppError.Validation("The position of the stream is no number.")).ExecuteAsync(context);
+
+            return StreamAsync<TRequest, JournalItem<TItem>>(context, request(after), items => {
+                var typeInfo = context.RequestServices.GetRequiredService<IElarionJsonSerialization>().GetTypeInfo<TItem>();
+                return StreamEndpointRouteBuilderExtensions.CreateJournalStreamResult(items, typeInfo, TimeOf(context), context.RequestAborted)
+                    .ExecuteAsync(context);
+            });
+        }
+    }
+
+    private static TimeProvider TimeOf(HttpContext context) {
+        return context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
+    }
+
+    private static async Task StreamAsync<TRequest, TItem>(HttpContext context, TRequest request, Func<IAsyncEnumerable<TItem>, Task> write)
+        where TRequest : notnull {
+        var dispatch = new DispatchScopeContext();
+        dispatch.Set<ClaimsPrincipal>(context.User);
+        var started = await StreamOperationInvoker.InvokeAsync<TRequest, TItem>(
+            context.RequestServices, request, dispatch, context.RequestAborted).ConfigureAwait(false);
+        if (!started.IsSuccess) {
+            await ToProblem(started.Error).ExecuteAsync(context).ConfigureAwait(false);
+            return;
+        }
+
+        await using var invocation = started.Value;
+        try {
+            await write(invocation).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) {
+            // Browser disconnects are normal termination; disposing the result releases the stream scope.
+        }
+        catch (Exception ex) {
+            // SSE cannot change to an HTTP problem once items have been written. Abort to make the terminal
+            // fault visible to the client instead of falsely signalling a clean completion.
+            context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Elarion.AspNetCore.Streams")
+                .LogError(ex, "The stream of '{Request}' failed; its connection is closed.", typeof(TRequest).Name);
+            context.Abort();
         }
     }
 }

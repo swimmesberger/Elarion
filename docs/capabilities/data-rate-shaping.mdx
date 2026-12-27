@@ -21,8 +21,9 @@ Which one do I want?
 All four are BCL-only and need no DI registration (construct them wherever the data path lives —
 typically an [actor](/docs/concepts/actors), gateway component, or the loop that owns the state). The
 whole family is **loss-tolerant by contract**: a crash, a full queue, or a failed flush loses at most
-recent in-flight data. Data that must not be lost belongs in a handler transaction and
-[the outbox](/docs/capabilities/events/backends), never in these primitives.
+recent in-flight data. Data that must not be lost belongs in a handler transaction, with a
+[durable event](/docs/capabilities/events/backends) or [job](/docs/capabilities/jobs) for what follows, never in these
+primitives.
 
 The flush of a `WriteBehindBuffer`, the publish of a `KeyedConflater` and the write of a `StagedBatchFlusher` are the
 application's own code, run for every producer's items, so they run as the
@@ -58,7 +59,7 @@ The contract is **loss-tolerant samples**:
   target gets fewer, larger calls — not a stack of concurrent ones.
 
 Samples that must not be lost don't belong here — record them transactionally in the handler and let
-[the outbox](/docs/capabilities/events/backends) do the deferring.
+a [durable event](/docs/capabilities/events/backends) or a [job](/docs/capabilities/jobs) do the deferring.
 
 ## `KeyedConflater<TKey, TValue>` — latest-wins to the UI
 
@@ -161,7 +162,7 @@ The standard shape there is **dirty-flag-and-sweep**, in application code:
 The sweep itself allocates (rows, command, parameters) — at flush frequency, not update frequency,
 which is the point. A crash loses at most one interval: the same loss-tolerant contract as the rest of
 the family, so the same rule applies — state that must not be lost belongs in a handler transaction
-and [the outbox](/docs/capabilities/events/backends), not in this loop.
+and a [durable event](/docs/capabilities/events/backends) or [job](/docs/capabilities/jobs), not in this loop.
 
 ### `StagedBatchFlusher<TBatch>` — the generic half of the handoff
 

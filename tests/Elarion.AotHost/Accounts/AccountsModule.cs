@@ -311,7 +311,7 @@ public sealed class DeviceReturns {
     }
 }
 
-/// <summary>An event a package declares and publishes, delivered over the outbox to a consumer of this host.</summary>
+/// <summary>An event a package declares and publishes, delivered through a journal to a consumer of this host.</summary>
 [Service]
 public sealed class NoteDeviceReturn(DeviceReturns returns) {
     [ConsumeEvent]

@@ -7,6 +7,7 @@ import {ErrorState, type ErrorStateProps} from "@swimmesberger/elarion-ui"
 const CODES: Readonly<Record<string, string>> = {
   "jobs.application_wide": "jobs.error.applicationWide",
   "jobs.not_found": "jobs.error.notFound",
+  "jobs.dead_message_not_found": "jobs.error.deadMessageNotFound",
   "jobs.empty_filter": "jobs.error.emptyFilter",
   "jobs.malformed_cursor": "jobs.error.malformedCursor",
   "jobs.schedule_not_found": "jobs.error.scheduleNotFound",

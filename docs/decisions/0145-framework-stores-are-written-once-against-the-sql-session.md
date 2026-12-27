@@ -6,6 +6,9 @@ status: stable
 ---
 # ADR-0145: Framework stores are written once against the SQL session
 
+> **Amended by [ADR-0232](0232-an-integration-event-is-delivered-as-one-job-per-consumer.md) (2026-12-23):** the outbox store
+> is gone; the job store delivers integration events. The other stores stay as decided here.
+
 - Status: Accepted
 - Date: 2026-12-06
 - Supersedes, for the outbox, idempotency and scheduling claims: the EF Core store of

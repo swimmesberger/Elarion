@@ -6,7 +6,7 @@ namespace Elarion.Abstractions.Serialization;
 
 /// <summary>
 /// The canonical, framework-wide JSON serialization configuration. Every Elarion subsystem that needs to
-/// (de)serialize — JSON-RPC, MCP, idempotency, caching, outbox, settings — reads the single
+/// (de)serialize — JSON-RPC, MCP, idempotency, caching, jobs, settings — reads the single
 /// <see cref="JsonSerializerOptions"/> materialized from this, so a host configures the JSON type context
 /// once instead of threading options into each subsystem.
 /// </summary>

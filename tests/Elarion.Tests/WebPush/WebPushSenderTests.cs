@@ -214,6 +214,62 @@ public sealed class WebPushSenderTests {
         pushService.Requests.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.Created, WebPushDeliveryOutcome.Delivered, false)]
+    [InlineData(HttpStatusCode.Gone, WebPushDeliveryOutcome.Removed, false)]
+    [InlineData(HttpStatusCode.NotFound, WebPushDeliveryOutcome.Removed, false)]
+    [InlineData(HttpStatusCode.Forbidden, WebPushDeliveryOutcome.Refused, false)]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge, WebPushDeliveryOutcome.Refused, false)]
+    [InlineData(HttpStatusCode.RequestTimeout, WebPushDeliveryOutcome.Failed, true)]
+    [InlineData(HttpStatusCode.TooManyRequests, WebPushDeliveryOutcome.Failed, true)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, WebPushDeliveryOutcome.Failed, true)]
+    public async Task Spec0123_FR010_ASendToOneDevice_AnswersWhatThePushServiceDid(
+        HttpStatusCode status, WebPushDeliveryOutcome outcome, bool namesATime) {
+        var pushService = new FakePushService();
+        pushService.Respond(FcmEndpoint, status, "why", TimeSpan.FromSeconds(90));
+        await using var provider = CreateProvider(pushService);
+        using var subscriber = new TestPushSubscriber(FcmEndpoint);
+        var store = provider.GetRequiredService<IPushSubscriptionStore>();
+        await store.UpsertAsync(subscriber.ToSubscription("alice"), TestToken);
+        await using var scope = provider.CreateAsyncScope();
+
+        var delivery = await scope.ServiceProvider.GetRequiredService<IWebPushSender>()
+            .SendToSubscriptionAsync(subscriber.ToSubscription("alice"), Message, TestToken);
+
+        delivery.Outcome.Should().Be(outcome);
+        delivery.StatusCode.Should().Be((int)status);
+        delivery.RetryAfter.Should().Be(namesATime ? TimeSpan.FromSeconds(90) : null);
+        (await store.ListByUsersAsync(["alice"], TestToken)).Should().HaveCount(outcome == WebPushDeliveryOutcome.Removed ? 0 : 1);
+    }
+
+    [Fact]
+    public async Task Spec0123_FR010_ADeviceThatIsNotReached_HasFailed_WithoutAStatus() {
+        var pushService = new FakePushService();
+        pushService.Throw(FcmEndpoint);
+        await using var provider = CreateProvider(pushService);
+        using var subscriber = new TestPushSubscriber(FcmEndpoint);
+        await using var scope = provider.CreateAsyncScope();
+
+        var delivery = await scope.ServiceProvider.GetRequiredService<IWebPushSender>()
+            .SendToSubscriptionAsync(subscriber.ToSubscription("alice"), Message, TestToken);
+
+        delivery.Should().BeEquivalentTo(new { Outcome = WebPushDeliveryOutcome.Failed, StatusCode = (int?)null, RetryAfter = (TimeSpan?)null });
+    }
+
+    [Fact]
+    public async Task Spec0123_FR011_WithoutADurableStore_AnEnqueuedNotificationIsSentAtOnce() {
+        var pushService = new FakePushService();
+        await using var provider = CreateProvider(pushService);
+        using var subscriber = new TestPushSubscriber(FcmEndpoint);
+        await provider.GetRequiredService<IPushSubscriptionStore>().UpsertAsync(subscriber.ToSubscription("alice"), TestToken);
+        await using var scope = provider.CreateAsyncScope();
+
+        (await scope.ServiceProvider.GetRequiredService<IWebPushQueue>().EnqueueToUsersAsync(["alice", "bob"], Message, TestToken))
+            .Should().Be(1);
+
+        pushService.Requests.Should().ContainSingle();
+    }
+
     internal static ServiceProvider CreateProvider(
         FakePushService pushService, ICurrentUser? currentUser = null, ILoggerProvider? log = null) {
         var services = new ServiceCollection();

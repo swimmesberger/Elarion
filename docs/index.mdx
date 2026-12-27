@@ -111,8 +111,8 @@ simplest shape whose correctness contract fits:
     Publish a client event when a lost message merely leaves the UI stale and re-querying converges.
   </Card>
   <Card title="Sequence is the data" href="/docs/capabilities/events/streams">
-    Use an ordered stream when a missing item makes the consumer wrong and one live producer owns the key,
-    sequence, replay window, and resume behavior.
+    Use an ordered stream when a missing item makes the consumer wrong: read committed facts from a journal, on any
+    node, or let one live producer own the key and its sequence.
   </Card>
   <Card title="Conversation is stateful" href="/docs/capabilities/connections">
     Use a connection for interactive-rate client input, device links, or server-to-client request/reply.

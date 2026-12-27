@@ -246,17 +246,25 @@ public sealed partial class HandlerRegistrationGenerator {
         // The transaction stage (ADR-0146): a command, or an integration-event consumer that opted out of the inbox with
         // [AllowDuplicates], gets a unit of work of its own unless it declared [NoTransaction] or the idempotency stage
         // owns it ([Idempotent], the inbox). Queries and domain-event consumers run in the caller's transaction or none.
+        // The handler of a queue's message or of a journal's entry (ADR-0275) has one as well: its effect and the end of its messages commit together.
+        var journal = ParseJournal(classDecl, classSymbol, requestType, handlerFqn, diagnostics);
+        var queue = ParseQueue(classDecl, classSymbol, requestType, handlerFqn, diagnostics);
         var hasTransaction = idempotent is null
                              && !HasNoTransaction(classSymbol)
                              && (RequestImplementsMarker(requestType, compilation, CommandMarkerMetadataName)
-                                 || RequestImplementsMarker(requestType, compilation, IntegrationEventMetadataName));
+                                 || RequestImplementsMarker(requestType, compilation, IntegrationEventMetadataName)
+                                 || queue is not null || journal is not null);
+        // An integration-event consumer with [NoTransaction] has none where its delivery is a job (spec 0104), so it
+        // declares nothing about one; under [Idempotent] the attribute changes nothing.
+        var hasNoTransaction = HasNoTransaction(classSymbol);
+        var idempotencyOwnsUnit = idempotent is not null && !(idempotent.Owner is not null && hasNoTransaction);
         // [Transaction] (ADR-0147): what the command declares about its unit of work, for whichever stage owns it.
         var transaction = ParseTransaction(
-            classDecl, classSymbol, handlerFqn, hasTransaction, idempotent is not null, HasExclusive(classSymbol),
-            diagnostics);
+            classDecl, classSymbol, handlerFqn, hasTransaction, idempotencyOwnsUnit, HasExclusive(classSymbol),
+            idempotent?.Owner is not null, diagnostics);
         // [Exclusive] (ADR-0156): the advisory locks the exclusive stage takes inside the unit of work.
         var exclusive = ParseExclusive(
-            classDecl, classSymbol, requestType, handlerFqn, hasTransaction || idempotent is not null, isEventConsumer,
+            classDecl, classSymbol, requestType, handlerFqn, hasTransaction || idempotencyOwnsUnit, isEventConsumer,
             diagnostics);
         // [Job] and [JobKey] (ADR-0221): a command the job store enqueues and runs.
         var job = ParseJob(classDecl, classSymbol, requestType, compilation, handlerFqn, hasTransaction, diagnostics);
@@ -308,7 +316,7 @@ public sealed partial class HandlerRegistrationGenerator {
             variantContractDeps,
             // Event consumers register keyed by their own FQN so N of them coexist for one event; a command/query
             // stays unkeyed (exactly one handler per request, resolvable typed-direct).
-            isEventConsumer ? handlerFqn : null,
+            isEventConsumer || journal is not null ? handlerFqn : null,
             // [HandlerTelemetry] leveled resolution (ADR-0066): None means no observability decorator at all.
             ResolveTelemetryMode(classSymbol, compilation, moduleTelemetryDefaults) == 0,
             scopeValue,
@@ -324,7 +332,10 @@ public sealed partial class HandlerRegistrationGenerator {
             errorUnion,
             hasOptionalSources,
             job,
-            isOperation);
+            isOperation,
+            hasNoTransaction,
+            queue,
+            journal);
     }
 
     private const string OptionalSourceAttributeMetadataName = "Elarion.Abstractions.Modules.OptionalSourceAttribute";

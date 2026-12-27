@@ -21,7 +21,7 @@ public static class IdempotencyPostgreSqlServiceCollectionExtensions {
     /// The host registers its PostgreSQL database for the SQL session (<c>AddElarionPostgreSql</c>), with or without EF
     /// Core contexts on it, and runs the migration plan (<c>AddElarionMigrations</c>), which creates
     /// <c>elarion_idempotency_keys</c>. The claim runs in the unit of work's transaction, so a key commits with the
-    /// command it guards. The inbox of the outbox's consumers (ADR-0022) uses the same store.
+    /// command it guards. The inbox of a consumer whose events another bus than the job store delivers (ADR-0022) uses the same store.
     /// </remarks>
     /// <param name="services">The service collection.</param>
     /// <param name="configure">Optional configuration of the purge worker.</param>

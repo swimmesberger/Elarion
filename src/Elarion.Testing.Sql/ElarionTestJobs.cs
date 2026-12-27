@@ -1,8 +1,6 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
-using Elarion.Abstractions.Workflows;
 using Elarion.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -18,7 +16,7 @@ namespace Elarion.Testing.Sql;
 /// <remarks>
 /// <para>
 /// The jobs are those of the job store of the package <c>Elarion.Jobs</c>, which the host under test composes; without
-/// it every call throws and says so. The host's own worker must be off (<c>Elarion:Jobs:RunWorker</c> set to
+/// it every call throws and says so. The host's own worker must be off (<c>Elarion:Queues:RunWorker</c> set to
 /// <see langword="false"/>), or it would race the test for the jobs.
 /// </para>
 /// <para>
@@ -100,18 +98,13 @@ public sealed class ElarionTestJobs {
 
     /// <summary>
     /// Runs the due jobs on the calling test until none is due, one at a time in the order the job worker's claim takes
-    /// them: the queue of the highest priority that has a due job first (<c>JobQueueOptions.Priority</c>, spec 0084), and
+    /// them: the queue of the highest priority that has a due job first (<c>QueueOptions.Priority</c>, spec 0084), and
     /// inside it, and between queues of one priority, the job due first. Each runs through the job worker's own claim,
     /// scope, tenant, pipeline and end, and the call returns every attempt with how it ended. A
     /// handler's failure does not throw: it is an attempt with an <see cref="TestJobRun.Error"/>, and its job waits for a
     /// retry or ended as failed by its retry rules. Due is by the host's <see cref="TimeProvider"/>: a test that moves
     /// that clock makes a delayed job or a retry due, and a retry ten seconds away is not due before. So it is with a job
-    /// that <see cref="JobError.RetryAfter"/> postponed and with the queue it holds.
-    /// <para>
-    /// A workflow run is a job: each run is an advance of it (spec 0083, FR-040). After each advance the run's method is
-    /// replayed from its start against the run's record, and a method that asks for steps that differ from the record
-    /// fails the test: the call throws, naming the step (FR-041).
-    /// </para>
+    /// that <see cref="AppError.RetryAfter"/> postponed and with the queue it holds.
     /// </summary>
     /// <param name="cancellationToken">
     /// Cancels the claims, and the token of a running handler: its job then waits again and has used up no attempt, or
@@ -121,8 +114,7 @@ public sealed class ElarionTestJobs {
     /// <returns>Every attempt the call made, in order.</returns>
     /// <exception cref="InvalidOperationException">
     /// The host composes no job store; or it runs its own job worker; or <see cref="DefaultMaxRuns"/> runs were made and
-    /// a job is still due, such as one that enqueues itself again whenever it runs. The message names the job. Or a
-    /// workflow's method asked for steps that differ from its run's record; the message names the step.
+    /// a job is still due, such as one that enqueues itself again whenever it runs. The message names the job.
     /// </exception>
     public Task<IReadOnlyList<TestJobRun>> RunDueAsync(CancellationToken cancellationToken = default) {
         return RunDueAsync(DefaultMaxRuns, cancellationToken);
@@ -139,11 +131,6 @@ public sealed class ElarionTestJobs {
         // The runs commit: the next test scope starts from a reset.
         _fixture.MarkCommitted();
         var reports = await support.RunDueAsync(Scopes(services), maxRuns, cancellationToken);
-        // Spec 0083, FR-041: a method that does not replay its record fails the test, not only its run.
-        if (reports.FirstOrDefault(static report => report.Error?.Code == WorkflowErrors.ReplayDiffers) is { } differs)
-            throw new InvalidOperationException(
-                $"The workflow run {differs.Job.Id} ('{differs.Job.Name}') does not replay: {differs.Error!.Message}");
-
         return [.. reports.Select(static report => new TestJobRun {
             Job = report.Job, Command = report.Command, Attempt = report.Attempt, Error = report.Error,
             Postponed = report.Postponed
@@ -196,35 +183,6 @@ public sealed class ElarionTestJobs {
                    "The host under test composes no job store, so it has no jobs to list or run. Reference the package "
                    + "Elarion.Jobs in the application (a host with a SQL database then registers it), or call "
                    + "AddElarionJobs in the host.");
-    }
-
-    // The scopes of one tenant's store, as the job worker gets them from the loop across stores.
-    private sealed class TenantScopes(IServiceProvider root, string tenantId) : IServiceScopeFactory {
-        public IServiceScope CreateScope() {
-            var scope = root.CreateAsyncScope();
-            try {
-                var entered = scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(tenantId);
-                return new TenantScope(scope, entered);
-            }
-            catch {
-                scope.Dispose();
-                throw;
-            }
-        }
-
-        private sealed class TenantScope(AsyncServiceScope scope, IDisposable entered) : IServiceScope, IAsyncDisposable {
-            public IServiceProvider ServiceProvider => scope.ServiceProvider;
-
-            public void Dispose() {
-                entered.Dispose();
-                scope.Dispose();
-            }
-
-            public ValueTask DisposeAsync() {
-                entered.Dispose();
-                return scope.DisposeAsync();
-            }
-        }
     }
 }
 
@@ -300,7 +258,7 @@ public sealed record TestJobRun {
     public AppError? Error { get; init; }
 
     /// <summary>
-    /// Whether the attempt postponed its job: its handler answered <see cref="JobError.RetryAfter"/>, which is the
+    /// Whether the attempt postponed its job: its handler answered <see cref="AppError.RetryAfter"/>, which is the
     /// <see cref="Error"/>, and the job waits for the delay without having used up an attempt
     /// (<see cref="JobInfo.Postponement"/>). An attempt that would have postponed the job past its
     /// <see cref="JobAttribute.MaxPostponed"/> is not: its job ended as failed.

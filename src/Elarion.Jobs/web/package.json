@@ -1,7 +1,7 @@
 {
   "name": "@swimmesberger/elarion-jobs",
   "version": "0.1.0",
-  "description": "The UI package of Elarion's Jobs module: the operator's page over its operations (jobs with their filter, a job's detail, retry and cancel one at a time or by the filter, the queues and the schedules), its route factory, its manifest and its labels, on Elarion's UI packages. It travels in the Elarion.Jobs NuGet package.",
+  "description": "The UI package of Elarion's Jobs module: the operator's page over its operations (jobs with their filter, a job's detail, retry and cancel one at a time or by the filter, the queues, the schedules and the dead messages), its route factory, its manifest and its labels, on Elarion's UI packages. It travels in the Elarion.Jobs NuGet package.",
   "license": "Apache-2.0",
   "type": "module",
   "elarion": {

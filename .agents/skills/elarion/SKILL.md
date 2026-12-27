@@ -172,12 +172,12 @@ Write no health endpoint, no `health` command and no wait for the database (ADR-
 waits at its start up to a minute by itself (`elarion.WaitForDatabase(limit)`, `TimeSpan.Zero` for a host that serves
 without its database).
 
-Do not add `AddElarionValidation`, `AddElarionHandlerCaching`, `AddElarionResilience`, `AddElarionOutbox`, the
+Do not add `AddElarionValidation`, `AddElarionHandlerCaching`, `AddElarionResilience`, `AddElarionJobs`, the
 PostgreSQL idempotency/auditing/actor-snapshot stores, operation-wire or MCP registrations: referencing the package is
 the registration, and a composed module that uses a capability whose package is missing refuses the host at start
 with one line per gap (`The host cannot start:` …). The one choice MCP needs is which operations are tools:
 `UseMcp(mcp => mcp.Module("Clients").Except("clients.purge"))`, without which a host that references the MCP package
-fails its start; a module added later is a tool only when the host names it (ADR-0234). Options with a first-registration-wins shape (the outbox, the
+fails its start; a module added later is a tool only when the host names it (ADR-0234). Options with a first-registration-wins shape (the
 idempotency purge, audit retention) are set by calling that method *before* `AddElarion`. `MapElarion()` returns
 the route group, so `.RequireAuthorization()` on it guards every Elarion route at once; routes of
 `[AllowAnonymous]` operations carry `.AllowAnonymous()` and stay open — no path-prefix exception lists.
@@ -303,16 +303,23 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
 - The generated facade is `I{ClassName-minus-Actor}`; methods must return
   `Task`/`Task<T>`/`ValueTask`/`ValueTask<T>`/`IAsyncEnumerable<T>` (ELACT002 otherwise). Actors are
   module-scoped like handlers — outside a module they warn (ELACT003) and are not registered.
+- **Events into an actor**: `[ConsumeEvent]` on a public method that takes one integration event; the event's property of the
+  key type, or `[ActorKey(nameof(Event.Prop))]`, picks the actor. Each event is delivered on its own, in no order. When the
+  order matters, the event derives from a type with `[Journal("orders", Key = nameof(OrderId))]` and the method has
+  `[ConsumeJournal("name")]` instead: the actor of that key gets its entries one after another. Return
+  `Task<Result>` to answer an error; a turn may run again after a crash. See
+  <https://elarion.wimmesberger.dev/docs/concepts/actors/integrations>.
 - **Ordered streams (ADR-0052)** — when a consumer needs *every element in order with completion/resume*
   (not latest-wins): the actor owns an `Elarion.Streams.StreamHub<T>` field, publishes inside turns, and
   exposes `IAsyncEnumerable<StreamItem<T>> Watch(long? resumeAfter) => _hub.SubscribeSequenced(new() {
   ResumeAfterSequence = resumeAfter })` — a facade stream (attach = mailbox turn, enumeration
-  off-mailbox). No `CancellationToken` param, no `[ConsumeEvent]` on stream methods (ELACT012). A live
+  off-mailbox). No `CancellationToken` param, no `[ConsumeEvent]` or `[ConsumeJournal]` on stream methods (ELACT012). A live
   enumeration retains the activation against idle passivation (refCount lifetime); snapshot-conflict
   and shutdown passivations ignore retention — so still complete the hub in `OnDeactivateAsync`
   (re-activation = new hub = new sequence epoch). Serve it with `app.MapElarionStream<T>(route, (ctx, after) => …)` —
   SSE with `id:` = sequence, `Last-Event-ID`/`?after=` resume. Client events stay the default push tier;
-  a stream needs a single live producer per key (route it to the actor home).
+  a stream needs a single live producer per key (route it to the actor home). Facts that are written anyway need no actor:
+  read them from a journal.
 - **Data-rate shaping (ADR-0055)** — don't hand-roll batching/throttling between "samples arrive" and
   "database/UI consume": `Elarion.Buffering` (in `Elarion` core, BCL-only, no DI) ships
   `WriteBehindBuffer<T>` (`Add(item)`; flushes batches via your async delegate — naturally
@@ -322,7 +329,7 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   `MinInterval` via your delegate — naturally `IClientEventPublisher.PublishAsync`; leading emit
   immediate, trailing emit so a quiet key never ends stale; idle keys retire). Typical owner: the actor
   holds both as activation state and disposes them in `OnDeactivateAsync`. Loss-tolerant by contract —
-  transactional data goes through handlers + outbox, not these.
+  transactional data goes through handlers, with jobs or integration events for what follows, not these.
 - Default is **non-reentrant** (one message start-to-finish; an actor→actor call cycle fails with a
   `TimeoutException` after ~30 s — that's the deadlock backstop, treat it as a design smell).
   `[Reentrant]` opts into Orleans-style interleaving at await points (never parallel); don't use
@@ -338,8 +345,8 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   `ActorNotHomedException` (for HTTP endpoints, SSE and WebSockets, bridge with the role-holder proxy —
   `app.UseElarionRoleHolderProxy("actors", "/live-prefixes…")` before routing + `AddElarionInstanceAddress()`
   on every instance; installs nothing without a lease, and the prefix list is the future ingress rule), and
-  event delivery follows the lease automatically: each generated actor-consumer outbox target group records
-  the `"actors"` target role, so only the holder claims it (the plain outbox the host gets with its database, no gate to wire).
+  event delivery follows the lease automatically: the delivery of an event to such an actor is a message bound to the
+  `"actors"` role, so only the holder runs it (no gate to wire).
   Keyed actors that need spread instead use `Placement = ActorPlacementMode.VirtualShards` +
   `AddElarionPostgreSqlActorSharding()` (fixed `actors:partition-N` role leases, ADR-0061).
   Reads from any instance use `IActorStateReader.ReadAsync<TState>(key)` (snapshot, no activation).
@@ -533,8 +540,10 @@ Don't hand-roll Web Push either — `Elarion.WebPush` owns notifying users whose
 from its migration stream, so nothing goes on the context), three `[Operation]`s delegating to `WebPushSubscriptionService` (subscribe, unsubscribe, public key — so your
 pipeline applies) that `app.MapElarionWebPush()` binds over HTTP (or call them as operations), plus `AddElarionSettingsDataProtection()`
 (the VAPID private key is protected at rest),
-then `IWebPushSender.SendToUsersAsync(userIds, new WebPushMessage { Title, Body, Url, Tag }, ct)` from the
-consumer/job that owns the trigger — dead subscriptions are cleaned up for you. Browser side:
+then `IWebPushQueue.EnqueueToUsersAsync(userIds, new WebPushMessage { Title, Body, Url, Tag }, ct)` in the command,
+consumer or job that owns the trigger: it commits with the transaction, and each device is sent to and retried alone. Dead
+subscriptions are cleaned up for you. `IWebPushSender` sends at once, for a "test notification" button; never call it in a
+transaction. Browser side:
 `@swimmesberger/elarion-webpush` (`pushAvailability()`, `enablePush(api)` straight from the click handler,
 `refreshOnStart(api)`) and `registerWebPushHandlers(self)` from its `/sw` export in the service worker. Live
 updates for users who have the app open stay client events.
@@ -673,8 +682,8 @@ the Vite dev server and proxy the operations to the host.
   When a `[NoTransaction]` handler or a job needs its own transaction, begin it on the injected `IUnitOfWork`, not
   with `db.Database.BeginTransactionAsync()`. `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`;
   Identity's tables come from `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the context.
-- **The framework's stores are written on the SQL session and are not in your model.** The outbox, idempotency and
-  the inbox, the audit trail and the actor snapshots (registered by the composition entry when their package is
+- **The framework's stores are written on the SQL session and are not in your model.** The idempotency
+  keys, the audit trail and the actor snapshots (registered by the composition entry when their package is
   referenced), the job store, the resource grants
   (`AddElarionPostgreSqlResourceGrants()`), settings (`AddElarionSqlSettings()`), Web Push (`AddElarionSqlWebPush(…)`),
   WebDAV (`AddElarionPostgreSqlWebDav()`), the PostgreSQL blob stores (`AddElarionPostgreSqlBlobLifecycle()`,
@@ -819,8 +828,19 @@ the Vite dev server and proxy the operations to the host.
   join it, and change it through a `[ModuleContract]` of that module (`ELMOD032`, `ELMOD033` report a write elsewhere,
   a static helper under no module included).
 - **Two event planes.** Same-transaction reaction → domain event (inline, a failure rolls the
-  command back). After-commit side effect → integration event (outbox, retried, deduped). Pub/sub
-  only — no request/reply over the bus.
+  command back). After-commit side effect → integration event. Pub/sub only — no request/reply over the bus.
+  With `Elarion.Messaging.Journals` referenced and the database named, an integration event is one entry of a journal,
+  written in the publisher's transaction, and each consumer gets it as a message of its own (queue `events`), retried
+  alone and kept as a dead message when it fails for good. Write consumers as handlers (`[ConsumeEvent]` on an `IHandler<TEvent>`):
+  their database work takes effect once, no inbox or `[AllowDuplicates]` needed. A `[NoTransaction]`, method or actor
+  consumer runs at least once. For a call to another system pass `IMessageContext.Id` as its idempotency key. Before you rename or
+  move a consumer class, give it `[ConsumeEvent(Name = "…")]` or list its former name in `Aliases`: its position and waiting
+  deliveries are kept under the name. Events whose order matters derive from a `[Journal]` type with a key; a
+  `[ConsumeJournal]` handler reads them in order, `[ConsumeEvent]` consumers still get them one by one. In tests:
+  `host.Events.PublishedAsync<TEvent>()` and `host.Events.DeliverAsync()`, with `Elarion:Journals:RunWorker` and
+  `Elarion:Queues:RunWorker` off. `Order` works for domain events only (`ELEVT007`). `AddElarionInMemoryEventBus()` **replaces** the durable
+  bus; for domain events beside it call `AddElarionDomainEventBus()`.
+  See <https://elarion.wimmesberger.dev/docs/capabilities/events/backends>.
 - **Work that must happen later is a durable job.** Which of job, schedule, node timer, after-commit work and
   integration event fits is on the page `concepts/background-work` ("Work that runs later"); read it before
   writing any of them.
@@ -830,16 +850,43 @@ the Vite dev server and proxy the operations to the host.
   and takes it over after a crash (`Elarion.Jobs`, on the host's SQL database, nothing to register). Never enqueue it
   on `IAfterCommit` and never write a queue table or a background service for it. `[JobKey("stack",
   nameof(Command.StackId))]` runs one job per key at a time; `WhenWaiting.Keep`/`Replace`/`Merge` leave one waiting
-  job per key. A transactional job's database work takes effect once; a `[NoTransaction]` job runs at least once, so
-  pass `IJobContext.JobId` to the other system as the idempotency key. When that system answers "busy, come back
-  later", answer `JobError.RetryAfter(delay, reason)`: the job waits and uses up no attempt, for
+  job per key. `InOrder = true` on the `[JobKey]` runs the jobs of a key in the order of their enqueues; one that failed
+  for good blocks those behind it until it is retried or cancelled, unless `ContinueAfterFailure = true`. Keep a
+  transaction that enqueues for such a key short. `new JobOptions { Role = "gateway" }` lets only the holder of that role
+  lease run the job. A transactional job's database work takes effect once; a `[NoTransaction]` job runs at least once, so
+  pass `IJobContext.Id` to the other system as the idempotency key. When that system answers "busy, come back
+  later", answer `AppError.RetryAfter(delay, reason)`: the job waits and uses up no attempt, for
   `[Job(MaxPostponed = "3d")]` in all (one day by default). With `holdQueue: true` its whole queue waits, so give the
   jobs that call the system a queue of their own. A job has no user: no `[RequireResource]`, no
   `[Idempotent]` on its handler (`ELJOB005`). Without `[Operation]` its handler is no way in, and a `[Require*]` on it is
   `ELAUTH019`; a user who should start the work gets an operation that enqueues the job, or `[Operation]` beside `[Job]`
   lets callers run it now (checked as at any operation) while the worker runs it later (not asked who may call). Send a job's handler in a test with `scope.SendAsApplicationAsync`. One piece of work with one handler → job; a fact several modules react
   to → integration event. In tests: `host.Jobs.EnqueuedAsync<TCommand>()` and
-  `host.Jobs.RunDueAsync()`, with `Elarion:Jobs:RunWorker` off.
+  `host.Jobs.RunDueAsync()`, with `Elarion:Queues:RunWorker` off.
+- **A lot of small work nobody follows one by one is a queue.** `[Queue("media.make-thumbnail")]` on a record, then
+  `await queue.EnqueueAsync(new MakeThumbnail(id, 320), ct)` (`IQueue<MakeThumbnail>`) in the command's transaction. Its
+  one handler is an `IHandler<MakeThumbnail>`, or an `IHandler<Batch<MakeThumbnail>>` for many in one call and one
+  transaction; nothing to register (`Elarion.Queues`, on the host's SQL database). The message ends with the handler's
+  transaction and is deleted. `Key = nameof(…)` runs one message per key at a time, `InOrder = true` in the order of the
+  commits, `OneWaiting = OneWaiting.Replace` keeps one waiting per key. An error that is no internal one makes the message
+  dead at once; a handler of `DeadMessage<T>` learns of it. A `[NoTransaction]` handler calls the other system with
+  `IMessageContext.Id` as idempotency key. Work with a state, progress, history or schedule somebody looks at is a job
+  instead. In tests: `host.Queues.MessagesAsync<T>()` and `host.Queues.RunDueAsync()`, with `Elarion:Queues:RunWorker`
+  off, which also runs the alarms of durable objects. See <https://elarion.wimmesberger.dev/docs/capabilities/queues>.
+- **Facts that several handlers read in order, or again, are a journal.** `[Journal("orders", Key = nameof(OrderId))]` on
+  an abstract record, `[JournalEntry("paid")]` on each entry type that derives from it, then
+  `await journal.AppendAsync(new OrderPaid(id), ct)` (`IJournal<OrderEntry>`) in the command's transaction. A reader is an
+  `IHandler<Batch<OrderEntry>>`, or an `IHandler<OrderPaid>` for one entry type, with `[ConsumeJournal("order-totals")]`;
+  nothing to register (`Elarion.Journals`, on the host's SQL database). Each has a position of its own, which moves in its
+  transaction, and gets the entries of a key in the order of their commits. `Start = JournalStart.Beginning` reads the
+  past that is kept (`KeepDays`, 7 by default); `IJournalControl.ResetAsync` reads it again. A journal is no store: the
+  tables stay the truth. Slow work per entry goes to a queue from the consumer. "Other modules may react" without order is
+  an integration event. A browser follows a journal through an `IStreamHandler<TQuery, JournalItem<TDto>>` that returns
+  `reader.ReadAsync(new JournalReadOptions { Key = …, After = query.After }, entry => dto or null, ct)`
+  (`IJournalReader<OrderEntry>`), mapped with `ElarionHttpResults.ToJournalStreamResult<TQuery, TDto>(after => new(…, after))`:
+  any node serves it, and `EventSource` resumes by itself. In tests: `host.Journals.EntriesAsync<T>()` and `host.Journals.RunConsumersAsync()`, with
+  `Elarion:Journals:RunWorker` and `Elarion:Queues:RunWorker` off. See
+  <https://elarion.wimmesberger.dev/docs/capabilities/journals>.
 - **Work on a clock is a schedule or a node timer, never `[ScheduledJob]`** (removed; a use fails the build). Work
   the application does once, whatever the number of nodes: `[Schedule(Cron = "0 8 * * *", TimeZone = "Europe/Vienna")]`
   or `[Schedule(Every = "15m")]` beside `[Job]`, on a handler whose command has no required member. It enqueues the
@@ -917,7 +964,7 @@ High-value pages (`<path>` in the URLs above):
 | Migrations, the schema snapshot, `db` commands | `capabilities/migrations`, `reference/commands` |
 | Bulk insert, upsert, read-back of generated keys (imports, backfills) | `capabilities/bulk-operations` |
 | Preview before commit (imports, bulk changes) | `concepts/previewable-commands` |
-| Events, outbox, idempotency | `capabilities/events/`, `concepts/idempotency` |
+| Events and their delivery, idempotency | `capabilities/events/`, `concepts/idempotency` |
 | Durable jobs (work that runs later and must not get lost) | `capabilities/jobs` |
 | Client events (live browser updates / SSE) | `capabilities/events/client-events` |
 | Web Push (notify closed apps / PWAs) | `capabilities/web-push` |

@@ -178,8 +178,8 @@ var outcome = await objects.Get<IPairing>(command.DeviceId).RedeemAsync(command.
   without a user. `AlarmAt` MUST be empty in it, and it MAY set the next alarm.
 - **FR-025**: An alarm that was moved or removed before its call got hold of the object MUST NOT run for the old time.
 - **FR-026**: What an alarm changes in the database MUST take effect exactly once; retries, crashes and shutdowns MUST
-  follow spec 0068, and an alarm that is set anew MUST start with a fresh number of attempts. A failed alarm MUST be found
-  and run again like any other job.
+  follow spec 0126, and an alarm that is set anew MUST start with a fresh number of attempts. A failed alarm MUST be found
+  and sent again like any other dead message.
 - **FR-027**: Setting an alarm in a class without `IDurableAlarm` MUST be a build error (`ELDUR005`).
 
 ### Composition

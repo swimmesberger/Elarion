@@ -1,4 +1,3 @@
-using Elarion.Jobs;
 using Elarion.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -17,12 +16,12 @@ public sealed class ScopeMarker {
 internal static class DurableObjectTestRegistration {
     /// <summary>
     /// The runtime, the module of the three test objects (their descriptors and the JSON metadata of their states, as the
-    /// build writes them), the probe of the alarms and a scoped marker. <paramref name="drain"/> leaves out the host's own
-    /// job worker, so the test support's drain runs the alarms with the test's clock.
+    /// build writes them), the probe of the alarms and a scoped marker. The queue has no worker of its own, so
+    /// the test support runs the alarms with the test's clock.
     /// </summary>
-    public static void Add(IServiceCollection services, bool drain = true) {
+    public static void Add(IServiceCollection services) {
+        services.AddElarionQueues(configure: static options => options.RunWorker = false);
         services.AddElarionDurableObjects();
-        if (drain) services.RemoveAll<JobWorker>();
         DurableObjectTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
         services.TryAddSingleton<AlarmProbe>();
         services.TryAddScoped<ScopeMarker>();

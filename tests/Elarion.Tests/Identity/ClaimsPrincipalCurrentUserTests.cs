@@ -113,7 +113,7 @@ public sealed class ClaimsPrincipalCurrentUserTests {
 
     [Fact]
     public void UnseededUser_BehavesAsAnonymousInsteadOfThrowing() {
-        // A background delivery scope (integration-event pump, outbox) never seeds a principal. The current
+        // A background delivery scope (integration-event pump, job worker) never seeds a principal. The current
         // user must fail closed as anonymous so authorization denies (401) rather than crashing the consumer.
         var user = new ClaimsPrincipalCurrentUser(new ClaimsCurrentUserOptions());
 

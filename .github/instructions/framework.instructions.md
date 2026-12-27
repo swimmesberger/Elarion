@@ -129,9 +129,12 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 - An event bus is pub/sub. A non-`Unit` result is request/reply and belongs behind a typed handler call,
   not a consumer. Prefer handler-form consumers when the full pipeline is needed; use method-form consumers
   only for lightweight side effects that do not require it.
-- Durable integration delivery needs an outbox. Handler-form integration consumers are inbox-deduped when a
-  durable idempotency store is registered; opting out declares redelivery safe. Method-form consumers and
-  external side effects still need explicit idempotency reasoning around the message id.
+- Durable integration delivery is the job store's: one job per consumer, written in the publisher's transaction
+  (ADR-0232). A handler-form consumer's job ends in the consumer's own transaction, so its database work takes effect
+  once and no inbox runs; `[NoTransaction]`, method-form and actor consumers run at least once. The inbox and
+  `[AllowDuplicates]` matter only on another bus (in-memory, a broker). External side effects still need explicit
+  idempotency reasoning, around the job's id or the message id. A delivery is stored under its consumer's name:
+  renaming a consumer without `Name` or `Aliases` strands the deliveries that wait.
 - All generated event consumers, jobs with their schedules, node timers, and other discovered module content
   remain module-scoped and feature-gated. Do not bypass generated catalog/registration paths to make a consumer
   run in a disabled module.
@@ -156,13 +159,16 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   not in an activation-only migration. Snapshot conflicts can replay a turn, so side effects before a write
   must be idempotent or moved after the write. Read the actor state/placement concept before changing actor
   lifecycle, snapshots, routing, or streaming.
+- An actor gets events one by one with `[ConsumeEvent]`, and in order with `[ConsumeJournal]`, whose journal's `Key` is the
+  actor's key (ADR-0046). What must run on one node says so with a role; it never assumes the node that reads a journal.
 - Default to request/reply plus client events. A bidirectional connection is justified only for interactive
   command rates, a connection that is itself state (such as a device link), or server-to-client RPC. The
   registry is node-local; multi-node ingress is co-located with the actor home/role holder rather than made
   into an implicit balancer.
 - Client events are at-most-once, latest-wins re-query hints. Keep their payloads light and make clients
   converge by re-querying; they are not a durable event plane. Use an ordered stream only when losing a
-  message makes the consumer wrong and a single live sequencer exists for that key. If a missed update only
+  message makes the consumer wrong: from a journal when the items are committed facts, from an actor's `StreamHub`
+  when they come too often for a write each and a single live sequencer exists for that key. If a missed update only
   makes the consumer stale, use a client event instead.
 - Connection adapters own framing and transport lifecycle; codecs own protocol encoding/decoding. Socket-less
   simulated connections are first-class. Use the simulation package for gateway behavior tests; reserve real

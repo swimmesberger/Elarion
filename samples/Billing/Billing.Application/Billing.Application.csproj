@@ -13,9 +13,9 @@
     <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
     <!-- The SQL tier (ADR-0058, ADR-0142): the [SqlRecord]s and the SQL session handlers inject. The records and the
          migration scripts live in the application, because the database is application logic, not an infrastructure
-         detail. Handlers publish integration events to the outbox, on the same session. -->
+         detail. Handlers publish integration events and enqueue jobs on the same session; the host references
+         the job store that keeps both. -->
     <ProjectReference Include="..\..\..\src\Elarion.Sql\Elarion.Sql.csproj"/>
-    <ProjectReference Include="..\..\..\src\Elarion.Messaging.Outbox\Elarion.Messaging.Outbox.csproj"/>
     <!-- Framework audit trail (ADR-0045, ADR-0145): the durable trail on the SQL session, with its own migration
          stream. Handlers opt in with [Auditable]. -->
     <ProjectReference Include="..\..\..\src\Elarion.Auditing.PostgreSql\Elarion.Auditing.PostgreSql.csproj"/>

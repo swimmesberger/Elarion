@@ -231,10 +231,24 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
                     continue;
 
                 var roots = planner.RootsOf(type).ToList();
-                if (roots.Count == 0)
-                    continue;
+                Add(type, roots);
+            }
 
-                result.RootsByType[type] = roots;
+            // What a module declares in its contract assembly is reported at the module: that assembly is not compiled here.
+            foreach (var module in modules)
+                if (module.Type is { } declaration)
+                    Add(declaration, [
+                        .. ModuleMembership.ContractTypesOf(module.Module.Name, compilation).SelectMany(planner.RootsOf)
+                            .Select(root => root with { Site = declaration })
+                    ]);
+
+            return result;
+
+            void Add(INamedTypeSymbol owner, List<JsonMetadataPlanner.Root> roots) {
+                if (roots.Count == 0) return;
+
+                if (result.RootsByType.TryGetValue(owner, out var others)) others.AddRange(roots);
+                else result.RootsByType[owner] = roots;
                 foreach (var root in roots)
                     if (!result.Descriptions.ContainsKey(root.Type))
                         result.Descriptions[root.Type] = planner.Describe(
@@ -242,8 +256,6 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
                             new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default),
                             new HashSet<string>(StringComparer.Ordinal));
             }
-
-            return result;
         }
 
         private static void CollectTypes(

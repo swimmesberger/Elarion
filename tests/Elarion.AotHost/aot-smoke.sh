@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the published Elarion.AotHost binary against a PostgreSQL and calls it as its clients do: people behind a proxy that
-# forwards a JWT, scripts and machines with API tokens, a device with its own, uploads and downloads of blobs. It proves that the packages the
+# forwards a JWT, scripts and machines with API tokens, a device with its own, uploads and downloads of blobs, messages of a
+# queue, entries of a journal. It proves that the packages the
 # host combines work without a JIT compiler and without reflection:
 #
 #   dotnet publish tests/Elarion.AotHost -c Release -r linux-x64 -o artifacts/aot-host
@@ -168,7 +169,7 @@ call 200 GET /whoami -H "Authorization: Bearer $device_id.$device_token"
 equal "the device" "[\"$device_id\",\"greenhouse.valve\",[\"device\",\"device:greenhouse.valve\"]]" \
   "$(jq -c '[.userId, .deviceKind, .roles]' "$work/body")"
 # It reports how it is; marked offline, its next contact brings it back, and the package's event reaches this host's
-# consumer over the outbox.
+# consumer through the journal of the events.
 device=(-H "Authorization: Bearer $device_id.$device_token")
 call 200 POST /devices/report "${device[@]}" "${as_json[@]}" \
   --data '{"softwareVersion":"2.4.1","status":{"open":true,"battery":0.5},"entry":"sensor.failed"}'
@@ -359,6 +360,22 @@ call 200 GET "$form" "${person[@]}"
 equal "the form upload" "form notes" "$(cat "$work/body")"
 call 204 DELETE "$notes" "${person[@]}"
 call 404 GET "$notes" "${person[@]}"
+
+# Messages of a queue, handled in batches by the worker, whose handler appends to a journal that another one reads; and the
+# message that is dead by the handler of the dead ones, which publishes an integration event with a consumer.
+call 204 POST /notes "${person[@]}" "${as_json[@]}" --data '{"texts":["one","two",""]}'
+for _ in $(seq 1 50); do
+  call 200 GET /notes "${person[@]}"
+  [[ $(json length) == 3 ]] && break
+  sleep 0.2
+done
+equal "the queue's messages, by way of the journal" '[true,"one x2","two x2"]' \
+  "$(jq -c '[(.[0] | test("^failed after 1: .*nothing to print$")), .[1], .[2]]' "$work/body")"
+
+# The journal as a stream of events, for a browser that has a position and gets the entries of one key behind it.
+curl -sN --max-time 3 "${person[@]}" "$base/notes/two/stream?after=0" >"$work/events" || true
+grep -q '^data: {"copies":2}$' "$work/events" || fail "the stream of the journal: $(head -c 2000 "$work/events")"
+call 409 GET "/notes/two/stream?after=99" "${person[@]}"
 
 # A generic contract type: the generated metadata sets the init-only members of a page and writes them again.
 page='{"items":[{"id":"0199a1c4-0000-7000-8000-000000000001","name":"North"}],"page":2,"size":1,"total":3,"hasNext":true,"hasPrevious":true}'

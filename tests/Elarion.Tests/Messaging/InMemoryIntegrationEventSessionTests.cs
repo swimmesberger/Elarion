@@ -14,7 +14,7 @@ namespace Elarion.Tests.Messaging;
 /// The in-memory integration bus follows the unit of work it is published in on every host, not only through an EF Core
 /// context: on the SQL session (here SQLite, no EF Core) the buffer takes part in the session's transaction, so a commit
 /// delivers, a rollback drops, and a rollback to a savepoint drops what was published after it. Outside a transaction an
-/// event is delivered at once, as the outbox writes its row at once.
+/// event is delivered at once, as the job store writes its jobs at once.
 /// </summary>
 /// <remarks>
 /// Absence is asserted without a delay: the pump has one reader and delivers in order, so once a sentinel published

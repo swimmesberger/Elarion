@@ -169,7 +169,7 @@ public abstract class JobEnqueueTests(IJobStoreFixture fixture) : JobStoreTestBa
         start.SetResult();
         var results = await Task.WhenAll(enqueues);
 
-        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"waiting"}")).Should().Be(1);
+        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"open"}")).Should().Be(1);
         results.Select(static r => r.Id).Distinct().Should().ContainSingle();
         results.Count(static r => r.Outcome == EnqueueOutcome.Created).Should().Be(1);
         var expected = rule switch {
@@ -179,7 +179,7 @@ public abstract class JobEnqueueTests(IJobStoreFixture fixture) : JobStoreTestBa
         };
         results.Count(r => r.Outcome == expected).Should().Be(count - 1);
         if (rule == "merge") {
-            var command = await host.ValueAsync<string>($"SELECT command FROM elarion_jobs WHERE state = {"waiting"}");
+            var command = await host.ValueAsync<string>($"SELECT command FROM elarion_jobs WHERE state = {"open"}");
             var stored = System.Text.Json.JsonSerializer.Deserialize(command, TestJobsJsonContext.Default.MergeJob)!;
             stored.Items.Should().BeEquivalentTo(Enumerable.Range(0, count).Select(static i => $"item{i}"));
         }
@@ -222,7 +222,7 @@ public abstract class JobEnqueueTests(IJobStoreFixture fixture) : JobStoreTestBa
             ? await host.EnqueueAsync(new ReplaceJob("first", key), new JobOptions { Delay = TimeSpan.FromMinutes(10) })
             : await host.EnqueueAsync(new MergeJob("first", key, ["a"]), new JobOptions { Delay = TimeSpan.FromMinutes(10) });
         // The waiting job had failed twice already.
-        await host.ExecuteAsync($"UPDATE elarion_jobs SET failures = 2, losses = 1 WHERE id = {first.Id}");
+        await host.ExecuteAsync($"UPDATE elarion_queue_messages SET attempt = 3, losses = 1 WHERE id = {first.Id}");
 
         var later = new JobOptions { Delay = TimeSpan.FromHours(2) };
         var second = rule == "replace"
@@ -231,7 +231,6 @@ public abstract class JobEnqueueTests(IJobStoreFixture fixture) : JobStoreTestBa
 
         second.Id.Should().Be(first.Id);
         (await host.GetAsync(first.Id)).DueAt.Should().Be(clock.GetUtcNow().AddHours(2));
-        (await FailuresAsync(host, first.Id)).Should().Be(0);
         (await LossesAsync(host, first.Id)).Should().Be(0);
         var command = await host.ValueAsync<string>($"SELECT command FROM elarion_jobs WHERE id = {first.Id}");
         command.Should().Contain("\"second\"");
@@ -304,8 +303,8 @@ public abstract class JobEnqueueTests(IJobStoreFixture fixture) : JobStoreTestBa
         (await ItemsAsync(host, globex.Id)).Should().Equal("g");
     }
 
-    // FR-014 across a rename: a job that waits under its former name is the one waiting job of its new name. It keeps the
-    // name it is stored under, so a node of the former version still runs it.
+    // FR-014 across a rename: a job that waits under its former name is the one waiting job of its new name, which its
+    // message takes.
     [Theory]
     [InlineData("keep")]
     [InlineData("replace")]
@@ -327,8 +326,8 @@ public abstract class JobEnqueueTests(IJobStoreFixture fixture) : JobStoreTestBa
                 _ => EnqueueOutcome.Merged
             }
         });
-        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"waiting"}")).Should().Be(1);
-        (await host.ValueAsync<string>($"SELECT name FROM elarion_jobs WHERE id = {former}")).Should().Be(formerName);
+        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"open"}")).Should().Be(1);
+        (await host.ValueAsync<string>($"SELECT name FROM elarion_queue_messages WHERE id = {former}")).Should().Be($"job:test.renamed-{rule}");
         var command = await host.ValueAsync<string>($"SELECT command FROM elarion_jobs WHERE id = {former}");
         if (rule == "merge")
             System.Text.Json.JsonSerializer.Deserialize(command, TestJobsJsonContext.Default.RenamedMergeJob)!.Items
@@ -364,13 +363,13 @@ public abstract class JobEnqueueTests(IJobStoreFixture fixture) : JobStoreTestBa
         start.SetResult();
         var results = await Task.WhenAll(enqueues);
 
-        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"waiting"}")).Should().Be(1);
+        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"open"}")).Should().Be(1);
         var ids = results.Select(static r => r.Id).Distinct().ToList();
         ids.Should().ContainSingle();
         if (former is { } id) ids.Single().Should().Be(id);
         results.Count(static r => r.Outcome == EnqueueOutcome.Created).Should().Be(formerWaits ? 0 : 1);
         if (rule == "merge") {
-            var command = await host.ValueAsync<string>($"SELECT command FROM elarion_jobs WHERE state = {"waiting"}");
+            var command = await host.ValueAsync<string>($"SELECT command FROM elarion_jobs WHERE state = {"open"}");
             var expected = Enumerable.Range(0, count).Select(static i => $"item{i}").ToList();
             if (formerWaits) expected.Add("old");
             System.Text.Json.JsonSerializer.Deserialize(command, TestJobsJsonContext.Default.RenamedMergeJob)!.Items

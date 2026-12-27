@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -7,13 +8,16 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Results;
 using Elarion.Abstractions.Workflows;
 using Elarion.Jobs;
 using Elarion.Pipeline;
+using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Tests.Jobs;
 using Elarion.Workflows;
+using Xunit;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -61,8 +65,8 @@ public sealed record Approval(bool Granted, string? By = null);
 [JsonSerializable(typeof(KeepJobStep))]
 internal sealed partial class WorkflowTestsJsonContext : JsonSerializerContext;
 
-/// <summary>A call of a step's handler, as the handler saw it.</summary>
-public sealed record StepCall(object Request, string Tag, int Number, Guid? JobId, bool IsJob, string? TenantId);
+/// <summary>A call of a step's handler, as the handler saw it: its id is that of its message, or of the job it runs as.</summary>
+public sealed record StepCall(object Request, string Tag, int Number, Guid? Id, string? TenantId);
 
 /// <summary>What the step handlers do, by tag; by default they answer their tag and number.</summary>
 public sealed class StepScript {
@@ -154,6 +158,9 @@ public sealed class ClassicCanaryWorkflow : IWorkflow<ScriptInput> {
 
 /// <summary>The test workflows and step handlers, registered the way the generators register them.</summary>
 internal static class WorkflowTestRegistration {
+    /// <summary>How long a failed advance waits: longer than a test, which makes it due itself.</summary>
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromMinutes(5);
+
     public const string Scripted = "test.scripted";
     public const string Renamed = "test.renamed";
     public const string RenamedFormer = "test.renamed-former";
@@ -166,7 +173,7 @@ internal static class WorkflowTestRegistration {
 
     /// <summary>
     /// The workflow store, the step handlers and the test workflows. <paramref name="drain"/> leaves out the host's own
-    /// job worker, so the test support's drain advances the runs, with the test host's replay check.
+    /// workers, so the test support's drain advances the runs, with the test host's replay check.
     /// <paramref name="formerNode"/> knows the renamed workflow by its former name only. <paramref name="version"/> makes
     /// the node one build of the application (spec 0083, FR-032): its build identity is the version, and the scripted
     /// workflow calls the method scripted for <c>{tag}@{version}</c>, so two nodes run two versions of one workflow.
@@ -174,8 +181,16 @@ internal static class WorkflowTestRegistration {
     public static void Add(IServiceCollection services, StepScript script, bool drain = true, bool formerNode = false,
         string? version = null) {
         if (version is not null) services.AddSingleton(new WorkflowBuild(version));
+        // Short, so a node takes a crashed one's messages over within the test.
+        services.AddElarionQueues(configure: options => {
+            // Short for the tests that crash a worker; a drain holds its lease beside a loop of writes on SQLite.
+            if (!drain) options.LeaseDuration = TimeSpan.FromSeconds(2);
+            options.PollingInterval = TimeSpan.FromMilliseconds(50);
+            options.RetryDelay = static _ => RetryDelay;
+        });
         services.AddElarionWorkflows();
-        if (drain) services.RemoveAll<JobWorker>();
+        if (drain) services.RemoveAll<QueueWorker>();
+
         services.AddSingleton(script);
         services.ConfigureElarionJson(static options => options.TypeInfoResolvers.Add(WorkflowTestsJsonContext.Default));
 
@@ -292,7 +307,7 @@ internal static class WorkflowTestRegistration {
             if (!transactional) return handler;
 
             return new TransactionDecorator<TCommand, Result<StepValue>>(
-                new JobCompletionDecorator<TCommand, Result<StepValue>>(handler, sp.GetService<IJobContext>()),
+                new MessageCompletionDecorator<TCommand, Result<StepValue>>(handler, sp.GetService<IMessageContext>()),
                 sp.GetRequiredService<IUnitOfWork>(),
                 sp.GetServices<IUnitOfWorkFailureTranslator>(),
                 sp.GetServices<IConcurrencyFailureClassifier>(),
@@ -331,8 +346,8 @@ internal sealed class JobStepHandler<TCommand>(StepScript script, ISqlSession se
 
 internal static class StepCalls {
     public static StepCall Of(object request, string tag, int number, IServiceProvider services) {
-        var context = services.GetRequiredService<IJobContext>();
-        return new StepCall(request, tag, number, context.JobId, context.IsJob,
+        var id = services.GetRequiredService<IJobContext>().JobId ?? services.GetRequiredService<IMessageContext>().MessageId;
+        return new StepCall(request, tag, number, id,
             (services.GetService(typeof(ITenantContext)) as ITenantContext)?.TenantId);
     }
 }
@@ -370,5 +385,101 @@ internal sealed class PlainStepHandler(StepScript script, ISqlSession session, I
         await session.ExecuteAsync($"INSERT INTO store_demo_rows (id, tag) VALUES ({id}, {request.Tag})", ct);
         var answer = await script.RunAsync(StepCalls.Of(request, request.Tag, request.Number, services));
         return answer.IsSuccess ? Result.Success() : answer.Error;
+    }
+}
+
+/// <summary>What one advance of a run, or one attempt of a job, did on a test's drain.</summary>
+/// <param name="Name">The name of the message or the job.</param>
+/// <param name="RunId">The run an advance was of; <see langword="null"/> for a job.</param>
+/// <param name="Error">What it failed with; for the last advance of a run, the run's error.</param>
+internal sealed record DrainReport(string Name, Guid? RunId, AppError? Error);
+
+/// <summary>Runs what is due on the test, and asks what a run waits for.</summary>
+internal static class WorkflowDrain {
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>
+    /// Runs the due messages and jobs until none is due, each as a worker does, with the test host's replay check (FR-040,
+    /// FR-041).
+    /// </summary>
+    public static async Task<IReadOnlyList<DrainReport>> DrainDueAsync(this JobTestHost host) {
+        var scopes = host.Services.GetRequiredService<IServiceScopeFactory>();
+        var reports = (await JobDrain.MessagesOf(host.Services).RunDueAsync(scopes, 200, Ct)).Select(static call => new DrainReport(
+            call.Name.StartsWith(JobMessages.Prefix, StringComparison.Ordinal) ? call.Name[JobMessages.Prefix.Length..] : call.Name,
+            (call.Request as WorkflowAdvanceRequest)?.RunId, call.Error)).ToList();
+
+        // The error a run ended with is its method's or a step's answer, and no failure of the advance that wrote it.
+        await using var scope = host.CreateScope();
+        foreach (var runId in reports.Select(static report => report.RunId).OfType<Guid>().Distinct().ToList()) {
+            var last = reports.FindLastIndex(report => report.RunId == runId);
+            if (await scope.Get<IWorkflows>().GetAsync(runId, Ct) is { Error: { } error } && reports[last].Error is null)
+                reports[last] = reports[last] with { Error = error };
+        }
+
+        return reports;
+    }
+
+    /// <summary>Runs the due messages only, so the jobs of the runs' steps still wait.</summary>
+    public static Task AdvanceRunsAsync(this JobTestHost host) {
+        // Every message but those of the jobs.
+        var advances = host.Services.GetRequiredService<QueueCatalog>().Names
+            .Where(static name => !name.StartsWith(JobMessages.Prefix, StringComparison.Ordinal)).ToList();
+        return JobDrain.MessagesOf(host.Services)
+            .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct, advances);
+    }
+
+    /// <summary>When the run's next advance is due; <see langword="null"/> when none is.</summary>
+    public static async Task<DateTimeOffset?> DueAtAsync(this JobTestHost host, Guid runId) {
+        await using var scope = host.CreateScope();
+        return (await scope.Get<WorkflowRunBrowser>().FindAsync(runId, Ct))?.DueAt;
+    }
+
+    /// <summary>Whether an advance of the run is in progress.</summary>
+    public static async Task<bool> IsAdvancingAsync(this JobTestHost host, Guid runId) {
+        return await host.ValueAsync<long>(
+            $"SELECT count(*) FROM elarion_queue_messages WHERE key = {runId.ToString("D")} AND state = {"running"}") > 0;
+    }
+
+    /// <summary>Makes the waiting run go on now: a failed advance's retry, a timeout or a delay.</summary>
+    public static async Task MakeDueAsync(this JobTestHost host, Guid runId) {
+        // The records of an advance are visible a moment before its message waits again.
+        await Wait.UntilAsync(async () => await host.ExecuteAsync(
+            $"""
+             UPDATE elarion_queue_messages SET due_on_utc = {DateTimeOffset.UtcNow.AddMinutes(-1)}
+             WHERE key = {runId.ToString("D")} AND state = {"waiting"}
+             """) > 0, describe: () => $"no message of the run {runId} waits");
+    }
+}
+
+/// <summary>
+/// Does something just before the first lock of a run after its record <paramref name="record"/> was written: what another node
+/// does between two transactions of an advance. It hears the commands of the whole process and acts on this run's only.
+/// </summary>
+internal sealed class BeforeTheNextLock(Guid runId, string record, Action action) : ISqlCommandListener {
+    /// <summary>The text the lock's statement starts with.</summary>
+    public const string Statement = "SELECT id, tenant_id, workflow, state, advances, cancel_mode, undoing FROM elarion_workflow_runs";
+
+    private int _written;
+    private int _fired;
+
+    public bool Fired => Volatile.Read(ref _fired) == 1;
+
+    public void OnCommand(DbCommand command) {
+        if (command.CommandText.StartsWith("INSERT INTO elarion_workflow_steps", StringComparison.Ordinal)) {
+            if (Names(command, runId.ToString()) && Names(command, record)) Volatile.Write(ref _written, 1);
+            return;
+        }
+
+        if (Volatile.Read(ref _written) == 0 || !command.CommandText.StartsWith(Statement, StringComparison.Ordinal)
+                                             || !Names(command, runId.ToString()) || Interlocked.Exchange(ref _fired, 1) == 1) return;
+
+        action();
+    }
+
+    private static bool Names(DbCommand command, string value) {
+        foreach (DbParameter parameter in command.Parameters)
+            if (string.Equals(parameter.Value?.ToString(), value, StringComparison.OrdinalIgnoreCase)) return true;
+
+        return false;
     }
 }

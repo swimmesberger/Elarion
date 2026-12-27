@@ -28,7 +28,7 @@ public sealed class TenantStoreUnitTests {
 
         // The tenant's store: what a request of the tenant writes in its unit of work.
         MigrationStream[] tenant = [
-            Elarion.Messaging.Outbox.Migrations.OutboxMigrations.Stream,
+            Elarion.Jobs.Migrations.JobsMigrations.Stream,
             Elarion.Settings.Sql.Migrations.SettingsMigrations.Stream,
             Elarion.Idempotency.PostgreSql.Migrations.IdempotencyMigrations.Stream,
             Elarion.Auditing.PostgreSql.Migrations.AuditMigrations.Stream,

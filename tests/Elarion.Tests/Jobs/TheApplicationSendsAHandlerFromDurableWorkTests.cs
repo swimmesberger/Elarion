@@ -62,7 +62,7 @@ public abstract class TheApplicationSendsAHandlerFromDurableWorkTests(IJobStoreF
             return Result.Success();
         });
 
-        await host.Worker.StartDueSchedulesAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), Ct);
+        await JobDrain.StartSchedulesAsync(host.Services);
         await DrainAsync(host);
 
         Script.CallsOf(ScheduledJob.Scheduled).Should().ContainSingle().Which.PlannedFor.Should().NotBeNull(
@@ -93,8 +93,7 @@ public abstract class TheApplicationSendsAHandlerFromDurableWorkTests(IJobStoreF
         WorkflowStart start;
         await using (var scope = host.CreateScope())
             start = await scope.Get<IWorkflows>().StartAsync<ScriptedWorkflow, ScriptInput>(new ScriptInput(tag), tag, Ct);
-        await host.Services.GetRequiredService<IJobTestSupport>()
-            .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+        await host.DrainDueAsync();
 
         await using (var scope = host.CreateScope())
             (await scope.Get<IWorkflows>().GetAsync(start.RunId, Ct))!.State.Should().Be(WorkflowRunState.Succeeded);
@@ -107,7 +106,7 @@ public abstract class TheApplicationSendsAHandlerFromDurableWorkTests(IJobStoreF
     }
 
     private static Task DrainAsync(JobTestHost host) {
-        return host.Worker.DrainAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+        return JobDrain.RunAsync(host.Services);
     }
 
     private static string Answer(Result<string> result) {

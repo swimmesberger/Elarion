@@ -139,7 +139,8 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         listing.WaitsFor.Signal.Should().Be("approval");
         listing.WaitsFor.Record.Should().Be("@signal:approval#1");
         listing.WaitsFor.Until.Should().NotBeNull("the wait has a timeout");
-        listing.DueAt.Should().Be(listing.WaitsFor.Until, "the run's next advance is the wait's timeout");
+        (await OkAsync(await CallAsync<GetRun, WorkflowRunDetails>(host, new GetRun { Id = running.RunId })))
+            .DueAt.Should().Be(listing.WaitsFor.Until, "the run's next advance is the wait's timeout");
         all.Items.Single(r => r.Id == stalled.RunId).State.Should().Be(WorkflowRunState.Stalled);
         all.Items.Single(r => r.Id == succeeded.RunId).WaitsFor.Should().BeNull();
         var malformed = await CallAsync<ListRuns, WorkflowRunPage>(host, new ListRuns { After = "not-a-cursor" });
@@ -167,7 +168,7 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         details.Run.Id.Should().Be(start.RunId);
         details.Run.Key.Should().Be("order:1");
         details.Run.State.Should().Be(WorkflowRunState.Running);
-        details.Input.GetRawText().Should().Contain(tag, "the input as the run's job stores it");
+        details.Input.GetRawText().Should().Contain(tag, "the input as the run stores it");
         details.Steps.Select(static s => (s.Name, s.Kind, s.State)).Should().Equal(
             ("first", WorkflowRecordKind.Step, WorkflowStepState.Succeeded),
             ("@signal:approval#1", WorkflowRecordKind.Signal, WorkflowStepState.Waiting));
@@ -193,9 +194,8 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
             return mailed.IsSuccess ? Result.Success() : mailed.Error;
         });
         var start = await StartAsync(host, tag, "mail:1");
-        // One advance: the run waits for its step's job, which has not run. The drain says the job is still due.
-        var oneRun = () => DrainAsync(host, maxRuns: 1);
-        (await oneRun.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("still due");
+        // One advance: the run waits for its step's job, which has not run.
+        await host.AdvanceRunsAsync();
 
         var waiting = await OkAsync(await CallAsync<GetRun, WorkflowRunDetails>(host, new GetRun { Id = start.RunId }));
         await host.ExecuteAsync(
@@ -261,14 +261,14 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
 
         var retried = await OkAsync(await CallAsync<RetryRunFrom, RepairedRun>(host,
             new RetryRunFrom { Id = start.RunId, Step = "charge" }));
-        var job = await host.GetAsync(start.RunId);
+        var reopened = await GetAsync(host, start.RunId);
         await DrainAsync(host);
 
         retried.From.Should().Be("charge");
         retried.Deleted.Should().Equal("charge");
         retried.Reopened.Should().BeTrue();
-        job.State.Should().Be(JobState.Waiting, "the failed run waits again");
-        job.EndedAt.Should().BeNull();
+        reopened!.State.Should().Be(WorkflowRunState.Running, "the failed run goes on");
+        reopened.EndedAt.Should().BeNull();
         var run = await GetAsync(host, start.RunId);
         run!.State.Should().Be(WorkflowRunState.Succeeded);
         run.Error.Should().BeNull();
@@ -348,14 +348,13 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         });
         var start = await StartAsync(host, tag, "mail:1");
         // One advance: the run waits for its step's job, which has not run.
-        var oneRun = () => DrainAsync(host, maxRuns: 1);
-        (await oneRun.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("still due");
+        await host.AdvanceRunsAsync();
         var stepJob = StepIds.Of(start.RunId, "mail");
 
         var waiting = await CallAsync<RetryRunFrom, RepairedRun>(host, new RetryRunFrom { Id = start.RunId, Step = "mail" });
-        await host.ExecuteAsync($"UPDATE elarion_jobs SET state = {"running"} WHERE id = {stepJob}");
+        await host.ExecuteAsync($"UPDATE elarion_queue_messages SET state = {"running"} WHERE id = {stepJob}");
         var running = await CallAsync<RetryRunFrom, RepairedRun>(host, new RetryRunFrom { Id = start.RunId, Step = "mail" });
-        await host.ExecuteAsync($"UPDATE elarion_jobs SET state = {"waiting"} WHERE id = {stepJob}");
+        await host.ExecuteAsync($"UPDATE elarion_queue_messages SET state = {"waiting"} WHERE id = {stepJob}");
 
         waiting.Error.Code.Should().Be(WorkflowOperationErrors.StepJobOpen);
         waiting.Error.Kind.Should().Be(ErrorKind.Conflict);
@@ -383,7 +382,7 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         var got = await OkAsync(await CallAsync<GetJob, JobDetails>(host, new GetJob { Id = stepJob }));
 
         listed.Items.Single(j => j.Id == stepJob).ParentId.Should().Be(start.RunId);
-        listed.Items.Single(j => j.Id == start.RunId).ParentId.Should().BeNull("a run's own job has no parent");
+        listed.Items.Should().ContainSingle("a run is no job");
         got.Job.ParentId.Should().Be(start.RunId);
         (await host.GetAsync(stepJob)).ParentId.Should().Be(start.RunId, "IJobs answers it too");
     }
@@ -459,7 +458,7 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
 
         var refused = await CallAsync<RetryRunFrom, RepairedRun>(host, new RetryRunFrom { Id = start.RunId, Step = "first" });
         gate.SetResult();
-        await host.WaitForStateAsync(start.RunId, JobState.Succeeded);
+        await WaitForRunAsync(host, start.RunId, static r => r.State == WorkflowRunState.Succeeded);
 
         refused.Error.Code.Should().Be(WorkflowOperationErrors.Advancing);
         refused.Error.Kind.Should().Be(ErrorKind.Conflict);
@@ -479,8 +478,7 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         await WaitForRunAsync(v1, start.RunId, static r => r.Steps.Count == 3);
         await v1.StopWorkerAsync();
         var v2 = await NodeAsync("v2", v1);
-        await v1.ExecuteAsync(
-            $"UPDATE elarion_jobs SET due_on_utc = {DateTimeOffset.UtcNow.AddMinutes(-1)} WHERE id = {start.RunId}");
+        await v1.MakeDueAsync(start.RunId);
         await WaitForRunAsync(v2, start.RunId, static r => r.State == WorkflowRunState.Stalled);
 
         var accepted = await OkAsync(await CallAsync<AcceptRunChange, RepairedRun>(v2,
@@ -785,10 +783,7 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         return host.ValueAsync<long>($"SELECT count(*) FROM elarion_workflow_signals WHERE run_id = {runId}");
     }
 
-    private static async Task DrainAsync(JobTestHost host, int maxRuns = 100) {
-        await host.Services.GetRequiredService<IJobTestSupport>()
-            .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), maxRuns, Ct);
-    }
+    private static Task DrainAsync(JobTestHost host) => host.DrainDueAsync();
 
     // The first event of the run that matches, within the suites' wait.
     private static async Task<(WorkflowChanged Event, ClientEventScope Scope)> ForAsync(WorkflowEventRecorder publisher,

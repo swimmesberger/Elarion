@@ -17,6 +17,8 @@ public static class JobContextServiceCollectionExtensions {
     /// </summary>
     public static IServiceCollection AddElarionJobContext(this IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(services);
+        // A job is a message of a queue, whose run ends it.
+        services.AddElarionMessageContext();
         services.TryAddScoped<JobRun>();
         services.TryAddScoped<IJobContext>(static sp => sp.GetRequiredService<JobRun>());
         // The jobs of the modules, and the jobs another package makes of its own declarations: the run of a workflow is a

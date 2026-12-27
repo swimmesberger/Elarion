@@ -61,6 +61,18 @@ public sealed class SqlWebPushRegistrationTests {
     }
 
     [Fact]
+    public async Task Spec0123_FR001_WithoutTheQueues_OnlyTheEnqueueFails_AndSaysWhatToAdd() {
+        var services = CreateServices();
+        services.AddElarionSqlWebPush(options => options.Subject = "mailto:ops@example.com");
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+
+        scope.ServiceProvider.GetRequiredService<IWebPushSender>().Should().NotBeNull();
+        FluentActions.Invoking(() => scope.ServiceProvider.GetRequiredService<IWebPushQueue>())
+            .Should().Throw<InvalidOperationException>().WithMessage("*AddElarionQueues*");
+    }
+
+    [Fact]
     public void AddElarionSqlWebPush_RegistersItsMigrationStreamTableStepAndWarmUp_Once() {
         var services = new ServiceCollection();
 

@@ -18,8 +18,8 @@ namespace Elarion.Identity;
 /// and the registered current-user initializer applies it — rather than calling <see cref="Initialize"/>
 /// directly (which is internal).
 /// <para>
-/// When no principal has been seeded (e.g. a background delivery scope such as the integration-event pump or
-/// the outbox, which run consumers off any request boundary), this instance behaves as an <b>anonymous</b>
+/// When no principal has been seeded (e.g. a background delivery scope such as the in-memory integration-event pump or
+/// the job worker, which run handlers off any request boundary), this instance behaves as an <b>anonymous</b>
 /// caller — <see cref="IsAuthenticated"/> is <see langword="false"/>, <see cref="Roles"/> and the claim
 /// accessors are empty, and <see cref="HasClaim"/> returns <see langword="false"/> — so an authorization or
 /// feature-gate check <b>fails closed</b> (denies) rather than throwing. Only <see cref="UserId"/> still

@@ -2,11 +2,13 @@
 type: Architecture Decision Record
 title: "ADR-0073: Leased work rows are a recognized pattern, extracted on second demand"
 description: "Leased work rows are a recognized pattern, extracted on second demand."
-status: stable
+status: deprecated
+superseded_by: 0275
 ---
 # ADR-0073: Leased work rows are a recognized pattern, extracted on second demand
 
-- Status: Accepted (the extraction trigger fired 2026-10-10; the primitive ships as
+- Status: Superseded by [ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), whose queue
+  claims, retries and gives up; the package is removed (was Accepted; the extraction trigger fired 2026-10-10; the primitive ships as
   `Elarion.EntityFrameworkCore.LeasedWork` with the outbox as its first consumer — see the update at the end)
 - Date: 2026-08-15
 - Related: [ADR-0049](0049-role-leases.md) (the one-row identity lease and the coordination taxonomy),

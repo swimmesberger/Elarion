@@ -12,12 +12,12 @@ namespace Elarion.Generators;
 /// <para>
 /// The roots of a module are the types the framework serializes for it: the request and response of each handler
 /// (<c>Result&lt;T&gt;</c> unwrapped), the request and item of each stream handler, every
-/// <c>IIntegrationEvent</c> and <c>IClientEvent</c> it declares, the state behind each <c>IActorState&lt;T&gt;</c> an
+/// <c>IIntegrationEvent</c> and <c>IClientEvent</c> it declares, each entry type of its journals, the state behind each <c>IActorState&lt;T&gt;</c> an
 /// actor of it takes, the state behind the <c>IDurableObjectContext&lt;TKey, TState&gt;</c> of each durable object of
 /// it, the status and the configuration behind each <c>[DeviceKind]</c>, each <c>[DeviceCommand]</c> and
 /// <c>[ClientCall]</c> with its result, each <c>[SqlJson]</c> property of its <c>[SqlRecord]</c> types, and the value type of each
 /// <c>SettingDefinition&lt;T&gt;</c> its <c>[SettingDefinitions]</c> containers declare, which the settings manager
-/// stores as JSON. A job's saved state is a root too: the <c>T</c> of each <c>IJobContext.SaveAsync&lt;T&gt;</c> and
+/// stores as JSON. The module's contract assembly counts as its own (<see cref="ModuleMembership.ContractTypesOf"/>). A job's saved state is a root too: the <c>T</c> of each <c>IJobContext.SaveAsync&lt;T&gt;</c> and
 /// <c>LoadAsync&lt;T&gt;</c> call written in the module (spec 0082). A call is in a method body, not a declaration, so
 /// <see cref="RootsOf"/> does not see it: the generator finds the calls through a syntax provider and the coverage
 /// analyzer through their operations, and both take the type from <see cref="JobStateType"/>.
@@ -59,6 +59,10 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _settingDefinition1;
     private readonly INamedTypeSymbol? _operationAttribute;
     private readonly INamedTypeSymbol? _jobAttribute;
+    private readonly INamedTypeSymbol? _queueAttribute;
+    private readonly INamedTypeSymbol? _journalAttribute;
+    private readonly INamedTypeSymbol? _journalEntryAttribute;
+    private readonly INamedTypeSymbol? _journalItem1;
     private readonly INamedTypeSymbol? _workflowAttribute;
     private readonly INamedTypeSymbol? _workflow1;
     private readonly INamedTypeSymbol? _signal1;
@@ -91,6 +95,10 @@ internal sealed class JsonMetadataPlanner {
         _settingDefinition1 = compilation.GetTypeByMetadataName("Elarion.Abstractions.Settings.SettingDefinition`1");
         _operationAttribute = compilation.GetTypeByMetadataName(OperationDefaults.OperationAttribute);
         _jobAttribute = compilation.GetTypeByMetadataName(HandlerRegistrationGenerator.JobAttributeMetadataName);
+        _queueAttribute = compilation.GetTypeByMetadataName(HandlerRegistrationGenerator.QueueAttributeMetadataName);
+        _journalAttribute = compilation.GetTypeByMetadataName(JournalRegistrationGenerator.JournalAttributeMetadataName);
+        _journalEntryAttribute = compilation.GetTypeByMetadataName(JournalRegistrationGenerator.EntryAttributeMetadataName);
+        _journalItem1 = compilation.GetTypeByMetadataName("Elarion.Abstractions.Journals.JournalItem`1");
         _workflowAttribute = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.WorkflowAttributeMetadataName);
         _workflow1 = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.WorkflowInterfaceMetadataName);
         _signal1 = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.SignalMetadataName);
@@ -171,7 +179,13 @@ internal sealed class JsonMetadataPlanner {
             var stored = onTransport || (_jobAttribute is not null && HasAttribute(type, _jobAttribute));
             foreach (var contract in type.AllInterfaces) {
                 if (Is(contract.OriginalDefinition, _handler2)) {
-                    yield return new Root(contract.TypeArguments[0], "request", type, stored);
+                    // A queue stores its messages one by one (ADR-0275), so a batch is no root, its message is.
+                    var request = HandlerRegistrationGenerator.MessageOf(contract.TypeArguments[0]);
+                    // The entries of a journal are roots where they are declared, and its own type may be abstract.
+                    if (JournalRegistrationGenerator.JournalOf(request) is not null) continue;
+
+                    var queued = _queueAttribute is not null && request is INamedTypeSymbol message && HasAttribute(message, _queueAttribute);
+                    yield return new Root(request, "request", type, stored || queued);
                     if (UnwrapResponse(contract.TypeArguments[1]) is { } response)
                         yield return new Root(response, "response", type, onTransport);
                     // A declared error travels as the data of its AppError (ADR-0170).
@@ -181,7 +195,11 @@ internal sealed class JsonMetadataPlanner {
                                 yield return new Root(declared, "declared error", type, onTransport);
                 } else if (Is(contract.OriginalDefinition, _streamHandler2)) {
                     yield return new Root(contract.TypeArguments[0], "request", type, onTransport);
-                    yield return new Root(contract.TypeArguments[1], "item", type, onTransport);
+                    // A stream of a journal writes the value of each item (ADR-0275), and its number as the event's id.
+                    var item = contract.TypeArguments[1];
+                    yield return new Root(item is INamedTypeSymbol { TypeArguments.Length: 1 } numbered && Is(numbered.OriginalDefinition, _journalItem1)
+                        ? numbered.TypeArguments[0]
+                        : item, "item", type, onTransport);
                 }
             }
 
@@ -247,6 +265,11 @@ internal sealed class JsonMetadataPlanner {
                     break;
                 }
         }
+
+        // What a journal stores (ADR-0275): each of its entry types, and its own when it is an entry itself.
+        if (type is { TypeKind: TypeKind.Class, IsAbstract: false } && _journalAttribute is not null && _journalEntryAttribute is not null
+            && (HasAttribute(type, _journalEntryAttribute) || HasAttribute(type, _journalAttribute)))
+            yield return new Root(type, "journal entry", type, true);
 
         if (_sqlRecord is not null && _sqlJson is not null && HasAttribute(type, _sqlRecord))
             foreach (var member in type.GetMembers())

@@ -112,6 +112,10 @@ Run against PostgreSQL 18.7 with Npgsql 10.0.3, and Microsoft.Data.Sqlite 11.0.0
    LEVEL READ COMMITTED` and `COMMIT` become `Execute` statements of a batch on a session of its own. If a benchmark shows
    that the claim loses its gain, the helper stays and the plan says why.
 
+   *Settled 2026-12-26 by [ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md):* a
+   worker claims messages of a queue now, in one statement, which is one round trip without a batch. The helper had no
+   caller left and is gone.
+
 ## Consequences
 
 Good:

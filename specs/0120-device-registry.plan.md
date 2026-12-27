@@ -110,8 +110,8 @@ RETURNING …
   tenant publishes in the tenant's store, commits, and marks the devices in the catalog (FR-041). A device without a tenant
   has no store to publish in and is marked without an event.
 - Until now no package published an integration event. The generated JSON metadata of a module has the events the module
-  declares, so `Elarion.Devices` contributes a JSON context with its two; `Elarion.AotHost` proves the way over the outbox. The pull request that delivers events as jobs
-  (swimmesberger/Elarion#351) changes the package that delivers, not the bus, so either order works.
+  declares, so `Elarion.Devices` contributes a JSON context with its two; `Elarion.AotHost` proves the way through the journal of the events (ADR-0275)
+  to a consumer.
 
 ## Connections
 
@@ -173,7 +173,7 @@ Times are driven by the test clock, which never shows whole microseconds.
 | FR-041 | a store per tenant, one of them not active; a crash between event and mark |
 | FR-042 | the contract suite |
 
-`Elarion.AotHost` gets a kind, a report, a device that comes back and a consumer of its event over the outbox. There is no
+`Elarion.AotHost` gets a kind, a report, a device that comes back and a consumer of its event. There is no
 benchmark: a contact adds one write to a dictionary to a request, and the tests count the statements.
 
 ## Order

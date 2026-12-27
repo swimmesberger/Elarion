@@ -6,6 +6,8 @@ using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.DurableObjects;
 using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Journals;
+using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Workflows;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Protection;
@@ -193,6 +195,10 @@ public static class ElarionComposition {
             ElarionCapability.Resilience => (typeof(IResiliencePipelineRunner), "reference Elarion.Resilience"),
             ElarionCapability.Idempotency => (typeof(IIdempotencyStore),
                 "reference Elarion.Idempotency.PostgreSql, or call UseInMemory()"),
+            // With the durable bus no inbox is needed; ElarionHostRequirements asks for that first.
+            ElarionCapability.EventConsumers => (typeof(IIdempotencyStore),
+                "reference Elarion.Messaging.Journals and name a SQL database for durable events, or give the host's "
+                + "other event bus an inbox: reference Elarion.Idempotency.PostgreSql, or call UseInMemory()"),
             ElarionCapability.Auditing => (typeof(IAuditTrail), "reference Elarion.Auditing.PostgreSql"),
             ElarionCapability.FeatureFlags => (typeof(IFeatureFlagService), "declare the flag in a composed module"),
             ElarionCapability.Transactions => (typeof(IUnitOfWork),
@@ -202,6 +208,10 @@ public static class ElarionComposition {
             // Elarion.Jobs registers its store only on a SQL database (ADR-0221): without either, a job is refused.
             ElarionCapability.Jobs => (typeof(IJobs),
                 "reference Elarion.Jobs, and name a SQL database with UsePostgreSql or UseSqlite"),
+            ElarionCapability.Queues => (typeof(IQueueStore),
+                "reference Elarion.Queues, and name a SQL database with UsePostgreSql or UseSqlite"),
+            ElarionCapability.Journals => (typeof(IJournalStore),
+                "reference Elarion.Journals, and name a SQL database with UsePostgreSql or UseSqlite"),
             // Elarion.Workflows registers IWorkflows only on a SQL database, on the job store (spec 0083, FR-002).
             ElarionCapability.Workflows => (typeof(IWorkflows),
                 "reference Elarion.Workflows, and name a SQL database with UsePostgreSql or UseSqlite"),
@@ -218,11 +228,14 @@ public static class ElarionComposition {
             ElarionCapability.Caching => "caches its results",
             ElarionCapability.Resilience => "is [Resilient]",
             ElarionCapability.Idempotency => "is idempotent",
+            ElarionCapability.EventConsumers => "consumes an integration event",
             ElarionCapability.Auditing => "is [Auditable]",
             ElarionCapability.FeatureFlags => "is behind a feature gate",
             ElarionCapability.Transactions => "runs in a transaction",
             ElarionCapability.ProtectedColumns => "protects columns",
             ElarionCapability.Jobs => "is a job",
+            ElarionCapability.Queues => "takes the messages of a queue",
+            ElarionCapability.Journals => "consumes a journal",
             ElarionCapability.Workflows => "is a workflow",
             ElarionCapability.DurableObjects => "is a durable object",
             _ => "uses " + capability

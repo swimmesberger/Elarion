@@ -30,6 +30,7 @@ public sealed class TransactionDeclarationGeneratorTests {
             public sealed record Place(int Id) : ICommand;
             public sealed record Read(int Id) : IQuery;
             public sealed record Changed(int Id) : IDomainEvent;
+            public sealed record Announced(int Id) : IIntegrationEvent;
 
         """;
 
@@ -72,6 +73,15 @@ public sealed class TransactionDeclarationGeneratorTests {
             .And.NotContain("TransactionDecorator<");
     }
 
+    [Fact]
+    public void Spec0104_FR003_AConsumerOfAnIntegrationEvent_KeepsItsLockTimeout_ForTheTransactionThatEndsItsDelivery() {
+        var result = Run(Handler("[ConsumeEvent, Transaction(LockTimeout = \"2s\")]", "Announced"));
+
+        result.Diagnostics.Should().BeEmpty();
+        Generated(result).Should()
+            .Contain("new global::Elarion.Pipeline.TransactionDeclaration(null, global::System.TimeSpan.FromMilliseconds(2000), null),");
+    }
+
     [Theory]
     [InlineData("Read", "[Transaction]")]
     [InlineData("Place", "[NoTransaction, Transaction]")]
@@ -106,8 +116,8 @@ public sealed class TransactionDeclarationGeneratorTests {
     }
 
     private static string Handler(string attributes, string request = "Place") {
-        var signature = request == "Changed"
-            ? "IHandler<Changed> { public ValueTask<Result> HandleAsync(Changed request, CancellationToken ct) => ValueTask.FromResult(Result.Success()); }"
+        var signature = request is "Changed" or "Announced"
+            ? $"IHandler<{request}> {{ public ValueTask<Result> HandleAsync({request} request, CancellationToken ct) => ValueTask.FromResult(Result.Success()); }}"
             : $"IHandler<{request}, Result<int>> {{ public ValueTask<Result<int>> HandleAsync({request} request, CancellationToken ct) => ValueTask.FromResult(Result<int>.Success(1)); }}";
         return Preamble + $"    {attributes}\n    public sealed class SubjectHandler : {signature}\n}}\n";
     }

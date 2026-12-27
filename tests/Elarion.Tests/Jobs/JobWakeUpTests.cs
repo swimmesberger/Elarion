@@ -4,6 +4,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Infrastructure;
@@ -45,15 +46,14 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
 
         started.Elapsed.Should().BeLessThan(Minute / 2, Diagnostics());
         Sent(web).Should().Be(1);
-        worker.Worker.HintsTaken.Should().BeGreaterThanOrEqualTo(1);
         // What goes over the wire: the store (none on one database) and the queue.
-        (await wire.NextAsync()).Should().Be((JobHints.Channel, "/default"));
+        (await wire.NextAsync()).Should().Be((QueueHints.Channel, "/default"));
     }
 
     [Fact]
     public async Task Spec0073_FR010_ANodeWithoutAFreePlace_WakesAnotherNode() {
         var busy = await RunningHostAsync(configure: static services =>
-            services.Configure<JobsOptions>(o => o.MaxConcurrentJobs = 1));
+            services.Configure<QueuesOptions>(o => o.MaxConcurrency = 1));
         var holding = Tag();
         Script.On(holding, async call => {
             await Script.GateAsync(holding, call.Token);
@@ -70,9 +70,6 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
 
         // The first job found a free place on its own node and sent nothing; the second found none.
         Sent(busy).Should().Be(1);
-        other.Worker.HintsTaken.Should().BeGreaterThanOrEqualTo(1);
-        // The busy node heard its own hint and stayed asleep: it had no place.
-        busy.Worker.HintsTaken.Should().Be(0);
         Script.Release(holding);
     }
 
@@ -89,7 +86,6 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
 
         Sent(node).Should().Be(0);
         Hints(node).Statements.Should().Be(0);
-        other.Worker.HintsTaken.Should().Be(0);
     }
 
     [Fact]
@@ -115,17 +111,6 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
             await unit.RollbackAsync(Ct);
         }
 
-        // A nested unit of work that rolls back to its savepoint takes its job with it; the outer one commits.
-        await using (var scope = web.CreateScope()) {
-            await using var outer = await scope.UnitOfWork.BeginAsync(new UnitOfWorkOptions(), Ct);
-            await using (var nested = await scope.UnitOfWork.BeginAsync(new UnitOfWorkOptions(), Ct)) {
-                await scope.Get<IJobs>().EnqueueAsync(new PlainJob(Tag()), Ct);
-                await nested.RollbackAsync(Ct);
-            }
-
-            await outer.CommitAsync(Ct);
-        }
-
         Sent(web).Should().Be(0);
 
         await using (var scope = web.CreateScope()) {
@@ -143,24 +128,24 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
         var web = await HostAsync();
         var noReports = await RunningPeerAsync(web, static services => {
             SlowPolling(services);
-            services.Configure<JobsOptions>(o => o.Queues["reports"] = new JobQueueOptions { PerNode = 0 });
+            services.Configure<QueuesOptions>(o => o.ByName["reports"] = new QueueOptions { PerNode = 0 });
         });
         var reports = await RunningPeerAsync(web, SlowPolling);
         await ListeningAsync(noReports);
         await ListeningAsync(reports);
+        var polls = noReports.Worker.Polls;
 
         var job = await web.EnqueueAsync(new ReportJob(Tag()));
         await reports.WaitForStateAsync(job.Id, JobState.Succeeded, Soon);
 
-        noReports.Worker.HintsTaken.Should().Be(0);
-        reports.Worker.HintsTaken.Should().BeGreaterThanOrEqualTo(1);
+        noReports.Worker.Polls.Should().Be(polls, "a node without a place for the queue stays asleep");
     }
 
     [Fact]
     public async Task Spec0084_FR008_AJobOfAQueueOnlyOtherQueuesDeclares_OnANodeWithoutAPlaceForIt_WakesAnotherNode() {
         var web = await HostAsync(configure: static services => {
             TestJobs.AddTiers(services);
-            services.Configure<JobsOptions>(static o => o.Queues[TierJob.Premium] = new JobQueueOptions { PerNode = 0 });
+            services.Configure<QueuesOptions>(static o => o.ByName[TierJob.Premium] = new QueueOptions { PerNode = 0 });
         });
         await web.StartWorkerAsync();
         var other = await RunningPeerAsync(web, static services => {
@@ -174,8 +159,7 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
         await other.WaitForStateAsync(job.Id, JobState.Succeeded, Soon);
 
         Sent(web).Should().Be(1);
-        other.Worker.HintsTaken.Should().BeGreaterThanOrEqualTo(1);
-        (await wire.NextAsync()).Should().Be((JobHints.Channel, "/" + TierJob.Premium));
+        (await wire.NextAsync()).Should().Be((QueueHints.Channel, "/" + TierJob.Premium));
     }
 
     [Fact]
@@ -183,7 +167,7 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
         var web = await HostAsync();
         // A worker that polls every second and, once cut off, stays deaf for a minute.
         var worker = await RunningPeerAsync(web, static services => {
-            services.Configure<JobsOptions>(o => o.PollingInterval = TimeSpan.FromSeconds(1));
+            services.Configure<QueuesOptions>(o => o.PollingInterval = TimeSpan.FromSeconds(1));
             services.AddSingleton(new PostgreSqlHintTimings { InitialReconnectDelay = TimeSpan.FromMinutes(1) });
         });
         await ListeningAsync(worker);
@@ -193,15 +177,14 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
         await worker.WaitForStateAsync(job.Id, JobState.Succeeded, Soon);
 
         Sent(web).Should().Be(1);
-        worker.Worker.HintsTaken.Should().Be(0);
-        worker.Worker.Listenings.Should().Be(1);
+        Hints(worker).Establishments.Should().Be(1);
         worker.Logs.Has(Microsoft.Extensions.Logging.LogLevel.Warning, "listens for hints failed").Should().BeTrue();
     }
 
     [Fact]
     public async Task Spec0073_FR011_AfterTheListenerConnectedAgain_TheWorkerLooksIntoEveryStoreOnce() {
         var quiet = await HostAsync(configure: static services =>
-            services.Configure<JobsOptions>(o => o.WakeOtherNodes = false));
+            services.Configure<QueuesOptions>(o => o.WakeOtherNodes = false));
         var worker = await RunningPeerAsync(quiet, static services => {
             SlowPolling(services);
             services.AddSingleton(new PostgreSqlHintTimings { InitialReconnectDelay = TimeSpan.FromMilliseconds(100) });
@@ -213,8 +196,7 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
         await CutOffAsync(worker);
         await worker.WaitForStateAsync(job.Id, JobState.Succeeded, Soon);
 
-        worker.Worker.Listenings.Should().Be(2);
-        worker.Worker.HintsTaken.Should().Be(0);
+        Hints(worker).Establishments.Should().Be(2);
         Sent(quiet).Should().Be(0);
     }
 
@@ -239,15 +221,15 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
                 $"a connection that listened starts the delay again, also before reconnect {cut}");
         }
 
-        worker.Worker.Listenings.Should().Be(6);
+        Hints(worker).Establishments.Should().Be(6);
     }
 
     [Fact]
     public async Task Spec0073_FR012_TurnedOff_ANodeSendsNoHint_AndAWorkerDoesNotListen() {
         var web = await HostAsync(configure: static services =>
-            services.Configure<JobsOptions>(o => o.WakeOtherNodes = false));
+            services.Configure<QueuesOptions>(o => o.WakeOtherNodes = false));
         var deaf = await RunningPeerAsync(web, static services =>
-            services.Configure<JobsOptions>(o => o.WakeOtherNodes = false));
+            services.Configure<QueuesOptions>(o => o.WakeOtherNodes = false));
         await Wait.UntilAsync(() => deaf.Worker.Polls >= 2);
 
         var job = await web.EnqueueAsync(new PlainJob(Tag()));
@@ -255,7 +237,6 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
 
         Sent(web).Should().Be(0);
         Hints(web).Statements.Should().Be(0);
-        deaf.Worker.Listenings.Should().Be(0);
         Hints(deaf).Establishments.Should().Be(0);
     }
 
@@ -264,7 +245,7 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
         var host = await HostAsync();
 
         host.Services.GetService<ISqlHints>().Should().BeOfType<PostgreSqlHints>();
-        host.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<JobsOptions>>().Value.WakeOtherNodes
+        host.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<QueuesOptions>>().Value.WakeOtherNodes
             .Should().BeTrue();
     }
 
@@ -276,10 +257,11 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
         await node.MigrateAsync(Ct);
         await node.Stores.ProvisionAsync("acme", cancellationToken: Ct);
         await node.Stores.ProvisionAsync("globex", cancellationToken: Ct);
-        var worker = node.Services.GetRequiredService<JobWorker>();
+        var worker = node.Services.GetRequiredService<QueueWorker>();
         await worker.StartAsync(Ct);
         try {
-            await Wait.UntilAsync(() => worker.Listenings >= 1 && worker.PollsByStore.Count == 2);
+            // The application's own store and the two tenants'.
+            await Wait.UntilAsync(() => ((PostgreSqlHints)node.Services.GetRequiredService<ISqlHints>()).Establishments >= 1 && worker.PollsByStore.Count == 3);
             await SettleAsync();
             var before = worker.PollsByStore;
             var tag = Tag();
@@ -295,7 +277,7 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
 
             await Wait.UntilAsync(() => atStart is not null, Soon);
 
-            web.Services.GetRequiredService<JobHints>().Sent.Should().Be(1);
+            ((PostgreSqlHints)web.Services.GetRequiredService<ISqlHints>()).Sent.Should().Be(1);
             atStart!["acme"].Should().BeGreaterThan(before["acme"]);
             atStart["globex"].Should().Be(before["globex"]);
             // One connection listens for the node, whatever its stores, and it is on the catalog.
@@ -318,11 +300,11 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
     }
 
     private static void SlowPolling(IServiceCollection services) {
-        services.Configure<JobsOptions>(o => o.PollingInterval = Minute);
+        services.Configure<QueuesOptions>(o => o.PollingInterval = Minute);
     }
 
     private static long Sent(JobTestHost host) {
-        return host.Services.GetRequiredService<JobHints>().Sent;
+        return Hints(host).Sent;
     }
 
     private static PostgreSqlHints Hints(JobTestHost host) {
@@ -331,7 +313,7 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
 
     // The worker listens, and the poll its listening made has passed, so what wakes it next is a hint.
     private static async Task ListeningAsync(JobTestHost host) {
-        await Wait.UntilAsync(() => host.Worker.Listenings >= 1 && host.Worker.Polls >= 2);
+        await Wait.UntilAsync(() => Hints(host).Establishments >= 1 && host.Worker.Polls >= 2);
         await SettleAsync();
     }
 
@@ -369,7 +351,7 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
     // A listener of the test's own on the job hints' channel, to see what a node sends.
     private static async Task<Wire> WireAsync(JobTestHost host) {
         var session = await UnpooledNpgsqlSession.OpenAsync(((StoreTestHost)host.Inner).ConnectionString, Ct);
-        await using (var listen = new NpgsqlCommand($"LISTEN {JobHints.Channel}", session.Connection))
+        await using (var listen = new NpgsqlCommand($"LISTEN {QueueHints.Channel}", session.Connection))
             await listen.ExecuteNonQueryAsync(Ct);
         return new Wire(session);
     }
@@ -411,7 +393,6 @@ public sealed class SqliteJobWakeUpTests(SqliteJobStoreFixture fixture)
         await worker.WaitForStateAsync(job.Id, JobState.Succeeded);
 
         web.Services.GetService<ISqlHints>().Should().BeNull();
-        web.Services.GetRequiredService<JobHints>().Sent.Should().Be(0);
-        worker.Worker.Listenings.Should().Be(0);
+        web.Services.GetRequiredService<QueueHints>().ReachesOthers.Should().BeFalse();
     }
 }

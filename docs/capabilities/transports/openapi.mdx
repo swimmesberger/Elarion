@@ -225,7 +225,7 @@ package itself.
 
 <Callout type="warn">
 Microsoft's exporter (`Microsoft.Extensions.ApiDescription.Server` with `OpenApiGenerateDocuments`) starts the host a
-second time, and **runs every hosted service**: Elarion's start check, migration plan, outbox and scheduler, and your
+second time, and **runs every hosted service**: Elarion's start check, migration plan and job worker, and your
 own. A build that uses it connects to the database and migrates it. With Elarion's export on, the build warns
 (`ELARIONRPCGEN001`) while `OpenApiGenerateDocuments` is still set. If you keep Microsoft's exporter, leave the hosted
 services out under it, before `builder.Build()`:

@@ -18,7 +18,7 @@ public sealed class TenantStoreOptions {
     public int MigrationConcurrency { get; set; } = 4;
 
     /// <summary>
-    /// How many tenant stores the framework's background work runs in at a time on a node: the outbox's delivery, the
+    /// How many tenant stores the framework's background work runs in at a time on a node: the
     /// purges and the sweeps, each of which visits every tenant store the node serves once per cycle (ADR-0164). The
     /// default is four.
     /// </summary>

@@ -10,6 +10,9 @@ status: stable
 - Date: 2026-12-12
 - Amends: [ADR-0062](0062-role-affine-routing-and-outbox-delivery.md), "Publishing fails before persistence when the
   event has no registered consumer"
+- Amended by: [ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 20: a
+  publish without a consumer still succeeds, but it writes one journal entry, which goes with its retention. The publisher
+  does not know the consumers, so a consumer of a newer build gets the event too
 - Related: [ADR-0140](0140-the-module-model.md), [ADR-0153](0153-required-ports-and-extension-points.md),
   [spec 0046](../../specs/0046-billing-template-sample.md)
 

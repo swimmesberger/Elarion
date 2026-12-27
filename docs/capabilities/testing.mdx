@@ -13,7 +13,7 @@ packages give it what Rails, Laravel, Django and Ecto give theirs
 - **The real host**, started against that database: a `WebApplicationFactory`, a web host the test composes and serves
   in memory, or services built by hand.
 - **A clean state per test**: a transaction that is rolled back around the handlers a test runs in a scope, or, for
-  a test whose code commits (HTTP requests, background services, the outbox), emptied tables with the required data
+  a test whose code commits (HTTP requests, background services, the job worker), emptied tables with the required data
   written again.
 - **A skip, never a failure**, when no container runtime runs.
 - **A statement log** that reports the same statement run many times on one session: a query per row.
@@ -120,11 +120,11 @@ var page = await scope.SendAsApplicationAsync(new WriteExportPage.Command(export
 ## Tests whose code commits
 
 A rolled-back transaction cannot cover code that commits on a connection of its own: an HTTP request, a background
-service, the outbox worker, a second scope. Such a test calls `ResetAsync` first:
+service, the job worker, a second scope. Such a test calls `ResetAsync` first:
 
 ```csharp
 [Fact]
-public async Task RegisteringADevice_DeliversTheEventThroughTheOutbox() {
+public async Task RegisteringADevice_DeliversTheEvent() {
     await host.ResetAsync();
     using var client = host.CreateClient();
     // … requests that commit …
@@ -332,7 +332,7 @@ runs.Should().OnlyContain(run => run.Succeeded);
 - A job's handler without `[Operation]` is [no operation](/docs/concepts/authorization#handlers-that-are-no-operation):
   `scope.SendAsync` refuses it, since no caller reaches it. Enqueue the job and run it with `RunDueAsync()`, or send it
   with `scope.SendAsApplicationAsync`.
-- Turn the host's own worker off (`Elarion:Jobs:RunWorker` set to `false`). With the worker on, `RunDueAsync` throws,
+- Turn the host's own worker off (`Elarion:Queues:RunWorker` set to `false`). With the worker on, `RunDueAsync` throws,
   because the worker would race the test for the jobs.
 - `EnqueuedAsync<TCommand>()` lists the committed jobs of a command, oldest first, whatever their state, each with its
   command read back as the worker would dispatch it.
@@ -354,6 +354,73 @@ request) and call `RunDueAsync`, which commits too, so reset before the next tes
 
 Under a [store per tenant](#a-store-per-tenant), `JobsIn(tenant)` of the tenant-store fixture gives the same two
 calls for one tenant's store.
+
+## The messages of a queue
+
+`host.Queues` does the same for the [queues](/docs/capabilities/queues) of the host, the alarms of
+[durable objects](/docs/capabilities/durable-objects#testing) included. Turn the host's worker off
+(`Elarion:Queues:RunWorker` set to `false`).
+
+```csharp
+(await host.Queues.MessagesAsync<MakeThumbnail>()).Should().ContainSingle();
+
+var calls = await host.Queues.RunDueAsync();
+calls.Should().OnlyContain(call => call.Error == null);
+```
+
+- `MessagesAsync<T>()` lists the committed messages that wait, run or are dead, oldest first. One that is done is gone.
+  `scope.Queues.MessagesAsync<T>()` lists what an open test scope sent.
+- `RunDueAsync()` makes one call at a time until nothing is due by the host's `TimeProvider`, and returns every call with
+  the message, the batch or the dead message its handler got. A failure is a call with an `Error`, and its messages wait
+  for their retry or are dead.
+- After 1,000 calls with a message still due it throws and names the queue; `RunDueAsync(maxCalls)` sets another limit.
+
+The runs of [workflows](/docs/capabilities/workflows#testing) use both: `host.Workflows.RunDueAsync()` runs the due messages
+and jobs in turns until neither is left, and `host.Workflows.AdvanceAsync(time)` moves the test's clock first.
+Turn both workers off.
+- Under a [store per tenant](#a-store-per-tenant), `QueuesIn(tenant)` gives the same calls for one tenant's store.
+
+## The entries of a journal
+
+`host.Journals` lists the entries of a [journal](/docs/capabilities/journals) and lets its consumers read them. Turn the
+host's workers off (`Elarion:Journals:RunWorker` and `Elarion:Queues:RunWorker` set to `false`).
+
+```csharp
+(await host.Journals.EntriesAsync<OrderEntry>()).Should().ContainSingle().Which.Key.Should().Be(order.ToString());
+
+var calls = await host.Journals.RunConsumersAsync();
+calls.Should().OnlyContain(call => call.Error == null);
+```
+
+- `EntriesAsync<T>()` lists the committed entries that are kept, oldest first. `scope.Journals.EntriesAsync<T>()` lists what
+  an open test scope appended.
+- `RunConsumersAsync()` makes one call at a time until no consumer is behind, and returns every call with the entry or the
+  batch its handler got. A failure is a call with an `Error`; its entry waits in the consumer's private queue, whose due
+  entries the next `RunConsumersAsync()` runs too (`IsRetry`), by the host's `TimeProvider`.
+- A new consumer starts at the end of the journal, as in the application: it gets what is appended after the host first
+  used the journal.
+- Under a [store per tenant](#a-store-per-tenant), `JournalsIn(tenant)` gives the same calls for one tenant's store.
+
+## The integration events
+
+`host.Events` lists the [integration events](/docs/capabilities/events) that were published and delivers them to their
+`[ConsumeEvent]` consumers on the calling test. Turn the host's workers off (`Elarion:Journals:RunWorker` and
+`Elarion:Queues:RunWorker` set to `false`).
+
+```csharp
+(await host.Events.PublishedAsync<InvoiceCreated>()).Should().ContainSingle();
+
+var deliveries = await host.Events.DeliverAsync();
+deliveries.Should().OnlyContain(delivery => delivery.Error == null);
+```
+
+- `PublishedAsync<T>()` lists the committed events of a type that are kept, delivered or not, oldest first, each with its
+  id. `scope.Events.PublishedAsync<T>()` lists what an open test scope published, which is enough to test a publisher.
+- `DeliverAsync()` makes one delivery at a time until none is due, those of events the consumers publish included, and
+  returns each with its consumer's name, the event, the attempt and the error. A failed one waits for its retry, which is
+  due by the host's `TimeProvider`.
+- A handler with `[ConsumeJournal]` runs with [`host.Journals`](#the-entries-of-a-journal).
+- Under a [store per tenant](#a-store-per-tenant), `EventsIn(tenant)` gives the same calls for one tenant's store.
 
 ## Concurrent commands
 

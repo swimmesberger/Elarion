@@ -20,7 +20,8 @@ jobs:
   dotnet:
     name: .NET
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The tests alone take over ten minutes. The rest is room for a slow runner.
+    timeout-minutes: 25
     permissions:
       contents: read
 

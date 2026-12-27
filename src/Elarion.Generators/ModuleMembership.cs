@@ -98,6 +98,19 @@ internal static class ModuleMembership {
         return false;
     }
 
+    /// <summary>
+    /// The types of the referenced contract assemblies of <paramref name="module"/>, a module this compilation declares: none
+    /// for a part, whose module's own assembly reads them.
+    /// </summary>
+    public static IEnumerable<INamedTypeSymbol> ContractTypesOf(string module, Compilation compilation) {
+        if (ReadAssemblyModule(compilation.Assembly) is not null) return [];
+
+        return compilation.SourceModule.ReferencedAssemblySymbols
+            .Where(assembly => Cache.GetValue(assembly, static symbol => Owners.Read(symbol)).AssemblyModule is { IsContracts: true } named
+                               && named.Name == module)
+            .SelectMany(static assembly => JsonMetadataEmitter.AllTypes(assembly.GlobalNamespace));
+    }
+
     /// <summary>What a referenced assembly says about membership: the module it names, and its manifest's modules.</summary>
     private sealed class Owners(AssemblyModule? assemblyModule, IReadOnlyList<ModuleScanner.Module> modules) {
         public AssemblyModule? AssemblyModule { get; } = assemblyModule;

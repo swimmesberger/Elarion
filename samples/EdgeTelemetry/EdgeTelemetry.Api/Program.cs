@@ -36,9 +36,9 @@ var releaseKey = builder.Configuration["Telemetry:ReleaseKey"];
 builder.Configuration["Modules:DeviceUpdates:Enabled"] = string.IsNullOrWhiteSpace(releaseKey) ? "false" : "true";
 
 // Schema before traffic: the hosted service applies pending embedded migrations and fails startup on error — an edge
-// node serving against a half-migrated schema is worse than one that does not start. The plan runs the outbox's and
-// the inbox's migration streams before the application's scripts. Registered before AddElarion, so it starts before
-// the outbox worker: hosted services start in registration order.
+// node serving against a half-migrated schema is worse than one that does not start. The plan runs the
+// packages' migration streams before the application's scripts. Registered before AddElarion, so it starts before
+// the workers of the queues: hosted services start in registration order.
 builder.Services.AddElarionMigrations(
     options => options.AddScripts(typeof(Program).Assembly, "EdgeTelemetry.Api.Migrations."));
 
@@ -46,8 +46,8 @@ builder.Services.AddElarionMigrations(
 // shares, and the scoped SQL session that handlers inject and that is the unit of work of every request (ADR-0142).
 // Command logging is wired from the host's logger factory; parameter values stay out of logs unless
 // EnableParameterLogging is set, here in development only. Because the database is SQL and the packages are
-// referenced, the entry registers the outbox (RegisterDevice's DeviceRegistered commits with the device) and the
-// PostgreSQL inbox of the handler-form consumer (ProvisionDevice), the validator, the module's handlers, JSON metadata
+// referenced, the entry registers the journal of the integration events (RegisterDevice's DeviceRegistered commits with the
+// device), the queues that deliver them (to ProvisionDevice), the validator, the module's handlers, JSON metadata
 // and kernel services. Every operation requires a signed-in caller holding the permission named like it (ADR-0141); the
 // consumer is no operation and takes none. A device may send readings and nothing else. The operator role holds the
 // permissions of this application and of the two modules of the device packages.
@@ -119,8 +119,8 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOIN
 
 // The database commands (ADR-0150): `dotnet run -- db status`, `db migrate`, `db snapshot`, `db dump`, `db reset` and
 // `migration add <name>` run here, with every registration above, and end the process with their exit code; any other
-// arguments start the host. `db snapshot` migrates a throwaway database with the plan, the outbox's and the idempotency
-// store's streams included, and writes elarion-sql-schema.json, which the build checks the [SqlRecord]s against.
+// arguments start the host. `db snapshot` migrates a throwaway database with the plan, the job store's
+// stream included, and writes elarion-sql-schema.json, which the build checks the [SqlRecord]s against.
 if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;
 
 var app = builder.Build();

@@ -1,0 +1,270 @@
+---
+title: Journals
+description: Append what happened in your transaction and let any number of handlers read it in order, each from a position of its own that moves with its writes, on the PostgreSQL the application already has.
+icon: ScrollText
+---
+
+A journal keeps what happened, in order, for a time. Appending an entry is a write in the caller's transaction, so an entry
+exists exactly when the caller's other changes do. Any number of handlers read the journal, each from a position of its
+own, and reading takes nothing out. A consumer that is added next month can still read last week.
+
+```csharp
+[Journal("orders", Key = nameof(OrderId), KeepDays = 90)]
+public abstract record OrderEntry(Guid OrderId);
+
+[JournalEntry("placed")] public sealed record OrderPlaced(Guid OrderId, decimal Total) : OrderEntry(OrderId);
+[JournalEntry("paid")]   public sealed record OrderPaid(Guid OrderId) : OrderEntry(OrderId);
+
+public sealed class PayOrder(ISqlSession db, IJournal<OrderEntry> orders) : IHandler<PayOrder.Command> {
+    // … updates the order, and in the same transaction:
+    //     await orders.AppendAsync(new OrderPaid(order.Id), ct);
+}
+
+[ConsumeJournal("order-totals", Start = JournalStart.Beginning)]
+public sealed class OrderTotals(ISqlSession db) : IHandler<Batch<OrderEntry>> {
+    public async ValueTask<Result> HandleAsync(Batch<OrderEntry> entries, CancellationToken ct) {
+        // … what it writes on db and its new position commit together
+        return Result.Success();
+    }
+}
+```
+
+There is nothing to register: the build finds the journal, its entries and its consumers, and writes their registration
+with the module's others.
+
+## A journal or a queue
+
+| | [Queue](/docs/capabilities/queues) | Journal |
+| --- | --- | --- |
+| Who gets a message or an entry | its one handler | every consumer |
+| What is left when it is done | nothing | the entry, for `KeepDays` |
+| Read it again | no | yes, a consumer can go back to the beginning |
+| Work on it side by side | any number of nodes and calls | up to 16 calls per consumer, one per slice of the keys |
+| Good for | work: send this, resize that | facts: a read model, a feed for other modules, a copy elsewhere |
+
+A consumer of a journal that has slow or heavy work to do for an entry sends itself a message of a queue in its
+transaction. When something happened and other modules may react to it, publish an
+[integration event](/docs/capabilities/events). An event type can be an entry of a journal too, so that some consumers get
+it on their own and others [in order](/docs/capabilities/events/backends#events-in-order).
+
+A journal is not where the application keeps its state. Entries go after `KeepDays`, and the tables stay the truth.
+
+## Setting it up
+
+The host references `Elarion.Journals` and names a SQL database. The package adds its tables as a migration stream of its
+own, and its worker, on PostgreSQL and on SQLite, with and without Entity Framework Core, and under Native AOT. It uses
+`Elarion.Queues` for what fails.
+
+```csharp
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
+builder.Services.AddElarionMigrations();        // creates the tables of the journals
+```
+
+A module needs only `Elarion.Abstractions`. A host whose modules have a journal or a consumer, but that has no journals,
+refuses to start and names it.
+
+## Entries
+
+The entries of a journal are the types that derive from it and carry `[JournalEntry("name")]`. They are stored under that
+name, so a type can be renamed: list a former name in `Aliases`. A type that derives from a journal without a name is a
+build error. A journal whose type is not abstract is its own entry:
+
+```csharp
+[Journal("price-changes", Key = nameof(Article))]
+public sealed record PriceChanged(string Article, decimal Price);
+```
+
+```csharp
+await orders.AppendAsync(new OrderPlaced(id, 120m), ct);
+await orders.AppendManyAsync(entries, ct);              // one statement; those of one key keep their order
+```
+
+An entry is never changed. Add members with a default, so that entries stored before can still be read.
+
+## The order
+
+**Every consumer gets the entries of one key in the order in which their transactions committed.** Between keys there is
+no order to rely on, and a journal without a `Key` promises none.
+
+Two transactions that append for one key wait for each other: the second one's `AppendAsync` returns when the first one
+has ended. So keep a transaction short after it appended, and append to several keys in one order, sorted for example. Two
+transactions that wait for each other end in a deadlock, which one of them pays for and
+[runs again](/docs/concepts/persistence-and-transactions). `AppendManyAsync` with more than a few keys makes every other
+append to the journal wait until its transaction ends, so it is for an import and not for a request.
+
+An entry gets its number after its commit, from the worker. No consumer ever skips one that committed late.
+
+## Consumers
+
+A handler of the plain entry gets one entry a call. A handler of `Batch<T>` gets up to `BatchSize` entries, 100 unless it
+says otherwise, in one call and one transaction, and is much faster. `T` is the journal's type, or one entry type: such a
+consumer passes over the others.
+
+```csharp
+[ConsumeJournal("order-receipt", MaxAttempts = 5)]
+public sealed class SendReceipt(IQueue<Receipt> receipts) : IHandler<OrderPaid> { … }
+```
+
+A method of an [actor](/docs/concepts/actors/integrations#events-in-order) can be a consumer too: each actor gets the
+entries of its key, in order.
+
+The name in `[ConsumeJournal]` is what the position is stored under. The class may be renamed and moved; a new name is a
+new consumer, unless `Aliases` lists the former one. Then the first node with the new name takes the position over, and
+nodes that know only the former name stop reading, so a rolling deployment repeats nothing. A new consumer begins with what
+is appended from its first start on, or with the oldest entry that is kept when it says `Start = JournalStart.Beginning`.
+During a rolling deployment only nodes that know a consumer run it.
+
+**What a handler writes in its transaction exists once**, also when its process dies at any moment, because the position
+moves in the same transaction. A handler with `[NoTransaction]`, whose effect lies in another system, may see an entry
+again after a crash: it passes `IMessageContext.Id` on as the idempotency key. The id is the same in every attempt and
+after a reset.
+
+An entry is handled in the tenant and under the trace it was appended in. A batch holds entries of one tenant only. Where
+the host keeps a [store per tenant](/docs/capabilities/tenant-stores), each store has its own journals and positions.
+
+## When a consumer fails
+
+The answers mean what they mean for a [message of a queue](/docs/capabilities/queues#handling): a success is done, an
+exception or an internal error is tried again, `AppError.RetryAfter` waits, any other error is final.
+
+A failing entry holds up its key and nothing else:
+
+1. A batch that fails is rolled back and tried again in halves, until the entry that fails stands alone.
+2. That entry goes to the consumer's **private queue**, `journal:{name}`, and the consumer goes on. Later entries of the
+   same key follow it there, so their order holds; other keys are not affected.
+3. The private queue tries it again with the delays of the queues. After `MaxAttempts` it is dead, and the later entries of
+   its key wait behind it until an operator
+   [sends it again or takes it out](/docs/capabilities/operating-jobs#dead-messages).
+
+`batch.Fail(index, error)` does the same for one entry of a batch without failing the others.
+
+When entry after entry fails, the cause is usually not in the entries but in what they all need, a service that is down
+for example. The consumer then waits longer and longer before each next entry, up to ten minutes, until one succeeds, so it
+does not turn a whole journal into dead entries. A handler that knows how long to wait answers
+`AppError.RetryAfter(delay, reason)`: the entry stays where it is, its slice of the keys waits, and no attempt is used up.
+With `holdQueue: true` the whole consumer waits.
+
+## Reading it as a stream
+
+A browser or another caller that follows a journal is no consumer: it keeps its position itself.
+`IJournalReader<T>.ReadAsync` answers the entries after a position and goes on with what is appended. A
+[stream handler](/docs/capabilities/transports/server-streaming) decides who may read, and what of an entry leaves the
+server:
+
+```csharp
+[Operation]
+public sealed class WatchOrder(IJournalReader<OrderEntry> orders) : IStreamHandler<WatchOrder.Query, JournalItem<OrderUpdate>> {
+    public sealed record Query(Guid OrderId, long? After) : IQuery;
+
+    public ValueTask<Result<IAsyncEnumerable<JournalItem<OrderUpdate>>>> HandleAsync(Query query, CancellationToken ct) {
+        return orders.ReadAsync(new JournalReadOptions { Key = query.OrderId.ToString(), After = query.After }, ToUpdate, ct);
+    }
+
+    // An entry the browser has no use for is passed over.
+    private static OrderUpdate? ToUpdate(OrderEntry entry) => entry is OrderPaid ? new OrderUpdate("paid") : null;
+}
+
+public sealed record OrderUpdate(string State);
+```
+
+The module maps it as Server-Sent Events:
+
+```csharp
+endpoints.MapGet("orders/{orderId}/stream", static (Guid orderId) =>
+    ElarionHttpResults.ToJournalStreamResult<WatchOrder.Query, OrderUpdate>(after => new(orderId, after)));
+```
+
+Each event's `id:` is the entry's number. A browser that lost its connection sends the last one by itself, and goes on
+behind it on whatever node answers, also after a restart. `?after=` does the same by hand.
+
+```js
+function follow(id) {
+  const source = new EventSource(`/orders/${id}/stream`);
+  source.onopen = () => loadOrder(id);                         // the state; what follows it is in the stream
+  source.onmessage = (event) => apply(JSON.parse(event.data));
+  source.onerror = () => {
+    if (source.readyState === EventSource.CLOSED) setTimeout(() => follow(id), 5000);   // refused: start anew
+  };
+}
+```
+
+- **Where it starts.** Without a position the stream has what is appended after it was opened, so a browser opens it first
+  and loads the state then. An entry may be in both. `Start = JournalStart.Beginning` begins with the oldest entry that is
+  kept.
+- **A position that is lost.** When the entries behind it are gone, the call fails with a conflict,
+  `journal.position_lost`, and over HTTP with a 409. The browser loads the state and starts without a position. A browser
+  whose order is quiet does not get there while it is connected: the stream sends it the journal's position about once a
+  minute when other entries pass.
+- **Tenants.** The stream has the entries of the caller's tenant, in no tenant those of none.
+- **What it costs.** The streams of one journal on one node share one look for new entries, once a second and after each
+  append, and hold no database connection while they wait. A browser far behind reads its own pages. A node without
+  consumers serves streams too.
+
+Use it for facts a person follows: the course of an order, a log, a feed. Prices and progress that change many times a second
+do not belong in a table; they are a [`StreamHub`](/docs/capabilities/events/streams) or a
+[client event](/docs/capabilities/events/client-events).
+
+## How long entries are kept
+
+`KeepDays` is seven unless the journal says otherwise, and `Elarion:Journals:ByName:{journal}:KeepDays` overrides it for a
+host. On PostgreSQL the entries lie in partitions, and old ones go by dropping a partition, which costs nothing in the size
+of what goes. They go a tenth of the time later at most.
+
+Entries a consumer has not read yet stay **twice** as long. After that they go all the same, so that a consumer nobody runs
+any more cannot fill the disk. The worker logs an error then, and the consumer stands still until somebody decides:
+`ResumeAsync` lets it go on behind the gap, `ResetAsync` from the beginning of what is there.
+
+A consumer whose handler was deleted keeps its position and still holds entries up to that limit.
+
+## Operating it
+
+`IJournalControl` lists the consumers and changes them:
+
+```csharp
+foreach (var consumer in await control.ListAsync(ct))
+    logger.LogInformation("{Name} is {Behind} behind, {Dead} dead", consumer.Name, consumer.Behind, consumer.Dead);
+
+await control.PauseAsync("order-totals", "a new read model", ct);
+await control.ResetAsync("order-totals", JournalStart.Beginning, ct);
+await control.ResumeAsync("order-totals", ct);
+```
+
+To build a read model again, empty its table and call `ResetAsync` in one transaction. The reset also takes out what is in
+the consumer's private queue.
+
+- **Telemetry:** each call is a span `journal {consumer}`, under the trace that appended its entry or linked to those that
+  appended its batch. `elarion.journals.appended`, `.handled`, `.call.duration`, `.behind` and `.readers`, the open streams,
+  are metrics by journal or consumer. Watch `.behind`: a consumer that falls behind shows there first. Add `JournalTelemetry.ActivitySourceName` and
+  `.MeterName` to the host's [telemetry](/docs/capabilities/telemetry).
+- **Nodes:** the keys of a journal are divided into 16 slices per consumer, and the nodes share the slices. A node that
+  stops hands its slices over at once. Those of a node that died go to the others when its lease ends, after 30 seconds
+  unless `Elarion:Journals:LeaseDuration` says otherwise. A node that dies soon after every start gets none.
+- **Polling:** an append wakes the consumers of every node. Besides, each node looks once a second with one statement for
+  all consumers, however many there are.
+- **Scale:** a journal is for one to ten nodes on one PostgreSQL. Beyond that tier use a log such as Kafka beside Elarion.
+
+## Building a layer on the journal
+
+`IJournalStore`, `JournalDescriptor` and `JournalConsumerDescriptor` are for a package that builds something of its own on
+the journal. It registers a journal and its consumers by name and appends entries under ids of its own. An application uses
+`IJournal<T>`.
+
+`JournalConsumerDescriptor.RoleOf` names the role whose holder alone may handle an entry. An entry for a role this node does
+not hold goes to the consumer's private queue with the later ones of its key, and the holder takes it from there.
+
+## Testing
+
+Turn the workers off in the test host (`Elarion:Journals:RunWorker` and `Elarion:Queues:RunWorker` set to `false`) and run
+the consumers when the test says so:
+
+```csharp
+(await host.Journals.EntriesAsync<OrderEntry>()).Should().ContainSingle().Which.Entry.Should().BeOfType<OrderPlaced>();
+
+var calls = await host.Journals.RunConsumersAsync();        // the worker's own calls, pipeline and position
+calls.Should().OnlyContain(call => call.Error == null);
+```
+
+See [Testing](/docs/capabilities/testing#the-entries-of-a-journal).
+
+The design and its rejected alternatives are in
+[ADR-0275](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md).

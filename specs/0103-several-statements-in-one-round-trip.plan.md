@@ -90,6 +90,8 @@ The first form sent a marker, `SHOW server_version_num`, after statements that A
 
 ## The internal helper
 
+*Settled: the queue of ADR-0275 claims in one statement, and the helper is removed (step 3). This was the plan before it.*
+
 `SqlStatementBatch.CreateBatchToRun` is on the branch of ADR-0260 and not on `main`. The claim sends `BEGIN ISOLATION
 LEVEL READ COMMITTED`, a lock with the renewal, the claim and `COMMIT`, and reads two results by hand. On the public form
 these are `Execute`, `QueryValueOrDefault`, `Query` and `Execute` on a session the claim opens for itself. A failure leaves
@@ -143,7 +145,8 @@ before it was on `main`.
 1. The batch on both providers, the described statements, the warning and the page (FR-001 to FR-023, FR-025 to FR-027).
 2. The offset page (FR-024).
 3. The job claim on the public form and the helper removed, after ADR-0260's change is on `main`. Bar: no lower rate than
-   with the helper in the load mode of the jobs benchmark at one and at ten nodes.
+   with the helper in the load mode of the jobs benchmark at one and at ten nodes. *Settled:* the queue of ADR-0275 claims
+   in one statement, so nothing moved onto a batch, and the helper is removed.
 
 4. Declared queries in a batch (FR-028 to FR-031).
 

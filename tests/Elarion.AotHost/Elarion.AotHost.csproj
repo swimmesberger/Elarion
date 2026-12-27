@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <!-- The Native AOT check of the packages no sample uses: the PostgreSQL blob store and its endpoints, app passwords with
-       service accounts and their schemes, devices and theirs, the client event a page follows them with, the outbox that carries their events, a durable
-       object with an alarm and the job store that wakes it, and proxy identity, together in one host as an application composes them. CI
+       service accounts and their schemes, devices and theirs, the client event a page follows them with, a durable object with
+       an alarm, the job store, proxy identity, and the queues and journals, which carry the devices' events, together in one
+       host as an application composes them. CI
        publishes it, fails on a trimming or AOT warning, and runs aot-smoke.sh against the binary and a PostgreSQL. It is no
        sample: it shows nobody how to build an application, it proves that these packages work in a native one. -->
   <PropertyGroup>
@@ -27,9 +28,12 @@
     <ProjectReference Include="../../src/Elarion.Devices.Updates/Elarion.Devices.Updates.csproj"/>
     <ProjectReference Include="../../src/Elarion.DurableObjects/Elarion.DurableObjects.csproj"/>
     <ProjectReference Include="../../src/Elarion.ClientEvents.AspNetCore/Elarion.ClientEvents.AspNetCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Messaging.Outbox/Elarion.Messaging.Outbox.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Jobs/Elarion.Jobs.csproj"/>
     <ProjectReference Include="../../src/Elarion.Idempotency.PostgreSql/Elarion.Idempotency.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.ProxyIdentity/Elarion.AspNetCore.ProxyIdentity.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Journals/Elarion.Journals.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Messaging.Journals/Elarion.Messaging.Journals.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Queues/Elarion.Queues.csproj"/>
   </ItemGroup>
 
   <!-- What they run on. -->

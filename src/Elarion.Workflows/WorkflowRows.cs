@@ -1,16 +1,15 @@
 using System.Security.Cryptography;
 using System.Text;
-using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Workflows;
-using Elarion.Jobs;
 using Elarion.Sql;
+using Elarion.StoredErrorJson;
 
 namespace Elarion.Workflows;
 
-/// <summary>A run as <c>elarion_workflow_runs</c> keeps it beside its job (spec 0083).</summary>
+/// <summary>A run as <c>elarion_workflow_runs</c> keeps it (spec 0083).</summary>
 [SqlRecord("elarion_workflow_runs")]
 internal sealed partial record WorkflowRunRow {
-    /// <summary>The run's id, the id of its job.</summary>
+    /// <summary>The run's id.</summary>
     [SqlKey]
     public required Guid Id { get; init; }
 
@@ -28,6 +27,27 @@ internal sealed partial record WorkflowRunRow {
 
     /// <summary>When the run was started, which <see cref="IWorkflowRun.StartedAt"/> answers in every advance.</summary>
     public required DateTimeOffset StartedOnUtc { get; init; }
+
+    /// <summary>The JSON the run was started with.</summary>
+    public required string Input { get; init; }
+
+    /// <summary>One of <see cref="WorkflowRunStates"/>.</summary>
+    public required string State { get; init; }
+
+    /// <summary>
+    /// The advances that started. An advance writes only while the number is its own (<see cref="WorkflowRunStore"/>), so
+    /// one that lost its run to another node changes nothing.
+    /// </summary>
+    public int Advances { get; init; }
+
+    /// <summary>The error the run ended with, or the one its last advance failed with while it runs.</summary>
+    public string? Error { get; init; }
+
+    /// <summary>When the run ended.</summary>
+    public DateTimeOffset? EndedOnUtc { get; init; }
+
+    /// <summary>The trace the run was started in, which every advance belongs to.</summary>
+    public string? TraceParent { get; init; }
 
     /// <summary>
     /// <see langword="null"/> until the run was cancelled, then <see cref="WorkflowCancelModes.End"/> or
@@ -55,6 +75,34 @@ internal sealed partial record WorkflowRunRow {
     /// <c>workflows.runs.acceptChange</c> deletes from (FR-044). <see langword="null"/> while the run fits.
     /// </summary>
     public int? StallPosition { get; init; }
+
+    /// <summary>The columns, for a <c>SELECT</c> or a <c>RETURNING</c>.</summary>
+    public static readonly SqlStatement Columns = SqlStatement.Verbatim(WorkflowRunRowSqlMapper.Columns.All);
+}
+
+/// <summary>What a run is read under its lock for: everything but its input, its error and its stall.</summary>
+[SqlRecord("elarion_workflow_runs")]
+internal sealed partial record WorkflowRunHead {
+    [SqlKey]
+    public required Guid Id { get; init; }
+
+    public required string TenantId { get; init; }
+
+    public required string Workflow { get; init; }
+
+    public required string State { get; init; }
+
+    public required int Advances { get; init; }
+
+    public string? CancelMode { get; init; }
+
+    public bool Undoing { get; init; }
+
+    /// <summary>Whether the run waits for an advance or runs one.</summary>
+    public bool IsOpen => State == WorkflowRunStates.Running;
+
+    /// <summary>The columns, for a <c>SELECT</c>.</summary>
+    public static readonly SqlStatement Columns = SqlStatement.Verbatim(WorkflowRunHeadSqlMapper.Columns.All);
 }
 
 /// <summary>How a run was cancelled (spec 0083, FR-028), as <c>elarion_workflow_runs.cancel_mode</c> keeps it.</summary>
@@ -90,7 +138,7 @@ internal sealed partial record WorkflowStepRow {
     /// <summary>The JSON of the handler's success value; <see langword="null"/> for a failed step or a <c>Unit</c>.</summary>
     public string? Answer { get; init; }
 
-    /// <summary>The error of a failed step, as the job store writes an error.</summary>
+    /// <summary>The error of a failed step, as <see cref="StoredError"/> writes it.</summary>
     public string? Error { get; init; }
 
     /// <summary>When the answer was recorded; for a waiting step, when it began to wait.</summary>
@@ -115,12 +163,12 @@ internal sealed partial record WorkflowStepRow {
             EndedAt = EndedOnUtc,
             Until = UntilOnUtc,
             Answer = Answer,
-            Error = JobErrorText.Read(Error)
+            Error = StoredError.Read(Error)
         };
     }
 }
 
-/// <summary>A run joined with its job: what <see cref="IWorkflows"/> answers about it.</summary>
+/// <summary>What <see cref="IWorkflows"/> answers about a run.</summary>
 [SqlRecord("elarion_workflow_runs")]
 internal sealed partial record WorkflowRunView {
     [SqlKey]
@@ -132,16 +180,12 @@ internal sealed partial record WorkflowRunView {
 
     public required DateTimeOffset StartedOnUtc { get; init; }
 
-    /// <summary>The job's state.</summary>
     public required string State { get; init; }
 
-    /// <summary>The job's attempts: the advances a worker started.</summary>
-    public required int Attempt { get; init; }
+    public required int Advances { get; init; }
 
-    /// <summary>The job's last error.</summary>
     public string? Error { get; init; }
 
-    /// <summary>When the job ended.</summary>
     public DateTimeOffset? EndedOnUtc { get; init; }
 
     /// <summary>Whether an undo of the run did not complete (FR-024, FR-027).</summary>
@@ -153,23 +197,21 @@ internal sealed partial record WorkflowRunView {
     /// <summary>Why the run stalled.</summary>
     public string? StallReason { get; init; }
 
-    /// <summary>The columns of a select from the runs (<c>r</c>) joined with their jobs (<c>j</c>).</summary>
-    public static readonly SqlStatement JoinedColumns = SqlStatement.Verbatim(
-        "r.id, r.workflow, r.run_key, r.started_on_utc, j.state, j.attempt, j.error, j.ended_on_utc, r.undo_incomplete, "
-        + "r.stalled_on_utc, r.stall_reason");
+    /// <summary>The columns, for a <c>SELECT</c>.</summary>
+    public static readonly SqlStatement Columns = SqlStatement.Verbatim(WorkflowRunViewSqlMapper.Columns.All);
 
     /// <summary>The run with its steps.</summary>
     public WorkflowRunInfo ToInfo(IReadOnlyList<WorkflowStepInfo> steps) {
         // A stall is a state of an open run; an ended run's last stall is no news.
-        var stalled = StalledOnUtc is not null && WorkflowStates.IsOpen(State);
+        var stalled = StalledOnUtc is not null && WorkflowRunStates.IsOpen(State);
         return new WorkflowRunInfo {
             Id = Id,
             Workflow = Workflow,
             Key = RunKey,
-            State = stalled ? WorkflowRunState.Stalled : WorkflowStates.Of(State),
+            State = stalled ? WorkflowRunState.Stalled : WorkflowRunStates.Of(State),
             UndoIncomplete = UndoIncomplete,
-            Error = JobErrorText.Read(Error),
-            Advances = Attempt,
+            Error = StoredError.Read(Error),
+            Advances = Advances,
             StartedAt = StartedOnUtc,
             EndedAt = EndedOnUtc,
             StalledAt = stalled ? StalledOnUtc : null,
@@ -177,40 +219,6 @@ internal sealed partial record WorkflowRunView {
             Steps = steps
         };
     }
-}
-
-/// <summary>The latest run of a key and the state of its job, which a start reads.</summary>
-[SqlRecord("elarion_workflow_runs")]
-internal sealed partial record WorkflowLatestRun {
-    [SqlKey]
-    public required Guid Id { get; init; }
-
-    /// <summary>The job's state; <see langword="null"/> when the job is gone.</summary>
-    public string? State { get; init; }
-}
-
-/// <summary>A run a signal or a cancel is sent to by its id, with the name it was stored under and its job's state.</summary>
-[SqlRecord("elarion_workflow_runs")]
-internal sealed partial record WorkflowSignalTarget {
-    [SqlKey]
-    public required Guid Id { get; init; }
-
-    /// <summary>The workflow's name the run was stored under.</summary>
-    public required string Workflow { get; init; }
-
-    /// <summary>The job's state; <see langword="null"/> when the job is gone.</summary>
-    public string? State { get; init; }
-}
-
-/// <summary>The job of a run a signal is sent to, read under its lock: its state, and its queue for the wake-up.</summary>
-[SqlRecord("elarion_jobs")]
-internal sealed partial record WorkflowRunJob {
-    [SqlKey]
-    public required Guid Id { get; init; }
-
-    public required string State { get; init; }
-
-    public required string Queue { get; init; }
 }
 
 /// <summary>The states of a recorded step.</summary>
@@ -249,39 +257,23 @@ internal sealed partial record WorkflowSignalRow {
     public required string Value { get; init; }
 }
 
-/// <summary>The job a step runs as (FR-012), as the run's advance reads its end: its state, its error and its answer.</summary>
-[SqlRecord("elarion_jobs")]
-internal sealed partial record WorkflowStepJob {
-    [SqlKey]
-    public required Guid Id { get; init; }
+/// <summary>The states of a run, as <c>elarion_workflow_runs.state</c> keeps them (FR-024).</summary>
+internal static class WorkflowRunStates {
+    /// <summary>The run waits for an advance, or runs one.</summary>
+    public const string Running = "running";
+    public const string Succeeded = "succeeded";
+    public const string Failed = "failed";
+    public const string Cancelled = "cancelled";
 
-    /// <summary>The job's name, for the errors that name it.</summary>
-    public required string Name { get; init; }
+    /// <summary>Whether a run in <paramref name="state"/> has not ended.</summary>
+    public static bool IsOpen(string state) => state == Running;
 
-    /// <summary>The job's state.</summary>
-    public required string State { get; init; }
-
-    /// <summary>The job's last error, as the job store writes an error.</summary>
-    public string? Error { get; init; }
-
-    /// <summary>The JSON of the success value of the job's handler, which the job kept for the run.</summary>
-    public string? Answer { get; init; }
-}
-
-/// <summary>A run's state, read from its job's (spec 0083, FR-024).</summary>
-internal static class WorkflowStates {
-    /// <summary>Whether a run whose job is in <paramref name="jobState"/> is open: it waits for an advance or runs one.</summary>
-    public static bool IsOpen(string? jobState) {
-        return jobState is JobStates.Waiting or JobStates.Running;
-    }
-
-    /// <summary>The run's state for its job's.</summary>
-    public static WorkflowRunState Of(string jobState) {
-        return jobState switch {
-            JobStates.Waiting or JobStates.Running => WorkflowRunState.Running,
-            JobStates.Succeeded => WorkflowRunState.Succeeded,
-            JobStates.Cancelled => WorkflowRunState.Cancelled,
-            // Failed, interrupted, superseded: the run ended without its method's success.
+    /// <summary>The state as <see cref="IWorkflows"/> reads it.</summary>
+    public static WorkflowRunState Of(string state) {
+        return state switch {
+            Running => WorkflowRunState.Running,
+            Succeeded => WorkflowRunState.Succeeded,
+            Cancelled => WorkflowRunState.Cancelled,
             _ => WorkflowRunState.Failed
         };
     }
@@ -305,128 +297,5 @@ internal static class StepIds {
         bytes[6] = (byte)((bytes[6] & 0x0F) | 0x80);
         bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
         return new Guid(bytes, bigEndian: true);
-    }
-}
-
-/// <summary>
-/// The jobs of the composed workflows (spec 0083): one per workflow, under its name, which advances its runs, and one per
-/// scheduled workflow, under <c>{name}.schedule</c>, which starts its runs (FR-047).
-/// </summary>
-internal sealed class WorkflowCatalog : IJobDescriptorSource {
-    /// <summary>What a workflow's name is followed by in the name of its schedule's job, and in the key of its runs.</summary>
-    public const string ScheduleSuffix = ".schedule";
-
-    private readonly Dictionary<Type, (WorkflowDescriptor Workflow, JobDescriptor Job)> _byType = [];
-    private readonly Dictionary<string, WorkflowDescriptor> _byName = new(StringComparer.Ordinal);
-    // A signal instance and the workflow that declares it; null for one that two workflows share, which neither may send.
-    private readonly Dictionary<Signal, WorkflowDescriptor?> _bySignal = new(ReferenceEqualityComparer.Instance);
-
-    public WorkflowCatalog(IEnumerable<WorkflowDescriptor> workflows) {
-        ArgumentNullException.ThrowIfNull(workflows);
-        var jobs = new List<JobDescriptor>();
-        foreach (var workflow in workflows.Distinct()) {
-            if (_byType.ContainsKey(workflow.WorkflowType)) continue;
-
-            var job = JobOf(workflow);
-            _byType[workflow.WorkflowType] = (workflow, job);
-            jobs.Add(job);
-            if (ScheduleJobOf(workflow) is { } schedule) jobs.Add(schedule);
-            foreach (var name in workflow.Aliases.Prepend(workflow.Name))
-                _byName.TryAdd(name, workflow);
-            foreach (var signal in workflow.Signals)
-                _bySignal[signal] = _bySignal.ContainsKey(signal) ? null : workflow;
-        }
-
-        Descriptors = jobs;
-    }
-
-    /// <inheritdoc />
-    public IReadOnlyList<JobDescriptor> Descriptors { get; }
-
-    /// <summary>The workflow of a class and its job.</summary>
-    /// <exception cref="InvalidOperationException">No composed workflow is <paramref name="workflowType"/>.</exception>
-    public (WorkflowDescriptor Workflow, JobDescriptor Job) For(Type workflowType) {
-        return _byType.TryGetValue(workflowType, out var found)
-            ? found
-            : throw new InvalidOperationException(
-                $"The class '{workflowType.FullName}' is no composed workflow: add [Workflow(\"name\")] to it, implement "
-                + "IWorkflow<TInput>, and compose its module and switch it on.");
-    }
-
-    /// <summary>The workflow that declares <paramref name="signal"/> (FR-017), and its job.</summary>
-    /// <exception cref="InvalidOperationException">No composed workflow declares the signal, or two do.</exception>
-    public (WorkflowDescriptor Workflow, JobDescriptor Job) ForSignal(Signal signal) {
-        if (!_bySignal.TryGetValue(signal, out var workflow))
-            throw new InvalidOperationException(
-                $"The signal '{signal.Name}' is declared by no composed workflow: declare it as a public static readonly "
-                + "field of its workflow class (public static readonly Signal<Approval> Approval = new(\"approval\")), and "
-                + "send that field, so the signal goes to the runs of that workflow.");
-
-        if (workflow is null)
-            throw new InvalidOperationException(
-                $"The signal '{signal.Name}' is declared by two composed workflows, which share one instance: a signal goes "
-                + "to the runs of the one workflow that declares it. Give each workflow a signal of its own.");
-
-        return _byType[workflow.WorkflowType];
-    }
-
-    /// <summary>The composed workflows, one per class.</summary>
-    public IEnumerable<WorkflowDescriptor> Workflows => _byType.Values.Select(static pair => pair.Workflow);
-
-    /// <summary>Every name and former name of the composed workflows: the stored names the build knows.</summary>
-    public string[] KnownNames => [.. _byName.Keys.Order(StringComparer.Ordinal)];
-
-    /// <summary>The workflow of a stored name, current or former.</summary>
-    public bool TryGetByName(string name, out WorkflowDescriptor workflow) {
-        return _byName.TryGetValue(name, out workflow!);
-    }
-
-    /// <summary>The name of the job of a workflow's schedule, which is the schedule's name and the key of its runs (FR-047).</summary>
-    public static string ScheduleNameOf(string workflow) => workflow + ScheduleSuffix;
-
-    // FR-047: the job of a workflow's schedule, by every rule of a schedule on a job: its name is its key, so two of its runs
-    // never overlap; it is enqueued by the claim's schedule step, listed, paused, resumed and run now as any schedule, under
-    // the tenant rules of a schedule. Its command is the input the schedule created, and its dispatch starts the run with
-    // the schedule's name as the run's key in its own transaction, which marks the job done (WorkflowScheduleStart). A former
-    // name of the workflow is a former name of the job, so a renamed workflow keeps its schedule's row.
-    private static JobDescriptor? ScheduleJobOf(WorkflowDescriptor workflow) {
-        if (workflow.Schedule is not { } schedule) return null;
-
-        var commandType = workflow.ScheduleCommandType
-                          ?? throw new InvalidOperationException(
-                              $"The workflow '{workflow.Name}' has a schedule without a ScheduleCommandType: the job of its "
-                              + "schedule is known by WorkflowScheduleCommand<TWorkflow> of its class, which the build names.");
-        var name = ScheduleNameOf(workflow.Name);
-        return new JobDescriptor {
-            Name = name,
-            Aliases = [.. workflow.Aliases.Select(ScheduleNameOf)],
-            Module = workflow.Module,
-            HandlerType = workflow.WorkflowType,
-            CommandType = commandType,
-            RunsInTransaction = true,
-            Key = _ => name,
-            Schedule = schedule,
-            Serialize = workflow.SerializeInput,
-            Deserialize = workflow.DeserializeInput,
-            DispatchAsync = (services, input, ct) => WorkflowScheduleStart.RunAsync(services, workflow, name, input, ct)
-        };
-    }
-
-    // A run is a job (spec 0083, FR-002): claimed, leased, retried by the jobs' default policy, kept and purged as any
-    // job. The class stands in for the command type, which no enqueue can name, since IJobs takes commands only. No key:
-    // the unique index of running keys is global, and the run's own key lives in its row.
-    private static JobDescriptor JobOf(WorkflowDescriptor workflow) {
-        return new JobDescriptor {
-            Name = workflow.Name,
-            Aliases = workflow.Aliases,
-            Module = workflow.Module,
-            HandlerType = workflow.WorkflowType,
-            CommandType = workflow.WorkflowType,
-            RunsInTransaction = false,
-            Serialize = workflow.SerializeInput,
-            Deserialize = workflow.DeserializeInput,
-            DispatchAsync = (services, input, ct) =>
-                ((WorkflowAdvance)services.GetService(typeof(WorkflowAdvance))!).RunAsync(workflow, input, ct)
-        };
     }
 }

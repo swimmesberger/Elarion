@@ -2,19 +2,20 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Elarion.Abstractions;
 using Elarion.Abstractions.DurableObjects;
-using Elarion.Abstractions.Jobs;
-using Elarion.Jobs;
+using Elarion.Abstractions.Queues;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.DurableObjects;
 
 /// <summary>
-/// The durable objects of the composed modules (spec 0074): their descriptors by interface, for a handle, and the job of
-/// each class with an alarm (plan, "The alarm"), which the job store's catalog takes in as any job.
+/// The durable objects of the composed modules (spec 0074): their descriptors by interface, for a handle, and the
+/// consumer of the alarms of each class that has one (plan, "The alarm"), which the queue's catalog takes in as any other.
 /// </summary>
-internal sealed class DurableObjectCatalog : IJobDescriptorSource {
+internal sealed class DurableObjectCatalog : IQueueHandlerSource {
+    /// <summary>The queue the alarms of every class wait in.</summary>
+    public const string AlarmQueue = "durable-objects.alarms";
+
     private readonly Dictionary<Type, DurableObjectDescriptor> _byInterface = [];
-    private readonly Dictionary<DurableObjectDescriptor, JobDescriptor> _alarms = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Indexes <paramref name="descriptors"/>.</summary>
     /// <exception cref="InvalidOperationException">Two classes share a stored name or an interface.</exception>
@@ -35,18 +36,17 @@ internal sealed class DurableObjectCatalog : IJobDescriptorSource {
 
             names.Add(descriptor.Name, descriptor);
             all.Add(descriptor);
-            if (descriptor.HasAlarm) _alarms.Add(descriptor, AlarmJobOf(descriptor));
         }
 
         All = all;
-        Descriptors = [.. _alarms.Values];
+        Handlers = [.. all.Where(static descriptor => descriptor.HasAlarm).Select(AlarmConsumer)];
     }
 
     /// <summary>Every composed durable object class, in registration order.</summary>
     public IReadOnlyList<DurableObjectDescriptor> All { get; }
 
-    /// <summary>The jobs of the alarms, one per class that implements <see cref="IDurableAlarm"/>.</summary>
-    public IReadOnlyList<JobDescriptor> Descriptors { get; }
+    /// <summary>The consumers of the alarms, one per class that implements <see cref="IDurableAlarm"/>.</summary>
+    public IReadOnlyList<QueueHandlerDescriptor> Handlers { get; }
 
     /// <summary>The class whose build-written interface is <paramref name="interfaceType"/>.</summary>
     /// <exception cref="InvalidOperationException">No composed durable object has the interface.</exception>
@@ -58,16 +58,16 @@ internal sealed class DurableObjectCatalog : IJobDescriptorSource {
                 + "[DurableObject(\"name\")], and compose its module and switch it on.");
     }
 
-    /// <summary>The job of the alarms of <paramref name="descriptor"/>'s class.</summary>
+    /// <summary>The name of the messages of the alarms of <paramref name="descriptor"/>'s class.</summary>
     /// <exception cref="InvalidOperationException">The class does not implement <see cref="IDurableAlarm"/>.</exception>
-    public JobDescriptor AlarmJob(DurableObjectDescriptor descriptor) {
-        return _alarms.TryGetValue(descriptor, out var job)
-            ? job
+    public static string AlarmOf(DurableObjectDescriptor descriptor) {
+        return descriptor.HasAlarm
+            ? AlarmName(descriptor.Name)
             : throw new InvalidOperationException(NoAlarm(descriptor.Name, descriptor.ObjectType));
     }
 
-    /// <summary>The name of the job of the alarms of the class stored as <paramref name="name"/>.</summary>
-    public static string AlarmJobName(string name) {
+    /// <summary>The name of the messages of the alarms of the class stored as <paramref name="name"/>.</summary>
+    public static string AlarmName(string name) {
         return name + ".alarm";
     }
 
@@ -77,46 +77,47 @@ internal sealed class DurableObjectCatalog : IJobDescriptorSource {
                + "IDurableAlarm, so nothing would run when the alarm is due. Implement IDurableAlarm.OnAlarmAsync.";
     }
 
-    // One job per class (plan, "The alarm"): the class stands in for the command type, which no enqueue can name, and
-    // the command holds the object's tenant and key. Keep: a set alarm lowers the due time of the job that waits. Its
-    // key is unique across names and tenants, because the job store's index of running keys is global.
-    private static JobDescriptor AlarmJobOf(DurableObjectDescriptor descriptor) {
-        var dispatch = descriptor.Accept(AlarmDispatch.Instance);
-        return new JobDescriptor {
-            Name = AlarmJobName(descriptor.Name),
-            Module = descriptor.Module,
-            HandlerType = descriptor.ObjectType,
-            CommandType = descriptor.ObjectType,
-            WhenWaiting = WhenWaiting.Keep,
-            RunsInTransaction = true,
-            Key = command => new DurableObjectId(((DurableAlarmCommand)command).Tenant, descriptor.Name,
-                ((DurableAlarmCommand)command).Key).AlarmJobKey,
-            Serialize = static (command, _) =>
-                JsonSerializer.Serialize((DurableAlarmCommand)command, DurableObjectsJson.Default.DurableAlarmCommand),
-            Deserialize = static (text, _) =>
-                JsonSerializer.Deserialize(text, DurableObjectsJson.Default.DurableAlarmCommand)
-                ?? throw new JsonException("The command of a durable object's alarm is the JSON null."),
-            DispatchAsync = dispatch
+    /// <summary>
+    /// The consumer of the alarms of <paramref name="descriptor"/>'s class: the alarms of every class wait in one queue, so
+    /// one pause and one limit are for all of them. Two messages of one object never run at the same time: the second would
+    /// only wait for the object.
+    /// </summary>
+    public static QueueHandlerDescriptor AlarmConsumer(DurableObjectDescriptor descriptor) {
+        return new QueueHandlerDescriptor {
+            Name = AlarmName(descriptor.Name),
+            Queues = [AlarmQueue],
+            ExclusiveKeys = true,
+            OpenAsync = static (_, messages, _) => new ValueTask<object>(DurableAlarm.Read(messages[0].Body)),
+            DispatchAsync = descriptor.Accept(AlarmDispatch.Instance)
         };
     }
 
-    // Runs a due alarm with the descriptor's key and state types, in the scope the job worker created for the run.
+    // Runs a due alarm with the descriptor's key and state types, in the scope the queue's worker created for the run.
     private sealed class AlarmDispatch
         : IDurableObjectDescriptorVisitor<Func<IServiceProvider, object, CancellationToken, ValueTask<AppError?>>> {
         public static readonly AlarmDispatch Instance = new();
 
         public Func<IServiceProvider, object, CancellationToken, ValueTask<AppError?>> Visit<TKey, TState>(
             DurableObjectDescriptor<TKey, TState> descriptor) where TKey : notnull where TState : class {
-            return (services, command, ct) => services.GetRequiredService<DurableObjectRuntime>()
-                .RunAlarmAsync(descriptor, (DurableAlarmCommand)command, ct);
+            return (services, alarm, ct) => services.GetRequiredService<DurableObjectRuntime>()
+                .RunAlarmAsync(descriptor, (DurableAlarm)alarm, ct);
         }
     }
 }
 
-/// <summary>The command of an object's alarm job: the object's tenant (empty outside one) and the text of its key.</summary>
-internal sealed record DurableAlarmCommand(string Tenant, string Key);
+/// <summary>The body of an alarm's message: the object's tenant (empty outside one) and the text of its key.</summary>
+internal sealed record DurableAlarm(string Tenant, string Key) {
+    public string Write() {
+        return JsonSerializer.Serialize(this, DurableObjectsJson.Default.DurableAlarm);
+    }
+
+    public static DurableAlarm Read(string body) {
+        return JsonSerializer.Deserialize(body, DurableObjectsJson.Default.DurableAlarm)
+               ?? throw new JsonException("The body of a durable object's alarm is the JSON null.");
+    }
+}
 
 /// <summary>The JSON metadata of the package's own stored values.</summary>
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
-[JsonSerializable(typeof(DurableAlarmCommand))]
+[JsonSerializable(typeof(DurableAlarm))]
 internal sealed partial class DurableObjectsJson : JsonSerializerContext;

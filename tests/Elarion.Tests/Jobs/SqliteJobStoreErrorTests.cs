@@ -12,73 +12,11 @@ using Xunit;
 namespace Elarion.Tests.Jobs;
 
 /// <summary>
-/// How the job store reads SQLite's errors: a unique violation, a busy or a locked database, a missing table, from the
-/// exceptions Microsoft.Data.Sqlite raises, whose <c>DbException.ErrorCode</c> is the generic <c>E_FAIL</c> and not
-/// SQLite's code; and a worker that keeps going, quietly, while another transaction holds the write lock for longer than
-/// the driver waits for it (spec 0068, FR-036).
+/// A worker on SQLite keeps going, quietly, while another transaction holds the write lock for longer than the driver waits
+/// for it (spec 0068, FR-036).
 /// </summary>
 public sealed class SqliteJobStoreErrorTests(SqliteJobStoreFixture fixture)
     : JobStoreTestBase(fixture), IClassFixture<SqliteJobStoreFixture> {
-    private JobTestHost? _host;
-    private string? _connectionString;
-
-    [Theory]
-    [InlineData("INSERT INTO t (id, k) VALUES (2, 'a')", 2067)] // SQLITE_CONSTRAINT_UNIQUE
-    [InlineData("INSERT INTO t (id, k) VALUES (1, 'b')", 1555)] // SQLITE_CONSTRAINT_PRIMARYKEY
-    [InlineData("INSERT INTO t (id, k) VALUES (3, 'eX'); INSERT INTO t (id, k) VALUES (4, 'ex')", 2067)] // over an expression
-    public async Task AUniqueViolation_IsOne(string sql, int extended) {
-        var error = await ErrorOfAsync(sql);
-
-        error.SqliteExtendedErrorCode.Should().Be(extended);
-        JobStatements.IsUniqueViolation(error).Should().BeTrue(error.Message);
-        IsBusy(error).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task AnotherConstraintError_IsNoUniqueViolation() {
-        var error = await ErrorOfAsync("INSERT INTO t (id, k) VALUES (5, NULL)");
-
-        error.SqliteErrorCode.Should().Be(19, "NOT NULL is a constraint error too");
-        JobStatements.IsUniqueViolation(error).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task ABusyDatabase_IsBusy() {
-        await using var holder = await OpenAsync();
-        await RunAsync(holder, "BEGIN IMMEDIATE");
-        await using var other = await OpenAsync(busyTimeoutSeconds: 1);
-
-        var error = await ErrorOfAsync(other, "INSERT INTO t (id, k) VALUES (6, 'z')");
-
-        error.SqliteErrorCode.Should().Be(5);
-        IsBusy(error).Should().BeTrue(error.Message);
-        JobStatements.IsUniqueViolation(error).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task ALockedTable_IsBusy() {
-        // SQLITE_LOCKED (6): the same connection drops a table a reader of its own still reads.
-        await using var connection = await OpenAsync(busyTimeoutSeconds: 1);
-        await using var read = connection.CreateCommand();
-        read.CommandText = "SELECT id FROM t";
-        await using var reader = await read.ExecuteReaderAsync(Ct);
-        (await reader.ReadAsync(Ct)).Should().BeTrue();
-
-        var error = await ErrorOfAsync(connection, "DROP TABLE t");
-
-        error.SqliteErrorCode.Should().Be(6);
-        IsBusy(error).Should().BeTrue(error.Message);
-    }
-
-    [Fact]
-    public async Task AMissingTable_IsOne() {
-        var error = await ErrorOfAsync("SELECT * FROM missing");
-
-        JobStatements.IsMissingTableOrColumn(error).Should().BeTrue();
-        JobStatements.IsUniqueViolation(error).Should().BeFalse();
-        IsBusy(error).Should().BeFalse();
-    }
-
     [Fact]
     public async Task Spec0068_FR036_AnotherTransactionLongerThanTheBusyTimeout_NeitherLogsAnErrorNorTakesARunningJob() {
         // The driver gives up waiting for the write lock after a second here (thirty by default), well inside the lease:
@@ -94,7 +32,7 @@ public sealed class SqliteJobStoreErrorTests(SqliteJobStoreFixture fixture)
         // Due while the lock is held, so a claim meets it too.
         var due = await node.EnqueueAsync(new PlainJob(Tag()), new JobOptions { Delay = TimeSpan.FromSeconds(1) });
 
-        await HoldWriteLockAsync(node, TestTimings.Short.LeaseDuration * 3);
+        await HoldWriteLockAsync(node, TimeSpan.FromSeconds(6));
         await node.WaitForStateAsync(due.Id, JobState.Succeeded);
         Script.Release(tag);
 
@@ -114,7 +52,7 @@ public sealed class SqliteJobStoreErrorTests(SqliteJobStoreFixture fixture)
         var tag = Tag();
         Script.On(tag, async call => {
             await call.WriteRowAsync();
-            await Task.Delay(TestTimings.Short.LeaseDuration * 3, call.Token);
+            await Task.Delay(TimeSpan.FromSeconds(6), call.Token);
             return Result.Success();
         });
 
@@ -127,21 +65,6 @@ public sealed class SqliteJobStoreErrorTests(SqliteJobStoreFixture fixture)
         Script.CallsOf(tag).Should().HaveCount(1, Logs(node));
         (await node.CountBusinessRowsAsync(tag)).Should().Be(1);
         node.Logs.Has(LogLevel.Debug, "busy database").Should().BeTrue("the busy database was met and waited out");
-    }
-
-    [Fact]
-    public async Task Spec0068_FR036_APurgeThatMeetsABusyDatabase_IsWaitedOut_WithoutAWarningOrAnError() {
-        // A purge in every round of the loop, so one falls inside the window in which another transaction holds the write
-        // lock longer than the driver waits for it: a round lasts three seconds at most (a claim and a purge that wait
-        // a second each, and the polling interval), the window six.
-        await using var node = await NodeWithBusyTimeoutAsync(static services =>
-            services.AddSingleton(TestTimings.Short with { PurgeInterval = TimeSpan.FromMilliseconds(10) }));
-
-        await HoldWriteLockAsync(node, TimeSpan.FromSeconds(6));
-
-        node.Logs.Has(LogLevel.Debug, "The job purge waited for a busy database.").Should()
-            .BeTrue("a purge met the busy database: " + Logs(node, LogLevel.Debug));
-        node.Logs.Entries.Should().NotContain(static entry => entry.Level >= LogLevel.Warning, Logs(node));
     }
 
     [Fact]
@@ -168,43 +91,6 @@ public sealed class SqliteJobStoreErrorTests(SqliteJobStoreFixture fixture)
         done.State.Should().Be(JobState.Succeeded, Logs(node));
         done.Attempts.Should().Be(1, Logs(node));
         node.Logs.Entries.Should().NotContain(static entry => entry.Level >= LogLevel.Warning, Logs(node));
-    }
-
-    // A database file with a table that has a unique index, one over an expression, and a NOT NULL column.
-    private async Task<SqliteConnection> OpenAsync(int? busyTimeoutSeconds = null) {
-        if (_connectionString is null) {
-            _host = await HostAsync();
-            _connectionString = ((SqliteStoreTestHost)_host.Inner).ConnectionString;
-            await using var setup = new SqliteConnection(_connectionString);
-            await setup.OpenAsync(Ct);
-            await RunAsync(setup, """
-                                  CREATE TABLE t (id INTEGER PRIMARY KEY, k TEXT NOT NULL);
-                                  CREATE UNIQUE INDEX ux_t_k ON t (k);
-                                  CREATE UNIQUE INDEX ux_t_lower ON t (lower(k)) WHERE k LIKE 'e%';
-                                  INSERT INTO t (id, k) VALUES (1, 'a');
-                                  """);
-        }
-
-        var builder = new SqliteConnectionStringBuilder(_connectionString);
-        if (busyTimeoutSeconds is { } seconds) builder.DefaultTimeout = seconds;
-        var connection = new SqliteConnection(builder.ConnectionString);
-        await connection.OpenAsync(Ct);
-        return connection;
-    }
-
-    // The job store's reading of a busy database, with the classifiers a SQLite host registers, as its worker asks it.
-    private bool IsBusy(Exception error) {
-        return JobStatements.IsSqliteBusy(error, [.. _host!.Services.GetServices<IConcurrencyFailureClassifier>()]);
-    }
-
-    private async Task<SqliteException> ErrorOfAsync(string sql) {
-        await using var connection = await OpenAsync();
-        return await ErrorOfAsync(connection, sql);
-    }
-
-    private static async Task<SqliteException> ErrorOfAsync(SqliteConnection connection, string sql) {
-        var run = () => RunAsync(connection, sql);
-        return (await run.Should().ThrowAsync<SqliteException>()).Which;
     }
 
     private static async Task RunAsync(SqliteConnection connection, string sql) {

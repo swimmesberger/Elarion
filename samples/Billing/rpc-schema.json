@@ -1215,6 +1215,498 @@
         ]
       }
     },
+    "jobs.deadMessages.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The message\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "queue": {
+                "type": "string"
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "attempts": {
+                "type": "integer"
+              },
+              "enqueuedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "startedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "error": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "Validation",
+                      "NotFound",
+                      "Conflict",
+                      "Forbidden",
+                      "BusinessRule",
+                      "Internal",
+                      "Unauthorized",
+                      "DecisionRequired"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "data": true
+                },
+                "required": [
+                  "kind",
+                  "message",
+                  "code"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "queue",
+              "attempts",
+              "enqueuedAt"
+            ]
+          },
+          "body": true
+        },
+        "required": [
+          "message",
+          "body"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.dead_message_not_found": {
+          "kind": "not_found"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.deadMessages.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "jobs.deadMessages.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The messages of one name, as the list shows it, such as event:orders.mail."
+              },
+              "queue": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The messages of one queue; events holds the deliveries of integration events."
+              }
+            },
+            "description": "Which messages; leave it out for every dead message."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The endCursor of the page before, to read the page after it."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The startCursor of the page after, to read the page before it."
+          },
+          "size": {
+            "type": "integer",
+            "description": "How many messages a page holds: 20 unless set, at most 100."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "queue": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "attempts": {
+                  "type": "integer"
+                },
+                "enqueuedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "startedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "error": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "Validation",
+                        "NotFound",
+                        "Conflict",
+                        "Forbidden",
+                        "BusinessRule",
+                        "Internal",
+                        "Unauthorized",
+                        "DecisionRequired"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "data": true
+                  },
+                  "required": [
+                    "kind",
+                    "message",
+                    "code"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "queue",
+                "attempts",
+                "enqueuedAt"
+              ]
+            }
+          },
+          "startCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasNext",
+          "hasPrevious"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.malformed_cursor": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.deadMessages.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "jobs.deadMessages.remove": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The message\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "enum": [
+              "Removed",
+              "NotDead"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.deadMessages.remove"
+        ]
+      }
+    },
+    "jobs.deadMessages.retry": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The message\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "enum": [
+              "Waiting",
+              "AnotherWaits",
+              "NotDead"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.deadMessages.retry"
+        ]
+      }
+    },
+    "jobs.deadMessages.retryMany": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The messages of one name, as the list shows it, such as event:orders.mail."
+              },
+              "queue": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The messages of one queue; events holds the deliveries of integration events."
+              }
+            },
+            "description": "Which messages, as jobs.deadMessages.list takes it; at least one part must be set."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The next of the call before, to go on after the messages it looked at."
+          },
+          "countOnly": {
+            "type": "boolean",
+            "description": "Only count the messages the call would look at, at most 1000, and change none."
+          }
+        },
+        "required": [
+          "filter"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "retried": {
+            "type": "integer"
+          },
+          "anotherWaits": {
+            "type": "integer"
+          },
+          "notDead": {
+            "type": "integer"
+          },
+          "matched": {
+            "type": "integer"
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "retried",
+          "anotherWaits",
+          "notDead",
+          "matched",
+          "more"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.empty_filter": {
+          "kind": "validation"
+        },
+        "jobs.malformed_cursor": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.deadMessages.retryMany"
+        ]
+      }
+    },
     "jobs.get": {
       "params": {
         "type": "object",
@@ -1251,6 +1743,12 @@
               "queue": {
                 "type": "string"
               },
+              "role": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "state": {
                 "enum": [
                   "Waiting",
@@ -1272,6 +1770,12 @@
               "dueAt": {
                 "type": "string",
                 "format": "date-time"
+              },
+              "blocked": {
+                "type": "boolean"
+              },
+              "holdsKey": {
+                "type": "boolean"
               },
               "startedAt": {
                 "type": [
@@ -1406,7 +1910,9 @@
               "state",
               "attempts",
               "enqueuedAt",
-              "dueAt"
+              "dueAt",
+              "blocked",
+              "holdsKey"
             ]
           },
           "command": true,
@@ -1560,6 +2066,12 @@
                 "queue": {
                   "type": "string"
                 },
+                "role": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "state": {
                   "enum": [
                     "Waiting",
@@ -1581,6 +2093,12 @@
                 "dueAt": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "blocked": {
+                  "type": "boolean"
+                },
+                "holdsKey": {
+                  "type": "boolean"
                 },
                 "startedAt": {
                   "type": [
@@ -1715,7 +2233,9 @@
                 "state",
                 "attempts",
                 "enqueuedAt",
-                "dueAt"
+                "dueAt",
+                "blocked",
+                "holdsKey"
               ]
             }
           },
@@ -3706,13 +4226,6 @@
                 ],
                 "format": "date-time"
               },
-              "dueAt": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "format": "date-time"
-              },
               "stalledAt": {
                 "type": [
                   "string",
@@ -3775,6 +4288,13 @@
               "startedAt",
               "undoIncomplete"
             ]
+          },
+          "dueAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           },
           "input": true,
           "error": {
@@ -4032,13 +4552,6 @@
                   "format": "date-time"
                 },
                 "endedAt": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "format": "date-time"
-                },
-                "dueAt": {
                   "type": [
                     "string",
                     "null"
@@ -4433,6 +4946,31 @@
         "verb": "cancelMany"
       },
       {
+        "permission": "jobs.deadMessages.get",
+        "resource": "jobs.deadMessages",
+        "verb": "get"
+      },
+      {
+        "permission": "jobs.deadMessages.list",
+        "resource": "jobs.deadMessages",
+        "verb": "list"
+      },
+      {
+        "permission": "jobs.deadMessages.remove",
+        "resource": "jobs.deadMessages",
+        "verb": "remove"
+      },
+      {
+        "permission": "jobs.deadMessages.retry",
+        "resource": "jobs.deadMessages",
+        "verb": "retry"
+      },
+      {
+        "permission": "jobs.deadMessages.retryMany",
+        "resource": "jobs.deadMessages",
+        "verb": "retryMany"
+      },
+      {
         "permission": "jobs.get",
         "resource": "jobs",
         "verb": "get"
@@ -4559,10 +5097,15 @@
         "module": "Jobs",
         "name": "operate",
         "label": "Operate jobs",
-        "description": "Look at the jobs, the queues, the schedules and the workflow runs, retry and cancel jobs one at a time or by a filter, pause and resume queues, pause, resume and run schedules, and cancel, signal and repair workflow runs.",
+        "description": "Look at the jobs, the queues, the schedules, the dead messages and the workflow runs, retry and cancel jobs one at a time or by a filter, pause and resume queues, pause, resume and run schedules, send dead messages again or remove them, and cancel, signal and repair workflow runs.",
         "permissions": [
           "jobs.cancel",
           "jobs.cancelMany",
+          "jobs.deadMessages.get",
+          "jobs.deadMessages.list",
+          "jobs.deadMessages.remove",
+          "jobs.deadMessages.retry",
+          "jobs.deadMessages.retryMany",
           "jobs.get",
           "jobs.list",
           "jobs.queues.list",
@@ -4587,8 +5130,10 @@
         "module": "Jobs",
         "name": "read",
         "label": "Look at jobs",
-        "description": "List the jobs, the queues, the schedules and the workflow runs, read one job with its stored command, and read one run with its steps. Changes nothing.",
+        "description": "List the jobs, the queues, the schedules, the dead messages and the workflow runs, read one job with its stored command, one dead message with its body, and one run with its steps. Changes nothing.",
         "permissions": [
+          "jobs.deadMessages.get",
+          "jobs.deadMessages.list",
           "jobs.get",
           "jobs.list",
           "jobs.queues.list",

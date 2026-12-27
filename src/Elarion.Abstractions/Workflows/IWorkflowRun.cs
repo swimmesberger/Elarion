@@ -24,7 +24,7 @@ namespace Elarion.Abstractions.Workflows;
 /// <para>
 /// <b>Failure is a value.</b> A failed result that trying again cannot change, such as a validation error or a business
 /// rule, is recorded and answered as it is, and the method decides with an <c>if</c> what follows. An internal error, a
-/// conflict of concurrent work or an exception of the handler is tried again by the retry rules of the run's job: the
+/// conflict of concurrent work or an exception of the handler is tried again as an advance is, ten times in all: the
 /// advance ends, and a later one replays the method and sends the step again. On the last attempt it is recorded and
 /// answered as a failed result too, never thrown.
 /// </para>
@@ -55,7 +55,7 @@ public interface IWorkflowRun {
     /// <summary>The longest step name, in characters.</summary>
     const int MaxStepNameLength = 128;
 
-    /// <summary>The run's id: the id of the job that advances it, the same in every advance.</summary>
+    /// <summary>The run's id, the same in every advance.</summary>
     Guid RunId { get; }
 
     /// <summary>The key the run was started with, such as <c>"stack:7"</c>.</summary>
@@ -251,7 +251,7 @@ public interface IWorkflowRun {
     /// <remarks>
     /// <para>
     /// A signal sent to the run before it waits is kept, and the next wait for it answers the oldest one at once (FR-019).
-    /// Otherwise the advance ends where the method stands, and the run waits as a job that is not due before the timeout:
+    /// Otherwise the advance ends where the method stands, and the run waits as a message that is not due before the timeout:
     /// it holds no thread, no memory and no place in a queue's limit (FR-022). The signal makes it due, in the transaction
     /// that sends it; the timeout makes it due at its time.
     /// </para>
@@ -280,7 +280,7 @@ public interface IWorkflowRun {
     /// a deployment waits for the same instant.
     /// </summary>
     /// <remarks>
-    /// The advance ends where the method stands, and the run waits as a job that is due at the deadline, holding no
+    /// The advance ends where the method stands, and the run waits as a message that is due at the deadline, holding no
     /// memory and no place in a queue's limit (FR-022). A delay of zero goes on at once. Delays are found by their place
     /// among the delays of the run: <c>@delay#1</c>, <c>@delay#2</c>.
     /// </remarks>

@@ -14,7 +14,7 @@ namespace Elarion.Abstractions.Workflows;
 /// descriptors; a test may, to run the workflow store against a workflow of its own.
 /// </remarks>
 public sealed record WorkflowDescriptor {
-    /// <summary>The workflow's stable name, unique among the composed workflows and jobs.</summary>
+    /// <summary>The workflow's stable name, unique among the composed workflows.</summary>
     public required string Name { get; init; }
 
     /// <summary>The names the workflow had before; a run stored under one of them goes on with this class.</summary>

@@ -4,8 +4,8 @@ using System.Text;
 using System.Text.Json;
 using Elarion.Abstractions.Hosting;
 using Elarion.Commands;
-using Elarion.Jobs;
 using Elarion.Migrations;
+using Elarion.Sql.Stores;
 using Elarion.Workflows.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -150,7 +150,7 @@ internal sealed class WorkflowCommands : IElarionCommand {
             : Success;
     }
 
-    // One store in a scope of its own; a store whose workflow or job tables are missing or behind the build answers a
+    // One store in a scope of its own; a store whose workflow tables are missing or behind the build answers a
     // sentence that says so instead: the command changes nothing, so it does not migrate them.
     private static async Task<WorkflowCheckStore> ReadAsync(IServiceProvider services, WorkflowCheckStoreKind kind,
         string? tenantId, IMigrationRunner? runner, CancellationToken ct) {
@@ -159,7 +159,7 @@ internal sealed class WorkflowCommands : IElarionCommand {
             await using (scope.ConfigureAwait(false))
                 return await WorkflowCheckReader.ReadAsync(scope.ServiceProvider, kind, tenantId, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (JobStatements.IsMissingTableOrColumn(ex)) {
+        catch (Exception ex) when (StoreDatabase.IsMissingTableOrColumn(ex)) {
             return new WorkflowCheckStore {
                 Kind = kind, TenantId = tenantId, Problem = await MissingTablesAsync(runner, ex, ct).ConfigureAwait(false)
             };
@@ -172,7 +172,7 @@ internal sealed class WorkflowCommands : IElarionCommand {
             try {
                 pending = [
                     .. (await runner.GetPendingAsync(ct).ConfigureAwait(false))
-                    .Where(static step => step.Stream == WorkflowsMigrations.Stream.Name || step.Stream == "Elarion.Jobs")
+                    .Where(static step => step.Stream == WorkflowsMigrations.Stream.Name)
                 ];
             }
             catch (Exception ex) when (ex is DbException or MigrationException or InvalidOperationException) {

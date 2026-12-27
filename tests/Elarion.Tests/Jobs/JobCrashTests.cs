@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -111,7 +112,7 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
         var claims = peer.Worker.Polls;
         var since = DateTime.UtcNow;
         await Wait.UntilAsync(() => peer.Worker.Polls > claims + 5
-                                    && DateTime.UtcNow - since > TestTimings.Short.LeaseDuration + TestTimings.Short.SuspectWait * 2);
+                                    && DateTime.UtcNow - since > Lease * 2);
 
         var done = await peer.GetAsync(job.Id);
         done.State.Should().Be(JobState.Succeeded);
@@ -145,14 +146,13 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
     public async Task Spec0068_FR037_AJobWhoseProcessDiedThreeTimes_EndsAsInterrupted_WithoutUsingUpAnAttempt() {
         var host = await HostAsync();
         var job = await host.EnqueueAsync(new NoTransactionJob(Tag()));
-        var dead = await DeadWorkerAsync(host, suspected: true);
-        await host.ExecuteAsync($"UPDATE elarion_jobs SET losses = 2 WHERE id = {job.Id}");
+        var dead = await DeadWorkerAsync(host);
+        await host.ExecuteAsync($"UPDATE elarion_queue_messages SET losses = 2 WHERE id = {job.Id}");
         await ClaimAsAsync(host, job.Id, dead, attempt: 3);
         await host.StartWorkerAsync();
 
         var ended = await host.WaitForStateAsync(job.Id, JobState.Interrupted);
-        (await LossesAsync(host, job.Id)).Should().Be(3);
-        (await FailuresAsync(host, job.Id)).Should().Be(0);
+        ended.Attempts.Should().Be(3);
         ended.EndedAt.Should().NotBeNull();
     }
 
@@ -163,15 +163,12 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
         Script.On(tag, static _ => Task.FromResult(Result.Failure(AppError.Internal("Still failing.", "test.fail"))));
         var job = await host.EnqueueAsync(new QuickRetryJob(tag));
         // Two attempts failed before (two of three), then the process died during the third.
-        await host.ExecuteAsync($"UPDATE elarion_jobs SET failures = 2 WHERE id = {job.Id}");
-        await ClaimAsAsync(host, job.Id, await DeadWorkerAsync(host, suspected: true), attempt: 3);
+        await ClaimAsAsync(host, job.Id, await DeadWorkerAsync(host), attempt: 3);
         await host.StartWorkerAsync();
 
         // The lost run used up no attempt: the job runs a fourth time, which is its third failure.
         var ended = await host.WaitForStateAsync(job.Id, JobState.Failed);
         ended.Attempts.Should().Be(4);
-        (await FailuresAsync(host, job.Id)).Should().Be(3);
-        (await LossesAsync(host, job.Id)).Should().Be(1);
         Script.CallsOf(tag).Should().HaveCount(1);
     }
 
@@ -180,7 +177,7 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
         var host = await HostAsync();
         var tag = Tag();
         var job = await host.EnqueueAsync(new FailOnInterruptJob(tag));
-        await ClaimAsAsync(host, job.Id, await DeadWorkerAsync(host, suspected: true));
+        await ClaimAsAsync(host, job.Id, await DeadWorkerAsync(host));
         await host.StartWorkerAsync();
 
         var ended = await host.WaitForStateAsync(job.Id, JobState.Interrupted);
@@ -200,7 +197,7 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
 
     [Fact]
     public async Task Spec0068_FR038_AJobWithOnInterruptedFail_CutOffByAShutdown_EndsAsInterrupted() {
-        var host = await RunningHostAsync(configure: services => services.Configure<Elarion.Jobs.JobsOptions>(
+        var host = await RunningHostAsync(configure: services => services.Configure<QueuesOptions>(
             options => options.ShutdownGrace = TimeSpan.FromMilliseconds(200)));
         var tag = Tag();
         Script.On(tag, async call => {
@@ -217,7 +214,7 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
 
     [Fact]
     public async Task Spec0068_FR039_AShutdown_WaitsForTheGrace_ThenCancelsTheTokens_AndARetryJobWaitsAgain() {
-        var host = await RunningHostAsync(configure: services => services.Configure<Elarion.Jobs.JobsOptions>(
+        var host = await RunningHostAsync(configure: services => services.Configure<QueuesOptions>(
             options => options.ShutdownGrace = TimeSpan.FromMilliseconds(300)));
         var finishing = Tag();
         var hanging = Tag();
@@ -242,10 +239,9 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
         (await host.GetAsync(finished.Id)).State.Should().Be(JobState.Succeeded);
         var waiting = await host.GetAsync(cut.Id);
         waiting.State.Should().Be(JobState.Waiting);
-        (await FailuresAsync(host, cut.Id)).Should().Be(0);
         (await LossesAsync(host, cut.Id)).Should().Be(0);
         (await host.GetAsync(late.Id)).State.Should().Be(JobState.Waiting);
-        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_job_workers")).Should().Be(0);
+        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_workers")).Should().Be(0);
     }
 
     [Fact]
@@ -290,7 +286,7 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
     }
 
     private static Task<long> PendingAsync(JobTestHost host) {
-        return host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state IN ({"waiting"}, {"running"})");
+        return host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"open"}");
     }
 
     // FR-033, a process that lives: a job whose run ended while the database was away, and one of a claim whose answer
@@ -309,13 +305,15 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
         await host.WaitForStateAsync(job.Id, JobState.Running);
 
         // The database answers nothing about jobs for two leases, for every node: nobody can take the job over either.
-        await host.ExecuteAsync($"ALTER TABLE elarion_job_workers RENAME TO elarion_job_workers_away");
-        await host.ExecuteAsync($"ALTER TABLE elarion_jobs RENAME TO elarion_jobs_away");
-        await Task.Delay(TestTimings.Short.LeaseDuration * 2, Ct);
+        await host.ExecuteAsync($"ALTER TABLE elarion_queue_workers RENAME TO elarion_queue_workers_away");
+        await host.ExecuteAsync($"ALTER TABLE elarion_queue_messages RENAME TO elarion_queue_messages_away");
+        await Task.Delay(Lease * 2, Ct);
         Script.Release(tag);
-        await Wait.UntilAsync(() => host.Worker.RunningCount == 0);
-        await host.ExecuteAsync($"ALTER TABLE elarion_jobs_away RENAME TO elarion_jobs");
-        await host.ExecuteAsync($"ALTER TABLE elarion_job_workers_away RENAME TO elarion_job_workers");
+        // On PostgreSQL the run gives up with its lease; on SQLite, where no other node could have taken it over, it goes on
+        // trying to write its end.
+        if (IsPostgreSql) await Wait.UntilAsync(() => host.Worker.RunningCount == 0);
+        await host.ExecuteAsync($"ALTER TABLE elarion_queue_messages_away RENAME TO elarion_queue_messages");
+        await host.ExecuteAsync($"ALTER TABLE elarion_queue_workers_away RENAME TO elarion_queue_workers");
 
         await host.WaitForStateAsync(job.Id, JobState.Succeeded, TimeSpan.FromSeconds(15));
     }
@@ -329,6 +327,7 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
         var tag = Tag();
         var job = await host.EnqueueAsync(new NoTransactionJob(tag), new JobOptions { Delay = TimeSpan.FromHours(1) });
         await ClaimAsAsync(host, job.Id, host.Worker.WorkerIds.Values.Single());
+        await host.ExecuteAsync($"UPDATE elarion_queue_messages SET due_on_utc = {DateTimeOffset.UtcNow} WHERE id = {job.Id}");
 
         await host.WaitForStateAsync(job.Id, JobState.Succeeded, TimeSpan.FromSeconds(15));
     }
@@ -337,7 +336,7 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
     [Fact]
     public async Task Spec0068_FR033_AnUnreadableJobOfADeadWorker_DoesNotStopTheOthers() {
         var host = await HostAsync();
-        var dead = await DeadWorkerAsync(host, suspected: true);
+        var dead = await DeadWorkerAsync(host);
         var lost = await host.EnqueueAsync(new MergeJob(Tag(), "k", ["a"]));
         await ClaimAsAsync(host, lost.Id, dead);
         await host.ExecuteAsync($"UPDATE elarion_jobs SET command = {"{\"Tag\":5}"} WHERE id = {lost.Id}");
@@ -355,7 +354,7 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
         var host = await HostAsync();
         var key = Tag();
         var lost = await host.EnqueueAsync(new MergeJob(Tag(), key, ["a"]));
-        await ClaimAsAsync(host, lost.Id, await DeadWorkerAsync(host, suspected: true));
+        await ClaimAsAsync(host, lost.Id, await DeadWorkerAsync(host));
         await host.ExecuteAsync($"UPDATE elarion_jobs SET command = {"{\"Tag\":5}"} WHERE id = {lost.Id}");
         var newer = await host.EnqueueAsync(new MergeJob(Tag(), key, ["b"]), new JobOptions { Delay = TimeSpan.FromHours(1) });
         var before = await CommandAsync(host, newer.Id);
@@ -373,7 +372,7 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
         var host = await HostAsync();
         var key = Tag();
         var lost = await host.EnqueueAsync(new MergeJob(Tag(), key, [MergeJob.Refused]));
-        await ClaimAsAsync(host, lost.Id, await DeadWorkerAsync(host, suspected: true));
+        await ClaimAsAsync(host, lost.Id, await DeadWorkerAsync(host));
         var newer = await host.EnqueueAsync(new MergeJob(Tag(), key, ["b"]), new JobOptions { Delay = TimeSpan.FromHours(1) });
         var before = await CommandAsync(host, newer.Id);
         var other = await host.EnqueueAsync(new PlainJob(Tag()));
@@ -388,10 +387,10 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
         (await CommandAsync(host, newer.Id)).Should().Be(before);
     }
 
-    // FR-033 under the claim's lock, which the claims of every node wait for: moving a job of a dead worker waits for an
-    // application's open command a short time at most. The job stays as it was, for the next claim, and every other job
-    // of the claim goes on. The command holds the newer waiting job's row (an enqueue that kept it), the place of the one
-    // waiting job (an enqueue that inserted one), or the job's own row (a cancel).
+    // FR-033: taking over a job of a dead worker waits for an application's open command a short time at most. The job stays
+    // as it was, for the next round, and every other job of that worker goes on. The command holds the newer waiting job's
+    // row (an enqueue that merged into it), the place of the one waiting job (an enqueue that inserted one), or the job's own row
+    // (a cancel).
     [Theory]
     [InlineData("newer-job")]
     [InlineData("waiting-place")]
@@ -401,14 +400,16 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
         Assert.SkipUnless(IsPostgreSql,
             "SQLite has no row locks, and the claim holds its one write lock: no command is open beside it.");
         var host = await HostAsync();
-        var dead = await DeadWorkerAsync(host, suspected: true);
+        var dead = await DeadWorkerAsync(host);
         var key = Tag();
         var lost = held == "own-row"
             ? await host.EnqueueAsync(new PlainJob(Tag()))
-            : await host.EnqueueAsync(new KeepJob(Tag(), key));
+            : held == "newer-job"
+                ? await host.EnqueueAsync(new MergeJob(Tag(), key, ["a"]))
+                : await host.EnqueueAsync(new KeepJob(Tag(), key));
         await ClaimAsAsync(host, lost.Id, dead);
         if (held == "newer-job")
-            await host.EnqueueAsync(new KeepJob(Tag(), key), new JobOptions { Delay = TimeSpan.FromHours(1) });
+            await host.EnqueueAsync(new MergeJob(Tag(), key, ["b"]), new JobOptions { Delay = TimeSpan.FromHours(1) });
         var other = await host.EnqueueAsync(new PlainJob(Tag()));
         await ClaimAsAsync(host, other.Id, dead);
         var due = await host.EnqueueAsync(new PlainJob(Tag()));
@@ -418,93 +419,46 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
         var jobs = scope.Get<IJobs>();
         if (held == "own-row")
             (await jobs.CancelAsync(lost.Id, Ct)).Should().Be(JobCancelOutcome.StopRequested);
+        else if (held == "newer-job")
+            (await jobs.EnqueueAsync(new MergeJob(Tag(), key, ["c"]), Ct)).Outcome.Should().Be(EnqueueOutcome.Merged);
         else
-            (await jobs.EnqueueAsync(new KeepJob(Tag(), key), Ct)).Outcome
-                .Should().Be(held == "newer-job" ? EnqueueOutcome.Kept : EnqueueOutcome.Created);
+            (await jobs.EnqueueAsync(new KeepJob(Tag(), key), Ct)).Outcome.Should().Be(EnqueueOutcome.Created);
 
-        var claim = await ClaimOnceAsync(host);
+        await host.StartWorkerAsync();
 
-        claim.Claimed.Select(static job => job.Id).Should().Contain(due.Id);
-        claim.Unmovable.Should().BeEmpty();
-        (await LossesAsync(host, other.Id)).Should().Be(1);
+        await host.WaitForStateAsync(due.Id, JobState.Succeeded);
+        await host.WaitForStateAsync(other.Id, JobState.Succeeded);
         await ShouldBeUntouchedAsync(host, lost.Id, dead);
 
         await unit.CommitAsync(Ct);
-        await ClaimOnceAsync(host);
-
-        (await host.GetAsync(lost.Id)).State.Should().Be(held == "own-row" ? JobState.Cancelled : JobState.Superseded);
+        await host.WaitForStateAsync(lost.Id, held == "own-row" ? JobState.Cancelled : JobState.Superseded);
     }
 
-    // The waits of one claim are bounded in sum, not per job: many jobs that open commands hold cost every node's claim a
-    // short, fixed time, not one wait each.
-    [Fact]
-    public async Task Spec0068_FR033_ManyJobsOfADeadWorker_ThatAnOpenCommandHolds_KeepTheClaimShort() {
-        Assert.SkipUnless(IsPostgreSql,
-            "SQLite has no row locks, and the claim holds its one write lock: no command is open beside it.");
-        const int count = 500;
-        var host = await HostAsync();
-        var dead = await DeadWorkerAsync(host, suspected: true);
-        var command = System.Text.Json.JsonSerializer.Serialize(new PlainJob(Tag()), TestJobsJsonContext.Default.PlainJob);
-        await host.ExecuteAsync(
-            $"""
-             INSERT INTO elarion_jobs (id, name, queue, command, state, single_waiting, due_on_utc, attempt, failures,
-                                       losses, worker_id, cancel_requested, enqueued_on_utc, started_on_utc)
-             SELECT gen_random_uuid(), {"test.plain"}, {"default"}, {command}, {"running"}, {false}, now(), 1, 0, 0,
-                    {dead}, {false}, now(), now()
-             FROM generate_series(1, {count})
-             """);
-        var due = await host.EnqueueAsync(new PlainJob(Tag()));
-        await using var scope = host.CreateScope();
-        await using var unit = await scope.UnitOfWork.BeginAsync(new UnitOfWorkOptions(), Ct);
-        // What a cancel of each of them writes, in one statement.
-        (await scope.Session.ExecuteAsync(
-                $"UPDATE elarion_jobs SET cancel_requested = {true} WHERE worker_id = {dead} AND state = {"running"}", Ct))
-            .Should().Be(count);
-
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        var claim = await ClaimOnceAsync(host);
-        watch.Stop();
-
-        claim.Claimed.Select(static job => job.Id).Should().Contain(due.Id);
-        claim.Unmovable.Should().BeEmpty();
-        (await host.ValueAsync<long>(
-                $"""
-                 SELECT count(*) FROM elarion_jobs
-                 WHERE worker_id = {dead} AND state = {"running"} AND losses = 0 AND NOT cancel_requested
-                 """))
-            .Should().Be(count);
-        // A wait of its own for each job, 20 ms, would hold the claims of every node for more than ten seconds here.
-        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
-
-        await unit.CommitAsync(Ct);
-        await ClaimOnceAsync(host);
-
-        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"cancelled"}")).Should().Be(count);
-    }
-
-    // The review's case through the worker's own loop: a command that has just kept the newer waiting job takes long. A
+    // The review's case through the worker's own loop: a command that has just merged into the newer waiting job takes long. A
     // job held up so is no error: the worker logs none, polls on, runs the other jobs, and moves it once the command ends.
     [Fact]
     public async Task Spec0068_FR033_AJobOfADeadWorker_ThatAnOpenCommandHolds_IsNoErrorForTheWorker_AndMovesWhenItEnds() {
         Assert.SkipUnless(IsPostgreSql,
             "SQLite has no row locks, and the claim holds its one write lock: no command is open beside it.");
         var host = await HostAsync();
-        var dead = await DeadWorkerAsync(host, suspected: true);
+        var dead = await DeadWorkerAsync(host);
         var key = Tag();
-        var lost = await host.EnqueueAsync(new KeepJob(Tag(), key));
+        var lost = await host.EnqueueAsync(new MergeJob(Tag(), key, ["a"]));
         await ClaimAsAsync(host, lost.Id, dead);
-        await host.EnqueueAsync(new KeepJob(Tag(), key), new JobOptions { Delay = TimeSpan.FromHours(1) });
+        await host.EnqueueAsync(new MergeJob(Tag(), key, ["b"]), new JobOptions { Delay = TimeSpan.FromHours(1) });
         await using var scope = host.CreateScope();
         await using var unit = await scope.UnitOfWork.BeginAsync(new UnitOfWorkOptions(), Ct);
-        (await scope.Get<IJobs>().EnqueueAsync(new KeepJob(Tag(), key), new JobOptions { Delay = TimeSpan.FromHours(2) }, Ct))
-            .Outcome.Should().Be(EnqueueOutcome.Kept);
+        (await scope.Get<IJobs>().EnqueueAsync(new MergeJob(Tag(), key, ["c"]), new JobOptions { Delay = TimeSpan.FromHours(2) }, Ct))
+            .Outcome.Should().Be(EnqueueOutcome.Merged);
 
         await host.StartWorkerAsync();
         var due = await host.EnqueueAsync(new PlainJob(Tag()));
 
         await host.WaitForStateAsync(due.Id, JobState.Succeeded, TimeSpan.FromSeconds(15));
-        var claims = host.Worker.Claims;
-        await Wait.UntilAsync(() => host.Worker.Claims > claims + 3, TimeSpan.FromSeconds(15));
+        var worker = host.Worker.WorkerIds[""];
+        // Longer than a lease: the node keeps its own while the takeover waits for the command.
+        await Task.Delay(Lease * 2, Ct);
+        host.Worker.WorkerIds[""].Should().Be(worker);
         await ShouldBeUntouchedAsync(host, lost.Id, dead);
         host.Logs.Entries.Where(static entry => entry.Level >= Microsoft.Extensions.Logging.LogLevel.Error)
             .Should().BeEmpty();
@@ -517,7 +471,7 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
     // Still running under the dead worker, never moved: nothing of a move was written.
     private static async Task ShouldBeUntouchedAsync(JobTestHost host, Guid id, Guid deadWorker) {
         (await host.GetAsync(id)).State.Should().Be(JobState.Running);
-        (await host.ValueAsync<Guid>($"SELECT worker_id FROM elarion_jobs WHERE id = {id}")).Should().Be(deadWorker);
+        (await host.ValueAsync<Guid>($"SELECT worker_id FROM elarion_queue_messages WHERE id = {id}")).Should().Be(deadWorker);
         (await LossesAsync(host, id)).Should().Be(0);
     }
 

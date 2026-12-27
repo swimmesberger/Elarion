@@ -47,14 +47,15 @@ for the SQL tier. That is not a burden in itself. The cost is the question every
 | In-process integration events | delivered after the commit | the same since 2026-12-17; dropped before (below) |
 | Rules on rows: `[ResourceFilter]`, `WhereAuthorized`, the point check from the same rule | built, with composition, an inverse and analyzers | nothing but the grants table, or an `IResourceAuthorizer` written by hand per type |
 | One transaction per item in a background job | `RunEachInTransactionAsync` | nothing |
-| Queue tables of the application | `Elarion.EntityFrameworkCore.LeasedWork` | nothing; durable jobs, in progress on a branch, cover most of the need |
+| Queue and log tables of the application | nothing any more | `Elarion.Queues` and `Elarion.Journals`, on both (**done**, [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)) |
 | Field-level change capture | from the change tracker | `IAuditScope.AddChange` by hand; decided, stays ([The SQL tier as the main path](sql-tier.md), 5.2) |
 | ASP.NET Core Identity | the Identity model | an EF Core context beside the session; stays (1.4) |
 
 **The first row was a defect, found while this page was written and fixed the same day**
 ([ADR-0223](decisions/0223-the-in-memory-integration-bus-takes-part-in-the-sql-session.md)). Only EF Core interceptors
 emptied the buffer of `Elarion.Messaging.InMemory`, so a host without a context lost every event its unit of work
-committed. The outbox is PostgreSQL only, so a SQLite host without EF Core had no integration event bus that delivered.
+committed. The outbox of that time was PostgreSQL only, so a SQLite host without EF Core had no integration event bus that
+delivered.
 The row stays because it shows the cost of two tiers: a feature was built on one of them, nothing failed to compile on
 the other, and no test covered it.
 
@@ -122,7 +123,7 @@ await db.QueryAsync<Contact>($"{Contact.Select} WHERE {access.Read(user)} ORDER 
   LINQ provider that the tier excludes on purpose.
 
 **One transaction per item** becomes a method of the session with the semantics `RunEachInTransactionAsync` has.
-**Leased work** gets no SQL version: durable jobs replace it, and the EF Core package is deprecated with them.
+**Leased work** gets no SQL version: queues replace it, and the EF Core package is removed.
 
 **Identity** stays on EF Core. A host that uses it has one small context beside the session. Stores of our own for
 ASP.NET Core Identity would be a large surface where a mistake is a security fault, for a gain only NativeAOT hosts
@@ -248,15 +249,17 @@ because it is referenced. Some defaults also ask whether a module uses the capab
 | Store | Registered when |
 |---|---|
 | Audit trail | a handler is `[Auditable]` and the database is PostgreSQL |
-| Outbox | the package is referenced and any SQL database is named, SQLite included, where its migration then refuses to run |
+| Jobs | the package is referenced and a SQL database is named |
 | Idempotency | the package is referenced and the database is PostgreSQL |
 | Actor snapshots, agent sessions | the same |
 | Role leases, resource grants, app passwords, WebDAV, Web Push, settings | the host calls `Add…` |
 
-Merged as they are, the outbox and idempotency would give every application two tables, a polling loop and purge
-workers it did not ask for. So the gate comes first: **a store registers when the application uses it.** The
-idempotency capability exists and its default does not read it. The outbox needs a new one, recorded for a type that
-publishes or consumes integration events, the way `ProtectedColumnUseGenerator` records a type that injects
+The outbox, which stood in this table when the page was written, is gone. `Elarion.Messaging.Journals` keeps the events in a journal and delivers them through a queue
+([ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)).
+
+Merged as it is, idempotency would give every application a table and a purge worker it did not ask for. So the gate comes first: **a store registers when the application uses it.** The
+idempotency capability exists and its default does not read it. The delivery of events needs a new one, recorded for a
+type that publishes or consumes integration events, the way `ProtectedColumnUseGenerator` records a type that injects
 `IColumnProtector`. With the gate, a host without a bus is also refused at start with a sentence that names the
 handler.
 
@@ -269,11 +272,12 @@ database brings.**
 
 | Move | Packages | Change |
 |---|---|---|
-| The outbox, idempotency, the audit trail, role leases and resource grants move into `Elarion.Sql.PostgreSql` | 5 → 0 | −5 |
+| Idempotency, the audit trail, role leases and resource grants move into `Elarion.Sql.PostgreSql` | 4 → 0 | −4 |
+| `Elarion.Messaging.Outbox` goes; `Elarion.Messaging.Journals` delivers the events on the journal and the queue (**done**, ADR-0275) | 1 → 1 | 0 |
 | Agent sessions, app passwords, WebDAV, Web Push and the settings store move into `Elarion.Agents`, `Elarion.AppPasswords`, `Elarion.WebDav`, `Elarion.WebPush`, `Elarion.Settings` | 10 → 5 | −5 |
 | `Elarion.EntityFrameworkCore` takes in the unit of work, migrations, change capture and row rules; all need EF Core and nothing more | 5 → 1 | −4 |
 | `Elarion.BulkOperations.PostgreSql` goes into `Elarion.EntityFrameworkCore.BulkOperations` ([ADR-0249](decisions/0249-the-bulk-verbs-use-ef-core-s-words-in-a-shape-of-their-own-in-one-package-that-stands-alone.md)) | 2 → 1 | −1 |
-| `Elarion.EntityFrameworkCore.LeasedWork` goes when jobs replace it | 1 → 0 | −1 |
+| `Elarion.EntityFrameworkCore.LeasedWork` goes, because queues replace it (**done**, ADR-0275) | 1 → 0 | −1 |
 | `Elarion.Scheduling.PostgreSql` goes and `Elarion.Jobs` comes, as the jobs branch plans | 1 → 1 | 0 |
 | **Total** | 87 → 71 | **−16** |
 
@@ -289,13 +293,13 @@ What stays apart, and why:
   application can use it.
 - Every `*.AspNetCore` package, however small: they carry the ASP.NET Core framework.
 
-Streams, table names, seams and namespaces do not change, so no database notices. All five stores of the first row
+Streams, table names, seams and namespaces do not change, so no database notices. All four stores of the first row
 refuse any other database today, so their place is the PostgreSQL package.
 
 Rejected:
 
 - **One package for everything.** It breaks ADR-0017.
-- **A neutral package for the five stores**, which both database packages reference, so that a store could move to
+- **A neutral package for the four stores**, which both database packages reference, so that a store could move to
   SQLite later. PostgreSQL applications would carry a package for the sake of SQLite (ADR-0226).
 - **A metapackage over today's packages.** It shortens the host's list and keeps every other cost.
 - **One migration stream for all stores.** ADR-0145 rejected it, and the gate makes that reason stronger: an
@@ -304,8 +308,8 @@ Rejected:
 
 ### 3.5 The timing
 
-Eight of the ten packages in the first two rows were added after 0.5.2 and have never been released (all but
-`Elarion.Messaging.Outbox` and `Elarion.Coordination.PostgreSql`). An application changes its references for the next
+Of the packages named in the first two rows and of the outbox, all but `Elarion.Messaging.Outbox` and
+`Elarion.Coordination.PostgreSql` were added after 0.5.2 and have never been released. An application changes its references for the next
 release in any case, because the EF Core store packages are gone. Merged before it, the change happens once. Merged
 after it, it happens twice.
 
@@ -333,8 +337,7 @@ For the author, with the answer this page would give:
   section 1 is a gap to close.
 - **Does the in-process bus drop EF Core?** Yes, if EF Core becomes a closed list, and then before the next release,
   with the other breaking changes.
-- **Is the package merge worth a breaking rename for `Elarion.Messaging.Outbox`, `Elarion.Coordination.PostgreSql` and
-  the EF Core packages?** Yes, if it lands before the next release. Otherwise only the gate.
+- **Is the package merge worth a breaking rename for `Elarion.Coordination.PostgreSql` and the EF Core packages?** Yes, if it lands before the next release. Otherwise only the gate.
 - **May a module lock another module's row?** Under step B it may not. If applications need it, the alternative is to
   grant `UPDATE` on one column kept for this: in the same test PostgreSQL then allowed `FOR UPDATE` and still refused
   an update of any other column.

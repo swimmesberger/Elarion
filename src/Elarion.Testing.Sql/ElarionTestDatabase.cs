@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Elarion.Journals;
 using Elarion.Migrations;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
@@ -127,6 +128,8 @@ public abstract class ElarionTestDatabase {
         }
 
         if (runner is not null) await runner.RunRepeatableStepsAsync(cancellationToken);
+        // The host remembers that the journals know its consumers, and their rows are gone.
+        services.GetService<IJournalTestSupport>()?.Forget();
     }
 
     /// <summary>

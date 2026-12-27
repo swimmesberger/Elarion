@@ -5,6 +5,7 @@ using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Jobs.Operations;
 using Elarion.Sql;
 using Elarion.Sql.Sqlite;
@@ -64,7 +65,7 @@ public abstract class JobQueueOperationsTests(IJobStoreFixture fixture) : JobSto
     public async Task Spec0082_FR014_AResumedQueue_StartsItsDueJobs_WithoutWaitingForAPoll() {
         // A poll a minute: only the resume's wake-up starts the job within the test's wait.
         var host = await OperatorHostAsync(running: true,
-            configure: static services => services.Configure<JobsOptions>(static options =>
+            configure: static services => services.Configure<QueuesOptions>(static options =>
                 options.PollingInterval = TimeSpan.FromMinutes(1)));
         await OkAsync(await CallAsync<PauseQueue, QueueInfo>(host, new PauseQueue { Name = Reports }));
         var polls = host.Worker.Polls;
@@ -122,9 +123,9 @@ public abstract class JobQueueOperationsTests(IJobStoreFixture fixture) : JobSto
     public async Task Spec0084_FR016_FR008_TheList_AnswersEachQueuesPriority_AndAQueueOnlyOtherQueuesDeclares() {
         var host = await OperatorHostAsync(configure: static services => {
             TestJobs.AddTiers(services);
-            services.Configure<JobsOptions>(static options => {
-                options.Queues[TierJob.Premium] = new JobQueueOptions { Priority = 10, PerNode = 3 };
-                options.Queues[BatchJob.Queue] = new JobQueueOptions { Priority = -2 };
+            services.Configure<QueuesOptions>(static options => {
+                options.ByName[TierJob.Premium] = new QueueOptions { Priority = 10, PerNode = 3 };
+                options.ByName[BatchJob.Queue] = new QueueOptions { Priority = -2 };
             });
         });
         await host.EnqueueAsync(new TierJob(Tag()), new JobOptions { Queue = TierJob.Premium });
@@ -145,8 +146,8 @@ public abstract class JobQueueOperationsTests(IJobStoreFixture fixture) : JobSto
     public async Task Spec0093_FR005_TheList_AnswersEachQueuesWeight_AsTheNodeIsConfigured() {
         var host = await OperatorHostAsync(configure: static services => {
             TestJobs.AddTiers(services);
-            services.Configure<JobsOptions>(static options =>
-                options.Queues[TierJob.Premium] = new JobQueueOptions { Weight = 8 });
+            services.Configure<QueuesOptions>(static options =>
+                options.ByName[TierJob.Premium] = new QueueOptions { Weight = 8 });
         });
 
         var list = await OkAsync(await CallAsync<ListQueues, QueueList>(host, new ListQueues()));
@@ -160,8 +161,8 @@ public abstract class JobQueueOperationsTests(IJobStoreFixture fixture) : JobSto
     public async Task Spec0084_FR008_APausedTier_HoldsItsJobs_AndTheOtherTierGoesOn_AndTheOtherWayRound() {
         var host = await OperatorHostAsync(running: true, configure: static services => {
             TestJobs.AddTiers(services);
-            services.Configure<JobsOptions>(static options =>
-                options.Queues[TierJob.Premium] = new JobQueueOptions { Priority = 10 });
+            services.Configure<QueuesOptions>(static options =>
+                options.ByName[TierJob.Premium] = new QueueOptions { Priority = 10 });
         });
 
         foreach (var (paused, going) in new[] { (TierJob.Premium, TierJob.Queue), (TierJob.Queue, TierJob.Premium) }) {
@@ -179,8 +180,8 @@ public abstract class JobQueueOperationsTests(IJobStoreFixture fixture) : JobSto
 
     [Fact]
     public async Task Spec0082_FR013_TheList_HoldsEachQueue_WithItsWaitingAndRunningJobs_ItsOldestOverdueJob_ItsLimitsAndItsPause() {
-        var host = await OperatorHostAsync(configure: static services => services.Configure<JobsOptions>(static options =>
-            options.Queues[Reports] = new JobQueueOptions { PerNode = 2, AcrossNodes = 3 }));
+        var host = await OperatorHostAsync(configure: static services => services.Configure<QueuesOptions>(static options =>
+            options.ByName[Reports] = new QueueOptions { PerNode = 2, AcrossNodes = 3 }));
         var future = new DateTimeOffset(DateTime.UtcNow.Year + 1, 1, 1, 0, 0, 0, TimeSpan.Zero);
         await StoreAsync(host, "default", "waiting", LongAgo, count: 3);
         await StoreAsync(host, "default", "waiting", future, count: 2);
@@ -225,7 +226,7 @@ public abstract class JobQueueOperationsTests(IJobStoreFixture fixture) : JobSto
         again.PausedAt.Should().BeNull("a queue that is not paused stays as it is");
         tooLong.Error.Code.Should().Be(JobsErrors.InvalidRequest);
         empty.Error.Code.Should().Be(JobsErrors.InvalidRequest);
-        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_job_queue_pauses")).Should().Be(0);
+        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_states WHERE paused_on_utc IS NOT NULL")).Should().Be(0);
     }
 
     [Fact]
@@ -239,7 +240,7 @@ public abstract class JobQueueOperationsTests(IJobStoreFixture fixture) : JobSto
         string? warning = null;
         await Wait.UntilAsync(() => (warning = host.Logs.Entries
             .Select(static entry => entry.Message)
-            .FirstOrDefault(static message => message.Contains("names this application does not know", StringComparison.Ordinal)))
+            .FirstOrDefault(static message => message.Contains("names this application has no handler of", StringComparison.Ordinal)))
             is not null);
 
         warning.Should().Contain("test.gone-running").And.NotContain("test.gone-paused");
@@ -290,7 +291,7 @@ public abstract class JobQueueOperationsTests(IJobStoreFixture fixture) : JobSto
 
         var inTenant = await CallAsync<PauseQueue, QueueInfo>(host, new PauseQueue { Name = Reports }, tenant: "acme");
         var resumeInTenant = await CallAsync<ResumeQueue, QueueInfo>(host, new ResumeQueue { Name = Reports }, tenant: "acme");
-        var unpaused = await host.ValueAsync<long>($"SELECT count(*) FROM elarion_job_queue_pauses");
+        var unpaused = await host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_states WHERE paused_on_utc IS NOT NULL");
         var bySystem = await OkAsync(await CallAsync<PauseQueue, QueueInfo>(host, new PauseQueue { Name = Reports },
             tenant: SystemCaller));
         var listedByAcme = await OkAsync(await CallAsync<ListQueues, QueueList>(host, new ListQueues(), tenant: "acme"));
@@ -352,20 +353,14 @@ public abstract class JobQueueOperationsTests(IJobStoreFixture fixture) : JobSto
     }
 
     // Stores jobs of a queue in a state as a node leaves them, each due when it was enqueued.
-    private static async Task StoreAsync(JobTestHost host, string queue, string state, DateTimeOffset due, int count,
+    private static Task StoreAsync(JobTestHost host, string queue, string state, DateTimeOffset due, int count,
         string name = "test.plain") {
         var command = JsonSerializer.Serialize(new PlainJob("stored"), TestJobsJsonContext.Default.PlainJob);
-        var attempt = state == "waiting" ? 0 : 1;
-        for (var index = 0; index < count; index++) {
-            var enqueued = due.AddSeconds(index);
-            await host.ExecuteAsync(
-                $"""
-                 INSERT INTO elarion_jobs (id, name, job_key, queue, command, state, single_waiting, due_on_utc, attempt,
-                     failures, losses, cancel_requested, enqueued_on_utc)
-                 VALUES ({Guid.CreateVersion7()}, {name}, NULL, {queue}, {command}, {state}, {false}, {enqueued}, {attempt},
-                     0, 0, {false}, {enqueued})
-                 """);
-        }
+        return StoredJobs.AddAsync(host, [
+            .. Enumerable.Range(0, count).Select(index => new StoredJob(Guid.CreateVersion7(), state, due.AddSeconds(index)) {
+                Name = name, Queue = queue, Command = command
+            })
+        ]);
     }
 }
 
@@ -407,7 +402,7 @@ public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) 
         var catalogPaused = await CallAsync<PauseQueue, QueueInfo>(host, null, new PauseQueue { Name = "default" });
         var acme = await EnqueueAsync(host, "acme");
         var globex = await EnqueueAsync(host, "globex");
-        var worker = host.Services.GetRequiredService<JobWorker>();
+        var worker = host.Services.GetRequiredService<QueueWorker>();
         await worker.StartAsync(Ct);
         try {
             await Wait.UntilAsync(async () => await StateAsync(host, "globex", globex) == JobState.Succeeded);
@@ -434,7 +429,7 @@ public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) 
     public async Task Spec0092_FR020_UnderAStorePerTenant_AHoldHoldsTheQueueOfItsOwnStoreOnly_AndTheTenantEndsIt() {
         var script = new JobScript { Default = static _ => Task.FromResult(Result.Success()) };
         script.On("busy", static call => Task.FromResult(call.Attempt == 1
-            ? Result.Failure(JobError.RetryAfter(TimeSpan.FromHours(1), "busy", holdQueue: true))
+            ? Result.Failure(AppError.RetryAfter(TimeSpan.FromHours(1), "busy", holdQueue: true))
             : Result.Success()));
         await using var host = TenantHost.Create(services => {
             services.AddElarionSqliteTenantStores(_catalog, _directory);
@@ -445,7 +440,7 @@ public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) 
         await host.MigrateAsync(Ct);
         await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
         await host.Stores.ProvisionAsync("globex", cancellationToken: Ct);
-        var worker = host.Services.GetRequiredService<JobWorker>();
+        var worker = host.Services.GetRequiredService<QueueWorker>();
         await worker.StartAsync(Ct);
         try {
             await using (var scope = host.Enter("acme"))
@@ -516,6 +511,6 @@ public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) 
     private static async Task<long> PausesAsync(TenantHost host, string tenant) {
         await using var scope = host.Enter(tenant);
         return await scope.ServiceProvider.GetRequiredService<ISqlSession>()
-            .QueryValueAsync<long>($"SELECT count(*) FROM elarion_job_queue_pauses", Ct);
+            .QueryValueAsync<long>($"SELECT count(*) FROM elarion_queue_states WHERE paused_on_utc IS NOT NULL", Ct);
     }
 }

@@ -11,7 +11,7 @@ namespace Elarion.DurableObjects;
 /// <remarks>
 /// <para>
 /// <b>Traces.</b> Every call is a span, <c>durable object {name}</c>, under the caller's, with the object's name, the
-/// method and an outcome; an alarm's call is under the attempt of its job. Never the key, the state or an argument.
+/// method and an outcome; an alarm's call is under the attempt of its message. Never the key, the state or an argument.
 /// </para>
 /// <para>
 /// <b>Metrics.</b> <see cref="WaitDuration"/> records how long a call that locks its object waited for it, in memory and

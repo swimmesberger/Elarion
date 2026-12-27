@@ -40,6 +40,15 @@ public sealed class HandlerRegistrationGeneratorCacheTests {
                     ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("fields")));
             }
 
+            // A queue's batch keeps the queue in the cached handler model.
+            [Elarion.Abstractions.Queues.Queue("app.pings")]
+            public sealed record PingMessage(int Id);
+
+            public sealed class PingConsumer : IHandler<Elarion.Abstractions.Queues.Batch<PingMessage>, Result<PingResponse>> {
+                public ValueTask<Result<PingResponse>> HandleAsync(Elarion.Abstractions.Queues.Batch<PingMessage> batch, CancellationToken ct) =>
+                    ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("queue")));
+            }
+
             public interface IPricingService { }
 
             // A [Service] with a declared scope keeps the ServiceScopeFacts provider (ELSG011/012 input,

@@ -60,6 +60,7 @@ internal sealed class PostgreSqlHints : ISqlHints, IAsyncDisposable, IDisposable
     private Task _sending = Task.CompletedTask;
     private bool _sendRunning;
     private long _statements;
+    private long _sent;
 
     private readonly List<Subscription> _subscriptions = [];
     private HashSet<string> _listened = new(StringComparer.Ordinal);
@@ -84,6 +85,9 @@ internal sealed class PostgreSqlHints : ISqlHints, IAsyncDisposable, IDisposable
 
     /// <summary>How many statements sent hints, for the tests that count them.</summary>
     internal long Statements => Interlocked.Read(ref _statements);
+
+    /// <summary>How many hints were asked to be sent, for the tests that count them.</summary>
+    internal long Sent => Interlocked.Read(ref _sent);
 
     /// <summary>The server process of the listening connection, 0 while there is none: a test cuts it off by it.</summary>
     internal int ListenerProcessId {
@@ -110,6 +114,7 @@ internal sealed class PostgreSqlHints : ISqlHints, IAsyncDisposable, IDisposable
             if (_disposed) return;
 
             _pending.Add((channel, name));
+            _sent++;
             if (_sendRunning) return;
 
             _sendRunning = true;

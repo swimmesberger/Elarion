@@ -15,7 +15,7 @@ namespace Billing.Application.Modules.Invoicing.Workflows;
 /// <b>Why a workflow.</b> The process waits for a person (the client paying) and for deadlines, for days. As jobs it
 /// would be a status column, a deadline job to move or cancel on every payment, and a handler that checks both; here it
 /// is one method, and an operator sees each run with its steps and what it waits for (<c>workflows.runs.get</c>). A run
-/// that waits holds nothing: it is a job that is due when its wait times out or the signal arrives.
+/// that waits holds nothing: it is a row, and a message that is due when its wait times out or the signal arrives.
 /// </para>
 /// <para>
 /// <b>Why not the durable object.</b> <see cref="Objects.ClientDunning"/> holds the rule across a client's invoices at

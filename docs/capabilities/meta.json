@@ -13,6 +13,8 @@
     "caching",
     "resilience",
     "feature-flags",
+    "queues",
+    "journals",
     "jobs",
     "schedules-and-timers",
     "operating-jobs",

@@ -25,18 +25,18 @@ public sealed class DunningWorkflowTests(BillingHostOnATestClock host) : IClassF
         host.SkipWhenUnavailable();
         var invoice = await FlagAnOverdueInvoiceAsync("I-000001");
 
-        await host.Jobs.RunDueAsync(Ct);
+        await host.Workflows.RunDueAsync(Ct);
         RemindersOf("I-000001").Should().Equal(1);
         (await RunAsync(invoice)).State.Should().Be(WorkflowRunState.Running);
 
-        await host.Jobs.AdvanceAsync(InvoiceDunning.FirstWait - TimeSpan.FromMinutes(1), Ct);
+        await host.Workflows.AdvanceAsync(InvoiceDunning.FirstWait - TimeSpan.FromMinutes(1), Ct);
         RemindersOf("I-000001").Should().Equal([1], "the first wait has not ended");
 
-        await host.Jobs.AdvanceAsync(TimeSpan.FromMinutes(1), Ct);
+        await host.Workflows.AdvanceAsync(TimeSpan.FromMinutes(1), Ct);
         RemindersOf("I-000001").Should().Equal(1, 2);
         host.Agency.HandOvers.Should().NotContain(c => c.InvoiceId == invoice);
 
-        await host.Jobs.AdvanceAsync(InvoiceDunning.SecondWait, Ct);
+        await host.Workflows.AdvanceAsync(InvoiceDunning.SecondWait, Ct);
         var run = await RunAsync(invoice);
         run.State.Should().Be(WorkflowRunState.Succeeded);
         run.Steps.Select(static s => s.Name).Should().Equal(
@@ -49,17 +49,17 @@ public sealed class DunningWorkflowTests(BillingHostOnATestClock host) : IClassF
     public async Task APayment_EndsTheRunAtItsWait_AndNothingMoreIsSent() {
         host.SkipWhenUnavailable();
         var invoice = await FlagAnOverdueInvoiceAsync("I-000002");
-        await host.Jobs.RunDueAsync(Ct);
+        await host.Workflows.RunDueAsync(Ct);
         RemindersOf("I-000002").Should().Equal(1);
 
         var paid = await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IHandlerSender>()
             .SendAsync<RecordPayment.Command, RecordPayment.Response>(new RecordPayment.Command(invoice), ct).AsTask(),
             BillingHost.Admin, Ct);
-        await host.Jobs.RunDueAsync(Ct);
+        await host.Workflows.RunDueAsync(Ct);
 
         paid.IsSuccess.Should().BeTrue();
         (await RunAsync(invoice)).State.Should().Be(WorkflowRunState.Succeeded);
-        await host.Jobs.AdvanceAsync(InvoiceDunning.FirstWait + InvoiceDunning.SecondWait, Ct);
+        await host.Workflows.AdvanceAsync(InvoiceDunning.FirstWait + InvoiceDunning.SecondWait, Ct);
         RemindersOf("I-000002").Should().Equal([1], "the run ended with the payment");
         host.Agency.HandOvers.Should().NotContain(c => c.InvoiceId == invoice);
         (await StatusAsync(invoice)).Should().Be(InvoiceStatus.Paid);

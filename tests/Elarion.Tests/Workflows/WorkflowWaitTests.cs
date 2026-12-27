@@ -55,9 +55,7 @@ public abstract class WorkflowWaitTests(IJobStoreFixture fixture) : JobStoreTest
 
         (await DrainAsync(host)).Should().ContainSingle().Which.Error.Should().BeNull();
 
-        var waiting = await host.GetAsync(start.RunId);
-        waiting.State.Should().Be(JobState.Waiting);
-        waiting.DueAt.Should().Be(Start.AddDays(3), "the run is due by itself at the wait's timeout");
+        (await host.DueAtAsync(start.RunId)).Should().Be(Start.AddDays(3), "the run is due by itself at the wait's timeout");
         var wait = (await GetAsync(host, start.RunId))!.Steps.Should().ContainSingle().Subject;
         wait.Name.Should().Be("@signal:approval#1");
         wait.State.Should().Be(WorkflowStepState.Waiting);
@@ -67,7 +65,7 @@ public abstract class WorkflowWaitTests(IJobStoreFixture fixture) : JobStoreTest
         Clock.Advance(TimeSpan.FromDays(1));
         (await SignalAsync(host, "stack:1", new Approval(true, "ops"))).Should().Be(WorkflowSignalOutcome.Accepted);
 
-        (await host.GetAsync(start.RunId)).DueAt.Should().Be(Clock.GetUtcNow(), "the signal made the run due as it committed");
+        (await host.DueAtAsync(start.RunId)).Should().Be(Clock.GetUtcNow(), "the signal made the run due as it committed");
         (await DrainAsync(host)).Should().ContainSingle().Which.Error.Should().BeNull();
         var run = await GetAsync(host, start.RunId);
         run!.State.Should().Be(WorkflowRunState.Succeeded);
@@ -126,7 +124,7 @@ public abstract class WorkflowWaitTests(IJobStoreFixture fixture) : JobStoreTest
         (await SignalAsync(host, "kept:1", new Approval(true, "second"))).Should().Be(WorkflowSignalOutcome.Accepted);
         (await DrainAsync(host)).Should().ContainSingle("the signal woke the run, whose delay had not passed")
             .Which.Error.Should().BeNull();
-        (await host.GetAsync(start.RunId)).DueAt.Should().Be(Start.AddHours(1), "the run waits for its delay again");
+        (await host.DueAtAsync(start.RunId)).Should().Be(Start.AddHours(1), "the run waits for its delay again");
         (await SignalRowsAsync(host)).Should().Be(2, "the run keeps both signals");
 
         Clock.Advance(TimeSpan.FromHours(1));
@@ -157,7 +155,7 @@ public abstract class WorkflowWaitTests(IJobStoreFixture fixture) : JobStoreTest
         }
 
         (await SignalRowsAsync(host)).Should().Be(0, "the signal rolled back with the caller's transaction");
-        (await host.GetAsync(start.RunId)).DueAt.Should().Be(Start.AddDays(3), "the wake-up rolled back too");
+        (await host.DueAtAsync(start.RunId)).Should().Be(Start.AddDays(3), "the wake-up rolled back too");
         (await DrainAsync(host)).Should().BeEmpty();
 
         await using (var scope = host.CreateScope()) {
@@ -173,14 +171,15 @@ public abstract class WorkflowWaitTests(IJobStoreFixture fixture) : JobStoreTest
 
     [Fact]
     public async Task Spec0083_FR020_ASignalThatCommitsBetweenTheAdvancesLastLookAndItsEnd_IsNotLost() {
+        Assert.SkipUnless(IsPostgreSql, "SQLite has one writer: another cannot commit once the end's transaction is open.");
         var host = await WorkflowHostAsync();
         var tag = Tag();
         WorkflowScripts.On(tag, ApprovedOrNot);
         var start = await StartAsync(host, tag, "race:1");
-        var value = Json(host, new Approval(true, "racer"));
-        var race = new SignalBeforeTheEnd(start.RunId, value);
+        var race = new BeforeTheNextLock(start.RunId, "@signal:approval#1",
+            () => Task.Run(() => SignalAsync(host, "race:1", new Approval(true, "racer"))).GetAwaiter().GetResult());
 
-        IReadOnlyList<JobAttemptReport> reports;
+        IReadOnlyList<DrainReport> reports;
         using (SqlCommandListeners.Add(race))
             reports = await DrainAsync(host);
 
@@ -200,21 +199,22 @@ public abstract class WorkflowWaitTests(IJobStoreFixture fixture) : JobStoreTest
         var tag = Tag();
         WorkflowScripts.On(tag, ApprovedOrNot);
         var start = await StartAsync(host, tag, "held:1");
-        using var gate = new PauseBeforeTheEnd(start.RunId);
+        using var release = new ManualResetEventSlim();
+        var gate = new BeforeTheNextLock(start.RunId, "@signal:approval#1", () => release.Wait(Wait.Default));
 
         using (SqlCommandListeners.Add(gate)) {
             var drain = Task.Run(() => DrainAsync(host), Ct);
-            await Wait.UntilAsync(() => gate.Reached, null, () => "the advance did not reach its end");
+            await Wait.UntilAsync(() => gate.Fired, null, () => "the advance did not reach its end");
 
             await using var scope = host.CreateScope();
             await using var work = await scope.UnitOfWork.BeginAsync(default, Ct);
             (await scope.Get<IWorkflows>().SignalAsync(ScriptedWorkflow.Approval, "held:1", new Approval(true, "holder"), Ct))
                 .Should().Be(WorkflowSignalOutcome.Accepted, "the run is open; it is advancing");
-            gate.Release();
+            release.Set();
             await Wait.UntilAsync(async () => await host.ValueAsync<long>(
                     $"""
                      SELECT count(*) FROM pg_stat_activity
-                     WHERE wait_event_type = {"Lock"} AND query LIKE {"SELECT id FROM elarion_jobs WHERE id =%"}
+                     WHERE wait_event_type = {"Lock"} AND query LIKE {BeforeTheNextLock.Statement + "%"}
                      """) > 0,
                 null, () => "the advance's end did not wait for the sender's lock on the run");
             await work.CommitAsync(Ct);
@@ -298,7 +298,7 @@ public abstract class WorkflowWaitTests(IJobStoreFixture fixture) : JobStoreTest
         });
         var start = await StartAsync(host, tag, "night:1");
         await DrainAsync(host);
-        (await host.GetAsync(start.RunId)).DueAt.Should().Be(eight);
+        (await host.DueAtAsync(start.RunId)).Should().Be(eight);
 
         // Every node restarted: a node with nothing in memory, on the same database and clock.
         var restarted = Peer(host, services => {
@@ -357,7 +357,7 @@ public abstract class WorkflowWaitTests(IJobStoreFixture fixture) : JobStoreTest
         (await SignalAsync(host, "replay:1", new Approval(true))).Should().Be(WorkflowSignalOutcome.Accepted);
         (await DrainAsync(host)).Should().ContainSingle().Which.Error.Should().BeNull();
 
-        (await host.GetAsync(start.RunId)).DueAt.Should().Be(Start.AddHours(1), "not an hour after the replay");
+        (await host.DueAtAsync(start.RunId)).Should().Be(Start.AddHours(1), "not an hour after the replay");
         (await GetAsync(host, start.RunId))!.Steps.Should().ContainSingle().Which.Until.Should().Be(Start.AddHours(1));
         Steps.CallsOf(tag).Should().BeEmpty();
 
@@ -388,11 +388,8 @@ public abstract class WorkflowWaitTests(IJobStoreFixture fixture) : JobStoreTest
 
         (await DrainAsync(host)).Should().ContainSingle().Which.Error.Should().BeNull();
 
-        var waiting = await host.GetAsync(start.RunId);
-        waiting.State.Should().Be(JobState.Waiting);
-        waiting.DueAt.Should().Be(Start.AddDays(1));
-        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"running"}"))
-            .Should().Be(0, "no advance is in progress while the run waits");
+        (await host.DueAtAsync(start.RunId)).Should().Be(Start.AddDays(1));
+        (await host.IsAdvancingAsync(start.RunId)).Should().BeFalse("no advance is in progress while the run waits");
         for (var i = 0; i < 10 && canary!.IsAlive; i++) {
             GC.Collect();
             GC.WaitForPendingFinalizers();
@@ -492,91 +489,11 @@ public abstract class WorkflowWaitTests(IJobStoreFixture fixture) : JobStoreTest
         return await scope.Get<IWorkflows>().GetAsync(runId, Ct);
     }
 
-    private static async Task<IReadOnlyList<JobAttemptReport>> DrainAsync(JobTestHost host) {
-        return await host.Services.GetRequiredService<IJobTestSupport>()
-            .RunDueAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+    private static async Task<IReadOnlyList<DrainReport>> DrainAsync(JobTestHost host) {
+        return await host.DrainDueAsync();
     }
 
     private static Task<long> SignalRowsAsync(JobTestHost host) {
         return host.ValueAsync<long>($"SELECT count(*) FROM elarion_workflow_signals");
-    }
-
-    // A signal's value as the store keeps it, with the host's metadata.
-    private static string Json(JobTestHost host, Approval value) {
-        var json = host.Services.GetRequiredService<IElarionJsonSerialization>();
-        return JsonSerializer.Serialize(value, json.GetTypeInfo<Approval>());
-    }
-
-    private static bool Names(DbCommand command, Guid id) {
-        var text = id.ToString();
-        foreach (DbParameter parameter in command.Parameters)
-            if (parameter.Value is Guid guid ? guid == id
-                : string.Equals(parameter.Value?.ToString(), text, StringComparison.OrdinalIgnoreCase))
-                return true;
-
-        return false;
-    }
-
-    // The statement that begins the end of an advance that waits for a signal: the lock of the run's own row.
-    private static bool IsTheEndsLock(DbCommand command, Guid runId) {
-        return command.CommandText.StartsWith("SELECT id FROM elarion_jobs WHERE id =", StringComparison.Ordinal)
-               && Names(command, runId);
-    }
-
-    // Writes a signal in the end's own transaction, just before the end locks the run: as a signal that committed after
-    // the advance found none and before the end was written. Its wake-up found the run still running.
-    private sealed class SignalBeforeTheEnd(Guid runId, string value) : ISqlCommandListener {
-        private int _fired;
-
-        public bool Fired => Volatile.Read(ref _fired) == 1;
-
-        public void OnCommand(DbCommand command) {
-            try {
-                if (!IsTheEndsLock(command, runId) || Interlocked.Exchange(ref _fired, 1) == 1) return;
-
-                using var signal = command.Connection!.CreateCommand();
-                signal.Transaction = command.Transaction;
-                signal.CommandText =
-                    """
-                    INSERT INTO elarion_workflow_signals (run_id, name, value, sent_on_utc)
-                    SELECT id, 'approval', @value, enqueued_on_utc FROM elarion_jobs WHERE id = @id
-                    """;
-                var id = signal.CreateParameter();
-                id.ParameterName = "id";
-                id.Value = command.Parameters[0].Value;
-                signal.Parameters.Add(id);
-                var json = signal.CreateParameter();
-                json.ParameterName = "value";
-                json.Value = value;
-                signal.Parameters.Add(json);
-                signal.ExecuteNonQuery();
-            }
-            catch {
-                // A listener of every command of the process never throws into another test's statement.
-            }
-        }
-    }
-
-    // Holds the end of an advance just before it locks the run, until the test releases it.
-    private sealed class PauseBeforeTheEnd(Guid runId) : ISqlCommandListener, IDisposable {
-        private readonly ManualResetEventSlim _release = new();
-        private int _reached;
-
-        public bool Reached => Volatile.Read(ref _reached) == 1;
-
-        public void OnCommand(DbCommand command) {
-            if (!IsTheEndsLock(command, runId) || Interlocked.Exchange(ref _reached, 1) == 1) return;
-
-            _release.Wait(Wait.Default);
-        }
-
-        public void Release() {
-            _release.Set();
-        }
-
-        public void Dispose() {
-            _release.Set();
-            _release.Dispose();
-        }
     }
 }

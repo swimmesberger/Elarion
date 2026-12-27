@@ -11,9 +11,9 @@ namespace Elarion.Abstractions.Pipeline;
 /// Every command runs in a transaction without a declaration (the transaction stage, ADR-0146), at the provider's
 /// default isolation level (<c>READ COMMITTED</c> on PostgreSQL), with the host's lock timeout and, after a
 /// serialization failure or a deadlock, up to two more runs. The attribute changes what it names and leaves the rest
-/// at the host's defaults. It also applies to the unit of work of an <c>[Idempotent]</c> command and of an inboxed
-/// integration-event consumer, whose idempotency stage owns the transaction; there the lock timeout is the claim's own
-/// (<c>ELTX003</c>).
+/// at the host's defaults. It also applies to the unit of work of an <c>[Idempotent]</c> command, whose idempotency stage
+/// owns the transaction; there the lock timeout is the claim's own (<c>ELTX003</c>). On an integration-event consumer it
+/// applies as on a command where the job store delivers the event, and as under idempotency where the inbox does.
 /// </para>
 /// <para>
 /// A nested handler joins the outer transaction with a savepoint: it cannot change the level (a different one throws)

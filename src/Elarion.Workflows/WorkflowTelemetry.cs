@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
-using Elarion.Jobs;
 
 namespace Elarion.Workflows;
 
@@ -11,12 +10,11 @@ namespace Elarion.Workflows;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Traces.</b> A run keeps the trace context of its start with its job, as every job keeps its enqueuer's, and each
-/// advance is an attempt of that job, whose span (<see cref="JobTelemetry"/>) is a child of the start's context, not a
-/// link to it. The advance's span, <c>workflow {name}</c>, is a child of that attempt; so every advance of a run, before
-/// and after a wait of a week, is in the trace of the start. Under it each step that does work in the advance is a span:
+/// <b>Traces.</b> A run keeps the trace context of its start. The span of an advance, <c>workflow {name}</c>, is a child of
+/// it, so every advance of a run, before and after a wait of a week, is in the trace of the start; a link names the
+/// queue's span of the message that made the run go on, which is in the trace of whoever sent it. Under it each step that does work in the advance is a span:
 /// <c>workflow step</c> for a step whose handler runs in the advance, <c>workflow job</c> for the enqueue of a step that runs
-/// as a job and for the reading of its answer, <c>workflow wait</c>, <c>workflow delay</c> and <c>workflow undo</c>. A step
+/// as a job and for the recording of its answer, <c>workflow wait</c>, <c>workflow delay</c> and <c>workflow undo</c>. A step
 /// that a replay answers from its record does nothing and has no span. A step's job is enqueued under the step's span, so
 /// its attempt joins the trace too. Spans carry the workflow's name, the run's id, the step's name and place, and an
 /// outcome; never the run's key, its input, a request, an answer or an error's details beyond the error's message.
@@ -24,7 +22,7 @@ namespace Elarion.Workflows;
 /// <para>
 /// <b>Metrics.</b> Their tags are bounded: the workflow's current name, a step's kind and an outcome; never the key, the
 /// step's name, the tenant or the id. <see cref="Started"/> counts a start once it committed; <see cref="Ended"/> counts
-/// the end of the run's job once it committed, wherever it was written (the job store tells it); <see cref="Stalled"/> a
+/// the end of a run once it committed; <see cref="Stalled"/> a
 /// run that stalled for a reason it had not stalled for. <see cref="Advances"/> and <see cref="Steps"/> count what the
 /// advances did. Without a listener nothing of the instrumentation runs or allocates.
 /// </para>
@@ -118,18 +116,23 @@ public static class WorkflowTelemetry {
     internal const string UndoKind = "undo";
 
     /// <summary>
-    /// Starts an advance's span under the current activity, the attempt of the run's job, or <see langword="null"/> when
-    /// nobody records this source.
+    /// Starts an advance's span in the trace of the run's start, linked to the current activity, the queue's call, or
+    /// <see langword="null"/> when nobody records this source.
     /// </summary>
-    internal static Activity? StartAdvance(string workflow, Guid runId, int attempt) {
+    internal static Activity? StartAdvance(string workflow, Guid runId, int advance, string? traceParent) {
         if (!Source.HasListeners()) return null;
 
-        var activity = Source.StartActivity($"workflow {workflow}", ActivityKind.Internal);
+        // The first advance is in the start's trace already, under the queue's call.
+        var call = Activity.Current;
+        var activity = ActivityContext.TryParse(traceParent, null, true, out var start) && call?.TraceId != start.TraceId
+            ? Source.StartActivity($"workflow {workflow}", ActivityKind.Internal, start,
+                links: call is null ? null : [new ActivityLink(call.Context)])
+            : Source.StartActivity($"workflow {workflow}", ActivityKind.Internal);
         if (activity is null) return null;
 
         activity.SetTag(NameTag, workflow);
         activity.SetTag(RunIdTag, runId);
-        activity.SetTag("elarion.workflow.advance", attempt);
+        activity.SetTag("elarion.workflow.advance", advance);
         return activity;
     }
 
@@ -180,17 +183,9 @@ public static class WorkflowTelemetry {
         if (Stalled.Enabled) Stalled.Add(1, new TagList { { NameTag, workflow } });
     }
 
-    /// <summary>Records the end of a run that committed, with the outcome of its job's end.</summary>
-    internal static void RecordEnded(string workflow, string jobOutcome) {
-        if (!Ended.Enabled) return;
-
-        // A run's state is its job's: interrupted and superseded are failed runs (spec 0083, plan, pull request 1).
-        var outcome = jobOutcome switch {
-            JobTelemetry.Succeeded => Succeeded,
-            JobTelemetry.Cancelled => Cancelled,
-            _ => Failed
-        };
-        Ended.Add(1, new TagList { { NameTag, workflow }, { OutcomeTag, outcome } });
+    /// <summary>Records the end of a run that committed.</summary>
+    internal static void RecordEnded(string workflow, string outcome) {
+        if (Ended.Enabled) Ended.Add(1, new TagList { { NameTag, workflow }, { OutcomeTag, outcome } });
     }
 
     private static string SpanName(string kind) {

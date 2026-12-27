@@ -9,7 +9,7 @@ namespace Elarion.Jobs;
 /// <remarks>
 /// <para>
 /// The interval counts from the last write that was tried, not the last that went through: a write the store could not
-/// make (the run's own transaction holds the row, see <see cref="SqlJobRun"/>) is tried again an interval later, never at
+/// make (the run's own transaction holds the row, see <see cref="JobRunStore"/>) is tried again an interval later, never at
 /// every report. A report inside the interval is kept as the latest and written by a timer when the interval has passed,
 /// so a report followed by a long silent step is seen; the timer runs on the application's clock, which a test moves.
 /// </para>
@@ -76,7 +76,8 @@ internal sealed class JobProgressReporter : IDisposable {
             if (_closed) return;
 
             var now = _time.GetUtcNow();
-            _latest = new JobProgressValue(percent, text, now);
+            // As exact as PostgreSQL stores it, so the event of the report and what is read back later carry the same time.
+            _latest = new JobProgressValue(percent, text, now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond)));
             number = ++_reported;
             if (_writing || (_lastTry is { } last && now - last < _interval)) {
                 ScheduleLocked(now);

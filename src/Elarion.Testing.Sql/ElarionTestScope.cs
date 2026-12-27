@@ -15,8 +15,8 @@ namespace Elarion.Testing.Sql;
 /// </summary>
 /// <remarks>
 /// Only what runs in this scope is inside the transaction. An HTTP request, a background service and a handler sent
-/// from another scope each open a connection of their own and do not see these writes, and an outbox message the
-/// handlers wrote is never delivered; a test of such code commits and empties the tables instead
+/// from another scope each open a connection of their own and do not see these writes, and a job the
+/// handlers enqueued, the delivery of an event they published included, never runs; a test of such code commits and empties the tables instead
 /// (<see cref="ElarionTestFixture.ResetAsync"/>). A handler that declares an isolation level other than the provider's
 /// default cannot join the transaction and is refused.
 /// </remarks>
@@ -39,6 +39,25 @@ public sealed class ElarionTestScope : IAsyncDisposable {
     /// <see cref="ElarionTestFixture.Jobs"/>'s, after the test committed.
     /// </summary>
     public ElarionTestScopeJobs Jobs => new(Services);
+
+    /// <summary>
+    /// The messages of queues the scope's session sees: those its transaction sent, which roll back with it, and those that
+    /// committed (spec 0126, FR-029). Running them is <see cref="ElarionTestFixture.Queues"/>'s, after the test committed.
+    /// </summary>
+    public ElarionTestScopeQueues Queues => new(Services);
+
+    /// <summary>
+    /// The entries of journals the scope's session sees: those its transaction appended, which roll back with it, and those
+    /// that committed (spec 0113, FR-030). Running their consumers is <see cref="ElarionTestFixture.Journals"/>'s, after the
+    /// test committed.
+    /// </summary>
+    public ElarionTestScopeJournals Journals => new(Services);
+
+    /// <summary>
+    /// The integration events the scope's session sees: those its transaction published, which roll back with it, and those
+    /// that committed (spec 0127, FR-012). Delivering them is <see cref="ElarionTestFixture.Events"/>'s, after the test committed.
+    /// </summary>
+    public ElarionTestScopeEvents Events => new(Services);
 
     /// <summary>Resolves a required service from <see cref="Services"/>.</summary>
     /// <typeparam name="T">The service type.</typeparam>

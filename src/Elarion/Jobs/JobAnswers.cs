@@ -7,14 +7,14 @@ using Elarion.Abstractions.Results;
 namespace Elarion.Jobs;
 
 /// <summary>
-/// The answer of a job that runs as a workflow step (spec 0083, FR-012): the success value of its handler, kept on the
-/// job's row for the run that waits for it. Called by the code the generator emits for a <c>[Job]</c> handler; an
+/// The answer of a job that runs as a workflow step (spec 0083, FR-012): the success value of its handler, told
+/// to the run that waits for it. Called by the code the generator emits for a <c>[Job]</c> handler; an
 /// application does not call it.
 /// </summary>
 /// <remarks>
-/// A job of a handler that runs in the command transaction keeps its answer in the update that marks it done
-/// (<see cref="Pipeline.JobCompletionDecorator{TRequest,TResponse}"/>); a <c>[NoTransaction]</c> job's generated
-/// dispatch hands the response over with <see cref="Answered{TResponse}"/>, and the worker writes it with the job's end.
+/// The step that ends a message in the command transaction hands the response over
+/// (<see cref="Pipeline.MessageCompletionDecorator{TRequest,TResponse}"/>); a <c>[NoTransaction]</c> job's generated
+/// dispatch does with <see cref="Answered{TResponse}"/>. The end of the job then tells it to the run that waits.
 /// Outside a job that is a step, both cost one check.
 /// </remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]

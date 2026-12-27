@@ -57,7 +57,15 @@ function JobDetails({details}: { readonly details: Details }) {
         <Fact label="jobs.detail.name">{job.name}</Fact>
         <Fact label="jobs.detail.key">{job.key ?? labels.t("jobs.none")}</Fact>
         <Fact label="jobs.detail.queue">{job.queue}</Fact>
-        <Fact label="jobs.detail.state"><StateBadge job={job}/></Fact>
+        {job.role !== null && job.role !== undefined && <Fact label="jobs.detail.role">{job.role}</Fact>}
+        <Fact label="jobs.detail.state">
+          <div className="flex flex-col items-start gap-1">
+            <StateBadge job={job}/>
+            {(job.blocked || job.holdsKey) && (
+              <span className="text-muted-foreground">{labels.t(job.blocked ? "jobs.detail.blocked" : "jobs.detail.holdsKey")}</span>
+            )}
+          </div>
+        </Fact>
         <Fact label="jobs.detail.attempts">{labels.formatNumber(job.attempts)}</Fact>
         <Fact label="jobs.detail.enqueuedAt"><JobTime value={job.enqueuedAt}/></Fact>
         <Fact label="jobs.detail.dueAt"><JobTime value={job.dueAt}/></Fact>

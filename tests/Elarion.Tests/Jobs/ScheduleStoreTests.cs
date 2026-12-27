@@ -73,13 +73,13 @@ public abstract class ScheduleStoreTests(IJobStoreFixture fixture) : JobStoreTes
         await Wait.UntilAsync(() => host.Worker.Polls > polls + 20);
 
         // The first poll read the rows, and the claim that created the row left this node's copy current.
-        host.Worker.ScheduleReads.Should().Be(1, "a poll in which no time is due by the node's copy sends no statement");
+        host.Upkeep.ScheduleReads.Should().Be(1, "a poll in which no time is due by the node's copy sends no statement");
 
         _clock.SetUtcNow(new DateTimeOffset(2026, 6, 1, 10, 30, 0, TimeSpan.Zero));
         await Wait.UntilAsync(async () => await host.CountBusinessRowsAsync(ScheduledJob.Scheduled) == 1);
         polls = host.Worker.Polls;
         await Wait.UntilAsync(() => host.Worker.Polls > polls + 20);
-        host.Worker.ScheduleReads.Should().Be(2, "the time that came due was read once, and handled in the claim");
+        host.Upkeep.ScheduleReads.Should().Be(2, "the time that came due was read once, and handled in the claim");
     }
 
     [Fact]
@@ -189,10 +189,20 @@ public abstract class ScheduleStoreTests(IJobStoreFixture fixture) : JobStoreTes
         var first = await schedules.RunNowAsync(Name, Ct);
         var second = await schedules.RunNowAsync(Name, Ct);
 
-        var claimed = await ClaimOnceAsync(host);
+        Script.On(ScheduledJob.Scheduled, async call => {
+            await Script.GateAsync(Name, call.Token);
+            return Result.Success();
+        });
+        await host.Worker.StartAsync(Ct);
+        await Wait.UntilAsync(() => Script.CallsOf(ScheduledJob.Scheduled).Count == 1);
+        var polls = host.Worker.Polls;
+        await Wait.UntilAsync(() => host.Worker.Polls > polls + 5);
 
-        claimed.Claimed.Should().ContainSingle("the schedule's job has the job's name as its key");
+        // The schedule's job has the job's name as its key.
         (await host.GetAsync(first!.Id)).State.Should().NotBe((await host.GetAsync(second!.Id)).State);
+        Script.Release(Name);
+        await host.WaitForStateAsync(second.Id, JobState.Succeeded);
+        await host.Worker.StopAsync(CancellationToken.None);
     }
 
     [Fact]
@@ -248,7 +258,7 @@ public abstract class ScheduleStoreTests(IJobStoreFixture fixture) : JobStoreTes
             shape: static d => d with { RetryPolicy = JobStoreRegistration.SlowRetry });
         Script.On(ScheduledJob.Scheduled, static call => Task.FromResult(call.Attempt switch {
             1 => Result.Failure(AppError.Internal("Down.", "test.down")),
-            2 => Result.Failure(JobError.RetryAfter(TimeSpan.FromMinutes(30), "Busy.")),
+            2 => Result.Failure(AppError.RetryAfter(TimeSpan.FromMinutes(30), "Busy.")),
             _ => Result.Success()
         }));
         await StepAsync(host);
@@ -325,7 +335,8 @@ public abstract class ScheduleStoreTests(IJobStoreFixture fixture) : JobStoreTes
     public async Task Spec0069_FR018_APauseLeavesARunInProgressAlone() {
         var host = await ScheduledHostAsync(Every("1h"));
         await StepAsync(host);
-        var running = (await ClaimOnceAsync(host)).Claimed.Should().ContainSingle().Which;
+        var running = (await JobsAsync(host)).Should().ContainSingle().Which;
+        await ClaimAsAsync(host, running.Id, Guid.CreateVersion7());
 
         (await Schedules(host).PauseAsync(Name, null, Ct)).Should().BeTrue();
 
@@ -513,13 +524,13 @@ public abstract class ScheduleStoreTests(IJobStoreFixture fixture) : JobStoreTes
         };
         var former = await HostAsync(configure: AddClockAnd(services => AddScheduled<ScheduledJob>(services, FormerName, Every("10m"))));
         await StepAsync(former);
-        // The only node from now on knows the new name: its first claim moves the row and runs the former name's job.
+        // The only node from now on knows the new name: its upkeep moves the row, and its worker runs the former name's job.
         var renamed = Peer(former, AddClockAnd(services => AddScheduled<ScheduledJob>(services, Name, Every("10m"),
             static d => d with { Aliases = [FormerName] })));
         await renamed.StartWorkerAsync();
         await Wait.UntilAsync(async () => await renamed.ValueAsync<long>(
-            $"SELECT count(*) FROM elarion_jobs WHERE state = {"running"} AND job_key = {FormerName}") == 1);
-        (await RowAsync(renamed, FormerName)).RenamedTo.Should().Be(Name);
+            $"SELECT count(*) FROM elarion_queue_messages WHERE state = {"running"} AND key = {"job:" + FormerName}") == 1);
+        await Wait.UntilAsync(async () => (await RowAsync(renamed, FormerName)).RenamedTo == Name);
 
         _clock.Advance(TimeSpan.FromMinutes(10));
         var polls = renamed.Worker.Polls;
@@ -652,11 +663,11 @@ public abstract class ScheduleStoreTests(IJobStoreFixture fixture) : JobStoreTes
 
     // One schedule step of the node, as the claim of its worker makes it.
     private static Task StepAsync(JobTestHost host) {
-        return host.Worker.StartDueSchedulesAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), Ct);
+        return JobDrain.StartSchedulesAsync(host.Services);
     }
 
     private static Task DrainAsync(JobTestHost host) {
-        return host.Worker.DrainAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), 100, Ct);
+        return JobDrain.RunAsync(host.Services);
     }
 
     private static ISchedules Schedules(JobTestHost host) {
@@ -688,7 +699,8 @@ public abstract class ScheduleStoreTests(IJobStoreFixture fixture) : JobStoreTes
 
     private static async Task<ScheduleRead> RowAsync(JobTestHost host, string name = Name) {
         await using var scope = host.CreateScope();
-        var rows = await ScheduleRows.ReadAllAsync(scope.Session, JobTables.Default, Ct);
+        await using var store = JobStores.OpenForCaller(scope.Get<IServiceProvider>());
+        var rows = await ScheduleRows.ReadAllAsync(store, Ct);
         return rows[name];
     }
 
@@ -697,22 +709,14 @@ public abstract class ScheduleStoreTests(IJobStoreFixture fixture) : JobStoreTes
         var id = Guid.CreateVersion7();
         await host.ExecuteAsync(
             $"""
-             INSERT INTO elarion_jobs (id, name, queue, command, state, single_waiting, due_on_utc, attempt, failures,
-                                       losses, cancel_requested, enqueued_on_utc, ended_on_utc, schedule_name)
-             VALUES ({id}, {scheduleName ?? "test.plain"}, {"default"}, {"{}"}, {"succeeded"}, {false}, {ended}, 1, 0, 0,
-                     {false}, {ended}, {ended}, {scheduleName})
+             INSERT INTO elarion_jobs (id, name, queue, command, state, enqueued_on_utc, attempts, ended_on_utc, schedule_name, holds_key)
+             VALUES ({id}, {scheduleName ?? "test.plain"}, {"default"}, {"{}"}, {"succeeded"}, {ended}, 1, {ended}, {scheduleName}, {false})
              """);
         return id;
     }
 
-    private async Task<int> PurgeAsync(JobTestHost host, TimeSpan succeeded) {
-        JobStoreWorker store;
-        await using (var scope = host.CreateScope()) {
-            var provider = await JobStatements.ProviderOfAsync(scope.Get<ISqlSession>(), Ct);
-            store = new JobStoreWorker("", scope.Get<IServiceScopeFactory>(), provider);
-        }
-
-        return await store.PurgeAsync(Now, succeeded, TimeSpan.FromDays(30), Ct);
+    private Task<int> PurgeAsync(JobTestHost host, TimeSpan succeeded) {
+        return PurgeAsync(host, Now, succeeded, TimeSpan.FromDays(30));
     }
 
     // Configuration a test changes while the nodes run.

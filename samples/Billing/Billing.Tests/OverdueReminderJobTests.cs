@@ -10,7 +10,7 @@ namespace Billing.Tests;
 
 /// <summary>
 /// The morning's overdue run is a job on a schedule (spec 0069): a run flags every sent invoice whose due date passed as
-/// overdue and announces each through the outbox, in the transaction of its command. Against real PostgreSQL; the tests
+/// overdue and announces each with an integration event, in the transaction of its command. Against real PostgreSQL; the tests
 /// skip without a container runtime.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -39,9 +39,8 @@ public sealed class OverdueReminderJobTests(BillingHost host) : IClassFixture<Bi
         (await StatusAsync(db, due)).Should().Be(InvoiceStatus.Overdue);
         (await StatusAsync(db, notYetDue)).Should().Be(InvoiceStatus.Sent);
         (await StatusAsync(db, draft)).Should().Be(InvoiceStatus.Draft);
-        (await db.QueryValueAsync<long>(
-                $"SELECT count(*) FROM elarion_outbox_messages WHERE event_type = {typeof(InvoiceOverdue).FullName}", Ct))
-            .Should().Be(1, "only the invoice it flagged is announced");
+        (await scope.Events.PublishedAsync<InvoiceOverdue>(Ct)).Should().ContainSingle("only the invoice it flagged is announced")
+            .Which.Event.InvoiceId.Should().Be(due);
     }
 
     private static async Task<Guid> InsertInvoiceAsync(ISqlSession db, Guid client, string number, InvoiceStatus status,

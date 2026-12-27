@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Serialization;
 using Elarion.Streams;
 using Microsoft.AspNetCore.Http;
@@ -63,22 +64,29 @@ public static class StreamEndpointRouteBuilderExtensions {
         if (stream is null) return Results.NotFound();
 
         var typeInfo = context.RequestServices.GetRequiredService<IElarionJsonSerialization>().GetTypeInfo<T>();
-        return TypedResults.ServerSentEvents(
-            StreamAsync(stream, typeInfo, GetTimeProvider(context), context.RequestAborted));
+        return TypedResults.ServerSentEvents(EventsAsync(stream, item => new SseItem<string>(JsonSerializer.Serialize(item.Value, typeInfo)) {
+            EventId = item.Sequence.ToString(CultureInfo.InvariantCulture)
+        }, GetTimeProvider(context), context.RequestAborted));
     }
 
     private static long? ResumePoint(HttpRequest request) {
-        // EventSource re-sends the last seen id automatically on reconnect; `?after=` is the manual form.
-        string? raw = request.Headers["Last-Event-ID"];
-        raw ??= request.Query["after"];
-        return long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var sequence)
-            ? sequence
-            : null;
+        return TryReadResumePoint(request, out var sequence) ? sequence : null;
     }
 
-    private static async IAsyncEnumerable<SseItem<string>> StreamAsync<T>(
-        IAsyncEnumerable<StreamItem<T>> source,
-        JsonTypeInfo<T> typeInfo,
+    /// <summary>The position the caller names, <see langword="null"/> when it names none.</summary>
+    /// <returns>Whether it is a number.</returns>
+    internal static bool TryReadResumePoint(HttpRequest request, out long? position) {
+        // EventSource re-sends the last seen id automatically on reconnect; `?after=` is the manual form.
+        string? raw = request.Headers["Last-Event-ID"];
+        if (string.IsNullOrEmpty(raw)) raw = request.Query["after"];
+        position = long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : null;
+        return position is not null || string.IsNullOrEmpty(raw);
+    }
+
+    // An item becomes an event, and an idle stream a keep-alive.
+    private static async IAsyncEnumerable<SseItem<string>> EventsAsync<TItem>(
+        IAsyncEnumerable<TItem> source,
+        Func<TItem, SseItem<string>> write,
         TimeProvider timeProvider,
         [EnumeratorCancellation] CancellationToken ct) {
         using var enumerationCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -100,10 +108,7 @@ public static class StreamEndpointRouteBuilderExtensions {
                 if (!hasNext)
                     yield break;
 
-                var item = enumerator.Current;
-                yield return new SseItem<string>(JsonSerializer.Serialize(item.Value, typeInfo)) {
-                    EventId = item.Sequence.ToString(CultureInfo.InvariantCulture)
-                };
+                yield return write(enumerator.Current);
             }
         }
         finally {
@@ -176,36 +181,26 @@ public static class StreamEndpointRouteBuilderExtensions {
         }
     }
 
-    internal static async IAsyncEnumerable<SseItem<string>> StreamHandlerEventsAsync<T>(
+    internal static IAsyncEnumerable<SseItem<string>> StreamHandlerEventsAsync<T>(
         IAsyncEnumerable<T> source,
         JsonTypeInfo<T> typeInfo,
         TimeProvider timeProvider,
-        [EnumeratorCancellation] CancellationToken ct) {
-        using var enumerationCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        await using var enumerator = source.GetAsyncEnumerator(enumerationCts.Token);
-        Task<bool>? pendingMove = null;
-        try {
-            while (true) {
-                pendingMove ??= enumerator.MoveNextAsync().AsTask();
-                var wait = await WaitForNextAsync(pendingMove, timeProvider, ct).ConfigureAwait(false);
-                if (wait == MoveWaitResult.Cancelled)
-                    yield break;
-                if (wait == MoveWaitResult.KeepAlive) {
-                    yield return new SseItem<string>(string.Empty, KeepAliveEventType);
-                    continue;
-                }
+        CancellationToken ct) {
+        return EventsAsync(source, item => new SseItem<string>(JsonSerializer.Serialize(item, typeInfo)), timeProvider, ct);
+    }
 
-                var hasNext = await pendingMove.ConfigureAwait(false);
-                pendingMove = null;
-                if (!hasNext)
-                    yield break;
-
-                yield return new SseItem<string>(JsonSerializer.Serialize(enumerator.Current, typeInfo));
-            }
-        }
-        finally {
-            await SettlePendingMoveAsync(pendingMove, enumerationCts).ConfigureAwait(false);
-        }
+    // An item without a value only moves the browser's position: its handlers ignore the keep-alive, and it keeps the id.
+    internal static IResult CreateJournalStreamResult<T>(
+        IAsyncEnumerable<JournalItem<T>> source,
+        JsonTypeInfo<T> typeInfo,
+        TimeProvider timeProvider,
+        CancellationToken ct) where T : class {
+        return TypedResults.ServerSentEvents(EventsAsync(source, item => {
+            var id = item.Number.ToString(CultureInfo.InvariantCulture);
+            return item.Value is { } value
+                ? new SseItem<string>(JsonSerializer.Serialize(value, typeInfo)) { EventId = id }
+                : new SseItem<string>(string.Empty, KeepAliveEventType) { EventId = id };
+        }, timeProvider, ct));
     }
 
     private static async ValueTask SettlePendingMoveAsync(Task<bool>? pendingMove,

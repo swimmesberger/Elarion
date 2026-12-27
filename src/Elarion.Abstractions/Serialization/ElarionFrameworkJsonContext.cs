@@ -45,5 +45,5 @@ namespace Elarion.Abstractions.Serialization;
 [JsonSerializable(typeof(RequestTooLargeData))]
 [JsonSerializable(typeof(UploadContentTypeData))]
 [JsonSerializable(typeof(UploadFileExtensionData))]
-[JsonSerializable(typeof(Jobs.JobRetryAfterData))]
+[JsonSerializable(typeof(RetryAfterData))]
 public sealed partial class ElarionFrameworkJsonContext : JsonSerializerContext;

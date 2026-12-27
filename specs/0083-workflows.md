@@ -150,7 +150,8 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 
 - **FR-001**: `[Workflow(name)]` on a class that implements `IWorkflow<TInput>` MUST declare a workflow of that name,
   and the build MUST refuse two workflows of one name and a workflow class with a constructor that takes parameters.
-- **FR-002**: A host that references `Elarion.Workflows` MUST run workflows on the store of its durable jobs, and a
+- **FR-002**: A host that references `Elarion.Workflows` MUST advance runs as messages of its queues
+  ([spec 0126](0126-queues.md)) in the database of its durable jobs, never two advances of one run at a time, and a
   host without the package MUST have no table of workflows.
 - **FR-003**: Workflows MUST work on PostgreSQL and on SQLite.
 - **FR-004**: `[Workflow]` MUST take `Aliases`, and a run stored under a former name MUST go on with the class.
@@ -213,8 +214,8 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 - **FR-028**: `IWorkflows.CancelAsync(run, undo)` MUST end a waiting run at once, ask a running step to stop, and
   run the undos when asked to, in an advance of their own that is due at once. An advance that reaches its own end
   before it sees the cancel MUST keep that end. The answer MUST be a value that says which of these happened.
-- **FR-029**: An exception from the method MUST retry the advance as a job's attempt is retried, and MUST NOT run
-  an undo.
+- **FR-029**: An exception from the method MUST retry the advance, ten attempts in all with growing delays, and MUST
+  NOT run an undo. The last attempt, and a run whose workers died in it again and again, MUST end the run as failed.
 
 ### Deploying
 
@@ -247,8 +248,8 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 
 ### Testing
 
-- **FR-040**: The test host MUST advance runs with what `host.Jobs.RunDueAsync()` and `AdvanceAsync()` do for jobs,
-  and answer a run with its steps.
+- **FR-040**: The test host MUST advance runs with `host.Workflows.RunDueAsync()` and `AdvanceAsync()`, which run the
+  jobs of their steps too, and answer a run with its steps.
 - **FR-041**: The test host MUST replay a run from its start at every advance and fail the test when the method asks
   for steps that differ from the record, naming the step.
 
@@ -279,6 +280,9 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 - **FR-049**: A published page MUST describe workflows, with the table of changes that runs in flight survive, and
   the guide [Work that runs later](../docs/concepts/background-work.mdx) MUST say when a workflow is the right choice
   and when a job that enqueues a job is enough.
+- **FR-050**: An ended run MUST be deleted with its steps, their jobs and its signals after its retention:
+  `Elarion:Workflows:SucceededRetention` (7 days) for a succeeded or cancelled run, `FailedRetention` (90 days) for a
+  failed one. An open run MUST stay.
 
 ## Success criteria
 
@@ -306,7 +310,8 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 ## Decisions
 
 - [Durable work](../docs/durable-work.md), section 5: the design, and why replay was chosen over a stored position.
-- [ADR-0221](../docs/decisions/0221-a-durable-job-is-a-command-that-runs-later.md): a run is a job.
+- [ADR-0275](../docs/decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md): a run
+  goes on by a message of a queue, and uses jobs through their public API.
 - An ADR for workflows is written with the first pull request: replay with handler-only steps, the stalled run, and
   the stored position as the fallback when the analyzers prove not dependable.
 - The choices this spec makes are in [the plan](0083-workflows.plan.md).

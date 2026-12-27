@@ -1,12 +1,8 @@
-// ELMOD035: the statements join the Jobs module's own jobs table, which JobTables picks at run time from its two sets.
-#pragma warning disable ELMOD035
-
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Workflows;
-using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -28,7 +24,7 @@ namespace Elarion.Workflows;
 /// </para>
 /// <para>
 /// It only reads. Per store: one statement for the names the build does not know (<c>GROUP BY workflow, state</c> over
-/// the runs joined with their jobs), then the open runs of known workflows in pages of <see cref="PageSize"/> by id, and
+/// the runs), then the open runs of known workflows in pages of <see cref="PageSize"/> by id, and
 /// one statement per run for its record. One page and one run's record are in memory at a time, so ten thousand open runs
 /// cost about ten thousand small reads and no more memory than one run.
 /// </para>
@@ -36,8 +32,6 @@ namespace Elarion.Workflows;
 internal static class WorkflowCheckReader {
     /// <summary>The open runs read per statement.</summary>
     public const int PageSize = 100;
-
-    private static readonly string[] Open = [JobStates.Waiting, JobStates.Running];
 
     /// <summary>Reads the store the scope of <paramref name="services"/> is on.</summary>
     /// <param name="services">A scope of the store: in the tenant for a tenant's store, in no tenant for the one database.</param>
@@ -48,16 +42,15 @@ internal static class WorkflowCheckReader {
         string? tenantId, CancellationToken ct) {
         var catalog = services.GetRequiredService<WorkflowCatalog>();
         var json = services.GetRequiredService<IElarionJsonSerialization>();
-        await using var store = JobStores.OpenForCaller(services, services.GetRequiredService<ISqlSession>(),
-            services.GetRequiredService<ISqlDatabase>());
+        var session = services.GetRequiredService<ISqlSession>();
         var known = catalog.KnownNames;
 
-        var notKnown = known.Length == 0 ? SqlStatement.Empty : new SqlStatement($" WHERE r.workflow NOT IN {known}");
-        var unknown = await store.Session.QueryAsync<WorkflowNameStateCount>(
+        var notKnown = known.Length == 0 ? SqlStatement.Verbatim("1 = 1") : new SqlStatement($"workflow NOT IN {known}");
+        var unknown = await session.QueryAsync<WorkflowNameStateCount>(
                 $"""
-                 SELECT r.workflow, j.state, count(*) AS runs
-                 FROM elarion_workflow_runs r JOIN {store.Tables.Jobs} j ON j.id = r.id{notKnown}
-                 GROUP BY r.workflow, j.state
+                 SELECT workflow, state, count(*) AS runs
+                 FROM elarion_workflow_runs WHERE {notKnown}
+                 GROUP BY workflow, state
                  """,
                 ct)
             .ConfigureAwait(false);
@@ -66,21 +59,19 @@ internal static class WorkflowCheckReader {
         long open = 0;
         Guid? after = null;
         while (known.Length > 0) {
-            var from = after is { } last ? new SqlStatement($" AND r.id > {last}") : SqlStatement.Empty;
-            var page = await store.Session.QueryAsync<WorkflowOpenRun>(
+            var from = after is { } last ? new SqlStatement($" AND id > {last}") : SqlStatement.Empty;
+            var page = await session.QueryAsync<WorkflowRunRow>(
                     $"""
-                     SELECT r.id, r.tenant_id, r.workflow, r.run_key, r.started_on_utc, r.cancel_mode, r.stalled_on_utc,
-                         j.command
-                     FROM elarion_workflow_runs r JOIN {store.Tables.Jobs} j ON j.id = r.id
-                     WHERE j.state IN {Open} AND r.workflow IN {known}{from}
-                     ORDER BY r.id
+                     SELECT {WorkflowRunRow.Columns} FROM elarion_workflow_runs
+                     WHERE state = {WorkflowRunStates.Running} AND workflow IN {known}{from}
+                     ORDER BY id
                      LIMIT {PageSize}
                      """,
                     ct)
                 .ConfigureAwait(false);
             foreach (var run in page) {
                 open++;
-                if (await CheckAsync(services, store.Session, catalog, json, run, ct).ConfigureAwait(false) is { } entry)
+                if (await CheckAsync(services, session, catalog, json, run, ct).ConfigureAwait(false) is { } entry)
                     listed.Add(entry);
             }
 
@@ -100,7 +91,7 @@ internal static class WorkflowCheckReader {
 
     // One run against the build: listed when its next advance would stall it, or fail it before it sends anything.
     private static async Task<WorkflowCheckRun?> CheckAsync(IServiceProvider services, ISqlSession session,
-        WorkflowCatalog catalog, IElarionJsonSerialization json, WorkflowOpenRun open, CancellationToken ct) {
+        WorkflowCatalog catalog, IElarionJsonSerialization json, WorkflowRunRow open, CancellationToken ct) {
         // A run cancelled without undo ends at its next advance without its method (FR-028).
         if (open.CancelMode == WorkflowCancelModes.End || !catalog.TryGetByName(open.Workflow, out var workflow)) return null;
 
@@ -115,7 +106,7 @@ internal static class WorkflowCheckReader {
         };
         object input;
         try {
-            input = workflow.DeserializeInput(open.Command, json.Options);
+            input = workflow.DeserializeInput(open.Input, json.Options);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or NotSupportedException) {
             return entry with {
@@ -128,17 +119,8 @@ internal static class WorkflowCheckReader {
                 $"SELECT {WorkflowStepRow.Columns} FROM elarion_workflow_steps WHERE run_id = {open.Id} ORDER BY position",
                 ct)
             .ConfigureAwait(false);
-        var row = new WorkflowRunRow {
-            Id = open.Id,
-            TenantId = open.TenantId,
-            Workflow = open.Workflow,
-            RunKey = open.RunKey,
-            Latest = true,
-            StartedOnUtc = open.StartedOnUtc,
-            CancelMode = open.CancelMode
-        };
-        // A job context of no job: the replay reads nothing of it but that it is no test's drain.
-        var context = new WorkflowRunContext(services, session, new JobRun(), json, NullLogger.Instance, workflow, row,
+        // A context of no message: the replay reads nothing of it but that it is no test's drain.
+        var context = new WorkflowRunContext(services, session, new MessageRun(), json, NullLogger.Instance, workflow, open,
             records, ct);
         var mode = open.CancelMode == WorkflowCancelModes.Undo ? WorkflowRunMode.Cancel : WorkflowRunMode.Live;
         var replay = new WorkflowRun(context, mode, dry: true);
@@ -170,7 +152,7 @@ internal static class WorkflowCheckReader {
         var byName = new SortedDictionary<string, WorkflowCheckUnknown>(StringComparer.Ordinal);
         foreach (var count in counts) {
             var name = byName.GetValueOrDefault(count.Workflow) ?? new WorkflowCheckUnknown { Name = count.Workflow };
-            byName[count.Workflow] = WorkflowStates.IsOpen(count.State)
+            byName[count.Workflow] = WorkflowRunStates.IsOpen(count.State)
                 ? name with { Open = name.Open + count.Runs }
                 : name with { Ended = name.Ended + count.Runs };
         }
@@ -179,29 +161,7 @@ internal static class WorkflowCheckReader {
     }
 }
 
-/// <summary>An open run as <c>workflows check</c> pages through them: the run's row and its job's stored input.</summary>
-[SqlRecord("elarion_workflow_runs")]
-internal sealed partial record WorkflowOpenRun {
-    [SqlKey]
-    public required Guid Id { get; init; }
-
-    public required string TenantId { get; init; }
-
-    public required string Workflow { get; init; }
-
-    public required string RunKey { get; init; }
-
-    public required DateTimeOffset StartedOnUtc { get; init; }
-
-    public string? CancelMode { get; init; }
-
-    public DateTimeOffset? StalledOnUtc { get; init; }
-
-    /// <summary>The job's command: the run's input as JSON.</summary>
-    public required string Command { get; init; }
-}
-
-/// <summary>How many runs of a stored workflow name are in a job state.</summary>
+/// <summary>How many runs of a stored workflow name are in a state.</summary>
 [SqlRecord("elarion_workflow_runs")]
 internal sealed partial record WorkflowNameStateCount {
     public required string Workflow { get; init; }
@@ -228,7 +188,7 @@ internal enum WorkflowCheckCause {
     /// <summary>A recorded answer no longer reads: the run would stall (FR-031).</summary>
     AnswerUnreadable,
 
-    /// <summary>The run's stored input no longer reads: the job store would fail the run at its next advance.</summary>
+    /// <summary>The run's stored input no longer reads: the run would fail at its next advance.</summary>
     InputUnreadable,
 
     /// <summary>The method breaks a rule of workflows or throws on replay: the run would fail.</summary>

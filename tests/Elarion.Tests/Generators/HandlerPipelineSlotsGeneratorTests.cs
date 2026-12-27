@@ -79,13 +79,40 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
             .And.Contain("if (sp.GetService<global::Elarion.Abstractions.Pipeline.IUnitOfWork>() is { } __unitOfWork)")
             .And.Contain("PipelineStep(typeof(global::Elarion.Pipeline.TransactionDecorator<,>), true)");
         Generated(result, "OnShippedAgain").Should().Contain(TransactionStage);
-        // A query owns no unit of work, [NoTransaction] opts out, idempotency and the inbox own theirs, and a domain
-        // consumer runs inside its publisher's.
+        // A query owns no unit of work, [NoTransaction] opts out, idempotency owns its own, and a domain consumer runs
+        // inside its publisher's.
         Generated(result, "ReadHandler").Should().NotContain("TransactionDecorator");
         Generated(result, "NotifyHandler").Should().NotContain("TransactionDecorator");
         Generated(result, "PayHandler").Should().NotContain("TransactionDecorator");
-        Generated(result, "OnShipped").Should().NotContain("TransactionDecorator");
         Generated(result, "OnChanged").Should().NotContain("TransactionDecorator");
+    }
+
+    [Fact]
+    public void Spec0127_FR004_AConsumer_RunsInTheTransactionOfItsMessage_AndInTheInboxOtherwise() {
+        var consumer = Generated(Run(Preamble + "namespace Sample.App {\n" + Handlers + "\n}"), "OnShipped");
+
+        const string message = "if (sp.GetService<global::Elarion.Abstractions.Queues.IMessageContext>() is { MessageId: not null })";
+        const string completion = "new global::Elarion.Pipeline.MessageCompletionDecorator<";
+        const string inbox = "else if (sp.GetService<global::Elarion.Abstractions.Idempotency.IIdempotencyStore>() is { } __inboxStore)";
+        consumer.Should().Contain(message).And.Contain(completion).And.Contain(inbox);
+        var order = new[] { message, completion, TransactionStage, inbox }
+            .Select(part => consumer.IndexOf(part, StringComparison.Ordinal));
+        order.Should().BeInAscendingOrder();
+    }
+
+    [Fact]
+    public void Spec0127_FR004_AConsumerWithoutATransaction_HasNoTransactionStage_AndKeepsItsInbox() {
+        var result = Run(Preamble + "namespace Sample.App {\n" + Handlers + """
+
+            [NoTransaction]
+            public sealed class CallCarrier : IHandler<Shipped> {
+                public ValueTask<Result> HandleAsync(Shipped request, CancellationToken ct) => ValueTask.FromResult(Result.Success());
+            }
+        }
+        """);
+
+        Generated(result, "CallCarrier").Should().NotContain("TransactionDecorator").And.NotContain("MessageCompletionDecorator")
+            .And.Contain("IdempotencyDecorator");
     }
 
     [Fact]

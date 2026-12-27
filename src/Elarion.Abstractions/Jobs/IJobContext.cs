@@ -90,7 +90,8 @@ public interface IJobContext {
         + "by a user, a test or another handler. A handler that also runs outside a job reads IJobContext.JobId, which is "
         + "null there, or checks IJobContext.IsJob first.");
 
-    /// <summary>Which attempt this is, starting at 1 and counting interrupted runs; 0 outside a job.</summary>
+    /// <summary>Which attempt this is, starting at 1 and counting interrupted runs, not postponed ones, and starting again once
+    /// an operator retried the job; 0 outside a job.</summary>
     int Attempt { get; }
 
     /// <summary>

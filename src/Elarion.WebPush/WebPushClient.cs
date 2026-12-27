@@ -8,32 +8,22 @@ using Microsoft.Extensions.Logging;
 
 namespace Elarion.WebPush;
 
-/// <summary>What happened to one delivery attempt, which decides whether its subscription is kept.</summary>
-internal enum WebPushDeliveryStatus {
-    /// <summary>The push service accepted the message.</summary>
-    Delivered,
-
-    /// <summary>The subscription can never be delivered to (gone, malformed, or disallowed); delete it.</summary>
-    Dead,
-
-    /// <summary>A transient or unexplained failure; keep the subscription.</summary>
-    Failed
-}
-
 /// <summary>
 /// One RFC 8030 delivery: encrypts the payload for the subscription (RFC 8291), signs a VAPID token for the
-/// push service origin (RFC 8292), POSTs, and classifies the response.
+/// push service origin (RFC 8292), POSTs, and classifies the response. It does not touch the store: the sender deletes a
+/// subscription this reports as <see cref="WebPushDeliveryOutcome.Removed"/>.
 /// </summary>
 internal sealed class WebPushClient(
     IHttpClientFactory httpClientFactory,
     IVapidKeyProvider keyProvider,
     VapidTokenFactory tokenFactory,
     WebPushOptions options,
+    TimeProvider time,
     ILogger<WebPushClient> logger) {
     /// <summary>How much of a refusal's body goes into the log — enough for a reason, not for an error page.</summary>
     internal const int MaxReasonLength = 256;
 
-    public async ValueTask<WebPushDeliveryStatus> SendAsync(
+    public async ValueTask<WebPushDelivery> SendAsync(
         PushSubscription subscription, ReadOnlyMemory<byte> payload, WebPushMessage message,
         CancellationToken cancellationToken) {
         if (!Uri.TryCreate(subscription.Endpoint, UriKind.Absolute, out var endpoint)
@@ -42,7 +32,7 @@ internal sealed class WebPushClient(
             logger.LogWarning(
                 "Removing a Web Push subscription of user {UserId}: its endpoint is not an allowed https push service.",
                 subscription.UserId);
-            return WebPushDeliveryStatus.Dead;
+            return Removed("Its endpoint is not an allowed https push service.");
         }
 
         byte[] body;
@@ -54,7 +44,7 @@ internal sealed class WebPushClient(
             logger.LogWarning(
                 "Removing a Web Push subscription of user {UserId} on {Host}: its keys are malformed.",
                 subscription.UserId, endpoint.Host);
-            return WebPushDeliveryStatus.Dead;
+            return Removed("Its keys are malformed.");
         }
 
         var keys = await keyProvider.GetAsync(cancellationToken).ConfigureAwait(false);
@@ -76,25 +66,40 @@ internal sealed class WebPushClient(
             var client = httpClientFactory.CreateClient(WebPushOptions.HttpClientName);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                 .ConfigureAwait(false);
-            if (response.IsSuccessStatusCode) return WebPushDeliveryStatus.Delivered;
+            var status = (int)response.StatusCode;
+            if (response.IsSuccessStatusCode) return new WebPushDelivery { Outcome = WebPushDeliveryOutcome.Delivered, StatusCode = status };
             if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone) {
                 logger.LogDebug("Removing an expired Web Push subscription of user {UserId} on {Host} ({StatusCode}).",
-                    subscription.UserId, endpoint.Host, (int)response.StatusCode);
-                return WebPushDeliveryStatus.Dead;
+                    subscription.UserId, endpoint.Host, status);
+                return Removed("The push service does not know it any more.") with { StatusCode = status };
             }
 
             var reason = await ReadReasonAsync(response, cancellationToken).ConfigureAwait(false);
             logger.LogWarning("Web Push delivery to user {UserId} on {Host} failed with {StatusCode}: {Reason}",
-                subscription.UserId, endpoint.Host, (int)response.StatusCode, reason ?? "(no reason given)");
-            return WebPushDeliveryStatus.Failed;
+                subscription.UserId, endpoint.Host, status, reason ?? "(no reason given)");
+            var heals = response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || status >= 500;
+            return new WebPushDelivery {
+                Outcome = heals ? WebPushDeliveryOutcome.Failed : WebPushDeliveryOutcome.Refused,
+                StatusCode = status, Reason = reason, RetryAfter = heals ? RetryAfter(response) : null
+            };
         }
         catch (Exception ex) when (ex is HttpRequestException
                                        || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)) {
             // HttpClient reports its own timeout as a cancellation the caller did not request.
             logger.LogWarning(ex, "Web Push delivery to user {UserId} on {Host} failed.", subscription.UserId,
                 endpoint.Host);
-            return WebPushDeliveryStatus.Failed;
+            return new WebPushDelivery { Outcome = WebPushDeliveryOutcome.Failed, Reason = "The push service was not reached." };
         }
+    }
+
+    private static WebPushDelivery Removed(string reason) {
+        return new WebPushDelivery { Outcome = WebPushDeliveryOutcome.Removed, Reason = reason };
+    }
+
+    private TimeSpan? RetryAfter(HttpResponseMessage response) {
+        var after = response.Headers.RetryAfter;
+        var delay = after?.Delta ?? after?.Date - time.GetUtcNow();
+        return delay > TimeSpan.Zero ? delay : null;
     }
 
     /// <summary>

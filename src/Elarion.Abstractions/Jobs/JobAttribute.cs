@@ -74,7 +74,7 @@ public sealed class JobAttribute : Attribute {
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A queue's priority (<c>Elarion:Jobs:Queues:{name}:Priority</c>) puts it ahead of the queues below: a node offers
+    /// A queue's priority (<c>Elarion:Queues:ByName:{name}:Priority</c>) puts it ahead of the queues below: a node offers
     /// its free places to the higher queue first, and a queue below gets a place only when the queues above have no due
     /// job they may start. Under a steady load in the higher queue the lower one waits for as long as that load lasts. A
     /// <c>PerNode</c> limit on the higher queue below the node's places keeps the remaining places for the queues below.
@@ -103,7 +103,7 @@ public sealed class JobAttribute : Attribute {
     public string? Retry { get; init; }
 
     /// <summary>
-    /// How long the job may be postponed in all by <see cref="JobError.RetryAfter"/>, such as <c>"36h"</c> or <c>"3d"</c>:
+    /// How long the job may be postponed in all by <see cref="AppError.RetryAfter"/>, such as <c>"36h"</c> or <c>"3d"</c>:
     /// a number with <c>ms</c>, <c>s</c>, <c>m</c>, <c>h</c> or <c>d</c>, or invariant <see cref="TimeSpan"/> text. One day
     /// when omitted.
     /// </summary>

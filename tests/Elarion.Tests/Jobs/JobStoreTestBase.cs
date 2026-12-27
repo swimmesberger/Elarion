@@ -115,35 +115,47 @@ public abstract class JobStoreTestBase(IJobStoreFixture fixture) : IAsyncDisposa
         return owner is null ? host.EnqueueAsync(command) : EnqueueInAsync(host, owner, command);
     }
 
-    /// <summary>What a call must not change of a job's row: what it answers, its cancel request and its counts.</summary>
-    protected static async Task<(JobInfo Info, bool CancelRequested, int Failures, int Losses)> RowOfAsync(
-        JobTestHost host, Guid id) {
+    /// <summary>What a call must not change of a job that waits or runs: what it answers, its cancel request and its losses.</summary>
+    protected static async Task<(JobInfo Info, bool CancelRequested, int Losses)> RowOfAsync(JobTestHost host, Guid id) {
         return (await host.GetAsync(id),
-            await host.ValueAsync<bool>($"SELECT cancel_requested FROM elarion_jobs WHERE id = {id}"),
-            await FailuresAsync(host, id), await LossesAsync(host, id));
+            await host.ValueAsync<bool>($"SELECT cancel_requested FROM elarion_queue_messages WHERE id = {id}"),
+            await LossesAsync(host, id));
     }
+
+    /// <summary>The lease of the tests' workers (<c>JobStoreRegistration</c>).</summary>
+    protected static readonly TimeSpan Lease = TimeSpan.FromSeconds(2);
 
     protected static string Tag() {
         return "t" + Guid.NewGuid().ToString("N");
     }
 
     /// <summary>A worker row whose lease expired an hour ago, as a dead process leaves it.</summary>
-    protected async Task<Guid> DeadWorkerAsync(JobTestHost host, bool suspected = false) {
+    protected static async Task<Guid> DeadWorkerAsync(JobTestHost host) {
         var id = Guid.CreateVersion7();
-        DateTimeOffset? suspectedOn = suspected ? DateTimeOffset.UtcNow.AddHours(-1) : null;
         await host.ExecuteAsync(
-            $"""
-             INSERT INTO elarion_job_workers (id, node, started_on_utc, lease_until, suspected_on)
-             VALUES ({id}, {"dead"}, {DateTimeOffset.UtcNow.AddHours(-2)}, {DateTimeOffset.UtcNow.AddHours(-1)}, {suspectedOn})
-             """);
+            $"INSERT INTO elarion_queue_workers (id, node, lease_until) VALUES ({id}, {"dead"}, {DateTimeOffset.UtcNow.AddHours(-1)})");
         return id;
+    }
+
+    /// <summary>The worker of another node, whose lease lasts longer than the test: nobody takes its jobs over.</summary>
+    protected static async Task<Guid> LiveWorkerAsync(JobTestHost host) {
+        var id = Guid.CreateVersion7();
+        await host.ExecuteAsync(
+            $"INSERT INTO elarion_queue_workers (id, node, lease_until) VALUES ({id}, {"other"}, {DateTimeOffset.UtcNow.AddHours(1)})");
+        return id;
+    }
+
+    /// <summary>Gives a running job to another worker and attempt, as a takeover and a new claim do.</summary>
+    protected static Task<int> MoveToAsync(JobTestHost host, Guid jobId, Guid workerId) {
+        return host.ExecuteAsync(
+            $"UPDATE elarion_queue_messages SET attempt = attempt + 1, worker_id = {workerId} WHERE id = {jobId}");
     }
 
     /// <summary>Puts a waiting job into the state a worker leaves it in after it claimed it.</summary>
     protected static async Task ClaimAsAsync(JobTestHost host, Guid jobId, Guid workerId, int attempt = 1) {
         var claimed = await host.ExecuteAsync(
             $"""
-             UPDATE elarion_jobs SET state = {"running"}, worker_id = {workerId}, attempt = {attempt},
+             UPDATE elarion_queue_messages SET state = {"running"}, worker_id = {workerId}, attempt = {attempt},
                     started_on_utc = {DateTimeOffset.UtcNow}
              WHERE id = {jobId}
              """);
@@ -155,14 +167,19 @@ public abstract class JobStoreTestBase(IJobStoreFixture fixture) : IAsyncDisposa
     /// knew the job by that name left it.
     /// </summary>
     protected static async Task<Guid> StoreUnderAsync(JobTestHost host, string name, string key, string command,
-        DateTimeOffset due, string state = "waiting") {
+        DateTimeOffset due) {
         var id = Guid.CreateVersion7();
         await host.ExecuteAsync(
             $"""
-             INSERT INTO elarion_jobs (id, name, job_key, queue, command, state, single_waiting, due_on_utc, attempt,
-                                       failures, losses, cancel_requested, enqueued_on_utc)
-             VALUES ({id}, {name}, {key}, {"default"}, {command}, {state}, {true}, {due}, 0, 0, 0, {false},
-                     {DateTimeOffset.UtcNow})
+             INSERT INTO elarion_queue_messages (id, name, queue, body, state, due_on_utc, attempt, losses, enqueued_on_utc, key,
+                                                 order_continues, one_waiting)
+             VALUES ({id}, {"job:" + name}, {"default"}, {command}, {"waiting"}, {due}, 0, 0, {DateTimeOffset.UtcNow}, {"job:" + key},
+                     {false}, {true})
+             """);
+        await host.ExecuteAsync(
+            $"""
+             INSERT INTO elarion_jobs (id, name, job_key, queue, command, state, enqueued_on_utc, attempts, holds_key)
+             VALUES ({id}, {name}, {key}, {"default"}, {command}, {"open"}, {DateTimeOffset.UtcNow}, 0, {false})
              """);
         return id;
     }
@@ -189,28 +206,11 @@ public abstract class JobStoreTestBase(IJobStoreFixture fixture) : IAsyncDisposa
         };
     }
 
-    /// <summary>
-    /// One claim of a worker of its own on <paramref name="host"/>'s store, outside the hosted loop: with room for every
-    /// due job of the default queue, and the schedule step for <paramref name="schedules"/>. Fails when it does not return
-    /// within twenty seconds.
-    /// </summary>
-    internal static async Task<Elarion.Jobs.ClaimResult> ClaimOnceAsync(JobTestHost host,
-        Elarion.Jobs.ScheduleClaim? schedules = null) {
-        Elarion.Jobs.JobStoreWorker store;
-        await using (var scope = host.CreateScope()) {
-            var provider = await Elarion.Jobs.JobStatements.ProviderOfAsync(scope.Get<ISqlSession>(), Ct);
-            store = new Elarion.Jobs.JobStoreWorker("", scope.Get<IServiceScopeFactory>(), provider);
-        }
-
-        await store.RegisterAsync(TestTimings.Short, Ct);
-        var catalog = host.Services.GetRequiredService<Elarion.Jobs.JobCatalog>();
-        string[] known = [.. catalog.All.SelectMany(static job => job.Aliases.Prepend(job.Name))];
-        var json = host.Services.GetRequiredService<Elarion.Abstractions.Serialization.IElarionJsonSerialization>().Options;
-        return await store.ClaimAsync(known, [], catalog, static () => new Elarion.Jobs.NodeRoom([new Elarion.Jobs.QueueRoom("default", 100)], 100),
-                static _ => null,
-                host.Services.GetRequiredService<TimeProvider>(), Random.Shared.NextDouble, json, TestTimings.Short,
-                schedules, Ct)
-            .WaitAsync(TimeSpan.FromSeconds(20), Ct);
+    /// <summary>Deletes the ended jobs past the retention, as a node does once an hour, and counts them.</summary>
+    internal static Task<int> PurgeAsync(JobTestHost host, DateTimeOffset now, TimeSpan? succeeded = null, TimeSpan? failed = null) {
+        return host.Upkeep.PurgeAsync(host.Services.GetRequiredService<IServiceScopeFactory>(), now, new Elarion.Jobs.JobsOptions {
+            SucceededRetention = succeeded ?? TimeSpan.FromDays(7), FailedRetention = failed ?? TimeSpan.FromDays(90)
+        }, Ct);
     }
 
     /// <summary>What names a test's database in a connection: its file on SQLite, its database on PostgreSQL.</summary>
@@ -218,12 +218,10 @@ public abstract class JobStoreTestBase(IJobStoreFixture fixture) : IAsyncDisposa
         return connection.DataSource + "/" + connection.Database;
     }
 
+    /// <summary>How often a worker was lost with the job, which waits or runs.</summary>
+    /// <summary>The workers that died with a job that has not ended.</summary>
     protected static Task<int> LossesAsync(JobTestHost host, Guid jobId) {
-        return host.ValueAsync<int>($"SELECT losses FROM elarion_jobs WHERE id = {jobId}");
-    }
-
-    protected static Task<int> FailuresAsync(JobTestHost host, Guid jobId) {
-        return host.ValueAsync<int>($"SELECT failures FROM elarion_jobs WHERE id = {jobId}");
+        return host.ValueAsync<int>($"SELECT coalesce(max(losses), 0) FROM elarion_queue_messages WHERE id = {jobId}");
     }
 
     /// <summary>

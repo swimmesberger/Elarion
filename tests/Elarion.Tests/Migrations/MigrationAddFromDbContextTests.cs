@@ -59,9 +59,9 @@ public sealed class MigrationAddFromDbContextTests : IDisposable {
 
     [Fact]
     public async Task WritesTheScriptWithoutALine_WhenItCreatesEveryTableTheSnapshotRecordsForTheStream() {
-        // The outbox's table is in a stream of its own: the application's create script does not stand for it.
+        // The audit trail's table is in a stream of its own: the application's create script does not stand for it.
         await WriteSnapshotAsync(
-            Table("shop_customers"), Table("shop_orders"), Table("elarion_outbox_messages") with { Stream = "Elarion.Outbox" });
+            Table("shop_customers"), Table("shop_orders"), Table("elarion_audit_log") with { Stream = "Elarion.Auditing" });
 
         var (exitCode, output) = await RunAsync(Services(), At(9, 15, 0),
             "migration", "add", "create_schema", "--from-dbcontext", nameof(ShopDbContext), "--kind", "B");
@@ -237,13 +237,13 @@ public sealed class MigrationAddFromDbContextTests : IDisposable {
         Directory.Exists(_contentRoot).Should().BeFalse();
     }
 
-    /// <summary>A schema snapshot of the application's stream (and the outbox's) at the content root, with these tables.</summary>
+    /// <summary>A schema snapshot of the application's stream (and the audit trail's) at the content root, with these tables.</summary>
     private async Task WriteSnapshotAsync(params SchemaTable[] tables) {
         var snapshot = new SchemaSnapshot {
             Provider = "postgresql",
             DefaultSchema = "public",
             Streams = [
-                new SchemaSnapshotStream { Name = "Elarion.Outbox", HistoryTable = "elarion_outbox_schema_history" },
+                new SchemaSnapshotStream { Name = "Elarion.Auditing", HistoryTable = "elarion_audit_schema_history" },
                 new SchemaSnapshotStream { HistoryTable = "elarion_schema_history" }
             ],
             Tables = tables

@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Elarion;
 using Elarion.AotHost;
+using Elarion.AotHost.Notes;
 using Elarion.AppPasswords;
 using Elarion.AppPasswords.AspNetCore;
 using Elarion.AspNetCore.ProxyIdentity;
@@ -8,8 +9,8 @@ using Elarion.Devices.AspNetCore;
 
 // The host the Native AOT check publishes and aot-smoke.sh calls: people sign in at a reverse proxy, which forwards a JWT;
 // scripts and machines sign in with an API token over Bearer, HTTP Basic or X-Api-Key, devices with the token they paired
-// with; blobs live in PostgreSQL. The script sets everything it configures (the ConnectionStrings, ProxyIdentity and
-// AppPasswords sections) through the environment.
+// with; blobs live in PostgreSQL, and so do the messages of a queue, the entries of a journal and the integration events. The
+// script sets everything it configures (the ConnectionStrings, ProxyIdentity and AppPasswords sections) through the environment.
 
 // The same binary is a device of the host, so that both ends of a link run without a JIT compiler.
 if (args is ["device", var address, var code, var memory]) return await SimulatedValve.RunAsync(new Uri(address), code, memory);
@@ -46,6 +47,7 @@ builder.Services.AddAuthentication(DeviceAuthenticationDefaults.AuthenticationSc
                 "roles")));
     });
 
+builder.Services.AddSingleton<PrintedNotes>();
 builder.Services.AddAuthorization();
 
 builder.Services.AddElarionPostgreSqlStagedUploads();

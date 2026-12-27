@@ -22,12 +22,12 @@ public interface IEventContext {
 
     /// <summary>
     /// The durable identity of the delivered message, stable across redeliveries of the same message —
-    /// for the transactional outbox, the outbox row's id. <see langword="null"/> on the domain plane, which
+    /// every consumer of a published event sees the same one. <see langword="null"/> on the domain plane, which
     /// dispatches inline in the publisher's transaction and has no message.
     /// </summary>
     /// <remarks>
-    /// This is the deduplication key (ADR-0022): the inbox claims it per consumer, and a consumer calling a
-    /// downstream system that dedups on a caller-supplied key (a payment API's idempotency key, for example)
+    /// This is the deduplication key (ADR-0022): where a bus needs an inbox, the inbox claims it per consumer, and a
+    /// consumer calling a downstream system that dedups on a caller-supplied key (a payment API's idempotency key, for example)
     /// should pass this value so a redelivery collapses at the recipient too.
     /// </remarks>
     Guid? MessageId { get; }

@@ -213,8 +213,8 @@ A cascade removes rows, not what they point at elsewhere. Pick the place by whet
 - **Blobs in the PostgreSQL blob store** live in the same database. Delete them in the same transaction, from the
   handler or from a delete trigger on the files table, so a cascaded file row takes its content with it.
 - **An external object store, a search index, another system** is not part of the transaction. Record the work and
-  do it after commit: an [integration event](/docs/capabilities/events), or a row in a cleanup table that a trigger
-  writes and a [leased-work](/docs/capabilities/coordination#leased-work-rows) worker drains. Never call the external system before
+  do it after commit: an [integration event](/docs/capabilities/events), a message of a
+  [queue](/docs/capabilities/queues), or a row in a cleanup table that a trigger writes and a job on a schedule drains. Never call the external system before
   the deletion commits, because a rollback would leave the row without its content.
 
 ## Across contexts

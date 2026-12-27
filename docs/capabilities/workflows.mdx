@@ -1,18 +1,20 @@
 ---
 title: Workflows
-description: A process of several commands written as one method, that waits for people and deadlines, takes its steps back when it fails, and survives crashes and deployments, stored as a durable job.
+description: A process of several commands written as one method, that waits for people and deadlines, takes its steps back when it fails, and survives crashes and deployments, stored in the application's own database.
 ---
 
 A workflow is a process of several commands: back a stack up, wait for an approval, deploy, and restore the backup if
 the deployment fails. It is written as one C# method that sends handlers as named **steps**. Each run of it is a
-[durable job](/docs/capabilities/jobs) in the application's own database, so it is claimed, retried, kept per tenant
-and purged like any job, and nothing else has to run beside the application.
+row in the application's own database, and a message of a [queue](/docs/capabilities/queues) makes it go on, so it is
+claimed, retried and kept per tenant, and nothing else has to run beside the application.
 
 A run records the answer of each step. When it goes on, after a wait, a crash or a deployment, the method runs again
 from its start and every recorded step answers from its record instead of running again. This is **replay**: the
 method reads like ordinary code with `if`, loops and variables, and the record is what makes it durable. The
 decision and its alternatives are in
-[ADR-0241](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0241-a-workflow-run-is-a-job-that-replays-its-recorded-steps.md).
+[ADR-0241](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0241-a-workflow-run-is-a-job-that-replays-its-recorded-steps.md),
+and how it uses queues and jobs in
+[ADR-0275](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md).
 
 Whether a workflow is the right tool, or a job that enqueues a job is enough, is in the guide
 [Work that runs later](/docs/concepts/background-work#workflow-or-a-job-that-enqueues-a-job).
@@ -20,16 +22,27 @@ Whether a workflow is the right tool, or a job that enqueues a job is enough, is
 ## Setting it up
 
 The host references `Elarion.Workflows`. On a SQL database the package registers itself, with the
-[job store](/docs/capabilities/jobs) when the host has not registered it; the host calls nothing more.
+[queues](/docs/capabilities/queues) and the [job store](/docs/capabilities/jobs) when the host has not registered them;
+the host calls nothing more.
 
 ```csharp
-builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString)); // registers the workflows with the job store
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString)); // registers the workflows, queues and jobs
 builder.Services.AddElarionMigrations();                                 // creates their tables
 ```
 
 A run's record lives in three tables of the migration stream `Elarion.Workflows`: the runs, their steps, and the
 signals sent to them. Under a [store per tenant](/docs/capabilities/tenant-stores) a run lives in its tenant's store,
 and starting, reading or signalling a run outside every tenant is refused by name.
+
+An ended run is deleted with its steps after a time, which the host may set:
+
+```json
+{ "Elarion": { "Workflows": { "SucceededRetention": "7.00:00:00", "FailedRetention": "90.00:00:00" } } }
+```
+
+`SucceededRetention` covers cancelled runs too; the values shown are the defaults. The runs of a node go on in the queue
+`workflows.advances`, whose limits are set as those of
+[every queue](/docs/capabilities/queues).
 
 ## Writing a workflow
 
@@ -100,8 +113,8 @@ await run.DelayUntilAsync(run.StartedAt.AddDays(1));
 await workflows.SignalAsync(SafeDeploy.Approved, $"stack:{stackId}", new SafeDeploy.Approval(true, user), ct);
 ```
 
-- **A waiting run holds nothing in memory.** The wait is a record with the time it gives up, and the run's job is due
-  then; a restart, or another node, goes on from the database alone.
+- **A waiting run holds nothing in memory.** The wait is a record with the time it gives up, and the run's message is
+  due then; a restart, or another node, goes on from the database alone.
 - **A signal is declared once,** as a `public static readonly Signal<T>` field of its workflow, and its value is a
   class with JSON metadata.
 - **A signal sent before the run waits is kept** and answered by the next wait for it, first in, first out.
@@ -116,8 +129,8 @@ that succeeded and of the one that failed run as steps of their own, the last st
 failed step gets no answer. An undo that fails for good stops the rest, and the run ends failed with
 `UndoIncomplete`, naming the undos that did not run.
 
-An exception from the method, or from a handler, is no error result: the advance is retried like a job's attempt, and
-no undo runs.
+An exception from the method, or from a handler, is no error result: the advance is tried again, ten times in all with
+growing delays, and no undo runs. After the last one the run is failed, and an operator can retry it from a step.
 
 ```csharp
 await workflows.CancelAsync(runId, undo: true, ct);   // Cancelled, Undoing, StopRequested, AlreadyEnded or NotFound
@@ -214,27 +227,27 @@ step's end is sent after its record commits.
 
 ## Telemetry
 
-Each advance of a run is a span `workflow {name}`, the child of its job's attempt and so under the trace that started
-the run; its steps, waits, delays and undos are child spans. Runs, advances and steps are counted by workflow and
+Each advance of a run is a span `workflow {name}` in the trace that started the run, with a link to the queue's span of
+the message that made it go on; its steps, waits, delays and undos are child spans. Runs, advances and steps are counted by workflow and
 outcome. Register `WorkflowTelemetry.ActivitySourceName` and `WorkflowTelemetry.MeterName`; the names are on
 [Telemetry](/docs/capabilities/telemetry).
 
 ## Testing
 
-The test host advances runs as it runs jobs. `RunDueAsync()` runs every due job and advance until none is due, and
-replays each advance a second time without side effects: a method whose steps no longer fit its record fails the test
-and names the step. A test reads a run with `host.Workflows`.
+The test host advances runs with `host.Workflows`. `RunDueAsync()` runs the due advances and the due jobs, which may be
+steps, until none is due, and replays each advance a second time without side effects: a method whose steps no longer fit
+its record fails the test and names the step. `AdvanceAsync(time)` moves the test's clock first.
 
 ```csharp
 [Fact]
 public async Task AnApprovedDeployment_BacksUpThenDeploys() {
     var start = await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IWorkflows>()
         .StartAsync<SafeDeploy, SafeDeploy.Input>(new SafeDeploy.Input(stackId, "2.4"), $"stack:{stackId}", ct).AsTask());
-    await host.Jobs.RunDueAsync();                     // backup runs, the run waits
+    await host.Workflows.RunDueAsync();                // backup runs, the run waits
 
     await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IWorkflows>()
         .SignalAsync(SafeDeploy.Approved, $"stack:{stackId}", new SafeDeploy.Approval(true, "ops"), ct).AsTask());
-    await host.Jobs.RunDueAsync();                     // deploy runs
+    await host.Workflows.RunDueAsync();                // deploy runs
 
     var run = await host.Workflows.GetAsync(start.RunId);
     run!.State.Should().Be(WorkflowRunState.Succeeded);
@@ -246,8 +259,8 @@ A wait's timeout and a delay are due by the host's `TimeProvider`, so a test tha
 
 ## PostgreSQL and SQLite
 
-Workflows are built for PostgreSQL: a step's job wakes its run through a trigger in the statement that ends the job,
-and signals and cancels lock the run's job row. On SQLite, its single writer gives the same order without row locks.
+Workflows are built for PostgreSQL: a step's job records its answer and wakes its run in the transaction that ends the job,
+and signals and cancels lock the run's row. On SQLite, its single writer gives the same order without row locks.
 
 ## What it is not
 

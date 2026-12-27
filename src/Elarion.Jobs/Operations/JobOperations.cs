@@ -59,13 +59,11 @@ public sealed record JobPage {
 [Operation(JobsModule.List, Transports = JobsModule.Transports)]
 [Description("Lists the durable jobs that match a filter (name, queue, state, key, enqueue and end time), newest first, a page at a time.")]
 [ProducesError(JobsErrors.MalformedCursor, ErrorKind.Validation)]
-internal sealed class ListJobsHandler(JobBrowser jobs, JobCatalog catalog) : IHandler<ListJobs, Result<JobPage>> {
+internal sealed class ListJobsHandler(JobBrowser jobs) : IHandler<ListJobs, Result<JobPage>> {
     /// <inheritdoc />
     public async ValueTask<Result<JobPage>> HandleAsync(ListJobs query, CancellationToken ct) {
         try {
-            var page = await jobs.ListAsync(query.Filter, query, JobsModule.MaxPageSize, ct).ConfigureAwait(false);
-            var items = new JobInfo[page.Items.Count];
-            for (var i = 0; i < items.Length; i++) items[i] = page.Items[i].ToInfo(catalog);
+            var (page, items) = await jobs.ListAsync(query.Filter, query, JobsModule.MaxPageSize, ct).ConfigureAwait(false);
 
             return new JobPage {
                 Items = items, StartCursor = page.StartCursor, EndCursor = page.EndCursor, HasNext = page.HasNext,
@@ -114,21 +112,21 @@ public sealed record JobDetails {
 [Operation(JobsModule.Get, Transports = JobsModule.Transports)]
 [Description("Reads one durable job by its id: its state, attempts, times, last error, postponement, progress, the command it runs and the state it saved.")]
 [ProducesError(JobsErrors.NotFound, ErrorKind.NotFound)]
-internal sealed class GetJobHandler(JobBrowser jobs, JobCatalog catalog) : IHandler<GetJob, Result<JobDetails>> {
+internal sealed class GetJobHandler(JobBrowser jobs) : IHandler<GetJob, Result<JobDetails>> {
     /// <inheritdoc />
     public async ValueTask<Result<JobDetails>> HandleAsync(GetJob query, CancellationToken ct) {
         if (await jobs.FindAsync(query.Id, ct).ConfigureAwait(false) is not { } found)
             return AppError.NotFound($"No job has the id {query.Id}.", JobsErrors.NotFound);
 
-        var (row, savedState) = found;
-        using var command = JsonDocument.Parse(row.Command);
+        var (job, stored, savedState) = found;
+        using var command = JsonDocument.Parse(stored);
         JsonElement? state = null;
         if (savedState is not null) {
             using var saved = JsonDocument.Parse(savedState);
             state = saved.RootElement.Clone();
         }
 
-        return new JobDetails { Job = row.ToInfo(catalog), Command = command.RootElement.Clone(), SavedState = state };
+        return new JobDetails { Job = job, Command = command.RootElement.Clone(), SavedState = state };
     }
 }
 
@@ -176,12 +174,13 @@ public sealed record CancelledJob {
 }
 
 /// <summary>
-/// Cancels a job: a waiting one never runs, a running one is asked to stop and ends as cancelled once its handler stops.
+/// Cancels a job: a waiting one never runs, a running one is asked to stop and ends as cancelled once its handler stops,
+/// and one that failed or was interrupted and blocks the jobs behind it in its ordered key is skipped, so they go on.
 /// What <see cref="IJobs.CancelAsync"/> does, and its outcome.
 /// </summary>
 [Operation(JobsModule.Cancel, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
-[Description("Cancels one durable job: a waiting job never runs, a running one is asked to stop. Answers the outcome.")]
+[Description("Cancels one durable job: a waiting job never runs, a running one is asked to stop, and a failed one that blocks the jobs of its ordered key is skipped. Answers the outcome.")]
 internal sealed class CancelJobHandler(IJobs jobs, IAuditScope audit) : IHandler<CancelJob, Result<CancelledJob>> {
     /// <inheritdoc />
     public async ValueTask<Result<CancelledJob>> HandleAsync(CancelJob command, CancellationToken ct) {
@@ -293,7 +292,10 @@ internal sealed class RetryJobsHandler(JobBrowser browser, IJobs jobs, IAuditSco
     }
 }
 
-/// <summary>Cancels every waiting or running job of a filter.</summary>
+/// <summary>
+/// Cancels every waiting or running job of a filter, and every failed or interrupted one that blocks the jobs of its
+/// ordered key.
+/// </summary>
 public sealed record CancelJobs : ICommand {
     /// <summary>Which jobs, as <c>jobs.list</c> takes it; at least one part set.</summary>
     [Description("Which jobs, as jobs.list takes it; at least one part must be set.")]
@@ -314,7 +316,7 @@ public sealed record CancelJobs : ICommand {
 
 /// <summary>What <c>jobs.cancelMany</c> did: how many jobs it cancelled, and how many it did not, by outcome.</summary>
 public sealed record CancelledJobs {
-    /// <summary>The waiting jobs that now never run (<see cref="JobCancelOutcome.Cancelled"/>).</summary>
+    /// <summary>The waiting jobs, and the failed ones that blocked others, that now never run (<see cref="JobCancelOutcome.Cancelled"/>).</summary>
     public required int Cancelled { get; init; }
 
     /// <summary>The running jobs that were asked to stop; each ends as cancelled once its handler stops.</summary>
@@ -344,8 +346,8 @@ public sealed record CancelledJobs {
 
 /// <summary>
 /// Cancels every waiting or running job of a filter, newest first, each on its own and at most
-/// <see cref="JobsModule.MaxJobsPerChange"/> in one call: a waiting job never runs, a running one is asked to stop. An
-/// empty filter is refused, so no call cancels every job by mistake.
+/// <see cref="JobsModule.MaxJobsPerChange"/> in one call: a waiting job never runs, a running one is asked to stop, and a
+/// failed or interrupted one that blocks the jobs behind it in its ordered key is skipped. An empty filter is refused, so no call cancels every job by mistake.
 /// </summary>
 /// <remarks>
 /// It runs without a transaction of its own: each job is changed as <see cref="IJobs.CancelAsync"/> changes it alone.
@@ -353,7 +355,7 @@ public sealed record CancelledJobs {
 [Operation(JobsModule.CancelMany, Transports = JobsModule.Transports)]
 [NoTransaction]
 [Auditable(RequiresTrail = false)]
-[Description("Cancels every waiting or running durable job that matches a filter, at most 1000 in one call, and counts the outcomes.")]
+[Description("Cancels every waiting or running durable job that matches a filter, and every failed one that blocks the jobs of its ordered key, at most 1000 in one call, and counts the outcomes.")]
 [ProducesError(JobsErrors.EmptyFilter, ErrorKind.Validation)]
 [ProducesError(JobsErrors.MalformedCursor, ErrorKind.Validation)]
 internal sealed class CancelJobsHandler(JobBrowser browser, IJobs jobs, IAuditScope audit)
@@ -398,19 +400,20 @@ internal sealed class CancelJobsHandler(JobBrowser browser, IJobs jobs, IAuditSc
 internal static class ChangeByFilter {
     // An empty filter (FR-010), or a cursor this change did not answer.
     public static AppError? Refuse(JobFilter filter, string? cursor, out Guid? after) {
-        after = null;
+        var known = TryReadCursor(cursor, out after);
         if (filter.IsEmpty)
             return AppError.Validation(
                 "The filter names no part: name a job, a queue, a state, a key or a time range, so the call does not change "
                 + "every job of the store.", JobsErrors.EmptyFilter);
 
-        if (cursor is null) return null;
+        return known ? null : AppError.Validation("The cursor is not one this change answered.", JobsErrors.MalformedCursor);
+    }
 
-        if (!Guid.TryParseExact(cursor, "N", out var last))
-            return AppError.Validation("The cursor is not one this change answered.", JobsErrors.MalformedCursor);
-
-        after = last;
-        return null;
+    // The id a cursor holds, null for none; false for a cursor nobody answered.
+    public static bool TryReadCursor(string? cursor, out Guid? id) {
+        var known = Guid.TryParseExact(cursor, "N", out var last);
+        id = known ? last : null;
+        return known || cursor is null;
     }
 
     // The id of the last job a call looked at; the next call goes on after it, in the same newest-first order.

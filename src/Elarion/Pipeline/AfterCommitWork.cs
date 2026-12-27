@@ -29,7 +29,7 @@ public sealed class AfterCommitWork : IAfterCommit {
         var frame = _open ?? throw new InvalidOperationException(
             "After-commit work can only be enqueued while a handler of this scope runs. Work that runs outside a " +
             "handler, or from inside other after-commit work, has nothing that would run it: dispatch a handler, or " +
-            "write durable work (an outbox message or a leased-work item).");
+            "write durable work (a job, an integration event or a leased-work item).");
         frame.Add(work);
     }
 
