@@ -36,6 +36,9 @@ public static class AdvisoryLockKey {
 
         /// <summary>Sealing and purging one database's audit trail (key: <c>chain</c>).</summary>
         public const string AuditSeal = "elarion.auditing.seal";
+
+        /// <summary>Writing to the key ring in the database (key: <c>ring</c>).</summary>
+        public const string KeyRing = "elarion.dataprotection.keyring";
     }
 
     /// <summary>

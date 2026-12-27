@@ -796,7 +796,7 @@ A dump, a backup or a replica signs in as no device, as long as the key ring res
 key ring rests](/docs/capabilities/protected-columns#where-the-key-ring-rests) has the rules, and a host composed with
 `AddElarion` is held to them at start.
 
-- **Back up the key ring.** Without it every device has to be paired again. The host starts with a key ring that does not
+- **Back up the key ring**, or keep it [in the same database](/docs/capabilities/key-ring). Without it every device has to be paired again. The host starts with a key ring that does not
   open the keys, and logs an error with their number.
 - **Keys from before.** Earlier versions stored the keys in the clear. The host encrypts them when it starts, after its
   migrations, and no device is paired again. It logs how many. Backups taken before still contain those keys, and the

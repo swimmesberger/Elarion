@@ -489,8 +489,15 @@ starts (`IDeviceReleases`, `ElarionPermissionSets.DeviceUpdates.Operate`). The s
 `@swimmesberger/elarion-device-updates`, in the NuGet package). Read <https://elarion.wimmesberger.dev/docs/capabilities/device-updates> first.
 Only a device that must not send
 its secret (no TLS) gets a device key: set `AllowDeviceKeys`, reference `Elarion.DataProtection` and call
-`AddElarionColumnProtection()` with a persisted key ring, pair with `DeviceCredentialKind.Key`, and check it in the socket
+`AddElarionColumnProtection()` with a key ring that is kept (see below), pair with `DeviceCredentialKind.Key`, and check it in the socket
 handshake with `HmacChallengeVerifier`. `AddElarionInMemoryDevices()` is for tests.
+
+Whatever the application encrypts (secret settings, protected columns, the VAPID key, cookies) opens only with the Data Protection
+key ring. On PostgreSQL reference `Elarion.DataProtection.PostgreSql` instead of calling `PersistKeysTo…`: `AddElarion` registers it,
+the key ring lives encrypted in the database, and the one secret to keep is `Elarion__KeyRing__MasterKey`, made by
+`dotnet run -- key-ring new-master-key`. Never invent, log or commit a master key, and never replace one to get past a refused start:
+the message names the id of the one that fits. An application that had `PersistKeysTo…` keeps that call for one release, and
+`SetApplicationName` for good. Read <https://elarion.wimmesberger.dev/docs/capabilities/key-ring> before changing a master key.
 
 Don't hand-roll Basic auth for calendar apps or feed links — `Elarion.AppPasswords` owns app passwords (ADR-0111):
 `AddElarionPostgreSqlAppPasswords(section)` (`Elarion.AppPasswords.PostgreSql`, on the SQL session; its table comes from its own migration stream), your own

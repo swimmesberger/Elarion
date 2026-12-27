@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0113: journals"
 description: "A type marked [Journal] is a journal whose entries are appended in the caller's transaction, numbered after the commit and read in the order of their key by consumers with a position of their own; a failure holds up its key, a new consumer reads the past, and old entries go by their age."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-26T03:30:00Z }
-status: draft
+status: stable
 ---
 # Spec 0113: journals
 

@@ -75,7 +75,8 @@ tables do not exist yet at start, that is logged and the pair is resolved on fir
 
 The private key is **protected at rest** (ADR-0078's seam): the durable store writes it through the registered
 `ISettingValueProtector` — `AddElarionSettingsDataProtection()` is the shipped implementation over ASP.NET Core
-Data Protection, whose key ring you must persist and share between nodes — bound to the pair's public key, with
+Data Protection, whose key ring the nodes must share and you must not lose
+([Key Ring](/docs/capabilities/key-ring) keeps it in the same database) — bound to the pair's public key, with
 the protector's scheme in the row's `protection` column. The store **fails closed**: without a protector it cannot
 be resolved, and a payload that does not decrypt (a lost key ring) throws instead of minting a replacement pair,
 which would invalidate every subscription. A row written before protection existed (no `protection` value) is

@@ -21,6 +21,16 @@ minor releases may include breaking changes.
   `-32007` in JSON-RPC; the generated client has `isRateLimited`; a job, a queue message or a journal
   entry whose handler answers it is tried again. A `switch` over
   `ErrorKind`, or over the generated client's `RpcErrorKind`, has one more case.
+- **The key ring in the database** (`Elarion.DataProtection.PostgreSql`, new; spec 0100, ADR-0261). Reference the package and
+  set `Elarion:KeyRing:MasterKey`, and the Data Protection key ring lives in the application's PostgreSQL, every entry
+  encrypted under that one master key. A dump, the master key and the server's roles then restore secret settings, protected
+  columns, the Web Push key pair and sign-ins, in any directory. `dotnet run -- key-ring new-master-key` makes the master
+  key. Outside Development a host with a missing, damaged or wrong one refuses to start and changes nothing, instead of
+  making a new key ring. The master key changes node by node while the application runs (`PreviousMasterKey`, then
+  `key-ring retire-master-key`); `key-ring check` says whether it opens a database, and `key-ring revoke-keys` answers a
+  leak. **A key ring you configured with `PersistKeysTo…` is taken over**: keep that call for one release, and
+  `SetApplicationName` for good. A host without `AddElarion` calls `AddElarionPostgreSqlKeyRing(configuration)`. See
+  [Key Ring](https://elarion.wimmesberger.dev/docs/capabilities/key-ring).
 - **Queues** (`Elarion.Queues`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0275, spec
   0126). `[Queue("media.make-thumbnail")]` on a record makes it a message: `IQueue<T>.EnqueueAsync` sends it in the
   caller's transaction, and its one handler, an `IHandler<T>` or an `IHandler<Batch<T>>`, takes it in a transaction that
