@@ -6,7 +6,7 @@ namespace Elarion.Abstractions.Serialization;
 /// <summary>
 /// The canonical JSON envelope for <see cref="ElarionFile"/>, used wherever a file payload crosses a JSON
 /// surface — a JSON-RPC result or params property, an MCP tool result, an HTTP JSON body, an
-/// idempotency/cache replay row: <c>{ "contentType", "fileName"?, "data" (base64) }</c>. The property names
+/// idempotency/cache replay row: <c>{ "contentType", "fileName"?, "cacheControl"?, "data" (base64) }</c>. The property names
 /// are a fixed wire contract (camelCase, like the JSON-RPC envelope itself) and do not follow the host's
 /// naming policy; unknown properties are skipped on read.
 /// </summary>
@@ -18,6 +18,7 @@ public sealed class ElarionFileJsonConverter : JsonConverter<ElarionFile> {
 
         string? contentType = null;
         string? fileName = null;
+        string? cacheControl = null;
         byte[]? data = null;
 
         // Malformed payloads must throw JsonException (never FormatException/InvalidOperationException) so
@@ -30,6 +31,10 @@ public sealed class ElarionFileJsonConverter : JsonConverter<ElarionFile> {
             else if (reader.ValueTextEquals("fileName"u8)) {
                 reader.Read();
                 fileName = ReadStringOrNull(ref reader, "fileName");
+            }
+            else if (reader.ValueTextEquals("cacheControl"u8)) {
+                reader.Read();
+                cacheControl = ReadStringOrNull(ref reader, "cacheControl");
             }
             else if (reader.ValueTextEquals("data"u8)) {
                 reader.Read();
@@ -46,7 +51,7 @@ public sealed class ElarionFileJsonConverter : JsonConverter<ElarionFile> {
 
         if (data is null) throw new JsonException("An ElarionFile payload requires a base64 'data' property.");
 
-        return new ElarionFile(data, contentType) { FileName = fileName };
+        return new ElarionFile(data, contentType) { FileName = fileName, CacheControl = cacheControl };
     }
 
     private static string? ReadStringOrNull(ref Utf8JsonReader reader, string propertyName) {
@@ -62,6 +67,8 @@ public sealed class ElarionFileJsonConverter : JsonConverter<ElarionFile> {
         writer.WriteStartObject();
         writer.WriteString("contentType"u8, value.ContentType);
         if (value.FileName is not null) writer.WriteString("fileName"u8, value.FileName);
+        // A replayed response is read back from this envelope, and one that is not to be stored must still say so.
+        if (value.CacheControl is not null) writer.WriteString("cacheControl"u8, value.CacheControl);
 
         writer.WriteBase64String("data"u8, value.Bytes.Span);
         writer.WriteEndObject();
