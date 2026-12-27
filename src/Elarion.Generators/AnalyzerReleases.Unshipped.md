@@ -226,6 +226,8 @@ ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a
  ELJOB015   | Elarion.Generators                 | Error    | MaxPostponed cannot be used
  ELTEN002   | Elarion.Generators                 | Error    | [AcrossTenants] cannot be used
  ELTEN003   | Elarion.Generators                 | Warning  | A job loops over the tenants
+ ELDEV001   | Elarion.Generators                 | Error    | [DeviceKind] cannot be used
+ ELDEV002   | Elarion.Generators                 | Error    | [DeviceCommand] cannot be used
  ELWF001    | Elarion.Generators                 | Error    | Invalid workflow
  ELWF002    | Elarion.Generators                 | Error    | Two workflows share a name
  ELWF003    | Elarion.Generators                 | Error    | A workflow takes no constructor parameters
@@ -255,3 +257,4 @@ ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a
  ELJRN003   | Elarion.Generators                 | Error    | [ConsumeJournal] cannot be used
  ELJRN004   | Elarion.Generators                 | Error    | Two consumers of a journal share a name
  ELJRN005   | Elarion.Generators                 | Error    | A type that derives from a journal is no entry of it
+ ELCALL001  | Elarion.Generators                 | Error    | [ClientCall] cannot be used

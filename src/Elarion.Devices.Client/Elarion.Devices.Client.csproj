@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>A device in .NET that speaks the Elarion device protocol (ADR-0280): it pairs, holds a link or polls, reports, applies configurations and runs commands by callbacks, returns after a lost link without a stampede, and answers a repeated command from memory. For devices that run .NET, for simulators and for tests; no database, no host, no reflection.</Description>
+    <PackageTags>elarion;devices;iot;client;websocket;json-rpc;simulator;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\DeviceProtocol\**\*.cs" LinkBase="DeviceProtocol"/>
+    <!-- What a build signs; the server reads it with the same code. -->
+    <Compile Include="..\Shared\DeviceReleases\**\*.cs" LinkBase="DeviceReleases"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

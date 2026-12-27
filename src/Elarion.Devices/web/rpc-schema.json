@@ -1,0 +1,2131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Elarion operation schema",
+  "prefix": "/rpc",
+  "module": "Devices",
+  "methods": {
+    "devices.assignKind": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The device\u0027s id."
+          },
+          "kind": {
+            "type": "string",
+            "description": "The kind, such as greenhouse.valve: lowercase letters, digits, - and ., starting with a letter."
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "Pending",
+              "Active",
+              "Blocked",
+              "Retired"
+            ]
+          },
+          "hardwareId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tenantId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "needsKind": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pairedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "refusal": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "knownDeviceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "knownDeviceId"
+            ]
+          },
+          "lastSeenAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "presence": {
+            "enum": [
+              "Unknown",
+              "Online",
+              "Offline"
+            ]
+          },
+          "softwareVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hardwareModel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "protocolVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "restartReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "state",
+          "needsKind",
+          "createdAt",
+          "presence"
+        ]
+      },
+      "module": "Devices",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "device.kind_assigned": {
+          "kind": "conflict"
+        },
+        "device.kind_invalid": {
+          "kind": "validation"
+        },
+        "device.not_found": {
+          "kind": "not_found"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "devices.assignKind"
+        ],
+        "serverChecks": true
+      }
+    },
+    "devices.block": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The device\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "Pending",
+              "Active",
+              "Blocked",
+              "Retired"
+            ]
+          },
+          "hardwareId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tenantId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "needsKind": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pairedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "refusal": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "knownDeviceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "knownDeviceId"
+            ]
+          },
+          "lastSeenAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "presence": {
+            "enum": [
+              "Unknown",
+              "Online",
+              "Offline"
+            ]
+          },
+          "softwareVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hardwareModel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "protocolVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "restartReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "state",
+          "needsKind",
+          "createdAt",
+          "presence"
+        ]
+      },
+      "module": "Devices",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "device.not_found": {
+          "kind": "not_found"
+        },
+        "device.state": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "devices.block"
+        ],
+        "serverChecks": true
+      }
+    },
+    "devices.commands.cancel": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of the command, as devices.commands.list answers it."
+          }
+        },
+        "required": [
+          "commandId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deviceId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "Waiting",
+              "Sent",
+              "Running",
+              "Succeeded",
+              "Failed",
+              "Expired",
+              "Cancelled"
+            ]
+          },
+          "arguments": true,
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sentAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "endedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "result": true,
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "deviceId",
+          "name",
+          "state",
+          "arguments",
+          "createdAt",
+          "expiresAt"
+        ]
+      },
+      "module": "Devices",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "device.command_not_found": {
+          "kind": "not_found"
+        },
+        "device.command_sent": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "devices.commands.cancel"
+        ],
+        "serverChecks": true
+      }
+    },
+    "devices.commands.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The device\u0027s id."
+          },
+          "before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The next of the page before, to read older commands."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many commands a page has: 20 unless set, at most 100."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "deviceId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "Waiting",
+                    "Sent",
+                    "Running",
+                    "Succeeded",
+                    "Failed",
+                    "Expired",
+                    "Cancelled"
+                  ]
+                },
+                "arguments": true,
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "expiresAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "sentAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "endedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "result": true,
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "deviceId",
+                "name",
+                "state",
+                "arguments",
+                "createdAt",
+                "expiresAt"
+              ]
+            }
+          },
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "module": "Devices",
+      "errors": {
+        "device.not_found": {
+          "kind": "not_found"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "devices.commands.list"
+        ],
+        "serverChecks": true
+      },
+      "readOnly": true
+    },
+    "devices.create": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "The kind, such as greenhouse.valve: lowercase letters, digits, - and ., starting with a letter."
+          },
+          "name": {
+            "type": "string",
+            "description": "What people call it, 1 to 200 characters."
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "Pending",
+              "Active",
+              "Blocked",
+              "Retired"
+            ]
+          },
+          "hardwareId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tenantId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "needsKind": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pairedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "refusal": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "knownDeviceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "knownDeviceId"
+            ]
+          },
+          "lastSeenAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "presence": {
+            "enum": [
+              "Unknown",
+              "Online",
+              "Offline"
+            ]
+          },
+          "softwareVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hardwareModel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "protocolVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "restartReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "state",
+          "needsKind",
+          "createdAt",
+          "presence"
+        ]
+      },
+      "module": "Devices",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "device.kind_invalid": {
+          "kind": "validation"
+        },
+        "device.name_invalid": {
+          "kind": "validation"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "devices.create"
+        ],
+        "serverChecks": true
+      }
+    },
+    "devices.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The device\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "Pending",
+                  "Active",
+                  "Blocked",
+                  "Retired"
+                ]
+              },
+              "hardwareId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tenantId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "needsKind": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "pairedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "refusal": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "knownDeviceId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at",
+                  "knownDeviceId"
+                ]
+              },
+              "lastSeenAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "presence": {
+                "enum": [
+                  "Unknown",
+                  "Online",
+                  "Offline"
+                ]
+              },
+              "softwareVersion": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "hardwareModel": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "protocolVersion": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "startedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "restartReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "name",
+              "state",
+              "needsKind",
+              "createdAt",
+              "presence"
+            ]
+          },
+          "status": true,
+          "statusReportedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "configuration": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "wanted": {
+                "type": "integer"
+              },
+              "applied": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "appliedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "failed": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "failedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "wanted"
+            ]
+          }
+        },
+        "required": [
+          "device"
+        ]
+      },
+      "module": "Devices",
+      "errors": {
+        "device.not_found": {
+          "kind": "not_found"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "devices.get"
+        ],
+        "serverChecks": true
+      },
+      "readOnly": true
+    },
+    "devices.history": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The device\u0027s id."
+          },
+          "before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The next of the page before, to read older entries."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many entries a page has: 50 unless set, at most 100."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "source": {
+                  "enum": [
+                    "Elarion",
+                    "Device"
+                  ]
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "deviceAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "message": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "data": true
+              },
+              "required": [
+                "id",
+                "source",
+                "kind",
+                "at"
+              ]
+            }
+          },
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "module": "Devices",
+      "errors": {
+        "device.not_found": {
+          "kind": "not_found"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "devices.history"
+        ],
+        "serverChecks": true
+      },
+      "readOnly": true
+    },
+    "devices.issueCode": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The device\u0027s id."
+          },
+          "adoptKnownHardware": {
+            "type": "boolean",
+            "description": "Whether a chip that is already a device of the same kind may use the code to be that device again."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "deviceId": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "code",
+          "deviceId",
+          "expiresAt"
+        ]
+      },
+      "module": "Devices",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "device.not_found": {
+          "kind": "not_found"
+        },
+        "device.state": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "devices.issueCode"
+        ],
+        "serverChecks": true
+      }
+    },
+    "devices.kinds": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "offlineAfter": {
+                  "$comment": "Represents a System.TimeSpan value.",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^-?(\\d\u002B\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$"
+                },
+                "isConfigured": {
+                  "type": "boolean"
+                },
+                "commands": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "name",
+                "isConfigured",
+                "commands"
+              ]
+            }
+          }
+        },
+        "required": [
+          "kinds"
+        ]
+      },
+      "module": "Devices",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "devices.kinds"
+        ],
+        "serverChecks": true
+      },
+      "readOnly": true
+    },
+    "devices.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only devices of this kind, such as greenhouse.valve."
+          },
+          "state": {
+            "enum": [
+              "Pending",
+              "Active",
+              "Blocked",
+              "Retired",
+              null
+            ],
+            "description": "Only devices in this state."
+          },
+          "presence": {
+            "enum": [
+              "Unknown",
+              "Online",
+              "Offline",
+              null
+            ],
+            "description": "Only devices with this presence."
+          },
+          "softwareVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only devices that run this software version."
+          },
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only devices whose name, id or hardware id contains this text, whatever its case."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The next of the page before, to read the page after it."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many devices a page has: 20 unless set, at most 100."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "Pending",
+                    "Active",
+                    "Blocked",
+                    "Retired"
+                  ]
+                },
+                "hardwareId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tenantId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "needsKind": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "pairedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "refusal": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "knownDeviceId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "knownDeviceId"
+                  ]
+                },
+                "lastSeenAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "presence": {
+                  "enum": [
+                    "Unknown",
+                    "Online",
+                    "Offline"
+                  ]
+                },
+                "softwareVersion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "hardwareModel": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "protocolVersion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "startedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "restartReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "name",
+                "state",
+                "needsKind",
+                "createdAt",
+                "presence"
+              ]
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "module": "Devices",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "devices.list"
+        ],
+        "serverChecks": true
+      },
+      "readOnly": true
+    },
+    "devices.rename": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The device\u0027s id."
+          },
+          "name": {
+            "type": "string",
+            "description": "The new name, 1 to 200 characters."
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "Pending",
+              "Active",
+              "Blocked",
+              "Retired"
+            ]
+          },
+          "hardwareId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tenantId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "needsKind": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pairedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "refusal": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "knownDeviceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "knownDeviceId"
+            ]
+          },
+          "lastSeenAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "presence": {
+            "enum": [
+              "Unknown",
+              "Online",
+              "Offline"
+            ]
+          },
+          "softwareVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hardwareModel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "protocolVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "restartReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "state",
+          "needsKind",
+          "createdAt",
+          "presence"
+        ]
+      },
+      "module": "Devices",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "device.name_invalid": {
+          "kind": "validation"
+        },
+        "device.not_found": {
+          "kind": "not_found"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "devices.rename"
+        ],
+        "serverChecks": true
+      }
+    },
+    "devices.retire": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The device\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "Pending",
+              "Active",
+              "Blocked",
+              "Retired"
+            ]
+          },
+          "hardwareId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tenantId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "needsKind": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pairedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "refusal": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "knownDeviceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "knownDeviceId"
+            ]
+          },
+          "lastSeenAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "presence": {
+            "enum": [
+              "Unknown",
+              "Online",
+              "Offline"
+            ]
+          },
+          "softwareVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hardwareModel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "protocolVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "restartReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "state",
+          "needsKind",
+          "createdAt",
+          "presence"
+        ]
+      },
+      "module": "Devices",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "device.not_found": {
+          "kind": "not_found"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "devices.retire"
+        ],
+        "serverChecks": true
+      }
+    },
+    "devices.revokeCodes": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The device\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "revoked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "revoked"
+        ]
+      },
+      "module": "Devices",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "device.not_found": {
+          "kind": "not_found"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "devices.revokeCodes"
+        ],
+        "serverChecks": true
+      }
+    },
+    "devices.unblock": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The device\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "Pending",
+              "Active",
+              "Blocked",
+              "Retired"
+            ]
+          },
+          "hardwareId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tenantId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "needsKind": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pairedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "refusal": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "knownDeviceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "knownDeviceId"
+            ]
+          },
+          "lastSeenAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "presence": {
+            "enum": [
+              "Unknown",
+              "Online",
+              "Offline"
+            ]
+          },
+          "softwareVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hardwareModel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "protocolVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "restartReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "state",
+          "needsKind",
+          "createdAt",
+          "presence"
+        ]
+      },
+      "module": "Devices",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "device.not_found": {
+          "kind": "not_found"
+        },
+        "device.state": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "devices.unblock"
+        ],
+        "serverChecks": true
+      }
+    }
+  },
+  "capabilities": {
+    "modules": {
+      "Devices": {
+        "features": []
+      }
+    },
+    "permissions": [
+      {
+        "permission": "devices.assignKind",
+        "resource": "devices",
+        "verb": "assignKind"
+      },
+      {
+        "permission": "devices.block",
+        "resource": "devices",
+        "verb": "block"
+      },
+      {
+        "permission": "devices.commands.cancel",
+        "resource": "devices.commands",
+        "verb": "cancel"
+      },
+      {
+        "permission": "devices.commands.list",
+        "resource": "devices.commands",
+        "verb": "list"
+      },
+      {
+        "permission": "devices.create",
+        "resource": "devices",
+        "verb": "create"
+      },
+      {
+        "permission": "devices.get",
+        "resource": "devices",
+        "verb": "get"
+      },
+      {
+        "permission": "devices.history",
+        "resource": "devices",
+        "verb": "history"
+      },
+      {
+        "permission": "devices.issueCode",
+        "resource": "devices",
+        "verb": "issueCode"
+      },
+      {
+        "permission": "devices.kinds",
+        "resource": "devices",
+        "verb": "kinds"
+      },
+      {
+        "permission": "devices.list",
+        "resource": "devices",
+        "verb": "list"
+      },
+      {
+        "permission": "devices.rename",
+        "resource": "devices",
+        "verb": "rename"
+      },
+      {
+        "permission": "devices.retire",
+        "resource": "devices",
+        "verb": "retire"
+      },
+      {
+        "permission": "devices.revokeCodes",
+        "resource": "devices",
+        "verb": "revokeCodes"
+      },
+      {
+        "permission": "devices.unblock",
+        "resource": "devices",
+        "verb": "unblock"
+      }
+    ],
+    "permissionSets": [
+      {
+        "id": "devices:operate",
+        "module": "Devices",
+        "name": "operate",
+        "label": "Operate devices",
+        "description": "Look at the devices, create them, issue the codes they are paired with, rename them, block, unblock and retire them, and cancel a command that was not sent yet.",
+        "permissions": [
+          "devices.assignKind",
+          "devices.block",
+          "devices.commands.cancel",
+          "devices.commands.list",
+          "devices.create",
+          "devices.get",
+          "devices.history",
+          "devices.issueCode",
+          "devices.kinds",
+          "devices.list",
+          "devices.rename",
+          "devices.retire",
+          "devices.revokeCodes",
+          "devices.unblock"
+        ]
+      },
+      {
+        "id": "devices:read",
+        "module": "Devices",
+        "name": "read",
+        "label": "Look at devices",
+        "description": "List the devices, and read one with its status, its history and its commands. Changes nothing.",
+        "permissions": [
+          "devices.commands.list",
+          "devices.get",
+          "devices.history",
+          "devices.kinds",
+          "devices.list"
+        ]
+      }
+    ]
+  },
+  "events": {
+    "devices.changed": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "Pending",
+              "Active",
+              "Blocked",
+              "Retired",
+              null
+            ]
+          },
+          "presence": {
+            "enum": [
+              "Unknown",
+              "Online",
+              "Offline",
+              null
+            ]
+          },
+          "readAgain": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "readAgain"
+        ]
+      }
+    }
+  }
+}

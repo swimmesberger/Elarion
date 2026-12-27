@@ -106,7 +106,7 @@ public class TcpSendBenchmarks {
             identity.ConnectionId, identity.Transport, _saturatedLifetime, TimeSpan.FromSeconds(30),
             TimeProvider.System);
         _saturatedLifetime.AttachWriter(writer);
-        _saturatedSink = new TcpClientConnection(identity, writer, _saturatedLifetime, null);
+        _saturatedSink = new TcpClientConnection(identity, writer, _saturatedLifetime, null, TimeProvider.System);
         _saturatedSend = _saturatedSink.SendBinaryAsync(_payload).AsTask();
 
         // TLS variant: same passive endpoint behind a TLS upgrade — measures the steady-state overhead

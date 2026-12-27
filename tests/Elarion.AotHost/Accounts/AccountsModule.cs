@@ -1,10 +1,13 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
+using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Identity;
+using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Paging;
 using Elarion.AppPasswords;
 using Elarion.Devices;
+using Elarion.Sql;
 
 namespace Elarion.AotHost.Accounts;
 
@@ -136,6 +139,84 @@ public sealed class DisableServiceAccount(IServiceAccounts accounts)
     }
 }
 
+/// <summary>The devices of this host. The smoke test does not wait for the limit; it marks its device itself.</summary>
+[DeviceKind("greenhouse.valve", OfflineAfter = "3m")]
+public sealed class Valve : IDeviceKind<ValveStatus>, IConfiguredBy<ValveSettingsSource>;
+
+/// <summary>What a valve is set to.</summary>
+public sealed record ValveSettings(int WateringSeconds);
+
+/// <summary>Answers the settings of a valve.</summary>
+public sealed class ValveSettingsSource : IDeviceConfigurationSource<ValveSettings> {
+    public ValueTask<Result<ValveSettings>> GetAsync(DeviceIdentity device, CancellationToken ct) {
+        return ValueTask.FromResult<Result<ValveSettings>>(new ValveSettings(90));
+    }
+}
+
+/// <summary>Lets a valve water.</summary>
+[DeviceCommand("water", Expires = "10m")]
+public sealed record Water(int Seconds) : IDeviceCommand<Valve, Watered>;
+
+/// <summary>What a watering came to.</summary>
+public sealed record Watered(double Litres);
+
+/// <summary>Sends a valve the command to water.</summary>
+[Operation("accounts.waterDevice")]
+[HttpEndpoint("devices/water")]
+public sealed class WaterDevice(IDeviceCommands commands) : IHandler<WaterDevice.Command, Result<Guid>> {
+    public sealed record Command(string Id, int Seconds) : ICommand;
+
+    public async ValueTask<Result<Guid>> HandleAsync(Command command, CancellationToken ct) {
+        return await commands.SendAsync(command.Id, new Water(command.Seconds), cancellationToken: ct);
+    }
+}
+
+/// <summary>Asks a valve how much water it has.</summary>
+[ClientCall("valve.level")]
+public sealed record ReadLevel(string Unit) : IClientCall<WaterLevel>;
+
+/// <summary>How much water a valve has.</summary>
+public sealed record WaterLevel(double Amount, string Unit);
+
+/// <summary>Asks a valve that holds a link, and waits.</summary>
+[Operation("accounts.readLevel")]
+[HttpEndpoint("devices/level")]
+public sealed class ReadDeviceLevel(IDeviceCalls calls) : IHandler<ReadDeviceLevel.Query, Result<WaterLevel>> {
+    public sealed record Query(string Id) : IQuery;
+
+    public ValueTask<Result<WaterLevel>> HandleAsync(Query query, CancellationToken ct) {
+        return calls.CallAsync(query.Id, new ReadLevel("litres"), cancellationToken: ct);
+    }
+}
+
+/// <summary>A device says what became of the last things it was told, and asks what is open.</summary>
+[Operation("accounts.askDevice")]
+[HttpEndpoint("devices/ask")]
+public sealed class AskDevice(IDevices devices, ICurrentUser user) : IHandler<AskDevice.Command, Result<DeviceOpenWork>> {
+    public sealed record Command(DeviceConfigurationReport? Configuration, DeviceCommandReport? Outcome) : ICommand;
+
+    public async ValueTask<Result<DeviceOpenWork>> HandleAsync(Command command, CancellationToken ct) {
+        var id = user.GetDeviceId()!;
+        var receipt = await devices.ReportAsync(id,
+            new DeviceReport { Configuration = command.Configuration, Command = command.Outcome }, ct);
+        return receipt.IsSuccess ? await devices.TakeOpenWorkAsync(id, cancellationToken: ct) : receipt.Error;
+    }
+}
+
+/// <summary>How much a watering came to, in the type its command declares.</summary>
+[Operation("accounts.watered")]
+[HttpEndpoint("devices/watered")]
+public sealed class ReadWatering(IDeviceCommands commands) : IHandler<ReadWatering.Query, Result<Watered>> {
+    public sealed record Query(Guid Command) : IQuery;
+
+    public ValueTask<Result<Watered>> HandleAsync(Query query, CancellationToken ct) {
+        return commands.GetResultAsync<Watered>(query.Command, ct);
+    }
+}
+
+/// <summary>How a valve is.</summary>
+public sealed record ValveStatus(bool Open, double Battery);
+
 /// <summary>Creates a device and the code it pairs with.</summary>
 [Operation("accounts.addDevice")]
 [HttpEndpoint("devices")]
@@ -169,15 +250,74 @@ public sealed class PairDevice(IDevices devices) : IHandler<PairDevice.Command, 
     }
 }
 
-/// <summary>Blocks a device; its token is refused from the next request on.</summary>
-[Operation("accounts.blockDevice")]
-[HttpEndpoint("devices/block")]
-public sealed class BlockDevice(IDevices devices) : IHandler<BlockDevice.Command> {
+/// <summary>A device says how it is.</summary>
+[Operation("accounts.reportDevice")]
+[HttpEndpoint("devices/report")]
+public sealed class ReportDevice(IDevices devices, ICurrentUser user) : IHandler<ReportDevice.Command, Result<int>> {
+    public sealed record Command(string SoftwareVersion, ValveStatus Status, string Entry) : ICommand;
+
+    public async ValueTask<Result<int>> HandleAsync(Command command, CancellationToken ct) {
+        var receipt = await devices.ReportAsync(user.GetDeviceId()!, new DeviceReport {
+            SoftwareVersion = command.SoftwareVersion, Status = command.Status,
+            Entries = [new DeviceReportEntry { Kind = command.Entry }]
+        }, ct);
+        return receipt.IsSuccess ? receipt.Value.DroppedEntries : receipt.Error;
+    }
+}
+
+/// <summary>What a device last said, whether it is there, and what happened to it.</summary>
+[Operation("accounts.showDevice")]
+[HttpEndpoint("devices/show")]
+public sealed class ShowDevice(IDevices devices, DeviceReturns returns)
+    : IHandler<ShowDevice.Query, Result<ShowDevice.Shown>> {
+    public sealed record Query(string Id) : IQuery;
+
+    public sealed record Shown(
+        string Presence, string? SoftwareVersion, ValveStatus? Status, IReadOnlyList<string> History, bool CameBack);
+
+    public async ValueTask<Result<Shown>> HandleAsync(Query query, CancellationToken ct) {
+        var device = await devices.FindAsync(query.Id, ct);
+        if (device is null) return AppError.NotFound("There is no such device.");
+        var status = await devices.GetStatusAsync<ValveStatus>(query.Id, ct);
+        var history = await devices.ListHistoryAsync(query.Id, new DeviceHistoryQuery(), ct);
+        return new Shown(device.Presence.ToString(), device.SoftwareVersion, status?.Value,
+            [.. history.Items.Select(static entry => entry.Kind)], returns.Contains(query.Id));
+    }
+}
+
+/// <summary>Marks a device offline, as the host does after three silent minutes, for which the smoke test does not wait.</summary>
+[Operation("accounts.silenceDevice")]
+[HttpEndpoint("devices/silence")]
+public sealed class SilenceDevice(ISqlSession db) : IHandler<SilenceDevice.Command, Result<int>> {
     public sealed record Command(string Id) : ICommand;
 
-    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
-        var blocked = await devices.BlockAsync(command.Id, ct);
-        return blocked.IsSuccess ? Result.Success() : blocked.Error;
+    public async ValueTask<Result<int>> HandleAsync(Command command, CancellationToken ct) {
+        return await db.ExecuteAsync(
+            $"UPDATE elarion_device_status SET offline_since = now() WHERE device_id = {command.Id}", ct);
+    }
+}
+
+/// <summary>The devices this process was told came back.</summary>
+[Service(Scope = ServiceScope.Singleton)]
+public sealed class DeviceReturns {
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _devices = new();
+
+    public bool Contains(string deviceId) {
+        return _devices.ContainsKey(deviceId);
+    }
+
+    internal void Add(string deviceId) {
+        _devices[deviceId] = true;
+    }
+}
+
+/// <summary>An event a package declares and publishes, delivered through a journal to a consumer of this host.</summary>
+[Service]
+public sealed class NoteDeviceReturn(DeviceReturns returns) {
+    [ConsumeEvent]
+    public ValueTask HandleAsync(DeviceCameBack e, CancellationToken ct) {
+        returns.Add(e.DeviceId);
+        return ValueTask.CompletedTask;
     }
 }
 

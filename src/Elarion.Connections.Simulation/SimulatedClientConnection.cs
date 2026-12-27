@@ -43,6 +43,7 @@ public sealed class SimulatedClientConnection : IClientConnectionSink {
             ConnectedAt = DateTimeOffset.UtcNow,
             Metadata = metadata ?? ReadOnlyDictionary<string, string>.Empty
         });
+        LastHeardAt = Connection.ConnectedAt;
     }
 
     /// <inheritdoc />
@@ -51,13 +52,19 @@ public sealed class SimulatedClientConnection : IClientConnectionSink {
     /// <inheritdoc />
     public ClientConnection Connection => ConnectionState.Current;
 
+    /// <inheritdoc />
+    /// <remarks>The time the double was made, until a test sets another.</remarks>
+    public DateTimeOffset LastHeardAt { get; set; }
+
     /// <summary>Everything sent through the neutral sink, in order; completes when closed.</summary>
     public ChannelReader<SentMessage> Sent => _sent.Reader;
 
     /// <summary>
     /// Answers <see cref="InvokeAsync"/>: receives (name, request), returns the response object (it must be
     /// assignable to the invocation's <c>TResponse</c>). Unset invocations fail loud with
-    /// <see cref="NotSupportedException"/>, mirroring the codec seam's defaults.
+    /// <see cref="NotSupportedException"/>, mirroring the codec seam's defaults. It also answers the client calls of the
+    /// code under test; throw a <see cref="ClientCallException"/> to refuse one, and return <c>Unit.Value</c> for one
+    /// without a result.
     /// </summary>
     public Func<string, object, ValueTask<object>>? InvokeResponder { get; set; }
 
@@ -128,6 +135,7 @@ public sealed class SimulatedClientConnection : IClientConnectionSink {
         // The same timeout layering real adapters apply: per-call wins, else the default bounds the wait,
         // else the caller's token is the only bound.
         var timeout = options?.Timeout ?? DefaultInvokeTimeout;
+        if (options?.BeforeSend is { } beforeSend) await beforeSend(ct);
         var reply = responder(name, request).AsTask();
         var response = timeout is { } window
             ? await reply.WaitAsync(window, ct)

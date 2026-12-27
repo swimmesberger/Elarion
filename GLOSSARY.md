@@ -814,6 +814,11 @@ A bidirectional client link managed by the connection seam. It is justified only
 rates, a link that is itself state (a device link), or server-to-client calls.
 _Avoid_: socket, session (a per-connection state object), channel
 
+**Client call**:
+Something the application asks one connected client and waits for: sent once, answered within seconds or not at all, and never kept
+for a client that is away (ADR-0282).
+_Avoid_: device command (which is stored and waits), client event (which nobody answers), push, reverse RPC
+
 **Close reason**:
 Why the server ended a connection: `Requested`, `Replaced`, `Revoked` or `ServerStopping`. A connection the client left or
 that failed has none (ADR-0268).
@@ -903,6 +908,59 @@ _Avoid_: device secret, device token (which is sent, and stored as a hash), API 
 The bearer credential of a paired device, `{deviceId}.{secret}`, made by the device or by Elarion when it pairs and stored
 as a hash. It signs the device in on every endpoint and needs TLS (ADR-0269).
 _Avoid_: device key (which signs a challenge), API token (an app password's), access token
+
+**Contact**:
+Any sign that a device is there: a request it signed in for, a message on its connection, a report, or an open connection
+whose endpoint demands an answer to its pings. The time of the last one is kept in its row (ADR-0270).
+_Avoid_: heartbeat (one way a device makes contact), ping
+
+**Presence**:
+Whether a device is there, as the application shows it: `Online`, `Offline` or `Unknown`. A device is offline when its last
+contact is longer ago than its kind allows; that is marked once, by whichever node notices (ADR-0270).
+_Avoid_: connection state (a device that polls has none), device state (which says whether it may sign in)
+
+**Device report**:
+What a device says about itself, all of it optional: the versions it runs, how long it has been up, its device status and
+entries for its device history (ADR-0270).
+_Avoid_: telemetry (measurements, which are the application's), hello
+
+**Device status**:
+The newest document a device reported about how it is, in the type its kind declares. Each one replaces the one before
+(ADR-0270).
+_Avoid_: device state (which people change), shadow, twin
+
+**Device history**:
+What happened to one device, as entries by the device and by Elarion, kept for a limited time. It is no audit trail
+(ADR-0270).
+_Avoid_: device log, event log
+
+**Device configuration**:
+How the application wants a device to be, a document the application keeps and answers when a device needs it. Elarion stores
+only its versions: the one wanted, the one applied and the one that failed (ADR-0280).
+_Avoid_: settings (which belong to people and the application), desired properties, shadow
+
+**Device command**:
+Something a device is to do once: a row with a name, arguments and an expiry that ends as `Succeeded`, `Failed`, `Expired` or
+`Cancelled` (ADR-0280).
+_Avoid_: job (which any worker may run), message, downlink
+
+**Device protocol**:
+What a device and an application say to each other: JSON-RPC 2.0 at one address, over a device link or by `POST` (ADR-0280).
+_Avoid_: device API
+
+**Device link**:
+The one connection of a device, a WebSocket with the subprotocol `elarion.device.v1`. A device that sleeps has none (ADR-0280).
+_Avoid_: session, channel, tunnel
+
+**Device release**:
+An image of new device software with its manifest, which says for which kind and hardware it is, and the signature the
+build made of the manifest. Its number rises with each release of the kind, and it never changes (ADR-0281).
+_Avoid_: firmware file, package, version (which is one member of its manifest)
+
+**Device rollout**:
+A device release being offered to the devices it fits: a few first, then a number at once, until too many fail or somebody
+stops it. It has no list of devices (ADR-0281).
+_Avoid_: campaign, deployment, update job
 
 **SQL record**:
 A `partial` type marked `[SqlRecord]`, one row of a table or view: the SQL tier's generator writes its mapper and,

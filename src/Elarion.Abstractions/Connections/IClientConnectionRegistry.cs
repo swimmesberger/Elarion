@@ -7,7 +7,8 @@ namespace Elarion.Abstractions.Connections;
 /// connection when its handshake completes and unregister it on disconnect; consumers look connections up
 /// by id or user. It is deliberately <i>not</i> a cluster directory — wanting "every connection on every
 /// node" is the Orleans / managed-realtime-service trigger; authoritative cross-node addressing composes
-/// from single-homed actors and the role-holder proxy instead.
+/// from single-homed actors and the role-holder proxy instead. To ask a client one question on whichever node it is,
+/// use <see cref="IClientCalls"/>.
 /// </summary>
 /// <remarks>
 /// <para>

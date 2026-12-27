@@ -1,0 +1,165 @@
+---
+title: Device updates
+description: Roll out new software to your devices, a few first and then a number at once, stopping by itself when it goes wrong. Your build signs each release, and the device trusts nobody else.
+---
+
+`Elarion.Devices.Updates` brings new software to the [devices](/docs/capabilities/devices) of your application. Your build signs a
+**release**: an image with a manifest that says what it is. An operator starts a **rollout** of it, and each device is offered the
+release when it reports, a few first and then a number at once
+([ADR-0281](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0281-the-build-signs-a-release-and-a-device-is-offered-it-when-it-reports.md)).
+
+- **The device trusts the build and not the server.** Whoever breaks into the server or the database can neither install software of
+  their own nor bring an older release back.
+- **An update is a wanted version, not a command.** A device that was off for a month gets the newest release and none in between.
+- **A bad release stops by itself.** A failure among the first devices, or too many after them, ends the rollout.
+
+## Wiring
+
+```csharp
+builder.Services.AddElarionPostgreSqlDevices();
+builder.Services.AddElarionDeviceUpdates(options =>
+    options.PublicKeys.Add(File.ReadAllText("release-key.pub.pem")));
+
+app.MapElarionDeviceProtocol("/device");                      // offers releases and serves their images
+```
+
+Releases, their images and the rollouts are rows on the database of the devices, created by the migration stream
+`Elarion.Devices.Updates`. The host does not start without a public key, with a private one, or without the devices on PostgreSQL.
+
+## Make a key
+
+```bash
+openssl ecparam -name prime256v1 -genkey -noout -out release-key.pem      # the build's secret
+openssl pkey -in release-key.pem -pubout -out release-key.pub.pem         # for the server and the devices
+```
+
+The private key belongs into the secrets of your build and never on the server. **Build two public keys into the software of your
+devices**, the second one of a key you keep offline: when the first is lost or stolen, a release signed with the second still reaches
+them. A device without a key that fits can only be updated by cable.
+
+## Release
+
+A release is three files: the image, its manifest, and the signature of the manifest.
+
+```bash
+jq -nc --arg sha256 "$(sha256sum valve.bin | cut -d' ' -f1)" --argjson size "$(stat -c %s valve.bin)" \
+  '{format: "elarion.device.release.v1", kind: "greenhouse.valve", version: "1.5.0", number: 15,
+    models: ["valve-r3"], size: $size, sha256: $sha256}' | tr -d '\n' > valve.json
+openssl dgst -sha256 -sign release-key.pem -out valve.sig valve.json
+```
+
+| Member | Meaning |
+| --- | --- |
+| `kind` | The [kind of device](/docs/capabilities/devices#declare-a-kind) it is for |
+| `version` | What the device reports as its software version once it runs it |
+| `number` | Rises with each release of the kind. A device never installs a lower one, so going back means signing the old image with a new number |
+| `models` | The hardware models it fits; every one when it is left out |
+| `size`, `sha256` | Of the image, at most 8 MB |
+
+The build adds it with the operation `deviceUpdates.releases.add`, signed in with an
+[API token](/docs/capabilities/app-passwords) whose role may do that alone:
+
+```bash
+jq -nc --rawfile manifest valve.json --arg signature "$(base64 -w0 valve.sig)" --rawfile image <(base64 -w0 valve.bin) \
+  '{manifest: $manifest, signature: $signature, image: {data: $image, contentType: "application/octet-stream"}}' |
+  curl --fail-with-body -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" --data @- \
+    https://example.org/rpc/deviceUpdates.releases.add
+```
+
+The server checks signature, size and digest at once, so a mistake fails the build and not a device. A release never changes, and no
+device gets it before a rollout begins.
+
+## Roll out
+
+```csharp
+var rollout = await releases.StartAsync(releaseId, new DeviceRolloutOptions {
+    First = 2, AtOnce = 10, StopAfter = 3,
+    Window = new DeviceUpdateWindow { From = new(2, 0), To = new(5, 0), TimeZone = "Europe/Vienna" }
+}, ct);                                                       // IDeviceReleases
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `First` | 1 | So many devices get the release first. The others wait until all of them returned with it; 0 waits for nobody |
+| `FirstDevices` | none | Names the first devices instead, for example the ones on your desk. One that runs a higher release is refused |
+| `AtOnce` | 10 | At most so many update at a time |
+| `StopAfter` | 3 | So many failures stop the rollout. Among the first devices, one is enough |
+| `Window` | none | Devices begin only at this time of the day. One that began goes on |
+
+A device is offered the release of the newest running rollout that fits its kind and hardware model, unless it runs that version or a
+release with a higher number. A blocked device is offered nothing. A rollout has no end: a device you add next month gets the release
+too, until you stop the rollout or start a newer one.
+
+**Success** is a device that reports the version of the release. **Failure** is a device that says so, that started three times with
+its old software since it was offered the release, that is not back after an hour (`ReturnsWithin`), or that returned with the
+release and went back to other software later. Each is an entry of the
+[device's history](/docs/capabilities/devices#history), and `ListFailuresAsync` names the devices and their reasons.
+
+A rollout that stopped offers nothing, not even an image that is half downloaded; a device that already has the whole image may
+still install it. `ResumeAsync` gives those that failed another try and counts failures from zero; a device that was in the middle of it goes on.
+
+**How long it takes** follows from the numbers: a device asks at each report. 500 devices, ten at once and three minutes each, are
+two and a half hours.
+
+## The device's side
+
+Firmware in any language follows
+[Install new software](/docs/reference/device-protocol#install-new-software) of the device protocol. In .NET:
+
+```csharp
+options.OnUpdate(new DeviceClientSoftware { Kind = "greenhouse.valve", Number = 14, PublicKeys = [releaseKey, spareKey] },
+    async (update, ct) => {
+        await flash.WriteAsync(update.Image, ct);             // checked: signature, kind, model, number, size and digest
+        device.Restart();
+    });
+```
+
+What the callback throws is reported as the reason why the update failed. An image that cannot be fetched is no such failure: the
+client tries again with the next offer, and the rollout decides how long it waits. Without `OnUpdate` the device ignores releases, and a
+rollout counts it as failed after an hour.
+
+An application with a device protocol of its own asks `IDeviceUpdates.NextAsync(deviceId, failure)` after each report and serves the
+image of `OpenImageAsync`.
+
+## Operations
+
+The module `DeviceUpdates` has them for your build and your operators, with a permission each:
+
+| Operation | |
+| --- | --- |
+| `deviceUpdates.releases.list`, `.add`, `.delete` | Releases. One of which a rollout runs is not deleted |
+| `deviceUpdates.rollouts.list`, `.failures` | Rollouts with how many devices are updating, updated, failed, and run something else |
+| `deviceUpdates.rollouts.start`, `.stop`, `.resume` | |
+
+```csharp
+grants
+    .Grant("operator", ElarionPermissionSets.DeviceUpdates.Operate)      // "deviceUpdates:operate"; .Read only looks
+    .Grant("build", DeviceUpdatesModule.AddRelease);
+```
+
+They refuse a caller that is a device, and a caller in a [tenant](/docs/capabilities/multi-tenancy): releases and rollouts are the whole
+application's. `deviceUpdates.releases.add` is on the operation wire alone; the others are on MCP too.
+
+### The page
+
+The package carries a page for operators, as the module's [UI package](/docs/concepts/frontend-modules/packaged-ui-modules) inside
+the NuGet package: the rollouts with their progress and why devices failed, the releases, and adding one from the three files of
+a build. The application mounts it beside [the devices' page](/docs/capabilities/devices#the-page), and merges its labels the same way:
+
+```tsx title="app.tsx"
+import {routes as deviceUpdates} from "@swimmesberger/elarion-device-updates"
+
+const routeTree = rootRoute.addChildren([
+  // … the application's routes
+  ...deviceUpdates(rootRoute),   // below /device-updates; a second argument names another path
+])
+```
+
+A control is offered only to a user who holds the permission of its operation. While a rollout runs the page reads it again every
+ten seconds.
+
+## Limits
+
+- **PostgreSQL alone**, and no store in memory: a test of a rollout needs a database, a test of the device's side does not.
+- **Whole images**, up to 8 MB. No differences between two images, no encrypted images, one image per release.
+- **No groups of devices, percentages or growing rates.** The first few and a number at once cover up to some thousand devices.

@@ -8,9 +8,9 @@ namespace Elarion.Abstractions.Connections;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The sink is deliberately <b>node-local</b>: you can only talk to a client you hold. Reaching a client
-/// held elsewhere composes from the shipped pieces (a connection-owning single-homed actor plus the
-/// role-holder proxy), never from a foundation-level connection directory.
+/// The sink is deliberately <b>node-local</b>: you can only talk to a client you hold. <see cref="IClientCalls"/> asks a
+/// client on whichever node it is. A conversation with a client held elsewhere composes from the shipped pieces (a
+/// connection-owning single-homed actor plus the role-holder proxy), never from a foundation-level connection directory.
 /// </para>
 /// <para>
 /// Server→client <b>facts</b> should not go through raw <see cref="SendAsync"/> — client events remain the
@@ -36,6 +36,16 @@ public interface IClientConnectionSink {
     /// The current immutable connection snapshot. Capture this property once at an operation boundary.
     /// </summary>
     ClientConnection Connection => ConnectionState.Current;
+
+    /// <summary>
+    /// When the server last had a sign of the client (ADR-0270): the connection's beginning, its last inbound message, or,
+    /// where the adapter ends a connection whose client leaves its pings unanswered, the latest time such an answer proves.
+    /// </summary>
+    /// <remarks>
+    /// An open connection alone proves nothing: a client whose power was cut leaves it open for a long time. An adapter that
+    /// cannot tell answers the last inbound message.
+    /// </remarks>
+    DateTimeOffset LastHeardAt { get; }
 
     /// <summary>
     /// Pushes <paramref name="payload"/> to the client as <paramref name="name"/>, fire-and-forget:

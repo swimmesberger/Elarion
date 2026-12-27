@@ -7,6 +7,8 @@ namespace Elarion.Tests.Devices;
 internal sealed class CollectedLogs(string categoryPrefix) : ILoggerProvider {
     private readonly ConcurrentQueue<(LogLevel Level, string Message)> _entries = new();
 
+    public IReadOnlyList<string> All => [.. _entries.Select(static entry => entry.Message)];
+
     public IReadOnlyList<string> Of(LogLevel level) {
         return [.. _entries.Where(entry => entry.Level == level).Select(static entry => entry.Message)];
     }

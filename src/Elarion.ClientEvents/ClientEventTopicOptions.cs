@@ -6,11 +6,13 @@ namespace Elarion.ClientEvents;
 
 /// <summary>
 /// Subscribe-time requirements for one topic. Every topic requires an authenticated user; permissions and
-/// roles AND on top, mirroring the handler-side <c>[RequirePermission]</c>/<c>[RequireRole]</c> semantics.
+/// roles AND on top, and named policies, mirroring the handler-side <c>[RequirePermission]</c>, <c>[RequireRole]</c> and
+/// <c>[RequirePolicy]</c> semantics.
 /// </summary>
 public sealed class ClientEventTopicOptions {
     private readonly List<string> _permissions = [];
     private readonly List<string> _roles = [];
+    private readonly List<string> _policies = [];
 
     /// <summary>Requires the <c>{resource}.{verb}</c> permission to subscribe (the handler-side
     /// <c>[RequirePermission(resource, verb)]</c> shape).</summary>
@@ -25,6 +27,16 @@ public sealed class ClientEventTopicOptions {
     public ClientEventTopicOptions RequireRole(string role) {
         ArgumentException.ThrowIfNullOrEmpty(role);
         _roles.Add(role);
+        return this;
+    }
+
+    /// <summary>
+    /// Requires the named <see cref="IAuthorizationPolicy"/> to pass when a client subscribes; the policy sees the user and
+    /// no request.
+    /// </summary>
+    public ClientEventTopicOptions RequirePolicy(string policy) {
+        ArgumentException.ThrowIfNullOrEmpty(policy);
+        _policies.Add(policy);
         return this;
     }
 
@@ -92,7 +104,7 @@ public sealed class ClientEventTopicOptions {
             [.. _permissions],
             [.. _roles],
             [],
-            [],
+            [.. _policies],
             []);
     }
 }

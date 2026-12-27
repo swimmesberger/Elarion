@@ -1,9 +1,12 @@
+using System.Threading.RateLimiting;
 using EdgeTelemetry.Api;
 using EdgeTelemetry.Api.Modules.Telemetry;
 using EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 using Elarion.Abstractions;
 using Elarion.AspNetCore;
+using Elarion.Devices.AspNetCore;
 using Elarion.Spreadsheets;
+using Microsoft.AspNetCore.RateLimiting;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
@@ -27,10 +30,15 @@ using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateSlimBuilder(args);
 
+// The public key of the build that signs the firmware (PEM). A device installs only what that build signed, and the module
+// that rolls releases out does not start without the key, so it is on when there is one.
+var releaseKey = builder.Configuration["Telemetry:ReleaseKey"];
+builder.Configuration["Modules:DeviceUpdates:Enabled"] = string.IsNullOrWhiteSpace(releaseKey) ? "false" : "true";
+
 // Schema before traffic: the hosted service applies pending embedded migrations and fails startup on error — an edge
-// node serving against a half-migrated schema is worse than one that does not start. The plan runs the job
-// store's migration stream before the application's scripts. Registered before AddElarion, so it starts before
-// the job worker: hosted services start in registration order.
+// node serving against a half-migrated schema is worse than one that does not start. The plan runs the
+// packages' migration streams before the application's scripts. Registered before AddElarion, so it starts before
+// the workers of the queues: hosted services start in registration order.
 builder.Services.AddElarionMigrations(
     options => options.AddScripts(typeof(Program).Assembly, "EdgeTelemetry.Api.Migrations."));
 
@@ -38,12 +46,11 @@ builder.Services.AddElarionMigrations(
 // shares, and the scoped SQL session that handlers inject and that is the unit of work of every request (ADR-0142).
 // Command logging is wired from the host's logger factory; parameter values stay out of logs unless
 // EnableParameterLogging is set, here in development only. Because the database is SQL and the packages are
-// referenced, the entry registers the job store, the journal of the integration events (RegisterDevice's
-// DeviceRegistered commits with the device), the queues, which deliver them and run the alarms of the durable objects (DeviceSilence), the
-// durable object store, the validator, the module's handlers, JSON metadata and kernel services. Every operation requires a signed-in caller holding the permission named like it (ADR-0141); the
-// consumer is no operation and takes none. The device role holds the Telemetry module's permissions and no others: the
-// job store brings the Jobs module, whose operations (list, cancel and retry jobs, pause queues) are for an operator,
-// not for every device that holds the shared key.
+// referenced, the entry registers the journal of the integration events (RegisterDevice's DeviceRegistered commits with the
+// device), the queues that deliver them (to ProvisionDevice), the validator, the module's handlers, JSON metadata
+// and kernel services. Every operation requires a signed-in caller holding the permission named like it (ADR-0141); the
+// consumer is no operation and takes none. A device may send readings and nothing else. The operator role holds the
+// permissions of this application and of the two modules of the device packages.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(
         builder.Configuration.GetConnectionString("Telemetry"),
@@ -51,15 +58,33 @@ builder.AddElarion(elarion => elarion
             if (builder.Environment.IsDevelopment()) db.EnableParameterLogging();
         })
     .UseCurrentUser(user => user.UserIdClaimType = "sub")
-    .UseAuthorization(grants => grants.Grant(DeviceKeyAuthenticationHandler.DeviceRole,
-        ElarionPermissions.ByModule["Telemetry"])));
+    .UseAuthorization(grants => grants
+        .Grant($"device:{EdgeSensor.Name}", ElarionPermissions.Telemetry.Ingest)
+        .Grant(OperatorKeyAuthenticationHandler.OperatorRole, ElarionPermissions.ByModule["Telemetry"])
+        .Grant(OperatorKeyAuthenticationHandler.OperatorRole, ElarionPermissionSets.Devices.Operate)
+        .Grant(OperatorKeyAuthenticationHandler.OperatorRole, ElarionPermissionSets.DeviceUpdates.Operate)));
 
-// A device signs in with the shared device key (the Telemetry:DeviceKey setting) and gets the device role. A request
-// without the key is refused with 401.
-builder.Services.AddAuthentication(DeviceKeyAuthenticationHandler.SchemeName)
-    .AddScheme<DeviceKeyAuthenticationOptions, DeviceKeyAuthenticationHandler>(
-        DeviceKeyAuthenticationHandler.SchemeName,
-        options => options.Key = builder.Configuration["Telemetry:DeviceKey"]);
+// The devices on the same database: registration, pairing, presence, configuration and commands. Their kind, EdgeSensor, is
+// part of the Telemetry module.
+builder.Services.AddElarionPostgreSqlDevices();
+if (!string.IsNullOrWhiteSpace(releaseKey))
+    builder.Services.AddElarionDeviceUpdates(options => options.PublicKeys.Add(releaseKey));
+
+// A device signs in with the token it paired with; a request without one is the operator's, who has a key (the
+// Telemetry:OperatorKey setting). A request with neither is refused with 401.
+builder.Services.AddAuthentication(DeviceAuthenticationDefaults.AuthenticationScheme)
+    .AddElarionDevices(static options =>
+        options.ForwardWithoutCredentialTo = OperatorKeyAuthenticationHandler.SchemeName)
+    .AddScheme<OperatorKeyAuthenticationOptions, OperatorKeyAuthenticationHandler>(
+        OperatorKeyAuthenticationHandler.SchemeName,
+        options => options.Key = builder.Configuration["Telemetry:OperatorKey"]);
+
+// Pairing takes no credential, so who tries codes is slowed down, by address. A device that signed in counts by itself.
+builder.Services.AddRateLimiter(static limiter => limiter.AddPolicy("devices", static context =>
+    RateLimitPartition.GetTokenBucketLimiter(DeviceRateLimit.PartitionKey(context), static _ =>
+        new TokenBucketRateLimiterOptions {
+            TokenLimit = 60, TokensPerPeriod = 1, ReplenishmentPeriod = TimeSpan.FromSeconds(1)
+        })));
 
 // The generated per-assembly mapper registration (ISqlRowMapper<T> singletons; the ReadingRow mapper
 // takes the canonical JSON accessor for its jsonb column).
@@ -103,8 +128,13 @@ var app = builder.Build();
 // Whether the node can do its work, its database included; `EdgeTelemetry.Api health` asks it (ADR-0272).
 app.MapElarionHealth();
 
+app.UseWebSockets();
 app.UseAuthentication();
-app.UseElarion(); // snapshot the device principal into the scoped ICurrentUser
+app.UseRateLimiter();
+app.UseElarion(); // snapshot the principal, a device or the operator, into the scoped ICurrentUser
+
+// What a device needs: pairing, its link, its configuration, its commands, new firmware, and the operations it may call.
+app.MapElarionDeviceProtocol("/device").RequireRateLimiting("devices");
 
 // The generated REST tier: GET /devices/{deviceId}/latest comes from GetLatestReading's [HttpEndpoint]
 // through the module bootstrapper — generator-owned binding, AOT-safe RequestDelegate (ADR-0071) — with the operations at

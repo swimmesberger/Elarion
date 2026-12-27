@@ -386,7 +386,19 @@ public sealed class GatewaySession(...) : WebSocketConnectionSession {      // p
 Set `PrincipalId` to the device id — a device's parallel channels all register under it
 (`registry.GetForPrincipal(deviceId)`), and a digital-twin **actor keyed by device id** serializes the
 shared state across channels and user-triggered commands. Facts still travel as client events, even
-over a connection; the sink (`SendAsync`/`InvokeAsync`) is for conversation traffic only. End a connection with
+over a connection; the sink (`SendAsync`/`InvokeAsync`) is for conversation traffic only.
+
+To ask one connected client and wait for its answer, declare a **client call**,
+`[ClientCall("mower.scan", Timeout = "15s")] record ScanForMowers(int Seconds) : IClientCall<FoundMowers>;`, inject
+`IClientCalls` and `await calls.CallAsync(ClientCallTarget.Principal(id), new ScanForMowers(10), cancellationToken: ct)` (or
+`ClientCallTarget.Connection(connectionId)` when the principal can have several). The answer is a `Result<FoundMowers>`;
+the codes in `ClientCallErrorCodes` say whether the client can have acted (`client.call_failed`, `client.no_answer`) or did
+nothing (the others). It is sent at most once and never kept; for something to do later use a device command. A command
+handler that calls needs `[NoTransaction]`, or the call throws. Check the answer like a request, and put the permission on
+the handler. In tests, `SimulatedClientConnection.InvokeResponder` answers. On several nodes reference
+`Elarion.Connections.PostgreSql` (`Elarion.Devices` brings it along), or a client of another node is `client.not_connected`.
+
+End a connection with
 `sink.CloseAsync(ClientConnectionCloseReason.Revoked)` (or `Requested`, `Replaced`) on any transport: no further message
 is handled, and a client that does not answer is cut off after the close timeout. `OnClosedAsync` and
 `OnDisconnectedAsync` receive a `ClientConnectionEnd`: `CloseReason`, `Failure`, or neither when the client left. For
@@ -429,7 +441,7 @@ it if the codec defers work. Hot value-type requests use the explicit-generic `I
 (the marker overload boxes a struct request).
 
 Don't hand-roll devices, pairing codes or device credentials — `Elarion.Devices` owns them (ADR-0269):
-`AddElarionPostgreSqlDevices()` (`Elarion.Devices.PostgreSql`, on the SQL session; its tables come from its own migration
+`AddElarionPostgreSqlDevices()` (on the SQL session; its tables come from its own migration
 stream) gives you `IDevices`, whose writes are part of the handler's unit of work. An operator's handler calls
 `CreateAsync(new DeviceCreateOptions { Kind = "greenhouse.valve", Name = … })`, inserts the application's own row with
 `created.Value.Id`, and `IssueCodeAsync(id)`; every call returns a `Result`. The device calls an anonymous, rate-limited
@@ -443,6 +455,38 @@ was lost. `device.hardware_known` means the chip is already another device; the 
 `.AddElarionDevices(o => o.ForwardWithoutCredentialTo = …)` (`Elarion.Devices.AspNetCore`) signs it in on operations, uploads and
 WebSocket upgrades alike, beside cookies and API tokens; rate-limit by `DeviceRateLimit.PartitionKey(context)`.
 Blocking, retiring or pairing a device again ends its open connections on every node as `Revoked`; do not close them yourself.
+Don't keep a "last seen", a status or an error log of a device in a table of yours, and write no timer that looks for silence
+(ADR-0270): declare `[DeviceKind("greenhouse.valve", OfflineAfter = "3m")] class Valve : IDeviceKind<ValveStatus>;`, let your
+operation call `ReportAsync(user.GetDeviceId()!, new DeviceReport { SoftwareVersion, Uptime, RestartReason, Status, Entries })`,
+and read `Device.Presence`, `LastSeenAt`, `GetStatusAsync<ValveStatus>(id)` and `ListHistoryAsync(id)`. Consume
+`DeviceWentOffline` and `DeviceCameBack` with `[ConsumeEvent]` to tell somebody. Every signed-in request is a contact; on a
+WebSocket set `KeepAliveTimeout`, or a device that sends nothing counts as silent.
+Keep no table of pending settings or instructions for devices, and send neither from a handler (ADR-0280). Settings: let the kind also
+implement `IConfiguredBy<ValveSettingsSource>`, an `IDeviceConfigurationSource<ValveSettings>` that reads your rows, and call
+`IDeviceConfigurations.ChangedAsync(deviceIds)` in the unit of work that changes them. Something to do once: declare
+`[DeviceCommand("water", Expires = "10m")] record Water(int Seconds) : IDeviceCommand<Valve, Watered>;`, call
+`IDeviceCommands.SendAsync(id, new Water(30))`, which returns an id and does not wait, and consume `DeviceCommandEnded` or read
+`GetResultAsync<Watered>(id)`. Arguments are stored in the clear, so a secret goes into the configuration. A
+question somebody waits for is neither: declare a `[ClientCall]` and call `IDeviceCalls.CallAsync(id, new ReadValve(3))`, which answers
+within seconds or fails with `client.not_connected`, and works only while the device holds a link. A device that polls gets
+both from `TakeOpenWorkAsync` after its report; one that stays connected through `IDeviceLinks.OpenAsync(identity, target)`.
+Write neither of these, nor a pairing or report operation, for new firmware: `app.UseWebSockets()` and
+`app.MapElarionDeviceProtocol("/device")` (`Elarion.Devices.AspNetCore`) serve pairing, reports, configuration, commands and your
+operations available over connections, by the published protocol
+<https://elarion.wimmesberger.dev/docs/reference/device-protocol>. Add a rate limit to it. Call the services above from code of
+your own only for firmware that already speaks something else. A device or a simulator in .NET is `DeviceClient`
+(`Elarion.Devices.Client`): give it `OnConfiguration`, `OnCommand` and `OnCall` callbacks, then `RunAsync`.
+Write no list, rename or block handlers and no device page for operators: the package's module `Devices` has `devices.list`, `.get`, `.history`,
+`.kinds`, `.commands.list`, `.commands.cancel`, `.create`, `.rename`, `.assignKind`, `.issueCode`, `.revokeCodes`, `.block`, `.unblock` and `.retire`; grant
+`ElarionPermissionSets.Devices.Read` or `.Operate`, and mount the module's page with
+`...devices(rootRoute)` (`routes as devices` of `@swimmesberger/elarion-devices`, in the NuGet package). What you know about a kind, its
+label, a panel with its status and command buttons, goes into `contribute(deviceKinds, …)`. The operations refuse devices;
+`[RequirePolicy(DevicesModule.PeoplePolicy)]` does the same on an operation of yours.
+New software for devices is `Elarion.Devices.Updates` (ADR-0281), not a command, a blob or a table of yours: `AddElarionDeviceUpdates(o =>
+o.PublicKeys.Add(pem))`, a release the build signs with `openssl` and adds with `deviceUpdates.releases.add`, and a rollout an operator
+starts (`IDeviceReleases`, `ElarionPermissionSets.DeviceUpdates.Operate`). The server never gets the private key. In .NET the device calls
+`OnUpdate` on `DeviceClientOptions`. Mount the operators' page with `...deviceUpdates(rootRoute)` (`routes as deviceUpdates` of
+`@swimmesberger/elarion-device-updates`, in the NuGet package). Read <https://elarion.wimmesberger.dev/docs/capabilities/device-updates> first.
 Only a device that must not send
 its secret (no TLS) gets a device key: set `AllowDeviceKeys`, reference `Elarion.DataProtection` and call
 `AddElarionColumnProtection()` with a persisted key ring, pair with `DeviceCredentialKind.Key`, and check it in the socket

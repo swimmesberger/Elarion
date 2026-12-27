@@ -51,14 +51,15 @@ them assumes a socket exists at all:
 | `ClientConnection` | Stable connection facts (`ConnectionId`, `Transport`, `ConnectedAt`) plus the current **immutable, revisioned identity snapshot**: principal, `PrincipalId` (user id for browsers, **device id for device links** — many connections share one principal), bounded opaque `Metadata`. Capture the snapshot once at an operation boundary. |
 | `IClientConnectionRegistry` | Node-local index and lifecycle broker: adapters register/unregister; consumers look up by id or principal; `PromoteAsync` performs the one-way anonymous → authenticated identity promotion. Observers run after the index mutation and are failure-isolated. |
 | `IClientConnectionObserver` | Connect/disconnect/identity-promotion lifecycle seam — presence projections, device registration, twin wiring hang here. Its callbacks run as the [application](/docs/concepts/authorization#on-whose-behalf-the-application-acts), whoever registers the connection. |
-| `IClientConnectionSink` | The per-connection outbound port: fire-and-forget `SendAsync(name, payload)`, request/reply `InvokeAsync` (completes with the reply, a timeout, or `ClientConnectionClosedException` — never silently), and `CloseAsync(reason)`, which [ends the connection](#ending-a-connection). |
+| `IClientConnectionSink` | The per-connection outbound port: fire-and-forget `SendAsync(name, payload)`, request/reply `InvokeAsync` (completes with the reply, a timeout, or `ClientConnectionClosedException` — never silently), `CloseAsync(reason)`, which [ends the connection](#ending-a-connection), and `LastHeardAt`: when the server last had a sign of the client, a message or, on a WebSocket with `KeepAliveTimeout`, an answered ping. |
+| `IClientCalls` | [Asks one connected client](#ask-a-client-and-wait-for-its-answer) and waits for its typed answer: declared once, sent at most once, with an error code for each way it can fail. |
 | `IClientConnectionProtocol` | The app-owned **codec**: complete inbound messages arrive sequentially in receive order; the sink's outbound legs delegate here so wire encoding stays the codec's decision. Legs a codec doesn't speak keep fail-loud defaults. |
 | `ClientConnectionEventBridge` | Makes any adapter a peer delivery leg of the SSE endpoint: same topic catalog, same fail-closed subscribe-time authorization, same `elarion.connected` greeting, same cross-node fan-out. |
 
 Register the kernel once:
 
 ```csharp
-builder.Services.AddElarionConnections();   // registry + client-events bridge
+builder.Services.AddElarionConnections();   // registry + client-events bridge + client calls
 ```
 
 ## Identity promotion (anonymous → authenticated)
@@ -92,9 +93,111 @@ The rules are deliberate and security-shaped:
   `OnIdentityPromotedAsync(previous, current, …)` see both snapshots; disconnect observers and the
   codec's `OnClosedAsync` always receive the final (latest) snapshot.
 
+## Ask a client and wait for its answer
+
+Sometimes a person looks at a page and the answer is in a machine: which mowers does the gateway see right now? A
+**client call** asks one connected client, whatever it is, and waits for the answer. Declare it as a record with its
+arguments and the type of its answer:
+
+```csharp
+[ClientCall("mower.scan", Timeout = "15s")]
+public sealed record ScanForMowers(int Seconds) : IClientCall<FoundMowers>;
+
+public sealed record FoundMowers(IReadOnlyList<string> Names);
+```
+
+The build registers it with its module and writes its JSON metadata. Then inject `IClientCalls` and ask:
+
+```csharp
+[Operation("mowers.scan"), NoTransaction]
+[RequirePermission("mowers.read")]
+public sealed class ScanMowers(IClientCalls calls) : IHandler<ScanMowers.Command, Result<FoundMowers>> {
+    public sealed record Command(string GatewayId) : ICommand;
+
+    public ValueTask<Result<FoundMowers>> HandleAsync(Command command, CancellationToken ct) =>
+        calls.CallAsync(ClientCallTarget.Principal(command.GatewayId), new ScanForMowers(10), cancellationToken: ct);
+}
+```
+
+`ClientCallTarget.Principal` takes one connection of a principal. With several, exactly one is asked and which one is not
+promised, so ask `ClientCallTarget.Connection(id)` where it matters, for example the browser page the request came from. A
+call without an answer implements `IClientCall<Unit>`.
+
+What to use when the server has something to say:
+
+| | [Client event](/docs/capabilities/events/client-events) | [Device command](/docs/capabilities/devices#commands) | Client call |
+| --- | --- | --- | --- |
+| Says | Something changed | Do this once, also later | Answer me now |
+| To | Everybody who subscribed | One device | One connected client |
+| A client that is away | Reads again when it returns | Gets it when it returns, unless it expired | Is not asked |
+| Arrives | At most once | At least once | At most once |
+| The caller | Does not wait | Does not wait | Waits for the answer |
+
+### When there is no answer
+
+A call that fails says whether the client can have done something. After the first three codes it did nothing, so asking
+again is safe:
+
+| Code | Meaning |
+| --- | --- |
+| `client.not_connected` | There is no such connection that is ready for calls. |
+| `client.busy` | Other calls took the whole time, or too many wait already. |
+| `client.call_unsupported` | The connection's protocol has no calls, or the client does not know this one. |
+| `client.call_failed` | The client answered with an error. The message holds what it said, cut at 500 characters. |
+| `client.no_answer` | It was sent, and no usable answer came: the client **may have done it**. |
+
+The codes are constants in `ClientCallErrorCodes`, and all of them are conflicts (HTTP 409).
+
+### Rules of a call
+
+- **It ends in time.** Ten seconds unless the declaration's `Timeout` or the caller's `ClientCallOptions` says otherwise,
+  from one to 60 seconds, every wait included. When the connection breaks, the call ends at once.
+- **It is sent at most once** and never kept. A call whose caller has gone before it was sent is not sent. Cancelling a call
+  that was sent ends only the wait.
+- **Not inside a transaction.** A transaction would stay open for as long as the client thinks, and a rollback does not undo
+  what the client did. `CallAsync` throws, so a command that asks has `[NoTransaction]` and opens a unit of work of its own for
+  what it writes.
+- **Ask first, then read.** A handler that has used its `ISqlSession` or `DbContext` keeps the database connection until it ends, so
+  also while the client thinks. Many callers at once then use up the pool, and everything else waits for a connection.
+- **An answer is input from outside**, as a request is. Check it before you trust it.
+- **At most 16 KB** of JSON each way. Larger arguments throw; a larger answer, or one of another shape, is
+  `client.no_answer` and is logged without its content.
+- **Who may ask is yours to decide.** The call knows connections and principals and nothing about what they stand for, so the
+  permission belongs on the handler that calls.
+
+### On several nodes
+
+`IClientCalls` reaches the clients of its own node. For those of the other nodes reference `Elarion.Connections.PostgreSql`,
+which [`Elarion.Devices`](/docs/capabilities/devices) brings along:
+
+```bash
+dotnet add package Elarion.Connections.PostgreSql
+```
+
+A host composed with `AddElarion` that names PostgreSQL needs no more; another one calls `AddElarionPostgreSqlClientCalls()`.
+**Without the package, a client of another node is `client.not_connected`.** If that code comes back for some requests and not
+for others while the client is connected, this is why.
+
+The call travels as a short-lived row in the table `elarion_client_calls`, and the nodes wake each other over the connection
+they listen on anyway. No node keeps a list of who is connected where, so none can be wrong about it. What to know:
+
+- **Arguments and answers pass through the database in the clear** when two nodes are involved, and the row is deleted when the
+  call ends. The table is not in the write-ahead log, so neither backups made from the log nor replicas have it. Do not put a
+  secret into a call.
+- **A client nobody has costs up to two seconds**, because only silence says that no node has it.
+- **When a node is killed during a call**, the caller hears `client.no_answer` when its time is over. What the node left behind
+  is deleted within ten minutes.
+- **Nodes on different versions**: a node that does not declare the call answers `client.call_unsupported`.
+
+A codec carries calls when it implements `InvokeAsync`; see [device gateways](/docs/capabilities/connections/device-gateway)
+for one. `ClientConnectionClosedException` and `TimeoutException` are `client.no_answer`, and the default
+`NotSupportedException` is `client.call_unsupported`. To say more, throw a `ClientCallException` with the reason `NotReady`,
+`Busy`, `Unknown` or `Failed`. A codec that lets calls wait for their turn awaits `ClientInvokeOptions.BeforeSend` right before
+it sends one, and does not send when that throws.
+
 ## Talking back to one client
 
-Look a connection up and use its sink — from a handler, an observer, or an actor turn:
+When you hold the connection, use its sink — from a handler, an observer, or an actor turn:
 
 ```csharp
 // All channels of one device (or all tabs of one user):
@@ -214,7 +317,8 @@ indistinguishable).
 - **One device, many connections**: give every channel the same `PrincipalId` and let a
   [digital-twin actor](/docs/concepts/actors) keyed by device id serialize the shared state —
   per-connection ordering comes from the receive loop, cross-channel consistency from the actor.
-- **The registry is node-local by design.** Multi-node deployments co-locate device ingress with the
+- **The registry is node-local by design.** A question to a client of another node is a
+  [client call](#on-several-nodes). For a conversation, multi-node deployments co-locate device ingress with the
   single-homed twin: put the socket route below a prefix of the
   [role-holder proxy](/docs/capabilities/coordination#route-http-to-the-holder), which forwards a
   WebSocket opened on any node to the home. TCP devices connect to the home directly. A replicated
@@ -222,8 +326,10 @@ indistinguishable).
 - **Telemetry**: register the `Elarion.Connections` meter — `connection.active`,
   `connection.opened`/`connection.closed` (tagged `elarion.connection.transport`; `connection.closed` also
   `elarion.connection.end`: `requested`, `replaced`, `revoked`, `server_stopping`, `client` or `failure`),
-  `connection.identity_promotions` (tagged `elarion.connection.promotion.outcome`), and
-  `connection.event_subscriptions.active` — and, for TCP endpoints, `Elarion.Connections.Tcp`:
+  `connection.identity_promotions` (tagged `elarion.connection.promotion.outcome`),
+  `connection.event_subscriptions.active`, and `client_call.duration` (seconds, tagged with the declared
+  `elarion.client_call.name` and `elarion.client_call.outcome`: `answered`, `cancelled` or the error code). The activity source
+  of the same name has a span per client call with the same two tags. Arguments and answers are in neither. And, for TCP endpoints, `Elarion.Connections.Tcp`:
   `elarion.tcp.tls.handshake.duration` (seconds, tagged `elarion.tcp.tls.outcome`),
   `elarion.tcp.connection.failures` (bounded `elarion.tcp.failure.stage`),
   `elarion.tcp.connection.closed` (`elarion.tcp.close.mode` = `graceful`/`forced`),

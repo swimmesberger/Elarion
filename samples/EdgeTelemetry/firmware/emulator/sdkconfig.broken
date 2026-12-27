@@ -1,0 +1,2 @@
+# On top of sdkconfig: firmware that crashes as soon as it starts, for the way back to the old one.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=2048

@@ -35,19 +35,74 @@ internal sealed record DeviceEntry {
 
     public DateTimeOffset? PairedAt { get; init; }
 
-    public Device ToDevice() {
+    /// <summary>What is known of its contacts and reports; a store reads it and does not write it with the device.</summary>
+    public DeviceStatusEntry? Status { get; init; }
+
+    public Device ToDevice(DeviceKinds kinds) {
         return new Device {
             Id = Id, Kind = Kind, Name = Name, State = State, HardwareId = HardwareId, TenantId = TenantId,
             NeedsKind = !KindAssigned, CreatedAt = CreatedAt, PairedAt = PairedAt,
             Refusal = RefusedAt is { } at && RefusedFor is { } known
                 ? new DeviceRefusal { At = at, KnownDeviceId = known }
-                : null
+                : null,
+            Presence = kinds.PresenceOf(this), LastSeenAt = Status?.LastSeenAt, SoftwareVersion = Status?.SoftwareVersion,
+            HardwareModel = Status?.HardwareModel, ProtocolVersion = Status?.ProtocolVersion, StartedAt = Status?.StartedAt,
+            RestartReason = Status?.RestartReason
         };
     }
 
     public DeviceIdentity ToIdentity() {
         return new DeviceIdentity { Id = Id, Kind = Kind, Name = Name, TenantId = TenantId, Generation = Generation };
     }
+}
+
+/// <summary>What a store keeps of a device's contacts and reports: the row of <c>elarion_device_status</c>.</summary>
+internal sealed record DeviceStatusEntry {
+    public required string DeviceId { get; init; }
+
+    public DateTimeOffset? LastSeenAt { get; init; }
+
+    /// <summary>When it was paired or unblocked: its silence counts from here.</summary>
+    public DateTimeOffset? WatchedFrom { get; init; }
+
+    /// <summary>The mark: since when it is offline.</summary>
+    public DateTimeOffset? OfflineSince { get; init; }
+
+    public string? SoftwareVersion { get; init; }
+
+    public string? HardwareModel { get; init; }
+
+    public string? ProtocolVersion { get; init; }
+
+    public DateTimeOffset? StartedAt { get; init; }
+
+    public string? RestartReason { get; init; }
+
+    /// <summary>When the last report with an uptime arrived.</summary>
+    public DateTimeOffset? UptimeAt { get; init; }
+
+    /// <summary>The number of its newest link; read under the device's lock and written by <see cref="IDeviceLinkStore"/> only.</summary>
+    public long Link { get; init; }
+}
+
+/// <summary>A history entry to write.</summary>
+internal sealed record DeviceHistoryDraft {
+    public required string DeviceId { get; init; }
+
+    public required DateTimeOffset At { get; init; }
+
+    public required string Kind { get; init; }
+
+    public DeviceHistorySource Source { get; init; }
+
+    public DateTimeOffset? DeviceAt { get; init; }
+
+    public string? Message { get; init; }
+
+    /// <summary>JSON.</summary>
+    public string? Data { get; init; }
+
+    public string? Key { get; init; }
 }
 
 /// <summary>A pairing code as a store keeps it, by its hash. A used one stays until it can no longer be repeated.</summary>
@@ -85,8 +140,19 @@ internal interface IDeviceStore {
     /// <summary>Reads a device in the caller's unit of work, without a lock.</summary>
     ValueTask<DeviceEntry?> FindAsync(string deviceId, CancellationToken cancellationToken);
 
+    /// <summary>Reads the devices that exist, in the caller's unit of work and without a lock.</summary>
+    ValueTask<IReadOnlyCollection<DeviceEntry>> FindManyAsync(IReadOnlyCollection<string> deviceIds,
+        CancellationToken cancellationToken);
+
     /// <summary>Reads devices in the order of their ids.</summary>
     ValueTask<IReadOnlyList<DeviceEntry>> ListAsync(DeviceQuery query, string? tenant, int limit,
+        CancellationToken cancellationToken);
+
+    /// <summary>The newest status document of a device, as JSON, and when it was reported.</summary>
+    ValueTask<(string Json, DateTimeOffset At)?> FindStatusAsync(string deviceId, CancellationToken cancellationToken);
+
+    /// <summary>Reads history entries, the newest first.</summary>
+    ValueTask<IReadOnlyList<DeviceHistoryEntry>> ListHistoryAsync(string deviceId, long? before, int limit,
         CancellationToken cancellationToken);
 
     /// <summary>Joins the caller's unit of work, or begins a transaction that <see cref="IDeviceWork.CommitAsync"/> commits.</summary>
@@ -150,6 +216,32 @@ internal interface IDeviceWork : IAsyncDisposable {
 
     ValueTask DeleteKeyAsync(string deviceId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Locks what is known of a device's contacts and reports, after the device itself, and reads it; an empty entry when
+    /// there is nothing.
+    /// </summary>
+    ValueTask<DeviceStatusEntry> LockStatusAsync(string deviceId, CancellationToken cancellationToken);
+
+    /// <summary>Writes what this work has locked, and the status document when one is given.</summary>
+    ValueTask PutStatusAsync(DeviceStatusEntry status, string? document, DateTimeOffset now,
+        CancellationToken cancellationToken);
+
+    /// <summary>Which of these keys the history of the device has.</summary>
+    ValueTask<IReadOnlySet<string>> FindHistoryKeysAsync(string deviceId, IReadOnlyCollection<string> keys,
+        CancellationToken cancellationToken);
+
+    /// <summary>The newest entries of a device noted after <paramref name="since"/>, at most <paramref name="limit"/>.</summary>
+    ValueTask<IReadOnlyList<(DeviceHistorySource Source, string Kind)>> ListRecentHistoryAsync(string deviceId,
+        DateTimeOffset since, int limit, CancellationToken cancellationToken);
+
+    /// <summary>Adds entries in their order.</summary>
+    ValueTask AddHistoryAsync(IReadOnlyCollection<DeviceHistoryDraft> entries, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Tells <c>devices.changed</c> of a device as it is after this work, once the transaction it is part of committed.
+    /// </summary>
+    void Announce(DeviceChange change);
+
     /// <summary>Commits what <see cref="IDeviceStore.BeginAsync"/> began; does nothing in the caller's unit of work.</summary>
     ValueTask CommitAsync(CancellationToken cancellationToken);
 }
@@ -164,4 +256,21 @@ internal interface IDeviceCredentialStore {
     /// <summary>The device and its key, whatever its state; null when it has none.</summary>
     ValueTask<(DeviceEntry Device, ReadOnlyMemory<byte> Key)?> FindKeyAsync(string deviceId,
         CancellationToken cancellationToken);
+}
+
+/// <summary>The rows under <see cref="DevicePresenceService"/>, each call apart from any unit of work.</summary>
+internal interface IDevicePresenceStore {
+    /// <summary>
+    /// Writes when devices were last heard, never an earlier time than is there; clears the mark of those that were offline,
+    /// with their history entry and event. Answers the devices it had to leave out because somebody holds their row.
+    /// </summary>
+    ValueTask<IReadOnlySet<string>> WriteContactsAsync(IReadOnlyCollection<DeviceContact> contacts,
+        CancellationToken cancellationToken);
+
+    /// <summary>Marks every device that was silent for longer than its kind allows, with its history entry and event.</summary>
+    ValueTask MarkSilentAsync(IReadOnlyCollection<DeviceSilenceLimit> limits, DateTimeOffset now,
+        CancellationToken cancellationToken);
+
+    /// <summary>Deletes the history entries noted before a time.</summary>
+    ValueTask DeleteHistoryAsync(DateTimeOffset before, CancellationToken cancellationToken);
 }

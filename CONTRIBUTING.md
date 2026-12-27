@@ -51,11 +51,11 @@ npm test
 npm pack --dry-run --workspace src/elarion-ui   # each package under src/elarion-* you changed
 ```
 
-`Elarion.Jobs` carries the Jobs module's UI package (`src/Elarion.Jobs/web`) in its NuGet package. A build without it
-works, but `dotnet pack` refuses a package whose UI package was not built: run the npm block first, then build and
-pack.
+`Elarion.Jobs`, `Elarion.Devices` and `Elarion.Devices.Updates` carry their module's UI package (`web/` in the project's folder)
+in their NuGet package. A build without it works, but `dotnet pack` refuses a package whose UI package was not built: run the
+npm block first, then build and pack.
 
-The npm packages under `src/elarion-*`, `src/Elarion.Jobs/web` and the samples' web apps and UI packages are one npm workspace
+The npm packages under `src/elarion-*`, the UI packages under `src/Elarion.*/web` and the samples' web apps and UI packages are one npm workspace
 ([ADR-0199](docs/decisions/0199-the-repository-s-npm-packages-and-samples-share-one-npm-workspace.md)): the root
 `package.json` lists them, and there is one `package-lock.json`, at the root. Install there, never in a member's
 folder, so that each dependency they share (React, the router, TanStack Query, Zod and their types) resolves to one

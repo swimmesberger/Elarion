@@ -17,8 +17,9 @@ internal static class ClientEventFeedLimits {
 
 /// <summary>
 /// Publishes changes as a client event on this node, merged per key and audience in a short window, without ever making
-/// the caller wait (spec 0082, FR-028, FR-044, FR-045). Compiled into each package that has one: the job store's
-/// <c>jobs.changed</c> and the workflow store's <c>workflows.changed</c> (spec 0083, FR-046).
+/// the caller wait (spec 0082, FR-028, FR-044, FR-045). Compiled into each package that has such an event: the job store's
+/// <c>jobs.changed</c>, the workflow store's <c>workflows.changed</c> (spec 0083, FR-046) and the devices'
+/// <c>devices.changed</c> (spec 0120, FR-039).
 /// </summary>
 /// <remarks>
 /// <para>

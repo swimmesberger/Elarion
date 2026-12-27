@@ -843,7 +843,7 @@ public sealed class TcpConnectionAdapterTests {
             identity.ConnectionId, identity.Transport, lifetime, sendTimeout ?? Timeout.InfiniteTimeSpan,
             timeProvider ?? TimeProvider.System);
         lifetime.AttachWriter(writer);
-        return (new TcpClientConnection(identity, writer, lifetime, null), lifetime);
+        return (new TcpClientConnection(identity, writer, lifetime, null, timeProvider ?? TimeProvider.System), lifetime);
     }
 
     private static Task<TcpTestHost> StartListenerHostAsync(CancellationToken ct, TimeSpan? idleTimeout = null) {

@@ -8,9 +8,7 @@ using AwesomeAssertions;
 using EdgeTelemetry.Api.Modules.Telemetry;
 using EdgeTelemetry.Api.Modules.Telemetry.Events;
 using EdgeTelemetry.Api.Modules.Telemetry.Handlers;
-using EdgeTelemetry.Api.Modules.Telemetry.Objects;
 using Elarion.Abstractions;
-using Elarion.Abstractions.DurableObjects;
 using Elarion.Abstractions.Paging;
 using Elarion.Migrations;
 using Elarion.Spreadsheets;
@@ -28,7 +26,8 @@ namespace EdgeTelemetry.Tests;
 /// (see the README); under the test host the same code runs JIT-compiled.
 /// </summary>
 [Trait("Category", "Integration")]
-public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<TelemetryHost> {
+[Collection(nameof(TelemetryCollection))]
+public sealed class TelemetryApiTests(TelemetryHost host) {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     // Readings are dated relative to today: the hypertable's 90-day retention policy drops older chunks, so a
@@ -40,12 +39,19 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
     private static readonly JsonSerializerOptions Wire =
         new(JsonSerializerDefaults.Web) { TypeInfoResolver = TelemetryModuleElarionJsonMetadata.Default };
 
+    // A device sends its own readings only, so a test of readings has a device for each id it needs.
+    private async Task SendReadingsAsync(HttpClient client, string deviceId, params ReadingInput[] readings) {
+        using var device = await host.CreateDeviceClientAsync(client, deviceId, Ct);
+        using var response = await device.PostAsJsonAsync("/readings", readings, Json<ReadingInput[]>(), Ct);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     private static JsonTypeInfo<T> Json<T>() => (JsonTypeInfo<T>)Wire.GetTypeInfo(typeof(T));
 
     private async Task<HttpClient> StartAsync() {
         Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
         await host.ResetAsync(Ct);
-        return host.CreateDeviceClient();
+        return host.CreateOperatorClient();
     }
 
     [Fact]
@@ -63,13 +69,13 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
         };
         ActivitySource.AddActivityListener(listener);
 
-        // Every operation requires its own permission (ADR-0141): without the device key the caller is anonymous
-        // and refused, with it the device role holds every permission.
+        // Every operation requires its own permission (ADR-0141): without a credential the caller is anonymous and
+        // refused, with the operator key the role holds the permissions of the module.
         using var anonymous = host.CreateClient();
         using var refused = await anonymous.GetAsync("/devices/edge-1/history?metric=temperature&limit=1", Ct);
         refused.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         using var wrongKey = new HttpRequestMessage(HttpMethod.Get, "/devices/edge-1/latest?metric=temperature");
-        wrongKey.Headers.Add("X-Device-Key", "not-the-key");
+        wrongKey.Headers.Add("X-Operator-Key", "not-the-key");
         (await anonymous.SendAsync(wrongKey, Ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
         // Stream startup errors stay ordinary HTTP problems: SSE headers are not committed until the handler
@@ -83,25 +89,24 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
 
         var recordedAt = Yesterday.AddHours(10);
         ReadingInput[] batch = [
-            new() { DeviceId = "edge-1", Metric = "temperature", Value = 21.5, RecordedAt = recordedAt },
+            new() { Metric = "temperature", Value = 21.5, RecordedAt = recordedAt },
             new() {
-                DeviceId = "edge-1", Metric = "temperature", Value = 23.0, RecordedAt = recordedAt.AddMinutes(30),
+                Metric = "temperature", Value = 23.0, RecordedAt = recordedAt.AddMinutes(30),
                 Meta = new ReadingMeta { Unit = "°C", Source = "sensor-a", Quality = 3 }
             },
-            new() { DeviceId = "edge-1", Metric = "humidity", Value = 40.0, RecordedAt = recordedAt.AddMinutes(5) },
-            new() { DeviceId = "edge-2", Metric = "temperature", Value = 19.0, RecordedAt = recordedAt }
+            new() { Metric = "humidity", Value = 40.0, RecordedAt = recordedAt.AddMinutes(5) }
         ];
+        await SendReadingsAsync(client, "edge-2", new ReadingInput { Metric = "temperature", Value = 19.0, RecordedAt = recordedAt });
+        using var device = await host.CreateDeviceClientAsync(client, "edge-1", Ct);
 
-        var ingest =
-            await client.PostAsJsonAsync("/readings", batch, Json<ReadingInput[]>(), Ct);
+        var ingest = await device.PostAsJsonAsync("/readings", batch, Json<ReadingInput[]>(), Ct);
         ingest.StatusCode.Should().Be(HttpStatusCode.OK);
         var result = await ingest.Content.ReadFromJsonAsync(Json<IngestResult>(), Ct);
-        result!.Written.Should().Be(4);
+        result!.Written.Should().Be(3);
 
         // A retransmitted batch is idempotent by constraint: every row hits the hypertable's
         // composite key and ON CONFLICT DO NOTHING inserts nothing.
-        var retransmit =
-            await client.PostAsJsonAsync("/readings", batch, Json<ReadingInput[]>(), Ct);
+        var retransmit = await device.PostAsJsonAsync("/readings", batch, Json<ReadingInput[]>(), Ct);
         var retransmitResult =
             await retransmit.Content.ReadFromJsonAsync(Json<IngestResult>(), Ct);
         retransmitResult!.Written.Should().Be(0);
@@ -188,69 +193,70 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
         snapshot.Tables.Should().Contain(table => table.Name == "device_provisioning");
 
         var differences = await SchemaDrift.CheckAsync(host.Services, snapshot, Ct);
-        differences.Should().BeEmpty();
+        // The snapshot is the schema of a node without a release key. The host under test has one, and with it the tables of
+        // Elarion.Devices.Updates.
+        string[] updates = [
+            "public.elarion_device_releases", "public.elarion_device_rollouts", "public.elarion_device_updates"
+        ];
+        differences.Where(difference => !updates.Contains(difference.Object)).Should().BeEmpty();
     }
 
-    // Three reads of one screen in one round trip: each result is its own statement's.
+    // Three reads of one screen in one round trip: each result is its own statement's. The name and the presence are Elarion's.
     [Fact]
-    public async Task DeviceOverview_ReadsTheDeviceItsCountAndItsLatestReadingsTogether() {
+    public async Task DeviceOverview_ReadsTheInstallationTheCountAndTheLatestReadingsTogether() {
         using var client = await StartAsync();
-        await client.PostAsJsonAsync("/devices", new RegisterDevice.Command("edge-5", "Cellar", DeviceKind.Sensor),
-            Json<RegisterDevice.Command>(), Ct);
-        ReadingInput[] batch = [
-            new() { DeviceId = "edge-5", Metric = "temperature", Value = 11, RecordedAt = DateTimeOffset.UtcNow.AddMinutes(-2) },
-            new() { DeviceId = "edge-5", Metric = "temperature", Value = 12, RecordedAt = DateTimeOffset.UtcNow.AddMinutes(-1) },
-            new() { DeviceId = "edge-5", Metric = "humidity", Value = 70, RecordedAt = DateTimeOffset.UtcNow.AddMinutes(-3) }
-        ];
-        await client.PostAsJsonAsync("/readings", batch, Json<ReadingInput[]>(), Ct);
+        await SendReadingsAsync(client, "edge-5",
+            new ReadingInput { Metric = "temperature", Value = 11, RecordedAt = DateTimeOffset.UtcNow.AddMinutes(-2) },
+            new ReadingInput { Metric = "temperature", Value = 12, RecordedAt = DateTimeOffset.UtcNow.AddMinutes(-1) },
+            new ReadingInput { Metric = "humidity", Value = 70, RecordedAt = DateTimeOffset.UtcNow.AddMinutes(-3) });
 
         var overview = await client.GetFromJsonAsync(
             "/devices/edge-5/overview", Json<GetDeviceOverview.Response>(), Ct);
 
-        overview!.Device.Name.Should().Be("Cellar");
+        overview!.Name.Should().Be("Device edge-5");
+        overview.Installation.Place.Should().Be("Cellar");
         overview.Readings.Should().Be(3);
         overview.Latest.Select(reading => (reading.Metric, reading.Value)).Should()
             .Equal(("humidity", 70), ("temperature", 12));
         (await client.GetAsync("/devices/edge-none/overview", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
-    // The device registry runs on the generated key statements.
+    // The installations run on the generated key statements.
     [Fact]
-    public async Task DeviceRegistry_RenamesThroughTheKeyStatementsAndRefusesAStaleVersion() {
+    public async Task Installation_ChangesThroughTheKeyStatementsAndRefusesAStaleVersion() {
         using var client = await StartAsync();
-        var register = await client.PostAsJsonAsync(
-            "/devices", new RegisterDevice.Command("edge-7", "Roof sensor", DeviceKind.Gateway),
-            Json<RegisterDevice.Command>(), Ct);
-        register.StatusCode.Should().Be(HttpStatusCode.OK);
-        var registered = await register.Content.ReadAsStringAsync(Ct);
-        registered.Should().Contain("\"kind\":\"Gateway\"").And.Contain("\"version\":1");
+        var registered = await host.RegisterAsync(client, new RegisterDevice.Command {
+            DeviceId = "edge-7", Name = "Roof sensor", Place = "Roof", Mount = Mount.Outdoor
+        }, Ct);
+        (registered.DeviceId, registered.Code.Length > 0).Should().Be(("edge-7", true));
         await DeviceRegistered_IsDelivered("edge-7", "Roof sensor");
 
-        var renamed = await client.PostAsJsonAsync(
-            "/devices/rename", new RenameDevice.Command("edge-7", "Roof sensor (north)", 1),
-            Json<RenameDevice.Command>(), Ct);
-        renamed.StatusCode.Should().Be(HttpStatusCode.OK);
-        var device = await renamed.Content.ReadFromJsonAsync(Json<DeviceRow>(), Ct);
-        // The kind went to the database as its name and came back through the generated mapper.
-        device.Should().Be(new DeviceRow {
-            DeviceId = "edge-7", Name = "Roof sensor (north)", Kind = DeviceKind.Gateway, Version = 2
+        var change = new ChangeInstallation.Command {
+            DeviceId = "edge-7", Place = "Roof (north)", Mount = Mount.Outdoor, IntervalSeconds = 30, Version = 1
+        };
+        var changed = await client.PostAsJsonAsync("/devices/change", change, Json<ChangeInstallation.Command>(), Ct);
+        changed.StatusCode.Should().Be(HttpStatusCode.OK);
+        var installation = await changed.Content.ReadFromJsonAsync(Json<InstallationRow>(), Ct);
+        // The mount went to the database as its name and came back through the generated mapper.
+        installation.Should().Be(new InstallationRow {
+            DeviceId = "edge-7", Place = "Roof (north)", Mount = Mount.Outdoor, IntervalSeconds = 30, Version = 2
         });
-        (await client.GetFromJsonAsync("/devices/edge-7", Json<DeviceRow>(), Ct))
-            .Should().Be(device);
+        (await client.GetFromJsonAsync("/devices/edge-7", Json<InstallationRow>(), Ct))
+            .Should().Be(installation);
 
-        // A rename from a screen that still shows version 1 is refused, not applied over the first one.
+        // A change from a screen that still shows version 1 is refused, not applied over the first one.
         var stale = await client.PostAsJsonAsync(
-            "/devices/rename", new RenameDevice.Command("edge-7", "Stale", 1),
-            Json<RenameDevice.Command>(), Ct);
+            "/devices/change", change with { Place = "Stale" }, Json<ChangeInstallation.Command>(), Ct);
         stale.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await stale.Content.ReadAsStringAsync(Ct)).Should().Contain(ErrorCodes.ConcurrencyConflict);
 
         (await client.GetAsync("/devices/edge-unknown", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
 
-        // Eight registrations of one device at once: [Exclusive] runs them one after another, so one registers it and
-        // the others see its row and answer the conflict, instead of failing on the key.
+        // Eight registrations of one device at once: one registers it, the others are told that the id is taken, and leave
+        // nothing behind.
         var registrations = await Task.WhenAll(Enumerable.Range(0, 8).Select(caller => client.PostAsJsonAsync(
-            "/devices", new RegisterDevice.Command("edge-8", "Gate " + caller), Json<RegisterDevice.Command>(), Ct)));
+            "/devices", new RegisterDevice.Command { DeviceId = "edge-8", Name = "Gate " + caller, Place = "Gate" },
+            Json<RegisterDevice.Command>(), Ct)));
         var statuses = registrations.Select(response => response.StatusCode).ToList();
         foreach (var response in registrations) response.Dispose();
         statuses.Should().ContainSingle(status => status == HttpStatusCode.OK);
@@ -277,84 +283,41 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
         }
     }
 
-    // Paging on the SQL session (spec 0031): a numbered list of the device registry and a feed of readings, both over a
+    // Paging on the SQL session (spec 0031): a numbered list of the installations and a feed of readings, both over a
     // statement the handler wrote, through the generated HTTP endpoints.
     [Fact]
-    public async Task DeviceList_PagesSortsAndFiltersOverTheSqlSession() {
+    public async Task InstallationList_PagesSortsAndFiltersOverTheSqlSession() {
         using var client = await StartAsync();
-        foreach (var (id, name, kind) in new[] {
-                     ("dev-c", "Cellar", DeviceKind.Sensor), ("dev-a", "Attic", DeviceKind.Gateway),
-                     ("dev-e", "Entrance", DeviceKind.Sensor), ("dev-b", "Barn", DeviceKind.Gateway),
-                     ("dev-d", "Deck", DeviceKind.Sensor)
+        foreach (var (id, place, mount) in new[] {
+                     ("dev-c", "Cellar", Mount.Indoor), ("dev-a", "Attic", Mount.Outdoor),
+                     ("dev-e", "Entrance", Mount.Indoor), ("dev-b", "Barn", Mount.Outdoor),
+                     ("dev-d", "Deck", Mount.Indoor)
                  })
-            (await client.PostAsJsonAsync(
-                    "/devices", new RegisterDevice.Command(id, name, kind), Json<RegisterDevice.Command>(), Ct))
-                .StatusCode.Should().Be(HttpStatusCode.OK);
+            await host.RegisterAsync(client,
+                new RegisterDevice.Command { DeviceId = id, Name = id, Place = place, Mount = mount }, Ct);
 
-        var first = await client.GetFromJsonAsync("/devices?size=2", Json<OffsetPage<DeviceRow>>(), Ct);
-        first!.Items.Select(static d => d.Name).Should().Equal("Attic", "Barn");
+        var first = await client.GetFromJsonAsync("/devices?size=2", Json<OffsetPage<InstallationRow>>(), Ct);
+        first!.Items.Select(static d => d.Place).Should().Equal("Attic", "Barn");
         (first.Total, first.HasNext, first.HasPrevious).Should().Be((5, true, false));
 
-        // Descending by name (a leading + would travel as %2B); the last page holds the one device left.
-        var last = await client.GetFromJsonAsync("/devices?page=3&size=2&sort=-name", Json<OffsetPage<DeviceRow>>(), Ct);
-        last!.Items.Select(static d => d.Name).Should().Equal("Attic");
+        // Descending by place (a leading + would travel as %2B); the last page holds the one device left.
+        var last = await client.GetFromJsonAsync(
+            "/devices?page=3&size=2&sort=-place", Json<OffsetPage<InstallationRow>>(), Ct);
+        last!.Items.Select(static d => d.Place).Should().Equal("Attic");
         (last.Total, last.HasNext, last.HasPrevious).Should().Be((5, false, true));
 
-        // Two keys: kind, then name descending; the filter counts only what it keeps.
-        var byKind = await client.GetFromJsonAsync(
-            "/devices?sort=kind,-name&size=10", Json<OffsetPage<DeviceRow>>(), Ct);
-        byKind!.Items.Select(static d => d.DeviceId).Should().Equal("dev-b", "dev-a", "dev-e", "dev-d", "dev-c");
-        var gateways = await client.GetFromJsonAsync("/devices?kind=Gateway", Json<OffsetPage<DeviceRow>>(), Ct);
-        gateways!.Items.Select(static d => d.DeviceId).Should().Equal("dev-a", "dev-b");
-        gateways.Total.Should().Be(2);
+        // Two keys: mount, then place descending; the filter counts only what it keeps.
+        var byMount = await client.GetFromJsonAsync(
+            "/devices?sort=mount,-place&size=10", Json<OffsetPage<InstallationRow>>(), Ct);
+        byMount!.Items.Select(static d => d.DeviceId).Should().Equal("dev-e", "dev-d", "dev-c", "dev-b", "dev-a");
+        var outdoor = await client.GetFromJsonAsync("/devices?mount=Outdoor", Json<OffsetPage<InstallationRow>>(), Ct);
+        outdoor!.Items.Select(static d => d.DeviceId).Should().Equal("dev-a", "dev-b");
+        outdoor.Total.Should().Be(2);
 
         // A key the list does not declare is refused, and the text of it never reached a statement.
-        using var refused = await client.GetAsync("/devices?sort=name%3B%20DROP%20TABLE%20devices", Ct);
+        using var refused = await client.GetAsync("/devices?sort=place%3B%20DROP%20TABLE%20installations", Ct);
         refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await refused.Content.ReadAsStringAsync(Ct)).Should().Contain("paging.sort_key_unknown");
-    }
-
-    // Each device of a batch hears of its latest reading through its durable object (spec 0074), in the ingest's
-    // transaction; a late batch older than that changes nothing, and the alarm waits a window after the latest reading.
-    [Fact]
-    public async Task Ingest_TellsEachDeviceItsLatestReading_ThroughItsDurableObject() {
-        using var client = await StartAsync();
-        var now = DateTimeOffset.UtcNow;
-        ReadingInput[] batch = [
-            new() { DeviceId = "beat-1", Metric = "temperature", Value = 1, RecordedAt = now.AddMinutes(-2) },
-            new() { DeviceId = "beat-1", Metric = "humidity", Value = 2, RecordedAt = now.AddMinutes(-1) },
-            new() { DeviceId = "beat-2", Metric = "temperature", Value = 3, RecordedAt = now.AddMinutes(-3) }
-        ];
-        (await client.PostAsJsonAsync("/readings", batch, Json<ReadingInput[]>(), Ct))
-            .StatusCode.Should().Be(HttpStatusCode.OK);
-        ReadingInput[] late = [
-            new() { DeviceId = "beat-1", Metric = "temperature", Value = 0, RecordedAt = now.AddMinutes(-10) }
-        ];
-        (await client.PostAsJsonAsync("/readings", late, Json<ReadingInput[]>(), Ct))
-            .StatusCode.Should().Be(HttpStatusCode.OK);
-
-        await using var scope = host.Services.CreateAsyncScope();
-        var objects = scope.ServiceProvider.GetRequiredService<IDurableObjects>();
-        (await objects.Get<IDeviceSilence>("beat-1").HeartbeatAsync(Ct)).Value
-            .Should().Be(new DeviceHeartbeat(now.AddMinutes(-1), Silent: false));
-        (await objects.Get<IDeviceSilence>("beat-2").HeartbeatAsync(Ct)).Value
-            .Should().Be(new DeviceHeartbeat(now.AddMinutes(-3), Silent: false));
-        (await objects.Get<IDeviceSilence>("never-heard").HeartbeatAsync(Ct)).Value.Should().BeNull();
-    }
-
-    // The job store that runs the alarms brings the Jobs module and its operations onto the operation wire. The device
-    // role holds the Telemetry module's permissions only, so a device that holds the shared key is refused them.
-    [Theory]
-    [InlineData("jobs.list")]
-    [InlineData("jobs.queues.list")]
-    [InlineData("jobs.deadMessages.list")]
-    public async Task ADevice_IsRefusedTheJobsModulesOperations(string operation) {
-        using var client = await StartAsync();
-
-        using var response = await client.PostAsync("/rpc/" + operation,
-            new StringContent("{}", System.Text.Encoding.UTF8, "application/json"), Ct);
-
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Fact]
@@ -363,12 +326,11 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
         var start = Yesterday.AddHours(12);
         var readings = Enumerable.Range(0, 5)
             .Select(i => new ReadingInput {
-                DeviceId = "feed-1", Metric = "temperature", Value = i, RecordedAt = start.AddMinutes(i)
+                Metric = "temperature", Value = i, RecordedAt = start.AddMinutes(i)
             })
-            .Append(new ReadingInput { DeviceId = "feed-1", Metric = "humidity", Value = 99, RecordedAt = start })
+            .Append(new ReadingInput { Metric = "humidity", Value = 99, RecordedAt = start })
             .ToArray();
-        (await client.PostAsJsonAsync("/readings", readings, Json<ReadingInput[]>(), Ct))
-            .StatusCode.Should().Be(HttpStatusCode.OK);
+        await SendReadingsAsync(client, "feed-1", readings);
 
         const string feed = "/devices/feed-1/readings?metric=temperature&size=2";
         var newest = await client.GetFromJsonAsync(feed, Json<Page<ReadingRow>>(), Ct);
@@ -393,13 +355,9 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
     public async Task SpreadsheetExportThenImport_RoundTripsReadingsAndRejectsABrokenRow() {
         using var client = await StartAsync();
         var recordedAt = Yesterday.AddHours(8).UtcDateTime;
-        foreach (var (value, minutes) in new[] { (1013.25, 0), (1009.5, 10) }) {
-            ReadingInput[] reading = [
-                new() { DeviceId = "sheet-1", Metric = "pressure", Value = value, RecordedAt = recordedAt.AddMinutes(minutes) }
-            ];
-            (await client.PostAsJsonAsync("/readings", reading, Json<ReadingInput[]>(), Ct))
-                .StatusCode.Should().Be(HttpStatusCode.OK);
-        }
+        await SendReadingsAsync(client, "sheet-1",
+            new ReadingInput { Metric = "pressure", Value = 1013.25, RecordedAt = recordedAt },
+            new ReadingInput { Metric = "pressure", Value = 1009.5, RecordedAt = recordedAt.AddMinutes(10) });
 
         // The export streams a workbook; reading it back through the registered reader gives the stored readings.
         using var export = await client.GetAsync("/devices/sheet-1/readings.xlsx?metric=pressure", Ct);

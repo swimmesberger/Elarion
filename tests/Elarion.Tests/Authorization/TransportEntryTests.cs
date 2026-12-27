@@ -226,6 +226,8 @@ public sealed class TransportEntryTests {
             throw new NotSupportedException();
         }
 
+        public DateTimeOffset LastHeardAt => default;
+
         public ClientConnectionState ConnectionState { get; } = new(new ClientConnection {
             ConnectionId = "c1",
             Transport = "test",

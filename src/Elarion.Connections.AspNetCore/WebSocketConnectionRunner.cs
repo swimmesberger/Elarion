@@ -52,9 +52,12 @@ internal static class WebSocketConnectionRunner {
         var sendTimeout = overrides?.SendTimeout ?? options.SendTimeout;
         ElarionConnectionSocketOptions.ValidateBounds(closeTimeout, keepAliveTimeout, maxPendingSends, sendTimeout);
 
+        // A host that asks for answers gets an interval that is known here, because it says how long a client may be gone.
+        var keepAliveInterval = overrides?.KeepAliveInterval ?? options.KeepAliveInterval
+            ?? (keepAliveTimeout is null ? null : ElarionConnectionSocketOptions.KeepAliveIntervalWithTimeout);
         using var socket = await context.WebSockets.AcceptWebSocketAsync(new WebSocketAcceptContext {
             SubProtocol = subprotocol,
-            KeepAliveInterval = overrides?.KeepAliveInterval ?? options.KeepAliveInterval,
+            KeepAliveInterval = keepAliveInterval,
             KeepAliveTimeout = keepAliveTimeout
         });
         using var reader = new WebSocketMessageReader(
@@ -90,7 +93,9 @@ internal static class WebSocketConnectionRunner {
         // The kernel-wide invoke default (per-call ClientInvokeOptions.Timeout still wins per call).
         var connectionDefaults = services.GetService<ElarionConnectionsOptions>() ?? new ElarionConnectionsOptions();
         var connection = new WebSocketClientConnection(
-            identity, lifetime, connectionDefaults.DefaultInvokeTimeout, subprotocol);
+            identity, lifetime, connectionDefaults.DefaultInvokeTimeout, subprotocol, timeProvider,
+            // Without an interval no ping is sent, and an open connection says nothing about its client.
+            keepAliveTimeout is { } answer && keepAliveInterval is { } interval && interval > TimeSpan.Zero ? interval + answer : null);
         connection.AttachProtocol(session.CreateProtocol(connection));
 
         var registration = new ClientConnectionRegistration {
@@ -261,6 +266,7 @@ internal static class WebSocketConnectionRunner {
                 : await reader.ReadAsync(CancellationToken.None);
             if (message is null || !lifetime.TryEnterCodec()) return;
 
+            connection.Heard();
             try {
                 if (message.Value.Type == WebSocketMessageType.Text)
                     await connection.Protocol.OnTextAsync(

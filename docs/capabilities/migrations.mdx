@@ -745,7 +745,7 @@ module, or a process that serves one module.
   schema through such a session is refused. On those paths use `context.ExecuteSqlAsync` or `context.Connection`.
 - **Every connection of the host's data source carries the role**, the listening ones too: client events across the
   nodes (`Elarion.ClientEvents.PostgreSql`, which listens on the host's data source by default) and the hints that wake
-  the job worker on other nodes. On a database that has no roles yet such a connection cannot open; every service that
+  the job worker and carry client calls on other nodes. On a database that has no roles yet such a connection cannot open; every service that
   opens one at start logs the failure and tries again (the listeners, the job worker, node timers,
   the settings refresher) or gives up a check it makes once (the login check under `EnforceTenantRows()`, the
   re-protection of secret settings, the Web Push key warm-up), and none stops the host.

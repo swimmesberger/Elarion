@@ -468,6 +468,8 @@ public sealed class ConnectionOperationInvokerTests {
         protected ClientConnection Snapshot = connection;
         private int _readCount;
 
+        public DateTimeOffset LastHeardAt => default;
+
         public ClientConnectionState ConnectionState { get; } = new(connection);
 
         public virtual ClientConnection Connection {

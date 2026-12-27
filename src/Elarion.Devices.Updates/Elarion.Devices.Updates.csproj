@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The static web assets SDK packs the module's UI package into this NuGet package, as a Razor class library packs
+       its wwwroot (ADR-0215). -->
+  <Sdk Name="Microsoft.NET.Sdk.StaticWebAssets"/>
+
+  <!-- The module's UI package lives in web/ (ADR-0214): npm builds it, so the project leaves its files out. -->
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);web/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Description>Updates of device software for Elarion (ADR-0281): IDeviceReleases keeps releases, an image with a manifest the build signs, and rolls one out: a few devices first, then a number at once, inside a time of day, stopping by itself after failures. A device is offered the newest release that fits it when it reports over the device protocol of Elarion.Devices.AspNetCore, checks the signature itself, and has succeeded once it returns with the new version. The module DeviceUpdates has the operations for a build and for operators. The releases, their images and the rollouts are rows beside the devices on the application's PostgreSQL database, with a migration stream of its own.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The devices, their versions and their history; the rollout decides in one transaction with them. -->
+    <ProjectReference Include="..\Elarion.Devices\Elarion.Devices.csproj"/>
+    <!-- The hardware models and the first devices are text[] columns, whose row mappers name Npgsql. -->
+    <ProjectReference Include="..\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
+  </ItemGroup>
+
+  <!-- The row mappers and the module's wiring are generated into this assembly; nothing of the generators ships with it. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+    <ProjectReference Include="..\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+  <Import Project="..\Elarion\buildTransitive\Elarion.targets"/>
+
+  <ItemGroup>
+    <!-- What a build signs; the device client reads it with the same code. -->
+    <Compile Include="..\Shared\DeviceReleases\**\*.cs" LinkBase="DeviceReleases"/>
+  </ItemGroup>
+
+  <!-- The operator's page (spec 0131, FR-022): the module's UI package, built (web/dist), travels in this NuGet package
+       (ADR-0215). Build it before packing: npm run build at the repository root, or in web/. -->
+  <ItemGroup>
+    <ElarionUiPackage Include="web/package.json"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

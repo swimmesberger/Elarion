@@ -283,8 +283,9 @@ database brings.**
 
 What stays apart, and why:
 
-- `Elarion.Devices.PostgreSql`: a device written in .NET references `Elarion.Devices` to answer its challenge and
-  should not get a database layer.
+- `Elarion.Devices.PostgreSql` stayed apart at first, so that a device written in .NET did not get a database layer. It moved
+  into `Elarion.Devices` when devices got a package of their own
+  ([ADR-0280](decisions/0280-a-device-is-told-by-rows-over-one-address.md)).
 - `Elarion.Actors.PostgreSql`: it builds on the role leases, so merging it into `Elarion.Actors` would bring Npgsql into
   an application that uses actors without a database.
 - `Elarion.EntityFrameworkCore.Identity` and `.Design`: each has a dependency of its own.

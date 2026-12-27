@@ -227,6 +227,8 @@ internal sealed class OperationEntryHost : IAsyncDisposable {
             throw new NotSupportedException();
         }
 
+        public DateTimeOffset LastHeardAt => default;
+
         public ClientConnectionState ConnectionState { get; } = new(new ClientConnection {
             ConnectionId = "c1",
             Transport = "test",

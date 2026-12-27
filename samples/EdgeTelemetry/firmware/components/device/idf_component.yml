@@ -1,0 +1,4 @@
+description: The device's side of the Elarion device protocol, of the EdgeTelemetry example.
+dependencies:
+  idf: ">=6.1"
+  espressif/cjson: "1.7.19~2"

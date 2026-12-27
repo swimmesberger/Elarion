@@ -41,13 +41,14 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Build the UI package Elarion.Jobs carries
-        # Elarion.Jobs carries the Jobs module's UI package in its NuGet package (ADR-0215), and its build takes the
-        # package's dist/, so the npm side is built first: the Elarion npm packages it links, then the package itself.
+      - name: Build the UI packages Elarion.Jobs, Elarion.Devices and Elarion.Devices.Updates carry
+        # Each carries its module's UI package in its NuGet package (ADR-0215), and its build takes the UI package's
+        # dist/, so the npm side is built first: the Elarion npm packages they link, then the UI packages themselves.
         run: |
           npm ci
           npm run build --workspace src/elarion-client-generator --workspace src/elarion-contributions \
-            --workspace src/elarion-ui-headless --workspace src/elarion-ui --workspace src/Elarion.Jobs/web
+            --workspace src/elarion-ui-headless --workspace src/elarion-ui --workspace src/Elarion.Jobs/web \
+            --workspace src/Elarion.Devices/web --workspace src/Elarion.Devices.Updates/web
 
       - name: Restore
         run: dotnet restore Elarion.slnx
@@ -340,6 +341,19 @@ jobs:
             exit 1
           fi
 
+      - name: Run the EdgeTelemetry binary
+        # An operator registers a device, which pairs and sends its readings (spec 0132). The hypertable needs the server
+        # with TimescaleDB, so it has one of its own beside the job's.
+        env:
+          ConnectionStrings__Telemetry: Host=localhost;Port=5433;Username=postgres;Password=postgres
+        run: |
+          docker run -d --name timescale -e POSTGRES_PASSWORD=postgres -p 5433:5432 timescale/timescaledb:latest-pg17
+          timeout 60 bash -c 'until docker exec timescale pg_isready -h localhost -U postgres; do sleep 1; done'
+          samples/EdgeTelemetry/aot-smoke.sh artifacts/edge-telemetry/EdgeTelemetry.Api
+
+      - name: Test EdgeTelemetry
+        run: dotnet test --project samples/EdgeTelemetry/EdgeTelemetry.Tests --configuration Release --output Detailed
+
       - name: Setup Node
         uses: actions/setup-node@v7.2.0
         with:
@@ -375,7 +389,7 @@ jobs:
 
       - name: Publish Elarion.AotHost with NativeAOT
         # A test host, not a sample: the packages no sample uses (the PostgreSQL blob store and its endpoints, app
-        # passwords with service accounts and their schemes, proxy identity) in one application.
+        # passwords with service accounts and their schemes, proxy identity, a durable object) in one application.
         run: |
           dotnet publish tests/Elarion.AotHost --configuration Release --runtime linux-x64 \
             --output artifacts/aot-host 2>&1 | tee publish-aot-host.log
@@ -390,6 +404,64 @@ jobs:
         env:
           ConnectionStrings__Default: Host=localhost;Username=postgres;Password=postgres
         run: tests/Elarion.AotHost/aot-smoke.sh artifacts/aot-host/Elarion.AotHost
+
+  firmware:
+    name: Firmware
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    # The example of a device in C (spec 0132): its protocol part against the vectors the server is tested with, its builds for
+    # two chips, and all of it in Espressif's emulator against the sample's server. The image has ESP-IDF, the compilers and
+    # the emulator.
+    env:
+      IDF_IMAGE: espressif/idf:v6.1
+      FIRMWARE: samples/EdgeTelemetry/firmware
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Play the test vectors
+        run: |
+          docker run --rm -v "$PWD:$PWD" -w "$PWD/$FIRMWARE/test" "$IDF_IMAGE" \
+            bash -ec 'idf.py --preview set-target linux; idf.py build; ./build/device_test.elf'
+
+      - name: Build for the ESP32 and the ESP32-C3
+        run: |
+          for target in esp32 esp32c3; do
+            docker run --rm -v "$PWD:$PWD" -w "$PWD/$FIRMWARE" "$IDF_IMAGE" \
+              idf.py -B "build-$target" -D "SDKCONFIG=build-$target/sdkconfig" -D "IDF_TARGET=$target" build
+          done
+
+      - name: Build for the emulator
+        # The container writes as root, and the next steps need a folder of their own beside it.
+        run: |
+          mkdir -p artifacts/firmware
+          docker run --rm -v "$PWD:$PWD" -w "$PWD" "$IDF_IMAGE" "$FIRMWARE/emulator/build.sh" artifacts/firmware
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 11.0.x
+          dotnet-quality: ga
+
+      - name: Publish the server
+        run: |
+          dotnet publish samples/EdgeTelemetry/EdgeTelemetry.Api --configuration Release --runtime linux-x64 \
+            --output artifacts/edge-telemetry
+
+      - name: Run the firmware in the emulator
+        env:
+          ConnectionStrings__Telemetry: Host=localhost;Port=5433;Username=postgres;Password=postgres
+        run: |
+          docker run -d --name timescale -e POSTGRES_PASSWORD=postgres -p 5433:5432 timescale/timescaledb:latest-pg17
+          timeout 60 bash -c 'until docker exec timescale pg_isready -h localhost -U postgres; do sleep 1; done'
+          # The emulator runs in the image and works on a copy of the flash in this folder.
+          export TMPDIR="$PWD/artifacts/emulator"
+          mkdir -p "$TMPDIR"
+          export QEMU="docker run --rm -i --network host -v $TMPDIR:$TMPDIR $IDF_IMAGE qemu-system-xtensa"
+          "$FIRMWARE/emulator/run.sh" artifacts/edge-telemetry/EdgeTelemetry.Api artifacts/firmware
 
   npm:
     name: npm

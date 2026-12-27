@@ -5,6 +5,9 @@ namespace Elarion.Connections.AspNetCore;
 
 /// <summary>Per-endpoint tuning for <c>MapElarionConnectionSocket</c>.</summary>
 public sealed class ElarionConnectionSocketOptions {
+    /// <summary>The ping interval of an endpoint that asks for answers and names no interval.</summary>
+    internal static readonly TimeSpan KeepAliveIntervalWithTimeout = TimeSpan.FromSeconds(30);
+
     /// <summary>The default receive chunk size (8 KiB).</summary>
     public const int DefaultReceiveBufferBytes = 8 * 1024;
 
@@ -23,7 +26,8 @@ public sealed class ElarionConnectionSocketOptions {
     public int MaxMessageBytes { get; set; } = 1024 * 1024;
 
     /// <summary>
-    /// The transport-level keep-alive ping interval; <see langword="null"/> uses the server default.
+    /// The transport-level keep-alive ping interval; <see langword="null"/> uses the server default, or 30 seconds when
+    /// <see cref="KeepAliveTimeout"/> is set.
     /// Protocol-level keepalives (a device poll cadence) are the codec's business — see
     /// <see cref="IdleTimeout"/>.
     /// </summary>

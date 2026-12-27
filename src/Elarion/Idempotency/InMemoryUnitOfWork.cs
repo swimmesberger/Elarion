@@ -29,6 +29,9 @@ internal sealed class InMemoryUnitOfWork(
     private OutermostScope? _outermost;
 
     /// <inheritdoc />
+    public bool IsOpen => _outermost is not null;
+
+    /// <inheritdoc />
     public ValueTask<IUnitOfWorkScope> BeginAsync(UnitOfWorkOptions options, CancellationToken ct) {
         WarnOnce();
         if (_outermost is not null)

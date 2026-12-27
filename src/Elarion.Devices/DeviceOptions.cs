@@ -35,7 +35,13 @@ public sealed class DeviceOptions {
     /// <summary>How many bytes a device key has, 32 by default.</summary>
     public int KeySizeBytes { get; set; } = 32;
 
+    /// <summary>How long an entry stays in a device's history, 90 days by default.</summary>
+    public TimeSpan HistoryRetention { get; set; } = TimeSpan.FromDays(90);
+
     internal void Validate() {
+        if (HistoryRetention <= TimeSpan.Zero)
+            throw new ArgumentException("HistoryRetention must be positive.", nameof(HistoryRetention));
+
         if (string.IsNullOrEmpty(CodeAlphabet) || CodeAlphabet.Length < 10)
             throw new ArgumentException("CodeAlphabet must contain at least 10 characters.", nameof(CodeAlphabet));
 
