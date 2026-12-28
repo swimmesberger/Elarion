@@ -68,12 +68,21 @@ internal sealed class JobConsumers : IQueueHandlerSource {
             InOrder = job.InOrder,
             ContinueAfterFailure = job.ContinueAfterFailure,
             OneWaiting = JobMessages.RuleOf(job),
-            OpenAsync = (_, messages, _) => new ValueTask<object>(
-                new JobAttempt(messages[0].Id, job, job.Deserialize(messages[0].Body, _json.Options))),
+            OpenAsync = (_, messages, _) => new ValueTask<object>(new JobAttempt(messages[0].Id, job, CommandOf(job, messages[0].Body))),
             DispatchAsync = (services, request, ct) => DispatchAsync(services, (JobAttempt)request, policy, ct),
             EndedAsync = _endings.EndedAsync,
             WaitsAgainAsync = _endings.WaitsAgainAsync
         };
+    }
+
+    // The queue knows no type of a job's message, so what cannot be read is told here.
+    private object CommandOf(JobDescriptor job, string body) {
+        try {
+            return job.Deserialize(body, _json.Options);
+        }
+        catch (Exception ex) {
+            throw UnreadablePayloadException.Of(ex, job.CommandType, _json.Options);
+        }
     }
 
     private async ValueTask<AppError?> DispatchAsync(IServiceProvider services, JobAttempt call, JobRetryPolicy policy, CancellationToken ct) {

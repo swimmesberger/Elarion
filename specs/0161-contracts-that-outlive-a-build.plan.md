@@ -72,13 +72,16 @@ journals or workflows may use one name.
     payload type, whether the payload is validated when it is handled) and
     `IAsyncEnumerable<StoredContractRows>? CheckAsync(IServiceProvider, CancellationToken)`, with a default of null that says "not
     looked at". The export reads the first, `contracts check` both. The application registers its own store in the same way (FR-029).
-    A `StoredContractRows` has a kind and a name with counts, or the exception of one row. The command turns the exception into text
-    (`UnreadableValue`), from the type's own metadata, so no store has to know that its message may quote the content (FR-028).
+    A `StoredContractRows` has a kind and a name with counts, or the exception of one row. The command turns the exception into text,
+    from the type's own metadata, so no store has to know that its message may quote the content (FR-028).
+  - `UnreadablePayloadException`: what a log, a stored error and the command say of a payload this build cannot read. It names the type
+    and the member and carries the stack, and has neither the message nor the inner exception of the cause, because a converter or a
+    constructor may quote the content there and a logger prints both. `Check` tries a payload, for the stores and the application's own.
   - `IQueueHandlerSource.MessageNames`: jobs, events and private queues of consumers wait as messages, so the queue reads them all in
     one pass, through the same `OpenAsync` as a worker, and tells of the job and not of the message.
-  - `QueueErrors.Unreadable`, `ErrorCodes.IdempotencyAnswerUnreadable`, `MessageInfo.UnreadableSince`. No exception of its
-    own: opening a message and handling it are two calls (`OpenAsync`, `DispatchAsync`), so whatever the first one throws
-    means that the message cannot be read. That holds for every layer without a change in it.
+  - `QueueErrors.Unreadable`, `ErrorCodes.IdempotencyAnswerUnreadable`, `MessageInfo.UnreadableSince`. No layer
+    has to throw a certain exception: opening a message and handling it are two calls (`OpenAsync`, `DispatchAsync`), so whatever the
+    first one throws means that the message cannot be read. That holds for every layer without a change in it.
 - `Elarion.Schema`
   - `StoredContractSchemaExporter`, beside `OperationSchemaExporter` and with its `BuildSchemaNode` in the direction
     *request*.
@@ -162,7 +165,7 @@ journals or workflows may use one name.
 - **Idempotency**: the decorator tests, with a stored answer written by hand.
 - **Former names**: generator snapshots, and one call per transport under the former name.
 - **`contracts check`**: `ContractCheckTests` in `tests/Elarion.Tests/Schema/`, one host with every store, on PostgreSQL and SQLite;
-  `UnreadableValueTests` for what may be printed. The replay of open runs stays beside the stalled runs, and a store per tenant with the
+  `UnreadablePayloadExceptionTests` for what may be printed. The replay of open runs stays beside the stalled runs, and a store per tenant with the
   workflow test host.
 
 ## Slices

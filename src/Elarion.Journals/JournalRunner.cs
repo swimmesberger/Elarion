@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Queues;
 using Elarion.AmbientTenant;
@@ -258,7 +259,8 @@ internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsO
             }
             catch (Exception ex) when (!stop.IsCancellationRequested) {
                 if (await UnreadableOfAsync(consumer, services, call.Handled, stored, ex, stop.Token).ConfigureAwait(false) is { } unreadable)
-                    return (null, AppError.Internal($"This build cannot read {unreadable.Count} of {stored.Length} entries: {ex.Message}",
+                    return (null, AppError.Internal(
+                        $"This build cannot read {unreadable.Count} of {stored.Length} entries: {UnreadablePayloadException.Of(ex, null, null).Message}",
                         QueueErrors.Unreadable), unreadable);
                 throw;
             }
@@ -301,9 +303,10 @@ internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsO
                     cause = ex;
                 }
 
-            logger.LogWarning(cause,
+            var safe = UnreadablePayloadException.Of(cause, null, null);
+            logger.LogWarning(safe,
                 "This build cannot read the entry {Number} ('{Entry}') of the journal '{Journal}', so it waits in the private queue of the consumer "
-                + "'{Consumer}'.", entries[i].Number, entries[i].Name, consumer.Journal, consumer.Name);
+                + "'{Consumer}': {Reason}", entries[i].Number, entries[i].Name, consumer.Journal, consumer.Name, safe.Message);
             unreadable.Add(entries[i]);
         }
 

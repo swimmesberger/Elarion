@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
@@ -42,23 +41,13 @@ internal sealed class DurableObjectStoredContracts(DurableObjectCatalog catalog)
             foreach (var row in page) {
                 var rows = new StoredContractRows { Kind = StoredContractKinds.Objects, Name = row.Name };
                 yield return rows with { Open = 1 };
-                if (row.State is not null && types.TryGetValue(row.Name, out var type) && ErrorOf(row.State, type, json) is { } error)
+                if (row.State is not null && types.TryGetValue(row.Name, out var type) && UnreadablePayloadException.Check(row.State, type, json) is { } error)
                     yield return rows with { Error = error, Row = row.TenantId.Length == 0 ? row.Key : $"{row.Key} (tenant {row.TenantId})" };
             }
 
             if (page.Count < PageSize) yield break;
 
             last = page[^1];
-        }
-    }
-
-    private static Exception? ErrorOf(string state, Type type, JsonSerializerOptions json) {
-        try {
-            JsonSerializer.Deserialize(state, json.GetTypeInfo(type));
-            return null;
-        }
-        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException) {
-            return ex;
         }
     }
 }

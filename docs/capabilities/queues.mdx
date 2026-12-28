@@ -109,7 +109,8 @@ after as long as it has waited, up to a minute. Later messages of its key wait b
 When no node could read it for an hour, it is dead with the error `queue.unreadable`. Then either its build is gone or its type
 has changed in a way old messages do not survive ([which changes those are](/docs/concepts/changing-contracts)). Deploy a build that reads it, and
 [send it again](/docs/capabilities/operating-jobs#dead-messages). The log names the message and the reason once as a warning, and
-`MessageInfo.UnreadableSince` says since when it waits. The same rule holds for everything that is made of messages: jobs, the
+`MessageInfo.UnreadableSince` says since when it waits. The reason is the type and the member that did not fit, such as `Cannot be read
+as 'Billing.SendInvoice' at '$.lines[].amount'.`, and never what the message holds: neither the log nor the stored error has any of it. The same rule holds for everything that is made of messages: jobs, the
 deliveries of integration events, the failed entries of a journal and what a consumer outside the application takes. A handler
 of single messages that finds it cannot read what the message is about answers an error with the code `queue.unreadable` for the
 same effect; the alarm of a durable object does.

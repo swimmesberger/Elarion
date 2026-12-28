@@ -2,14 +2,17 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using AwesomeAssertions;
-using Elarion.Migrations;
+using Elarion.Abstractions.Contracts;
 using Xunit;
 
 namespace Elarion.Tests.Schema;
 
-/// <summary>Spec 0161, FR-028: what <c>contracts check</c> says of a value it cannot read has nothing of the value.</summary>
-public sealed class UnreadableValueTests {
-    private const string Type = "Elarion.Tests.Schema.UnreadableValueTests+Order";
+/// <summary>
+/// Spec 0161, FR-016 and FR-028: what a log, a stored error and <c>contracts check</c> say of a payload this build cannot read has
+/// nothing of the payload.
+/// </summary>
+public sealed class UnreadablePayloadExceptionTests {
+    private const string Type = "Elarion.Tests.Schema.UnreadablePayloadExceptionTests+Order";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
 
@@ -27,26 +30,48 @@ public sealed class UnreadableValueTests {
     [InlineData("""{"id":1,"secret":{""", "Cannot be read as '{0}'.")]
     [InlineData("null", null)]
     public void Spec0161_FR028_TheTypeAndTheMember_AndNothingOfTheContent(string stored, string? expected) {
-        var read = () => JsonSerializer.Deserialize(stored, Json.GetTypeInfo(typeof(Order)));
+        var unreadable = UnreadablePayloadException.Check(stored, typeof(Order), Json);
 
         if (expected is null) {
-            read.Should().NotThrow("this build reads it");
+            unreadable.Should().BeNull("this build reads it");
             return;
         }
 
-        var text = UnreadableValue.Describe(read.Should().Throw<JsonException>().Which, typeof(Order), Json);
-        text.Should().Be(string.Format(expected, Type));
-        text.Should().NotContain("secret");
+        unreadable!.Message.Should().Be(string.Format(expected, Type));
+        // What a logger prints of it.
+        unreadable.ToString().Should().NotContain("secret").And.Contain("System.Text.Json.JsonException:").And.Contain("   at System.Text.Json.");
+    }
+
+    [Fact]
+    public void Spec0161_FR016_ATypeThatRefusesAValue_SaysWhatItThrewAndWhere_AndNotTheValue() {
+        var unreadable = UnreadablePayloadException.Check("""{"value":"secret"}""", typeof(Address), Json)!;
+
+        unreadable.Message.Should().Be($"Cannot be read as '{Type.Replace("Order", "Address")}', which throws System.ArgumentException.");
+        unreadable.ToString().Should().Contain("Address..ctor").And.NotContain("secret");
+        unreadable.InnerException.Should().BeNull("a logger prints it too");
     }
 
     [Fact]
     public void Spec0161_FR028_AnotherException_IsNamedByNeitherItsMessageNorItsPath() {
-        UnreadableValue.Describe(new InvalidOperationException("secret"), typeof(Order), Json).Should().Be($"Cannot be read as '{Type}'.");
-        UnreadableValue.Describe(new JsonException("secret", "$.secret[", null, null), typeof(Order), Json).Should().Be($"Cannot be read as '{Type}'.");
-        UnreadableValue.Describe(new JsonException("secret", "$.id", null, null), null, Json).Should().Be("What is stored cannot be read by this build.");
+        Of(new InvalidOperationException("secret"), typeof(Order)).Should()
+            .Be($"Cannot be read as '{Type}', which throws System.InvalidOperationException.");
+        Of(new JsonException("secret", "$.secret[", null, null), typeof(Order)).Should().Be($"Cannot be read as '{Type}'.");
+        Of(new JsonException("secret", "$.id", null, null), null).Should().Be("What is stored cannot be read by this build.");
         // A layer may wrap it.
-        UnreadableValue.Describe(new InvalidOperationException("secret", new JsonException("secret", "$.id", null, null)), typeof(Order), Json)
+        Of(new InvalidOperationException("secret", new JsonException("secret", "$.id", null, null)), typeof(Order))
             .Should().Be($"Cannot be read as '{Type}' at '$.id'.");
+        // One that says it already is answered as it is.
+        Of(new UnreadablePayloadException("The journal has no such entry."), typeof(Order)).Should().Be("The journal has no such entry.");
+
+        static string Of(Exception cause, Type? type) => UnreadablePayloadException.Of(cause, type, Json).Message;
+    }
+
+    private sealed record Address {
+        public Address(string value) {
+            Value = value.Contains('@') ? value : throw new ArgumentException($"'{value}' is no address.");
+        }
+
+        public string Value { get; }
     }
 
     private sealed record Order {

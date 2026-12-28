@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
@@ -146,10 +147,15 @@ internal sealed class SqlJournalStore(
     /// <inheritdoc />
     public object Read(string journal, StoredEntry entry) {
         ArgumentNullException.ThrowIfNull(entry);
-        var type = catalog.Journal(journal).Named(entry.Name) ?? throw new InvalidOperationException(
+        var type = catalog.Journal(journal).Named(entry.Name) ?? throw new UnreadablePayloadException(
             $"The journal '{journal}' has no entry type of the name '{entry.Name}'. Deploy the version that has it, or list the former name in "
             + "the Aliases of its [JournalEntry].");
-        return type.Deserialize(entry.Body, json.Options);
+        try {
+            return type.Deserialize(entry.Body, json.Options);
+        }
+        catch (Exception ex) {
+            throw UnreadablePayloadException.Of(ex, type.Type, json.Options);
+        }
     }
 }
 

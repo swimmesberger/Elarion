@@ -1,4 +1,5 @@
 using Elarion.Abstractions;
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
 using Microsoft.Extensions.Logging;
@@ -57,8 +58,9 @@ internal sealed class SqlOutsideConsumer<T>(SqlQueueStore store, QueueCatalog ca
                 message = (T)queue.Deserialize!(row.Body, json.Options);
             }
             catch (Exception ex) {
-                MessageEndings.LogUnreadable(logger, row, ex.Message, ex, store.Now);
-                if (setAside) await store.SetAsideTakenAsync(queue, row.Id, takenBy, MessageEndings.Unreadable(row, ex), ct).ConfigureAwait(false);
+                var safe = UnreadablePayloadException.Of(ex, queue.MessageType, json.Options);
+                MessageEndings.LogUnreadable(logger, row, safe.Message, safe, store.Now);
+                if (setAside) await store.SetAsideTakenAsync(queue, row.Id, takenBy, MessageEndings.Unreadable(row, safe), ct).ConfigureAwait(false);
                 continue;
             }
 

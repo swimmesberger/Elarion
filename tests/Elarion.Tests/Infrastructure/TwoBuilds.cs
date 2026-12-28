@@ -12,8 +12,10 @@ using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Sqlite;
 using Elarion.Testing.PostgreSql;
 using Elarion.Testing.Sql;
+using Elarion.Tests.Devices;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -37,6 +39,9 @@ internal sealed class TwoBuilds(bool postgreSql, Action<IElarionBuilder> add, Ac
     public FakeTimeProvider Clock { get; } = new(new DateTimeOffset(DateTimeOffset.UtcNow.Ticks / 10 * 10, TimeSpan.Zero));
 
     public IServiceProvider Older => _older!.Services;
+
+    /// <summary>What both nodes logged.</summary>
+    public CollectedLogs Logs { get; } = new("Elarion");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -115,7 +120,7 @@ internal sealed class TwoBuilds(bool postgreSql, Action<IElarionBuilder> add, Ac
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Production });
         builder.Configuration["Elarion:Queues:RunWorker"] = "false";
         builder.Configuration["Elarion:Journals:RunWorker"] = "false";
-        builder.Services.AddLogging();
+        builder.Services.AddLogging(logging => logging.AddProvider(Logs));
         builder.Services.AddElarionMigrations(options => options.ApplyOnStartup = false);
         ElarionComposition.Compose(builder, elarion => {
             if (postgreSql) elarion.UsePostgreSql(database.ConnectionString);
@@ -142,7 +147,7 @@ internal sealed class TwoBuilds(bool postgreSql, Action<IElarionBuilder> add, Ac
 
         public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
             var value = JsonSerializer.Deserialize<T>(ref reader, Without(options))!;
-            return unknown(value) ? throw new JsonException($"The JSON value could not be converted to {typeof(T).Name}.") : value;
+            return unknown(value) ? throw new JsonException($"The JSON value '{value}' could not be converted to {typeof(T).Name}.") : value;
         }
 
         public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) {

@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Workflows;
@@ -91,7 +90,7 @@ internal static class WorkflowReplayCheck {
         try {
             input = workflow.DeserializeInput(open.Input, json.Options);
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or NotSupportedException) {
+        catch (Exception ex) {
             return failure with { Error = ex };
         }
 
@@ -112,7 +111,7 @@ internal static class WorkflowReplayCheck {
             WorkflowRunEndKind.Differs when end.Mismatch is { } mismatch => failure with {
                 Problem = "It would stall with this build. " + (mismatch.Cause == WorkflowMismatchCause.StepsDiffer
                     ? mismatch.Reason
-                    // The reason quotes the answer.
+                    // Its reason names the run, and one problem is told once for all runs that have it.
                     : $"The recorded answer of the step '{mismatch.Recorded}', number {mismatch.Position}, cannot be read any more.")
             },
             // A broken rule of workflows fails the run; its text names steps and signals.
@@ -144,23 +143,13 @@ internal static class WorkflowReplayCheck {
                 yield return rows with { Open = 1 };
                 if (catalog.TryGetByName(row.Workflow, out var workflow)
                     && workflow.Signals.FirstOrDefault(signal => signal.Name == row.Name) is { } signal
-                    && ErrorOf(row.Value, signal.ValueType, json.Options) is { } error)
+                    && UnreadablePayloadException.Check(row.Value, signal.ValueType, json.Options) is { } error)
                     yield return rows with { Error = error, Row = $"{row.RunKey} ({row.RunId})" };
             }
 
             if (page.Count < PageSize) yield break;
 
             last = page[^1].Id;
-        }
-    }
-
-    private static Exception? ErrorOf(string value, Type type, JsonSerializerOptions json) {
-        try {
-            JsonSerializer.Deserialize(value, json.GetTypeInfo(type));
-            return null;
-        }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or NotSupportedException) {
-            return ex;
         }
     }
 }

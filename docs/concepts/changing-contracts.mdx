@@ -311,20 +311,14 @@ public async IAsyncEnumerable<StoredContractRows> CheckAsync(IServiceProvider se
     foreach (var draft in drafts) {
         yield return new StoredContractRows { Kind = "drafts", Name = "invoice", Open = 1 };
 
-        Exception? error = null;
-        try {
-            JsonSerializer.Deserialize(draft.Content, json.GetTypeInfo(typeof(InvoiceDraft)));
-        }
-        catch (JsonException ex) {
-            error = ex;
-        }
-
-        if (error is not null) yield return new StoredContractRows { Kind = "drafts", Name = "invoice", Row = $"draft {draft.Id}", Error = error };
+        if (UnreadablePayloadException.Check(draft.Content, typeof(InvoiceDraft), json) is { } error)
+            yield return new StoredContractRows { Kind = "drafts", Name = "invoice", Row = $"draft {draft.Id}", Error = error };
     }
 }
 ```
 
-Give the exception as it is: the command names the type and the member of it, and never prints its message, which may quote the draft.
+`UnreadablePayloadException` names the type and the member and has nothing of the draft, so you can log it too. The command says the
+same of any other exception you give it, and never prints a message that may quote the draft.
 Read a large table in pages. On a [store per tenant](/docs/capabilities/tenant-stores) the command calls it in the scope of each tenant and
 once outside of any, where a table that only the tenants have must answer nothing.
 

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Results;
 using Elarion.Abstractions.Jobs;
@@ -533,10 +534,10 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             value = JsonSerializer.Deserialize(record.Answer, context.Json.GetTypeInfo<T>());
             return null;
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or NotSupportedException) {
+        catch (Exception ex) {
             return AppError.Internal(
-                $"The recorded value of '{record.Name}' of the run {RunId} cannot be read as '{typeof(T).FullName}': "
-                + ex.Message, WorkflowErrors.AnswerUnreadable);
+                $"This build cannot read the recorded value of '{record.Name}' of the run {RunId}: "
+                + UnreadablePayloadException.Of(ex, typeof(T), context.Json.Options).Message, WorkflowErrors.AnswerUnreadable);
         }
     }
 
@@ -645,10 +646,10 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             answer = Result<TResponse>.Success(JsonSerializer.Deserialize(record.Answer, context.Json.GetTypeInfo<TResponse>())!);
             return null;
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or NotSupportedException) {
+        catch (Exception ex) {
             return AppError.Internal(
-                $"The recorded answer of the step '{record.Name}' of the run {RunId} cannot be read as "
-                + $"'{typeof(TResponse).FullName}': {ex.Message}", WorkflowErrors.AnswerUnreadable);
+                $"This build cannot read the recorded answer of the step '{record.Name}' of the run {RunId}: "
+                + UnreadablePayloadException.Of(ex, typeof(TResponse), context.Json.Options).Message, WorkflowErrors.AnswerUnreadable);
         }
     }
 
@@ -1109,7 +1110,8 @@ internal static class WorkflowRunErrors {
     /// </summary>
     public static WorkflowRunEnd InputUnreadable(WorkflowRunContext context, Exception why) {
         var error = AppError.Internal(
-            $"The stored input of the run {context.Run.Id} cannot be read as '{context.Workflow.InputType.FullName}': {why.Message}",
+            $"This build cannot read the stored input of the run {context.Run.Id}: "
+            + UnreadablePayloadException.Of(why, context.Workflow.InputType, context.Json.Options).Message,
             "workflow.input_unreadable");
         return context.Message.IsTestDrain
             ? WorkflowRunEnd.Fail(error)

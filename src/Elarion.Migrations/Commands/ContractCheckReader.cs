@@ -79,7 +79,7 @@ internal sealed class ContractCheckReader {
         tally.Open += rows.Open;
         tally.Ended += rows.Ended;
         var problem = rows.Problem ?? (rows.Error is { } error
-            ? UnreadableValue.Describe(error, _contracts.GetValueOrDefault((rows.Kind, rows.Name))?.PayloadType, options)
+            ? UnreadablePayloadException.Of(error, _contracts.GetValueOrDefault((rows.Kind, rows.Name))?.PayloadType, options).Message
             : null);
         if (problem is null) return;
 

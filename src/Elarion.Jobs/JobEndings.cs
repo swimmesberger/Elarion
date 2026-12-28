@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
@@ -129,7 +130,7 @@ internal sealed class JobEndings(JobCatalog catalog, JobEnds ends, JobChangeFeed
             waiting = job.Deserialize(older.Command, json.Options);
         }
         catch (Exception ex) {
-            return (null, AppError.Internal($"The stored command cannot be read: {ex.Message}", JobErrors.Unreadable));
+            return (null, AppError.Internal($"This build cannot read the stored command: {UnreadablePayloadException.Of(ex, job.CommandType, json.Options).Message}", JobErrors.Unreadable));
         }
 
         try {
@@ -137,7 +138,8 @@ internal sealed class JobEndings(JobCatalog catalog, JobEnds ends, JobChangeFeed
         }
         catch (Exception ex) {
             return (null, AppError.Internal(
-                $"The command of the newer waiting job {newerId} cannot be read, so this one cannot be merged into it: {ex.Message}",
+                $"The command of the newer waiting job {newerId} cannot be read, so this one cannot be merged into it: "
+                + UnreadablePayloadException.Of(ex, job.CommandType, json.Options).Message,
                 JobErrors.Unreadable));
         }
 

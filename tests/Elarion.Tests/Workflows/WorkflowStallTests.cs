@@ -85,7 +85,7 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         await DueNowAsync(v1, start.RunId);
         var run = await WaitForRunAsync(v1, start.RunId, static r => r.State == WorkflowRunState.Stalled);
 
-        run.StallReason.Should().Contain("'backup'").And.Contain("cannot be read");
+        run.StallReason.Should().Contain("'backup'").And.Contain($"Cannot be read as '{typeof(StepValue).FullName}'");
         run.Error.Should().BeNull();
         (await v1.DueAtAsync(start.RunId)).Should().BeNull("a stalled run has no message");
         Steps.CallsOf(tag + "-undo").Should().BeEmpty();
@@ -108,7 +108,8 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         var run = await WaitForRunAsync(v1, start.RunId, static r => r.State != WorkflowRunState.Running);
 
         run.State.Should().Be(WorkflowRunState.Stalled, "a node of another build may read it");
-        run.StallReason.Should().Contain("input").And.Contain("'archive' is not one of its values");
+        run.StallReason.Should().Contain($"cannot read the stored input of the run {run.Id}: Cannot be read as '{typeof(ScriptInput).FullName}'.")
+            .And.NotContain("archive", "the reason is logged, and has nothing of the input");
         run.Error.Should().BeNull();
         run.Steps.Should().BeEmpty();
         (await v1.DueAtAsync(start.RunId)).Should().BeNull("a stalled run has no message");

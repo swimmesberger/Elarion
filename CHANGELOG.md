@@ -57,7 +57,9 @@ minor releases may include breaking changes.
   message, a job, an integration event or a journal entry with a value or a type only the new build knows. It used to fail there: a job at
   once, a message after its attempts. Now it waits for a node that can read it, no attempt is used up, and the rest of its batch goes on.
   After an hour it is dead with `queue.unreadable`, and an operator can send it again. `MessageInfo.UnreadableSince` says since when it
-  waits. The migration stream `Elarion.Queues` has a step more. See
+  waits. The reason in the log and in the stored error is the type and the member that did not fit, as an
+  `UnreadablePayloadException`, and has nothing of the payload; a run of a workflow that stalls and the state of a durable object say it
+  the same way. The migration stream `Elarion.Queues` has a step more. See
   [A message this build cannot read](https://elarion.wimmesberger.dev/docs/capabilities/queues#a-message-this-build-cannot-read).
 - **A workflow run whose input a build cannot read stalls** (`Elarion.Workflows`, ADR-0315) instead of ending as failed with
   `workflow.input_unreadable`, and a node tries a run that another build stalled within a minute, not once an hour. The alarm of a durable

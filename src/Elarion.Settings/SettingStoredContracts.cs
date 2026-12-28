@@ -53,10 +53,9 @@ internal sealed class SettingStoredContracts(ISettingDefinitionCatalog catalog, 
 
         try {
             var (text, _) = codec.Decode(scope, setting.Key, entry, setting.IsSecret);
-            JsonSerializer.Deserialize(text, json.GetTypeInfo(setting.ValueType));
-            return null;
+            return UnreadablePayloadException.Check(text, setting.ValueType, json);
         }
-        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException or SettingProtectionException) {
+        catch (SettingProtectionException ex) {
             return ex;
         }
     }

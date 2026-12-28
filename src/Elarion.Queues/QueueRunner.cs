@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Serialization;
 using Elarion.AmbientTenant;
 using Elarion.WorkerStores;
 using Microsoft.Extensions.DependencyInjection;
@@ -187,6 +189,7 @@ internal sealed class QueueRunner(WorkerRoles roles, IOptionsMonitor<QueuesOptio
     // Which of the messages cannot be read, by opening each alone; null when each of them can, so something else is wrong.
     private async Task<List<(MessageRow Row, AppError Error)>?> UnreadableOfAsync(QueueStoreWorker store, QueueHandlerDescriptor queue,
         IServiceProvider services, ArraySegment<MessageRow> messages, Exception why, CancellationToken ct) {
+        var json = services.GetRequiredService<IElarionJsonSerialization>().Options;
         List<(MessageRow Row, AppError Error)> unreadable = [];
         foreach (var row in messages) {
             var cause = why;
@@ -199,8 +202,9 @@ internal sealed class QueueRunner(WorkerRoles roles, IOptionsMonitor<QueuesOptio
                     cause = ex;
                 }
 
-            MessageEndings.LogUnreadable(logger, row, cause.Message, cause, store.Now);
-            unreadable.Add((row, MessageEndings.Unreadable(row, cause)));
+            var safe = UnreadablePayloadException.Of(cause, queue.MessageType, json);
+            MessageEndings.LogUnreadable(logger, row, safe.Message, safe, store.Now);
+            unreadable.Add((row, MessageEndings.Unreadable(row, safe)));
         }
 
         return unreadable.Count > 0 ? unreadable : null;

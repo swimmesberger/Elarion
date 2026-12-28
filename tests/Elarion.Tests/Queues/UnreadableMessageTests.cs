@@ -5,6 +5,7 @@ using Elarion.Jobs;
 using Elarion.Queues;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 using EnqueueOutcome = Elarion.Abstractions.Queues.EnqueueOutcome;
 
@@ -178,6 +179,30 @@ public abstract class UnreadableMessageScenarios(bool postgreSql) {
         Assert.Equal(JobRetryOutcome.Waiting, await nodes.InAsync(async services => await services.GetRequiredService<IJobs>().RetryAsync(second, Ct)));
         await nodes.NewerRunsAsync();
         Assert.Equal(JobState.Succeeded, (await JobAsync(nodes, second)).State);
+    }
+
+    // The message of an exception may quote what is stored, so neither the log nor the error an operator sees has it.
+    [Fact]
+    public async Task Spec0161_FR016_TheLogAndTheStoredError_NameTheContract_AndNotTheContent() {
+        await using var nodes = await StartAsync();
+        var single = (await nodes.SendAsync(new SingleMessage("content-1", New))).Id;
+        var label = (await nodes.SendAsync(new LabelMessage("content-2", New))).Id;
+        var job = await EnqueueAsync(nodes, new SettleInvoice.Command("content-3", New));
+
+        await nodes.OlderRunsAsync();
+        await TakeAsync(nodes.Older);
+
+        var said = nodes.Logs.Printed + string.Join('\n', (await nodes.FindAsync(single))!.Error, (await nodes.FindAsync(label))!.Error,
+            (await nodes.FindAsync(job))!.Error);
+        Assert.DoesNotContain("content-", said);
+        Assert.All(new[] { typeof(SingleMessage), typeof(LabelMessage), typeof(SettleInvoice.Command) }, type => {
+            Assert.Contains(nodes.Logs.Of(LogLevel.Warning), message => message.EndsWith($"Cannot be read as '{type.FullName}'.", StringComparison.Ordinal));
+        });
+        // Where it failed is no content.
+        Assert.Contains("System.Text.Json.JsonException:", nodes.Logs.Printed);
+        nodes.Clock.Advance(TimeSpan.FromHours(1) + FirstDelay);
+        await nodes.OlderRunsAsync();
+        Assert.DoesNotContain("content-", nodes.Logs.Printed + (await JobAsync(nodes, job)).LastError);
     }
 
     // ---- Helpers -----------------------------------------------------------------------------------

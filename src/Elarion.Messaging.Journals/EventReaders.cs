@@ -29,7 +29,7 @@ internal sealed class EventReaders(EventCatalog events, IElarionJsonSerializatio
             // Only a consumer that names a role by the event reads it here; one this build cannot read then waits, as its delivery
             // would.
             OpenAsync = (_, entries, _) => new ValueTask<object>(entries.Select(entry => new EventEntry(entry,
-                consumer.Subscription.ResolveDeliveryRole is null ? null : consumer.Event.Deserialize(entry.Body, json.Options))).ToArray()),
+                consumer.Subscription.ResolveDeliveryRole is null ? null : consumer.Event.Read(entry.Body, json.Options))).ToArray()),
             DispatchAsync = async (services, entries, ct) => {
                 await SendAsync(services, consumer, (EventEntry[])entries, ct).ConfigureAwait(false);
                 return null;

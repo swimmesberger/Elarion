@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 
-namespace Elarion.Migrations;
+namespace Elarion.Abstractions.Contracts;
 
 /// <summary>
 /// Says of a stored value that could not be read which type and which member it was, without anything of the value (spec 0161,
@@ -14,7 +14,10 @@ internal static class UnreadableValue {
         if (type is null) return "What is stored cannot be read by this build.";
 
         var text = new StringBuilder($"Cannot be read as '{type.FullName ?? type.Name}'");
-        if (JsonErrorOf(error) is not { Path: { } path } json || options is null) return text.Append('.').ToString();
+        // The code of the type refused it, mostly a constructor.
+        if (JsonErrorOf(error) is not { } json) return text.Append($", which throws {error.GetType().FullName}.").ToString();
+
+        if (json.Path is not { } path || options is null) return text.Append('.').ToString();
 
         var (known, at) = Walk(path, type, options);
         if (known != "$") text.Append($" at '{known}'");

@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Messaging;
 using Elarion.Queues;
 
@@ -51,7 +52,8 @@ internal sealed class EventDelivery(object @event, Guid entryId) : IRequestEnvel
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
-    /// <exception cref="JsonException">The body is not the delivery of such an event.</exception>
+    /// <exception cref="JsonException">The body is not a delivery.</exception>
+    /// <exception cref="UnreadablePayloadException">This build cannot read the event.</exception>
     public static EventDelivery Read(string body, StoredEvent type, JsonSerializerOptions options) {
         using var json = JsonDocument.Parse(body);
         var root = json.RootElement;
@@ -59,6 +61,6 @@ internal sealed class EventDelivery(object @event, Guid entryId) : IRequestEnvel
                                                    || !root.TryGetProperty(IdName, out var id) || !id.TryGetGuid(out var entryId))
             throw new JsonException("The stored message is not the delivery of an event.");
 
-        return new EventDelivery(type.Deserialize(stored.GetRawText(), options), entryId);
+        return new EventDelivery(type.Read(stored.GetRawText(), options), entryId);
     }
 }

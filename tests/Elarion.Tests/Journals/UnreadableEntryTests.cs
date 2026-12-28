@@ -4,6 +4,7 @@ using Elarion.Journals;
 using Elarion.Queues;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Elarion.Tests.Journals;
@@ -65,6 +66,20 @@ public abstract class UnreadableEntryScenarios(bool postgreSql) {
         nodes.Clock.Advance(FirstDelay);
         await nodes.NewerReadsAsync();
         await AssertHandledAndWaitingAsync(nodes, "order-state", [2, 1], 0);
+    }
+
+    [Fact]
+    public async Task Spec0161_FR016_TheLogAndTheStoredError_NameTheEntry_AndNotTheContent() {
+        await using var nodes = await StartAsync(static services =>
+            TwoBuilds.CannotRead<OrderPaid>(services, static entry => entry.Number >= New));
+        await AppendAsync(nodes, new OrderPaid("content-1", New));
+
+        await nodes.OlderReadsAsync();
+
+        var waiting = await nodes.MessagesAsync("journal:order-state");
+        Assert.DoesNotContain("content-", nodes.Logs.Printed + string.Join('\n', waiting.Select(static info => info.Error)));
+        Assert.Contains(nodes.Logs.Of(LogLevel.Warning), static message => message.Contains("('paid') of the journal 'orders'", StringComparison.Ordinal)
+                                                                          && message.EndsWith($"Cannot be read as '{typeof(OrderPaid).FullName}'.", StringComparison.Ordinal));
     }
 
     private async Task AssertHandledAndWaitingAsync(TwoBuilds nodes, string consumer, int[] handled, int waiting) {

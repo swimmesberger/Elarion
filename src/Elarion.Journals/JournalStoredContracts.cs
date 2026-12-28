@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Serialization;
 using Elarion.Sql;
@@ -110,15 +109,7 @@ internal sealed class JournalStoredContracts(JournalCatalog catalog) : IStoredCo
             bool IsContract(string entry) => journal.Descriptor.Entries.Count > 0 || types.ContainsKey(NameOf(name, entry));
 
             Exception? ErrorOf(StoredEntryBody entry) {
-                if (!types.TryGetValue(NameOf(name, entry.Name), out var type)) return null;
-
-                try {
-                    JsonSerializer.Deserialize(entry.Body, json.GetTypeInfo(type));
-                    return null;
-                }
-                catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException) {
-                    return ex;
-                }
+                return types.TryGetValue(NameOf(name, entry.Name), out var type) ? UnreadablePayloadException.Check(entry.Body, type, json) : null;
             }
         }
     }

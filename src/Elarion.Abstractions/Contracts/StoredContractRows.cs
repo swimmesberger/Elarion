@@ -15,8 +15,8 @@ public sealed record StoredContractRows {
     public long Ended { get; init; }
 
     /// <summary>
-    /// What reading a row threw. The command says of it which type and which member it was, and never prints its message, which may
-    /// quote what is stored.
+    /// What reading a row threw, or what <see cref="UnreadablePayloadException.Check"/> answered. The command says of it which type and
+    /// which member it was, and never prints a message that may quote what is stored.
     /// </summary>
     public Exception? Error { get; init; }
 

@@ -148,7 +148,7 @@ internal sealed class WorkflowAdvance(
         try {
             input = workflow.DeserializeInput(run.Input, json.Options);
         }
-        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException or NotSupportedException) {
+        catch (Exception ex) {
             unreadable = WorkflowRunErrors.InputUnreadable(context, ex);
         }
 

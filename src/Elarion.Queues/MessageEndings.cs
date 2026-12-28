@@ -1,4 +1,5 @@
 using Elarion.Abstractions;
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Queues;
 using Elarion.AmbientTenant;
 using Elarion.Retries;
@@ -197,7 +198,7 @@ internal sealed class MessageEndings(StoreDialect sql, QueueTables tables, Queue
     }
 
     /// <summary>Why <paramref name="message"/> cannot be read, without what is in it.</summary>
-    public static AppError Unreadable(MessageRow message, Exception why) {
+    public static AppError Unreadable(MessageRow message, UnreadablePayloadException why) {
         return AppError.Internal($"This build cannot read the stored message '{message.Name}': {why.Message}", QueueErrors.Unreadable);
     }
 

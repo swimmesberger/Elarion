@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions;
@@ -268,9 +269,9 @@ public sealed class IdempotencyDecorator<TRequest, TResponse>(
             RecordOutcome("replayed");
             return response;
         }
-        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException) {
+        catch (Exception ex) {
             RecordOutcome("answer_unreadable");
-            Activity.Current?.AddException(ex);
+            Activity.Current?.AddException(UnreadablePayloadException.Of(ex, null, null));
             return TResponse.Failure(AppError.Conflict(
                 "The request with this idempotency key was carried out, but the answer stored for it cannot be read. Read what it changed instead of "
                 + "sending it again.", ErrorCodes.IdempotencyAnswerUnreadable));

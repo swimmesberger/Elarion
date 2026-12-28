@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using AwesomeAssertions;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Contracts;
 using Elarion.DurableObjects;
 using Elarion.Tests.Jobs;
 using Xunit;
@@ -129,8 +130,9 @@ public sealed class DurableStateTextTests {
     public void Spec0074_FR020_AnUnreadableState_FailsNamingTheObjectAndTheKey() {
         var act = () => DurableObjectState.Read("""{"count":"many"}""", Info<CounterState>(), "tests.counter", "k");
 
-        act.Should().Throw<InvalidOperationException>().WithMessage("*'tests.counter' with key 'k'*")
-            .WithInnerException<JsonException>();
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage($"*'tests.counter' with key 'k'*Cannot be read as '{typeof(CounterState).FullName}' at '$.count'.*")
+            .WithInnerException<UnreadablePayloadException>();
     }
 
     [Fact]
