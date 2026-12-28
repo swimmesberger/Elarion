@@ -58,14 +58,16 @@ is home, an open socket does not follow when the role moves, and all actors of t
    its own (`ELACT014`): the general one asks for `[Service]`, which would be the wrong repair. What belongs to a fact is a
    handler, which writes a row or calls a durable object in the transaction of the delivery.
 
-4. **Two uses remain**: an actor owns a live resource (a socket, a session with a device or a mail server), or it holds hot
-   values that may be lost (readings, presence, a write buffer, the last price). For both, one actor per process is right.
+4. **Two uses remain**: an actor owns a live resource that each process has for itself (the session a device opened to this node,
+   the socket of a browser), or it holds hot values that may be lost (readings, presence, a write buffer, the last price). For both,
+   one actor per process is right. A resource the application opens itself and may open once, such as a session with a mail server
+   that pushes, is no actor's: a role lease decides who opens it.
 
 5. **One question decides how live values reach every node: can each node read the source?**
 
    | The source | Who reads it | How the other nodes see it |
    |---|---|---|
-   | gives every node the same (a multicast feed, a broker's fan-out, a table) | each node | they read it themselves; actors, `StreamHub` and client events stay inside the process |
+   | gives every node the same (a multicast feed, a broker's fan-out, a table) | each node | they read it themselves. Actors and `StreamHub` stay inside the process; client events do only in an application without `Elarion.ClientEvents.PostgreSql`, which sends every topic to all nodes |
    | allows one reader (a licence for one connection, a serial line, one account) | the holder of a role lease | through the database |
 
    With one reader, the kind of value decides what crosses the database:
@@ -85,21 +87,23 @@ is home, an open socket does not follow when the role moves, and all actors of t
 
 ## What replaces each use
 
-Every use the pages, the ADRs and specs 0109 and 0125 give for a home, a shard or a snapshot:
+The uses the pages, the ADRs and specs 0109 and 0125 give for a home, a shard, a partition or a snapshot:
 
 | Use | Block now | Where it is weaker |
 |---|---|---|
-| Decide once after a series of events (escalation, a saga with its own state) | durable object with its alarm; a workflow for several steps | a round trip per call and hundreds of calls a second per key. For hot input a local actor filters and calls the object when a limit is crossed |
-| Events into an actor, one by one or in order | a handler with `[ConsumeEvent]` or `[ConsumeJournal]` that writes a row or calls a durable object | nowhere: the effect and the end of the delivery are now one transaction |
+| Decide once after a series of events (escalation, a saga with its own state) | durable object with its alarm; a workflow for several steps | a round trip per call and hundreds of calls a second per key. A local actor can filter hot input and call the object when a limit is crossed, but only where all input of a key reaches one node, as from a device's connection. Behind a load balancer each node sees a part, so a limit on a sum is counted in the database |
+| Events into an actor, one by one or in order | a handler with `[ConsumeEvent]` or `[ConsumeJournal]` that writes a row or calls a durable object | a round trip per event. The effect and the end of the delivery are one transaction now |
+| State that several nodes write, with a retry after a conflict (an actor with `IActorState` and no placement) | a durable object, or a handler that writes a row | nowhere: the lock comes before the work, and no turn runs twice |
 | State read from any node (`IActorStateReader`) | a table, or a `[ReadsOnly]` method of a durable object | nowhere |
 | Warm start from a checkpoint | a row, written through `WriteBehindBuffer`, read in `OnActivateAsync` | a few lines of the application; on several nodes it decides who writes |
-| One connection to a vendor for the whole application | a role lease; the worker checks `IsHeld` in every cycle | nowhere |
+| One connection to a vendor for the whole application | a role lease; the worker checks `IsHeld` in every cycle | as with the home, nobody has the connection while the role moves: up to 10 s after an ordinary stop, up to 40 s after a crash. With clocks that differ by more than the safety margin, or a process that hangs, two connections are open for a moment |
+| One owner per device or account that the application connects to (a fixed partition of roles) | a handful of roles in a loop and a hash of the application ([ADR-0310](0310-a-role-lease-elects-a-holder-and-routes-nothing.md)) | about ten lines of the application. No balance, as before |
 | A command for the node with that connection | a queue message or a job with `Role` | the caller gets no answer at once; it reads a row or hears a client event |
 | A device or a browser meets its state at the home | rows, and a client call from any node | live memory shared by two connections of one device exists only when both are on one node |
 | One live sequencer per key, followed on every node | point 5 | up to the batch later; rows on disk for a day or more |
 | Calls of another system in series per key, across nodes | a queue with an ordered key | the caller does not wait for the answer |
-| One authoritative memory that people on every node change interactively (a game zone, an auction in memory) | the module runs in a deployment with one replica, and the ingress sends its paths there | no node of the application takes over; the platform starts the replica again. The rule for the ingress is the operator's |
-| A request answered by the holder of a role, over any node | the ingress asks each node whether it holds the role ([ADR-0310](0310-a-role-lease-elects-a-holder-and-routes-nothing.md)) | needs an ingress that can ask the nodes per path |
+| One authoritative memory that people on every node change interactively (a game zone, an auction in memory) | the module runs in a deployment with one replica, and the ingress sends its paths there | no node of the application takes over; the platform starts the replica again. It has to stop the old one first (`Recreate` on Kubernetes, whose default runs two for a while), so each deployment interrupts it and empties the memory. The rule for the ingress is the operator's |
+| A request answered by the holder of a role, over any node | the ingress asks each node whether it holds the role ([ADR-0310](0310-a-role-lease-elects-a-holder-and-routes-nothing.md)) | needs an ingress that can ask the nodes per path, which a readiness probe of Kubernetes does not. Tried with Caddy |
 | Actors spread over nodes by key | work per key spreads over the nodes by itself in queues and journals | memory larger than one node has no replacement: that is Orleans, Akka.NET or Proto.Actor |
 
 **No use has to keep the home.** The two that come closest are the interactive memory and the request to a holder. For both the
@@ -125,17 +129,22 @@ is not: there each node reads the source, or the application takes a system for 
 ## Consequences
 
 - The actor guide becomes two pages, and no page has to explain a home. `Elarion.Actors` loses 16 files with about 540
-  of its 2,400 lines, and parts of its three largest runtime files; the package beside it goes.
+  of its 2,550 lines, and parts of its three largest runtime files; the package beside it goes.
 - An actor needs no database at all, so it works the same in a host on SQLite or without one.
-- An application with snapshots moves them into a table of its own before the upgrade. `CHANGELOG.md` has the statements.
+- An application with snapshots copies them into a table of its own at the upgrade, when no process of the former version writes
+  them any more, and from there into its durable objects where it has some. `CHANGELOG.md` has the statements and the order.
+- Deliveries that were bound to the home run nowhere after the upgrade. The former version has to end them, or a statement frees
+  them; `CHANGELOG.md` has both.
 - A class that must exist once in the cluster looks different now: a hosted service with a role lease. Nothing warns an author
   who gives an exclusive resource to an actor on three nodes. The page says so first.
 - **Durable objects need one thing before coordinators move there**: the type of a key checked by the compiler. A facade has it
   (`Get<TFacade>(Guid key) where TFacade : IActorFacade<Guid>`), and `IDurableObjects.Get<TInterface>(Guid key)` throws at run
-  time. This is point 3 of the [review of durable work](../durable-work-review-2026-12.md), a requirement here and no design.
+  time. This is point 3 of the [review of durable work](../durable-work-review-2026-12.md), a requirement here and no design. The
+  actors were built without it, so until it is there the changelog and this record are what tells an author.
 - **A client event that every node publishes for itself must stay in its node.** With `Elarion.ClientEvents.PostgreSql` three nodes
-  that read one feed would send each value three times to every browser. The topic has to say that its publisher is on every
-  node. That belongs to the design of notifications between nodes, and is a requirement on it.
+  that read one feed would send each value three times to every browser, and the package is chosen for a host, not for a topic.
+  Until a topic can say that its publisher is on every node, which spec 0150 (hints between nodes) brings, such an application gives
+  the values out as a `StreamHub` behind `MapElarionStream`, which never leaves the process.
 
 ## Rejected alternatives
 

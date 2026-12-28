@@ -32,7 +32,7 @@ and 3), not before, because they describe what runs.
 
 ## 1. A position of a stream names its hub
 
-- `src/Elarion/Streams`: a value `StreamPosition` of a hub's id (64 random bits, made with the hub) and the number, with
+- `src/Elarion/Streams`: a value `StreamPosition` of a hub's id (63 random bits, made with the hub) and the number, with
   `TryParse` and a text of the form `<hub>-<number>`. `StreamItem<T>` has `Position` and keeps `Sequence` as its number.
   `StreamSubscribeOptions.ResumeAfterSequence` becomes `ResumeAfter`. With a foreign id the hub ignores it and applies `Replay`.
 - `StreamPositionJsonConverter`: the text stands for the position in JSON too. JavaScript reads 5782904893498234234 as
@@ -74,7 +74,10 @@ What the page has to say about it:
 
 - A holder that hangs longer than its safety margin and wakes up may append beside its successor for one cycle. The reader drops a
   tick whose number of the source is not above its last one, and the upsert keeps the higher number.
-- After a crash the role is free when the lease ends, 30 s by default; after an ordinary stop at once.
+- After a crash the role is free when the lease ends, 30 s by default; after an ordinary stop at once. The others try every 10 s, so it
+  has a holder again up to 40 s and up to 10 s later.
+- A save that hangs keeps the connection open past the role, so each round has a limit well below the safety margin, and the
+  connection is closed in a `finally` when the host stops. The lease is registered before the feed: the host stops in reverse order.
 - `IClientEventInterest` knows the subscribers of its node only, so a reader that publishes for all nodes must not ask it.
 - `AppendManyAsync` over many keys holds back other appends to the journal until its transaction ends, so it gets a transaction
   of its own. A journal of its own for the feed is the simple way.
@@ -99,7 +102,10 @@ not kill the holder; the test has to.
   asks for a role, so `JournalWorker` and `JournalTestSupport` lose theirs, and `src/Shared/WorkerStores/WorkerRoles.cs` moves into
   `Elarion.Queues`, its only user then. `src/Elarion.Messaging.Journals/EventReaders.cs`: `RoleOf`.
 - Messages with a role that wait in `events` or a consumer's private queue at the upgrade keep it, and only a holder of `actors` would run
-  them, whom nobody registers any more. The changelog says: let them run empty first, with the query that counts them.
+  them, whom nobody registers any more. The changelog gives the order of the outbox upgrade: stop what publishes, let the former version
+  deliver, wait for 0. A count while nodes of the former version still cut deliveries proves nothing, so there is also the statement that
+  frees what is left once they have stopped. A handler that replaces a method with `[ConsumeEvent]` names the former consumer in
+  `Aliases`, or it begins at its first start.
 - Tests: `ActorJournalTests.cs`, `Fixtures/ActorJournals/` and the fixtures' reference to `Elarion.Actors` go; the cases for `RoleOf` in
   `JournalLayerTests` and `EventDeliveryTests` go; `ActorRegistrationGeneratorTests` and `JournalGeneratorTests` get the refusals. `JobRoleTests`
   and `QueueLimitTests` stay and prove FR-011.
@@ -119,7 +125,10 @@ not kill the holder; the test has to.
   Mailbox, reentrancy, activation, stream and system tests stay unchanged and prove FR-004. New: two hosts have an actor each for one key; a host
   without a database. `ActorCallBenchmarks` before and after: a call must not get slower.
 
-**Moving snapshots**, for `CHANGELOG.md`, run before the upgrade and once per actor:
+**Moving snapshots**, for `CHANGELOG.md`: stop the former version, then copy, once per actor, then drop. In a migration the copy asks
+first whether the old table is there (`to_regclass`), because a new database never had it; tried on PostgreSQL 17. Under a store per
+tenant the snapshots are in the catalog, which a migration of a tenant does not see, so there a command of the application copies them. A durable
+object gets its state and its alarm by a call, in its tenant:
 
 ```sql
 INSERT INTO escalations (order_id, state)
@@ -139,7 +148,8 @@ confirm it for this one.
 - `src/Elarion.Coordination.PostgreSql`: `PostgreSqlRolePartition`, `RolePartitionOptions`, the partition's registration and role name,
   `AdvertisedAddress`, the address in the lease's statements and row. Version 2 of the stream: `ALTER TABLE elarion_role_leases DROP COLUMN
   address`.
-- Tests: `RoleHolderProxyTests` and `RoleHolderProxyWebSocketTests` go; `RoleLeaseMigrationStreamTests` gets version 2 over a table with rows;
+- Tests: `RoleHolderProxyTests` and `RoleHolderProxyWebSocketTests` go; `RoleLeaseMigrationStreamTests` gets version 2 over a table with rows,
+  and the statement of the former version against it;
   `PostgreSqlRoleLeaseIntegrationTests` stays.
 - The page shows the endpoint for the ingress and says why it is no health check:
 
@@ -174,7 +184,7 @@ Also `GLOSSARY.md` ("Actor" says one process; "Placement" goes; "Ordered stream"
 | From | What | Until then |
 |---|---|---|
 | durable objects | The compiler checks the key's type, as `Get<TFacade>(Guid key) where TFacade : IActorFacade<Guid>` does for actors: the generated interface names its key, and `IDurableObjects.Get` asks for it | A wrong key throws at run time. Slice 4 can ship, but this is what coordinators move to, so it should come first |
-| signals between nodes | A client-event topic can say that its publisher is on every node, so it stays in the node also with `Elarion.ClientEvents.PostgreSql` | Such an application pays N times the notifications, and the browser drops repeated numbers |
+| hints between nodes (spec 0150, whose plan has it now, because this one was built first) | A client-event topic can say that its publisher is on every node, so it stays in the node also with `Elarion.ClientEvents.PostgreSql` | Such an application gives the values out as a `StreamHub` behind `MapElarionStream`, which does not travel |
 | map of the packages | `Elarion.Actors.PostgreSql` is gone. `Elarion.Coordination.PostgreSql` is one registration, one options class and a table: a package of its own or part of another | It keeps its name |
 
 ## Not verified
@@ -184,7 +194,9 @@ All five slices are built. `OneReaderFeedTests` kills the holder while pages fol
 - The same with three processes on three machines, and with real network latency.
 - SC-002, the 500 ms, holds in the spike and has no test: a limit on time fails on a loaded machine. The spike did not run on an idle
   one.
-- An ingress that asks the endpoint of a role. The endpoint has a test, the configuration of an ingress has none.
-- A rolling update across version 2 of `Elarion.Coordination` with a node of the former version running.
+- An ingress in front of a real application. The endpoint has a test, and the Caddy configuration of the page was tried by hand with two
+  small servers: the paths of the role followed the holder, and answered 503 while there was none.
+- A rolling update across version 2 of `Elarion.Coordination` with a node of the former version running. The former statement was run
+  against the new table and fails on the missing column; the new one runs against the old table.
 - The branches in flight as they are when this one is merged. `feat/client-commands` is in; the designs of the contracts between releases
   and of the notifications between nodes change the journals and the generators too.

@@ -254,8 +254,8 @@ user-defined conversion from an interface type. See
 Handlers are stateless. **Default to the database for concurrency** — optimistic concurrency (version
 column), constraints, `[Idempotent]`/inbox, and jobs solve classical web-app races; most apps
 need zero actors, and an actor is never the fix for "two requests raced on a row". An actor is justified
-only when what it guards is **alive in memory**, and two uses remain: (1) it owns a live resource whose calls must run in
-order (a TCP session with a device, a per-tenant API client, an OAuth token refresh); (2) it holds hot values that may be
+only when what it guards is **alive in memory**, and two uses remain: (1) it owns a live resource of this process
+(the TCP session a device opened to this node, the socket of a browser); (2) it holds hot values that may be
 lost, where a database round trip per value is pure overhead (live telemetry, presence, progress, write-behind buffers).
 State, rules and a deadline per key that must not be lost are a **durable object**; a decision after a series of events is a
 durable object the events' consumer calls. When one of the two uses fits, don't hand-roll a `Channel` + loop or a
@@ -275,9 +275,10 @@ var reply = await device.Send(command, ct);                 // mailbox-serialize
 ```
 
 - **An actor lives in one process** (ADR-0309). `Get` answers the actor of the process that asks, on three nodes there are
-  three for a key, and no setting changes that. For the two uses that is right. A resource that allows one owner in the whole
+  three for a key, and no setting changes that. Nothing warns where that is wrong: an actor that watches a mailbox or refreshes a
+  token does it once per node. A resource that allows one owner in the whole
   application belongs to a worker that asks a role lease (`IRoleLease.IsHeld`) in every cycle; a command for that node is a
-  message or a job with `Role`. State every node reads is a table or a durable object. One actor per key for the callers of all
+  message or a job with `Role`. Calls to another system in order per tenant are a `[Queue(…, Key = …, InOrder = true)]`. State every node reads is a table or a durable object. One actor per key for the callers of all
   nodes, or more memory than one node has: Orleans, Akka.NET or Proto.Actor.
 - **An actor keeps nothing.** To begin warm, load a row of your own in `IActorLifecycle.OnActivateAsync` and upsert it as
   often as you can afford to lose, each in a scope of its own (`IServiceScopeFactory`), or through one

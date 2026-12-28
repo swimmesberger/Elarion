@@ -20,8 +20,8 @@ is right only when what it guards is alive in memory.
 
 Two uses remain once the database has done its part:
 
-1. **It owns a live resource**: a TCP session, the command channel of a device, an IMAP connection, an API client per tenant
-   whose calls must run in order. You cannot row-lock a socket.
+1. **It owns a live resource of this process**: the TCP session a device opened to this node, its command channel, the socket of a
+   browser. You cannot row-lock a socket.
 2. **It holds hot values that may be lost**: readings, presence, progress, the last price, a write buffer. A restart loses
    them, and the next reading repairs it.
 
@@ -36,7 +36,10 @@ For everything else another block does the job, and it does it on any number of 
 | Rules, state and a deadline per key, saved with the caller's data | A [durable object](/docs/capabilities/durable-objects) |
 | Decide once after a series of events | A durable object that the consumer of the events calls |
 | State that any node may read | A table |
+| Calls to another system one after the other per tenant or account | A [queue](/docs/capabilities/queues#one-at-a-time-per-key-and-order) with that key, in order |
 | One process in the whole application holds a connection | A worker that asks a [role lease](/docs/capabilities/coordination) |
+| The same for each of many machines or accounts | [A handful of roles](/docs/capabilities/coordination#one-owner-per-key) |
+| One memory that people on every node change together | [One replica](#one-memory-for-everybody) |
 | A command for the node that holds it | A message or a job with `Role` |
 | The latest value or every value, on every node's pages | [Live values on every node](/docs/capabilities/events/streams#live-values-on-every-node) |
 
@@ -47,9 +50,21 @@ before you write an actor.
 
 <Callout type="warn" title="Several nodes have several actors">
 On three nodes there are three actors for a key. For the two uses above that is right: each node has its own sockets and its own
-readings. A resource that allows only one owner in the whole application, such as a licence for one connection, does not belong
-to an actor alone. A worker that asks a [role lease](/docs/capabilities/coordination) opens it.
+readings. **Nothing warns you where it is wrong.** An actor that watches a mailbox handles each mail three times, and one that
+refreshes a token refreshes it three times. What allows only one owner in the whole application belongs to a worker that asks a
+[role lease](/docs/capabilities/coordination).
 </Callout>
+
+### One memory for everybody
+
+Rarely, one memory has to be the truth for the whole application while people on every node change it and wait for the answer: a
+game zone, an auction with too many bids for a transaction each. Run that module in a deployment of its own with **one replica**
+([switch it off](/docs/concepts/modules#switching-a-module-off) in the others), and let the ingress send its paths there.
+
+- **The platform must stop the old replica before it starts the new one**, on Kubernetes `strategy: { type: Recreate }`. By default
+  it starts the new one first, and until the old one is gone there are two truths.
+- **Each deployment and each crash interrupts it and empties the memory.** What must not be lost is a
+  [durable object](/docs/capabilities/durable-objects).
 
 ## The basic shape
 

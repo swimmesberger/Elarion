@@ -42,6 +42,7 @@ removed, without a stub.
   as the hub keeps it.
 - **Given** the same reader, **when** it asks the hub of another node or of a restarted one, **then** it is answered as a new reader
   is, and the positions it gets differ from its own in a way it can see.
+- **Given** a reader with a text that is no position, **when** it asks a hub, **then** it is answered as a new reader is.
 - **Given** an item of a stream that a handler answers as JSON, **when** a browser reads it and hands the position back, **then** the hub
   recognizes it.
 
@@ -49,11 +50,21 @@ removed, without a stub.
 
 - **Given** an actor with `[ConsumeEvent]` on a method, **when** the application is built, **then** the build fails and says that a
   delivery reaches one node, and that a handler with a row or a durable object takes its place.
+- **Given** a method with `[ConsumeJournal]`, **when** the application is built, **then** the build fails.
+- **Given** a database with role leases of the former version, **when** the migrations run, **then** the holder's address is gone and
+  every role has the holder and the end it had.
+- **Given** a node of the former version that holds a role, **when** the migrations run, **then** it cannot renew the role any more, and
+  a node of the new version takes it when the lease has ended and not before.
 - **Given** an application with snapshots, a home, shards or a proxy, **when** its author reads the changelog, **then** each removed
   member has its replacement there, and the snapshots a statement that keeps them.
 
 ### Work reaches the process that holds a role (P2)
 
+- **Given** two nodes that run the same consumer, **when** an event is published or an entry appended, **then** either of them handles it,
+  whatever roles they hold.
+- **Given** an endpoint of the application that answers for a role, **when** the ingress asks each node, **then** only the holder passes, and
+  `/healthz` answers for all nodes as before.
+- **Given** the holder of a role stops, **when** another process tries next, **then** that one holds the role, and until then nobody does.
 - **Given** a job or a message with a role, **when** a process holds the role, **then** only that one runs it, as today.
 - **Given** an event that must be handled where a resource is, **when** its consumer enqueues a message with the role, **then** the
   message commits with the end of the delivery, and waits while nobody holds the role.
@@ -112,6 +123,7 @@ removed, without a stub.
 - **SC-001**: A page that changes the node every 1.5 seconds while one process reads a source of 20 values a second for each of 5
   keys gets every value once and in order.
 - **SC-002**: In that setup a value reaches a page on any node within 500 ms in 95 of 100 cases, with values collected for 250 ms.
+  Measured once, with the spike of the plan; no test holds it.
 - **SC-003**: The guide to actors has two pages, and neither they nor the page on coordination mention a home, a shard, a snapshot or a
   proxy.
 - **SC-004**: An author finds one answer to "where does this actor live".

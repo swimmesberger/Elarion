@@ -67,7 +67,7 @@ the old holder stops acting before a successor may legitimately take over:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `LeaseDuration` | 30 s | How long one successful acquisition remains valid; also the crash-failover bound. |
+| `LeaseDuration` | 30 s | How long one successful acquisition remains valid. After a crash the role moves when it has ended and another instance tries: at most this and one `RenewInterval`. |
 | `RenewInterval` | 10 s | How often holders renew and non-holders try to acquire. |
 | `HeldSafetyMargin` | 5 s | How early local `IsHeld` becomes false before database expiry. |
 | `InstanceId` | Machine name + random suffix | Process identity written to the lease row. |
@@ -124,6 +124,35 @@ It is stored in the caller's transaction and tried again when it fails, like eve
 takes the same name in [`JobOptions.Role`](/docs/capabilities/jobs). The sender gets no answer: what the holder found out is a row
 the caller reads, or a [client event](/docs/capabilities/events/client-events).
 
+## One owner per key
+
+Work per key needs no owner: messages of a [queue with a key](/docs/capabilities/queues#one-at-a-time-per-key-and-order) spread over
+all nodes and run one at a time per key. That covers a mailbox that is looked at every minute. An owner is needed only when each key
+has something that **stays open**, once in the whole application, and that the application opens itself: a connection to each machine
+of a plant, or a mailbox that pushes. (A client that connects to you is on the node it reached; ask it with a
+[client call](/docs/capabilities/connections#on-several-nodes).)
+
+Take a handful of roles and give each key to one of them:
+
+```csharp
+public static class MachineRoles {
+    public const int Count = 8;                                      // the same on every node
+
+    public static string Name(int number) => $"machines-{number}";
+
+    // Not GetHashCode: it differs from process to process.
+    public static string Of(string machineId) =>
+        Name((int)(BinaryPrimitives.ReadUInt32BigEndian(SHA256.HashData(Encoding.UTF8.GetBytes(machineId))) % Count));
+}
+
+foreach (var number in Enumerable.Range(0, MachineRoles.Count))
+    builder.Services.AddElarionPostgreSqlRoleLease(options => options.RoleName = MachineRoles.Name(number));
+```
+
+The worker asks `IRoleLease` of `MachineRoles.Of(machineId)` in every cycle and closes what it no longer owns, and a command for a
+machine is a message with `Role = MachineRoles.Of(machineId)`. The roles do not balance: the node that starts first holds them all
+until it stops. To change `Count`, stop all nodes first, because two nodes that count differently both own a key.
+
 ## A request only the holder can answer
 
 Few requests need the holder. Values it reads reach the pages of every node
@@ -137,8 +166,24 @@ app.MapGet("/roles/market-feed", ([FromKeyedServices("market-feed")] IRoleLease 
     lease.IsHeld ? Results.Ok() : Results.StatusCode(StatusCodes.Status503ServiceUnavailable)).AllowAnonymous();
 ```
 
-The rule of the ingress is a group with every node of the application in it, which gets the paths that belong to the role, such
-as `/market-feed/`, and whose active check asks this address. Only the holder passes, so only the holder gets the requests.
+The ingress asks this address of every node and sends the paths of the role to the one that passes. With Caddy:
+
+```text
+:80 {
+	handle /market-feed/* {
+		reverse_proxy node1:8080 node2:8080 {
+			health_uri /roles/market-feed
+			health_status 200
+			health_interval 2s
+		}
+	}
+	handle {
+		reverse_proxy node1:8080 node2:8080
+	}
+}
+```
+
+While nobody holds the role, these paths are answered `503` and all others work.
 
 - **It is no health check of the host.** Do not register it with `AddHealthChecks()`:
   [`/healthz`](/docs/capabilities/hosting#health) answers for all checks together, so every node but the holder would count as
@@ -147,16 +192,20 @@ as `/market-feed/`, and whose active check asks this address. Only the holder pa
   there checks `IsHeld` itself.
 - **Open connections stay.** A stream or a socket does not follow the role. Close them when `IsHeld` turns false, and the client
   connects again.
-- A load balancer that can only spread requests over all nodes cannot do this. Nothing in Elarion knows the address of a node.
+- **It needs a check per path.** A load balancer that only spreads requests cannot do this, and neither can a readiness probe of
+  Kubernetes: a node that fails it gets no requests at all. Nothing in Elarion knows the address of a node.
 
 ## Failure behavior
 
-- **Graceful shutdown:** the holder releases the row, allowing immediate takeover.
-- **Process or node loss:** another instance acquires after `LeaseDuration` expires.
+- **Graceful shutdown:** the holder releases the row, and another instance takes the role when it tries next, within one
+  `RenewInterval`.
+- **Process or node loss:** another instance acquires when `LeaseDuration` has ended and it tries next.
+- **A role nobody registers:** its messages and jobs wait. During a deployment that is the time until the first node that
+  registers the role runs.
 - **Database outage:** no instance considers itself holder after its safety window; coordination
   fails closed.
-- **Clock skew:** leases use application clocks. Keep node clocks synchronized; this is not a
-  consensus protocol.
+- **Clock skew:** leases use application clocks. Clocks that differ by more than `HeldSafetyMargin` can make two holders for a
+  moment. Keep node clocks synchronized; this is not a consensus protocol.
 - **Two processes on one machine:** the random `InstanceId` suffix keeps their identities distinct.
 
 The reasons are recorded in

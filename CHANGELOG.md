@@ -2014,12 +2014,25 @@ minor releases may include breaking changes.
   `[ConsumeJournal]` is an attribute of classes only, and `[ActorKey]`, `JournalConsumerDescriptor.RoleOf`,
   `EventSubscriptionDescriptor.ResolveDeliveryRole` with `EventDeliveryRoleResolver` and the diagnostics `ELACT008` to `ELACT010` are gone. **What to do:** move the
   method into a handler with `[ConsumeEvent]` or `[ConsumeJournal]` that writes a row or calls a
-  [durable object](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects); a `[ConsumeJournal]` handler keeps the name
-  and goes on at its position. Work for the one node that owns something live is a message or a job the handler sends with
-  `EnqueueOptions.Role`. **Before you deploy it,** let the nodes of the former version handle what they have, because no node takes a
-  delivery that is bound to a role of actors any more. This has to answer 0, in each tenant's store too:
-  `SELECT count(*) FROM elarion_queue_messages WHERE role IS NOT NULL AND (queue = 'events' OR queue LIKE 'journal:%')`. See
-  [Events and actors](https://elarion.wimmesberger.dev/docs/concepts/actors/runtime#events).
+  [durable object](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects). Work for the one node that owns something live is
+  a message or a job the handler sends with `EnqueueOptions.Role`. **Keep the consumer's name,** or the handler begins with what is
+  published from its first start on. A `[ConsumeJournal]` handler takes the name the method had. A method with `[ConsumeEvent]` and
+  without a `Name` was called `events.`, its class with the namespace, and the method, so the handler says
+  `[ConsumeEvent(Aliases = ["events.Shop.Orders.OrderActor.OnPaid"])]`. **Deploy it in this order** if the actors had a home or shards,
+  because their deliveries are bound to a role that nobody holds any more. They would wait without a warning.
+
+  1. Stop what publishes, let the former version go on delivering, and wait until this answers 0, in each tenant's store too:
+     `SELECT count(*) FROM elarion_queue_messages WHERE role IS NOT NULL AND (queue = 'events' OR queue LIKE 'journal:%')`.
+  2. Stop the former version, and start the new one.
+  3. If you could not stop what publishes, free what is left when no process of the former version runs any more. `actors` is the default
+     name of the role and of the shards' prefix:
+
+     ```sql
+     UPDATE elarion_queue_messages SET role = NULL
+     WHERE (role = 'actors' OR role LIKE 'actors:partition-%') AND (queue = 'events' OR queue LIKE 'journal:%');
+     ```
+
+  See [Events and actors](https://elarion.wimmesberger.dev/docs/concepts/actors/runtime#events).
 - **A position in a `StreamHub` names its hub** (`Elarion`, `Elarion.AspNetCore`, spec 0157, ADR-0309) **[BREAKING]**. Every hub
   counts from 1, so a browser that reconnected at another node or after a restart asked for what follows number 5000 and got no
   greeting and no sign that the stream was another one. The position is a `StreamPosition` now, the hub and the number, and a hub
@@ -3176,6 +3189,9 @@ minor releases may include breaking changes.
   | --- | --- |
   | `ActorPlacementMode.SingleHome` for an actor that decides something once | a [durable object](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects), with its alarm for a deadline |
   | `SingleHome` for the one connection to another system | a hosted service that asks a role lease (`IRoleLease.IsHeld`) in every cycle; what it shall do is a message or a job with `Role` |
+  | `SingleHome` for calls to another system one after the other per tenant or account | a [queue with that key](https://elarion.wimmesberger.dev/docs/capabilities/queues#one-at-a-time-per-key-and-order), in order |
+  | `SingleHome` for one memory that people on every node change together, such as an auction | [one replica](https://elarion.wimmesberger.dev/docs/concepts/actors#one-memory-for-everybody) that the ingress sends these paths to |
+  | `SingleHome` where a device or a browser finds its state | a row, and a [client call](https://elarion.wimmesberger.dev/docs/capabilities/connections#on-several-nodes) for what only the open connection can answer |
   | `SingleHome` for live values | [live values on every node](https://elarion.wimmesberger.dev/docs/capabilities/events/streams#live-values-on-every-node) |
   | `ActorPlacementMode.VirtualShards`, `ActorVirtualShard`, `IActorPlacementResolver` with `ActorPlacementResolution`, `AddElarionPostgreSqlActorSharding` with `PostgreSqlActorShardingOptions`, `ELACT013` | work per key in a [queue](https://elarion.wimmesberger.dev/docs/capabilities/queues) or a journal, which spreads over the nodes by itself; for live memory larger than one node, Orleans, Akka.NET or Proto.Actor |
   | `IActorHomeLease`, `AddElarionActorHome`, `AddElarionPostgreSqlActorHome` | `AddElarionPostgreSqlRoleLease` with a role of your own |
@@ -3186,16 +3202,30 @@ minor releases may include breaking changes.
 
   Gone with them, from 0.5: `[GenerateElarionActorSnapshots]`, `UseElarionActorSnapshots()`, `ActorSnapshotEntity` and `ELASN001`.
 
-  **What to do with the snapshots you have:** create a table of your own in a migration and copy them, once per actor. A `state` you
-  map with `[SqlJson]` reads what the snapshot held. Under a store per tenant the snapshots are in the catalog.
+  A durable object takes the type of its key at run time: `IDurableObjects.Get` with a key of another type throws, where the facade of
+  an actor did not compile.
+
+  **What to do with the snapshots you have:** stop the former version first, because it goes on writing them. Then copy them into a
+  table of your own in a migration, once per actor. A `state` you map with `[SqlJson]` reads what the snapshot held. The migration asks
+  whether the old table is there, because a new database never had it:
 
   ```sql
-  INSERT INTO escalations (order_id, state)
-  SELECT actor_key::uuid, state FROM elarion_actor_snapshots WHERE actor_name = 'OrderEscalation';
+  CREATE TABLE escalations (order_id uuid PRIMARY KEY, state jsonb NOT NULL);
+  DO $$ BEGIN
+    IF to_regclass('elarion_actor_snapshots') IS NOT NULL THEN
+      INSERT INTO escalations (order_id, state)
+      SELECT actor_key::uuid, state FROM elarion_actor_snapshots WHERE actor_name = 'OrderEscalation';
+    END IF;
+  END $$;
   ```
 
-  An older version that still runs goes on writing the old table, so stop it first. When none runs any more, drop the two tables;
-  until then they are in nobody's way, and a migration run ignores the history of a package that is gone:
+  - **When a durable object takes over,** it knows nothing of that table, and a deadline in the state wakes nobody. Read the rows once,
+    in a command you run after the deployment, and call the object for each with a method that takes the state and sets its alarm.
+  - **Under a store per tenant** the snapshots are in the catalog, which a tenant's migration does not see, and an object belongs to the
+    tenant that calls it. Let that command read the catalog and call the object, or write the row, inside the scope of the right tenant.
+
+  Drop the two tables when everything is copied. Until then they are in nobody's way, and a migration run ignores the history of a
+  package that is gone:
 
   ```sql
   DROP TABLE IF EXISTS elarion_actor_snapshots;
@@ -3211,11 +3241,13 @@ minor releases may include breaking changes.
   | `UseElarionRoleHolderProxy` | a rule of the ingress that asks each node with [an endpoint of yours](https://elarion.wimmesberger.dev/docs/capabilities/coordination#a-request-only-the-holder-can-answer); for a command, a message or a job with `Role` |
   | `UseElarionPartitionHolderProxy` | nothing in the application: work per key spreads over the nodes in a [queue](https://elarion.wimmesberger.dev/docs/capabilities/queues) or a journal, and a client on another node is asked with a [client call](https://elarion.wimmesberger.dev/docs/capabilities/connections#on-several-nodes) |
   | `AddElarionInstanceAddress`, `IInstanceAddressProvider`, `RoleLeaseOptions.AdvertisedAddress`, `IRoleLease.CurrentHolderAddress` | nothing: no part of Elarion calls another node. `CurrentHolder` still names the holder for logs |
-  | `AddElarionPostgreSqlRolePartition` with `RolePartitionOptions`, `GetPartitionRole`, `IRolePartition`, `RolePartitionTarget`, `RolePartitionHash` | one `AddElarionPostgreSqlRoleLease` per role, for the handful an application has |
+  | `AddElarionPostgreSqlRolePartition` with `RolePartitionOptions`, `GetPartitionRole`, `IRolePartition`, `RolePartitionTarget`, `RolePartitionHash` | one `AddElarionPostgreSqlRoleLease` per role, for the handful an application has; for one owner per device or account, [a loop and a hash](https://elarion.wimmesberger.dev/docs/capabilities/coordination#one-owner-per-key) |
 
-  Version 2 of the migration stream `Elarion.Coordination` drops the column `address` of `elarion_role_leases` and keeps the rows. A
-  node of the former version cannot renew after that and gives its roles up, so during a rolling update a role can be without a
-  holder for up to one lease duration, 30 seconds by default.
+  Version 2 of the migration stream `Elarion.Coordination` drops the column `address` of `elarion_role_leases` and keeps the rows. **No
+  node of the former version can take or renew a role after that.** The first new node that tries has it, by default 40 seconds after the
+  migration at the latest. So run the migration with the rollout and not long before it: until a new node runs, no role has a holder, and
+  the messages and jobs of a role wait. Going back to the former version is
+  [refused](https://elarion.wimmesberger.dev/docs/capabilities/migrations#a-downgrade-is-refused), as after every new step.
 - **BREAKING: leased work rows** (`Elarion.EntityFrameworkCore.LeasedWork`, ADR-0275). A queue of `Elarion.Queues` claims,
   leases, retries and gives up, on every database and without EF Core. Write instead:
   - The table's row to work on: a `[Queue("…")]` record with its id, sent in the transaction that stores the row; the worker's

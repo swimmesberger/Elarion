@@ -175,8 +175,24 @@ public sealed class PrintLabel(IQueue<LabelToPrint> labels) : IHandler<ParcelPac
 }
 ```
 
-An actor that shows live values reads them itself: from [a journal](/docs/capabilities/events/streams), or again from the
-database when a [client event](/docs/capabilities/events/client-events) says that they changed.
+An actor that must know on every node what is in a journal gets it from a reader each node runs for itself. It has no position
+that outlives the process, so the actor loads its state from a row first:
+
+```csharp
+public sealed class QuoteFollower(IServiceScopeFactory scopes, IActorSystem actors) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var journal = scope.ServiceProvider.GetRequiredService<IJournalReader<QuoteTicks>>();
+        var entries = await journal.ReadAsync(new JournalReadOptions(), stoppingToken);      // from now on, every key
+        if (!entries.IsSuccess) throw new InvalidOperationException(entries.Error.Message);
+
+        await foreach (var entry in entries.Value.WithCancellation(stoppingToken))
+            if (entry.Value is { } ticks) await actors.Get<IQuoteBoard>(ticks.Symbol).Show(ticks, stoppingToken);
+    }
+}
+```
 
 ## Streams out of an actor
 
@@ -236,10 +252,10 @@ Share a facade across modules only through a `[ModuleContract]`.
 Actor keys are the routing function. Common router patterns become ordinary key selection:
 
 ```csharp
-// Identity affinity: all work for one device is serialized.
+// Identity affinity: all work of this process for one device is serialized.
 var twin = actors.Get<IDeviceTwin>(deviceId);
 
-// Partition-affine pool: bounded parallelism while preserving per-entity ordering.
+// Partition-affine pool: bounded parallelism, the work of this process for one entity stays in order.
 const int poolSize = 8;
 var worker = actors.Get<IImportWorker>(
     (int)((uint)entityId.GetHashCode() % poolSize));

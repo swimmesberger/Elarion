@@ -386,6 +386,9 @@ builder.Services.AddElarionPostgreSqlClientEvents(options => options.ChannelName
 
 A host that registered a broadcaster of its own keeps it.
 
+It sends every topic. Values that each node reads and publishes for its own browsers must not travel:
+[live values on every node](/docs/capabilities/events/streams#live-values-on-every-node) says what to do with those.
+
 Every publish becomes a `pg_notify` on one channel; every node holds a dedicated `LISTEN` connection and
 hands received envelopes to its own connected browsers. The publishing node receives its own events through
 the same loop-back, so there is exactly one delivery path to reason about. Everything else — topics,

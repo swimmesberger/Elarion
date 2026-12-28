@@ -116,19 +116,13 @@ public sealed class PostgreSqlRoleLeaseMigrationStreamTests(PostgreSqlMigrations
         var connectionString = await CreateDatabaseAsync();
         await using var host = BuildHost(connectionString);
         await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
-        // The database as the version before left it: version 1 alone, a column with an address, one role held and one free.
-        await using (var connection = new NpgsqlConnection(connectionString)) {
-            await connection.OpenAsync(Ct);
-            await using var command = new NpgsqlCommand(
-                """
-                DELETE FROM elarion_coordination_schema_history WHERE version = '2';
-                ALTER TABLE elarion_role_leases ADD COLUMN address character varying(512);
-                INSERT INTO elarion_role_leases (role, owner, address, expires_on_utc)
-                    VALUES ('market-feed', 'node-a', 'http://10.0.0.1:8080', now() + interval '1 day'),
-                           ('maintenance', 'node-b', NULL, now() - interval '1 day');
-                """, connection);
-            await command.ExecuteNonQueryAsync(Ct);
-        }
+        await GoBackToVersion1Async(connectionString);
+        await ExecuteAsync(connectionString,
+            """
+            INSERT INTO elarion_role_leases (role, owner, address, expires_on_utc)
+                VALUES ('market-feed', 'node-a', 'http://10.0.0.1:8080', now() + interval '1 day'),
+                       ('maintenance', 'node-b', NULL, now() - interval '1 day');
+            """);
 
         var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
@@ -146,6 +140,54 @@ public sealed class PostgreSqlRoleLeaseMigrationStreamTests(PostgreSqlMigrations
                 new RoleLeaseOptions { RoleName = role, InstanceId = "node-c" },
                 new FakeTimeProvider(DateTimeOffset.UtcNow), NullLogger<PostgreSqlRoleLease>.Instance);
         }
+    }
+
+    [Fact]
+    public async Task Spec0157_FR012_ANodeOfTheFormerVersion_CannotRenewAfterVersion2_AndANewNodeTakesOverWhenItsLeaseEnds() {
+        // What a node of the former version sends to take or renew a role for 30 seconds.
+        const string formerStatement =
+            """
+            INSERT INTO elarion_role_leases AS lease (role, owner, address, expires_on_utc)
+            VALUES ('market-feed', 'former-node', 'http://10.0.0.1:8080', now() + interval '30 seconds')
+            ON CONFLICT (role) DO UPDATE SET owner = EXCLUDED.owner, address = EXCLUDED.address,
+                expires_on_utc = EXCLUDED.expires_on_utc
+            WHERE lease.owner = EXCLUDED.owner OR lease.expires_on_utc <= now()
+            """;
+        var connectionString = await CreateDatabaseAsync();
+        await using var host = BuildHost(connectionString);
+        await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        await GoBackToVersion1Async(connectionString);
+        (await ExecuteAsync(connectionString, formerStatement)).Should().Be(1, "the former node holds the role");
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var newNode = new PostgreSqlRoleLease(host.GetRequiredService<IServiceScopeFactory>(),
+            new RoleLeaseOptions { RoleName = "market-feed", InstanceId = "new-node" }, time,
+            NullLogger<PostgreSqlRoleLease>.Instance);
+
+        await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        var renew = () => ExecuteAsync(connectionString, formerStatement);
+        (await renew.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(PostgresErrorCodes.UndefinedColumn);
+        (await newNode.TryAcquireOrRenewAsync(Ct)).Should().BeFalse("the lease of the former node still runs");
+        newNode.CurrentHolder.Should().Be("former-node");
+        time.Advance(TimeSpan.FromMinutes(1));
+        (await newNode.TryAcquireOrRenewAsync(Ct)).Should().BeTrue("the former node could not renew it");
+        newNode.IsHeld.Should().BeTrue();
+    }
+
+    /// <summary>The table and the history as version 1 left them: a column with the holder's address, and no version 2.</summary>
+    private static Task GoBackToVersion1Async(string connectionString) {
+        return ExecuteAsync(connectionString,
+            """
+            DELETE FROM elarion_coordination_schema_history WHERE version = '2';
+            ALTER TABLE elarion_role_leases ADD COLUMN address character varying(512);
+            """);
+    }
+
+    private static async Task<int> ExecuteAsync(string connectionString, string sql) {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        return await command.ExecuteNonQueryAsync(Ct);
     }
 }
 

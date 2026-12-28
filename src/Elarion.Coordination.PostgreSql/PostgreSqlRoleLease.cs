@@ -97,8 +97,8 @@ internal sealed class PostgreSqlRoleLease(
     }
 
     /// <summary>
-    /// Gives the role up (expires our own row) so a shutdown fails over immediately instead of
-    /// after <see cref="RoleLeaseOptions.LeaseDuration"/>.
+    /// Gives the role up (expires our own row), so after a shutdown the next instance that tries has it, within one
+    /// <see cref="RoleLeaseOptions.RenewInterval"/>, and does not wait for the end of the lease.
     /// </summary>
     internal async ValueTask ReleaseAsync(CancellationToken cancellationToken) {
         Volatile.Write(ref _heldUntilTimestamp, 0);

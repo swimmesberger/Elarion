@@ -79,8 +79,9 @@ That works because the vendor gives every subscriber the same. The question to a
 read it?**
 
 - **Yes** (a multicast feed, a broker's fan-out, a table): this sample. The client events stay in the process, because every
-  node publishes for its own subscribers. Do not add `Elarion.ClientEvents.PostgreSql` for such a topic: it would send each
-  value to every browser once per node.
+  node publishes for its own subscribers. `Elarion.ClientEvents.PostgreSql` sends every topic of an application to all nodes, so
+  with it each value would reach every browser once per node. An application that needs the package for other topics keeps the
+  stream of this sample (`/quotes/{symbol}/stream`), which does not go through it, and drops the client event.
 - **No, it allows one reader** (a licence for one connection, a serial line, one account): elect the reader with a role lease
   and let the values cross the database.
   [Live values on every node](https://elarion.wimmesberger.dev/docs/capabilities/events/streams#live-values-on-every-node)
