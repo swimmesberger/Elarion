@@ -7,7 +7,7 @@ status: stable
 ---
 # ADR-0303: EF Core is an adapter with a closed list of features
 
-- Status: Accepted
+- Status: Accepted (implemented 2026-12-28)
 - Date: 2026-12-28
 - Amends: [ADR-0142](0142-the-sql-session-is-the-unit-of-work.md) (a context's own transactions, one transaction per item on a
   context), [ADR-0223](0223-the-in-memory-integration-bus-takes-part-in-the-sql-session.md) (the interceptor for a context off

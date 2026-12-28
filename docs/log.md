@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **Update**: [ADR-0303](decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) is implemented; its [plan](../specs/0152-ef-core-is-an-adapter.plan.md) says where the build differs from the design
 * **Creation**: the published page [Row rules on EF Core](capabilities/row-rules-on-ef-core.mdx), with the LINQ parts of [Resource authorization](concepts/resource-authorization.mdx). Every other published page shows the SQL session only, which check 12 of `tools/check_repo.py` holds ([spec 0152](../specs/0152-ef-core-is-an-adapter.md), FR-016, FR-019)
 * **Creation**: the published page [Moving from EF Core](capabilities/moving-from-ef-core.mdx), whose steps a test carries out, and [the adapter's page](capabilities/entity-framework.mdx) opens with the closed list of [ADR-0303](decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md). The test found that an entity which refers to a user could not map that table in part, so [ADR-0192](decisions/0192-db-status-compares-every-ef-core-model-with-the-schema-snapshot.md) has an amendment
 * **Update**: the pages on [rules](concepts/rules.mdx), [pages](capabilities/pagination.mdx) and the [packages](reference/packages.mdx) name the new home of the LINQ types: every type over a query or an expression is in `Elarion.EntityFrameworkCore`, as [ADR-0303](decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) decided, and the repository check keeps it so

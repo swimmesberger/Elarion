@@ -256,7 +256,9 @@ such as the settings. It is so on today's `main`, without anything this plan rem
 - `db dump --adopted` in `Elarion.Migrations/Commands/ElarionCommands.cs`, for the application's stream only. It repeats what a
   deployed database went through on a first throwaway database: the plan without the framework's streams (those with a name and
   no schema), then the whole plan. On a second one it runs those streams alone, and the tables it finds there are theirs. The
-  dump of the first leaves those tables out, and begins with an `ALTER TABLE … ADD COLUMN` for each column only the first has.
+  dump of the first leaves those tables out, and begins with an `ALTER TABLE … ADD COLUMN` for each column only the first has. The
+  command names the columns (`SchemaDumpOptions.AddedColumns`), and the provider writes them from the catalog of the first
+  database, with their type, default, nullability and comment, because `pg_dump` writes a table whole or not at all.
   The command prints the tables it left out, and says that indexes and constraints of the application's own on them have to be
   written by hand, since a schema snapshot holds the unique ones only. `--database` with it is a usage error, because it needs
   two.
