@@ -229,6 +229,11 @@ Inside a transaction a cached query always runs its handler, and its result is n
 one else can see yet, or that are rolled back. The same holds while an EF Core context of the scope has unsaved
 changes.
 
+The cache sees the transactions of the [SQL session](/docs/concepts/persistence-and-transactions), and every EF Core context
+that is registered with `UseDbContext` works in one of them. A context registered with EF Core's own `AddDbContext` runs
+transactions that the session never sees: do not send a cached query inside one, and what a `[NoTransaction]` command
+commits there is evicted when the command ends.
+
 Only a command evicts. A row that is changed past the operations, by hand or by another program, shows when
 `DurationSeconds` have passed.
 

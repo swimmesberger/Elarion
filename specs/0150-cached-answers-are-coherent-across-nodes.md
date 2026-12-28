@@ -219,6 +219,7 @@ Where a scenario has several nodes, their host is set up for them, unless it say
 - Publishing a re-query hint from every command by itself ([ADR-0091](../docs/decisions/0091-query-sources-and-requery-hints.md)). This spec makes the caches ready for it.
 - Reads from a replica ([ADR-0037](../docs/decisions/0037-read-replica-routing-and-consistency-tokens.md)).
 - Changes made past the application, such as a statement in `psql`. They evict nothing, as today.
+- Transactions that an EF Core context runs itself because it is not on the SQL session (`AddDbContext`). The session never sees them, so FR-006 does not hold inside one, and a command that commits one evicts when it ends and not with it (FR-002).
 - HTTP caching in browsers and proxies.
 
 ## Decisions
