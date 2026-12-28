@@ -378,7 +378,13 @@ The job store was moved onto the queue's public API on 2026-12-26, and its own c
   gone. That was not enough for handlers that write one after the other: SQLite's writers wait for the file in no order, so
   a renewal waited 15 seconds beside transactions of 150 milliseconds, live nodes took each other's messages and their own,
   and a message lost three times that way was dead though no process had died. So on SQLite whatever a worker of the queue
-  writes, a claim or an end, renews its lease in the same transaction. PostgreSQL's renewal waits for nobody.
+  writes, a claim or an end, renews its lease in the same transaction. That helps only a node that gets to write: the one
+  that just committed has the file again before the others, which sleep for 150 milliseconds between two tries, ask for it.
+  Beside two nodes with 130 such jobs, a lease was over for up to 6 seconds of a lease of two. So a node starts nothing while
+  another worker misses its renewals, until that one renewed or had the file to itself for a second, and takes nothing from
+  one that had no such turn. Rejected: a longer lease, which moves the limit and lets the messages of a dead process wait; a
+  renewal that asks more often, as next to no time lies between the two transactions; and a pause after every handler, which
+  costs throughput all the time and gives the file to anyone. PostgreSQL's renewal waits for nobody.
 - **A former name ends at the next chance.** A message stored under one takes the present name when it is enqueued into or
   waits again, so at most one waits per key without a second index.
 - **A postponed start is no attempt,** in what a handler reads as well. The number of postponements says how often.
