@@ -53,6 +53,13 @@ public interface IUnitOfWork {
     /// <remarks>The default is <see langword="false"/>: an implementation without transactions has none to hold.</remarks>
     bool IsOpen => false;
 
+    /// <summary>
+    /// Whether a data-access handle of the scope holds changes it has not written yet, such as an EF Core context with changed
+    /// entities. What the scope reads then may contain them, so a cached query is not answered from the cache nor kept (ADR-0301).
+    /// </summary>
+    /// <remarks>The default is <see langword="false"/>: an implementation without such handles holds nothing back.</remarks>
+    bool HasPendingChanges => false;
+
     /// <summary>Opens a new unit-of-work scope.</summary>
     ValueTask<IUnitOfWorkScope> BeginAsync(UnitOfWorkOptions options, CancellationToken ct);
 

@@ -41,9 +41,8 @@ builder.AddElarion(elarion => elarion
 ```
 
 The referenced packages register their stores where [they belong](#3-data-that-belongs-to-no-tenant): a tenant's in its
-store, the others in the catalog. The handler cache's PostgreSQL second level is not registered: its one table would
-hold every tenant's cached results in the catalog, where erasing a tenant leaves them. The cache keeps its in-process
-level; a host that wants a second level registers one itself.
+store, the others in the catalog. [Cached results](/docs/capabilities/caching#several-nodes) are in no store, only in the
+memory of each node.
 
 The host refuses to start without the catalog's connection string, without the directory on SQLite, and without the
 migration plan, which makes and migrates every tenant's store. A `null` connection string still builds the host, so

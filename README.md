@@ -129,7 +129,7 @@ public package, grouped by capability, with the reason to add each one.
 
 | Family                      | Start with                                         | Add when needed                                                                                                     |
 |-----------------------------|----------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|
-| Application model           | `Elarion`                                          | `Validation`, `Resilience`, caching, and feature-flag providers                                                     |
+| Application model           | `Elarion`                                          | `Validation`, `Resilience`, and feature-flag providers                                                              |
 | Hosting and transports      | `Elarion.AspNetCore`                               | OpenAPI, MCP, schema generation, Identity, `Elarion.Grpc` for unary/server-streaming mapping, or a custom transport |
 | Data access                 | `Elarion.Sql`, `Elarion.Migrations`                | PostgreSQL or SQLite access with generated row mappers, and the migration plan (SQL + code steps); no EF Core       |
 | Data access with EF Core    | `Elarion.EntityFrameworkCore`                      | For an application with an EF Core model: unit of work, paging, bulk operations, and data-level authorization       |

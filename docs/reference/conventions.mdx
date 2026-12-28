@@ -194,7 +194,7 @@ The boundary that matters: **the application declares intent; the host wires pla
 | Generic handler / result / module / pipeline / RPC primitives | The framework packages (`Elarion`, `Elarion.Abstractions`) |
 | Feature-module composition and business handlers | Application project |
 | Concrete database / blob / mail / PDF / external-service implementations | Infrastructure, registered by the host as a platform capability |
-| Runtime capability providers (`Elarion.Caching`, `Elarion.Resilience`, `Elarion.FeatureFlags.*`) | API host (referenced and wired there) |
+| Runtime capability providers (`Elarion.Resilience`, `Elarion.FeatureFlags.*`) | API host (referenced and wired there) |
 | Middleware, authentication, telemetry exporters, app lifetime | API host |
 | Application-specific domain types | Domain / application projects |
 
@@ -205,13 +205,13 @@ packages. A module must never call `builder.Build()`, `app.UseAuthentication()`,
 configure concrete providers — those belong to the host.
 
 <Callout type="info">
-  The same boundary applies to **runtime capability packages**. The `[Cacheable]`/`[CacheInvalidate]`,
-  `[Resilient]`, and `[FeatureGate]`/`[FeatureVariant]` attributes live in `Elarion.Abstractions` (and request
+  The same boundary applies to **runtime capability packages**. The `[Resilient]` and
+  `[FeatureGate]`/`[FeatureVariant]` attributes live in `Elarion.Abstractions` (and request
   validation uses standard `DataAnnotations` attributes), so application
   modules declare *intent* with attributes alone. The runtime that backs them ships in separate provider packages —
-  `Elarion.Caching`, `Elarion.Resilience`, and `Elarion.FeatureFlags.OpenFeature` /
+  `Elarion.Resilience` and `Elarion.FeatureFlags.OpenFeature` /
   `Elarion.FeatureFlags.FeatureManagement` (`AddElarionOpenFeature()` / `AddElarionFeatureManagement(configuration)`)
-  — which the **host** references; `builder.AddElarion(…)` registers caching and resilience because the package is
+  — which the **host** references; `builder.AddElarion(…)` registers resilience because the package is
   referenced, and a module that uses a capability whose package is missing refuses the host at start. The application project stays on Abstractions-only attributes (pay-for-what-you-use,
   [ADR-0017](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0017-dependency-light-core.md)).
   Request validation is the one deliberate exception: the **application** project references

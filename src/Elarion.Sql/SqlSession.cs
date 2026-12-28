@@ -95,6 +95,16 @@ internal sealed class SqlSession(
     public bool IsOpen => CurrentTransaction is not null;
 
     /// <inheritdoc />
+    public bool HasPendingChanges {
+        get {
+            if (_participants is { } participants)
+                foreach (var participant in participants)
+                    if (participant.PendingChanges is not null) return true;
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
     public DbConnection Connection {
         get {
             var dataSource = database.GetDataSource();

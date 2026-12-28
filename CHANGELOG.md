@@ -2033,6 +2033,19 @@ minor releases may include breaking changes.
   a device, client command or withdrawn sign-in reaches the connections of other nodes at the next look, up to a minute later. Nothing is lost or
   done twice. A node that finds another one a minute after its start logs a warning that names the setting. In return a host of one node holds no listening connection
   and sends no `NOTIFY`. See [Several nodes and hints](https://elarion.wimmesberger.dev/docs/capabilities/node-hints).
+- **A cached answer leaves every node with the commit of the command that changes it** (`Elarion`, `Elarion.Abstractions`, `Elarion.Generators`, ADR-0301, spec 0150)
+  **[BREAKING]**. Until now a command evicted on its own node only, so a page that was told to query again could get the old value from another one for as long as
+  the entry lived. `[Cacheable]`, `[CacheInvalidate]`, `[Reads]` and `[Writes]` stay as they are. **What to do:**
+  - **Remove the packages `Elarion.Caching` and `Elarion.Caching.PostgreSql`**, and with them `AddElarionPostgreSqlHandlerCaching` and any `HybridCache` or `IDistributedCache` that was there for the
+    handler cache. The cache is part of `Elarion` and every host has it. Drop the table `elarion_cache` when no node of the old version runs any more.
+  - **With several nodes set `Elarion:SeveralNodes`** (above), on a host that only runs jobs too.
+  - **Add the response type of a cached query to a JSON context** if it is in none. Every result is kept as JSON.
+  - **An `IHandlerCache` of your own:** `InvalidateAsync` is `InvalidateWithCommitAsync` and is called inside the command's transaction, before the commit, where it was called after it. Hand the eviction to
+    `ICommitHints` and evict when the hint arrives. `GetOrCreateAsync` takes an `IHandlerCachePolicy<TRequest, TResponse>`, which also turns the response into bytes and back; `IHandlerCachePayloadPolicy` is gone.
+
+  What else is different: a rollback and a preview evict nothing, an `[Idempotent]` command's replayed answer neither. A handler that read before the commit and ends after it no longer puts the old
+  value back. Inside a transaction a cached query runs its handler. A node takes at most 64 MB for its results (`Elarion:Caching:MemoryLimitMegabytes`), and a result above 1 MB is not kept. Results do not
+  survive a restart. While nodes of the old and the new version run side by side, they do not evict each other's results. `ElarionCapability.Caching` is gone. See [Caching](https://elarion.wimmesberger.dev/docs/capabilities/caching).
 - **`ISqlHints` is `INodeHints`** (`Elarion.Abstractions.Coordination`, ADR-0300) **[BREAKING]** for an application that used the seam. It is always registered,
   also without PostgreSQL. `Send(channel, text)` replaces `ISqlHints.Send`; `SendAsync` waits until the hint is out. `ISqlHintListener` is
   `INodeHintListener` and may also hear `Interrupted`. New beside it: `ICommitHints` sends a hint with the commit, and `CatchUpAsync` says

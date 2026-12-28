@@ -8,8 +8,7 @@ superseded_by: 0301
 # ADR-0020: PostgreSQL `UNLOGGED` table is the recommended L2 distributed cache
 
 > Superseded: the handler cache is the memory of each node and has no second level, in PostgreSQL or elsewhere
-> ([ADR-0301](0301-cached-results-leave-every-node-with-the-commit.md)). Until [spec 0150](../../specs/0150-cached-answers-are-coherent-across-nodes.md) is built, the packages still work as
-> described here.
+> ([ADR-0301](0301-cached-results-leave-every-node-with-the-commit.md)). `Elarion.Caching` and `Elarion.Caching.PostgreSql` are gone.
 
 - Status: Superseded by [ADR-0301](0301-cached-results-leave-every-node-with-the-commit.md)
 - Date: 2026-06-30

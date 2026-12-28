@@ -290,6 +290,9 @@ public sealed partial class HandlerRegistrationGenerator {
         AppendAuditCommitDecorator(sb, handler);
         // Slot Inner: inside the unit of work, so what the decorators write commits and rolls back with the handler.
         AppendSlot(sb, handler, HandlerDecoratorDiscovery.SlotInner, "Inner");
+        // The eviction goes with the commit (ADR-0301), so it stands inside every stage that owns a unit of work: a preview and a
+        // rolled back command evict nothing, and a replayed answer never gets here.
+        AppendCacheInvalidationDecorator(sb, handler);
         // The exclusive stage (ADR-0156) takes the command's advisory locks as the first statement of its unit of work:
         // directly inside the stage that owns it (transaction, preview or idempotency).
         AppendExclusiveDecorator(sb, handler);
@@ -300,11 +303,10 @@ public sealed partial class HandlerRegistrationGenerator {
         // with a savepoint, so a preview rolls back only its own writes).
         AppendPreviewDecorator(sb, handler);
         // Idempotency owns the unit-of-work transaction for [Idempotent] commands, so it wraps the handler and
-        // the inner stages — inside validation/resilience/cache-invalidation/feature-gate/authorization
+        // the inner stages — inside validation/resilience/feature-gate/authorization
         // (a denied/gated/invalid/replayed request never claims a key) and outside the handler's own work.
         AppendIdempotencyDecorator(sb, handler);
         AppendResilienceDecorator(sb, handler);
-        AppendCacheInvalidationDecorator(sb, handler);
         // Slot Admitted: every check passed, nothing has run; outside resilience, so a retry does not repeat it.
         AppendSlot(sb, handler, HandlerDecoratorDiscovery.SlotAdmitted, "Admitted");
         // Validation sits just inside the feature gate (ADR-0027): an invalid request fails fast with its
@@ -945,7 +947,8 @@ public sealed partial class HandlerRegistrationGenerator {
         if (handler.CacheInvalidation is null)
             return;
 
-        // The default invalidation of a command's resources (ADR-0141) attaches only when the host registers a cache.
+        // The default invalidation of a command's resources (ADR-0141) attaches only when the host has a cache: one that is
+        // composed without AddElarion may have none.
         if (handler.CacheInvalidation.Implicit) {
             sb.AppendLine(
                 "                if (sp.GetService<global::Elarion.Abstractions.Caching.IHandlerCache>() is { } __cache)");
@@ -954,7 +957,7 @@ public sealed partial class HandlerRegistrationGenerator {
                 $"                    handler = new global::Elarion.Pipeline.CacheInvalidationDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
             sb.AppendLine("                        handler,");
             sb.AppendLine("                        __cache,");
-            sb.AppendLine($"                        new {handler.HandlerName}CacheInvalidationPolicy());");
+            AppendCacheInvalidationArguments(sb, handler, "                        ");
             AppendPipelineStep(sb, "                    ", "global::Elarion.Pipeline.CacheInvalidationDecorator<,>", true);
             sb.AppendLine("                }");
             return;
@@ -965,8 +968,14 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine("                    handler,");
         sb.AppendLine(
             "                    sp.GetRequiredService<global::Elarion.Abstractions.Caching.IHandlerCache>(),");
-        sb.AppendLine($"                    new {handler.HandlerName}CacheInvalidationPolicy());");
+        AppendCacheInvalidationArguments(sb, handler, "                    ");
         AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.CacheInvalidationDecorator<,>", false);
+    }
+
+    private static void AppendCacheInvalidationArguments(StringBuilder sb, HandlerInfo handler, string indent) {
+        sb.AppendLine($"{indent}new {handler.HandlerName}CacheInvalidationPolicy(),");
+        sb.AppendLine($"{indent}sp.GetService<global::Elarion.Abstractions.Pipeline.IUnitOfWork>(),");
+        sb.AppendLine($"{indent}sp.GetService<global::Elarion.Abstractions.Coordination.ICommitHints>());");
     }
 
     private static void AppendCachePolicy(StringBuilder sb, HandlerInfo handler) {
@@ -975,7 +984,7 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine();
         sb.AppendLine($"    private sealed class {handler.HandlerName}CachePolicy");
         sb.AppendLine(
-            $"        : global::Elarion.Abstractions.Caching.IHandlerCachePayloadPolicy<{handler.RequestFqn}, {handler.ResponseFqn}>");
+            $"        : global::Elarion.Abstractions.Caching.IHandlerCachePolicy<{handler.RequestFqn}, {handler.ResponseFqn}>");
         sb.AppendLine("    {");
         sb.AppendLine($"        private static readonly string[] CacheTags = {FormatStringArray(cacheable.Tags)};");
         sb.AppendLine();
@@ -1023,35 +1032,37 @@ public sealed partial class HandlerRegistrationGenerator {
 
         if (cacheable.ResultValueFqn is not null) {
             // For Result<T>, only the success value is serialized; failures are handled by the cache layer as non-cacheable.
+            var valueType = $"(global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<{cacheable.ResultValueFqn}>)options.GetTypeInfo(typeof({cacheable.ResultValueFqn}))";
             sb.AppendLine(
-                $"        public string Serialize({handler.ResponseFqn} response, global::System.Text.Json.JsonSerializerOptions options)");
+                $"        public byte[] Serialize({handler.ResponseFqn} response, global::System.Text.Json.JsonSerializerOptions options)");
             sb.AppendLine("        {");
             sb.AppendLine(
-                "            return global::System.Text.Json.JsonSerializer.Serialize(response.Value, options);");
+                $"            return global::System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(response.Value, {valueType});");
             sb.AppendLine("        }");
             sb.AppendLine();
             sb.AppendLine(
-                $"        public {handler.ResponseFqn} Deserialize(string payload, global::System.Text.Json.JsonSerializerOptions options)");
+                $"        public {handler.ResponseFqn} Deserialize(global::System.ReadOnlySpan<byte> payload, global::System.Text.Json.JsonSerializerOptions options)");
             sb.AppendLine("        {");
             sb.AppendLine(
-                $"            var value = global::System.Text.Json.JsonSerializer.Deserialize<{cacheable.ResultValueFqn}>(payload, options);");
+                $"            var value = global::System.Text.Json.JsonSerializer.Deserialize(payload, {valueType});");
             sb.AppendLine(
                 $"            return {handler.ResponseFqn}.Success(value!);");
             sb.AppendLine("        }");
             return;
         }
 
+        var responseType = $"(global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<{handler.ResponseFqn}>)options.GetTypeInfo(typeof({handler.ResponseFqn}))";
         sb.AppendLine(
-            $"        public string Serialize({handler.ResponseFqn} response, global::System.Text.Json.JsonSerializerOptions options)");
+            $"        public byte[] Serialize({handler.ResponseFqn} response, global::System.Text.Json.JsonSerializerOptions options)");
         sb.AppendLine("        {");
-        sb.AppendLine("            return global::System.Text.Json.JsonSerializer.Serialize(response, options);");
+        sb.AppendLine($"            return global::System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(response, {responseType});");
         sb.AppendLine("        }");
         sb.AppendLine();
         sb.AppendLine(
-            $"        public {handler.ResponseFqn} Deserialize(string payload, global::System.Text.Json.JsonSerializerOptions options)");
+            $"        public {handler.ResponseFqn} Deserialize(global::System.ReadOnlySpan<byte> payload, global::System.Text.Json.JsonSerializerOptions options)");
         sb.AppendLine("        {");
         sb.AppendLine(
-            $"            return global::System.Text.Json.JsonSerializer.Deserialize<{handler.ResponseFqn}>(payload, options)!;");
+            $"            return global::System.Text.Json.JsonSerializer.Deserialize(payload, {responseType})!;");
         sb.AppendLine("        }");
     }
 
@@ -1067,7 +1078,36 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine(
             $"        public global::Elarion.Abstractions.Caching.HandlerCacheScope Scope => (global::Elarion.Abstractions.Caching.HandlerCacheScope){invalidation.ScopeValue};");
         sb.AppendLine("        public global::System.Collections.Generic.IReadOnlyList<string> Tags => CacheTags;");
+        if (invalidation.Implicit) sb.AppendLine("        public bool IsDefault => true;");
         sb.AppendLine("    }");
+    }
+
+    // The tags the assembly's queries are cached under (spec 0150, FR-026), through the hook of ElarionAssemblyServices, which every
+    // host that references the assembly calls whatever modules are switched off. An assembly that caches nothing has no such file.
+    private static void EmitCacheTags(SourceProductionContext spc, string rootNamespace, EquatableArray<string> tags) {
+        var sb = new StringBuilder();
+        sb.AppendLine("// <auto-generated/>");
+        sb.AppendLine("// Source: Elarion.Generators.HandlerRegistrationGenerator (cache tags)");
+        sb.AppendLine("#nullable enable");
+        sb.AppendLine("#pragma warning disable CS1591 // Generated code is not documented; a consuming project that enables GenerateDocumentationFile must not be warned about it.");
+        sb.AppendLine();
+        sb.AppendLine("using Microsoft.Extensions.DependencyInjection;");
+        sb.AppendLine();
+        if (rootNamespace.Length > 0) {
+            sb.AppendLine($"namespace {rootNamespace};");
+            sb.AppendLine();
+        }
+
+        sb.AppendLine($"public static partial class {AssemblyServices.TypeName}");
+        sb.AppendLine("{");
+        sb.AppendLine(
+            $"    static partial void {AssemblyServices.CacheTagsMethod}(global::Microsoft.Extensions.DependencyInjection.IServiceCollection services)");
+        sb.AppendLine("    {");
+        sb.AppendLine(
+            $"        services.AddSingleton(new global::Elarion.Abstractions.Caching.HandlerCacheTags({string.Join(", ", tags.Select(FormatStringLiteral))}));");
+        sb.AppendLine("    }");
+        sb.AppendLine("}");
+        spc.AddSource("HandlerCacheTags.g.cs", SourceText.From(sb.ToString(), Encoding.UTF8));
     }
 
     private static string FormatStringArray(ImmutableArray<string> values) {

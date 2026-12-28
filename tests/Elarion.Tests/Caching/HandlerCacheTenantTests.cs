@@ -2,25 +2,26 @@ using System.Security.Cryptography;
 using System.Text;
 using AwesomeAssertions;
 using Elarion.Abstractions.Caching;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.MultiTenancy;
-using Elarion.Caching;
 using Elarion.MultiTenancy;
+using Elarion.Tests.Coordination;
+using Elarion.Tests.Infrastructure;
+using Elarion.Tests.Jobs;
 using Elarion.Tests.MultiTenancy;
-using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Elarion.Tests.Caching;
 
 /// <summary>
-/// Tenant isolation of <see cref="HybridHandlerCache"/> once ambient tenant scoping (ADR-0075) is registered: a
+/// Tenant isolation of the handler cache once ambient tenant scoping (ADR-0075) is registered: a
 /// cache hit never runs the handler, so the tenant read filter never runs either, and the physical key and tags
 /// must carry the tenant themselves. Invalidation evicts within the tenant (and cross-tenant system-scope reads),
 /// a system-scope or tenant-less invalidation evicts every tenant, and an unresolved tenant bypasses the cache.
-/// Hosts without tenant scoping keep their exact pre-tenancy keys and tags.
 /// </summary>
-public sealed class HybridHandlerCacheTenantTests {
+public sealed class HandlerCacheTenantTests {
     private const string TenantA = "tenant-a";
     private const string TenantB = "tenant-b";
 
@@ -248,75 +249,23 @@ public sealed class HybridHandlerCacheTenantTests {
         factoryCalls.Should().Be(2);
     }
 
+    // What leaves the node can be read by every role that may connect to the database, so it names no tenant and no user.
     [Fact]
-    public async Task WithoutTenantScoping_PhysicalKeysAndTagsAreUnchanged() {
-        var recording = new RecordingHybridCache();
-        await using var provider = CreateProvider(new MutableCurrentUser { UserId = "user-a" }, recording,
-            withTenantScoping: false);
-        var user = Hash("user-a");
-
-        await ReadAsync(provider, null, HandlerCacheScope.Global, () => "x");
-        await ReadAsync(provider, null, HandlerCacheScope.CurrentUser, () => "x");
-        await InvalidateAsync(provider, null, HandlerCacheScope.Global);
-        await InvalidateAsync(provider, null, HandlerCacheScope.CurrentUser);
-
-        recording.Entries.Should().SatisfyRespectively(
-            global => {
-                global.Key.Should().Be("scope-test:scope:global:request:1");
-                global.Tags.Should().Equal("handler-cache:global:tag:clients");
-            },
-            perUser => {
-                perUser.Key.Should().Be($"scope-test:scope:user:{user}:request:1");
-                perUser.Tags.Should().Equal(
-                    $"handler-cache:user:{user}:tag:clients",
-                    "handler-cache:global:tag:clients");
-            });
-        recording.RemovedTags.Should().Equal(
-            "handler-cache:global:tag:clients",
-            $"handler-cache:user:{user}:tag:clients");
-    }
-
-    [Fact]
-    public async Task WithTenantScoping_TheTenantIsPartOfThePhysicalKeyAndTags() {
-        var recording = new RecordingHybridCache();
-        await using var provider = CreateProvider(new MutableCurrentUser { UserId = "user-a" }, recording);
+    public async Task AnEviction_NamesTheTenantAndTheUserAsAHashOnly() {
+        var channel = new OutsideChannel();
+        await using var log = new HintLogOf(channel.AddNode());
+        await using var provider = CreateProvider(new MutableCurrentUser { UserId = "user-a" }, channel.AddNode());
         var user = Hash("user-a");
         var tenant = Hash(TenantA);
 
-        await ReadAsync(provider, InTenant(TenantA), HandlerCacheScope.Global, () => "x");
-        await ReadAsync(provider, InTenant(TenantA), HandlerCacheScope.CurrentUser, () => "x");
-        await ReadAsync(provider, SystemScope, HandlerCacheScope.Global, () => "x");
         await InvalidateAsync(provider, InTenant(TenantA), HandlerCacheScope.Global);
         await InvalidateAsync(provider, InTenant(TenantA), HandlerCacheScope.CurrentUser);
         await InvalidateAsync(provider, SystemScope, HandlerCacheScope.Global);
 
-        recording.Entries.Should().SatisfyRespectively(
-            global => {
-                global.Key.Should().Be($"scope-test:tenant:{tenant}:scope:global:request:1");
-                global.Tags.Should().Equal(
-                    "handler-cache:global:tag:clients",
-                    $"handler-cache:tenant:{tenant}:global:tag:clients");
-            },
-            perUser => {
-                perUser.Key.Should().Be($"scope-test:tenant:{tenant}:scope:user:{user}:request:1");
-                perUser.Tags.Should().Equal(
-                    $"handler-cache:user:{user}:tag:clients",
-                    "handler-cache:global:tag:clients",
-                    $"handler-cache:tenant:{tenant}:user:{user}:tag:clients",
-                    $"handler-cache:tenant:{tenant}:global:tag:clients");
-            },
-            spanning => {
-                spanning.Key.Should().Be("scope-test:tenant:system:scope:global:request:1");
-                spanning.Tags.Should().Equal(
-                    "handler-cache:global:tag:clients",
-                    "handler-cache:tenant:system:global:tag:clients");
-            });
-        recording.RemovedTags.Should().Equal(
-            $"handler-cache:tenant:{tenant}:global:tag:clients",
-            "handler-cache:tenant:system:global:tag:clients",
-            $"handler-cache:tenant:{tenant}:user:{user}:tag:clients",
-            $"handler-cache:tenant:system:user:{user}:tag:clients",
-            "handler-cache:global:tag:clients");
+        await log.HasAsync(
+            $"""["tenant:{tenant}:global:tag:clients","tenant:system:global:tag:clients"]""",
+            $"""["tenant:{tenant}:user:{user}:tag:clients","tenant:system:user:{user}:tag:clients"]""",
+            """["global:tag:clients"]""");
     }
 
     private static Func<ITenantContext, IDisposable?> InTenant(string tenantId) {
@@ -338,7 +287,7 @@ public sealed class HybridHandlerCacheTenantTests {
         var cache = request.ServiceProvider.GetRequiredService<IHandlerCache>();
 
         return await cache.GetOrCreateAsync(
-            new Policy(scope),
+            new TestCachePolicy<Request, string>("scope-test", scope, "clients"),
             new Request { Id = 1 },
             _ => ValueTask.FromResult(factory()),
             Ct);
@@ -352,22 +301,18 @@ public sealed class HybridHandlerCacheTenantTests {
         using var entered = enter?.Invoke(request.ServiceProvider.GetRequiredService<ITenantContext>());
         var cache = request.ServiceProvider.GetRequiredService<IHandlerCache>();
 
-        await cache.InvalidateAsync(new InvalidationPolicy(scope), Ct);
+        await cache.InvalidateWithCommitAsync(new TestEviction(scope, "clients"), Ct);
     }
 
     private static ServiceProvider CreateProvider(
         MutableCurrentUser user,
-        HybridCache? hybridCache = null,
-        bool withTenantScoping = true) {
+        INodeHints? hints = null) {
         var services = new ServiceCollection();
         services.AddSingleton<ICurrentUser>(user);
-        // Registered first so AddHybridCache's TryAdd keeps it.
-        if (hybridCache is not null) services.AddSingleton(hybridCache);
-        if (withTenantScoping) {
-            // No resolved tenant by default: each request enters its tenant explicitly, or stays unresolved.
-            services.AddSingleton<ITenantResolver>(new FixedTenantResolver(null));
-            services.AddElarionTenantScoping();
-        }
+        if (hints is not null) services.AddSingleton(hints);
+        // No resolved tenant by default: each request enters its tenant explicitly, or stays unresolved.
+        services.AddSingleton<ITenantResolver>(new FixedTenantResolver(null));
+        services.AddElarionTenantScoping();
 
         services.AddElarionHandlerCaching();
         return services.BuildServiceProvider();
@@ -381,22 +326,6 @@ public sealed class HybridHandlerCacheTenantTests {
         public int Id { get; init; }
     }
 
-    private sealed class Policy(HandlerCacheScope scope) : IHandlerCachePolicy<Request> {
-        public string KeyPrefix => "scope-test";
-        public TimeSpan Expiration => TimeSpan.FromMinutes(1);
-        public HandlerCacheScope Scope => scope;
-        public IReadOnlyList<string> Tags { get; } = ["clients"];
-
-        public string CreateKey(Request request) {
-            return request.Id.ToString();
-        }
-    }
-
-    private sealed class InvalidationPolicy(HandlerCacheScope scope) : IHandlerCacheInvalidationPolicy {
-        public HandlerCacheScope Scope => scope;
-        public IReadOnlyList<string> Tags { get; } = ["clients"];
-    }
-
     private sealed class MutableCurrentUser : ICurrentUser {
         public string UserId { get; set; } = "user-a";
         public string? Email => null;
@@ -408,39 +337,29 @@ public sealed class HybridHandlerCacheTenantTests {
         }
     }
 
-    /// <summary>Records the physical key and tags of every entry and every removed tag, and stores nothing.</summary>
-    private sealed class RecordingHybridCache : HybridCache {
-        public List<(string Key, string[] Tags)> Entries { get; } = [];
+    /// <summary>What another node hears on the channel of the evictions.</summary>
+    private sealed class HintLogOf : INodeHintListener, IAsyncDisposable {
+        private readonly IAsyncDisposable _listening;
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _heard = new();
 
-        public List<string> RemovedTags { get; } = [];
-
-        public override async ValueTask<T> GetOrCreateAsync<TState, T>(
-            string key,
-            TState state,
-            Func<TState, CancellationToken, ValueTask<T>> factory,
-            HybridCacheEntryOptions? options = null,
-            IEnumerable<string>? tags = null,
-            CancellationToken cancellationToken = default) {
-            Entries.Add((key, tags?.ToArray() ?? []));
-            return await factory(state, cancellationToken);
+        public HintLogOf(INodeHints hints) {
+            _listening = hints.Listen("elarion_cache", this);
         }
 
-        public override ValueTask SetAsync<T>(
-            string key,
-            T value,
-            HybridCacheEntryOptions? options = null,
-            IEnumerable<string>? tags = null,
-            CancellationToken cancellationToken = default) {
-            return ValueTask.CompletedTask;
+        public void Received(string text) {
+            _heard.Enqueue(text);
         }
 
-        public override ValueTask RemoveAsync(string key, CancellationToken cancellationToken = default) {
-            return ValueTask.CompletedTask;
+        public void Listening() {
         }
 
-        public override ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken = default) {
-            RemovedTags.Add(tag);
-            return ValueTask.CompletedTask;
+        public async Task HasAsync(params string[] texts) {
+            await Wait.UntilAsync(() => _heard.Count >= texts.Length, describe: () => string.Join("\n", _heard));
+            _heard.Should().Equal(texts);
+        }
+
+        public ValueTask DisposeAsync() {
+            return _listening.DisposeAsync();
         }
     }
 }

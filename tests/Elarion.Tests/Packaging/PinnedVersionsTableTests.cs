@@ -38,7 +38,6 @@ public sealed partial class PinnedVersionsTableTests {
     /// or through another package, must be in the table, in the .NET 11 shared framework, or here.
     /// </summary>
     private static readonly Dictionary<string, string> LeftOut = new(StringComparer.OrdinalIgnoreCase) {
-        ["Microsoft.Extensions.Caching.Postgres"] = "used only inside Elarion.Caching.PostgreSql",
         ["OpenFeature.Contrib.Provider.FeatureManagement"] = "used only inside Elarion.FeatureFlags.FeatureManagement",
         ["Sylvan.Data.Excel"] = "used only inside Elarion.Spreadsheets",
         ["SQLite"] = "the native SQLite library SQLitePCLRaw.bundle_e_sqlite3 carries",

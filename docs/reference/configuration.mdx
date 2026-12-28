@@ -51,6 +51,14 @@ Read once, when the host starts. See [Several nodes and hints](/docs/capabilitie
 | `Elarion:Hints:ConnectionString` | the host's | The connection a node listens on, when the host's goes through a pooler in transaction mode. |
 | `Elarion:Hints:Scope` | the schema of the connection string | What keeps applications in one database apart. |
 
+## Caching
+
+Read once, when the host starts. See [Caching](/docs/capabilities/caching#memory).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Elarion:Caching:MemoryLimitMegabytes` | `64` | How much memory the cached results of a node take at most. `0` keeps none. |
+
 ## Build properties
 
 MSBuild properties the `Elarion` package makes visible to its generator (`buildTransitive/Elarion.targets`), set in a

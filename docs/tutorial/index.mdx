@@ -86,7 +86,7 @@ application logic, not an infrastructure detail — see [Solution structure](/do
 
 The runnable [`samples/Billing`](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) is this
 application, compiled and tested in the repository, with a few additions the tutorial leaves out: OpenAPI, a
-per-client dunning actor, feature flags, and a PostgreSQL second level for the handler cache.
+per-client dunning actor, and feature flags.
 
 ## Prerequisites
 
@@ -154,8 +154,8 @@ cd ../..
 
 The **host** project references the ASP.NET Core integration, which serves the operations, and the MCP server. It also
 references `Elarion` directly so the bundled generator runs in the host (it emits the module bootstrapper and the
-`AddElarion` entry); the opt-in resilience and handler-caching runtimes, which the host registers because the modules
-use them; the PostgreSQL provider, which brings the migration plan; and the job store, the durable bus of
+`AddElarion` entry); the opt-in resilience runtime, which the host registers because the modules
+use it; the PostgreSQL provider, which brings the migration plan; and the job store, the durable bus of
 integration events and the audit trail, which write on the same SQL session as the handlers.
 
 ```bash
@@ -164,7 +164,6 @@ dotnet add package Elarion
 dotnet add package Elarion.AspNetCore
 dotnet add package Elarion.AspNetCore.Mcp
 dotnet add package Elarion.Resilience
-dotnet add package Elarion.Caching
 dotnet add package Elarion.Sql.PostgreSql
 dotnet add package Elarion.Jobs
 dotnet add package Elarion.Messaging.Journals

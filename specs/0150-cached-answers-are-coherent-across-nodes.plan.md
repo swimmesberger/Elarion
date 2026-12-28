@@ -153,6 +153,14 @@ one generated file would miss the others. On a server that renders pages the val
 - **`Send` beside `SendAsync`.** Five of the six users wake somebody and wait for nothing. Without it each of them discards a task.
 - **`ISqlTransactionHints` says which database it is** (`IsCarriedBy`) and takes the transaction, so the session need not know what a catalog is.
 - **What only the package of a database uses is internal to the core**: how it offers its hints, and the check of FR-035. `Elarion.Sql.PostgreSql` references the core anyway.
+- **One policy, on bytes.** `IHandlerCachePolicy<TRequest>` and `IHandlerCachePayloadPolicy` are one `IHandlerCachePolicy<TRequest, TResponse>` that turns a response into UTF-8 bytes and back, with the
+  metadata of the canonical options. A value is always kept as bytes, so there was nothing left for a policy without a payload.
+- **The caller that computed a result gets it read back from the bytes too.** What a response loses in JSON shows at the first call and not only at the second.
+- **`HandlerCacheTags` is how a host knows what is cached** (FR-026). Every assembly's `ElarionAssemblyServices` registers one, and the handler generator adds one with the tags of its `[Cacheable]`
+  handlers, also for modules that are switched off. A host without generated composition registers none, and then every tag counts as cached, which costs a hint and never an old answer.
+- **`IHandlerCacheInvalidationPolicy.IsDefault`** tells a command's default eviction from a declared one.
+- **`ElarionCapability.Caching` is gone.** Every host has the cache, so no module can require it in vain. Its value 1 is not used again.
+- **`ISqlSessionParticipant.PendingChanges` is a text**, the name of the context, because a sibling plan (0152) reports it in a message. `IUnitOfWork.HasPendingChanges` and `ISqlSession` say whether there is one.
 
 ## Slices
 

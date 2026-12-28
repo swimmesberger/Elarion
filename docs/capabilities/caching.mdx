@@ -1,12 +1,13 @@
 ---
 title: Caching
-description: Declarative handler result caching with [Cacheable] and tag-based invalidation with [CacheInvalidate], backed by HybridCache.
+description: Declarative caching of handler results with [Cacheable] in the memory of each node, evicted with the commit of the command that changes what they show.
 ---
 
 Elarion can cache handler results declaratively. Mark a read handler with `[Cacheable]` and the
 generator wraps it in a cache decorator, stored under the operation's resource; a command clears the
-entries of the resources it writes when it succeeds, with no attribute. Caching is opt-in per query and
-integrates with the same [decorator pipeline](/docs/concepts/decorator-pipelines) as everything else.
+entries of the resources it writes when it commits, with no attribute. Caching is opt-in per query, needs no
+package and no registration, and integrates with the same
+[decorator pipeline](/docs/concepts/decorator-pipelines) as everything else.
 
 An operation's **resource** is the prefix of its name up to the last dot: `clients.get` reads `clients`,
 `clients.update` writes `clients`. `[Reads]` on a query and `[Writes]` on a command add resources
@@ -78,16 +79,22 @@ public sealed class GetClient(AppDbContext db)
 </Tab>
 </DataAccessTabs>
 
-The generator emits an `IHandlerCachePolicy<GetClient.Query>` from the attribute metadata and inserts
-a `CacheDecorator<,>` into the handler's pipeline. The decorator computes a key from the request,
-looks it up, and only runs the handler on a miss.
+The generator emits an `IHandlerCachePolicy<GetClient.Query, Result<GetClient.Response>>` from the attribute
+metadata and inserts a `CacheDecorator<,>` into the handler's pipeline. The decorator computes a key from the
+request, looks it up, and only runs the handler on a miss. Callers who ask for the same key while the handler
+runs wait for its result instead of running it again. When it fails, all of them get that failure, and nothing
+is kept.
+
+What is kept is the JSON of the response, written with the application's
+[JSON contexts](/docs/capabilities/serialization), so no caller can change what another one gets, and a response
+type must be in one of them, as for every transport.
 
 ### `[Cacheable]` properties
 
 | Property | Default | Meaning |
 | --- | --- | --- |
 | `tags` (constructor) | the operation's resources | Logical cache tags for grouping and invalidation. With none and no resource (a name without a dot and no `[Reads]`) the build fails with [`ELCACHE002`](/docs/reference/diagnostics). |
-| `DurationSeconds` | `60` | Entry lifetime, applied to both the distributed and local cache layers. |
+| `DurationSeconds` | `60` | How long a result is answered at most, counted from the start of the handler. |
 | `Scope` | `CurrentUser` | Whether keys and tags are isolated per user or shared globally. |
 | `KeyProperties` | all public request properties | Which request properties contribute to the key. An unknown name is reported at build time ([`ELCACHE007`](/docs/reference/diagnostics)). |
 
@@ -124,11 +131,11 @@ means every user *of the tenant in scope*.
 
 ## Invalidating with tags
 
-A command clears the cached entries of its resources after it succeeds, with no attribute: `clients.update`
-evicts the tag `clients` (and every resource its `[Writes]` names), in the `Global` scope described below.
-The invalidation is attached only when the host has a handler cache (`Elarion.Caching` referenced), so an
-application without one pays nothing. A query, a `[Cacheable]` handler, a singleton and an event consumer get
-none, and a command whose writes must not evict anything declares `[Writes(IncludeNameResource = false)]`.
+A command clears the cached entries of its resources [with its commit](#when-an-entry-is-gone), with no
+attribute: `clients.update` evicts the tag `clients` (and every resource its `[Writes]` names), in the `Global`
+scope described below. When nothing is cached under what it writes, that costs nothing. A query, a
+`[Cacheable]` handler, a singleton and an event consumer get none, and a command whose writes must not evict
+anything declares `[Writes(IncludeNameResource = false)]`.
 
 Invalidation is tag-based, so the writer does not need to know the concrete keys produced by read handlers.
 Declare `[CacheInvalidate]` to name other tags or another scope; without tags it names the same resources:
@@ -150,7 +157,7 @@ public sealed class UpdateClient(ISqlSession db)
             return AppError.NotFound($"Client {command.Id} was not found.");
         }
 
-        // The decorator invalidates the "clients" and "reports" tags on success.
+        // The "clients" and "reports" tags are evicted when this commits.
         return new Response(command.Id);
     }
 }
@@ -175,7 +182,7 @@ public sealed class UpdateClient(AppDbContext db)
 
         client.Name = command.Name;
         await db.SaveChangesAsync(ct);
-        // The decorator invalidates the "clients" and "reports" tags on success.
+        // The "clients" and "reports" tags are evicted when this commits.
         return new Response(client.Id);
     }
 }
@@ -184,8 +191,7 @@ public sealed class UpdateClient(AppDbContext db)
 </Tab>
 </DataAccessTabs>
 
-`[CacheInvalidate]` takes the same `tags` and `Scope` as `[Cacheable]`. A declared one requires the handler
-cache like `[Cacheable]` does. The scopes compose precisely:
+`[CacheInvalidate]` takes the same `tags` and `Scope` as `[Cacheable]`. The scopes compose precisely:
 
 - A **`Global`** invalidation (the default) evicts the globally shared entries **and** every user's
   `CurrentUser`-scoped entries for the listed tags. User-scoped entries are deliberately also stamped
@@ -204,6 +210,48 @@ cache like `[Cacheable]` does. The scopes compose precisely:
   mutating caller also owns.
 </Callout>
 
+## When an entry is gone
+
+An eviction belongs to the transaction of its command ([ADR-0301](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0301-cached-results-leave-every-node-with-the-commit.md)):
+
+- **It takes effect when the outermost transaction commits.** The node that ran the command has evicted before the
+  command answers. With [several nodes](#several-nodes), the others follow within a moment, as a rule in
+  milliseconds.
+- **A rollback evicts nothing.** That holds for a failed command, for a [preview](/docs/concepts/previewable-commands), for a
+  command that is sent inside another one's transaction and fails alone, and for the replayed answer of an
+  [idempotent command](/docs/concepts/idempotency).
+- **A command without a transaction of its own** (`[NoTransaction]`) evicts with every transaction it commits, and once
+  more when it ends, whatever it answers.
+- **It ends running handlers too.** A handler that read before the commit and answers after it gives its result only to
+  those who asked before the eviction. Nothing of it is kept, and a caller who asks afterwards gets a new answer.
+
+Inside a transaction a cached query always runs its handler, and its result is not kept: it may show changes that no
+one else can see yet, or that are rolled back. The same holds while an EF Core context of the scope has unsaved
+changes.
+
+Only a command evicts. A row that is changed past the operations, by hand or by another program, shows when
+`DurationSeconds` have passed.
+
+## Several nodes
+
+A host counts as [one node](/docs/capabilities/node-hints) unless it says otherwise, and then an eviction is a call in
+the process: no statement, no connection. With more than one node set `Elarion:SeveralNodes`, on each of them:
+
+```json
+{ "Elarion": { "SeveralNodes": true } }
+```
+
+The eviction is then part of the command's commit on PostgreSQL, and every node drops its copy. Three things follow
+from that:
+
+- **Another host on the same database**, such as one that only runs jobs, needs the setting too. Its commands evict
+  the results of the web application, although it caches nothing itself.
+- **A node that does not hear the others answers nothing from its cache.** While its connection to the database is
+  interrupted, every query runs its handler. When it hears them again, it starts empty.
+- **With a store per tenant**, or a channel of your own, the eviction follows the commit instead of being part of it.
+  When the node stops exactly between the two, the other nodes answer the old result until `DurationSeconds` have
+  passed.
+
 ## Tenant isolation
 
 A cache hit never runs the handler, so it never runs the
@@ -219,8 +267,7 @@ one `CurrentUser` entry per tenant. Nothing changes on the handler or its attrib
 | `SystemScope()` | Cached in a namespace of its own, never served to a tenant. | The listed tags in every tenant. |
 | No tenant resolved | Not cached: the handler runs on every call. | The listed tags in every tenant. |
 
-A tenant's id is hashed before it enters a key or tag, like a user id. A host without tenant scoping keeps
-exactly the keys and tags it had before.
+A tenant's id is hashed before it enters a key or tag, like a user id.
 
 **No tenant means no cache.** This fails closed, the same way the read filter matches no rows when
 the tenant is unresolved. A shared namespace for every caller without a tenant would be keyed on a
@@ -242,87 +289,41 @@ so their invalidations reach every tenant.
   `DurationSeconds` short for reads of such data.
 </Callout>
 
-## Registering the cache runtime
+## Memory
 
-The attributes and generated policies are runtime-neutral. The host chooses the implementation by the package it
-references. The default is backed by [`HybridCache`](https://learn.microsoft.com/aspnet/core/performance/caching/hybrid):
+The results are in the memory of the node: they are gone after a restart, and each node keeps its own. There is no
+second level. A table in the database that the query asks anyway would save nothing for most queries; an answer that
+is expensive enough to be worth storing belongs in a table that a [job](/docs/capabilities/jobs) keeps current.
 
-```csharp
-// dotnet add package Elarion.Caching
-builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // registers the handler cache
+All cached results of a node together take at most 64 MB. When that is full, the ones that were used longest ago make
+room. A result above 1 MB is answered and not kept.
+
+```json
+{ "Elarion": { "Caching": { "MemoryLimitMegabytes": 256 } } }
 ```
 
-With the package referenced, `builder.AddElarion(…)` calls `AddElarionHandlerCaching()` when a composed module has a
-`[Cacheable]` handler; without it, such a module refuses the host at start. `Elarion.Caching` is an opt-in sibling package — referencing it is what pulls
-`Microsoft.Extensions.Caching.Hybrid`, so the core stays dependency-light
-([ADR-0017](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0017-dependency-light-core.md)).
-This registers `HybridCache` and the default `IHandlerCache` (`HybridHandlerCache`). There are three
-ways to change the backing store, from least to most invasive:
+`0` keeps nothing; callers who ask for the same at the same time still share one run of the handler.
 
-- **Add an L2 distributed cache** so entries survive restarts and are shared across instances — see
-  [Adding an L2 distributed cache](#adding-an-l2-distributed-cache) below. The recommended default for
-  most applications is a PostgreSQL `UNLOGGED` table; Redis, SQL Server, and others work too.
-- **Swap the `HybridCache` implementation itself.** `HybridCache` is the abstraction, and
-  `HybridHandlerCache` simply resolves whatever `HybridCache` is in the container. Register your own
-  `HybridCache` *before* `builder.AddElarion(…)` — the cache's `AddHybridCache()` call uses
-  `TryAddSingleton`, so it adds the default only when one is not already registered, and your
-  implementation wins.
-- **Replace `IHandlerCache` entirely** when you want to bypass `HybridCache` and own the whole caching
-  contract. A replacement then owns [tenant isolation](#tenant-isolation) as well: the generated
-  policies' keys contain only request values.
+## Another cache
 
-## Adding an L2 distributed cache
+Every host that is composed with `builder.AddElarion(…)` has the cache; a host without it calls
+`AddElarionHandlerCaching()`. An `IHandlerCache` that the application registers replaces it, with all that belongs to it:
 
-`HybridCache` is two-tier. The **L1** is an in-process `MemoryCache` that absorbs the hot path and is
-lost on restart; the **L2** is an optional `IDistributedCache` that `HybridCache` auto-discovers from DI
-and uses for cross-instance coherence, warm-restart survival, and stampede coordination. With no L2
-registered, caching is L1-only — fine for a single instance, but each instance keeps its own copy and a
-restart starts cold.
-
-For most applications the recommended L2 is **a PostgreSQL `UNLOGGED` table** — reuse the database you
-already run instead of standing up a separate Redis tier. Referencing `Elarion.Caching.PostgreSql` is enough:
-
-```csharp
-// dotnet add package Elarion.Caching.PostgreSql
-builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
-```
-
-When a composed module caches a handler's results and the host names PostgreSQL with a connection string,
-`builder.AddElarion(…)` calls `AddElarionPostgreSqlHandlerCaching(connectionString)`. That registers the official
-`Microsoft.Extensions.Caching.Postgres` distributed cache as the L2 on the host's database — an auto-created
-`UNLOGGED` table named `elarion_cache` in the `public` schema — and the handler cache, so `HybridCache` picks the
-table up automatically. To change the table, configure the cache's options after `builder.AddElarion(…)`, so your
-values are applied last:
-
-```csharp
-builder.Services.Configure<PostgresCacheOptions>(options => {
-    options.SchemaName = "cache";
-    options.TableName = "handler_cache";
-});
-```
-
-<Callout type="info">
-  An `UNLOGGED` table skips the write-ahead log, so cache writes are cheap and produce no WAL or
-  replication traffic (this is the package's `UseWAL = false`, which Elarion defaults on). The tradeoff —
-  the table is **truncated on a crash or unclean shutdown** and is **not present on physical standby
-  replicas** — is exactly right for a cache: its contents are always reconstructible from the source of
-  truth, so the worst case is a cold repopulate, never data loss.
-</Callout>
-
-Why this fits most apps: `HybridCache`'s in-process L1 carries the high-frequency reads, so the L2 mostly
-handles cross-instance coherence and warm restarts — a load Postgres serves comfortably. Reach for a
-dedicated tier such as Redis when the cache itself must be a very high-throughput, independently scaled,
-or multi-region store, where routing all cache traffic through your primary Postgres (and the
-"not on replicas" limitation of `UNLOGGED`) would make the database the bottleneck. Any `IDistributedCache`
-works as the L2: register Redis (`AddStackExchangeRedisCache`), SQL Server, or another provider beside
-`builder.AddElarion(…)`, without `Elarion.Caching.PostgreSql`, and `HybridCache` uses it just the same.
+- `GetOrCreateAsync` answers or runs the handler. The policy says the key, the tags, the duration, and how a response
+  becomes bytes and back. Its key contains only values of the request, so the user and the
+  [tenant](#tenant-isolation) are up to your cache.
+- `InvalidateWithCommitAsync` is called **inside the command's transaction**, before it commits. A cache that evicts right
+  there evicts too early: a query that runs before the commit stores the old state again. Hand the eviction to
+  [`ICommitHints`](/docs/capabilities/node-hints) and evict when the hint arrives.
 
 ## How it composes
 
 `CacheDecorator<TRequest, TResponse>` and `CacheInvalidationDecorator<TRequest, TResponse>` are
 ordinary handler decorators inserted by the `[Cacheable]` / `[CacheInvalidate]` attributes. They sit
 in the generated pipeline alongside your application decorators, so caching composes deterministically
-with logging, validation, and transactions. Cache operations are also
+with logging, validation, and transactions: the invalidation is inside the transaction and inside the retries of
+`[Resilient]`, so each attempt has its own. Cache operations are also
 [trace-visible](/docs/capabilities/telemetry): get/create spans report the precise outcome —
-`miss-factory-executed`, `miss-non-cacheable`, `cached-or-coalesced`, or `bypass-no-tenant` — and
+`miss-factory-executed`, `miss-non-cacheable`, `cached-or-coalesced`, `bypass-no-tenant`,
+`bypass-in-transaction` or `bypass-not-hearing` — and
 invalidation emits its own spans, all without leaking full keys, raw user ids, or tenant ids into tags.

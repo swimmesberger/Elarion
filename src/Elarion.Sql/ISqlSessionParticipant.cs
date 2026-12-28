@@ -51,6 +51,12 @@ public interface ISqlSessionParticipant {
     /// the rollback left in their changed state). Called outside a transaction; the default holds nothing.
     /// </summary>
     ValueTask ResetAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+
+    /// <summary>
+    /// What holds changes it has not written yet, such as the name of an EF Core context's type, or <see langword="null"/> when nothing is
+    /// held back, which is the default.
+    /// </summary>
+    string? PendingChanges => null;
 }
 
 /// <summary>What the session did with a savepoint, as reported to an <see cref="ISqlSessionParticipant"/>.</summary>

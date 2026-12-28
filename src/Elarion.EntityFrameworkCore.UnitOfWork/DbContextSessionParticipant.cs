@@ -17,6 +17,8 @@ namespace Elarion.EntityFrameworkCore.UnitOfWork;
 /// </summary>
 internal sealed class DbContextSessionParticipant(DbContext context, SessionTransactionReplay replay)
     : ISqlSessionParticipant {
+    public string? PendingChanges => context.ChangeTracker.HasChanges() ? context.GetType().Name : null;
+
     public void Join(DbTransaction transaction) {
         if (context.Database.CurrentTransaction?.GetDbTransaction() == transaction) return;
 

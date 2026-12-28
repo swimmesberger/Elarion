@@ -1,0 +1,228 @@
+using System.Diagnostics;
+using AwesomeAssertions;
+using Elarion.Abstractions;
+using Elarion.Abstractions.Coordination;
+using Elarion.Abstractions.Idempotency;
+using Elarion.Abstractions.Identity;
+using Elarion.Caching;
+using Elarion.Sql;
+using Elarion.Tests.Authorization;
+using Elarion.Tests.Jobs;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Elarion.Tests.Caching;
+
+/// <summary>
+/// What a cached query answers after a command, through the pipelines the build writes for <see cref="CacheTestsModule"/> (spec 0150).
+/// The same scenarios for every host; where a deployment has one node, both are the same.
+/// </summary>
+public abstract class CachedAnswersTests : IAsyncLifetime {
+    protected const string Id = "1";
+
+    protected static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>The node that runs the commands.</summary>
+    private protected CacheHost Here { get; private set; } = null!;
+
+    /// <summary>Another node of the deployment, or the same one when there is one.</summary>
+    private protected CacheHost There { get; private set; } = null!;
+
+    private protected abstract Task<(CacheHost Here, CacheHost There)> StartAsync();
+
+    protected virtual ValueTask StopAsync() {
+        return ValueTask.CompletedTask;
+    }
+
+    public async ValueTask InitializeAsync() {
+        (Here, There) = await StartAsync();
+        await Here.WriteAsync($"INSERT INTO cache_notes (id, name) VALUES ({Id}, {"old"})");
+        foreach (var node in (CacheHost[])[Here, There]) {
+            // A node keeps nothing before it hears the others.
+            await Wait.UntilAsync(async () => {
+                await node.QueryAsync(Id);
+                return node.Store.IsHearing && node.Store.Count == 1;
+            });
+        }
+    }
+
+    public async ValueTask DisposeAsync() {
+        if (Here is not null) await Here.DisposeAsync();
+        if (There is not null && There != Here) await There.DisposeAsync();
+        await StopAsync();
+        GC.SuppressFinalize(this);
+    }
+
+    // The bug: until now the other node answered the old state until its copy had expired.
+    [Fact]
+    public async Task Spec0150_FR001_ACommand_EvictsHereBeforeItAnswers_AndThereWithinASecond() {
+        for (var i = 0; i < 20; i++) {
+            var name = $"name {i}";
+            (await Here.SendAsync(new RenameCacheNote.Command(Id, name))).IsSuccess.Should().BeTrue();
+            var answered = Stopwatch.GetTimestamp();
+
+            (await Here.QueryAsync(Id)).Should().Be(name);
+            await Wait.UntilAsync(async () => await There.QueryAsync(Id) == name);
+            Stopwatch.GetElapsedTime(answered).Should().BeLessThan(TimeSpan.FromSeconds(1));
+        }
+    }
+
+    [Theory]
+    [InlineData(CommandEnd.Fails)]
+    [InlineData(CommandEnd.Throws)]
+    public async Task Spec0150_FR002_ACommandThatIsRolledBack_EvictsNothing(CommandEnd end) {
+        await SendToTheEndAsync(new RenameCacheNote.Command(Id, "never", end), end);
+
+        await NothingWasEvictedAsync();
+    }
+
+    // The transaction of the outer command decides, not the command that evicts.
+    [Fact]
+    public async Task Spec0150_FR002_ANestedCommand_EvictsWhenTheOuterOneCommits_AndNotBefore() {
+        var whileOpen = new List<string?>();
+        Here.Probe.InCommand = async _ => {
+            whileOpen.Add(await Here.QueryAsync(Id));
+            whileOpen.Add(await There.QueryAsync(Id));
+        };
+
+        (await Here.SendAsync(new RenameCacheNoteWithin.Command(Id, "new"))).IsSuccess.Should().BeTrue();
+
+        // Once in the inner command and once in the outer one, each on both nodes.
+        whileOpen.Should().Equal("old", "old", "old", "old");
+        (await Here.QueryAsync(Id)).Should().Be("new");
+        await Wait.UntilAsync(async () => await There.QueryAsync(Id) == "new");
+    }
+
+    [Theory]
+    [InlineData(CommandEnd.Fails)]
+    [InlineData(CommandEnd.Throws)]
+    public async Task Spec0150_FR002_ANestedCommandWhoseOuterOneIsRolledBack_EvictsNothing(CommandEnd end) {
+        await SendToTheEndAsync(new RenameCacheNoteWithin.Command(Id, "never", Outer: end), end);
+
+        await NothingWasEvictedAsync();
+    }
+
+    [Fact]
+    public async Task Spec0150_FR002_ANestedCommandThatIsRolledBackAlone_EvictsNothing() {
+        (await Here.SendAsync(new RenameCacheNoteWithin.Command(Id, "never", CommandEnd.Fails))).IsSuccess.Should().BeTrue();
+
+        await NothingWasEvictedAsync();
+    }
+
+    [Theory]
+    [InlineData(CommandEnd.Succeeds)]
+    [InlineData(CommandEnd.Fails)]
+    [InlineData(CommandEnd.Throws)]
+    public async Task Spec0150_FR002_ACommandThatCommitsItself_EvictsWithEachCommit_WhateverItAnswers(CommandEnd end) {
+        string[] names = ["one", "two", "three"];
+        var seen = new List<string?>();
+        Here.Probe.InCommand = async _ => {
+            var name = names[seen.Count];
+            seen.Add(await Here.QueryAsync(Id));
+            await Wait.UntilAsync(async () => await There.QueryAsync(Id) == name);
+        };
+
+        await SendToTheEndAsync(new RenameCacheNoteEach.Command(Id, names, end), end);
+
+        seen.Should().Equal(names);
+        (await Here.QueryAsync(Id)).Should().Be("three");
+    }
+
+    [Fact]
+    public async Task Spec0150_FR003_APreview_EvictsNothing_AndTheCommitDoes() {
+        (await Here.SendAsync<RenamePreviewedCacheNote.Command, RenamePreviewedCacheNote.Outcome>(
+            new RenamePreviewedCacheNote.Command(Id, "new", true))).IsSuccess.Should().BeTrue();
+        await NothingWasEvictedAsync();
+
+        (await Here.SendAsync<RenamePreviewedCacheNote.Command, RenamePreviewedCacheNote.Outcome>(
+            new RenamePreviewedCacheNote.Command(Id, "new"))).IsSuccess.Should().BeTrue();
+        (await Here.QueryAsync(Id)).Should().Be("new");
+        await Wait.UntilAsync(async () => await There.QueryAsync(Id) == "new");
+    }
+
+    // The command sees its own change, and nobody else gets what it saw.
+    [Theory]
+    [InlineData(CommandEnd.Succeeds)]
+    [InlineData(CommandEnd.Fails)]
+    public async Task Spec0150_FR006_AQueryInTheTransactionOfACommand_SeesItsChange_AndIsNotKept(CommandEnd end) {
+        await Here.SendAsync(new RenameAndGetCacheNote.Command(Id, "own", end));
+
+        Here.Probe.LastSeenInCommand.Should().Be("own");
+        (await Here.QueryAsync(Id)).Should().Be(end is CommandEnd.Succeeds ? "own" : "old");
+    }
+
+    /// <summary>What was cached before is still answered from the cache on both nodes once everything that is out has arrived.</summary>
+    private protected async Task NothingWasEvictedAsync() {
+        (await Here.CatchUpAsync()).Should().BeTrue();
+        (await There.CatchUpAsync()).Should().BeTrue();
+        var (here, there) = (Here.Probe.Reads, There.Probe.Reads);
+        (await Here.QueryAsync(Id)).Should().Be("old");
+        (await There.QueryAsync(Id)).Should().Be("old");
+        (Here.Probe.Reads, There.Probe.Reads).Should().Be((here, there));
+    }
+
+    private async Task SendToTheEndAsync<TCommand>(TCommand command, CommandEnd end) where TCommand : notnull {
+        var sending = Here.SendAsync(command);
+        if (end is CommandEnd.Throws) {
+            (await FluentActions.Awaiting(() => sending).Should().ThrowAsync<InvalidOperationException>()).WithMessage("asked to throw");
+            return;
+        }
+
+        (await sending).IsSuccess.Should().Be(end is CommandEnd.Succeeds);
+    }
+
+    /// <summary>One node with the module of the tests, whose operations are sent as a transport does, each in a scope of its own.</summary>
+    private protected sealed class CacheHost : IAsyncDisposable {
+        private readonly ServiceProvider _services;
+
+        public CacheHost(Action<IServiceCollection> configure, bool hasModule = true) {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton(Probe);
+            configure(services);
+            services.AddElarionHandlerCaching();
+            services.AddElarionHandlerSender();
+            services.AddSingleton<ICurrentUser>(new FakeCurrentUser());
+            if (hasModule) {
+                Fixtures.ElarionAssemblyServices.Register(services);
+                CacheTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
+            }
+
+            _services = services.BuildServiceProvider();
+        }
+
+        public IServiceProvider Services => _services;
+
+        public CacheProbe Probe { get; } = new();
+
+        public HandlerCacheStore Store => _services.GetRequiredService<HandlerCacheStore>();
+
+        public async Task<string?> QueryAsync(string id) {
+            return (await SendAsync<GetCacheNote.Query, string>(new GetCacheNote.Query(id))).Value;
+        }
+
+        public Task<Result<string>> SendAsync<TRequest>(TRequest request) where TRequest : notnull {
+            return SendAsync<TRequest, string>(request);
+        }
+
+        public async Task<Result<TResponse>> SendAsync<TRequest, TResponse>(TRequest request, string? idempotencyKey = null)
+            where TRequest : notnull {
+            await using var scope = _services.CreateAsyncScope();
+            if (idempotencyKey is not null) scope.ServiceProvider.GetRequiredService<IIdempotencyKeySeed>().Seed(idempotencyKey);
+            return await scope.ServiceProvider.GetRequiredService<IHandler<TRequest, Result<TResponse>>>().HandleAsync(request, Ct);
+        }
+
+        public async Task WriteAsync(SqlInterpolatedStringHandler statement) {
+            await using var scope = _services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ISqlSession>().ExecuteAsync(statement, Ct);
+        }
+
+        public ValueTask<bool> CatchUpAsync() {
+            return _services.GetRequiredService<INodeHints>().CatchUpAsync(Ct);
+        }
+
+        public ValueTask DisposeAsync() {
+            return _services.DisposeAsync();
+        }
+    }
+}

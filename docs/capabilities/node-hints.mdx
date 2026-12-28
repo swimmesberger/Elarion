@@ -22,10 +22,11 @@ What the setting changes:
 | --- | --- | --- |
 | A [job or message](/docs/capabilities/queues) this node cannot start at once | waits for a free place | wakes another node within milliseconds |
 | A [client call](/docs/capabilities/connections#on-several-nodes) to a client that is not connected here | is answered `client.not_connected` at once | asks the other nodes |
+| A command that changes what a [cached query](/docs/capabilities/caching) answers | evicts it in the process | evicts it on every node, with its commit |
 | A [client command](/docs/capabilities/connections/client-commands), a change to a [device](/docs/capabilities/devices), a [sign-in](/docs/capabilities/open-sign-ins) that was withdrawn | reaches the connections of the process | reaches those of every node |
 
 **What protects stored data does not depend on it.** Claims, leases and version checks are always on, so a message is not handled twice because
-the setting is missing. What suffers is how soon the other nodes notice something: they find it at their next poll, or not until a cache entry or a connection ends.
+the setting is missing. What suffers is how soon the other nodes notice something: they find it at their next poll, or answer a cached result until its duration has passed.
 
 ## When the setting is missing
 

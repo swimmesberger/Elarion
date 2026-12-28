@@ -137,7 +137,8 @@ public static class ElarionComposition {
         services.AddElarionOperationSender();
         services.AddElarionOperationAdmission();
         services.AddElarionAfterCommit();
-        services.AddElarionNodeHints();
+        // Also where nothing is cached: a worker evicts what the nodes that serve requests have cached (ADR-0301). Brings the hints.
+        services.AddElarionHandlerCaching();
         services.AddElarionJobContext();
         services.AddElarionErrorContractMonitor();
         services.AddElarionClaimsCurrentUser();
@@ -195,8 +196,6 @@ public static class ElarionComposition {
     internal static (Type Service, string Remedy)? ProviderOf(ElarionCapability capability) {
         return capability switch {
             ElarionCapability.Validation => (typeof(IRequestValidator), "reference Elarion.Validation"),
-            ElarionCapability.Caching => (typeof(IHandlerCache),
-                "reference Elarion.Caching, or Elarion.Caching.PostgreSql"),
             ElarionCapability.Resilience => (typeof(IResiliencePipelineRunner), "reference Elarion.Resilience"),
             ElarionCapability.Idempotency => (typeof(IIdempotencyStore),
                 "reference Elarion.Idempotency.PostgreSql, or call UseInMemory()"),
@@ -236,7 +235,6 @@ public static class ElarionComposition {
     internal static string Describe(ElarionCapability capability) {
         return capability switch {
             ElarionCapability.Validation => "validates its request",
-            ElarionCapability.Caching => "caches its results",
             ElarionCapability.Resilience => "is [Resilient]",
             ElarionCapability.Idempotency => "is idempotent",
             ElarionCapability.EventConsumers => "consumes an integration event",

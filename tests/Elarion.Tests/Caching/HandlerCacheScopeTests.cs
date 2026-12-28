@@ -1,21 +1,19 @@
-using System.Text.Json;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Identity;
-using Elarion.Caching;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Elarion.Tests.Caching;
 
 /// <summary>
-/// Scope semantics of <see cref="HybridHandlerCache"/>: user-scoped entries are isolated per user but carry
+/// Scope semantics of the handler cache: user-scoped entries are isolated per user but carry
 /// the global tag namespace, so the default attribute pairing — <c>[Cacheable]</c> (CurrentUser) with
 /// <c>[CacheInvalidate]</c> (Global) — actually evicts, while a CurrentUser-scoped invalidation clears only
 /// the invoking user's entries. Also covers the failed-<c>Result</c> never-cached control flow.
 /// </summary>
-public sealed class HybridHandlerCacheScopeTests {
+public sealed class HandlerCacheScopeTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -34,7 +32,7 @@ public sealed class HybridHandlerCacheScopeTests {
 
         // A different user runs the mutating command; its [CacheInvalidate] default scope is Global.
         user.UserId = "user-b";
-        await cache.InvalidateAsync(new InvalidationPolicy(HandlerCacheScope.Global), Ct);
+        await cache.InvalidateWithCommitAsync(new TestEviction(HandlerCacheScope.Global, "clients"), Ct);
 
         user.UserId = "user-a";
         await GetOrCreateAsync(cache, () => {
@@ -86,7 +84,7 @@ public sealed class HybridHandlerCacheScopeTests {
         factoryCalls.Should().Be(2);
 
         // User B invalidates with an explicit CurrentUser scope: only B's namespace is cleared.
-        await cache.InvalidateAsync(new InvalidationPolicy(HandlerCacheScope.CurrentUser), Ct);
+        await cache.InvalidateWithCommitAsync(new TestEviction(HandlerCacheScope.CurrentUser, "clients"), Ct);
 
         var forB = await GetOrCreateAsync(cache, () => {
             factoryCalls++;
@@ -116,7 +114,7 @@ public sealed class HybridHandlerCacheScopeTests {
             return "shared";
         }, HandlerCacheScope.Global);
 
-        await cache.InvalidateAsync(new InvalidationPolicy(HandlerCacheScope.CurrentUser), Ct);
+        await cache.InvalidateWithCommitAsync(new TestEviction(HandlerCacheScope.CurrentUser, "clients"), Ct);
 
         var again = await GetOrCreateAsync(cache, () => {
             factoryCalls++;
@@ -131,7 +129,7 @@ public sealed class HybridHandlerCacheScopeTests {
         await using var provider = CreateProvider(out _);
         var cache = provider.GetRequiredService<IHandlerCache>();
         var factoryCalls = 0;
-        var policy = new Policy(HandlerCacheScope.Global);
+        var policy = new TestResultCachePolicy<Request, string>("scope-test", HandlerCacheScope.Global, "clients");
 
         var first = await cache.GetOrCreateAsync(
             policy,
@@ -162,7 +160,7 @@ public sealed class HybridHandlerCacheScopeTests {
         await using var provider = CreateProvider(out _);
         var cache = provider.GetRequiredService<IHandlerCache>();
         var factoryCalls = 0;
-        var policy = new PayloadPolicy();
+        var policy = new TestResultCachePolicy<Request, string>("payload-scope-test", HandlerCacheScope.Global, "clients");
 
         var failed = await cache.GetOrCreateAsync(
             policy,
@@ -199,7 +197,7 @@ public sealed class HybridHandlerCacheScopeTests {
     public async Task Spec0135_FR003_AFileFromTheCache_StillSaysItIsNotToBeStored() {
         await using var provider = CreateProvider(out _);
         var cache = provider.GetRequiredService<IHandlerCache>();
-        var policy = new FilePolicy();
+        var policy = new TestResultCachePolicy<Request, ElarionFile>("file-test", HandlerCacheScope.CurrentUser, "files");
         var factoryCalls = 0;
 
         ValueTask<Result<ElarionFile>> Build(CancellationToken _) {
@@ -220,7 +218,7 @@ public sealed class HybridHandlerCacheScopeTests {
         Func<string> factory,
         HandlerCacheScope scope = HandlerCacheScope.CurrentUser) {
         return await cache.GetOrCreateAsync(
-            new Policy(scope),
+            new TestCachePolicy<Request, string>("scope-test", scope, "clients"),
             new Request { Id = 1 },
             _ => ValueTask.FromResult(factory()),
             Ct);
@@ -236,61 +234,6 @@ public sealed class HybridHandlerCacheScopeTests {
 
     private sealed record Request {
         public int Id { get; init; }
-    }
-
-    private sealed class Policy(HandlerCacheScope scope) : IHandlerCachePolicy<Request> {
-        public string KeyPrefix => "scope-test";
-        public TimeSpan Expiration => TimeSpan.FromMinutes(1);
-        public HandlerCacheScope Scope => scope;
-        public IReadOnlyList<string> Tags { get; } = ["clients"];
-
-        public string CreateKey(Request request) {
-            return request.Id.ToString();
-        }
-    }
-
-    private sealed class PayloadPolicy : IHandlerCachePayloadPolicy<Request, Result<string>> {
-        public string KeyPrefix => "payload-scope-test";
-        public TimeSpan Expiration => TimeSpan.FromMinutes(1);
-        public HandlerCacheScope Scope => HandlerCacheScope.Global;
-        public IReadOnlyList<string> Tags { get; } = ["clients"];
-
-        public string CreateKey(Request request) {
-            return request.Id.ToString();
-        }
-
-        public string Serialize(Result<string> response, JsonSerializerOptions options) {
-            return response.Value;
-        }
-
-        public Result<string> Deserialize(string payload, JsonSerializerOptions options) {
-            return Result<string>.Success(payload);
-        }
-    }
-
-    // As the generated policy of a [Cacheable] handler does: the payload is the response in its canonical JSON.
-    private sealed class FilePolicy : IHandlerCachePayloadPolicy<Request, Result<ElarionFile>> {
-        public string KeyPrefix => "file-test";
-        public TimeSpan Expiration => TimeSpan.FromMinutes(1);
-        public HandlerCacheScope Scope => HandlerCacheScope.CurrentUser;
-        public IReadOnlyList<string> Tags { get; } = ["files"];
-
-        public string CreateKey(Request request) {
-            return request.Id.ToString();
-        }
-
-        public string Serialize(Result<ElarionFile> response, JsonSerializerOptions options) {
-            return JsonSerializer.Serialize(response.Value, options);
-        }
-
-        public Result<ElarionFile> Deserialize(string payload, JsonSerializerOptions options) {
-            return JsonSerializer.Deserialize<ElarionFile>(payload, options)!;
-        }
-    }
-
-    private sealed class InvalidationPolicy(HandlerCacheScope scope) : IHandlerCacheInvalidationPolicy {
-        public HandlerCacheScope Scope => scope;
-        public IReadOnlyList<string> Tags { get; } = ["clients"];
     }
 
     private sealed class MutableCurrentUser : ICurrentUser {
