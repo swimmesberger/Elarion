@@ -261,3 +261,4 @@ ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a
  ELJRN004   | Elarion.Generators                 | Error    | Two consumers of a journal share a name
  ELJRN005   | Elarion.Generators                 | Error    | A type that derives from a journal is no entry of it
  ELCALL001  | Elarion.Generators                 | Error    | [ClientCall] cannot be used
+ ELCMD001   | Elarion.Generators                 | Error    | [ClientCommand] cannot be used

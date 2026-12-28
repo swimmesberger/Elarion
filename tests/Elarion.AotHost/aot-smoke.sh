@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the published Elarion.AotHost binary against a PostgreSQL and calls it as its clients do: people behind a proxy that
 # forwards a JWT, scripts and machines with API tokens, a device with its own, uploads and downloads of blobs, messages of a
-# queue, also for a consumer outside the application, entries of a journal, accounts with a password. It proves that the packages the
+# queue, also for a consumer outside the application, commands for a client, entries of a journal, accounts with a password. It proves that the packages the
 # host combines work without a JIT compiler and without reflection:
 #
 #   dotnet publish tests/Elarion.AotHost -c Release -r linux-x64 -o artifacts/aot-host
@@ -414,6 +414,20 @@ equal "the report of another postman" queue.not_taken "$(json .code)"
 call 204 POST /letters/report "${person[@]}" "${as_json[@]}" --data "{\"postman\":\"pat\",\"id\":\"$letter\"}"
 call 200 POST /letters/take "${person[@]}" "${as_json[@]}" --data '{"postman":"sam"}'
 equal "the next letter" '[["second",1]]' "$(jq -c 'map([.text, .attempt])' "$work/body")"
+
+# A command for a client that is no device: sent to an account, taken by it, reported, and its result read in its type.
+call 200 GET /whoami "${person[@]}"
+till=$(json .userId)
+call 200 POST /tills/open "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg till "$till" '{till: $till, reason: "change"}')"
+opening=$(jq -r . "$work/body")
+call 200 POST /tills/ask "${person[@]}" "${as_json[@]}" --data '{}'
+equal "the till's command" "[[\"$opening\",\"till.open\",{\"reason\":\"change\"}]]" "$(jq -c 'map([.id, .name, .arguments])' "$work/body")"
+call 409 GET "/tills/opened?command=$opening" "${person[@]}"
+call 200 POST /tills/ask "${person[@]}" "${as_json[@]}" \
+  --data "$(jq -cn --arg id "$opening" '{outcome: {id: $id, state: "Succeeded", result: {cash: 120.5}}}')"
+equal "the till without a command" 0 "$(json length)"
+call 200 GET "/tills/opened?command=$opening" "${person[@]}"
+equal "the till's result" 120.5 "$(json .cash)"
 
 # The journal as a stream of events, for a browser that has a position and gets the entries of one key behind it.
 curl -sN --max-time 3 "${person[@]}" "$base/notes/two/stream?after=0" >"$work/events" || true

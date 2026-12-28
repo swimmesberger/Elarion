@@ -84,7 +84,14 @@ public enum ElarionCapability {
     /// An operation names a rate limit policy (<c>[RateLimit]</c>, ADR-0286): an <c>IOperationRateLimiter</c>
     /// (Elarion.RateLimiting). The use names the policy in <see cref="ElarionCapabilityUse.Detail"/>.
     /// </summary>
-    RateLimiting = 16
+    RateLimiting = 16,
+
+    /// <summary>
+    /// A record is a client command (<c>[ClientCommand]</c>, spec 0144): <c>IClientCommands</c>, which
+    /// <c>Elarion.ClientCommands</c> registers on PostgreSQL. The use names the record in
+    /// <see cref="ElarionCapabilityUse.Handler"/>.
+    /// </summary>
+    ClientCommands = 17
 }
 
 /// <summary>

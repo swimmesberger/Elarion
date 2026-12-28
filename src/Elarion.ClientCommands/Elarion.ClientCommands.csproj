@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Client commands for Elarion (spec 0144, ADR-0293): an application tells the client of a principal, a kiosk or an agent, to do something once, also when it is away. IClientCommands stores the command in the caller's transaction and says how it ended; IClientCommandInbox gives it to the client over any connection or operation, one at a time and in order. A command is a record beside a message of Elarion.Queues, on the PostgreSQL database the application already runs, with or without EF Core, with a migration stream of its own; one in memory is for tests.</Description>
+    <PackageTags>elarion;commands;connections;iot;kiosk;agent;postgresql;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+    <!-- A command is a message of the queue, which orders, expires and gives it out (ADR-0291). -->
+    <ProjectReference Include="..\Elarion.Queues\Elarion.Queues.csproj"/>
+    <!-- The records are written on the SQL session (ADR-0145), with generated [SqlRecord] mappers. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <!-- Their table is a step of the host's migration plan, in a stream of its own (ADR-0143). -->
+    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
+  </ItemGroup>
+
+  <!-- The row mappers are generated into this assembly; nothing of the generator ships with the package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+    <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
+    <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

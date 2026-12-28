@@ -1,0 +1,261 @@
+---
+title: Client commands
+description: Tell one client to do something once, also when it is away — stored in your transaction, given in order, expired in time, and with an outcome you can read.
+---
+
+A kiosk should install version 4.2 tonight, and it may be switched off right now. A **client command** tells one client to do
+something once. It is stored with your other writes, waits while the client is away, expires when its time is over, and ends with an
+outcome the application can read.
+
+The client is a *principal*: whatever signs in to your application under an id of its own, such as a kiosk or an edge agent. For hardware
+that pairs with a code and has a kind, take [device commands](/docs/capabilities/devices#commands), which work the same way.
+
+## Which one to take
+
+| | [Client event](/docs/capabilities/events/client-events) | [Client call](/docs/capabilities/connections#ask-a-client-and-wait-for-its-answer) | Client command | [Message for an outside consumer](/docs/capabilities/queues#a-consumer-outside-the-application) |
+| --- | --- | --- | --- | --- |
+| Says | Something changed | Answer me now | Do this once, also later | Here is work, whoever takes it |
+| To | Everybody who subscribed | One connected client | One principal, named by the sender | Any consumer that asks |
+| A client that is away | Reads again when it returns | Is not asked | Gets it when it returns, unless it expired | Asks when it returns |
+| Arrives | At most once | At most once | At least once, with the same id | At least once, with the same id |
+| Is tried again when it failed | No | No | No: how it ended is the answer | Yes, up to its attempts |
+| Afterwards | Nothing | The answer | A record with its outcome, for a time | Nothing |
+
+## Declare and send
+
+```bash
+dotnet add package Elarion.ClientCommands
+```
+
+A host composed with `AddElarion` that names PostgreSQL needs no more; another one calls `AddElarionPostgreSqlClientCommands()`. A host
+that declares a client command and has nothing to keep it in, as on SQLite, does not start.
+
+Declare the command as a record with its arguments, and the type of its result when it has one:
+
+```csharp
+[ClientCommand("kiosk.update", Expires = "12h", RunsFor = "30m")]
+public sealed record UpdateKiosk(string Version) : IClientCommand<KioskUpdated>;
+
+public sealed record KioskUpdated(string From, string To);
+```
+
+The build registers it with its module and writes its JSON metadata. A command without a result implements `IClientCommand`. Then inject
+`IClientCommands` and send it:
+
+```csharp
+[Operation("kiosks.update")]
+[RequirePermission("kiosks.update")]
+public sealed class UpdateKiosks(IClientCommands commands) : IHandler<UpdateKiosks.Command, Result<Guid>> {
+    public sealed record Command(string KioskId, string Version) : ICommand;
+
+    public ValueTask<Result<Guid>> HandleAsync(Command command, CancellationToken ct) =>
+        commands.SendAsync(command.KioskId, new UpdateKiosk(command.Version), cancellationToken: ct);
+}
+```
+
+`SendAsync` answers the id of the command and does not wait for the client. When your unit of work rolls back, the client never hears of
+it. From there the command is in one of these states:
+
+| State | Means |
+| --- | --- |
+| `Waiting` | The client was not given it yet. Only now can it be cancelled. |
+| `Sent` | The client was given it and did not answer. |
+| `Running` | The client says it is at it. |
+| `Succeeded`, `Failed` | The client said how it ended, with a result or an error. |
+| `Expired` | Its time was over. |
+| `Cancelled` | Somebody cancelled it, or a newer one replaced it. |
+
+- **It always expires**, after two minutes unless the declaration (`Expires`) or the call (`ClientCommandOptions.Expires`) says otherwise,
+  from five seconds to 30 days. Once the client says `Running`, it has the time of `RunsFor` instead, ten minutes unless set.
+- **One at a time, in the order of the commits.** The next command is given out when the one before has ended.
+- **`Replace = true`** cancels the waiting commands of the same name when a new one is sent, for a command of which only the newest counts.
+- **Nobody checks the id you send to.** The block knows no kiosks. A command to a principal that does not exist waits and expires.
+- **At most 100 commands of a principal are open.** More fail with `client.commands_full`. The arguments and the result are at most 16 KB of
+  JSON each.
+- **Arguments and results are stored in the clear** until the command is deleted, 90 days after its end unless you set
+  `ClientCommandsOptions.Retention`. Do not put a secret into a command. Logs and traces contain neither.
+
+`IClientCommands` also reads and cancels: `FindAsync(id)`, `GetResultAsync<KioskUpdated>(id)`, `ListAsync(principalId)` in pages with the
+newest first, and `CancelAsync(id)`. Who may do that is yours to decide, so the permission belongs on your handler.
+
+## When it ended
+
+The end is an integration event, published once in the transaction that notes it:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[Service]
+public sealed class NoteTheUpdate(ISqlSession db) {
+    [ConsumeEvent]
+    public async ValueTask HandleAsync(ClientCommandEnded e, CancellationToken ct) {
+        if (e is { Name: "kiosk.update", State: ClientCommandState.Expired })
+            await db.ExecuteAsync($"UPDATE kiosks SET needs_a_visit = true WHERE id = {e.PrincipalId}", ct);
+    }
+}
+```
+
+</Tab>
+<Tab value="EF Core">
+
+```csharp
+[Service]
+public sealed class NoteTheUpdate(AppDbContext db) {
+    [ConsumeEvent]
+    public async ValueTask HandleAsync(ClientCommandEnded e, CancellationToken ct) {
+        if (e is { Name: "kiosk.update", State: ClientCommandState.Expired })
+            await db.Kiosks.Where(kiosk => kiosk.Id == e.PrincipalId)
+                .ExecuteUpdateAsync(set => set.SetProperty(kiosk => kiosk.NeedsAVisit, true), ct);
+    }
+}
+```
+
+</Tab>
+</DataAccessTabs>
+
+## Give it to the client
+
+The server side of the client injects `IClientCommandInbox`. The principal you pass is always the one that signed in, never an id the
+client names in a message.
+
+### Over a connection
+
+`WatchAsync` answers the command that is next and then each one that follows, whichever node it is sent on. It holds no database connection
+while it waits. The codec of a [WebSocket](/docs/capabilities/connections/websocket) or [TCP](/docs/capabilities/connections/tcp) connection
+runs it beside its reading loop:
+
+```csharp
+internal sealed class KioskCodec(WebSocketClientConnection connection, IServiceScopeFactory scopes, ILogger<KioskCodec> logger)
+    : IClientConnectionProtocol {
+    private readonly CancellationTokenSource _closed = new();
+    private Task _commands = Task.CompletedTask;
+
+    public ValueTask OnOpenedAsync(ClientConnection opened, CancellationToken ct) {
+        _commands = SendCommandsAsync(opened, _closed.Token);
+        return ValueTask.CompletedTask;
+    }
+
+    private async Task SendCommandsAsync(ClientConnection opened, CancellationToken ct) {
+        try {
+            await using var scope = SeededScope(opened);
+            var inbox = scope.ServiceProvider.GetRequiredService<IClientCommandInbox>();
+            await foreach (var command in inbox.WatchAsync(opened.PrincipalId!, ct))
+                await connection.SendTextAsync(KioskMessage.Write(command), ct);      // your wire format
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested) {
+            // Nobody awaits this loop. A kiosk that stayed connected would get no command any more, so let it connect again.
+            logger.LogError(ex, "The commands of the kiosk {Kiosk} stopped.", opened.PrincipalId);
+            await connection.CloseAsync(ct: ct);
+        }
+    }
+
+    public async ValueTask OnTextAsync(string message, CancellationToken ct) {
+        var identity = connection.Connection;
+        await using var scope = SeededScope(identity);
+        var inbox = scope.ServiceProvider.GetRequiredService<IClientCommandInbox>();
+        await inbox.ReportAsync(identity.PrincipalId!, KioskMessage.ReadReport(message), ct);
+    }
+
+    public async ValueTask OnClosedAsync(ClientConnection closed, ClientConnectionEnd end, CancellationToken ct) {
+        await _closed.CancelAsync();
+        await _commands.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        _closed.Dispose();
+    }
+
+    // The caller of the scope, and with it the tenant, are those of the connection.
+    private AsyncServiceScope SeededScope(ClientConnection identity) {
+        var context = new DispatchScopeContext();
+        context.Set(identity.Principal);
+        context.Set(identity);
+        var scope = scopes.CreateAsyncScope();
+        scope.ServiceProvider.SeedScope(context);
+        return scope;
+    }
+}
+```
+
+### A client that only asks
+
+A client without a connection calls an operation. It says how its last command ended and takes the next one, in one unit of work:
+
+```csharp
+[Operation("agents.next")]
+public sealed class NextForAgent(IClientCommandInbox inbox, ICurrentUser agent) : IHandler<NextForAgent.Command, Result<NextForAgent.Next>> {
+    public sealed record Command(ClientCommandReport? Outcome) : ICommand;
+
+    public sealed record Next(ClientCommandToRun? Command);
+
+    public async ValueTask<Result<Next>> HandleAsync(Command command, CancellationToken ct) {
+        if (command.Outcome is { } outcome) {
+            var reported = await inbox.ReportAsync(agent.UserId, outcome, ct);
+            if (!reported.IsSuccess) return reported.Error;
+        }
+
+        return new Next(await inbox.TakeAsync(agent.UserId, ct));
+    }
+}
+```
+
+`ReportAsync` answers the command when the report changed it, and `null` when it changed nothing: the command has ended, the same was
+reported before, or it belongs to another principal. When your handler stores something of its own with an outcome, store it only for the
+former, and a report that arrives twice does no harm.
+
+### What the client has to do
+
+- **Remember the id of the last command and its outcome**, also across a restart. The connection can break after the client acted and before
+  it said so. It then gets the same command with the same id, and must report the outcome again instead of acting twice.
+- **Report `Running` for anything that takes longer than `Expires`.** Until then the clock of `Expires` runs.
+- **Look at `ExpiresAt`** when it starts later than it was told.
+
+### One principal is one program
+
+Two connections of one principal that both watch both get the command. So give each kiosk an id of its own, and do not send commands to a
+person, who has several tabs. `SingleConnectionPerPrincipal` on the [endpoint](/docs/capabilities/connections#one-connection-per-principal)
+keeps one connection per node, which also covers a client that comes back before the server noticed that it was gone.
+
+## Tenants
+
+A command belongs to a principal in the tenant of the sender. The same id in another tenant is another principal, with an order and a limit
+of its own. A caller in no tenant or in the system scope names the tenant with `ClientCommandOptions.TenantId`; one in a tenant cannot name
+another. A caller in a tenant sees and cancels that tenant's commands, and a caller in none sees all of the database.
+`ClientCommandEnded` is consumed in the tenant of the command.
+
+Under a [store per tenant](/docs/capabilities/tenant-stores) a command is in the store of its tenant, so one without a tenant is refused.
+From the system scope, or in no tenant, name the tenant when you send, and enter it with `ITenantContext.Scope` to read or cancel.
+
+## Commands are messages of a queue
+
+Each open command is a message of the [queue](/docs/capabilities/queues) `clients.command`, which the package registers itself. For you this
+means:
+
+- **At least one node has to run the queue's worker**, which it does unless `Elarion:Queues:RunWorker` is `false`. It ends the commands whose
+  time is over, within 60 seconds, also when their client never returns.
+- **You can pause all commands** with `IQueueControl.PauseAsync("clients.command", reason)`. What is sent meanwhile waits, and still expires.
+  After `ResumeAsync` clients that watch get their commands within 30 seconds. `PerNode`, `AcrossNodes` and `Priority` do not apply.
+- **Two units of work that send to the same principal wait for each other**, and so does the report that ends a command of it. A client that
+  watches waits as well, on a database connection, while a unit of work sends to it or takes its command. Keep such a unit of work short.
+- **Send to several principals in the order of their ids.** In another order two units of work can end in a deadlock, of which PostgreSQL lets
+  one fail.
+
+The nodes tell each other about new commands over the connection they listen on anyway. A hint that is lost costs at most 30 seconds, because
+each node looks again for the clients that watch there. A node on which nobody watches sends no statement for it.
+
+## Telemetry
+
+The meter `Elarion.ClientCommands` has `client_command.duration`, the seconds from the send to the end of a command, tagged with
+`elarion.client_command.name` and `elarion.client_command.outcome`.
+
+## Testing
+
+`AddElarionInMemoryClientCommands()` keeps the commands in memory, for a test host without a database. The test plays the client:
+
+```csharp
+builder.Services.AddElarionInMemoryClientCommands();
+
+// after the handler under test has sent it
+var command = await inbox.TakeAsync("kiosk-1", ct);
+await inbox.ReportAsync("kiosk-1", new ClientCommandReport { Id = command!.Id, State = ClientCommandState.Failed, Error = "disk full" }, ct);
+```
+
+It is one node without units of work, and publishes no `ClientCommandEnded`. Test those on PostgreSQL.

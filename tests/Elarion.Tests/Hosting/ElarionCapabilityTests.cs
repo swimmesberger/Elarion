@@ -30,7 +30,8 @@ public sealed class ElarionCapabilityTests {
                 [ElarionCapability.EventConsumers] = 13,
                 [ElarionCapability.Queues] = 14,
                 [ElarionCapability.Journals] = 15,
-                [ElarionCapability.RateLimiting] = 16
+                [ElarionCapability.RateLimiting] = 16,
+                [ElarionCapability.ClientCommands] = 17
             });
     }
 }

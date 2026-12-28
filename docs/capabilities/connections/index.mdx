@@ -32,6 +32,9 @@ one authorization, one validation pass, one transaction per batch, visible in th
   <Card title="Device gateways" href="/docs/capabilities/connections/device-gateway">
     Keepalives, codec conversations, and the full device-gateway loop with actors.
   </Card>
+  <Card title="Client commands" href="/docs/capabilities/connections/client-commands">
+    Tell one client to do something once, also when it is away, and read how it ended.
+  </Card>
   <Card title="Simulation & testing" href="/docs/capabilities/connections/testing">
     Socket-less simulated connections, in-memory TCP links, and the WebSocket test host.
   </Card>
@@ -125,10 +128,10 @@ call without an answer implements `IClientCall<Unit>`.
 
 What to use when the server has something to say:
 
-| | [Client event](/docs/capabilities/events/client-events) | [Device command](/docs/capabilities/devices#commands) | Client call |
+| | [Client event](/docs/capabilities/events/client-events) | [Client command](/docs/capabilities/connections/client-commands) | Client call |
 | --- | --- | --- | --- |
 | Says | Something changed | Do this once, also later | Answer me now |
-| To | Everybody who subscribed | One device | One connected client |
+| To | Everybody who subscribed | One principal, or one [device](/docs/capabilities/devices#commands) | One connected client |
 | A client that is away | Reads again when it returns | Gets it when it returns, unless it expired | Is not asked |
 | Arrives | At most once | At least once | At most once |
 | The caller | Does not wait | Does not wait | Waits for the answer |

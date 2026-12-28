@@ -1,6 +1,7 @@
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Caching;
+using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Features;
 using Elarion.Abstractions.Hosting;
@@ -223,6 +224,10 @@ public static class ElarionComposition {
                 "reference Elarion.DurableObjects, and run the host on PostgreSQL (UsePostgreSql)"),
             ElarionCapability.RateLimiting => (typeof(IOperationRateLimiter),
                 "reference Elarion.RateLimiting, and register each policy with AddElarionRateLimit"),
+            // Elarion.ClientCommands registers IClientCommands on PostgreSQL only (spec 0144, FR-021).
+            ElarionCapability.ClientCommands => (typeof(IClientCommands),
+                "reference Elarion.ClientCommands, and run the host on PostgreSQL (UsePostgreSql); a test host calls "
+                + "AddElarionInMemoryClientCommands()"),
             _ => null
         };
     }
@@ -244,6 +249,7 @@ public static class ElarionComposition {
             ElarionCapability.Workflows => "is a workflow",
             ElarionCapability.DurableObjects => "is a durable object",
             ElarionCapability.RateLimiting => "names a rate limit policy ([RateLimit])",
+            ElarionCapability.ClientCommands => "is a client command",
             _ => "uses " + capability
         };
     }

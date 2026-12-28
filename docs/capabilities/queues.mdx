@@ -199,6 +199,10 @@ at the end. `[ConsumedOutside]` says that such a program is the consumer of a me
 public sealed record PrintLabel(string PrinterId, Guid LabelId);
 ```
 
+When the sender names the one client that has to do it, and wants to know how it ended, take a
+[client command](/docs/capabilities/connections/client-commands) instead: it goes to that client over its connection, is not tried again, and
+leaves a record with its outcome.
+
 The application offers the operations the program calls, and checks there who asks. `IOutsideConsumer<T>` does the rest:
 
 ```csharp
