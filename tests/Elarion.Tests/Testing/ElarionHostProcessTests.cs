@@ -187,7 +187,8 @@ public sealed class ElarionHostProcessTests : IDisposable {
             Executable = Published ?? Built,
             Settings = new Dictionary<string, string?>(_proxy.Settings) {
                 ["ConnectionStrings:Default"] = connectionString, ["AppPasswords:SecretPrefix"] = "test_",
-                ["DeviceUpdates:PublicKey"] = _build.PublicKey, ["Elarion:KeyRing:MasterKey"] = _masterKey
+                ["DeviceUpdates:PublicKey"] = _build.PublicKey, ["Elarion:KeyRing:MasterKey"] = _masterKey,
+                ["Elarion:Mail:Service"] = "Capture"
             }
         };
     }
