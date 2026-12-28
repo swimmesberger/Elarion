@@ -2,7 +2,7 @@
 // of its configuration, its commands and its history. Each part shows to a caller who may read it.
 import {Suspense, useCallback, useRef, useState} from "react"
 import {useQuery} from "@tanstack/react-query"
-import {Alert, Fact, Facts, PageHeader, QueryState, RelatedLinks} from "@swimmesberger/elarion-ui"
+import {Alert, Fact, Facts, JsonBlock, PageHeader, QueryState, RefreshButton, RelatedLinks} from "@swimmesberger/elarion-ui"
 import {ShellLink, useCanCall, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {useDevicesClient} from "./generated/module-client.js"
 import type {DeviceConfiguration, DeviceDetails} from "./types.js"
@@ -14,7 +14,7 @@ import {HistoryList} from "./HistoryList.js"
 import {useKindContributions, useKindName} from "./kinds.js"
 import {hasPaired, PairingDialog, type OpenCode} from "./PairingDialog.js"
 import {Part} from "./Part.js"
-import {devicesErrorText, DeviceTime, has, isMissing, Json, PresenceBadge, Refresh, StateBadge} from "./parts.js"
+import {devicesErrorText, DeviceTime, has, isMissing, PresenceBadge, StateBadge} from "./parts.js"
 
 /** How often a device is read while a code is open, in a host that cannot tell the page that it paired. */
 const PAIRING_READ_MS = 3_000
@@ -53,7 +53,7 @@ export function DevicePage({deviceId}: { readonly deviceId: string }) {
         description={<span className="font-mono text-xs wrap-anywhere">{deviceId}</span>}
         actions={
           <>
-            <Refresh fetching={query.isFetching} onClick={() => void read()}/>
+            <RefreshButton fetching={query.isFetching} onClick={() => void read()}/>
             {device !== undefined && <DeviceActions device={device} onPair={() => setPairing(true)}/>}
           </>
         }
@@ -176,11 +176,11 @@ function Status({details}: { readonly details: DeviceDetails }) {
 }
 
 function StatusMembers({status}: { readonly status: unknown }) {
-  if (typeof status !== "object" || status === null || Array.isArray(status)) return <Json value={status}/>
+  if (typeof status !== "object" || status === null || Array.isArray(status)) return <JsonBlock value={status}/>
   return (
     <Facts>
       {Object.entries(status).map(([member, value]) => (
-        <Fact key={member} label={member}>{typeof value === "object" && value !== null ? <Json value={value}/> : String(value)}</Fact>
+        <Fact key={member} label={member}>{typeof value === "object" && value !== null ? <JsonBlock value={value}/> : String(value)}</Fact>
       ))}
     </Facts>
   )

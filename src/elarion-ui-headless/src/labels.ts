@@ -36,6 +36,7 @@ export const defaultLabels: Readonly<Record<string, string>> = {
   "elarion.action.close": "Close",
   "elarion.action.confirm": "Confirm",
   "elarion.action.dismiss": "Dismiss",
+  "elarion.action.refresh": "Refresh",
   "elarion.action.retry": "Try again",
   "elarion.action.submit": "Save",
   "elarion.action.submitting": "Saving…",

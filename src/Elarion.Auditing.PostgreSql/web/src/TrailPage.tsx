@@ -2,8 +2,8 @@
 // Every read leaves an entry, so nothing is read that nobody asked for: no polling, no read when the window gets the focus.
 import {useEffect, useRef, useState} from "react"
 import {skipToken, useQuery} from "@tanstack/react-query"
-import {Download, RefreshCw} from "lucide-react"
-import {Button, cn, DataTable, defineColumns, EmptyState, PageHeader} from "@swimmesberger/elarion-ui"
+import {Download} from "lucide-react"
+import {Button, DataTable, defineColumns, EmptyState, PageHeader, RefreshButton} from "@swimmesberger/elarion-ui"
 import type {Labels} from "@swimmesberger/elarion-ui-headless"
 import {ShellLink, useCanCall, useLabels, useList, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {toFilter, type TrailAddress} from "./address.js"
@@ -66,10 +66,7 @@ export function TrailPage({address, onAddress}: {
         description={labels.t("auditTrail.description")}
         actions={
           <>
-            <Button type="button" variant="outline" size="sm" onClick={list.refetch} disabled={list.isFetching}>
-              <RefreshCw aria-hidden className={cn(list.isFetching && "animate-spin")}/>
-              {labels.t("auditTrail.refresh")}
-            </Button>
+            <RefreshButton fetching={list.isFetching} onClick={list.refetch}/>
             {capabilities.hasPermission(Permissions.auditTrail.export) && (
               <Button type="button" size="sm" variant="outline" onClick={() => setExporting(true)}>
                 <Download aria-hidden/>

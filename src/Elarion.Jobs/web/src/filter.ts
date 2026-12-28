@@ -1,7 +1,7 @@
 // The filter of `jobs.list`, as the page's form holds it and as the request carries it. The list, `jobs.retryMany` and
 // `jobs.cancelMany` take the same filter, so what the operator sees is what a change to many jobs acts on. Pure
 // functions: the form's text in, the request's filter out.
-import {instantToWallTime, wallTimeToInstant} from "@swimmesberger/elarion-ui-headless"
+import {instantToWallTime, traceTime, wallTimeToInstant} from "@swimmesberger/elarion-ui-headless"
 import type {JobFilter, JobState} from "./types.js"
 
 /** The states a job can be in, in the order of the module's enum. */
@@ -50,19 +50,12 @@ export function toJobFilter(form: JobFilterForm, timeZone?: string, now: number 
   return Object.keys(filter).length === 0 ? undefined : (filter as JobFilter)
 }
 
-const HOUR = 3_600_000
-/** The longest time a filter by trace may name (`JobsModule.MaxTraceDays`). */
-const TRACE_TIME = 31 * 24 * HOUR
-
 /**
  * The filter of a trace, which names the time its jobs were enqueued in: the time that is set, and for a part that is open
  * the longest one, up to an hour from now.
  */
-export function withTime(traceId: string, time: Pick<JobFilter, "enqueuedFrom" | "enqueuedBefore">, now: number = Date.now()): JobFilter {
-  const {enqueuedFrom, enqueuedBefore} = time
-  const last = Math.min(typeof enqueuedFrom === "string" ? Date.parse(enqueuedFrom) + TRACE_TIME : Number.POSITIVE_INFINITY, now + HOUR)
-  const before = typeof enqueuedBefore === "string" ? enqueuedBefore : new Date(last).toISOString()
-  const from = typeof enqueuedFrom === "string" ? enqueuedFrom : new Date(Date.parse(before) - TRACE_TIME).toISOString()
+export function withTime(traceId: string, time: Pick<JobFilter, "enqueuedFrom" | "enqueuedBefore">, now?: number): JobFilter {
+  const {from, before} = traceTime({from: time.enqueuedFrom, before: time.enqueuedBefore}, now)
   return {traceId, enqueuedFrom: from, enqueuedBefore: before}
 }
 

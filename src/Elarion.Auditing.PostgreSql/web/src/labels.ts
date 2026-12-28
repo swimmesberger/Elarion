@@ -7,7 +7,6 @@ export const labels = {
   "auditTrail.nav": "Audit trail",
   "auditTrail.title": "Audit trail",
   "auditTrail.description": "Who did what, and when. Looking at it leaves an entry too.",
-  "auditTrail.refresh": "Refresh",
   "auditTrail.none": "–",
 
   "auditTrail.status.sealed": "Sealed: a later change shows.",

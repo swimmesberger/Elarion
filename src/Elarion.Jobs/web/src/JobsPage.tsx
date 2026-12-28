@@ -1,15 +1,15 @@
 // The jobs: the filter of `jobs.list`, the matching jobs newest first a page at a time (keyset paging), and the change
 // of every job of the filter (FR-032). Styling is design tokens and Elarion's components only.
 import {useState, type FormEvent} from "react"
-import {RefreshCw} from "lucide-react"
-import {Button, DataTable, Field, Input, PageHeader, defineColumns, cn} from "@swimmesberger/elarion-ui"
+import {Button, DataTable, Field, Input, PageHeader, RefreshButton, defineColumns} from "@swimmesberger/elarion-ui"
+import {shorten} from "@swimmesberger/elarion-ui-headless"
 import {useCanCall, useLabels, useList, ShellLink} from "@swimmesberger/elarion-ui-headless/react"
 import {ManyAtOnce} from "./ManyAtOnce.js"
 import {useJobsClient} from "./generated/module-client.js"
 import type {JobFilter, JobRow} from "./types.js"
 import {emptyFilterForm, jobStates, toForm, toJobFilter, type JobFilterForm, type JobsAddress} from "./filter.js"
 import {useFollowJobList} from "./follow.js"
-import {isPostponed, progressText, shorten} from "./format.js"
+import {isPostponed, progressText} from "./format.js"
 import {Modules} from "./generated/vocabulary.js"
 import {JobTime} from "./JobTime.js"
 import {Sections} from "./sections.js"
@@ -70,12 +70,7 @@ export function JobsPage({address = {}}: { readonly address?: JobsAddress }) {
       <PageHeader
         title={labels.t("jobs.page.title")}
         description={labels.t("jobs.page.description")}
-        actions={
-          <Button variant="outline" size="sm" onClick={list.refetch} disabled={list.isFetching}>
-            <RefreshCw aria-hidden className={cn(list.isFetching && "animate-spin")}/>
-            {labels.t("jobs.refresh")}
-          </Button>
-        }
+        actions={<RefreshButton fetching={list.isFetching} onClick={list.refetch}/>}
       />
       <Sections current="jobs"/>
       <FilterForm opened={opened} onApply={(next) => list.setFilter("filter", next)}/>

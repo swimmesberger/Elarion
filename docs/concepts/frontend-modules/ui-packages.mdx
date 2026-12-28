@@ -606,6 +606,9 @@ below its label. `Progress` is a named bar; `value={null}` says that something r
 </Facts>
 ```
 
+`<JsonBlock value={job.command} aria-label="Command" />` shows a stored JSON value indented, and `shorten(message)` makes one short
+line of a long text.
+
 ## Page headers
 
 `<PageHeader>` has a place for each thing a page says about itself. Only `title` is required; the actions and the facts
@@ -624,6 +627,9 @@ wrap on a phone, and a title without a place to break breaks anywhere.
 ```
 
 It does not name the browser's tab: the title there belongs to the application, whose router sets it per route.
+
+`<RefreshButton fetching={list.isFetching} onClick={list.refetch} />` among the actions reads the page again. A page that
+[follows a client event](#following-a-client-event) keeps it for hosts without client events.
 
 ## Copying and choosing
 

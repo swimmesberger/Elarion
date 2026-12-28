@@ -3,14 +3,13 @@
 // of the filter again after the page said how many there are. Each is offered only to a caller who may call it.
 import {useState, type FormEvent} from "react"
 import {useQuery} from "@tanstack/react-query"
-import {Button, DataTable, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Field, Input, PageHeader, Skeleton, defineColumns} from "@swimmesberger/elarion-ui"
-import {classifyError, type ErrorView} from "@swimmesberger/elarion-ui-headless"
+import {Button, DataTable, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Field, Input, JsonBlock, PageHeader, RefreshButton, Skeleton, defineColumns} from "@swimmesberger/elarion-ui"
+import {classifyError, shorten, type ErrorView} from "@swimmesberger/elarion-ui-headless"
 import {useCanCall, useChangeMany, useCommand, useLabels, useList, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {useJobsClient} from "./generated/module-client.js"
 import type {DeadMessageFilter, DeadMessageRow} from "./types.js"
-import {formatJson, shorten} from "./format.js"
 import {JobsError} from "./JobsError.js"
-import {Forbidden, Refresh} from "./QueuesPage.js"
+import {Forbidden} from "./QueuesPage.js"
 import {Sections} from "./sections.js"
 
 export function DeadMessagesPage() {
@@ -100,7 +99,7 @@ function DeadMessages() {
       <PageHeader
         title={labels.t("jobs.deadMessages.title")}
         description={labels.t("jobs.deadMessages.description")}
-        actions={<Refresh fetching={list.isFetching} onClick={list.refetch}/>}
+        actions={<RefreshButton fetching={list.isFetching} onClick={list.refetch}/>}
       />
       <Sections current="deadMessages"/>
       <FilterForm onApply={(next) => list.setFilter("filter", next)}/>
@@ -204,9 +203,7 @@ function MessageBody({message}: { readonly message: DeadMessageRow }) {
       {query.isPending && <Skeleton className="h-24 w-full"/>}
       {query.error !== null && <JobsError error={classifyError(query.error)} onRetry={() => void query.refetch()}/>}
       {query.data !== undefined && (
-        <pre aria-label={labels.t("jobs.deadMessages.body")} className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">
-          {formatJson(query.data.body)}
-        </pre>
+        <JsonBlock aria-label={labels.t("jobs.deadMessages.body")} value={query.data.body}/>
       )}
     </DialogContent>
   )

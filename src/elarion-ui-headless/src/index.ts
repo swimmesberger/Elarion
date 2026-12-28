@@ -77,7 +77,8 @@ export {
   type ValueFieldMember,
   type ValueShape,
 } from "./value-field.js"
-export {isId, isTraceId} from "./ids.js"
+export {isId, isTraceId, traceTime, type TimeRange} from "./ids.js"
+export {shorten} from "./text.js"
 export {httpBaseUrl, type TransportUrls} from "./transport.js"
 export {createLabels, defaultLabels, errorLabelKeys, type LabelOptions, type LabelParams, type Labels} from "./labels.js"
 export {clientEventSource, decideCall, refusalText, type ClientEvents, type ClientEventSource} from "./gating.js"

@@ -5,7 +5,6 @@ export const labels = {
   "devices.nav.devices": "Devices",
   "devices.page.title": "Devices",
   "devices.page.description": "The hardware of the application, and whether it is there.",
-  "devices.refresh": "Refresh",
   "devices.none": "–",
 
   "devices.name": "Name",

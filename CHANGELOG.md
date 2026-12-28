@@ -17,6 +17,9 @@ minor releases may include breaking changes.
   first, asks with the number, changes after a yes, and goes on where more records match than one call changes. `formatTimeSpan` writes
   the text of a .NET `TimeSpan` in the reader's language. See
   [A change of every record of a filter](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages#a-change-of-every-record-of-a-filter).
+- **`RefreshButton` and `JsonBlock`** (`@swimmesberger/elarion-ui`), and `shorten` and `traceTime` (`@swimmesberger/elarion-ui-headless`),
+  which the pages of the modules had each written for themselves. The labels `jobs.refresh`, `devices.refresh`, `deviceUpdates.refresh`
+  and `auditTrail.refresh` are gone: an application that replaced one replaces `elarion.action.refresh`.
 - **An operator sees why a workflow run does not go on, and lets it go on** (`Elarion.Workflows`, `Elarion.Abstractions`, spec 0165).
   The module `Workflows` has new operations. `workflows.list` answers the application's workflows with their signals and the form of the
   signals' values, their schedule, and how many runs are open, in trouble, stalled and failed. `workflows.runs.retry` lets a failed or

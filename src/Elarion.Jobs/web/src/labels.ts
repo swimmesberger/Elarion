@@ -11,7 +11,6 @@ export const labels = {
   "jobs.section.queues": "Queues",
   "jobs.section.schedules": "Schedules",
   "jobs.section.deadMessages": "Dead messages",
-  "jobs.refresh": "Refresh",
   "jobs.none": "–",
   "jobs.forbidden": "You may not look at this.",
 

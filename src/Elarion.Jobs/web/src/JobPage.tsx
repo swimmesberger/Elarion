@@ -4,14 +4,13 @@
 // to the job's client events touches (follow.ts).
 import {useState} from "react"
 import {useQuery} from "@tanstack/react-query"
-import {RefreshCw} from "lucide-react"
-import {Button, CopyButton, Fact, Facts, PageHeader, Progress, QueryState, RelatedLinks, cn} from "@swimmesberger/elarion-ui"
+import {Button, CopyButton, Fact, Facts, JsonBlock, PageHeader, Progress, QueryState, RefreshButton, RelatedLinks} from "@swimmesberger/elarion-ui"
 import {formatTimeSpan, type ErrorView} from "@swimmesberger/elarion-ui-headless"
 import {RecordLink, ShellLink, useCommand, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {useJobsClient} from "./generated/module-client.js"
 import type {JobRow, JobsMethods} from "./types.js"
 import {useFollowJob} from "./follow.js"
-import {formatJson, progressText} from "./format.js"
+import {progressText} from "./format.js"
 import {Modules} from "./generated/vocabulary.js"
 import {JobsError, jobsErrorText} from "./JobsError.js"
 import {JobTime} from "./JobTime.js"
@@ -35,12 +34,7 @@ export function JobPage({jobId}: { readonly jobId: string }) {
         back={<ShellLink module={Modules.Jobs} to="~/" className="hover:text-foreground">{labels.t("jobs.detail.back")}</ShellLink>}
         title={labels.t("jobs.detail.title", {name: job?.name ?? ""})}
         description={<span className="font-mono text-xs">{jobId}</span>}
-        actions={
-          <Button variant="outline" size="sm" onClick={() => void query.refetch()} disabled={query.isFetching}>
-            <RefreshCw aria-hidden className={cn(query.isFetching && "animate-spin")}/>
-            {labels.t("jobs.refresh")}
-          </Button>
-        }
+        actions={<RefreshButton fetching={query.isFetching} onClick={() => void query.refetch()}/>}
       />
       <QueryState query={query} message={jobsErrorText}>{(details) => <JobDetails details={details}/>}</QueryState>
     </section>
@@ -144,7 +138,7 @@ function Json({title, value}: { readonly title: string; readonly value: unknown 
   return (
     <section aria-label={title} className="flex flex-col gap-2">
       <h2 className="text-sm font-medium">{title}</h2>
-      <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">{formatJson(value)}</pre>
+      <JsonBlock value={value}/>
     </section>
   )
 }

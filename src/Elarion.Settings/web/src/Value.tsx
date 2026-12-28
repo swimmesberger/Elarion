@@ -1,4 +1,4 @@
-import {Fact, Facts} from "@swimmesberger/elarion-ui"
+import {Fact, Facts, JsonBlock} from "@swimmesberger/elarion-ui"
 import {useLabels} from "@swimmesberger/elarion-ui-headless/react"
 import type {Setting} from "./types.js"
 import {memberOf, memberTitle, textOf, wordsOf} from "./words.js"
@@ -11,21 +11,17 @@ export function Value({setting}: { readonly setting: Setting }) {
   if (typeof value !== "object" || value === null) {
     return <span className="whitespace-pre-wrap">{textOf(labels, field, value, wordsOf(key))}</span>
   }
-  if (field.kind !== "Record") return <Json value={value}/>
+  if (field.kind !== "Record") return <JsonBlock value={value}/>
   return (
     <Facts>
       {(field.members ?? []).map((member) => {
         const part = memberOf(value, member.name)
         return (
           <Fact key={member.name} label={memberTitle(labels, key, member.name)}>
-            {typeof part === "object" && part !== null ? <Json value={part}/> : textOf(labels, member, part, `${wordsOf(key)}.${member.name}`)}
+            {typeof part === "object" && part !== null ? <JsonBlock value={part}/> : textOf(labels, member, part, `${wordsOf(key)}.${member.name}`)}
           </Fact>
         )
       })}
     </Facts>
   )
-}
-
-function Json({value}: { readonly value: unknown }) {
-  return <pre className="max-w-full overflow-x-auto rounded-md bg-muted p-2 font-mono text-xs">{JSON.stringify(value, null, 2)}</pre>
 }
