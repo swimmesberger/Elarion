@@ -273,6 +273,18 @@ only over TLS, so a page's parallel calls share one connection. Trust the develo
 `builder.WebHost.UseKestrelHttpsConfiguration()`. See
 [Operation wire › HTTPS and HTTP/2 in development](/docs/capabilities/transports/operations#https-and-http2-in-development).
 
+## The identity of a build
+
+While a deployment rolls, nodes of two builds share a database. `BuildIdentity` (`Elarion.Hosting`) tells them apart: a
+hash of the assemblies the application's handlers, workflows and jobs and their types live in. Every node of one build computes the same
+value, and a change to any of these assemblies gives another one. It is no version number, and it does not say which build is newer.
+
+The framework records it with a [stalled workflow run](/docs/capabilities/workflows#deploying-while-runs-are-in-flight), so that a node of
+another build tries the run again. An application can use it as well, for example in the key of what it keeps in a store all nodes share
+and the next build must not read. Where workflows are registered it injects `BuildIdentity`; elsewhere it registers
+`services.AddSingleton(BuildIdentity.Of)`. A change only in a helper library that holds none of those types is not seen. A build whose
+assemblies are not deterministic is a new one on every compilation, so build once and deploy that to every node.
+
 ## The composition document
 
 The tool that deploys an application needs to know what it is composed of: which modules at which versions, which

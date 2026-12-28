@@ -1056,7 +1056,10 @@ internal enum WorkflowMismatchCause {
     StepsDiffer,
 
     /// <summary>A recorded answer, or a signal's value, cannot be read as the type the method asks for.</summary>
-    AnswerUnreadable
+    AnswerUnreadable,
+
+    /// <summary>The run's input cannot be read, so its method cannot be called (spec 0161, FR-032).</summary>
+    InputUnreadable
 }
 
 /// <summary>
@@ -1064,8 +1067,8 @@ internal enum WorkflowMismatchCause {
 /// and the sentence a stalled run keeps as its reason.
 /// </summary>
 /// <param name="Cause">Why it does not fit.</param>
-/// <param name="Position">The place, from 1: the number of the step the method asked for, or of the unreadable record.</param>
-/// <param name="Recorded">The record's name: the one not asked for, or the one that does not read.</param>
+/// <param name="Position">The place, from 1: the number of the step the method asked for, or of the unreadable record; 0 for the input.</param>
+/// <param name="Recorded">The record's name: the one not asked for, or the one that does not read; empty for the input.</param>
 /// <param name="Asked">What the method asked for there; <see langword="null"/> when it returned, or for an unreadable answer.</param>
 /// <param name="Reason">The sentence that names them.</param>
 internal sealed record WorkflowMismatch(
@@ -1098,6 +1101,19 @@ internal static class WorkflowRunErrors {
     public static WorkflowRunEnd Unreadable(AppError unreadable, WorkflowStepRow record) {
         return WorkflowRunEnd.Differs(unreadable,
             new WorkflowMismatch(WorkflowMismatchCause.AnswerUnreadable, record.Position, record.Name, null, unreadable.Message));
+    }
+
+    /// <summary>
+    /// The end of an advance that cannot read the run's input. A node of another build may read it, so the run stalls; a test
+    /// has one build, so its drain fails the run.
+    /// </summary>
+    public static WorkflowRunEnd InputUnreadable(WorkflowRunContext context, Exception why) {
+        var error = AppError.Internal(
+            $"The stored input of the run {context.Run.Id} cannot be read as '{context.Workflow.InputType.FullName}': {why.Message}",
+            "workflow.input_unreadable");
+        return context.Message.IsTestDrain
+            ? WorkflowRunEnd.Fail(error)
+            : WorkflowRunEnd.Differs(error, new WorkflowMismatch(WorkflowMismatchCause.InputUnreadable, 0, "", null, error.Message));
     }
 
     /// <summary>The method asked for <paramref name="asked"/> where the record has <paramref name="recorded"/>.</summary>

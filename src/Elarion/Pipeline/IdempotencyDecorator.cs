@@ -37,6 +37,10 @@ namespace Elarion.Pipeline;
 /// redelivery, unless a translator answers it.
 /// </para>
 /// <para>
+/// A stored answer this build cannot read is answered as <see cref="ErrorCodes.IdempotencyAnswerUnreadable"/>: the command was
+/// carried out, so it does not run again (ADR-0315).
+/// </para>
+/// <para>
 /// A transaction the database aborted (a serialization failure or a deadlock) runs again under the same conditions as in
 /// <see cref="TransactionDecorator{TRequest,TResponse}"/> (ADR-0147): the whole run, the claim included, since the
 /// claim rolled back with the transaction; the outcome stored under the key is that of the run that commits. The
@@ -163,9 +167,8 @@ public sealed class IdempotencyDecorator<TRequest, TResponse>(
                 .ConfigureAwait(false);
             switch (begin.Status) {
                 case IdempotencyBeginStatus.Replay:
-                    RecordOutcome("replayed");
                     await scope.RollbackAsync(ct).ConfigureAwait(false);
-                    return Done(policy.Deserialize(begin.Payload!, jsonOptions));
+                    return Done(Replay(begin.Payload!));
                 case IdempotencyBeginStatus.InProgress:
                     RecordOutcome("conflict");
                     await scope.RollbackAsync(ct).ConfigureAwait(false);
@@ -256,6 +259,22 @@ public sealed class IdempotencyDecorator<TRequest, TResponse>(
 
     // The generated pipeline passes the metadata; a hand-composed decorator falls back to the inner handler's type.
     private HandlerMetadata Handler => handler ?? new HandlerMetadata(inner.GetType(), typeof(TRequest), typeof(TResponse));
+
+    // An answer a node of another build stored may not fit the type of this one. The command ran, so it does not run again.
+    private TResponse Replay(string payload) {
+        try {
+            var response = policy.Deserialize(payload, jsonOptions);
+            RecordOutcome("replayed");
+            return response;
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException) {
+            RecordOutcome("answer_unreadable");
+            Activity.Current?.AddException(ex);
+            return TResponse.Failure(AppError.Conflict(
+                "The request with this idempotency key was carried out, but the answer stored for it cannot be read. Read what it changed instead of "
+                + "sending it again.", ErrorCodes.IdempotencyAnswerUnreadable));
+        }
+    }
 
     /// <summary>
     /// Surfaces the key resolution on the handler span and the idempotency counter — replays and conflicts are

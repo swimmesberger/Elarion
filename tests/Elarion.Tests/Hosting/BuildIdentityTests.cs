@@ -4,20 +4,23 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Blobs;
 using Elarion.Devices;
+using Elarion.Hosting;
+using Elarion.Tests.Workflows;
 using Elarion.WebPush;
 using Elarion.Workflows;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
-namespace Elarion.Tests.Workflows;
+namespace Elarion.Tests.Hosting;
 
 /// <summary>
-/// The build a stalled run records (spec 0083, FR-032): the identity covers every assembly a run's code can come from, so a
-/// deploy that changes only the assembly of a step's handler or answer is a new build, whose nodes replay the stalled runs.
+/// The identity of a build (ADR-0315), which a stalled run records (spec 0083, FR-032): it
+/// covers every assembly the composed code lives in, so a deploy that changes only the assembly of a step's handler or answer
+/// is a new build, whose nodes replay the stalled runs.
 /// Types of other framework assemblies stand in for a module's handler, request and answer, each in an assembly that is
 /// neither the entry assembly nor the workflow's.
 /// </summary>
-public sealed class WorkflowBuildTests {
+public sealed class BuildIdentityTests {
     private static readonly Assembly HandlerAssembly = typeof(UploadPolicy).Assembly;
     private static readonly Assembly RequestAssembly = typeof(WebPushMessage).Assembly;
     private static readonly Assembly AnswerAssembly = typeof(HmacChallengeVerifier).Assembly;
@@ -26,7 +29,7 @@ public sealed class WorkflowBuildTests {
     public void Spec0083_FR032_TheBuild_CountsEveryHandler_ItsRequest_AndTheTypeArgumentsOfItsAnswer_ButNotTheRuntime() {
         using var provider = Provider();
 
-        var assemblies = WorkflowBuild.AssembliesOf(provider);
+        var assemblies = BuildIdentity.AssembliesOf(provider);
 
         assemblies.Should().Contain([HandlerAssembly, RequestAssembly, AnswerAssembly],
             "a step's handler and the types it takes and answers live in a module's assemblies");
@@ -41,18 +44,18 @@ public sealed class WorkflowBuildTests {
     [Fact]
     public void Spec0083_FR032_AChangeToTheAssemblyOfAStepsHandlerOrAnswerAlone_IsANewBuild_AndNoChangeIsTheSameBuild() {
         using var provider = Provider();
-        var assemblies = WorkflowBuild.AssembliesOf(provider);
+        var assemblies = BuildIdentity.AssembliesOf(provider);
 
-        var before = WorkflowBuild.Of(assemblies, Versions());
-        var again = WorkflowBuild.Of(assemblies.Reverse(), Versions());
-        var handlerChanged = WorkflowBuild.Of(assemblies, Versions(HandlerAssembly));
-        var answerChanged = WorkflowBuild.Of(assemblies, Versions(AnswerAssembly));
+        var before = BuildIdentity.Of(assemblies, Versions());
+        var again = BuildIdentity.Of(assemblies.Reverse(), Versions());
+        var handlerChanged = BuildIdentity.Of(assemblies, Versions(HandlerAssembly));
+        var answerChanged = BuildIdentity.Of(assemblies, Versions(AnswerAssembly));
 
-        again.Id.Should().Be(before.Id, "the identity does not depend on the order the assemblies are found in");
-        handlerChanged.Id.Should().NotBe(before.Id);
-        answerChanged.Id.Should().NotBe(before.Id).And.NotBe(handlerChanged.Id);
-        WorkflowBuild.Of(provider).Id.Should().Be(WorkflowBuild.Of(assemblies).Id, "by default each assembly counts by its id");
-        before.Id.Should().MatchRegex("^[0-9a-f]{32}$");
+        again.Value.Should().Be(before.Value, "the identity does not depend on the order the assemblies are found in");
+        handlerChanged.Value.Should().NotBe(before.Value);
+        answerChanged.Value.Should().NotBe(before.Value).And.NotBe(handlerChanged.Value);
+        BuildIdentity.Of(provider).Value.Should().Be(BuildIdentity.Of(assemblies).Value, "by default each assembly counts by its id");
+        before.Value.Should().MatchRegex("^[0-9a-f]{32}$");
     }
 
     // The registrations of a node whose module registered one handler, as its generated registration does.

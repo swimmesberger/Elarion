@@ -232,6 +232,7 @@ internal static class ErrorContractDiscovery {
             yield return new ErrorDeclaration("idempotency.key_required", "Validation", null);
             yield return new ErrorDeclaration("idempotency.in_progress", "Conflict", null);
             yield return new ErrorDeclaration("idempotency.key_reused", "BusinessRule", null);
+            yield return new ErrorDeclaration("idempotency.answer_unreadable", "Conflict", null);
             // The idempotency decorator owns the command's unit of work and answers its concurrency failures.
             foreach (var concurrency in ConcurrencyErrors)
                 yield return concurrency;

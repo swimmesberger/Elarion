@@ -46,6 +46,13 @@ internal static class QueuesMigrations {
                """;
     }
 
+    /// <summary>What version 3 adds to the messages, on the database of the step.</summary>
+    public static string Unreadable(MigrationStepContext context, string messages) {
+        return StoreDialect.Of(context.Connection, "The Elarion queue").IsPostgreSql
+            ? $"ALTER TABLE {messages} ADD COLUMN IF NOT EXISTS unreadable_since_utc timestamp with time zone;"
+            : $"ALTER TABLE {messages} ADD COLUMN unreadable_since_utc TEXT;";
+    }
+
     // The functions name the table they fire on, so they work in any schema.
     private static string PostgreSql(string messages, string workers, string states) {
         return $"""
@@ -302,5 +309,21 @@ internal sealed class QueueExpiryMigration : ICodeMigration {
     public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(context);
         return context.ExecuteSqlAsync(QueuesMigrations.Expiry(context, QueueTables.Messages), cancellationToken);
+    }
+}
+
+/// <summary>Version 3: since when no node could read a message (ADR-0315).</summary>
+/// <remarks>A node of the build before does not know the column, and sends and ends messages beside it as before.</remarks>
+internal sealed class QueueUnreadableMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "3";
+
+    /// <inheritdoc />
+    public string Description => "Let messages a node cannot read wait for one that can";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(QueuesMigrations.Unreadable(context, QueueTables.Messages), cancellationToken);
     }
 }

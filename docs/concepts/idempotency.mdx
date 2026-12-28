@@ -142,6 +142,10 @@ The decorator short-circuits with `AppError`s that map to the IETF `Idempotency-
 Each answer carries its specific code (declared on every `[Idempotent]` operation's error contract), so a client
 branches on the code instead of the message.
 - **Retried after completion** → the stored result is replayed, without re-running the handler.
+- **Retried after completion, and the stored result no longer reads** → `409`, code `idempotency.answer_unreadable`. Another build stored
+  it, in a shape this one cannot read. The command was carried out and does not run again, so the client reads what it changed instead of
+  retrying. A result lives for the key's retention, a day by default, so this needs a changed response type and a retry across the
+  deployment.
 
 **Success-only by default.** A failed result rolls back the transaction — discarding the key — so the same key
 stays retryable (a transient failure can succeed on retry). This matches the modern consensus (Stripe v2, AWS

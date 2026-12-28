@@ -136,6 +136,37 @@ public abstract class WorkflowUpkeepTests(IJobStoreFixture fixture) : JobStoreTe
         (await GetAsync(host, runId))!.State.Should().Be(WorkflowRunState.Succeeded);
     }
 
+    [Fact]
+    public async Task Spec0161_FR032_ARunThatAnotherBuildStalled_IsDueAgainAfterAMinute_WhileTheNodeRuns() {
+        var host = await DrainedHostAsync();
+        var tag = Tag();
+        WorkflowScripts.On(tag, static async (_, run) => {
+            await run.WaitAsync(ScriptedWorkflow.Approval, TimeSpan.FromDays(400));
+            return Result.Success();
+        });
+        var runId = await StartAsync(host, tag);
+        await host.DrainDueAsync();
+        await StalledByAnotherBuildAsync();
+        var upkeep = host.Services.GetRequiredService<WorkflowUpkeep>();
+
+        await upkeep.StartAsync(Ct);
+        await Wait.UntilAsync(async () => await host.DueAtAsync(runId) is not null, describe: static () => "the node starts and finds the run");
+        // The node of the other build took the message and stalled the run again.
+        await StalledByAnotherBuildAsync();
+        Clock.Advance(TimeSpan.FromMinutes(1));
+        await Wait.UntilAsync(async () => await host.DueAtAsync(runId) is not null, describe: static () => "a minute later");
+
+        (await host.DueAtAsync(runId)).Should().BeOnOrBefore(Clock.GetUtcNow());
+        await upkeep.StopAsync(Ct);
+        return;
+
+        async Task StalledByAnotherBuildAsync() {
+            await host.ExecuteAsync(
+                $"UPDATE elarion_workflow_runs SET stalled_on_utc = {Clock.GetUtcNow()}, stall_reason = {"Another build."}, stall_build = {"another"} WHERE id = {runId}");
+            await host.ExecuteAsync($"DELETE FROM elarion_queue_messages WHERE key = {runId.ToString("D")}");
+        }
+    }
+
     private Task<JobTestHost> DrainedHostAsync() {
         return HostAsync(configure: services => {
             services.RemoveAll<TimeProvider>();

@@ -6,6 +6,7 @@ using Elarion.Sql;
 using Elarion.StoredErrorJson;
 using Elarion.WorkerStores;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Elarion.Queues;
 
@@ -48,6 +49,10 @@ internal sealed class MessageEndings(StoreDialect sql, QueueTables tables, Queue
     // A message whose worker died so often is dead, however many attempts it has left: each one cost a process.
     internal const int LossesBeforeDead = 3;
     private static readonly TimeSpan MinPostponement = TimeSpan.FromSeconds(1);
+    // Long enough for a deployment to finish; a message nobody can read by then is broken, or its build is gone.
+    internal static readonly TimeSpan UnreadableBeforeDead = TimeSpan.FromHours(1);
+    private static readonly TimeSpan MinUnreadableDelay = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan MaxUnreadableDelay = TimeSpan.FromMinutes(1);
     private static readonly DateTimeOffset Never = new(9999, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     // ---- After an answer --------------------------------------------------------------------------
@@ -67,7 +72,8 @@ internal sealed class MessageEndings(StoreDialect sql, QueueTables tables, Queue
             var waits = await session.ExecuteAsync(
                     $"""
                      UPDATE {tables.M}
-                     SET state = 'waiting', {holder.Release}, error = {text}, postponed_reason = NULL, due_on_utc = {due}{Renamed([message])}
+                     SET state = 'waiting', {holder.Release}, error = {text}, postponed_reason = NULL, unreadable_since_utc = NULL,
+                         due_on_utc = {due}{Renamed([message])}
                      WHERE id = {message.Id} AND attempt = {message.Attempt} AND {holder.Has} AND state = 'running'
                      """, ct)
                 .ConfigureAwait(false);
@@ -109,7 +115,7 @@ internal sealed class MessageEndings(StoreDialect sql, QueueTables tables, Queue
             var waits = await session.ExecuteAsync(
                     $"""
                      UPDATE {tables.M}
-                     SET state = 'waiting', {holder.Release}, attempt = attempt - 1, due_on_utc = {due},
+                     SET state = 'waiting', {holder.Release}, attempt = attempt - 1, due_on_utc = {due}, unreadable_since_utc = NULL,
                          postponed_count = coalesce(postponed_count, 0) + 1,
                          postponed_ms = coalesce(postponed_ms, 0) + {(long)delay.TotalMilliseconds}, postponed_reason = {error.Message}{Renamed(waiting)}
                      WHERE id {sql.In(Ids(waiting))} AND {holder.Has} AND state = 'running'
@@ -127,6 +133,72 @@ internal sealed class MessageEndings(StoreDialect sql, QueueTables tables, Queue
 
         var until = queue.MaxPostponed is { } most && most < delay ? After(time.GetUtcNow(), most) : due;
         await HoldQueueAsync(session, tables, messages[0].Queue, until, error.Message, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Messages this build cannot read: they wait for a node that can, and no attempt is used up. One that nobody could read for
+    /// <see cref="UnreadableBeforeDead"/> is dead.
+    /// </summary>
+    /// <param name="services">The services of the scope whose transaction writes it.</param>
+    /// <param name="holder">Who has the messages.</param>
+    /// <param name="queue">Their consumer.</param>
+    /// <param name="messages">The messages, each with why it cannot be read.</param>
+    /// <param name="count">Counts the ends.</param>
+    /// <param name="ct">Cancels the writes.</param>
+    public async ValueTask SetAsideAsync(IServiceProvider services, MessageHolder holder, QueueHandlerDescriptor queue,
+        IReadOnlyList<(MessageRow Row, AppError Error)> messages, MessageTally count, CancellationToken ct) {
+        var session = services.GetRequiredService<ISqlSession>();
+        var cancelled = await CancelRequestedAsync(services, holder, [.. messages.Select(static message => message.Row)], count, ct)
+            .ConfigureAwait(false);
+        var now = time.GetUtcNow();
+        var waiting = new List<(MessageRow Row, AppError Error)>(messages.Count);
+        foreach (var (row, error) in messages) {
+            if (cancelled.Exists(ended => ended.Id == row.Id)) continue;
+
+            if (IsUnreadableTooLong(row, now))
+                await DieAsync(services, holder, queue, row, MessageOutcome.Dead, error, count, ct).ConfigureAwait(false);
+            else waiting.Add((row, error));
+        }
+
+        if (waiting.Count == 0) return;
+
+        var superseded = await SupersedeAsync(services, holder, [.. waiting.Select(static message => message.Row)], count, ct).ConfigureAwait(false);
+        foreach (var (row, error) in waiting) {
+            if (superseded.Exists(ended => ended.Id == row.Id)) continue;
+
+            // As long again as it has waited, so a deployment of a minute costs seconds and one of an hour few tries.
+            var waited = now - (row.UnreadableSinceUtc ?? now);
+            var due = now + (waited < MinUnreadableDelay ? MinUnreadableDelay : waited > MaxUnreadableDelay ? MaxUnreadableDelay : waited);
+            var waits = await session.ExecuteAsync(
+                    $"""
+                     UPDATE {tables.M}
+                     SET state = 'waiting', {holder.Release}, attempt = attempt - 1, due_on_utc = {due}, error = {StoredError.Write(error)},
+                         unreadable_since_utc = coalesce(unreadable_since_utc, {now}){Renamed([row])}
+                     WHERE id = {row.Id} AND attempt = {row.Attempt} AND {holder.Has} AND state = 'running'
+                     """, ct)
+                .ConfigureAwait(false);
+            if (waits > 0) await WaitsAgainAsync(services, queue, row, row.Attempt - 1, due, error, true, count, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static bool IsUnreadableTooLong(MessageRow message, DateTimeOffset now) {
+        return message.UnreadableSinceUtc is { } since && now - since >= UnreadableBeforeDead;
+    }
+
+    /// <summary>Says once that a message cannot be read, and once that it is dead for it; it is tried up to every minute between.</summary>
+    public static void LogUnreadable(ILogger logger, MessageRow message, string why, Exception? exception, DateTimeOffset now) {
+        if (IsUnreadableTooLong(message, now))
+            logger.LogError(exception, "No node could read the message {MessageId} ('{Message}') of the queue '{Queue}' for an hour, so it is "
+                + "dead: {Reason}", message.Id, message.Name, message.Queue, why);
+        else
+            logger.Log(message.UnreadableSinceUtc is null ? LogLevel.Warning : LogLevel.Debug, exception,
+                "This build cannot read the message {MessageId} ('{Message}') of the queue '{Queue}'. It waits for a node that can, for an hour at "
+                + "most: {Reason}", message.Id, message.Name, message.Queue, why);
+    }
+
+    /// <summary>Why <paramref name="message"/> cannot be read, without what is in it.</summary>
+    public static AppError Unreadable(MessageRow message, Exception why) {
+        return AppError.Internal($"This build cannot read the stored message '{message.Name}': {why.Message}", QueueErrors.Unreadable);
     }
 
     // A delay of centuries is allowed and pointless; the time stays one both databases can keep.

@@ -54,6 +54,12 @@ public static class ErrorCodes {
     public const string IdempotencyKeyReused = "idempotency.key_reused";
 
     /// <summary>
+    /// The request with this idempotency key was carried out, and this build cannot read the answer stored for it, mostly because
+    /// a node of another build wrote it (<see cref="ErrorKind.Conflict"/>). It did not run again; the caller reads what it changed.
+    /// </summary>
+    public const string IdempotencyAnswerUnreadable = "idempotency.answer_unreadable";
+
+    /// <summary>
     /// The record a command changes was changed by someone else since it was read; nothing was committed, and the
     /// caller reloads and decides again (<see cref="ErrorKind.Conflict"/>). The answer to a stale row
     /// (<see cref="Pipeline.ConcurrencyFailureKind.StaleRow"/>), and to a key statement of the SQL tier whose version no

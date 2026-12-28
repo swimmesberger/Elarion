@@ -11,6 +11,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Results;
 using Elarion.Abstractions.Workflows;
+using Elarion.Hosting;
 using Elarion.Jobs;
 using Elarion.Pipeline;
 using Elarion.Queues;
@@ -180,7 +181,7 @@ internal static class WorkflowTestRegistration {
     /// </summary>
     public static void Add(IServiceCollection services, StepScript script, bool drain = true, bool formerNode = false,
         string? version = null) {
-        if (version is not null) services.AddSingleton(new WorkflowBuild(version));
+        if (version is not null) services.AddSingleton(new BuildIdentity(version));
         // Short, so a node takes a crashed one's messages over within the test.
         services.AddElarionQueues(configure: options => {
             // Short for the tests that crash a worker; a drain holds its lease beside a loop of writes on SQLite.

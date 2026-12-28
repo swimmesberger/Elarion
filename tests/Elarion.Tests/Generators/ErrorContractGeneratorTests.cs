@@ -78,7 +78,8 @@ public sealed class ErrorContractGeneratorTests {
         var generated = Run(Handler("[Idempotent]"), out _);
 
         generated.Should().Contain("idempotency.key_required")
-            .And.Contain("idempotency.in_progress").And.Contain("idempotency.key_reused");
+            .And.Contain("idempotency.in_progress").And.Contain("idempotency.key_reused")
+            .And.Contain("idempotency.answer_unreadable");
     }
 
     [Fact]

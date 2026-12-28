@@ -19,16 +19,13 @@ namespace Elarion.Jobs;
 /// <summary>One attempt of a job, from the opening of its message to the end that is written for it.</summary>
 /// <param name="id">The job's id.</param>
 /// <param name="job">Its descriptor.</param>
-/// <param name="command">Its command, or <see langword="null"/> when the stored one cannot be read.</param>
-/// <param name="unreadable">Why it cannot be read.</param>
-internal sealed class JobAttempt(Guid id, JobDescriptor job, object? command, AppError? unreadable) : IRequestEnvelope {
+/// <param name="command">Its command.</param>
+internal sealed class JobAttempt(Guid id, JobDescriptor job, object command) : IRequestEnvelope {
     public Guid Id { get; } = id;
 
     public JobDescriptor Job { get; } = job;
 
-    public object? Command { get; } = command;
-
-    public AppError? Unreadable { get; } = unreadable;
+    public object Command { get; } = command;
 
     public long Started { get; } = Stopwatch.GetTimestamp();
 
@@ -39,7 +36,7 @@ internal sealed class JobAttempt(Guid id, JobDescriptor job, object? command, Ap
     public JobProgressReporter? Progress { get; set; }
 
     /// <summary>What the handler gets.</summary>
-    object IRequestEnvelope.Request => Command ?? this;
+    object IRequestEnvelope.Request => Command;
 }
 
 /// <summary>Where one run keeps its progress and its state: the record of its job (spec 0082).</summary>

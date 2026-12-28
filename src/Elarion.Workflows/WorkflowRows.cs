@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Elarion.Abstractions.Workflows;
+using Elarion.Hosting;
 using Elarion.Sql;
 using Elarion.StoredErrorJson;
 
@@ -67,7 +68,7 @@ internal sealed partial record WorkflowRunRow {
     /// <summary>Why the run stalled: the steps that no longer fit, or the record that no longer reads (FR-030, FR-031).</summary>
     public string? StallReason { get; init; }
 
-    /// <summary>The identity of the build whose advance stalled the run last (<see cref="WorkflowBuild"/>, FR-032).</summary>
+    /// <summary>The identity of the build whose advance stalled the run last (<see cref="BuildIdentity"/>, FR-032).</summary>
     public string? StallBuild { get; init; }
 
     /// <summary>

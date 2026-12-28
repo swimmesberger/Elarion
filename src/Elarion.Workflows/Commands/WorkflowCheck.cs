@@ -188,7 +188,7 @@ internal enum WorkflowCheckCause {
     /// <summary>A recorded answer no longer reads: the run would stall (FR-031).</summary>
     AnswerUnreadable,
 
-    /// <summary>The run's stored input no longer reads: the run would fail at its next advance.</summary>
+    /// <summary>The run's stored input no longer reads: the run would stall (spec 0161, FR-032).</summary>
     InputUnreadable,
 
     /// <summary>The method breaks a rule of workflows or throws on replay: the run would fail.</summary>

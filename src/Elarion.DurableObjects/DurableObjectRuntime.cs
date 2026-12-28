@@ -145,7 +145,16 @@ internal sealed class DurableObjectRuntime(
                 }
 
                 var info = descriptor.StateJson(json.Options);
-                var state = DurableObjectState.Read(row.State, info, id.Name, id.Key);
+                TState? state;
+                try {
+                    state = DurableObjectState.Read(row.State, info, id.Name, id.Key);
+                }
+                catch (InvalidOperationException ex) {
+                    // Nobody waits for the alarm, so it waits for a node that can read the state (spec 0161, FR-016).
+                    error = ex.Message;
+                    return AppError.Internal(ex.Message, QueueErrors.Unreadable);
+                }
+
                 // The alarm is emptied as it runs: the method sees none, unless it sets the next one (FR-024).
                 var context = new DurableObjectContext<TKey, TState>(descriptor, key, state, null, null);
                 Result result;

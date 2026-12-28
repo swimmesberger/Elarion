@@ -69,6 +69,25 @@ public sealed class IdempotencyDecoratorTests {
         uow.Scope!.Rollbacks.Should().Be(1);
     }
 
+    [Theory]
+    [InlineData("{\"Ok\":true,\"Value\":{\"another\":\"shape\"}}")]
+    [InlineData("not JSON")]
+    public async Task Spec0161_FR020_AStoredAnswerThisBuildCannotRead_IsAConflict_AndTheHandlerDoesNotRunAgain(string payload) {
+        var inner = new RecordingHandler(Result<string>.Success("second"));
+        var store = new RecordingStore(IdempotencyBeginResult.Replay(payload));
+        var uow = new RecordingUnitOfWork();
+
+        var result = await Decorate(inner, store, uow, "k1")
+            .HandleAsync(new TestCommand(1), TestContext.Current.CancellationToken);
+
+        result.Error.Kind.Should().Be(ErrorKind.Conflict);
+        result.Error.Code.Should().Be(ErrorCodes.IdempotencyAnswerUnreadable);
+        inner.Invocations.Should().Be(0);
+        store.CompleteCount.Should().Be(0);
+        uow.Scope!.Commits.Should().Be(0);
+        uow.Scope.Rollbacks.Should().Be(1);
+    }
+
     [Fact]
     public async Task InProgressDuplicate_Returns409_WithoutRunningHandler() {
         var inner = new RecordingHandler(Result<string>.Success("done"));

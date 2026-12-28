@@ -99,6 +99,21 @@ process died runs again, alone in its call; that attempt does not count as faile
 down again and again. On PostgreSQL, a node that cannot renew its lease (`Elarion:Queues:LeaseDuration`) cancels the tokens
 of its running calls when nine tenths of it are over, before another node may take their messages over.
 
+### A message this build cannot read
+
+While a deployment rolls, a node of the old build finds messages of the new one. A name it does not know it leaves alone. A
+message it knows but cannot read, because an enum has got a value since for example, waits for a node that can: no handler
+runs, no attempt is used up, and the other messages of its batch are handled. It is due again after five seconds, and then
+after as long as it has waited, up to a minute. Later messages of its key wait behind it when they are in order.
+
+When no node could read it for an hour, it is dead with the error `queue.unreadable`. Then either its build is gone or its type
+has changed in a way old messages do not survive. Deploy a build that reads it, and
+[send it again](/docs/capabilities/operating-jobs#dead-messages). The log names the message and the reason once as a warning, and
+`MessageInfo.UnreadableSince` says since when it waits. The same rule holds for everything that is made of messages: jobs, the
+deliveries of integration events, the failed entries of a journal and what a consumer outside the application takes. A handler
+of single messages that finds it cannot read what the message is about answers an error with the code `queue.unreadable` for the
+same effect; the alarm of a durable object does.
+
 ### Calling another system
 
 A long call does not belong in a transaction. The handler says `[NoTransaction]`, and gives the other system the id of
@@ -244,6 +259,7 @@ public sealed class LabelPrinted(ISqlSession db, IOutsideConsumer<PrintLabel> la
   somebody sends to in this moment, and it gives nothing while the queue is paused. Ask again.
 - Keys, order, `OneWaiting`, expiry, tenants, dead messages and `IQueueControl` work as for a handler. `PerNode`, `AcrossNodes`, `Priority`
   and `Weight` say what a node starts, so they do not apply, and a message with a `Role` is refused.
+- **A message the node cannot read** is left out of the answer and [waits for a node that can](#a-message-this-build-cannot-read).
 
 A program that is connected can be told that there is work; one that is not, asks every now and then. A device of
 [`Elarion.Devices`](/docs/capabilities/devices) has all this already: use its commands.
@@ -315,7 +331,8 @@ message into the one that waits with `MergeAsync`. `FindKeysAsync` says which of
 (`StoredMessage.Failure`), and the queue goes on from that attempt. Its descriptor sets what a plain queue leaves to the
 host: the retry delay (`RetryDelay`), how long a handler may postpone a message in all (`MaxPostponed`), and that a
 message whose call was cut off does not run again (`RunsAgainWhenLost = false`). `WaitsAgainAsync` is `EndedAsync` for a
-message that waits again.
+message that waits again. `OpenAsync` only reads: when it throws, the build
+[cannot read the message](#a-message-this-build-cannot-read). What may fail for another reason belongs in `DispatchAsync`.
 
 A layer whose consumer is outside the application sets `Outside = true` and has neither `OpenAsync` nor `DispatchAsync`. It calls
 `IQueueStore.TakeAsync`, `ListTakenAsync`, `ExtendAsync` and `EndTakenAsync` with the name and key it stored the message under. `PeekAsync`

@@ -2,6 +2,7 @@ using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Workflows;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Queues;
+using Elarion.Hosting;
 using Elarion.Jobs;
 using Elarion.Sql.Stores;
 using Elarion.Workflows;
@@ -64,7 +65,7 @@ public static class WorkflowsServiceCollectionExtensions {
         services.TryAddScoped<WorkflowsCommitted>();
         // Spec 0083, FR-032: the build a stalled run records, and the upkeep that makes the stalled runs due which this build
         // has not replayed yet, and deletes the ended ones past their retention.
-        services.TryAddSingleton(static sp => WorkflowBuild.Of(sp));
+        services.TryAddSingleton(static sp => BuildIdentity.Of(sp));
         services.TryAddSingleton<WorkflowUpkeep>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, WorkflowUpkeep>(
             static sp => sp.GetRequiredService<WorkflowUpkeep>()));
@@ -77,11 +78,21 @@ public static class WorkflowsServiceCollectionExtensions {
         if (services.All(static d => d.ServiceType != typeof(WorkflowsMigrationMarker))) {
             services.AddSingleton<WorkflowsMigrationMarker>();
             services.AddCodeMigration<WorkflowTablesMigration>();
+            services.AddSingleton(static sp => TypesOf(sp.GetRequiredService<WorkflowCatalog>(), sp.GetService<JobCatalog>()));
         }
 
         return services;
     }
 
-    // Registers the migration steps once, however often AddElarionWorkflows is called.
+    // The code of a run beside the request handlers, which the build identity counts anyway: the workflow classes with their
+    // inputs, and the jobs with their commands, steps that run as jobs included.
+    private static BuildIdentityTypes TypesOf(WorkflowCatalog workflows, JobCatalog? jobs) {
+        return new BuildIdentityTypes([
+            .. workflows.Workflows.SelectMany(static workflow => new[] { workflow.WorkflowType, workflow.InputType }),
+            .. jobs?.All.SelectMany(static job => new[] { job.HandlerType, job.CommandType }) ?? []
+        ]);
+    }
+
+    // Registers the migration steps and the types once, however often AddElarionWorkflows is called.
     private sealed class WorkflowsMigrationMarker;
 }

@@ -182,7 +182,16 @@ internal sealed partial class SqlQueueStore {
         return EndTakenAsync(null, id, takenBy, error, ct);
     }
 
-    internal async ValueTask<Result> EndTakenAsync(QueueHandlerDescriptor? of, Guid id, string takenBy, AppError? error, CancellationToken ct) {
+    /// <summary>The host's time.</summary>
+    internal DateTimeOffset Now => time.GetUtcNow();
+
+    /// <summary>A message this build cannot read was taken by <paramref name="takenBy"/>, who did not get it.</summary>
+    internal ValueTask<Result> SetAsideTakenAsync(QueueHandlerDescriptor of, Guid id, string takenBy, AppError error, CancellationToken ct) {
+        return EndTakenAsync(of, id, takenBy, error, ct, unreadable: true);
+    }
+
+    internal async ValueTask<Result> EndTakenAsync(QueueHandlerDescriptor? of, Guid id, string takenBy, AppError? error, CancellationToken ct,
+        bool unreadable = false) {
         ArgumentException.ThrowIfNullOrWhiteSpace(takenBy);
         await using var store = QueueStoreCall.Open(services);
         await TenantLabel.SaveCallersRowsAsync(store.Services, ct).ConfigureAwait(false);
@@ -211,7 +220,9 @@ internal sealed partial class SqlQueueStore {
             for (var round = 1;; round++) {
                 var written = await TryUniqueAsync(store.Session, async token => {
                     count.Forget();
-                    if (AppError.TryGetRetryAfter(error, out var delay))
+                    if (unreadable)
+                        await endings.SetAsideAsync(store.Services, holder, consumer, [(row, error)], count, token).ConfigureAwait(false);
+                    else if (AppError.TryGetRetryAfter(error, out var delay))
                         await endings.PostponeAsync(store.Services, holder, consumer, [row], delay, error, count, token).ConfigureAwait(false);
                     else await endings.FailAsync(store.Services, holder, consumer, row, error, count, token).ConfigureAwait(false);
                 }, ct, onlyIfOpen: row.OneWaiting).ConfigureAwait(false);

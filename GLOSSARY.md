@@ -378,6 +378,20 @@ generated TypeScript client, which `@swimmesberger/elarion-client-generator` wri
 prefix and each operation's module, and can be exported for one module, whose client it then is (ADR-0162, ADR-0169).
 _Avoid_: OpenAPI document (a different artefact), contract file, IDL, JSON-RPC schema
 
+**Released contract**:
+A shape of the last release that something outside the running build still holds, so changing it can break a page, a
+node or a row of that release. A **wire contract** is held by a client (an operation, an event topic, a session
+section, an HTTP API, an event sent as a webhook, a client command), a **stored contract** by a row the framework wrote
+under a name (a job, a message, a journal entry, a workflow's input or signal, the state of a durable object, a setting
+value). The files in `contracts/` beside the host's project say which are promised; **accepting** a break changes them
+(ADR-0315).
+_Avoid_: baseline (that is the database's, see baselining), public API, schema version, golden file
+
+**Build identity**:
+The value that is the same on every node of one build of an application and differs for a build with other code: a hash
+over its assemblies, not a version anybody chose. A stalled workflow run is tried again by another one (ADR-0315).
+_Avoid_: version, release number, schema hash
+
 **Module JSON context**:
 A `JsonSerializerContext` that belongs to a module by the membership rule (under its namespace, or in one of its
 parts), written by hand for a contract shape the generated JSON metadata does not describe. The module's generated

@@ -9,6 +9,22 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **What a node of the build before cannot read waits for one that can** (`Elarion.Abstractions`, `Elarion`, `Elarion.Queues`,
+  `Elarion.Jobs`, `Elarion.Journals`, `Elarion.Messaging.Journals`, spec 0161, ADR-0315). While a deployment rolls, an old node may take a
+  message, a job, an integration event or a journal entry with a value or a type only the new build knows. It used to fail there: a job at
+  once, a message after its attempts. Now it waits for a node that can read it, no attempt is used up, and the rest of its batch goes on.
+  After an hour it is dead with `queue.unreadable`, and an operator can send it again. `MessageInfo.UnreadableSince` says since when it
+  waits. The migration stream `Elarion.Queues` has a step more. See
+  [A message this build cannot read](https://elarion.wimmesberger.dev/docs/capabilities/queues#a-message-this-build-cannot-read).
+- **A workflow run whose input a build cannot read stalls** (`Elarion.Workflows`, ADR-0315) instead of ending as failed with
+  `workflow.input_unreadable`, and a node tries a run that another build stalled within a minute, not once an hour. The alarm of a durable
+  object whose state a build cannot read waits as a message does (`Elarion.DurableObjects`). See
+  [Deploying while runs are in flight](https://elarion.wimmesberger.dev/docs/capabilities/workflows#deploying-while-runs-are-in-flight).
+- **`BuildIdentity`** (`Elarion`, namespace `Elarion.Hosting`, ADR-0315) is the same value on every node of one build and another one for a
+  build with other code. See [The identity of a build](https://elarion.wimmesberger.dev/docs/capabilities/hosting#the-identity-of-a-build).
+- **`idempotency.answer_unreadable`** (`Elarion.Abstractions`, `Elarion`, ADR-0315). A retry of an `[Idempotent]` command whose stored answer
+  this build cannot read is a `409` with this code instead of an exception. The command was carried out and does not run again. The code is
+  part of the error contract of every such operation, so a generated client changes.
 - **Client commands** (new package `Elarion.ClientCommands`, spec 0144, ADR-0293). Tell one client, such as a kiosk or an edge agent, to
   do something once, also when it is away now. `[ClientCommand("kiosk.update", Expires = "12h")]` on a record declares it, and
   `IClientCommands.SendAsync(principalId, command)` stores it in the caller's transaction. The client gets its commands one at a time in the
@@ -2026,6 +2042,9 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A job whose stored command cannot be read ends as `job.unreadable` after an hour**, not at the first try (`Elarion.Jobs`, ADR-0315). A
+  `QueueHandlerDescriptor.OpenAsync` or `JournalConsumerDescriptor.OpenAsync` of your own that throws now says that the message cannot be
+  read: move what may fail for another reason to `DispatchAsync`.
 - **A tenant entered inside the system scope is that tenant's work** (`Elarion`, `Elarion.Abstractions`, ADR-0294) **[BREAKING]**.
   `ITenantContext.Scope(id)` inside `SystemScope()` used to change nothing: queries, a bulk delete of EF Core included, still
   spanned every tenant, and events and jobs belonged to none. Now the scope entered last is in force until its handle is

@@ -55,6 +55,7 @@ public static class QueuesServiceCollectionExtensions {
             StoreDatabase.AddStream(services, QueuesCatalogMigrations.Stream);
             services.AddCodeMigration<QueueCatalogTablesMigration>();
             services.AddCodeMigration<QueueCatalogExpiryMigration>();
+            services.AddCodeMigration<QueueCatalogUnreadableMigration>();
         }
 
         return services;
@@ -80,6 +81,7 @@ public static class QueuesServiceCollectionExtensions {
         StoreDatabase.AddStream(services, QueuesMigrations.Stream);
         services.AddCodeMigration<QueueTablesMigration>();
         services.AddCodeMigration<QueueExpiryMigration>();
+        services.AddCodeMigration<QueueUnreadableMigration>();
     }
 
     /// <summary>What the calls so far said. Whether this node runs messages is decided by them, not by a later change.</summary>

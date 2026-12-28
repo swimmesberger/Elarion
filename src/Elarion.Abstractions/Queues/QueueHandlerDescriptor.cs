@@ -106,6 +106,11 @@ public sealed record QueueHandlerDescriptor {
     /// Makes the request the handler gets from the stored messages, in the run's scope. The queue ends the messages in
     /// the transaction of the handler that receives this very instance. Required, unless the consumer is <see cref="Outside"/>.
     /// </summary>
+    /// <remarks>
+    /// It only reads. When it throws, this build cannot read the message: it waits for a node that can, no attempt is used up,
+    /// and after an hour it is dead (<see cref="QueueErrors.Unreadable"/>). It is called again for each message of a batch it threw
+    /// for, to find the ones that cannot be read.
+    /// </remarks>
     public Func<IServiceProvider, IReadOnlyList<StoredMessage>, CancellationToken, ValueTask<object>>? OpenAsync { get; init; }
 
     /// <summary>

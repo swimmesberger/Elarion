@@ -183,7 +183,7 @@ shipped.
 | `Internal` | `internal` |
 
 Pipeline codes: `idempotency.key_required` (`Validation`), `idempotency.in_progress` (`Conflict`),
-`idempotency.key_reused` (`BusinessRule`), `preview.changed` (`Conflict`, the new outcome as payload),
+`idempotency.key_reused` (`BusinessRule`), `idempotency.answer_unreadable` (`Conflict`), `preview.changed` (`Conflict`, the new outcome as payload),
 `preview.unsupported` (`Internal`), and the answers to a
 [concurrency failure](/docs/concepts/persistence-and-transactions#concurrency-failures), all `Conflict` without a
 payload: `concurrency.conflict` (`ErrorCodes.ConcurrencyConflict`, a stale row), `concurrency.contended`
@@ -369,7 +369,7 @@ The generator adds the failures the framework attaches where they are statically
 | validatable request (with `Elarion.Validation`) | `validation` with `ValidationErrorData` |
 | `[Require*]` attribute, or the default requirement ([ADR-0141](/docs/concepts/authorization)) | `unauthorized`, `forbidden` |
 | `[FeatureGate]` | `not_found` |
-| `[Idempotent]` | `idempotency.key_required`, `idempotency.in_progress`, `idempotency.key_reused`, and the three `concurrency.*` codes |
+| `[Idempotent]` | `idempotency.key_required`, `idempotency.in_progress`, `idempotency.key_reused`, `idempotency.answer_unreadable`, and the three `concurrency.*` codes |
 | an `ICommand` request without `[NoTransaction]` (the [transaction stage](/docs/concepts/decorator-pipelines#the-transaction-stage) wraps it) | `concurrency.conflict`, `concurrency.contended`, `concurrency.locked` |
 | an `IPreviewableRequest` with a `Result<T>`, `T : IPreviewOutcome<T>` | `preview.changed` with `T`, `preview.unsupported`, and the three `concurrency.*` codes |
 | [`[RequestLimits]`](/docs/reference/attributes#requestlimits) on the handler | `request.too_large` with `RequestTooLargeData` |
