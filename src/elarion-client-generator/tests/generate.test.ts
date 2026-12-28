@@ -3689,6 +3689,43 @@ describe('client events (ADR-0043)', () => {
     expect(server.connections).toHaveLength(2)
   })
 
+  // Spec 0141: the server ends the stream of a caller whose sign-in no longer holds, and answers 401 from then on.
+  it('treats a stream that ended with the sign-in as an expired session: asks for the credential again and backs off', async () => {
+    const generated = generateRpcClientFiles(eventsTestSchema())
+    const eventsModule = await loadGeneratedEventsClient(generated.eventsClientSource as string)
+    const server = new FakeEventServer()
+    const attempts: number[] = []
+    let credentials = 0
+    const events = eventsModule.createElarionEvents({
+      url: '/events',
+      fetch: server.fetch,
+      headers: () => ({Authorization: `Bearer ${++credentials}`}),
+      reconnectDelay: (attempt) => {
+        attempts.push(attempt)
+        return 0
+      },
+    })
+    const received: unknown[] = []
+    events['invoicing']['invoiceChanged'].subscribe((payload) => {
+      received.push(payload)
+    })
+    await settle()
+    await server.connections[0].emit('elarion.connected', '')
+
+    server.refusals.push(
+      () => new Response(null, {status: 401}),
+      () => new Response(null, {status: 401}))
+    server.connections[0].end()
+    await settle()
+
+    expect(attempts).toEqual([0, 1, 2])
+    // Signed in again, the page goes on with the subscriptions it had.
+    expect(server.connections).toHaveLength(2)
+    expect(server.connections[1].headers.get('Authorization')).toBe('Bearer 4')
+    await server.connections[1].emit('invoicing.invoiceChanged', JSON.stringify({invoiceId: 'inv-1'}))
+    expect(received).toEqual([{invoiceId: 'inv-1'}])
+  })
+
   it('sends the id of the last event it received when it connects again', async () => {
     const generated = generateRpcClientFiles(eventsTestSchema())
     const eventsModule = await loadGeneratedEventsClient(generated.eventsClientSource as string)

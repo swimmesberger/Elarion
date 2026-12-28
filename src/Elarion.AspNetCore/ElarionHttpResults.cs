@@ -368,11 +368,18 @@ public static class ElarionHttpResults {
         }
 
         await using var invocation = started.Value;
+        // At once, also while a write waits for a client that does not read. The client must see a broken stream and not a
+        // complete one (spec 0141, FR-004).
+        await using var ending = invocation.SignInEnded.Register(context.Abort);
         try {
             await write(invocation).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) {
             // Browser disconnects are normal termination; disposing the result releases the stream scope.
+        }
+        catch (SignInEndedException) {
+            // Logged where the check said so.
+            context.Abort();
         }
         catch (Exception ex) {
             // SSE cannot change to an HTTP problem once items have been written. Abort to make the terminal

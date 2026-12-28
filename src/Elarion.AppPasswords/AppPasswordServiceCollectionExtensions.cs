@@ -1,4 +1,5 @@
 using Elarion.Abstractions.Authorization;
+using Elarion.Abstractions.Identity;
 using Elarion.AppPasswords;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -53,13 +54,18 @@ public static class AppPasswordServiceCollectionExtensions {
                 + "register an IAppPasswordStore of your own."),
             provider.GetRequiredService<IOptions<AppPasswordOptions>>(),
             provider.GetRequiredService<TimeProvider>(),
-            provider.GetService<IPermissionCatalog>()));
+            provider.GetService<IPermissionCatalog>(),
+            provider.GetService<IOpenSignIns>()));
         services.TryAddScoped<IServiceAccounts>(provider => new ServiceAccountService(
             provider.GetService<IServiceAccountStore>() ?? throw new InvalidOperationException(
                 "No IServiceAccountStore is registered. Call AddElarionPostgreSqlAppPasswords() "
                 + "(Elarion.AppPasswords.PostgreSql), AddElarionInMemoryAppPasswordStore() for tests, or "
                 + "register an IServiceAccountStore beside your own IAppPasswordStore."),
-            provider.GetRequiredService<TimeProvider>()));
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetService<IOpenSignIns>()));
+        // What a revoked, expired or replaced app password opened ends, and so does what a disabled service account has open
+        // (spec 0141).
+        services.AddElarionSignInCheck<AppPasswordSignInCheck>();
         return services;
     }
 

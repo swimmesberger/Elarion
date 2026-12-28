@@ -10,7 +10,8 @@ status: stable
 - Status: Accepted
 - Date: 2026-12-26
 - Amended by: [ADR-0282](0282-a-client-call-reaches-a-connection-on-any-node-and-is-never-kept.md)
-  (the server also sends requests on the link, which are not kept)
+  (the server also sends requests on the link, which are not kept) and
+  [ADR-0291](0291-a-queue-has-consumers-outside-the-application-and-device-commands-are-one.md) (commands are messages of a queue)
 - Related: [spec 0121](../../specs/0121-device-protocol.md), [Devices](../devices.md),
   [ADR-0269](0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md),
   [ADR-0225](0225-the-job-row-is-the-one-durable-wake-up.md), [ADR-0053](0053-bidirectional-client-connections.md)

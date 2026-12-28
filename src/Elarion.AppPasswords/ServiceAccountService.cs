@@ -1,11 +1,16 @@
 using Elarion.Abstractions;
+using Elarion.Abstractions.Identity;
 
 namespace Elarion.AppPasswords;
 
 /// <summary>The <see cref="IServiceAccounts"/> over the registered <see cref="IServiceAccountStore"/>.</summary>
 /// <param name="store">Where the service accounts are kept.</param>
 /// <param name="timeProvider">The clock of the creation time and the time of disabling.</param>
-internal sealed class ServiceAccountService(IServiceAccountStore store, TimeProvider timeProvider) : IServiceAccounts {
+/// <param name="signIns">Asked again about an account that changed, at once: each call here commits on its own.</param>
+internal sealed class ServiceAccountService(
+    IServiceAccountStore store,
+    TimeProvider timeProvider,
+    IOpenSignIns? signIns = null) : IServiceAccounts {
     public async ValueTask<Result<ServiceAccount>> CreateAsync(ServiceAccountDetails details,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(details);
@@ -26,6 +31,8 @@ internal sealed class ServiceAccountService(IServiceAccountStore store, TimeProv
         details = details.Checked(nameof(details));
         var outcome = await store.UpdateAsync(id, details, cancellationToken).ConfigureAwait(false);
         if (outcome == ServiceAccountUpdateOutcome.NameTaken) return NameTaken(details);
+        // It may have lost a role.
+        if (outcome == ServiceAccountUpdateOutcome.Updated) signIns?.AskAgain(id.ToString());
         // Read back for the times this call does not set; deleted in between is not found, as before the call.
         var updated = outcome == ServiceAccountUpdateOutcome.Updated
             ? await store.FindAsync(id, cancellationToken).ConfigureAwait(false)
@@ -42,9 +49,10 @@ internal sealed class ServiceAccountService(IServiceAccountStore store, TimeProv
     }
 
     public async ValueTask<Result> DisableAsync(Guid id, CancellationToken cancellationToken = default) {
-        return await store.SetDisabledAsync(id, timeProvider.GetUtcNow(), cancellationToken).ConfigureAwait(false)
-            ? Result.Success()
-            : NotFound(id);
+        if (!await store.SetDisabledAsync(id, timeProvider.GetUtcNow(), cancellationToken).ConfigureAwait(false))
+            return NotFound(id);
+        signIns?.AskAgain(id.ToString());
+        return Result.Success();
     }
 
     public async ValueTask<Result> EnableAsync(Guid id, CancellationToken cancellationToken = default) {
@@ -54,7 +62,9 @@ internal sealed class ServiceAccountService(IServiceAccountStore store, TimeProv
     }
 
     public async ValueTask<Result> DeleteAsync(Guid id, CancellationToken cancellationToken = default) {
-        return await store.DeleteAsync(id, cancellationToken).ConfigureAwait(false) ? Result.Success() : NotFound(id);
+        if (!await store.DeleteAsync(id, cancellationToken).ConfigureAwait(false)) return NotFound(id);
+        signIns?.AskAgain(id.ToString());
+        return Result.Success();
     }
 
     private static AppError NotFound(Guid id) {

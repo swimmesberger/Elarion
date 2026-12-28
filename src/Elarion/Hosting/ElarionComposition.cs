@@ -139,6 +139,7 @@ public static class ElarionComposition {
         services.AddElarionJobContext();
         services.AddElarionErrorContractMonitor();
         services.AddElarionClaimsCurrentUser();
+        services.AddElarionSignIns();
         services.AddElarionAuthorization();
         services.AddElarionIdempotency();
         services.TryAddTimeProvider();

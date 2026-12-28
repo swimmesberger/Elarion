@@ -1,0 +1,234 @@
+---
+title: Open connections end with the sign-in
+description: A connection or stream stays open only as long as the sign-in behind it holds. Elarion ends it on every node when a person is locked out, a device blocked, an app password revoked or a service account disabled, and an application with accounts of its own adds a sign-in check.
+---
+
+A request is authenticated when it arrives. A connection or a stream is one request that may last for days, so what you
+withdraw later would not reach it. Elarion asks again: while something is open, **sign-in checks** say whether the same
+credential would still let the same caller in with every role it has. When it would not, what is open ends, on every node.
+
+| Signed in with | What is open ends when |
+| --- | --- |
+| a [device's](/docs/capabilities/devices#open-connections-end) credential | the device is blocked, retired or paired again |
+| an [app password or API token](/docs/capabilities/app-passwords) | it is revoked, has expired, or was replaced and its overlap is over |
+| a token of a [service account](/docs/capabilities/app-passwords#service-accounts) | the same, or the account is disabled or deleted, or loses a role |
+| the cookie of [ASP.NET Core Identity](#aspnet-core-identity) | the person is deleted, locked out, may not sign in, lost a role or changed the password |
+| an account of [your own](#accounts-of-your-own) | your check says so |
+
+For all but the last there is nothing to register or call: the checks come with their packages.
+
+- **What ends:** [connections](/docs/capabilities/connections) on every adapter, the
+  [client events](/docs/capabilities/events/client-events) stream, the answers of
+  [stream handlers](/docs/capabilities/transports/server-streaming) and [journals](/docs/capabilities/journals#reading-it-as-a-stream),
+  [ordered streams](/docs/capabilities/events/streams), and gRPC server streaming.
+- **When:** within a second of the change on every node that shares the PostgreSQL database. A notice between the nodes that is
+  lost, and a change nobody announces, such as an expiry, take up to a minute. Without PostgreSQL the second holds on the node
+  that made the change, and the minute on the others.
+- **What the client sees:** a WebSocket is closed with `1008` `revoked`, a TCP peer sees its connection end, and gRPC answers
+  `UNAUTHENTICATED`. A stream over HTTP breaks off, so an export never looks complete. The stream of client events ends as it does at
+  the expiry of a token. The attempt to open a stream again is answered `401`, also when the host still accepts the cookie.
+- **What stays:** a role the caller gains, a new name and another credential of the same person end nothing. An operation that
+  is being handled keeps the [time it has](/docs/capabilities/connections#ending-a-connection), and work the caller
+  started, such as a job, goes on.
+- **An outage ends nothing.** A check that fails or does not answer within five seconds is logged and asked again; the other
+  checks still count.
+
+A caller who is not signed in is never asked about. A connection that [signs in later](/docs/capabilities/connections#identity-promotion-anonymous--authenticated)
+is asked about from then on.
+
+## ASP.NET Core Identity
+
+With [`AddElarionIdentity`](/docs/capabilities/identity) there is nothing to register. What a person has open ends when the person
+
+- was deleted, is locked out, or is refused by `SignInManager.CanSignInAsync`, for example without a confirmed address,
+- lost a role, or
+- has a new security stamp. `UserManager` changes it with the password, the user name, the email address, the phone number,
+  two-factor authentication, the authenticator key and a removed external login, but not with a removed passkey. "Sign out everywhere", also after
+  a passkey was removed, is `userManager.UpdateSecurityStampAsync(user)`.
+
+An [app password](/docs/capabilities/app-passwords) of the person whose principal comes from `AddElarionIdentityAppPasswordPrincipals<TUser>()` ends in the same
+cases, but for the stamp: it signs in as before when the password changed.
+
+Identity announces none of this, so it takes up to a minute. Say it in the command and it takes a second:
+
+```csharp
+[Operation, RequirePermission("people", "lockOut")]
+public sealed class LockOut(UserManager<ApplicationUser> users, ISignIns signIns) : IHandler<LockOut.Command, Result> {
+    public sealed record Command(string UserId);
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        if (await users.FindByIdAsync(command.UserId) is not { } user) return AppError.NotFound("There is no such person.");
+        var locked = await users.SetLockoutEndDateAsync(user, DateTimeOffset.MaxValue);
+        if (!locked.Succeeded) return AppError.BusinessRule("The person cannot be locked out.");   // lockout is off for the user
+        await signIns.ChangedAsync(command.UserId, ct);
+        return Result.Success();
+    }
+}
+```
+
+An account that the application closes with a flag of its own is a rule beside Identity's:
+
+```csharp
+builder.Services.AddElarionIdentitySignInCheck<ApplicationUser, ApplicationRole>(
+    static (user, _) => ValueTask.FromResult(user.IsActive));
+```
+
+The same call registers the check on a host that sets up Identity without `AddElarionIdentity`. Without roles in Identity leave out the
+second type; a host that has roles does not start then.
+
+- **The cookie stays valid for a while.** Identity compares a cookie with the stamp, and gives it its roles again, at the first request after
+  `SecurityStampValidatorOptions.ValidationInterval`, 30 minutes by default. Until then ordinary requests of a person who was locked out are let in,
+  as without Elarion, and streams are not. A person who lost a role gets no stream until the cookie has the new roles. A shorter interval
+  costs a read per interval and browser.
+- **The person's own browser loses its streams too** when the password changes. Call `SignInManager.RefreshSignInAsync(user)` after the change, as
+  Identity's own pages do, and the page opens them again with the new cookie.
+- **A role is lost when Identity still stores it** and the person no longer has it. A role that a claims transformation added ends nothing, and neither
+  does one that was renamed or deleted for everybody: remove its members first, or what they have open stays.
+- **A rule given to `AddElarionIdentityAppPasswordPrincipals<TUser>(…)`** decides who signs in with an app password. Give the same rule to the check, so
+  that it also ends what is open.
+- **What it costs** is one or two reads per person who has something open, every 50 seconds and on each node, through `UserManager`, and
+  one for each role of theirs that Identity does not give them.
+
+## Accounts of your own
+
+An application whose people sign in at a [proxy](/docs/capabilities/proxy-identity) or an identity provider, and that closes
+accounts in a table of its own, says so in one class:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+using Elarion.Abstractions.Identity;
+
+public sealed class AccountCheck(ISqlSession db) : ISignInCheck {
+    // Gets the principals of what is open, and returns those whose sign-in no longer holds.
+    public async ValueTask<IReadOnlyCollection<ClaimsPrincipal>> FindEndedAsync(
+        IReadOnlyList<ClaimsPrincipal> principals, CancellationToken ct) {
+        var ids = principals.Select(p => p.FindFirstValue("sub")).OfType<string>().Distinct().ToArray();
+        var closed = await db.QueryAsync<string>(
+            $"SELECT user_id FROM accounts WHERE closed_at IS NOT NULL AND user_id = ANY({SqlArray.Of(ids)})", ct);
+        return principals.Where(p => closed.Contains(p.FindFirstValue("sub"))).ToArray();
+    }
+}
+```
+
+</Tab>
+<Tab value="EF Core">
+
+```csharp
+using Elarion.Abstractions.Identity;
+
+public sealed class AccountCheck(AppDbContext db) : ISignInCheck {
+    // Gets the principals of what is open, and returns those whose sign-in no longer holds.
+    public async ValueTask<IReadOnlyCollection<ClaimsPrincipal>> FindEndedAsync(
+        IReadOnlyList<ClaimsPrincipal> principals, CancellationToken ct) {
+        var ids = principals.Select(p => p.FindFirstValue("sub")).OfType<string>().Distinct().ToArray();
+        var closed = await db.Accounts
+            .Where(account => account.ClosedAt != null && ids.Contains(account.UserId))
+            .Select(account => account.UserId).ToListAsync(ct);
+        return principals.Where(p => closed.Contains(p.FindFirstValue("sub"))).ToArray();
+    }
+}
+```
+
+</Tab>
+</DataAccessTabs>
+
+```csharp
+builder.Services.AddElarionSignInCheck<AccountCheck>();
+```
+
+- **Return the objects you got.** A principal you leave out stays, so leave out every one you do not know: devices, service
+  accounts and other people's principals come along. One check that names a principal is enough to end it; any number can
+  be registered.
+- **Answer from the data**, with one statement for all. The check gets the principals of up to a hundred ids at once, and one principal
+  for each thing a person has open.
+- **It runs as the application**, in a scope of its own and in the tenant of the principals. With several tenants it is asked
+  once for each. It has no current user.
+- **It is asked** when something opens, after `ChangedAsync`, and every 50 seconds while anything is open. What is open only
+  ends when a check says so, so a check that is wrong throws people out again and again; the log names it.
+
+### Say that something changed
+
+Without a word the check notices within a minute. The command that closes an account makes it a second:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[Operation, RequirePermission("accounts", "close")]
+public sealed class CloseAccount(ISqlSession db, ISignIns signIns, TimeProvider time)
+    : IHandler<CloseAccount.Command, Result> {
+    public sealed record Command(string UserId);
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        await db.ExecuteAsync($"UPDATE accounts SET closed_at = {time.GetUtcNow()} WHERE user_id = {command.UserId}", ct);
+        await signIns.ChangedAsync(command.UserId, ct);
+        return Result.Success();
+    }
+}
+```
+
+</Tab>
+<Tab value="EF Core">
+
+```csharp
+[Operation, RequirePermission("accounts", "close")]
+public sealed class CloseAccount(AppDbContext db, ISignIns signIns, TimeProvider time)
+    : IHandler<CloseAccount.Command, Result> {
+    public sealed record Command(string UserId);
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        var account = await db.Accounts.SingleAsync(account => account.UserId == command.UserId, ct);
+        account.ClosedAt = time.GetUtcNow();
+        await signIns.ChangedAsync(command.UserId, ct);
+        return Result.Success();
+    }
+}
+```
+
+</Tab>
+</DataAccessTabs>
+
+`ChangedAsync` makes every node ask all checks again about what that user id has open. It takes effect once the handler has
+committed, and not at all when the handler fails. It ends nothing by itself, so a call too many costs a read. In a unit of
+work that you opened yourself outside a handler, call it after the commit; before that it throws, because the checks would still read
+the old state.
+
+`ISignInCheck` and `ISignIns` are in `Elarion.Abstractions`, so a module needs no reference to a web framework for them.
+
+## An answer you keep open yourself
+
+An endpoint of your own that streams enters what it opens in the same list:
+
+```csharp
+app.MapGet("/prices", async (HttpContext context, IOpenSignIns openSignIns) => {
+    using var open = await openSignIns.OpenAsync(context.User, "prices", context.RequestAborted);
+    if (open is null) return Results.Unauthorized();          // its sign-in does not hold any more
+    using var ending = open.Ended.Register(context.Abort);    // breaks off, so it does not look complete
+    await WritePricesAsync(context);
+    return Results.Empty;
+}).RequireAuthorization();
+```
+
+A [transport of your own](/docs/capabilities/transports/custom-transports#invoke-a-server-streaming-handler) that starts stream handlers with
+`StreamOperationInvoker` has this already: the enumeration throws a `SignInEndedException`.
+
+## Operating it
+
+Each end is logged with the check that said so and the user id, never with a credential. The meter `Elarion.SignIns`
+(`SignInTelemetry.MeterName`) counts by check: `elarion.sign_ins.ended`, and `elarion.sign_ins.check_failed` for the questions a check
+did not answer. See [Telemetry](/docs/capabilities/telemetry).
+
+While nothing is open, no check is asked. Elarion's own checks for devices and app passwords ask by primary key, for up to a hundred
+callers with one statement, and service accounts take a second one.
+
+What it does not do:
+
+- **A permission that a role loses** is not a lost role. Permissions granted to roles in the
+  [grants](/docs/concepts/authorization) apply to the next call by themselves. Those that are role claims of Identity stay in the cookie until
+  it is renewed; to end what is open, update the security stamp of the role's members.
+- **Signing out in one browser** ends nothing else: nothing on the server says which connection belongs to which cookie.
+- **Accounts that only another system knows** need a check that asks that system, or a copy of what it says.
+
+The design is [ADR-0290](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0290-what-is-open-is-asked-again-whether-its-sign-in-holds.md).

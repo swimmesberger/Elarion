@@ -43,6 +43,13 @@ internal static class AppPasswordPrincipals {
         Add(AppPasswordClaimTypes.PrincipalKind, match.PrincipalKind == AppPasswordPrincipalKind.ServiceAccount
             ? AppPasswordClaimTypes.ServiceAccountKind
             : AppPasswordClaimTypes.UserKind);
+        // Whom the store judges while a connection or a stream is open (spec 0141, FR-012), and the roles an account can lose.
+        if (match.IsStored) {
+            Add(AppPasswordClaimTypes.Stored, "true");
+            if (match.ServiceAccount is { Roles.Count: > 0 } account)
+                Add(AppPasswordClaimTypes.ServiceAccountRoles, string.Join('\n', account.Roles));
+        }
+
         if (match.Holder is { } holder) {
             Add(AppPasswordClaimTypes.HolderKind, holder.Kind);
             Add(AppPasswordClaimTypes.HolderId, holder.Id);

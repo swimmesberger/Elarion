@@ -171,6 +171,9 @@ See [HTTP endpoints](/docs/capabilities/transports/http-endpoints) for ordinary 
 The complete working cold-export example is [EdgeTelemetry](https://github.com/swimmesberger/Elarion/tree/main/samples/EdgeTelemetry),
 which contrasts its unbuffered `/history/stream` response with a buffered JSON query.
 
+A stream ends with the [sign-in of its caller](/docs/capabilities/open-sign-ins): the response breaks off, so the client does not take it for a complete one. A
+caller whose sign-in no longer holds is answered `401` before the handler runs.
+
 ## Pipeline and transport boundaries
 
 Stream handlers retain the request gates that decide whether a stream may begin:

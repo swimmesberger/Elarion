@@ -1,20 +1,18 @@
 using System.Data.Common;
+using Elarion.Abstractions.Identity;
 using Elarion.Sql;
 
 namespace Elarion.Devices.PostgreSql;
 
 /// <summary>
-/// Tells every node, once the transaction that changed a device is committed, to look at the connections of that device
-/// (spec 0111, FR-030), and the pages of people that it changed (<c>devices.changed</c>, spec 0120, FR-039).
+/// Has every node, once the transaction that changed a device is committed, ask again about what that device has open
+/// (spec 0111, FR-030; <see cref="IOpenSignIns"/>), and the pages of people that it changed (<c>devices.changed</c>, spec 0120, FR-039).
 /// </summary>
 /// <remarks>
 /// The notice names the device and says nothing else: what became of it is read from its row, so a notice too many costs one
 /// read, and a rollback to a savepoint drops none. The event says what became of the device, so such a rollback drops it.
 /// </remarks>
-internal class DeviceChangeNotice(DeviceChangeFeed feed, ISqlHints? hints = null) : ISqlSessionParticipant {
-    /// <summary>The channel of the notices.</summary>
-    public const string Channel = "elarion_devices";
-
+internal class DeviceChangeNotice(DeviceChangeFeed feed, IOpenSignIns? signIns = null) : ISqlSessionParticipant {
     private readonly HashSet<string> _changed = new(StringComparer.Ordinal);
     private readonly List<DeviceChange> _announced = [];
 
@@ -47,7 +45,7 @@ internal class DeviceChangeNotice(DeviceChangeFeed feed, ISqlHints? hints = null
 
     /// <summary>Sends one notice.</summary>
     protected virtual void Send(string deviceId) {
-        hints?.Send(Channel, deviceId);
+        signIns?.AskAgain(deviceId);
     }
 
     /// <inheritdoc />
@@ -111,13 +109,11 @@ internal class DeviceChangeNotice(DeviceChangeFeed feed, ISqlHints? hints = null
 /// the device, on whichever node it is.
 /// </summary>
 internal sealed class DeviceOpenWorkNotice(DeviceChangeFeed feed, DeviceLinkWakes wakes, ISqlHints? hints = null)
-    : DeviceChangeNotice(feed, hints) {
-    private readonly ISqlHints? _hints = hints;
-
+    : DeviceChangeNotice(feed) {
     /// <inheritdoc />
     protected override void Send(string deviceId) {
         // A hint reaches this node as well.
-        if (_hints is null) wakes.Wake(deviceId);
-        else _hints.Send(DeviceLinks.Channel, DeviceLinks.WakeHint(deviceId));
+        if (hints is null) wakes.Wake(deviceId);
+        else hints.Send(DeviceLinks.Channel, DeviceLinks.WakeHint(deviceId));
     }
 }

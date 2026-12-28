@@ -1,5 +1,6 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
+using Elarion.Abstractions.Identity;
 using Microsoft.Extensions.Options;
 
 namespace Elarion.AppPasswords;
@@ -12,11 +13,16 @@ namespace Elarion.AppPasswords;
 /// The permission catalog an API scope's names are checked against; a host without one knows no name, so it issues no
 /// API token.
 /// </param>
+/// <param name="signIns">
+/// Asked again about the owner when an app password ends. At once and not after the caller's commit, because a call here
+/// commits on its own, whatever becomes of the caller's transaction.
+/// </param>
 internal sealed class AppPasswordService(
     IAppPasswordStore store,
     IOptions<AppPasswordOptions> settings,
     TimeProvider timeProvider,
-    IPermissionCatalog? permissions = null) : IAppPasswords {
+    IPermissionCatalog? permissions = null,
+    IOpenSignIns? signIns = null) : IAppPasswords {
     public async ValueTask<Result<AppPasswordIssued>> CreateAsync(AppPasswordOwner owner, string name,
         AppPasswordScope scope, AppPasswordCreateOptions? options = null, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(owner);
@@ -99,6 +105,9 @@ internal sealed class AppPasswordService(
                     + "or rotate without an overlap.", maxReplaced),
             };
 
+        // With an overlap the replaced one still works; it is found ended within a minute after that.
+        if (validUntil is null) signIns?.AskAgain(owner.Id);
+
         var worksUntil = replaced.ExpiresAt < validUntil ? replaced.ExpiresAt : validUntil;
         return new AppPasswordIssued {
             Password = successor.ToInfo(),
@@ -112,27 +121,38 @@ internal sealed class AppPasswordService(
     public async ValueTask<Result> RevokeAsync(AppPasswordOwner owner, Guid id,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(owner);
-        return await store.RemoveAsync(owner, id, cancellationToken).ConfigureAwait(false)
-            ? Result.Success()
-            : NotFound();
+        return await RemoveAsync(owner, id, cancellationToken).ConfigureAwait(false);
     }
 
-    public async ValueTask<Result> RevokeAnyAsync(Guid id, CancellationToken cancellationToken = default) {
-        return await store.RemoveAsync(null, id, cancellationToken).ConfigureAwait(false)
-            ? Result.Success()
-            : NotFound();
+    public ValueTask<Result> RevokeAnyAsync(Guid id, CancellationToken cancellationToken = default) {
+        return RemoveAsync(null, id, cancellationToken);
+    }
+
+    private async ValueTask<Result> RemoveAsync(AppPasswordOwner? owner, Guid id, CancellationToken cancellationToken) {
+        if (await store.RemoveAsync(owner, id, cancellationToken).ConfigureAwait(false) is not { } removed)
+            return NotFound();
+        signIns?.AskAgain(removed.Id);
+        return Result.Success();
     }
 
     public ValueTask<int> RevokeAllAsync(AppPasswordOwner owner, AppPasswordHolder holder,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(holder);
-        return store.RemoveHeldAsync(owner, holder, cancellationToken);
+        return RemoveHeldAsync(owner, holder, cancellationToken);
     }
 
     public ValueTask<int> RevokeAnyAsync(AppPasswordHolder holder, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(holder);
-        return store.RemoveHeldAsync(null, holder, cancellationToken);
+        return RemoveHeldAsync(null, holder, cancellationToken);
+    }
+
+    private async ValueTask<int> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
+        CancellationToken cancellationToken) {
+        var removed = await store.RemoveHeldAsync(owner, holder, cancellationToken).ConfigureAwait(false);
+        if (signIns is not null)
+            foreach (var each in removed.Distinct()) signIns.AskAgain(each.Id);
+        return removed.Count;
     }
 
     public async ValueTask<AppPasswordMatch?> VerifyAsync(string secret, Func<AppPasswordScope, bool> accepts,
@@ -161,7 +181,7 @@ internal sealed class AppPasswordService(
         return new AppPasswordMatch {
             Id = record.Id.ToString(), UserId = record.UserId, PrincipalKind = record.PrincipalKind,
             ServiceAccount = record.ServiceAccount, Holder = record.Holder, Scope = record.Scope,
-            ExpiresAt = record.ExpiresAt, ReplacedAt = record.ReplacedAt,
+            ExpiresAt = record.ExpiresAt, ReplacedAt = record.ReplacedAt, IsStored = true,
         };
     }
 
