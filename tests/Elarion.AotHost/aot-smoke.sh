@@ -469,10 +469,19 @@ price() { # price CENTS [ADDRESS] [curl options...]: sets $reading, which run of
   equal "the price at $address" "$cents" "$(json .cents)"
   reading=$(json .reading)
 }
+# A node keeps answers once it hears the others, and it begins to listen with the first cached query: a moment later on a slow machine.
+kept_price() { # kept_price CENTS [ADDRESS]: sets $reading, which run of the handler the kept answer comes from
+  local first
+  for _ in $(seq 1 100); do
+    price "$@"; first=$reading
+    price "$@"; [[ $reading == "$first" ]] && return
+    sleep 0.1
+  done
+  fail "the node at ${2:-$base} keeps no answer"
+}
 set_price() { call 204 POST /prices "${person[@]}" "${as_json[@]}" --data "{\"item\":\"tea\",\"cents\":$1}"; }
 set_price 300
-price 300; first=$reading
-price 300; equal "the kept answer" "$first" "$reading"
+kept_price 300; first=$reading
 set_price 350
 price 350; [[ $reading != "$first" ]] || fail "the changed price comes from the old answer"
 other="http://127.0.0.1:$other_port"
@@ -480,12 +489,7 @@ env 'Logging__LogLevel__Microsoft.AspNetCore=Warning' ASPNETCORE_URLS="$other" "
 second=$!
 pids+=("$second")
 for _ in $(seq 1 100); do curl -fsS "$other/healthz" >/dev/null 2>&1 && break; sleep 0.2; done
-for _ in $(seq 1 50); do # the first answer is kept once the node hears the others
-  price 350 "$other"; first=$reading
-  price 350 "$other"; [[ $reading == "$first" ]] && break
-  sleep 0.1
-done
-equal "the answer the other node keeps" "$first" "$reading"
+kept_price 350 "$other"
 set_price 400
 price 400 "$other" -H 'Cache-Control: no-cache'
 kill "$second" && wait "$second" || fail "the second node did not stop cleanly: $(tail -5 "$work/other.log")"
