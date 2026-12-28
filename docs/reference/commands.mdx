@@ -381,14 +381,15 @@ own](/docs/concepts/changing-contracts#your-own-store) answers. It lists, by con
 
 1. what this build cannot read, with the type, the member and the ids of the first rows, and the workflow runs that would stall or fail;
 2. the names this build does not know;
-3. the former names nothing is stored under any more, when it asked every store.
+3. the former names nothing is stored under any more, when it asked every store. The store of a tenant that is not active is not asked,
+   because nothing migrates it; the command names such tenants instead of the list. `--tenant <id>` asks one.
 
 It reads only, starts no worker, runs no handler, and never prints what is stored.
 [Asking the database](/docs/concepts/changing-contracts#asking-the-database) shows the text, and what it does not read.
 
 | Exit code | When |
 | --- | --- |
-| `0` | This build can read what it still has to. A name it does not know may have rows that ended |
+| `0` | This build can read what it still has to. A name it does not know may have rows nothing waits for: they ended, or are events no consumer of this build takes |
 | `1` | Something cannot be read or has an unknown name; or a store could not be asked, because its tables are missing or behind the build; or the command failed |
 | `2` | A usage error; a tenant option on a host with one database among them |
 
@@ -413,6 +414,7 @@ The document of `--json`:
     }
   ],
   "notRead": ["idempotencyKeys"],
+  "tenantsNotAsked": [],
   "unusedFormerNames": [
     { "kind": "workflows", "name": "invoicing.reminder", "presentName": "invoicing.dunning" }
   ]
@@ -420,9 +422,9 @@ The document of `--json`:
 ```
 
 The `kind` of a store is `Database` on a host with one database, and `Application` or `Tenant` under a store per tenant. The kinds of the
-contracts are the blocks of `stored-schema.json`. `open` counts the rows a build still has to read and `ended` those that are only history.
-`examples` has up to 100 ids, and the text shows five. `unusedFormerNames` is `null` when a store was not asked, because that one may
-still use a name.
+contracts are the blocks of `stored-schema.json`. `open` counts the rows a build still has to read and `ended` those nothing of it waits for.
+`examples` has up to 100 ids, and the text shows five. `tenantsNotAsked` has the ids of the tenants that are not active.
+`unusedFormerNames` is `null` when a store was not asked, because that one may still use a name.
 
 ## jobs status
 

@@ -63,6 +63,12 @@ public interface ITenantStoreMigrator {
     Task<IReadOnlyList<string>> ListTenantsAsync(CancellationToken cancellationToken);
 
     /// <summary>
+    /// The ids of the tenants that have a store and are not active: suspended, or not provisioned to the end. Nothing migrates
+    /// their stores, and what is in them is read again once they are active.
+    /// </summary>
+    Task<IReadOnlyList<string>> ListInactiveTenantsAsync(CancellationToken cancellationToken);
+
+    /// <summary>
     /// One tenant's store, for the database commands and the test fixture to act on (ADR-0166): a runner of the tenant's
     /// steps there, services whose scopes are inside the tenant, the store's database tools. The caller disposes it.
     /// </summary>

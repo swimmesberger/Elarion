@@ -18,6 +18,11 @@ internal static class ContractCheckText {
         if (document.NotRead.Count > 0)
             await output.WriteLineAsync($"Not looked at, because the store cannot be asked: {string.Join(", ", document.NotRead)}.")
                 .ConfigureAwait(false);
+        if (document.TenantsNotAsked is { Count: > 0 } inactive)
+            await output.WriteLineAsync($"Not asked, because they are not active: {(inactive.Count == 1 ? "the tenant" : "the tenants")} "
+                                        + $"{string.Join(", ", inactive.Take(MaxExamples).Select(static tenant => $"'{tenant}'"))}"
+                                        + (inactive.Count > MaxExamples ? $" and {Number(inactive.Count - MaxExamples)} more" : "")
+                                        + ". What is stored there may still have any former name.").ConfigureAwait(false);
         if (document.UnusedFormerNames is { Count: > 0 } unused) {
             await output.WriteLineAsync("Nothing is stored under these former names any more, so they may go:").ConfigureAwait(false);
             foreach (var former in unused)
@@ -60,7 +65,8 @@ internal static class ContractCheckText {
 
         var history = store.Contracts.Where(static contract => !contract.Known && contract.Open == 0).ToArray();
         if (history.Length > 0) {
-            await output.WriteLineAsync("This build does not know these names either; their rows ended and stop no deployment:").ConfigureAwait(false);
+            await output.WriteLineAsync("This build does not know these names either; nothing of it waits for their rows, so they stop no deployment:")
+                .ConfigureAwait(false);
             foreach (var contract in history)
                 await output.WriteLineAsync($"  {Word(contract.Kind)} '{contract.Name}', {Rows(contract.Ended)}").ConfigureAwait(false);
         }

@@ -377,6 +377,16 @@ public abstract class WorkflowTestHostScenarios {
         store.GetProperty("contracts").EnumerateArray().Single(static row => row.GetProperty("kind").GetString() == "workflows")
             .GetProperty("failures")[0].GetProperty("examples")[0].GetString().Should().Be($"a ({acmeRun.RunId})");
         _steps.CallsOf(stalls).Select(static c => c.Number).Should().Equal([1, 2], "the check sent no step");
+
+        // Nobody migrates the store of a suspended tenant, so it is not asked, and what it holds may have any former name.
+        await host.Services.GetRequiredService<Elarion.Sql.Tenancy.ITenantStores>().SuspendAsync("acme", Ct);
+        var suspended = await ContractCheckRun.RunAsync(host.Registrations, "check");
+        suspended.ExitCode.Should().Be(0, suspended.Output);
+        suspended.Output.Should().NotContain("may go").And.Contain(
+            "Not asked, because they are not active: the tenant 'acme'. What is stored there may still have any former name.\n");
+        using var active = System.Text.Json.JsonDocument.Parse((await ContractCheckRun.RunAsync(host.Registrations, "check", "--json")).Output);
+        active.RootElement.GetProperty("tenantsNotAsked").EnumerateArray().Select(static tenant => tenant.GetString()).Should().Equal("acme");
+        active.RootElement.GetProperty("unusedFormerNames").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
     }
 
     private static Task<WorkflowRunInfo?> GetInAsync(TenantStoreTestFixture host, string tenant, Guid runId) {

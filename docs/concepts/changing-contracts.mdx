@@ -271,10 +271,14 @@ It writes nothing, starts no worker and prints no content, only the type, the me
 be read, has an unknown name or could not be asked, so a pipeline can stop there. Run it with the new build after `db migrate` and before
 the new nodes start, and whenever you want to know whether an accepted break or a former name still has rows.
 
+An event that no consumer in this build takes is listed and stops nothing, because a module may publish one for nobody. An event you
+renamed without its former name looks the same, and its old entries reach nobody, so read that list after a rename.
+
 | It reads | It does not read |
 | --- | --- |
 | Jobs, messages and event deliveries that wait | Dead ones: they count for a former name, and fail one by one when somebody tries them again |
 | Journal entries and events some consumer of this build has still to get | Entries every consumer has passed |
+| Messages for a [consumer outside the application](/docs/capabilities/queues), read as this build gives them out | |
 | Open runs of workflows, [replayed](/docs/capabilities/workflows#deploying-while-runs-are-in-flight) up to their last recorded step, and the signals they keep | Runs that ended |
 | The states of durable objects, and settings | The keys of idempotent commands, which it names as not looked at |
 | The names of the commands clients still have to carry out | Their content, which the client reads |

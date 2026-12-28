@@ -31,8 +31,9 @@ internal sealed class JournalStoredContracts(JournalCatalog catalog) : IStoredCo
     /// <inheritdoc />
     /// <remarks>
     /// An entry every consumer of this build has passed is history. The integration events without a journal of their own share one
-    /// whose descriptor names no entry: which of them are contracts another <see cref="IStoredContracts"/> says, and one it does not
-    /// name has no consumer in this build.
+    /// whose descriptor names no entry: which of them are contracts another <see cref="IStoredContracts"/> says. One it does not name
+    /// has no consumer in this build. That is common, and it is also how an event looks that was renamed without its former name, so
+    /// one that a consumer has not passed yet is told and stops nothing.
     /// </remarks>
     public async IAsyncEnumerable<StoredContractRows> CheckAsync(IServiceProvider services,
         [EnumeratorCancellation] CancellationToken cancellationToken) {
@@ -73,6 +74,7 @@ internal sealed class JournalStoredContracts(JournalCatalog catalog) : IStoredCo
                 .ConfigureAwait(false);
             foreach (var count in counts)
                 if (IsContract(count.Name)) yield return Rows(count.Name) with { Open = count.Open, Ended = count.Ended };
+                else if (count.Open > 0) yield return Rows(count.Name) with { Ended = count.Open };
 
             for (long? last = passed; last < long.MaxValue;) {
                 var page = await store.Session.QueryAsync<StoredEntryBody>(
@@ -97,7 +99,7 @@ internal sealed class JournalStoredContracts(JournalCatalog catalog) : IStoredCo
                         cancellationToken)
                     .ConfigureAwait(false);
                 foreach (var entry in page) {
-                    if (IsContract(entry.Name)) yield return Rows(entry.Name) with { Open = 1 };
+                    yield return IsContract(entry.Name) ? Rows(entry.Name) with { Open = 1 } : Rows(entry.Name) with { Ended = 1 };
                     if (ErrorOf(entry) is { } error) yield return Rows(entry.Name) with { Error = error, Row = $"appended {entry.Number}" };
                 }
 

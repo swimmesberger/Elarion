@@ -171,6 +171,14 @@ internal sealed class TenantStores(
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<string>> ListInactiveTenantsAsync(CancellationToken cancellationToken) {
+        if (SingleTenant is not null) return [];
+
+        var tenants = await catalog.ListAsync(null, cancellationToken).ConfigureAwait(false);
+        return [.. tenants.Where(static tenant => tenant.State is TenantState.Suspended or TenantState.Provisioning).Select(static tenant => tenant.TenantId)];
+    }
+
+    /// <inheritdoc />
     public async Task<TenantStoreTarget> OpenAsync(string tenantId, CancellationToken cancellationToken) {
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
         if (SingleTenant is { } single) {

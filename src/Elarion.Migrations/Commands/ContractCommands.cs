@@ -108,9 +108,13 @@ internal sealed class ContractCommands : IElarionCommand {
                     throw new CommandException($"contracts check failed on tenant '{id}': {ex.Message}", Failure);
                 }
 
+        // Nothing migrates the store of a tenant that is not active, so it cannot be asked; its rows are there all the same.
+        var notAsked = tenants is null || tenantId is not null ? [] : await tenants.ListInactiveTenantsAsync(ct).ConfigureAwait(false);
         var document = new ContractCheckDocument {
-            Ok = stores.All(static store => store.Ok), Stores = stores, NotRead = reader.NotRead,
-            UnusedFormerNames = everyStore && stores.All(static store => store.Problem is null) ? reader.UnusedFormerNames() : null
+            Ok = stores.All(static store => store.Ok), Stores = stores, NotRead = reader.NotRead, TenantsNotAsked = notAsked,
+            UnusedFormerNames = everyStore && notAsked.Count == 0 && stores.All(static store => store.Problem is null)
+                ? reader.UnusedFormerNames()
+                : null
         };
         if (json)
             await context.Output.WriteLineAsync(JsonSerializer.Serialize(document, ContractCheckJsonContext.Default.ContractCheckDocument))

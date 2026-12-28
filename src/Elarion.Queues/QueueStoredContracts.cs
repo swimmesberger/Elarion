@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Serialization;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -38,7 +39,7 @@ internal sealed class QueueStoredContracts(IEnumerable<QueueHandlerDescriptor> c
         var read = new List<string>();
         foreach (var name in names) {
             var consumer = catalog.Find(name.Name);
-            if (consumer?.OpenAsync is not null && name.Open > 0) read.Add(name.Name);
+            if (consumer is not null && name.Open > 0) read.Add(name.Name);
             if (ContractOf(name.Name) is { } contract)
                 yield return new StoredContractRows { Kind = contract.Kind, Name = contract.Name, Open = name.Open, Ended = name.Ended };
         }
@@ -79,7 +80,9 @@ internal sealed class QueueStoredContracts(IEnumerable<QueueHandlerDescriptor> c
 
     private static async Task<Exception?> ErrorOfAsync(QueueHandlerDescriptor consumer, StoredBody row, IServiceProvider services, CancellationToken ct) {
         try {
-            await consumer.OpenAsync!(services, [row.ToStored()], ct).ConfigureAwait(false);
+            if (consumer.OpenAsync is { } open) await open(services, [row.ToStored()], ct).ConfigureAwait(false);
+            // Given out to a consumer outside of the application, which gets it as this build reads it.
+            else consumer.Deserialize?.Invoke(row.Body, services.GetRequiredService<IElarionJsonSerialization>().Options);
             return null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException) {

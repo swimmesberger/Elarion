@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+* **Update**: [Changing contracts](concepts/changing-contracts.mdx) and [Commands](reference/commands.mdx) say what `contracts check` tells of events nobody consumes and of tenants that are not active
 * **Update**: a review of the comparison with the last release found changes it did not report; [Changing contracts](concepts/changing-contracts.mdx) and [spec 0161](../specs/0161-contracts-that-outlive-a-build.md) name them, and the document of an HTTP API says when the idempotency key is required ([ADR-0315](decisions/0315-a-released-contract-is-kept-until-somebody-takes-it-back.md), [OpenAPI](capabilities/transports/openapi.mdx))
 
 ## 2026-12-28

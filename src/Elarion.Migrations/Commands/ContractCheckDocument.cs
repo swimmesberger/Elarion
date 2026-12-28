@@ -12,6 +12,9 @@ internal sealed record ContractCheckDocument {
     /// <summary>The kinds whose store cannot be asked.</summary>
     public required IReadOnlyList<string> NotRead { get; init; }
 
+    /// <summary>The tenants with a store that are not active. Their stores may be behind this build, so they are not asked.</summary>
+    public required IReadOnlyList<string> TenantsNotAsked { get; init; }
+
     /// <summary>
     /// The former names nothing is stored under; <see langword="null"/> when not every store was read, since another one may still
     /// use a name.

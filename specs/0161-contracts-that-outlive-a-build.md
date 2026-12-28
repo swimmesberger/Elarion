@@ -235,7 +235,9 @@ step of a prepared change is still reported, and is accepted then:
 - **FR-026**: `contracts check` MUST read what the stores hold and a build still has to read, write nothing, and report
   by contract what it cannot read, what has an unknown name, and which former names nothing uses. It MUST end with 0
   when all is well, with 1 when something cannot be read, has an unknown name or could not be asked, and with 2 when it
-  was called wrongly.
+  was called wrongly. An event that no consumer of the build takes MUST be named and stops nothing, since a module may publish one
+  for nobody. Where each tenant has a store, a tenant that is not active is not asked: the report MUST name it, and MUST NOT say then
+  which former names may go.
 - **FR-027**: It MUST cover the open runs of workflows as `workflows check` does today, which it replaces.
 - **FR-028**: It MUST NOT print the content of a payload. It MUST be able to answer as JSON.
 - **FR-029**: A package or an application with a store of its own MUST be able to add it to the check.

@@ -26,7 +26,8 @@ minor releases may include breaking changes.
   settings the build cannot read, the workflow runs that would stall, the names it does not know, and the former names that may go. It
   writes nothing, never prints what is stored, answers as JSON with `--json`, and ends with 1 when a deployment should stop. It replaces
   `workflows check`: write `contracts check` in your pipeline. **[BREAKING]** for an `ISettingsStore` of your own: implement
-  `ReadAllAsync`, which reads every entry of every scope. See [Asking the
+  `ReadAllAsync`, which reads every entry of every scope; for an `ITenantStoreMigrator` of your own: implement
+  `ListInactiveTenantsAsync`. See [Asking the
   database](https://elarion.wimmesberger.dev/docs/concepts/changing-contracts#asking-the-database).
 - **An open page hears of a new server** (`Elarion`, `Elarion.AspNetCore`, `Elarion.ClientEvents.AspNetCore`,
   `@swimmesberger/elarion-client-generator`, `@swimmesberger/elarion-ui-headless`, `@swimmesberger/elarion-pwa`, spec 0162, ADR-0316). Every

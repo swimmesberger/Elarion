@@ -171,6 +171,35 @@ public abstract class ContractCheckScenarios(bool postgreSql) {
         output.Should().NotContain("content-");
     }
 
+    // A module may publish an event for nobody, and an event that was renamed without its former name looks the same: it is told, and
+    // stops no deployment.
+    [Fact]
+    public async Task Spec0161_FR026_AnEventNobodyInThisBuildConsumes_IsTold_WhileAConsumerHasNotPassedIt() {
+        await using var host = await StartAsync();
+        await host.FillAsync();
+        await host.ExecuteAsync($"UPDATE elarion_journal_inbox SET name = 'tests.before' WHERE journal = 'events'");
+
+        var (exitCode, output, _) = await host.CheckAsync();
+        exitCode.Should().Be(0, output);
+        output.Should().Contain("nothing of it waits for their rows, so they stop no deployment:\n  journal entry 'events/tests.before', 1 row\n");
+
+        await host.ReadJournalsAsync();
+        (await host.CheckAsync()).Output.Should().NotContain("tests.before", "every consumer has passed it");
+    }
+
+    [Fact]
+    public async Task Spec0161_FR026_AMessageForAConsumerOutside_IsReadAsThisBuildGivesItOut() {
+        await using var host = await StartAsync();
+        await host.SendAsync(new LabelMessage("a", 1));
+        (await host.CheckAsync()).ExitCode.Should().Be(0);
+
+        await host.ExecuteAsync($"UPDATE elarion_queue_messages SET body = {"""{"tag":"content-1","number":"content-2"}"""}");
+        var (exitCode, output, _) = await host.CheckAsync();
+
+        exitCode.Should().Be(1);
+        output.Should().Contain($"1 row: Cannot be read as '{typeof(LabelMessage).FullName}' at '$.number'.\n").And.NotContain("content-");
+    }
+
     [Fact]
     public async Task Spec0161_FR026_AConsumerThisBuildDoesNotHave_IsUnknown_OnlyWhileEntriesWaitForIt() {
         await using var host = await StartAsync();

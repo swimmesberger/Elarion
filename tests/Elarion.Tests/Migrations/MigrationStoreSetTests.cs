@@ -173,6 +173,10 @@ public sealed class MigrationStoreSetTests(SqliteMigrationsFixture fixture) : IC
             return Task.FromResult<IReadOnlyList<string>>([]);
         }
 
+        public Task<IReadOnlyList<string>> ListInactiveTenantsAsync(CancellationToken cancellationToken) {
+            return Task.FromResult<IReadOnlyList<string>>([]);
+        }
+
         public Task<TenantStoreTarget> OpenAsync(string tenantId, CancellationToken cancellationToken) {
             throw new NotSupportedException();
         }
