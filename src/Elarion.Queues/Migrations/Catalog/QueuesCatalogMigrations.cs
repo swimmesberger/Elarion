@@ -46,10 +46,10 @@ internal sealed class QueueCatalogExpiryMigration : ICodeMigration {
     }
 }
 
-/// <summary>Version 3: what <see cref="QueueKeysMigration"/> adds in every other store.</summary>
+/// <summary>Version 4: what <see cref="QueueKeysMigration"/> adds in every other store.</summary>
 internal sealed class QueueCatalogKeysMigration : ICodeMigration {
     /// <inheritdoc />
-    public string Version => "3";
+    public string Version => "4";
 
     /// <inheritdoc />
     public string Description => "Let one key of a queue of the application's own store be held";

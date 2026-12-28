@@ -328,10 +328,10 @@ internal sealed class QueueExpiryMigration : ICodeMigration {
     }
 }
 
-/// <summary>Version 3: the keys that are held until a time (ADR-0314).</summary>
+/// <summary>Version 4: the keys that are held until a time (ADR-0314).</summary>
 internal sealed class QueueKeysMigration : ICodeMigration {
     /// <inheritdoc />
-    public string Version => "3";
+    public string Version => "4";
 
     /// <inheritdoc />
     public string Description => "Let one key of a queue be held";
