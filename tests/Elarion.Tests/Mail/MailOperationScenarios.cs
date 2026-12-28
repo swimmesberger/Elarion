@@ -4,10 +4,12 @@ using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
 using Elarion.Mail;
 using Elarion.Mail.Operations;
+using Elarion.Sql;
 using Elarion.Tests.Authorization;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
@@ -19,6 +21,29 @@ namespace Elarion.Tests.Mail;
 
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlMailOperationTests(MailFixture fixture) : MailOperationScenarios, IClassFixture<MailFixture> {
+    [Fact]
+    public async Task Spec0158_FR051_WhoeverComesWhileTheFilesOfTheFirstAreDeleted_GetsTheMailThatExists() {
+        var ct = TestContext.Current.CancellationToken;
+        await using var test = await StartAsync(new MailTestSetup());
+        test.Service.Next(Fault.Error(422, "validation_error"));
+        var first = await test.SendAsync();
+        await test.RunAsync();
+
+        await using var winner = test.Host.CreateScope();
+        await using var work = await winner.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct);
+        await winner.Session.ExecuteAsync($"LOCK TABLE elarion_mail_attachments IN ACCESS EXCLUSIVE MODE", ct);
+        // It saw that nobody sent the mail again, and now wants to read the files.
+        var second = test.InScopeAsync(services => services.GetRequiredService<MailRepairs>().SendAgainAsync(first, ct).AsTask());
+        while (await test.CountAsync("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") == 0)
+            await Task.Delay(20, ct);
+        var again = (await winner.Get<MailRepairs>().SendAgainAsync(first, ct)).Value;
+        await work.CommitAsync(ct);
+
+        var other = await second;
+        Assert.True(other.IsSuccess, other.IsSuccess ? null : other.Error.Code);
+        Assert.Equal((again.Id, EnqueuedMailOutcome.AlreadyEnqueued), (other.Value.Id, other.Value.Outcome));
+    }
+
     private protected override async Task<MailTestHost> StartAsync(MailTestSetup setup) {
         var plan = MailTestHost.Plan(setup);
         var host = await fixture.CreateHostAsync(StoreHost.Sql, plan.Configure);

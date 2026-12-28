@@ -35,7 +35,10 @@ internal sealed class MailRepairs(
 
         var files = mail.Confidential ? [] : await records.ReadFilesAsync(id, ct).ConfigureAwait(false);
         if (mail.Confidential || files.Any(static file => file.Content is null))
-            return AppError.BusinessRule("The content of the mail was deleted. Let the application write a new one.", MailErrorCodes.ContentGone);
+            // Who sent it again since the look above deleted the files here, in the transaction that wrote the new mail.
+            return await FindSuccessorAsync(mail, ct).ConfigureAwait(false) is { } meanwhile
+                ? meanwhile
+                : AppError.BusinessRule("The content of the mail was deleted. Let the application write a new one.", MailErrorCodes.ContentGone);
 
         // An operator in no tenant sends a mail of a tenant from that tenant's account.
         using var tenant = TenantLabel.Enter(services, mail.TenantId);
