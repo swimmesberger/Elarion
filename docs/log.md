@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-28
+
+* **Update**: [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) says why whatever a queue's worker writes on SQLite renews its lease: the renewal alone came too late beside handlers that write one after the other
+
 ## 2026-12-27
 
 * **Update**: ADR-0251 says what a read in batches costs as built, about 40 ns a row over one stream, in [the decision](decisions/0251-a-query-is-read-in-batches-through-a-cursor-in-the-callers-transaction.md)

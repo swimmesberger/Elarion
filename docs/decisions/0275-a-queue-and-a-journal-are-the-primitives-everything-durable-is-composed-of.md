@@ -375,7 +375,10 @@ The job store was moved onto the queue's public API on 2026-12-26, and its own c
   says it runs with what it runs, and gives the difference back without counting a loss.
 - **SQLite cannot renew a lease while a handler's transaction holds the file.** So a worker does not stop its runs by the
   clock there; it asks the store whether it was taken over, and a takeover looks twice before it believes that a node is
-  gone.
+  gone. That was not enough for handlers that write one after the other: SQLite's writers wait for the file in no order, so
+  a renewal waited 15 seconds beside transactions of 150 milliseconds, live nodes took each other's messages and their own,
+  and a message lost three times that way was dead though no process had died. So on SQLite whatever a worker of the queue
+  writes, a claim or an end, renews its lease in the same transaction. PostgreSQL's renewal waits for nobody.
 - **A former name ends at the next chance.** A message stored under one takes the present name when it is enqueued into or
   waits again, so at most one waits per key without a second index.
 - **A postponed start is no attempt,** in what a handler reads as well. The number of postponements says how often.

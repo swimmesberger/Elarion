@@ -3199,6 +3199,12 @@ minor releases may include breaking changes.
   (`Elarion.EntityFrameworkCore.UnitOfWork`). It cleared only the change tracker of the context it was called on, while the
   commit saves every context on the session, so an unsaved change of a failed item in a second context was stored with the
   next item. It now clears every context on the session after each item.
+- **On SQLite, a busy node no longer counts as dead** (`Elarion.Queues`, `Elarion.Jobs`). The renewal of a worker's lease
+  waits for the file's one writer in no order, so beside handlers that wrote one after the other it could come later than
+  the lease lasts. Other nodes, and even the node itself, then took its running messages over: they ran again, and after
+  three times a job ended as `Interrupted`, without its effect, though no process had died. Each claim and each end of a
+  message now renews the lease too. What a handler wrote in its transaction still took effect at most once. PostgreSQL was
+  not affected.
 - **Many downloads at once no longer block each other on the connection pool** (`Elarion.Blobs.PostgreSql`). Outside a unit
   of work, `OpenReadAsync` read the metadata on the scope's SQL session, which kept that connection, and then waited for a
   second one for the content. As many downloads at once as the pool has connections waited for each other until Npgsql

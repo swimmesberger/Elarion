@@ -214,6 +214,40 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
         }
     }
 
+    // The renewal waits for the file as every writer does, and in no order: beside handlers that write one after the other it may
+    // not get it for many leases. What the worker writes meanwhile keeps the lease.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Spec0126_FR015_AClaimAndAnEnd_RenewTheLeaseAlong(bool transactional) {
+        await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
+        // The renewal itself comes after twelve minutes, so it is not what this test sees.
+        host.Services.GetRequiredService<IOptionsMonitor<QueuesOptions>>().CurrentValue.LeaseDuration = TimeSpan.FromHours(1);
+        var worker = host.Services.GetRequiredService<QueueWorker>();
+        await worker.StartAsync(Ct);
+        try {
+            await Wait.UntilAsync(() => worker.WorkerIds.Count == 1);
+            await EndLeaseAsync(host);
+            var claimed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Script(host).Behavior = async call => {
+                claimed.TrySetResult(await HoldsLeaseAsync(host));
+                // In the handler's transaction where it has one, which the end of the message is part of.
+                await call.Services.GetRequiredService<ISqlSession>().ExecuteAsync(
+                    $"UPDATE elarion_queue_workers SET lease_until = {DateTimeOffset.UtcNow.AddMinutes(-1)}", call.Token);
+                return Result.Success();
+            };
+            if (transactional) await SendAsync(host, new SingleMessage("along", 1));
+            else await SendAsync(host, new OutsideMessage("along", 1));
+            await Wait.UntilAsync(async () => await CountAsync(host) == 0);
+
+            Assert.True(await claimed.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct), "The claim renewed the lease.");
+            Assert.True(await HoldsLeaseAsync(host), "The end of the message renewed the lease.");
+        }
+        finally {
+            await worker.StopAsync(CancellationToken.None);
+        }
+    }
+
     [Fact]
     public async Task Spec0126_FR030_ARunningMessage_IsAskedToStop_AndIsGone() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
@@ -226,6 +260,16 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
         };
         await RunAsync(host, async () => await CountAsync(host) == 0);
         Assert.Single(Script(host).Calls);
+    }
+
+    private static async Task EndLeaseAsync(SqliteStoreTestHost host) {
+        await using var scope = host.CreateScope();
+        await scope.Session.ExecuteAsync($"UPDATE elarion_queue_workers SET lease_until = {DateTimeOffset.UtcNow.AddMinutes(-1)}", Ct);
+    }
+
+    private static async Task<bool> HoldsLeaseAsync(SqliteStoreTestHost host) {
+        await using var scope = host.CreateScope();
+        return await scope.Session.QueryValueAsync<DateTimeOffset>($"SELECT lease_until FROM elarion_queue_workers", Ct) > DateTimeOffset.UtcNow;
     }
 
     private static QueueScript Script(SqliteStoreTestHost host) {

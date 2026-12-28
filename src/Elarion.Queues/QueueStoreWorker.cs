@@ -120,6 +120,7 @@ internal sealed class QueueStoreWorker(
         }
         else {
             await using var tx = await scope.ServiceProvider.GetRequiredService<ISqlDatabase>().BeginTransactionAsync(ct).ConfigureAwait(false);
+            await RenewAlongAsync(tx, ct).ConfigureAwait(false);
             if (across is { } limit) {
                 if (sql.IsPostgreSql)
                     await tx.ExecuteAsync($"SELECT pg_advisory_xact_lock(hashtextextended({$"elarion.queue.limit:{tables.Name}:{queue.Name}"}, 0))", ct)
@@ -240,6 +241,12 @@ internal sealed class QueueStoreWorker(
     /// <exception cref="MessagesTakenOverException">They belong to another worker.</exception>
     public async ValueTask EndAsync(IServiceProvider services, WorkerLease lease, QueueHandlerDescriptor queue,
         IReadOnlyList<MessageRow> messages, object request, MessageTally count, CancellationToken ct) {
+        await RenewAlongAsync(services.GetRequiredService<ISqlSession>(), ct).ConfigureAwait(false);
+        await EndInAsync(services, lease, queue, messages, request, count, ct).ConfigureAwait(false);
+    }
+
+    private async ValueTask EndInAsync(IServiceProvider services, WorkerLease lease, QueueHandlerDescriptor queue,
+        IReadOnlyList<MessageRow> messages, object request, MessageTally count, CancellationToken ct) {
         count.Forget();
         var failures = (request as IMessageBatch)?.Failures;
         var done = failures is { Count: > 0 } ? [.. messages.Where((_, index) => !failures.ContainsKey(index))] : messages;
@@ -274,7 +281,7 @@ internal sealed class QueueStoreWorker(
 
     public Task EndAsync(WorkerLease lease, QueueHandlerDescriptor queue, IReadOnlyList<MessageRow> messages, object request) {
         return InTransactionAsync((services, count) =>
-            EndAsync(services, lease, queue, messages, request, count, CancellationToken.None), request);
+            EndInAsync(services, lease, queue, messages, request, count, CancellationToken.None), request);
     }
 
     /// <summary>Whether this worker still holds one of the messages: the transaction in which their handler ended them did not commit.</summary>
@@ -594,6 +601,7 @@ internal sealed class QueueStoreWorker(
                 await using var scope = scopes.CreateAsyncScope();
                 await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
                     .BeginAsync(UnitOfWorkOptions.Default, CancellationToken.None).ConfigureAwait(false);
+                await RenewAlongAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), CancellationToken.None).ConfigureAwait(false);
                 await write(scope.ServiceProvider, count).ConfigureAwait(false);
                 await unit.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 count.Record();
@@ -640,6 +648,16 @@ internal sealed class QueueStoreWorker(
             .ConfigureAwait(false);
         lease.Renewed(Options.LeaseDuration - Stopwatch.GetElapsedTime(asked));
         return lease;
+    }
+
+    // SQLite's writers wait for the file in no order, so the renewal of a node whose handlers write one after the other may
+    // not get it for many times the lease, and a node that works would count as dead. So whatever this worker writes there
+    // renews the lease as well, in the same transaction. PostgreSQL's renewal waits for no one.
+    private async ValueTask RenewAlongAsync(ISqlStatementSession on, CancellationToken ct) {
+        if (sql.IsPostgreSql || _crashed || _lease is not { } lease) return;
+
+        await on.ExecuteAsync($"UPDATE {tables.W} SET lease_until = {sql.LeaseClock(Options.LeaseDuration)} WHERE id = {lease.Id}", ct)
+            .ConfigureAwait(false);
     }
 
     // It goes on while the runs of a stopping host end, so their messages stay theirs.
@@ -806,7 +824,8 @@ internal sealed class QueueStoreWorker(
     }
 
     // On SQLite a live worker cannot renew while another transaction keeps the file busy, and this node may be the first to
-    // write again. So a lease has to be over in two rounds, with the time for a renewal between them.
+    // write again. So a lease has to be over in two rounds, with the time for a renewal, alone or along with another write
+    // of that worker, between them.
     private List<Guid> StillGone(List<Guid> gone) {
         var seen = gone.ToDictionary(static id => id, id => _suspected.GetValueOrDefault(id, Stopwatch.GetTimestamp()));
         _suspected = seen;
