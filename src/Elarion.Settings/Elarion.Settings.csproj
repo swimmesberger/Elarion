@@ -16,6 +16,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Listens to the other nodes from the first watch on (ADR-0300). -->
+    <Compile Include="..\Shared\NodeHints\LazyListening.cs" LinkBase="NodeHints"/>
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="Elarion.Abstractions"/>
     <Using Include="Elarion.Abstractions.Settings"/>
   </ItemGroup>

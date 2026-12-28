@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Threading.Channels;
 using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Coordination;
+using Elarion.Coordination;
 using Microsoft.Extensions.Logging;
 
 namespace Elarion.ClientEvents;
@@ -23,9 +24,7 @@ internal sealed class ClientEventSubscriberRegistry(
     private const int SubscriberBufferCapacity = 64;
 
     private readonly ConcurrentDictionary<Guid, Entry> _subscribers = new();
-    private readonly Lock _gate = new();
-    private IAsyncDisposable? _listening;
-    private bool _isStarted;
+    private readonly LazyListening _listening = new();
 
     public ClientEventSubscriptionHandle Subscribe(IReadOnlyList<ClientEventSubscription> subscriptions) {
         ArgumentNullException.ThrowIfNull(subscriptions);
@@ -33,7 +32,7 @@ internal sealed class ClientEventSubscriberRegistry(
             throw new ArgumentException("At least one subscription is required.", nameof(subscriptions));
 
         // Before the subscriber is there, so that the only node of a host, which hears at once, tells it nothing.
-        if (!Volatile.Read(ref _isStarted)) Start();
+        _listening.Start(hints, ClientEventHint.Channel, this);
 
         var id = Guid.CreateVersion7();
         var channel = Channel.CreateBounded<ClientEventEnvelope>(new BoundedChannelOptions(SubscriberBufferCapacity) {
@@ -81,31 +80,11 @@ internal sealed class ClientEventSubscriberRegistry(
     }
 
     public ValueTask DisposeAsync() {
-        IAsyncDisposable? listening;
-        lock (_gate) {
-            // Also when nobody has subscribed yet: whoever does so now listens no more.
-            _isStarted = true;
-            (listening, _listening) = (_listening, null);
-        }
-
-        return listening?.DisposeAsync() ?? ValueTask.CompletedTask;
+        return _listening.DisposeAsync();
     }
 
     public void Dispose() {
-        // The hints forget the listener at once; only the last call of it is waited for.
-        _ = DisposeAsync().AsTask();
-    }
-
-    private void Start() {
-        lock (_gate) {
-            if (_isStarted) return;
-
-            _isStarted = true;
-        }
-
-        // Outside the lock: a host of one node calls Listening from within.
-        var listening = hints.Listen(ClientEventHint.Channel, this);
-        lock (_gate) _listening = listening;
+        _listening.Dispose();
     }
 
     private sealed record Entry(HashSet<ClientEventSubscription> Subscriptions, Channel<ClientEventEnvelope> Channel);

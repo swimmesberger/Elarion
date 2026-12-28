@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Elarion.Abstractions.Coordination;
+using Elarion.Coordination;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 
@@ -16,9 +17,7 @@ namespace Elarion.Settings;
 internal sealed class SettingsChangeSource(INodeHints hints, ILogger<SettingsChangeSource> logger)
     : ISettingsChangeSource, INodeHintListener, IDisposable, IAsyncDisposable {
     private readonly ConcurrentDictionary<(SettingsScope Scope, string Prefix), Watched> _watched = new();
-    private readonly Lock _gate = new();
-    private IAsyncDisposable? _listening;
-    private bool _isStarted;
+    private readonly LazyListening _listening = new();
 
     /// <inheritdoc />
     /// <remarks>
@@ -27,7 +26,7 @@ internal sealed class SettingsChangeSource(INodeHints hints, ILogger<SettingsCha
     /// </remarks>
     public IChangeToken Watch(SettingsScope scope, string? keyPrefix = null) {
         // Before the watch is there, so that the only node of a host, which hears at once, does not fire it.
-        if (!Volatile.Read(ref _isStarted)) Start();
+        _listening.Start(hints, SettingsChangeHint.Channel, this);
         return _watched.GetOrAdd((scope, keyPrefix ?? ""), static _ => new Watched()).Token;
     }
 
@@ -50,31 +49,11 @@ internal sealed class SettingsChangeSource(INodeHints hints, ILogger<SettingsCha
     }
 
     public ValueTask DisposeAsync() {
-        IAsyncDisposable? listening;
-        lock (_gate) {
-            // Also when nobody has watched yet: whoever does so now listens no more.
-            _isStarted = true;
-            (listening, _listening) = (_listening, null);
-        }
-
-        return listening?.DisposeAsync() ?? ValueTask.CompletedTask;
+        return _listening.DisposeAsync();
     }
 
     public void Dispose() {
-        // The hints forget the listener at once; only the last call of it is waited for.
-        _ = DisposeAsync().AsTask();
-    }
-
-    private void Start() {
-        lock (_gate) {
-            if (_isStarted) return;
-
-            _isStarted = true;
-        }
-
-        // Outside the lock: a host of one node calls Listening from within.
-        var listening = hints.Listen(SettingsChangeHint.Channel, this);
-        lock (_gate) _listening = listening;
+        _listening.Dispose();
     }
 
     private void Fire(Watched watched) {

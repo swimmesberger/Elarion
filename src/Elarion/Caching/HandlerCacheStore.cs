@@ -1,5 +1,6 @@
 using System.Runtime.ExceptionServices;
 using Elarion.Abstractions.Coordination;
+using Elarion.Coordination;
 using Microsoft.Extensions.Logging;
 
 namespace Elarion.Caching;
@@ -23,8 +24,7 @@ internal sealed class HandlerCacheStore : INodeHintListener, IDisposable, IAsync
     private readonly Dictionary<string, HashSet<Slot>> _byTag = new(StringComparer.Ordinal);
     // The kept slots, the one used last at the front.
     private readonly LinkedList<Slot> _used = [];
-    private IAsyncDisposable? _listening;
-    private bool _isStarted;
+    private readonly LazyListening _listening = new();
     private bool _isHearing;
     private long _bytes;
     private long _lastSweep;
@@ -62,7 +62,7 @@ internal sealed class HandlerCacheStore : INodeHintListener, IDisposable, IAsync
     /// </summary>
     public Slot? Enter<TState>(string key, TState state, Func<TState, string[]> tags, TimeSpan duration, out bool isNew) {
         // Listening starts with the first query that is cached: a node that caches nothing needs no connection for it.
-        if (!Volatile.Read(ref _isStarted)) Start();
+        _listening.Start(_hints, HandlerCacheEviction.Channel, this);
 
         lock (_gate) {
             isNew = false;
@@ -163,30 +163,11 @@ internal sealed class HandlerCacheStore : INodeHintListener, IDisposable, IAsync
     }
 
     public ValueTask DisposeAsync() {
-        IAsyncDisposable? listening;
-        lock (_gate) {
-            _isStarted = true;
-            (listening, _listening) = (_listening, null);
-        }
-
-        return listening?.DisposeAsync() ?? ValueTask.CompletedTask;
+        return _listening.DisposeAsync();
     }
 
     public void Dispose() {
-        // The hints forget the listener at once; only the last call of it is waited for.
-        _ = DisposeAsync().AsTask();
-    }
-
-    private void Start() {
-        lock (_gate) {
-            if (_isStarted) return;
-
-            _isStarted = true;
-        }
-
-        // Outside the lock: a host of one node calls Listening from within.
-        var listening = _hints.Listen(HandlerCacheEviction.Channel, this);
-        lock (_gate) _listening = listening;
+        _listening.Dispose();
     }
 
     private void Clear() {

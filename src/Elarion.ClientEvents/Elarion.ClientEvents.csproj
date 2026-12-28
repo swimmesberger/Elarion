@@ -17,6 +17,8 @@
   <ItemGroup>
     <!-- Starts the component's own timers and loops without the creator's execution context (spec 0086, FR-042). -->
     <Compile Include="..\Shared\OwnFlow\**\*.cs" LinkBase="OwnFlow"/>
+    <!-- Listens to the other nodes from the first subscriber on (ADR-0300). -->
+    <Compile Include="..\Shared\NodeHints\LazyListening.cs" LinkBase="NodeHints"/>
   </ItemGroup>
 
 </Project>
