@@ -3293,6 +3293,11 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **`CREATE INDEX CONCURRENTLY` in a migration no longer ends one of two nodes that start together**
+  (`Elarion.Sql.PostgreSql`). A node that waited for the migration lock did so in one statement, whose snapshot the index build of
+  the other node waits for: PostgreSQL ended one of the two with "deadlock detected", and that node did not start. A waiting node now
+  asks for the lock five times a second. A wait that `MigrationOptions.LockTimeout` limits ends with a `MigrationException` that names
+  the option, no longer with the driver's timeout.
 - **Work the system scope does for a tenant stays in that tenant** (`Elarion.Jobs`, `Elarion.Workflows`, `Elarion.Queues`,
   `Elarion.Devices`, ADR-0294). A job of a tenant that was retried in the system scope ran in no tenant, a signal or a repair sent
   from there woke the workflow run in none, and the consumers of `DeviceCommandEnded` ran in none when the command was cancelled

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Elarion.Migrations;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -8,7 +9,7 @@ namespace Elarion.Sql.PostgreSql;
 /// <summary>
 /// The PostgreSQL <see cref="IMigrationDatabase"/> (ADR-0057): opens one dedicated connection per
 /// migration operation and, for exclusive sessions, acquires a <em>session-level</em>
-/// <c>pg_advisory_lock</c> — session scope means a crashed runner releases the lock with its connection,
+/// <c>pg_try_advisory_lock</c> — session scope means a crashed runner releases the lock with its connection,
 /// and a transaction-scoped lock would hang <c>CREATE INDEX CONCURRENTLY</c> scripts. The advisory-lock key is
 /// a provider-registration argument (see <c>AddElarionPostgreSql</c>), not a migration option. When
 /// the connection carries a <c>Search Path</c> the session also creates that schema if it is missing, so
@@ -16,6 +17,9 @@ namespace Elarion.Sql.PostgreSql;
 /// <em>which</em> schema, shared with the application's own queries.
 /// </summary>
 internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
+    /// <summary>How often a waiting runner asks for the migration lock again.</summary>
+    private static readonly TimeSpan LockPollInterval = TimeSpan.FromMilliseconds(200);
+
     private readonly string? _connectionString;
     private readonly NpgsqlDataSource? _dataSource;
     private readonly MigrationOptions _options;
@@ -119,12 +123,22 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
 
     private async Task AcquireLockAsync(NpgsqlConnection connection, CancellationToken cancellationToken) {
         // Session-level, never transaction-level: the lock must span non-transactional scripts, and it
-        // dies with the connection — no lock row to clean up after a crash.
-        await using var command = new NpgsqlCommand("SELECT pg_advisory_lock($1)", connection) {
+        // dies with the connection — no lock row to clean up after a crash. Asked for again and again, never waited for in
+        // one statement: such a statement keeps its snapshot, and CREATE INDEX CONCURRENTLY of the runner that holds the lock
+        // waits for every older snapshot, so the two would wait for each other and PostgreSQL would end one of them.
+        await using var command = new NpgsqlCommand("SELECT pg_try_advisory_lock($1)", connection) {
             CommandTimeout = LockTimeoutSeconds,
             Parameters = { new NpgsqlParameter<long> { TypedValue = _advisoryLockKey } }
         };
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        var waiting = Stopwatch.StartNew();
+        while (await command.ExecuteScalarAsync(cancellationToken) is not true) {
+            if (_options.LockTimeout is { } limit && limit > TimeSpan.Zero && waiting.Elapsed >= limit)
+                throw new MigrationException(
+                    $"Timed out waiting {limit} for the migration lock on database '{connection.Database}'. Another migration "
+                    + "runner holds it; increase LockTimeout or wait until it is done.");
+
+            await Task.Delay(LockPollInterval, cancellationToken);
+        }
     }
 
     /// <summary>
