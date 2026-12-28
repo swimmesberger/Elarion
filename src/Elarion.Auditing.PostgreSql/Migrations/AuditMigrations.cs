@@ -15,6 +15,46 @@ internal static class AuditMigrations {
         HistoryTableName = "elarion_audit_schema_history",
         Scopes = [new MigrationStreamScope(typeof(AuditMigrations).Assembly, typeof(AuditMigrations).Namespace)]
     };
+
+    /// <summary>
+    /// The table of a trail as version 1 made it, with its search indexes, under the name <paramref name="log"/>. Its text
+    /// does not change: what comes later is a version of its own.
+    /// </summary>
+    public static string Table(string log) {
+        return $"""
+                CREATE TABLE IF NOT EXISTS {log} (
+                    id uuid NOT NULL,
+                    occurred_at_utc timestamp with time zone NOT NULL,
+                    action character varying(256) NOT NULL,
+                    module character varying(128),
+                    user_id character varying(128),
+                    resource_type character varying(128),
+                    resource_id character varying(256),
+                    parent_resource_type character varying(128),
+                    parent_resource_id character varying(256),
+                    outcome character varying(16) NOT NULL,
+                    error_kind character varying(32),
+                    correlation_id character varying(64),
+                    changes text,
+                    details text,
+                    CONSTRAINT "PK_{log}" PRIMARY KEY (id)
+                );
+                CREATE INDEX IF NOT EXISTS ix_{log}_resource
+                    ON {log} (resource_type, resource_id, occurred_at_utc);
+                CREATE INDEX IF NOT EXISTS ix_{log}_parent
+                    ON {log} (parent_resource_type, parent_resource_id, occurred_at_utc);
+                CREATE INDEX IF NOT EXISTS ix_{log}_user
+                    ON {log} (user_id, occurred_at_utc);
+                CREATE INDEX IF NOT EXISTS ix_{log}_occurred
+                    ON {log} (occurred_at_utc);
+                """;
+    }
+
+    /// <summary>Refuses a database the trail is not written for, at the host's first start.</summary>
+    public static void ThrowUnlessPostgreSql(MigrationStepContext context) {
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion audit trail",
+            "its table and statements are written for PostgreSQL");
+    }
 }
 
 /// <summary>
@@ -33,37 +73,8 @@ internal sealed class AuditLogTableMigration : ICodeMigration {
     /// <inheritdoc />
     public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(context);
-        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion audit trail",
-            "its table and statements are written for PostgreSQL");
-        return context.ExecuteSqlAsync(
-            """
-            CREATE TABLE IF NOT EXISTS elarion_audit_log (
-                id uuid NOT NULL,
-                occurred_at_utc timestamp with time zone NOT NULL,
-                action character varying(256) NOT NULL,
-                module character varying(128),
-                user_id character varying(128),
-                resource_type character varying(128),
-                resource_id character varying(256),
-                parent_resource_type character varying(128),
-                parent_resource_id character varying(256),
-                outcome character varying(16) NOT NULL,
-                error_kind character varying(32),
-                correlation_id character varying(64),
-                changes text,
-                details text,
-                CONSTRAINT "PK_elarion_audit_log" PRIMARY KEY (id)
-            );
-            CREATE INDEX IF NOT EXISTS ix_elarion_audit_log_resource
-                ON elarion_audit_log (resource_type, resource_id, occurred_at_utc);
-            CREATE INDEX IF NOT EXISTS ix_elarion_audit_log_parent
-                ON elarion_audit_log (parent_resource_type, parent_resource_id, occurred_at_utc);
-            CREATE INDEX IF NOT EXISTS ix_elarion_audit_log_user
-                ON elarion_audit_log (user_id, occurred_at_utc);
-            CREATE INDEX IF NOT EXISTS ix_elarion_audit_log_occurred
-                ON elarion_audit_log (occurred_at_utc);
-            """,
-            cancellationToken);
+        AuditMigrations.ThrowUnlessPostgreSql(context);
+        return context.ExecuteSqlAsync(AuditMigrations.Table("elarion_audit_log"), cancellationToken);
     }
 }
 

@@ -72,12 +72,15 @@ per index. The timings of inserts varied fivefold between runs on a machine othe
   every audited command writes to it. Two versions, because the runner tries a step again after a lock conflict only when it is
   transactional. Version 3 drops what a build that was cut off left, an index that is not valid, before it builds. A node that
   waited for the migration lock kept such a build from ending; the lock is polled since.
-- A catalog stream `Elarion.Auditing.Catalog` with `elarion_catalog_audit_log` and, in a host that seals,
-  `elarion_catalog_audit_seals`, registered when the host keeps a store per tenant (`JobsOwnStoreTables` is the model).
-  `AuditLogRow` and `AuditSealRow` get their table name from a small `AuditTables`, as `JobTables` does.
-- `PostgreSqlAuditTrail` picks the store: the scope's session with a tenant or without a store per tenant; otherwise
-  `ISqlCatalogSession`, in its transaction where one is open. **First a test that shows today's failure**: a store per
-  tenant, the PostgreSQL trail, and `devices.block` in no tenant. It was found by reading and not run.
+- Two catalog streams: `Elarion.Auditing.Catalog` with `elarion_catalog_audit_log`, and `Elarion.Auditing.Sealing.Catalog`
+  with `elarion_catalog_audit_seals` in a host that seals. They are two because sealing may be turned on later. Both are
+  registered when the host keeps a store per tenant (`JobsOwnStoreTables` is the model). The statements get their table
+  names from a small `AuditTables`, as `JobTables` does.
+- `AuditStores` picks the store: the scope's session with a tenant or without a store per tenant; otherwise
+  `ISqlCatalogSession`, in its transaction where one is open. A scope whose session is on the application's own store, as
+  that of a job across tenants is, records there in its own transaction. Retention and sealing run on that store too.
+- The tests showed two failures and not one: every transactional command in no tenant was refused before the trail was
+  reached, because its unit of work asked for a tenant's store. That is fixed on its own (spec 0033, FR-004).
 - `AuditSealContent`: `Digest(records, layout)` and `Signed(entry, layout)`; the sealer writes v2. The verifier asks
   the signer for v2, then v1, and passes the layout to the digest. A golden test keeps the bytes of v1.
 - `PostgreSqlAuditTrailReader`. The list is one statement over the filter's index. A record with an id is a `UNION ALL` of the

@@ -383,6 +383,17 @@ The transaction makes the outcome paths physically asymmetric, so two thin decor
 - **Idempotent replay** — deliberately records nothing: the action executed once, the trail says so once.
 - **Cancellation** — cooperative cancellation is not an auditable outcome.
 
+## Under a store per tenant
+
+With a [store per tenant](/docs/capabilities/tenant-stores) a record is kept where the call worked. A call in a tenant is
+recorded in that tenant's store, in the transaction of its change. A call in no tenant or in the system scope, such as an operator
+who blocks a device, is recorded in the tenant catalog, in `elarion_catalog_audit_log`. Its record is committed on its own,
+because the catalog is not part of the request's unit of work. A [job across tenants](/docs/capabilities/jobs#jobs-across-tenants)
+has its unit of work on the catalog, and its records commit with it.
+
+`AddElarion` adds the catalog's tables. A host that registers the trail without it calls `AddElarionPostgreSqlAuditing()`
+after `AddElarionPostgreSqlTenantStores(…)`; in the other order a call in no tenant is refused, and the message says so.
+
 ## Retention
 
 **Off by default** — an audit trail that silently deletes itself is a compliance bug. Opt in deliberately, before
@@ -413,7 +424,8 @@ A worker gathers the records written since the last **audit seal** into a new on
 and is signed with the key you passed. The seals form one chain, in the table `elarion_audit_seals`; each record
 carries the number of its seal in the new column `seal_no`. Both come from the migration stream
 `Elarion.Auditing.Sealing`, which only a host that seals registers. Safe on every node: one seals, the others skip
-the cycle. Under a [store per tenant](/docs/capabilities/tenant-stores) every tenant store has its own chain.
+the cycle. Under a [store per tenant](/docs/capabilities/tenant-stores) every tenant store has its own chain, and so has
+the trail of the calls in no tenant.
 
 **The key must not rest in the database.** Whoever can write the audit table can write the seals as well, and cannot
 sign one without the key. Take it from the host's configuration or a secret store: at least 32 random bytes, used for
@@ -443,7 +455,7 @@ answers how many seals and records it checked, how many records are not sealed y
 keeps growing means sealing does not run), the newest seal (`Head`), and `TenantNotCovered`: the records whose tenant their
 seal does not cover, because a node of a build from before the trail kept tenants sealed them while a deployment ran. It reads the whole trail, so call it from a
 maintenance operation or a [job with a schedule](/docs/capabilities/schedules-and-timers), not on a request a user waits for. It is
-scoped: under a store per tenant it verifies the tenant in scope.
+scoped: under a store per tenant it verifies the trail of the tenant in scope, and in no tenant that of the application's own store.
 
 ### Retention on a sealed trail
 

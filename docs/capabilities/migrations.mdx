@@ -533,6 +533,7 @@ their packages are referenced and the host names its database; the others are ho
 | `AddElarionPostgreSqlClientCommands()` | `Elarion.ClientCommands` | `elarion_client_commands_schema_history` | `elarion_client_commands` |
 | `AddElarionPostgreSqlAuditing()` | `Elarion.Auditing` | `elarion_audit_schema_history` | `elarion_audit_log` |
 | `AddElarionAuditSealing(…)` | `Elarion.Auditing.Sealing` | `elarion_audit_seal_schema_history` | `elarion_audit_seals`, and the column `seal_no` on `elarion_audit_log` |
+| `AddElarionPostgreSqlAuditing()`, `AddElarionAuditSealing(…)`, under a store per tenant | `Elarion.Auditing.Catalog`, `Elarion.Auditing.Sealing.Catalog` (catalog) | `elarion_catalog_audit_schema_history`, `elarion_catalog_audit_seal_schema_history` | `elarion_catalog_audit_log`, `elarion_catalog_audit_seals` |
 | `AddElarionPostgreSqlResourceGrants()` | `Elarion.ResourceGrants` | `elarion_resource_grants_schema_history` | `elarion_resource_grants` |
 | `AddElarionPostgreSqlWebDav()` | `Elarion.WebDav` | `elarion_webdav_schema_history` | `elarion_dav_collections`, `elarion_dav_objects`, `elarion_dav_changes` |
 | `AddElarionPostgreSqlBlobStore()` | `Elarion.Blobs` | `elarion_blobs_schema_history` | `stored_blobs`, `blob_contents` |
@@ -554,8 +555,8 @@ Under [a store per tenant](/docs/capabilities/tenant-stores) a stream belongs to
 every active tenant's store, a few at a time, and records in the catalog where each store stands; a node refuses a
 tenant whose store is behind its plan. On a host with one database both sets run there, in the order above.
 
-The role leases, app passwords, device identity and the jobs across tenants are the catalog's; every other store above
-is the tenant's, because it commits with the tenant's data. The host chooses for the Identity tables
+The role leases, app passwords, device identity, the jobs across tenants and the audit records of calls in no tenant are the
+catalog's; every other store above is the tenant's, because it commits with the tenant's data. The host chooses for the Identity tables
 (`PostgreSqlIdentityOptions.Store`), which are the tenant's by default. `MigrationStreamInfo.Store` says which set a stream of
 `DescribePlan()` belongs to, and `MigrationRunnerFactory` builds a runner of one set over a database of your choosing.
 

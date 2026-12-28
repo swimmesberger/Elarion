@@ -37,6 +37,7 @@ internal sealed class AuditSealer(
 
         await using var scope = scopes.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<ISqlDatabase>();
+        var tables = scope.ServiceProvider.GetRequiredService<AuditStores>().Current().Tables;
         while (true) {
             cancellationToken.ThrowIfCancellationRequested();
             await using var transaction = await database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
@@ -46,15 +47,15 @@ internal sealed class AuditSealer(
                     .ConfigureAwait(false))
                 return total;
 
-            var head = await HeadAsync(transaction, cancellationToken).ConfigureAwait(false);
+            var head = await HeadAsync(transaction, tables, cancellationToken).ConfigureAwait(false);
             var number = (head?.SealNo ?? 0) + 1;
             var records = await transaction.QueryAsync<AuditLogRow>(
                     $"""
-                     UPDATE {AuditLogRow.Table} AS log SET seal_no = {number}
+                     UPDATE {tables.Log} AS log SET seal_no = {number}
                      WHERE log.id IN (
-                         SELECT id FROM {AuditLogRow.Table} WHERE seal_no IS NULL ORDER BY id LIMIT {batchSize})
-                     RETURNING log.id, log.occurred_at_utc, log.action, log.module, log.user_id, log.tenant_id, log.resource_type,
-                               log.resource_id, log.parent_resource_type, log.parent_resource_id, log.outcome,
+                         SELECT id FROM {tables.Log} WHERE seal_no IS NULL ORDER BY id LIMIT {batchSize})
+                     RETURNING log.id, log.occurred_at_utc, log.action, log.module, log.user_id, log.tenant_id,
+                               log.resource_type, log.resource_id, log.parent_resource_type, log.parent_resource_id, log.outcome,
                                log.error_kind, log.correlation_id, log.changes, log.details
                      """,
                     cancellationToken)
@@ -73,7 +74,7 @@ internal sealed class AuditSealer(
                 PreviousSignature = head?.Signature,
                 Signature = []
             }, cancellationToken).ConfigureAwait(false);
-            await transaction.InsertAsync(entry, cancellationToken).ConfigureAwait(false);
+            await transaction.ExecuteAsync(tables.Append(entry), cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
             total += records.Count;
@@ -96,19 +97,20 @@ internal sealed class AuditSealer(
 
         await using var scope = scopes.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<ISqlDatabase>();
+        var tables = scope.ServiceProvider.GetRequiredService<AuditStores>().Current().Tables;
         await using var transaction = await database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         await transaction
             .ExecuteAsync($"SELECT pg_advisory_xact_lock(hashtextextended({LockText}, 0))", cancellationToken)
             .ConfigureAwait(false);
 
-        var floor = await PurgedThroughAsync(transaction, cancellationToken).ConfigureAwait(false);
+        var floor = await PurgedThroughAsync(transaction, tables, cancellationToken).ConfigureAwait(false);
         // The first seal that must stay ends the purge: seals are removed from the oldest on, never around one.
         var through = await transaction.QueryValueAsync<long?>(
                 $"""
-                 SELECT max(seal_no) FROM {AuditSealRow.Table}
+                 SELECT max(seal_no) FROM {tables.Seals}
                  WHERE kind = {AuditSealRow.SealKind} AND seal_no > {floor}
                    AND seal_no < COALESCE(
-                       (SELECT min(seal_no) FROM {AuditSealRow.Table}
+                       (SELECT min(seal_no) FROM {tables.Seals}
                         WHERE kind = {AuditSealRow.SealKind} AND seal_no > {floor}
                           AND last_occurred_at_utc >= {cutoff}),
                        9223372036854775807)
@@ -118,9 +120,9 @@ internal sealed class AuditSealer(
         if (through is not { } last) return 0;
 
         var removed = await transaction
-            .ExecuteAsync($"DELETE FROM {AuditLogRow.Table} WHERE seal_no <= {last}", cancellationToken)
+            .ExecuteAsync($"DELETE FROM {tables.Log} WHERE seal_no <= {last}", cancellationToken)
             .ConfigureAwait(false);
-        var head = await HeadAsync(transaction, cancellationToken).ConfigureAwait(false);
+        var head = await HeadAsync(transaction, tables, cancellationToken).ConfigureAwait(false);
         var entry = await SignAsync(new AuditSealRow {
             SealNo = head!.SealNo + 1,
             Kind = AuditSealRow.PurgeKind,
@@ -131,7 +133,7 @@ internal sealed class AuditSealer(
             PreviousSignature = head.Signature,
             Signature = []
         }, cancellationToken).ConfigureAwait(false);
-        await transaction.InsertAsync(entry, cancellationToken).ConfigureAwait(false);
+        await transaction.ExecuteAsync(tables.Append(entry), cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
         logger.LogInformation(
@@ -142,15 +144,17 @@ internal sealed class AuditSealer(
     }
 
     /// <summary>The newest entry of the chain; <see langword="null"/> before the first seal.</summary>
-    internal static Task<AuditSealRow?> HeadAsync(ISqlStatementSession session, CancellationToken cancellationToken) {
+    internal static Task<AuditSealRow?> HeadAsync(ISqlStatementSession session, AuditTables tables,
+        CancellationToken cancellationToken) {
         return session.QueryFirstOrDefaultAsync<AuditSealRow>(
-            $"SELECT * FROM {AuditSealRow.Table} ORDER BY seal_no DESC LIMIT 1", cancellationToken);
+            $"SELECT * FROM {tables.Seals} ORDER BY seal_no DESC LIMIT 1", cancellationToken);
     }
 
     /// <summary>The number up to which retention removed the seals' records; zero when it never ran.</summary>
-    internal static Task<long> PurgedThroughAsync(ISqlStatementSession session, CancellationToken cancellationToken) {
+    internal static Task<long> PurgedThroughAsync(ISqlStatementSession session, AuditTables tables,
+        CancellationToken cancellationToken) {
         return session.QueryValueAsync<long>(
-            $"SELECT COALESCE(max(purged_through), 0) FROM {AuditSealRow.Table} WHERE kind = {AuditSealRow.PurgeKind}",
+            $"SELECT COALESCE(max(purged_through), 0) FROM {tables.Seals} WHERE kind = {AuditSealRow.PurgeKind}",
             cancellationToken);
     }
 

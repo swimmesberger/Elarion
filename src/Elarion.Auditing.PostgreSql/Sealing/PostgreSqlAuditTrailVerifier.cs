@@ -5,18 +5,19 @@ using Elarion.Sql;
 namespace Elarion.Auditing.PostgreSql;
 
 /// <summary>
-/// Verifies the sealed audit trail of the scope's database (ADR-0229): the chain from its first entry, each entry's
+/// Verifies the sealed audit trail of the scope's store (ADR-0229): the chain from its first entry, each entry's
 /// signature and its link to the one before, and for every seal that retention has not purged, that the records
 /// carrying its number are the ones it digested.
 /// </summary>
-internal sealed class PostgreSqlAuditTrailVerifier(ISqlSession session, IAuditSealSigner signer) : IAuditTrailVerifier {
+internal sealed class PostgreSqlAuditTrailVerifier(AuditStores stores, IAuditSealSigner signer) : IAuditTrailVerifier {
     private const int PageSize = 256;
 
     /// <inheritdoc />
     public async ValueTask<AuditTrailVerification> VerifyAsync(CancellationToken cancellationToken = default) {
-        var purgedThrough = await AuditSealer.PurgedThroughAsync(session, cancellationToken).ConfigureAwait(false);
+        var (session, tables) = stores.Current();
+        var purgedThrough = await AuditSealer.PurgedThroughAsync(session, tables, cancellationToken).ConfigureAwait(false);
         var unsealed = await session
-            .QueryValueAsync<long>($"SELECT count(*) FROM {AuditLogRow.Table} WHERE seal_no IS NULL", cancellationToken)
+            .QueryValueAsync<long>($"SELECT count(*) FROM {tables.Log} WHERE seal_no IS NULL", cancellationToken)
             .ConfigureAwait(false);
 
         long seals = 0, sealedRecords = 0, tenantNotCovered = 0, expected = 1;
@@ -33,7 +34,7 @@ internal sealed class PostgreSqlAuditTrailVerifier(ISqlSession session, IAuditSe
         while (true) {
             var after = expected - 1;
             var page = await session.QueryAsync<AuditSealRow>(
-                    $"SELECT * FROM {AuditSealRow.Table} WHERE seal_no > {after} ORDER BY seal_no LIMIT {PageSize}",
+                    $"SELECT * FROM {tables.Seals} WHERE seal_no > {after} ORDER BY seal_no LIMIT {PageSize}",
                     cancellationToken)
                 .ConfigureAwait(false);
 
@@ -53,7 +54,7 @@ internal sealed class PostgreSqlAuditTrailVerifier(ISqlSession session, IAuditSe
 
                 if (entry.Kind == AuditSealRow.SealKind && entry.SealNo > purgedThrough) {
                     var records = await session.QueryAsync<AuditLogRow>(
-                            $"SELECT * FROM {AuditLogRow.Table} WHERE seal_no = {entry.SealNo}", cancellationToken)
+                            $"SELECT * FROM {tables.Log} WHERE seal_no = {entry.SealNo}", cancellationToken)
                         .ConfigureAwait(false);
                     if (records.Count != entry.RecordCount)
                         return Broken(entry.SealNo,
@@ -89,7 +90,7 @@ internal sealed class PostgreSqlAuditTrailVerifier(ISqlSession session, IAuditSe
         var last = expected - 1;
         var strays = await session.QueryValueAsync<long>(
                 $"""
-                 SELECT count(*) FROM {AuditLogRow.Table}
+                 SELECT count(*) FROM {tables.Log}
                  WHERE seal_no IS NOT NULL AND (seal_no <= {purgedThrough} OR seal_no > {last})
                  """,
                 cancellationToken)

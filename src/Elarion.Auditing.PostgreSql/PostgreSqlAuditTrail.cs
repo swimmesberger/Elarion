@@ -24,11 +24,13 @@ namespace Elarion.Auditing.PostgreSql;
 /// <see cref="RecordDetachedAsync"/> is the denial and failure path: it inserts on a session of its own, opened from
 /// the scope's database, so the record survives the caller's rollback.
 /// </para>
+/// <para>
+/// Under a store per tenant, a call in no tenant is recorded in the application's own store (<see cref="AuditStores"/>).
+/// </para>
 /// </remarks>
 internal sealed class PostgreSqlAuditTrail(
-    ISqlSession session,
+    AuditStores stores,
     ISqlSessionEnlistment enlistment,
-    ISqlDatabase database,
     AuditScope scope) : IAuditTrail {
     private bool _promotionEnlisted;
 
@@ -41,12 +43,14 @@ internal sealed class PostgreSqlAuditTrail(
         // record was built — too late for change capture to contribute their diffs.
         await enlistment.FlushAsync(cancellationToken).ConfigureAwait(false);
 
-        await InsertAsync(session, ToRow(buildRecord()), cancellationToken).ConfigureAwait(false);
+        var (session, tables) = stores.Current();
+        await session.ExecuteAsync(tables.Insert(ToRow(buildRecord())), cancellationToken).ConfigureAwait(false);
         if (session.CurrentTransaction is null) return AuditRecordDurability.Durable;
 
         // Durable only once the transaction commits; the participant promotes the scope's pending mark then.
         if (!_promotionEnlisted) {
-            enlistment.Enlist(new AuditRecordPromotion(scope));
+            // In no tenant under a store per tenant the transaction is one the handler began on the catalog session itself.
+            (session as ISqlSessionEnlistment ?? enlistment).Enlist(new AuditRecordPromotion(scope));
             _promotionEnlisted = true;
         }
 
@@ -57,22 +61,9 @@ internal sealed class PostgreSqlAuditTrail(
     public async ValueTask RecordDetachedAsync(AuditRecord record, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(record);
 
-        await using var detached = await database.OpenSessionAsync(cancellationToken).ConfigureAwait(false);
-        await InsertAsync(detached, ToRow(record), cancellationToken).ConfigureAwait(false);
-    }
-
-    private static async Task InsertAsync(ISqlSession target, AuditLogRow row, CancellationToken cancellationToken) {
-        await target.ExecuteAsync(
-                $"""
-                 INSERT INTO {AuditLogRow.Table}
-                     (id, occurred_at_utc, action, module, user_id, tenant_id, resource_type, resource_id, parent_resource_type,
-                      parent_resource_id, outcome, error_kind, correlation_id, changes, details)
-                 VALUES ({row.Id}, {row.OccurredAtUtc}, {row.Action}, {row.Module}, {row.UserId}, {row.TenantId}, {row.ResourceType},
-                         {row.ResourceId}, {row.ParentResourceType}, {row.ParentResourceId}, {row.Outcome},
-                         {row.ErrorKind}, {row.CorrelationId}, {row.Changes}, {row.Details})
-                 """,
-                cancellationToken)
-            .ConfigureAwait(false);
+        var (detached, tables) = await stores.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using (detached.ConfigureAwait(false))
+            await detached.ExecuteAsync(tables.Insert(ToRow(record)), cancellationToken).ConfigureAwait(false);
     }
 
     private static AuditLogRow ToRow(AuditRecord record) {

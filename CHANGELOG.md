@@ -3302,6 +3302,12 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **Under a store per tenant, a call in no tenant is recorded in the audit trail** (`Elarion.Auditing.PostgreSql`, ADR-0318). The
+  trail had no store to write to: a command without a transaction, such as `jobs.retryMany`, did its work and then answered with an
+  error. Such a call is now recorded in the tenant catalog, in `elarion_catalog_audit_log`, where retention and sealing run too; the
+  migration streams `Elarion.Auditing.Catalog` and, in a host that seals, `Elarion.Auditing.Sealing.Catalog` add the tables. A host
+  that registers the trail without `AddElarion` registers it after the tenant stores. See
+  [Auditing](https://elarion.wimmesberger.dev/docs/concepts/auditing).
 - **Under a store per tenant, a command in no tenant runs when it needs no tenant's store** (`Elarion.Sql`,
   `Elarion.Sql.Tenancy`, ADR-0160). Every command begins a unit of work, which asked for a tenant's database first: an operator
   without a tenant could not block a device or cancel a job of the application, although neither is in a tenant's store. The unit of

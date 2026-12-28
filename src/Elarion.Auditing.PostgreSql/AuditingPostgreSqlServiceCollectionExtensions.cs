@@ -1,7 +1,10 @@
 using Elarion.Abstractions.Auditing;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Auditing.PostgreSql;
 using Elarion.Auditing.PostgreSql.Migrations;
+using Elarion.Auditing.PostgreSql.Migrations.Catalog;
 using Elarion.Auditing.PostgreSql.Sealing;
+using Elarion.Auditing.PostgreSql.Sealing.Catalog;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -41,6 +44,7 @@ public static class AuditingPostgreSqlServiceCollectionExtensions {
         configure?.Invoke(options);
         services.TryAddSingleton(options);
 
+        services.TryAddScoped<AuditStores>();
         services.TryAddScoped<IAuditTrail, PostgreSqlAuditTrail>();
 
         if (options.RetainFor is not null)
@@ -50,7 +54,7 @@ public static class AuditingPostgreSqlServiceCollectionExtensions {
         services.AddCodeMigration<AuditLogTableMigration>();
         services.AddCodeMigration<AuditLogTenantMigration>();
         services.AddCodeMigration<AuditLogTenantIndexMigration>();
-        return services;
+        return services.AddOwnStore();
     }
 
     /// <summary>
@@ -95,6 +99,27 @@ public static class AuditingPostgreSqlServiceCollectionExtensions {
 
         StoreDatabase.AddStream(services, AuditSealMigrations.Stream);
         services.AddCodeMigration<AuditSealTableMigration>();
+        return services.AddOwnStore();
+    }
+
+    /// <summary>
+    /// The trail of the application's own store (spec 0164, FR-002), on a host that keeps a store per tenant and has
+    /// registered its stores by now: the tables of the calls in no tenant and, when the host seals, their chain. Both
+    /// registrations call it, so either may come first.
+    /// </summary>
+    private static IServiceCollection AddOwnStore(this IServiceCollection services) {
+        if (services.All(static d => d.ServiceType != typeof(IStoreLoop))
+            || services.All(static d => !ReferenceEquals(d.ImplementationInstance, AuditMigrations.Stream)))
+            return services;
+
+        services.TryAddSingleton<AuditOwnStoreTables>();
+        StoreDatabase.AddStream(services, AuditCatalogMigrations.Stream);
+        services.AddCodeMigration<AuditCatalogLogTableMigration>();
+        if (services.Any(static d => ReferenceEquals(d.ImplementationInstance, AuditSealMigrations.Stream))) {
+            StoreDatabase.AddStream(services, AuditSealCatalogMigrations.Stream);
+            services.AddCodeMigration<AuditSealCatalogTableMigration>();
+        }
+
         return services;
     }
 }
