@@ -61,6 +61,9 @@ that is off most of the time. Neither is about devices: a print server, an agent
 - **Two transactions that send to the same device wait for each other**, and two that send to the same devices in a different order can
   deadlock, of which one then fails and has to be repeated. Before, neither happened. In return the order is the order of the commits on
   every node, which the old table only had almost.
+- **A report that ends a command waits for an open transaction that sends to the same device**, and a transaction that sends and then
+  changes the device's row can deadlock with it. Applications send last.
+- **Overdue commands end with the queue's upkeep.** Before, each node that held links ended them; now a node has to run the worker.
 - **One transaction can reach about 10,000 devices** on PostgreSQL's default settings, because each key is a lock until the commit. An
   application with more sends in parts.
 - A command costs one row more while it is open.

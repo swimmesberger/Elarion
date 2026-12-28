@@ -1,8 +1,14 @@
 namespace Elarion.Devices;
 
-/// <summary>Versions and commands in memory, beside <see cref="InMemoryDeviceStore"/>. It publishes no integration events.</summary>
-internal sealed class InMemoryDeviceOpenWorkStore(InMemoryDeviceStore devices, DeviceChangeFeed feed, DeviceLinkWakes wakes)
-    : IDeviceOpenWorkStore, IDeviceLinkStore {
+/// <summary>
+/// Versions and commands in memory, beside <see cref="InMemoryDeviceStore"/>. It publishes no integration events, and a command
+/// whose time is over ends when somebody next asks for any.
+/// </summary>
+internal sealed class InMemoryDeviceOpenWorkStore(
+    InMemoryDeviceStore devices,
+    DeviceChangeFeed feed,
+    DeviceLinkWakes wakes,
+    TimeProvider time) : IDeviceOpenWorkStore, IDeviceLinkStore {
     private readonly Dictionary<Guid, DeviceCommandEntry> _commands = [];
     private readonly Dictionary<string, DeviceConfigurationEntry> _configurations = new(StringComparer.Ordinal);
     private readonly Lock _lock = new();
@@ -39,11 +45,22 @@ internal sealed class InMemoryDeviceOpenWorkStore(InMemoryDeviceStore devices, D
         return ValueTask.CompletedTask;
     }
 
-    public ValueTask<DeviceOpenWorkEntry> FindOpenAsync(string deviceId, CancellationToken cancellationToken) {
-        lock (_lock) return ValueTask.FromResult(new DeviceOpenWorkEntry(Configuration(deviceId), Next(deviceId)));
+    public ValueTask<DeviceOpenWorkEntry> TakeOpenAsync(string deviceId, DateTimeOffset now, CancellationToken cancellationToken) {
+        EndOverdue();
+        DeviceOpenWorkEntry open;
+        lock (_lock) {
+            open = new DeviceOpenWorkEntry(Configuration(deviceId), Next(deviceId));
+            if (open.Next is not { State: DeviceCommandState.Waiting } next) return ValueTask.FromResult(open);
+            _commands[next.Id] = next = next with { State = DeviceCommandState.Sent, SentAt = now };
+            open = open with { Next = next };
+        }
+
+        Changed(deviceId, open.Next.TenantId);
+        return ValueTask.FromResult(open);
     }
 
     public ValueTask<bool> AddCommandAsync(DeviceCommandEntry command, bool replace, CancellationToken cancellationToken) {
+        EndOverdue();
         lock (_lock) {
             var open = _commands.Values.Where(other => other.DeviceId == command.DeviceId && other.IsOpen).ToArray();
             var replaced = open.Where(other =>
@@ -60,27 +77,23 @@ internal sealed class InMemoryDeviceOpenWorkStore(InMemoryDeviceStore devices, D
     }
 
     public ValueTask<DeviceCommandEntry?> FindCommandAsync(Guid id, CancellationToken cancellationToken) {
+        EndOverdue();
         lock (_lock) return ValueTask.FromResult(_commands.GetValueOrDefault(id));
     }
 
     public ValueTask<IReadOnlyList<DeviceCommandEntry>> ListCommandsAsync(string deviceId, long? before, int limit,
         CancellationToken cancellationToken) {
+        EndOverdue();
         lock (_lock)
             return ValueTask.FromResult<IReadOnlyList<DeviceCommandEntry>>(_commands.Values
                 .Where(command => command.DeviceId == deviceId && (before is null || command.Seq < before))
                 .OrderByDescending(static command => command.Seq).Take(limit).ToArray());
     }
 
-    public ValueTask<bool> MarkSentAsync(DeviceCommandEntry command, DateTimeOffset now,
-        CancellationToken cancellationToken) {
-        lock (_lock) {
-            if (_commands.GetValueOrDefault(command.Id) is not { State: DeviceCommandState.Waiting } found)
-                return ValueTask.FromResult(false);
-            _commands[command.Id] = found with { State = DeviceCommandState.Sent, SentAt = now };
-        }
-
-        Changed(command.DeviceId, command.TenantId);
-        return ValueTask.FromResult(true);
+    public ValueTask<DeviceCommandEntry?> CancelCommandAsync(Guid id, CancellationToken cancellationToken) {
+        EndOverdue();
+        return ValueTask.FromResult(End(id, static command => command.State == DeviceCommandState.Waiting,
+            command => command with { State = DeviceCommandState.Cancelled, EndedAt = DeviceTimes.Now(time) }));
     }
 
     public ValueTask MarkRunningAsync(Guid id, string deviceId, DateTimeOffset now, CancellationToken cancellationToken) {
@@ -98,20 +111,11 @@ internal sealed class InMemoryDeviceOpenWorkStore(InMemoryDeviceStore devices, D
         return ValueTask.CompletedTask;
     }
 
-    public ValueTask<DeviceCommandEntry?> EndCommandAsync(Guid id, string deviceId, DeviceCommandState state, string? result,
-        string? error, DateTimeOffset now, bool waitingOnly, CancellationToken cancellationToken) {
-        DeviceCommandEntry? ended;
-        lock (_lock) {
-            ended = _commands.GetValueOrDefault(id);
-            if (ended is not { IsOpen: true } || ended.DeviceId != deviceId
-                                             || (waitingOnly && ended.State != DeviceCommandState.Waiting))
-                return ValueTask.FromResult<DeviceCommandEntry?>(null);
-            _commands[id] = ended = ended with { State = state, Result = result, Error = error, EndedAt = now };
-        }
-
-        Changed(deviceId, ended.TenantId);
-        wakes.Wake(deviceId);
-        return ValueTask.FromResult<DeviceCommandEntry?>(ended);
+    public ValueTask EndCommandAsync(Guid id, string deviceId, DeviceCommandState state, string? result, string? error,
+        DateTimeOffset now, CancellationToken cancellationToken) {
+        End(id, command => command.IsOpen && command.DeviceId == deviceId,
+            command => command with { State = state, Result = result, Error = error, EndedAt = now });
+        return ValueTask.CompletedTask;
     }
 
     public ValueTask<long> NextLinkAsync(string deviceId, CancellationToken cancellationToken) {
@@ -126,24 +130,43 @@ internal sealed class InMemoryDeviceOpenWorkStore(InMemoryDeviceStore devices, D
 
     public ValueTask<IReadOnlyCollection<DeviceLinkPeek>> PeekAsync(IReadOnlyCollection<DeviceIdentity> devices,
         CancellationToken cancellationToken) {
+        EndOverdue();
         lock (_lock)
             return ValueTask.FromResult<IReadOnlyCollection<DeviceLinkPeek>>(devices.Select(device =>
                 new DeviceLinkPeek(device.Id, Configuration(device.Id).Wanted, Next(device.Id)?.Id)).ToArray());
     }
 
-    public async ValueTask EndOverdueAsync(DateTimeOffset now, CancellationToken cancellationToken) {
-        DeviceCommandEntry[] overdue;
-        lock (_lock) overdue = _commands.Values.Where(command => command.IsOpen && now >= command.OverdueAt).ToArray();
-        foreach (var command in overdue)
-            await EndCommandAsync(command.Id, command.DeviceId, DeviceCommandState.Expired, null, null, now, false,
-                cancellationToken).ConfigureAwait(false);
-    }
-
     public ValueTask DeleteEndedAsync(DateTimeOffset before, CancellationToken cancellationToken) {
+        EndOverdue();
         lock (_lock)
             foreach (var command in _commands.Values.Where(command => command.EndedAt < before).ToArray())
                 _commands.Remove(command.Id);
         return ValueTask.CompletedTask;
+    }
+
+    private void EndOverdue() {
+        var now = DeviceTimes.Now(time);
+        Guid[] overdue;
+        lock (_lock) overdue = [.. _commands.Values.Where(IsOverdue).Select(static command => command.Id)];
+        foreach (var id in overdue)
+            End(id, IsOverdue, command => command with { State = DeviceCommandState.Expired, EndedAt = now });
+
+        bool IsOverdue(DeviceCommandEntry command) {
+            return command.State == DeviceCommandState.Waiting ? now > command.SendableUntil : command.IsOpen && now >= command.OverdueAt;
+        }
+    }
+
+    private DeviceCommandEntry? End(Guid id, Func<DeviceCommandEntry, bool> which, Func<DeviceCommandEntry, DeviceCommandEntry> end) {
+        DeviceCommandEntry? ended;
+        lock (_lock) {
+            ended = _commands.GetValueOrDefault(id);
+            if (ended is null || !which(ended)) return null;
+            _commands[id] = ended = end(ended);
+        }
+
+        Changed(ended.DeviceId, ended.TenantId);
+        wakes.Wake(ended.DeviceId);
+        return ended;
     }
 
     private DeviceConfigurationEntry Configuration(string deviceId) {

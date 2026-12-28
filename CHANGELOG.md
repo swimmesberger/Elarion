@@ -103,8 +103,18 @@ minor releases may include breaking changes.
   message that is done is deleted. On PostgreSQL and SQLite, with and without EF Core, with a store per tenant and with
   Native AOT. `host.Queues` lists and runs messages in tests. A package builds a layer of its own on `IQueueStore` and
   `QueueHandlerDescriptor`, with its own retry delay, lists, merges and a record it writes in the transaction of each end;
-  jobs, workflows and durable objects are such layers. The build reports `ELQUE001` to `ELQUE005`. See
+  jobs, workflows and durable objects are such layers. The build reports `ELQUE001` to `ELQUE006`. See
   [Queues](https://elarion.wimmesberger.dev/docs/capabilities/queues).
+- **Queue messages that expire, and consumers outside the application** (`Elarion.Queues`, `Elarion.Abstractions`,
+  `Elarion.Generators`, spec 0142, ADR-0291). `[Queue(…, Expires = "15m")]` or `EnqueueOptions.ExpiresAt` says until when a message may
+  begin; one that did not is taken out, never holds its key back, and reaches a handler of `DeadMessage<T>` with the error
+  `queue.expired`. `[ConsumedOutside]` replaces the handler of a message by a program outside the application: the application's
+  operations take messages for it with `IOutsideConsumer<T>`, for a time, and complete, fail or extend them in their own
+  transaction. A package does the same by name and key with `IQueueStore.TakeAsync` and its companions. The tables of the queue get a second
+  migration, with three columns and three indexes. An implementation of `IQueueStore` of your own needs the five new methods; a `switch` over
+  `MessageOutcome` has the new case `Expired`; `QueueHandlerDescriptor.OpenAsync` and `DispatchAsync` are no longer `required` and may be
+  `null` for a consumer outside. A second `AddElarionQueues` now adds its options to those of the first, `RunWorker` included. See
+  [A consumer outside the application](https://elarion.wimmesberger.dev/docs/capabilities/queues#a-consumer-outside-the-application).
 - **Journals** (`Elarion.Journals`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0275, spec
   0113). `[Journal("orders", Key = nameof(OrderId))]` on an abstract record and `[JournalEntry("paid")]` on the types that
   derive from it make a journal: `IJournal<T>.AppendAsync` writes an entry in the caller's transaction, and every handler
@@ -282,9 +292,12 @@ minor releases may include breaking changes.
   and `DeviceCommandEnded` is published once. A device that polls asks with `IDevices.TakeOpenWorkAsync`; one that is connected is
   told through `IDeviceLinks` on whichever node, and has one link in the whole application. New operations `devices.commands.list`
   and `devices.commands.cancel`, both in the permission set `devices:operate` and the first in `devices:read`; `devices.get` shows
-  the state of the configuration. `State` and `Presence` of the client event `devices.changed` are absent when only the
-  configuration or a command changed. The tables come with the migration stream `Elarion.Devices.Work` and version 5 of
-  `Elarion.Devices`. New diagnostic `ELDEV002`.
+  the state of the configuration. On PostgreSQL a command is a message of the queue `devices.command` beside its record (spec
+  0142, ADR-0291), so `IQueueControl` can pause them, at least one node has to run the queue's worker, and one unit of work
+  sends to 5,000 devices; `Elarion.Devices` brings `Elarion.Queues` along. In a database of an unreleased version, commands
+  that are open when the migration runs end as `Cancelled`: stop the old nodes first, and send them again. `State` and
+  `Presence` of the client event `devices.changed` are absent when only the configuration or a command changed. The tables
+  come with the migration stream `Elarion.Devices.Work` and version 5 of `Elarion.Devices`. New diagnostic `ELDEV002`.
 - **Devices connect without a protocol of yours** (`Elarion.Devices.AspNetCore`, spec 0121, ADR-0280).
   `app.MapElarionDeviceProtocol("/device")` serves the published device protocol, JSON-RPC 2.0 over a WebSocket with the
   subprotocol `elarion.device.v1` and by `POST` for devices that sleep: pairing, reports, configurations, commands, token

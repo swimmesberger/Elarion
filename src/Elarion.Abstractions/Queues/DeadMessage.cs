@@ -16,6 +16,10 @@ namespace Elarion.Abstractions.Queues;
 /// with its error until someone sends it again or takes it out (<see cref="IQueueStore"/>); when it dies again, the handler
 /// gets it again.
 /// </para>
+/// <para>
+/// A message that expired comes too, with the error <see cref="QueueErrors.Expired"/>. That one is gone from its queue, so it cannot
+/// be sent again.
+/// </para>
 /// <para>The host that runs the queue has to compose the handler: it is the one that knows whether to write the message.</para>
 /// </remarks>
 /// <example>

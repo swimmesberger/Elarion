@@ -133,7 +133,8 @@ return await labels.CompleteAsync(messageId, printer, ct);                      
   command, which says its state, arguments, outcome and times, and MUST write it in the transaction in which the message changes.
 - **FR-024**: `IDeviceCommands`, `[DeviceCommand]` with `Expires`, `RunsFor` and `Replace`, the states, the limits, the errors,
   `DeviceCommandEnded`, the operations of the Devices module and the device protocol MUST stay as they are
-  ([spec 0121](0121-device-protocol.md)), except for FR-026.
+  ([spec 0121](0121-device-protocol.md)), except for FR-026. A command may cost two statements more than before (SC-002 of
+  spec 0121).
 - **FR-025**: `AddElarionPostgreSqlDevices()` MUST bring what it needs of the queue. A host that has queues already MUST NOT have to
   change anything.
 - **FR-026**: Two units of work that send a command to the same device wait for each other's commit, as every two that send to one key in

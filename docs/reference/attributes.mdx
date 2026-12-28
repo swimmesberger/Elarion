@@ -440,8 +440,24 @@ See [Modules](/docs/concepts/modules#declaring-the-hooks-outside-the-module-modu
 | `InOrder` | `bool` (init) | `false` | Whether the messages of a key run in the order in which their transactions committed. |
 | `ContinueAfterFailure` | `bool` (init) | `false` | Whether the later messages of a key in order go on after one that is dead. |
 | `OneWaiting` | `OneWaiting` (init) | `No` | Whether at most one message of a key waits: `Keep` the waiting one, or `Replace` it. |
+| `Expires` | `string?` (init) | `null` | How long after its send a message may still begin: a time span (`"01:00:00"`) or a number with a unit (`"90s"`, `"15m"`, `"1h"`, `"7d"`). `null` is without end. |
 
 - Diagnostics: `ELQUE001` to `ELQUE003`, `ELQUE005`.
+
+### `[ConsumedOutside]`
+
+- **Package:** `Elarion.Abstractions` (Queues) · **Applies to:** class (single, not inherited), beside `[Queue]`
+- **Triggers:** says that a program or device outside the application is the consumer of the message, instead of a handler. The
+  application's operations give the messages out and take the reports with `IOutsideConsumer<T>`.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `MaxAttempts` | `int` (init) | `10` | How many attempts may fail before the message is dead. |
+| `RunsAgainWhenLost` | `bool` (init) | `true` | Whether the message can be taken again when its consumer did not report in time. Otherwise it is dead. |
+
+- Diagnostics: `ELQUE006`.
+
+See [A consumer outside the application](/docs/capabilities/queues#a-consumer-outside-the-application).
 
 ### `[ConsumeQueue]`
 

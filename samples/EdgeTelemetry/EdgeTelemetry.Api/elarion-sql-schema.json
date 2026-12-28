@@ -53,6 +53,11 @@
           "kind": "code",
           "version": "1",
           "name": "DeviceWorkTablesMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "DeviceCommandsOnTheQueueMigration"
         }
       ]
     },
@@ -75,6 +80,11 @@
           "kind": "code",
           "version": "1",
           "name": "QueueTablesMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "QueueExpiryMigration"
         }
       ]
     },
@@ -315,13 +325,6 @@
             "id"
           ],
           "primary": true
-        },
-        {
-          "name": "UX_elarion_device_commands_sent",
-          "columns": [
-            "device_id"
-          ],
-          "partial": true
         }
       ]
     },
@@ -1285,6 +1288,21 @@
           "name": "trace_parent",
           "type": "varchar",
           "nullable": true
+        },
+        {
+          "name": "expires_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "taken_by",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "taken_until",
+          "type": "timestamptz",
+          "nullable": true
         }
       ],
       "primaryKey": [
@@ -1307,6 +1325,13 @@
           "columns": [
             "key",
             "order_no"
+          ],
+          "partial": true
+        },
+        {
+          "name": "ux_elarion_queue_messages_taken_key",
+          "columns": [
+            "key"
           ],
           "partial": true
         }

@@ -31,6 +31,10 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
     /// Register the migration plan before this call, because the start looks at the keys after the plan has run.
     /// </para>
     /// <para>
+    /// A command to a device is a message of the queue <c>devices.command</c>, so this adds the queues
+    /// (<c>AddElarionQueues()</c>).
+    /// </para>
+    /// <para>
     /// The open connections and streams of a device that is blocked, retired or paired again end on every node, and a client call
     /// (<c>IClientCalls</c>) reaches a device on whichever node it is: this adds the connection kernel and
     /// <c>AddElarionPostgreSqlClientCalls()</c>.
@@ -45,7 +49,8 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
         services.AddScoped<IDeviceStore, PostgreSqlDeviceStore>();
         services.AddSingleton<IDeviceCredentialStore, PostgreSqlDeviceCredentialStore>();
         services.AddSingleton<IDevicePresenceStore, PostgreSqlDevicePresenceStore>();
-        services.AddScoped<IDeviceOpenWorkStore, PostgreSqlDeviceOpenWorkStore>();
+        services.TryAddScoped<PostgreSqlDeviceOpenWorkStore>();
+        services.AddScoped<IDeviceOpenWorkStore>(static provider => provider.GetRequiredService<PostgreSqlDeviceOpenWorkStore>());
         services.AddSingleton<IDeviceLinkStore, PostgreSqlDeviceLinkStore>();
         services.TryAddScoped<DeviceOpenWorkNotice>();
         services.TryAddSingleton<DeviceKeyCiphers>();
@@ -59,6 +64,12 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
         services.AddCodeMigration<DeviceLinkNumberMigration>();
         StoreDatabase.AddStream(services, DeviceWorkMigrations.Stream);
         services.AddCodeMigration<DeviceWorkTablesMigration>();
+        services.AddCodeMigration<DeviceCommandsOnTheQueueMigration>();
+        // A command is a message of the queue (ADR-0291). A host that adds the queues itself, before or after, keeps its options.
+        services.AddElarionQueues();
+        if (services.All(static descriptor => descriptor.IsKeyedService
+                                                  || !ReferenceEquals(descriptor.ImplementationInstance, DeviceCommandMessages.Consumer)))
+            services.AddSingleton(DeviceCommandMessages.Consumer);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, DeviceKeyProtectionStart>());
         services.AddElarionSignInCheck<DeviceSignInCheck>();
         // A relay the host brought itself stays.

@@ -8,7 +8,8 @@ namespace Elarion.Queues;
 internal static class QueueEnds {
     public static async ValueTask TellAsync(IServiceProvider services, QueueCatalog catalog, QueueHandlerDescriptor consumer, MessageEnd end,
         string body, string? tenantId, CancellationToken ct) {
-        var dead = end.Outcome is MessageOutcome.Dead or MessageOutcome.WorkerLost ? catalog.DeadConsumerOf(consumer) : null;
+        var dead = end.Outcome is MessageOutcome.Dead or MessageOutcome.WorkerLost or MessageOutcome.Expired
+            ? catalog.DeadConsumerOf(consumer) : null;
         if (consumer.EndedAsync is null && dead is null) return;
 
         using var tenant = TenantLabel.Enter(services, tenantId);

@@ -14,6 +14,9 @@ public interface IQueue<in T> where T : class {
 
     /// <summary>Sends <paramref name="message"/> as <paramref name="options"/> say.</summary>
     /// <returns>The id of the message that waits now, and what became of the send.</returns>
+    /// <exception cref="ArgumentException">
+    /// The message would expire before it is due, or has a role though its consumer is outside the application.
+    /// </exception>
     ValueTask<EnqueuedMessage> EnqueueAsync(T message, EnqueueOptions options, CancellationToken ct = default);
 
     /// <summary>Sends many messages in one statement, due in their order.</summary>
@@ -93,4 +96,10 @@ public sealed record EnqueueOptions {
 
     /// <summary>The role whose holder alone may handle the message (<see cref="Coordination.IRoleLease"/>), or <see langword="null"/>.</summary>
     public string? Role { get; init; }
+
+    /// <summary>
+    /// Until when the message may begin, later than <see cref="DueAt"/>; what <see cref="QueueAttribute.Expires"/> says when it is
+    /// <see langword="null"/>.
+    /// </summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
 }

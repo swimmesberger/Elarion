@@ -4,6 +4,7 @@
 
 * **Update**: approved [spec 0143](../specs/0143-principals-of-a-row-on-the-sql-session.md) and accepted [ADR-0292](decisions/0292-a-sql-resource-rule-is-also-read-for-a-principal.md)
 * **Creation**: the draft [spec 0143](../specs/0143-principals-of-a-row-on-the-sql-session.md) with its plan and the proposed [ADR-0292](decisions/0292-a-sql-resource-rule-is-also-read-for-a-principal.md), which amends [ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md): a resource filter over a SQL record also answers who may access a row, because the principal directory now exists in SQL
+* **Update**: device commands are messages of the queue: [devices](capabilities/devices.mdx) say how to pause them, what a unit of work that sends must watch and what the migration does, the [guide to the design](devices.md) and [ADR-0291](decisions/0291-a-queue-has-consumers-outside-the-application-and-device-commands-are-one.md) what it costs
 * **Update**: approved [spec 0138](../specs/0138-sql-resource-filters.md) and accepted [ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md)
 * **Update**: a worker on PostgreSQL stops its runs at nine tenths of its lease, before another node may take them over, in [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) and the [plan of spec 0068](../specs/0068-durable-jobs.plan.md)
 * **Update**: [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) says why the nodes of a journal take turns on SQLite as those of a queue do
@@ -15,6 +16,7 @@
 
 ## 2026-12-27
 
+* **Update**: [queues](capabilities/queues.mdx) have messages that expire and consumers outside the application, as [spec 0142](../specs/0142-queue-consumers-outside-the-application.md) says; the page names the difference to RabbitMQ, where the shorter of two expiries counts
 * **Creation**: the draft [spec 0138](../specs/0138-sql-resource-filters.md) with its plan and the proposed [ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md): a resource filter over a SQL record, because an application on the SQL session wrote the list predicate and the point check by hand. One `[ResourceFilter<T>]` serves both data paths, and its `Allow` and `Require` work on EF Core too; an attribute of the SQL tier's own was built first and rejected. [SQL tier](sql-tier.md) and the published page [Resource authorization](concepts/resource-authorization.mdx) say so
 * **Creation**: the draft [spec 0139](../specs/0139-identity-on-the-sql-session.md) with its plan and the proposed [ADR-0288](decisions/0288-identity-has-stores-on-the-sql-session.md): ASP.NET Core Identity on the SQL session, because an application had to add EF Core for the Identity tables alone
 * **Update**: approved [spec 0141](../specs/0141-open-connections-end-with-the-sign-in.md) and accepted [ADR-0290](decisions/0290-what-is-open-is-asked-again-whether-its-sign-in-holds.md)

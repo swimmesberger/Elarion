@@ -40,8 +40,13 @@ messages of another queue:
   `IOutsideConsumer<T>` is the typed side, as `IQueue<T>` is of the sends. The rules for a failure move out of
   `QueueStoreWorker.FailInAsync` into one place both use.
 - **Take.** What is over for the key, or for the first messages of the queue, is ended first, in the same call; then the claim, with `FOR
-  UPDATE SKIP LOCKED`, on the scope's session. Exclusive keys without an order go the way of `TakeByKeyAsync`. In a transaction above read
-  committed the next message may stay blocked, as today; `QueueCommitted.OrderMissed` tells the worker.
+  UPDATE SKIP LOCKED`, on the scope's session. For one key in order the claim comes first: if it finds the first message, nothing before
+  it is over. A take of any key leaves lost messages with `OneWaiting` to the upkeep, because one that waits again may have to wait for a
+  send at the unique index, and that send for a row the take has locked. Exclusive keys without an order go the way of `TakeByKeyAsync`.
+  In a transaction above read committed the next message may stay blocked, as today; `QueueCommitted.OrderMissed` tells the worker.
+- **Cancel.** `CancelAsync` takes the lock of the key before the row, in the order of a transaction that sends to the key and then cancels
+  a message of it, as `Replace` of a device command does. The other order deadlocked.
+- **Tenant.** `StoredMessage.TenantId`, for a layer that sends in the system scope what a tenant's consumer takes.
 - **Expiry in the claim.** `DueAsync`, `ClaimAsync` and `FirstDueAsync` get `(expires_on_utc IS NULL OR expires_on_utc > now)`. Check the
   plans of the claim with the queue benchmark before and after; it must not get slower for queues without an expiry.
 - **Upkeep.** Beside the takeover of lost workers, every ten seconds and in each store: expired messages and taken ones whose time is
@@ -62,15 +67,25 @@ messages of another queue:
 - **Sending** inserts the record, unless 100 are open, and enqueues the message: `Key = "device:" + id`, in order, `ExpiresAt` one second
   before the command's, because a command is not sent in its last second. `Replace` cancels the waiting ones of the name with
   `CancelWaitingAsync`.
-- **What is next** (`DeviceOpenWorkReader`): what the device has taken, else a take. A new one is `Sent`, taken until its expiry and the
-  grace; `running` extends to `RunsFor` and the grace; the outcome ends it. The device is `takenBy`.
+- **What is next** (`TakeOpenAsync` of the store): one read of the versions and of the open command that is sent or the oldest. If none is
+  open, that is all, and an idle device costs one statement. If one is sent already, that is the answer. Otherwise a take, and when it
+  gives nothing, what the device has taken already, so a command that another request takes in between is not missed. The read says how
+  long the command is taken for, which saves a second statement. Requests of one device take turns by an advisory lock, because a take
+  passes over a key that is in use instead of waiting. A new one is `Sent`, taken until its expiry and the grace; `running` extends to
+  `RunsFor` and the grace; the outcome ends it. The device is `takenBy`.
 - **What goes:** the unique index on the one that is sent, the index on `expires_at`, `EndOverdueAsync`, `MarkSentAsync`, the ordering in
   `FindOpenAsync` and in the peek of `DeviceLinks`, which asks `PeekAsync`. The read of what is wanted of a configuration stays a
   statement of its own. What ended is still purged here.
 - **Migration.** Version 2 of `Elarion.Devices.Work` drops the indexes. Commands that are open at that moment have no message; the
   migration ends them as `Cancelled` with a reason in `error`. Device commands were never released, so this meets only databases of
   `main`; the changelog says it.
-- **In memory** `InMemoryDeviceOpenWorkStore` stays, and the contract tests run against both.
+- **The message first, then the record**, in every path, so that a report and the queue's upkeep lock in the same order.
+- **A report of a command that is not `Sent` here** counts: the answer reached the device, and what noted it was rolled back. The command
+  is taken for the device then, or taken out of the queue with the outcome.
+- **A command sent above read committed** is blocked until the queue's worker finds that it is the first. Nothing tells the link of
+  that, so a link that finds only a blocked command looks again after a second.
+- **In memory** `InMemoryDeviceOpenWorkStore` stays, without a queue: it ends what is overdue at each call. The contract tests run against
+  both.
 
 The implementation of [spec 0141](0141-open-connections-end-with-the-sign-in.md) changes `DeviceConnectionGuard`, `DeviceChangeNotice` and
 their registration at the same time. This plan touches neither class; both change `DevicesPostgreSqlServiceCollectionExtensions`, at

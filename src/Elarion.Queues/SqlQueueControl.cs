@@ -28,13 +28,13 @@ internal sealed class SqlQueueControl(IServiceProvider services, QueueCatalog ca
             .ConfigureAwait(false);
         var states = await store.Session.QueryAsync<QueueStateRow>($"SELECT * FROM {store.Tables.S}", ct).ConfigureAwait(false);
         return [
-            .. catalog.Queues.Select(static queue => queue.Name).Concat(counts.Select(static count => count.Queue))
+            .. catalog.Queues.Select(static queue => queue.Name).Concat(catalog.OutsideQueues).Concat(counts.Select(static count => count.Queue))
                 .Concat(states.Select(static state => state.Queue)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
                 .Select(queue => {
                     var state = states.Find(row => row.Queue == queue);
                     var held = state?.HeldUntil > now;
                     return new QueueInfo {
-                        Queue = queue, IsConsumed = catalog.Queue(queue) is not null, Waiting = Count(counts, queue, MessageStates.Waiting),
+                        Queue = queue, IsConsumed = catalog.IsConsumed(queue), Waiting = Count(counts, queue, MessageStates.Waiting),
                         Blocked = Count(counts, queue, MessageStates.Blocked), Running = Count(counts, queue, MessageStates.Running),
                         Dead = Count(counts, queue, MessageStates.Dead), BehindDead = Count(behindDead, queue, MessageStates.Blocked),
                         OldestDueAt = counts.Find(count => count.Queue == queue && count.State == MessageStates.Waiting)?.OldestDue,
@@ -74,7 +74,7 @@ internal sealed class SqlQueueControl(IServiceProvider services, QueueCatalog ca
     public async ValueTask HoldAsync(string queue, DateTimeOffset until, string? reason = null, CancellationToken ct = default) {
         ArgumentException.ThrowIfNullOrWhiteSpace(queue);
         await using var store = QueueStoreCall.Open(services);
-        await QueueStoreWorker.HoldAsync(store.Session, store.Tables, queue, until, reason, ct).ConfigureAwait(false);
+        await MessageEndings.HoldQueueAsync(store.Session, store.Tables, queue, until, reason, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />

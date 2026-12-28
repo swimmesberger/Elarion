@@ -47,6 +47,7 @@ internal static class ModuleDefaultsEmitter {
     public const string AddDeviceKindsMethod = "AddDeviceKinds";
     public const string AddDeviceCommandsMethod = "AddDeviceCommands";
     public const string AddClientCallsMethod = "AddClientCalls";
+    public const string AddOutsideConsumersMethod = "AddOutsideConsumers";
 
     public const string ServiceCollectionFqn =
         "global::Microsoft.Extensions.DependencyInjection.IServiceCollection";
@@ -79,7 +80,8 @@ internal static class ModuleDefaultsEmitter {
         AddJournalsMethod,
         AddDeviceKindsMethod,
         AddDeviceCommandsMethod,
-        AddClientCallsMethod
+        AddClientCallsMethod,
+        AddOutsideConsumersMethod
     ];
 
     public static string SiblingClassName(string moduleTypeName) {
