@@ -102,6 +102,8 @@ public abstract class PostgreSqlCachedAnswersTests(PostgreSqlMigrationsFixture f
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlSeveralNodesCachedAnswersTests(PostgreSqlMigrationsFixture fixture)
     : PostgreSqlCachedAnswersTests(fixture), IClassFixture<PostgreSqlMigrationsFixture> {
+    protected override int EventRounds => 1_000;
+
     private protected override CacheHost CreateNode(string connectionString, bool hasModule = true) {
         return CreateNode(connectionString, static services => services.AddSeveralNodes(), hasModule);
     }

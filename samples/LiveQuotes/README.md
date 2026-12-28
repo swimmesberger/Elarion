@@ -76,9 +76,9 @@ roles — the module system makes it configuration, not code:
 2. **Worker + web nodes (the explicit shape)**: run one instance with the Market module enabled (the
    feed, the actors, the `/quotes` endpoints live there) and N web instances with
    `Modules:Market:Enabled=false`. Route `/quotes*` and `/events` to the worker at the ingress.
-3. **SSE from every node natively**: add `Elarion.ClientEvents.PostgreSql`
-   (`AddElarionPostgreSqlClientEvents`) and browsers can hold their `/events` connection to any web
-   node — publishes fan out over `LISTEN/NOTIFY` (drop `/events` from the proxy prefixes then). Mind
+3. **SSE from every node natively**: name a PostgreSQL database and set `Elarion:SeveralNodes`, and
+   browsers can hold their `/events` connection to any web
+   node — every publish reaches all of them over `LISTEN/NOTIFY` (drop `/events` from the proxy prefixes then). Mind
    the publish volume budget: conflation keeps it in range; batch symbols per event if you widen the
    feed.
 

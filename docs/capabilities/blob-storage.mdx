@@ -385,9 +385,7 @@ builder.Services.AddElarionPostgreSqlBlobStore(options => options.ContentRowSize
 
 `AddElarionPostgreSql` registers one `NpgsqlDataSource` for the host (a source the host registered first wins), and
 the session, every enlisted context, the migrations and the blob stores draw from it. What *does* multiply pools is the
-company blobs keep: `AddElarionPostgreSqlClientEvents(connectionString)` when called with a string,
-`AddElarionPostgreSqlSettingsChanges(connectionString)` and `AddElarionPostgreSqlHandlerCaching(connectionString)`
-each build a source for themselves, and so does a context registered with `AddDbContext` and a connection string of
+company blobs keep: `AddElarionPostgreSqlSettingsChanges(connectionString)` builds a source for itself, and so does a context registered with `AddDbContext` and a connection string of
 its own. Each extra source is a second pool against one database, sized independently and counted separately against
 `max_connections`.
 
@@ -408,7 +406,6 @@ builder.Services.AddElarionPostgreSqlBlobLifecycle();
 builder.Services.AddElarionPostgreSqlStagedUploads();
 
 // This would build a pool of its own from a connection string — pass the shared source instead.
-// (Client events need no line: on a PostgreSQL host the package registers itself on the host's source.)
 builder.Services.AddElarionPostgreSqlSettingsChanges(dataSource);
 ```
 
@@ -417,15 +414,12 @@ Sharing is **not** uniform across the packages, so read the registration you are
 | Registration | Connection-string form | How it shares the host's pool |
 | --- | --- | --- |
 | `AddElarionPostgreSql` (the SQL session) | `TryAddSingleton`s an `NpgsqlDataSource` built from the string | Automatically — a source the host registered first wins, because `TryAdd` does not overwrite it. |
-| `AddElarionPostgreSqlClientEvents` | Calls `NpgsqlDataSource.Create(connectionString)` inside its factory | Automatically when the package registers itself on a PostgreSQL host, and through the overload without a connection string or the explicit `NpgsqlDataSource` overload; the string form never consults DI. |
 | `AddElarionPostgreSqlSettingsChanges` | Calls `NpgsqlDataSource.Create(connectionString)` inside its factory | Only through the explicit `NpgsqlDataSource` overload; the string form never consults DI. |
 | `AddElarionPostgreSql*Blob*` / `*StagedUploads` | No connection argument at all | Always — they draw from the SQL session's data source. |
 
 The `NpgsqlDataSource`/options overloads all **borrow** the source you pass and never dispose it, which is
-why the container has to own it. Weigh the `LISTEN/NOTIFY` pair deliberately, though: a listen connection
-is held open for the life of the process, so pointing client events or settings changes at the application
-pool permanently consumes one of its connections — size the pool for it, or leave those two on their own
-source.
+why the container has to own it. A node that listens to the [others](/docs/capabilities/node-hints) holds one of the
+connections for the life of the process — count it when you size the pool.
 
 <Callout type="warn">
 Register the data source **through a factory delegate** — `AddNpgsqlDataSource(connectionString)`, or

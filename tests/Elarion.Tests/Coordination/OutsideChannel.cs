@@ -46,6 +46,9 @@ internal sealed class OutsideChannel {
         /// <summary>How many texts this node sent.</summary>
         public int Sent => Volatile.Read(ref _sent);
 
+        /// <summary>Whether something of this node listens.</summary>
+        public bool IsListening => Subscriptions().Length > 0;
+
         /// <summary>While set, the node hears nothing.</summary>
         public bool IsInterrupted {
             get => _isInterrupted;

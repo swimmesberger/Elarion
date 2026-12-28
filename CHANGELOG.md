@@ -2046,6 +2046,15 @@ minor releases may include breaking changes.
   What else is different: a rollback and a preview evict nothing, an `[Idempotent]` command's replayed answer neither. A handler that read before the commit and ends after it no longer puts the old
   value back. Inside a transaction a cached query runs its handler. A node takes at most 64 MB for its results (`Elarion:Caching:MemoryLimitMegabytes`), and a result above 1 MB is not kept. Results do not
   survive a restart. While nodes of the old and the new version run side by side, they do not evict each other's results. `ElarionCapability.Caching` is gone. See [Caching](https://elarion.wimmesberger.dev/docs/capabilities/caching).
+- **Client events reach every node without a package of their own** (`Elarion.ClientEvents`, ADR-0300, spec 0150) **[BREAKING]**. With `Elarion:SeveralNodes` an
+  event goes to all nodes over the channel they share, and always after the evictions of the commits before it, so the page it tells does not read an old cached
+  result. On one node it is delivered in the process, of any size. Publishing no longer waits for the database. **What to do:**
+  - **Remove the package `Elarion.ClientEvents.PostgreSql`** and the call `AddElarionPostgreSqlClientEvents`, and set `Elarion:SeveralNodes` on a host of several nodes. `PostgreSqlClientEventOptions` has
+    no successor: two applications in schemas of their own do not hear each other, and `Elarion:Hints:Scope` separates others.
+  - **Instead of an `IClientEventBroadcaster` of your own** register an [`INodeHints`](https://elarion.wimmesberger.dev/docs/capabilities/node-hints#replace-the-channel), which carries everything
+    the nodes tell each other. `IClientEventLocalDelivery` is gone too.
+
+  Nodes of the old and the new version hear each other's events during a deployment. See [Client events](https://elarion.wimmesberger.dev/docs/capabilities/events/client-events#several-nodes).
 - **`ISqlHints` is `INodeHints`** (`Elarion.Abstractions.Coordination`, ADR-0300) **[BREAKING]** for an application that used the seam. It is always registered,
   also without PostgreSQL. `Send(channel, text)` replaces `ISqlHints.Send`; `SendAsync` waits until the hint is out. `ISqlHintListener` is
   `INodeHintListener` and may also hear `Interrupted`. New beside it: `ICommitHints` sends a hint with the commit, and `CatchUpAsync` says

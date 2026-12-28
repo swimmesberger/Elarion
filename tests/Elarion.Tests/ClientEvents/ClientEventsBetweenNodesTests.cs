@@ -1,494 +1,374 @@
+using System.Collections.Concurrent;
 using System.Text.Json.Serialization;
 using AwesomeAssertions;
 using Elarion.Abstractions.ClientEvents;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Serialization;
 using Elarion.ClientEvents;
-using Elarion.ClientEvents.PostgreSql;
-using Elarion.Abstractions.Hosting;
-using Elarion.Hosting;
+using Elarion.Sql.PostgreSql;
+using Elarion.Tests.Coordination;
 using Elarion.Tests.Infrastructure;
+using Elarion.Tests.Jobs;
+using Elarion.Tests.Migrations;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.ClientEvents;
 
 /// <summary>
-/// Starts a disposable PostgreSQL container for the client-event <c>LISTEN/NOTIFY</c> integration tests.
-/// No schema is needed — the broadcaster rides notifications only. When Docker is not available the fixture
-/// records a skip reason instead of failing, so the suite still runs (and these tests skip) without Docker.
+/// Client events between two nodes (ADR-0300): a publish on one node reaches the subscribers of both, over whatever channel the host
+/// has.
 /// </summary>
-public sealed class PostgreSqlClientEventsFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
+public abstract partial class ClientEventsBetweenNodesTests : IAsyncLifetime {
+    private protected const string InvoiceTopic = "test.invoiceChanged";
+    private const string TenantTopic = "test.tenantInvoiceChanged";
+    private const string NoisyTopic = "test.noisyChanged";
 
-    /// <summary>Gets a value indicating whether the container started.</summary>
-    public bool IsAvailable { get; private set; }
+    private readonly List<IAsyncDisposable> _owned = [];
 
-    /// <summary>Gets the reason the integration tests are skipped when <see cref="IsAvailable"/> is false.</summary>
-    public string SkipReason { get; private set; } = "";
+    protected static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    /// <summary>Gets the container connection string.</summary>
-    public string ConnectionString { get; private set; } = "";
+    private protected EventNode Here { get; private set; } = null!;
+
+    private protected EventNode There { get; private set; } = null!;
+
+    private protected abstract Task<(IServiceProvider Here, IServiceProvider There)> StartAsync();
+
+    private protected T Own<T>(T owned) where T : IAsyncDisposable {
+        _owned.Add(owned);
+        return owned;
+    }
 
     public async ValueTask InitializeAsync() {
-        PostgreSqlContainer container;
-        try {
-            // Build() validates the Docker endpoint, so it must run inside the guard too.
-            container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
-        }
-        catch (Exception ex) {
-            // The only expected failure here is Docker being unavailable; surface it as a skip.
-            SkipReason = $"PostgreSQL Testcontainer unavailable (Docker required): {ex.Message}";
-            return;
-        }
-
-        _container = container;
-        ConnectionString = container.GetConnectionString();
-        IsAvailable = true;
+        var (here, there) = await StartAsync();
+        (Here, There) = (new EventNode(here), new EventNode(there));
     }
 
     public async ValueTask DisposeAsync() {
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        for (var i = _owned.Count - 1; i >= 0; i--) await _owned[i].DisposeAsync();
+        GC.SuppressFinalize(this);
     }
-}
 
-/// <summary>
-/// Cross-node delivery tests for the PostgreSQL <c>LISTEN/NOTIFY</c> client-event broadcaster: two
-/// independent runtime+listener pairs over one database — the multi-node topology — where a publish on one
-/// node must reach the other node's subscribers (and the publishing node's own, through the same loop-back
-/// path). Skips when Docker is unavailable.
-/// </summary>
-[Trait("Category", "Integration")]
-public sealed partial class PostgreSqlClientEventsIntegrationTests(PostgreSqlClientEventsFixture fixture)
-    : IClassFixture<PostgreSqlClientEventsFixture> {
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    [Fact]
+    public async Task Spec0150_FR017_APublish_ReachesTheSubscribersOfEveryNode_Once() {
+        using var there = await There.SubscribeAsync((InvoiceTopic, ClientEventScope.Global));
+        using var here = await Here.SubscribeAsync((InvoiceTopic, ClientEventScope.Global));
+        var ids = Enumerable.Range(0, 20).Select(static _ => Guid.CreateVersion7()).ToArray();
 
-    private static readonly TimeSpan DeliveryTimeout = TimeSpan.FromSeconds(15);
+        foreach (var id in ids) await Here.Publisher.PublishAsync(new InvoiceChanged { InvoiceId = id }, ClientEventScope.Global, Ct);
 
-    // Long enough for a wrongly-sent notification to arrive, short enough to keep the suite fast.
-    private static readonly TimeSpan QuietWindow = TimeSpan.FromMilliseconds(750);
+        var arrivedThere = await there.TakeAsync(ids.Length);
+        var arrivedHere = await here.TakeAsync(ids.Length);
+        arrivedThere.Select(static e => e.Payload).Should().Equal(ids.Select(static id => $$"""{"invoiceId":"{{id}}"}"""));
+        arrivedHere.Should().Equal(arrivedThere);
+        await QuietAsync();
+        there.HasMore.Should().BeFalse();
+        here.HasMore.Should().BeFalse();
+    }
 
-    private sealed record InvoiceChanged : IClientEvent {
+    [Fact]
+    public async Task AUserScope_ReachesThatUserOnly() {
+        using var alice = await There.SubscribeAsync((InvoiceTopic, ClientEventScope.User("alice")));
+        using var bob = await There.SubscribeAsync((InvoiceTopic, ClientEventScope.User("bob")));
+
+        await Here.PublishAsync(ClientEventScope.User("alice"));
+
+        (await alice.TakeAsync(1))[0].Scope.Should().Be(ClientEventScope.User("alice"));
+        await QuietAsync();
+        bob.HasMore.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Spec0085_FR010_TenantScopes_ReachExactlyTheirSubscribers() {
+        ClientEventScope[] scopes = [ClientEventScope.Tenant("tenant-a"), ClientEventScope.Tenant("tenant-b"), ClientEventScope.NoTenant];
+        var streams = new List<EventStream>();
+        foreach (var scope in scopes) streams.Add(await There.SubscribeAsync((TenantTopic, scope)));
+
+        foreach (var scope in scopes)
+            await Here.Publisher.PublishAsync(new TenantInvoiceChanged { InvoiceId = Guid.CreateVersion7() }, scope, Ct);
+
+        for (var i = 0; i < scopes.Length; i++) (await streams[i].TakeAsync(1))[0].Scope.Should().Be(scopes[i]);
+        await QuietAsync();
+        streams.Should().OnlyContain(static stream => !stream.HasMore);
+        streams.ForEach(static stream => stream.Dispose());
+    }
+
+    [Fact]
+    public async Task Spec0150_FR030_WhatANodeCannotRead_IsIgnored_AndTheStreamStaysLive() {
+        using var there = await There.SubscribeAsync((InvoiceTopic, ClientEventScope.Global), (TenantTopic, ClientEventScope.Tenant("tenant-a")));
+
+        Here.Hints.Send(ClientEventHint.Channel, "not json");
+        Here.Hints.Send(ClientEventHint.Channel, "{}");
+        Here.Hints.Send(ClientEventHint.Channel, ClientEventHintTests.WithUnknownScopeKind());
+        await Here.PublishAsync(ClientEventScope.Global);
+
+        (await there.TakeAsync(1))[0].Topic.Should().Be(InvoiceTopic);
+    }
+
+    [Fact]
+    public async Task Spec0150_FR019_AnEventLargerThanAHint_IsLogged_AndPublishingSucceeds() {
+        using var here = await Here.SubscribeAsync((NoisyTopic, ClientEventScope.Global), (InvoiceTopic, ClientEventScope.Global));
+
+        await Here.Publisher.PublishAsync(new NoisyChanged { Blob = new string('x', 9_000) }, ClientEventScope.Global, Ct);
+        await Here.PublishAsync(ClientEventScope.Global);
+
+        // The next one is the first to arrive, on the node that published as well: all nodes hear the same.
+        (await here.TakeAsync(1))[0].Topic.Should().Be(InvoiceTopic);
+        Here.Logs.Has(LogLevel.Error, NoisyTopic).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ANodeWithoutSubscribers_DoesNotListen_ForTheEvents() {
+        using var there = await There.SubscribeAsync((InvoiceTopic, ClientEventScope.Global));
+
+        await Here.Publisher.PublishAsync(new InvoiceChanged { InvoiceId = Guid.CreateVersion7() }, ClientEventScope.Global, Ct);
+
+        await there.TakeAsync(1);
+        IsListening(Here.Services).Should().BeFalse();
+        IsListening(There.Services).Should().BeTrue();
+    }
+
+    /// <summary>Whether the node listens on a channel, for whatever.</summary>
+    private protected abstract bool IsListening(IServiceProvider services);
+
+    // Long enough for something that was sent wrongly to arrive.
+    private static Task QuietAsync() {
+        return Task.Delay(TimeSpan.FromMilliseconds(300), Ct);
+    }
+
+    internal static void ConfigureNode(IServiceCollection services) {
+        services.ConfigureElarionJson(static json => json.TypeInfoResolvers.Add(NodeEventsContext.Default));
+        services.AddElarionClientEvents(static events => events
+            .AddTopic<InvoiceChanged>(InvoiceTopic)
+            .AddTopic<NoisyChanged>(NoisyTopic)
+            .AddTopic<TenantInvoiceChanged>(TenantTopic, static topic => topic.PerTenant()));
+    }
+
+    internal sealed record InvoiceChanged : IClientEvent {
         public required Guid InvoiceId { get; init; }
     }
 
-    private sealed record NoisyChanged : IClientEvent {
+    internal sealed record NoisyChanged : IClientEvent {
         public required string Blob { get; init; }
     }
 
-    private sealed record TenantInvoiceChanged : IClientEvent {
+    internal sealed record TenantInvoiceChanged : IClientEvent {
         public required Guid InvoiceId { get; init; }
     }
 
+    [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
     [JsonSerializable(typeof(InvoiceChanged))]
     [JsonSerializable(typeof(NoisyChanged))]
     [JsonSerializable(typeof(TenantInvoiceChanged))]
-    private sealed partial class PostgreSqlClientEventTestContext : JsonSerializerContext;
+    private sealed partial class NodeEventsContext : JsonSerializerContext;
 
-    private static ClientEventSubscription Subscription(string topic, ClientEventScope scope) {
-        return new ClientEventSubscription { Topic = topic, Scope = scope };
-    }
+    private protected sealed class EventNode(IServiceProvider services) {
+        public IServiceProvider Services => services;
 
-    [Fact]
-    public async Task PublishOnOneNode_ReachesSubscribersOnEveryNode() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var nodeA = await EventNode.StartAsync(fixture.ConnectionString, Ct);
-        await using var nodeB = await EventNode.StartAsync(fixture.ConnectionString, Ct);
-        using var remote = nodeB.Source.Subscribe([Subscription("test.invoiceChanged", ClientEventScope.Global)]);
-        using var local = nodeA.Source.Subscribe([Subscription("test.invoiceChanged", ClientEventScope.Global)]);
+        public INodeHints Hints => services.GetRequiredService<INodeHints>();
 
-        var invoiceId = Guid.CreateVersion7();
-        await nodeA.Publisher.PublishAsync(new InvoiceChanged { InvoiceId = invoiceId }, ClientEventScope.Global, Ct);
+        public JobLogs Logs => services.GetRequiredService<JobLogs>();
 
-        var onB = await remote.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
-        // The publishing node observes its own event through the same loop-back path.
-        var onA = await local.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
+        public IClientEventPublisher Publisher => services.GetRequiredService<IClientEventPublisher>();
 
-        onB.Topic.Should().Be("test.invoiceChanged");
-        onB.Payload.Should().Contain(invoiceId.ToString());
-        onA.Id.Should().Be(onB.Id);
-        onA.Payload.Should().Be(onB.Payload);
-    }
-
-    [Fact]
-    public async Task ThePackageDefault_CarriesAPublishAcrossNodes_OnEachHostsOwnDataSource() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var nodeA = await EventNode.StartComposedAsync(fixture.ConnectionString, Ct);
-        await using var nodeB = await EventNode.StartComposedAsync(fixture.ConnectionString, Ct);
-        using var remote = nodeB.Source.Subscribe([Subscription("test.invoiceChanged", ClientEventScope.Global)]);
-
-        var invoiceId = Guid.CreateVersion7();
-        await nodeA.Publisher.PublishAsync(new InvoiceChanged { InvoiceId = invoiceId }, ClientEventScope.Global, Ct);
-
-        var onB = await remote.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
-        onB.Payload.Should().Contain(invoiceId.ToString());
-    }
-
-    [Fact]
-    public async Task UserScope_SurvivesTheWire_AndStaysInvisibleToOtherUsers() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var nodeA = await EventNode.StartAsync(fixture.ConnectionString, Ct);
-        await using var nodeB = await EventNode.StartAsync(fixture.ConnectionString, Ct);
-        using var alice = nodeB.Source.Subscribe([Subscription("test.invoiceChanged", ClientEventScope.User("alice"))]);
-        using var bob = nodeB.Source.Subscribe([Subscription("test.invoiceChanged", ClientEventScope.User("bob"))]);
-
-        await nodeA.Publisher.PublishAsync(
-            new InvoiceChanged { InvoiceId = Guid.CreateVersion7() }, ClientEventScope.User("alice"), Ct);
-
-        var delivered = await alice.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
-        delivered.Scope.Should().Be(ClientEventScope.User("alice"));
-
-        await Task.Delay(QuietWindow, Ct);
-        bob.Events.TryRead(out _).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task MalformedNotification_IsIgnored_AndTheStreamStaysLive() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var node = await EventNode.StartAsync(fixture.ConnectionString, Ct);
-        using var handle = node.Source.Subscribe([Subscription("test.invoiceChanged", ClientEventScope.Global)]);
-
-        await using (var command = node.Broadcaster.DataSource.CreateCommand("SELECT pg_notify($1, $2)")) {
-            command.Parameters.AddWithValue(new PostgreSqlClientEventOptions().ChannelName);
-            command.Parameters.AddWithValue("not json");
-            await command.ExecuteNonQueryAsync(Ct);
+        public ValueTask PublishAsync(ClientEventScope scope) {
+            return Publisher.PublishAsync(new InvoiceChanged { InvoiceId = Guid.CreateVersion7() }, scope, Ct);
         }
 
-        await Task.Delay(QuietWindow, Ct);
-        handle.Events.TryRead(out _).Should().BeFalse();
+        public EventStream Subscribe(params (string Topic, ClientEventScope Scope)[] subscriptions) {
+            return new EventStream(services.GetRequiredService<IClientEventSubscriptionSource>().Subscribe(
+                [.. subscriptions.Select(static s => new ClientEventSubscription { Topic = s.Topic, Scope = s.Scope })]));
+        }
 
-        await node.Publisher.PublishAsync(
-            new InvoiceChanged { InvoiceId = Guid.CreateVersion7() }, ClientEventScope.Global, Ct);
-        var delivered = await handle.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
-        delivered.Topic.Should().Be("test.invoiceChanged");
+        /// <summary>Subscribes, and returns once the node hears the events of the others.</summary>
+        public async Task<EventStream> SubscribeAsync(params (string Topic, ClientEventScope Scope)[] subscriptions) {
+            var stream = Subscribe(subscriptions);
+            await Hints.ListeningAsync(ClientEventHint.Channel, Ct);
+            (await Hints.CatchUpAsync(Ct)).Should().BeTrue();
+            stream.SkipConnected();
+            return stream;
+        }
+    }
+
+    private protected sealed class EventStream(ClientEventSubscriptionHandle handle) : IDisposable {
+        public bool HasMore => handle.Events.TryPeek(out _);
+
+        public async Task<IReadOnlyList<ClientEventEnvelope>> TakeAsync(int count) {
+            var taken = new List<ClientEventEnvelope>();
+            while (taken.Count < count) taken.Add(await handle.Events.ReadAsync(Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(30), Ct));
+            return taken;
+        }
+
+        public void SkipConnected() {
+            while (handle.Events.TryPeek(out var next) && next.Topic == ClientEventControlEvents.Connected) handle.Events.TryRead(out _);
+        }
+
+        public void Dispose() {
+            handle.Dispose();
+        }
+    }
+}
+
+[Trait("Category", "Integration")]
+public sealed class PostgreSqlClientEventsTests(PostgreSqlMigrationsFixture fixture)
+    : ClientEventsBetweenNodesTests, IClassFixture<PostgreSqlMigrationsFixture> {
+    private string _database = "";
+
+    private protected override async Task<(IServiceProvider Here, IServiceProvider There)> StartAsync() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        _database = await fixture.CreateDatabaseAsync(Ct);
+        return (Own(HintNode.On(_database, configure: ConfigureNode)).Services, Own(HintNode.On(_database, configure: ConfigureNode)).Services);
+    }
+
+    private protected override bool IsListening(IServiceProvider services) {
+        return PostgreSql(services).ListenerProcessId != 0;
     }
 
     [Fact]
-    public async Task OversizedPayload_IsDroppedEverywhere_InsteadOfDivergingAcrossNodes() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var node = await EventNode.StartAsync(fixture.ConnectionString, Ct);
-        using var handle = node.Source.Subscribe([Subscription("test.noisyChanged", ClientEventScope.Global)]);
+    public async Task Spec0150_FR014_WhenTheNodeHears_ForTheFirstTimeOrAgain_EveryPageIsToldToQueryAgain() {
+        // Subscribed before the node listens: an event of that moment is lost.
+        using var first = There.Subscribe((InvoiceTopic, ClientEventScope.Global));
+        using var second = There.Subscribe((InvoiceTopic, ClientEventScope.User("alice")));
+        (await first.TakeAsync(1))[0].Topic.Should().Be(ClientEventControlEvents.Connected);
+        (await second.TakeAsync(1))[0].Topic.Should().Be(ClientEventControlEvents.Connected);
 
-        await node.Publisher.PublishAsync(
-            new NoisyChanged { Blob = new string('x', 9_000) }, ClientEventScope.Global, Ct);
+        await using (var connection = new NpgsqlConnection(_database)) {
+            await connection.OpenAsync(Ct);
+            await using var kill = new NpgsqlCommand($"SELECT pg_terminate_backend({PostgreSql(There.Services).ListenerProcessId})", connection);
+            await kill.ExecuteNonQueryAsync(Ct);
+        }
 
-        await Task.Delay(QuietWindow, Ct);
-        handle.Events.TryRead(out _).Should().BeFalse();
+        (await first.TakeAsync(1))[0].Topic.Should().Be(ClientEventControlEvents.Connected);
+        (await second.TakeAsync(1))[0].Topic.Should().Be(ClientEventControlEvents.Connected);
+        await Here.PublishAsync(ClientEventScope.Global);
+        (await first.TakeAsync(1))[0].Topic.Should().Be(InvoiceTopic);
     }
 
     [Fact]
-    public async Task FirstListenEstablishment_DeliversTheConnectedHint() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        // Subscribe BEFORE the listener starts: notifications sent in that window are lost (SSE serves
-        // immediately; the first connect attempt can back off), so the first establishment itself must tell
-        // subscribers to re-query — not only reconnects.
+    public async Task Spec0150_FR017_TwoApplicationsInTwoSchemas_HearNothingOfEachOther() {
+        var shop = new EventNode(Own(HintNode.On(_database, schema: "shop", configure: ConfigureNode)).Services);
+        var office = new EventNode(Own(HintNode.On(_database, schema: "office", configure: ConfigureNode)).Services);
+        using var inShop = await shop.SubscribeAsync((InvoiceTopic, ClientEventScope.Global));
+        using var inOffice = await office.SubscribeAsync((InvoiceTopic, ClientEventScope.Global));
+
+        await shop.PublishAsync(ClientEventScope.Global);
+        await office.PublishAsync(ClientEventScope.User("somebody"));
+
+        await inShop.TakeAsync(1);
+        // The hint of the office went out after that of the shop, and has arrived.
+        (await office.Hints.CatchUpAsync(Ct)).Should().BeTrue();
+        inOffice.HasMore.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Spec0150_FR019_WhileTheDatabaseIsAway_PublishingSucceeds_WithoutAWait() {
+        var away = new EventNode(Own(HintNode.On("Host=127.0.0.1;Port=1;Database=away;Username=away;Password=away", configure: ConfigureNode)).Services);
+
+        var publishing = away.PublishAsync(ClientEventScope.Global);
+
+        publishing.IsCompletedSuccessfully.Should().BeTrue();
+        await publishing;
+    }
+
+    private static PostgreSqlHints PostgreSql(IServiceProvider services) {
+        return (PostgreSqlHints)services.GetRequiredService<INodeHints>();
+    }
+}
+
+/// <summary>A channel of the application's own instead of PostgreSQL's (FR-021), on a host without a database.</summary>
+public sealed class OutsideChannelClientEventsTests : ClientEventsBetweenNodesTests {
+    private readonly OutsideChannel _channel = new();
+
+    private protected override Task<(IServiceProvider Here, IServiceProvider There)> StartAsync() {
+        return Task.FromResult((Node(), Node()));
+    }
+
+    private protected override bool IsListening(IServiceProvider services) {
+        return ((OutsideChannel.Node)services.GetRequiredService<INodeHints>()).IsListening;
+    }
+
+    private IServiceProvider Node() {
         var services = new ServiceCollection();
+        services.AddSingleton<JobLogs>();
         services.AddLogging();
-        services.ConfigureElarionJson(o => o.TypeInfoResolvers.Add(PostgreSqlClientEventTestContext.Default));
-        services.AddElarionClientEvents(events => events.AddTopic<InvoiceChanged>("test.invoiceChanged"));
-        services.AddElarionPostgreSqlClientEvents(fixture.ConnectionString);
-        await using var provider = services.BuildServiceProvider();
+        services.AddSingleton<ILoggerProvider>(static sp => sp.GetRequiredService<JobLogs>());
+        services.AddSingleton<INodeHints>(_ => _channel.AddNode());
+        ConfigureNode(services);
+        return Own(services.BuildServiceProvider());
+    }
+}
 
-        var source = provider.GetRequiredService<IClientEventSubscriptionSource>();
-        using var handle = source.Subscribe([Subscription("test.invoiceChanged", ClientEventScope.Global)]);
+/// <summary>Client events on the only node of a host, which is the default.</summary>
+public sealed class OneNodeClientEventsTests {
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-        var listener = provider.GetServices<IHostedService>().OfType<PostgreSqlClientEventListener>().Single();
-        await listener.StartAsync(Ct);
-        try {
-            await listener.Listening.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+    // Spec 0150, FR-008: whoever is told by an event queries again, and must not get what an eviction is about to take away.
+    [Fact]
+    public async Task Spec0150_FR008_AnEvent_WaitsForTheHintsOfTheCommitsUnderWay() {
+        await using var node = Node();
+        var hints = node.GetRequiredService<INodeHints>();
+        var order = new ConcurrentQueue<string>();
+        await using var evictions = hints.Listen("evictions", new Recorder(order));
+        using var stream = Subscribe(node);
+        var commit = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sending = hints.SendAsync("evictions", "evicted", commit.Task);
 
-            var control = await handle.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
-            control.Topic.Should().Be(ClientEventControlEvents.Connected);
-        }
-        finally {
-            await listener.StopAsync(CancellationToken.None);
-            listener.Dispose();
-        }
+        var publishing = node.GetRequiredService<IClientEventPublisher>()
+            .PublishAsync(new ClientEventsBetweenNodesTests.InvoiceChanged { InvoiceId = Guid.CreateVersion7() }, ClientEventScope.Global, Ct);
+
+        publishing.IsCompleted.Should().BeFalse();
+        stream.Events.TryRead(out _).Should().BeFalse();
+        commit.SetResult(true);
+        (await stream.Events.ReadAsync(Ct)).Topic.Should().Be("test.invoiceChanged");
+        order.Should().Equal("evicted");
+        await publishing;
+        await sending;
     }
 
     [Fact]
-    public async Task TerminatedListenConnection_ReconnectsDeliversTheConnectedHint_AndStaysLive() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var node = await EventNode.StartAsync(fixture.ConnectionString, Ct);
-        using var handle = node.Source.Subscribe([Subscription("test.invoiceChanged", ClientEventScope.Global)]);
+    public async Task Spec0150_FR019_AnEventOfAnySize_IsDelivered_AtOnce() {
+        await using var node = Node();
+        using var stream = Subscribe(node);
 
-        await TerminateListenBackendsAsync(fixture.ConnectionString, Ct);
+        var publishing = node.GetRequiredService<IClientEventPublisher>()
+            .PublishAsync(new ClientEventsBetweenNodesTests.NoisyChanged { Blob = new string('x', 9_000) }, ClientEventScope.Global, Ct);
 
-        // The re-established LISTEN makes every local subscriber re-query (events may have been missed) …
-        var control = await handle.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
-        control.Topic.Should().Be(ClientEventControlEvents.Connected);
-
-        // … and the stream is live again end-to-end.
-        var invoiceId = Guid.CreateVersion7();
-        await node.Publisher.PublishAsync(new InvoiceChanged { InvoiceId = invoiceId }, ClientEventScope.Global, Ct);
-        var delivered = await handle.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
-        delivered.Topic.Should().Be("test.invoiceChanged");
-        delivered.Payload.Should().Contain(invoiceId.ToString());
+        publishing.IsCompletedSuccessfully.Should().BeTrue();
+        stream.Events.TryRead(out var delivered).Should().BeTrue();
+        delivered!.Payload.Length.Should().BeGreaterThan(9_000);
+        stream.Events.TryRead(out _).Should().BeFalse("the first subscriber is told nothing else");
+        await publishing;
     }
 
-    [Fact]
-    public async Task Spec0085_FR010_TenantScopes_CrossTheWire_ToExactlyTheirSubscribers() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var nodeA = await EventNode.StartAsync(fixture.ConnectionString, Ct);
-        await using var nodeB = await EventNode.StartAsync(fixture.ConnectionString, Ct);
-        const string topic = "test.tenantInvoiceChanged";
-        using var inA = nodeB.Source.Subscribe([Subscription(topic, ClientEventScope.Tenant("tenant-a"))]);
-        using var inB = nodeB.Source.Subscribe([Subscription(topic, ClientEventScope.Tenant("tenant-b"))]);
-        using var inNone = nodeB.Source.Subscribe([Subscription(topic, ClientEventScope.NoTenant)]);
-
-        var forA = Guid.CreateVersion7();
-        var forB = Guid.CreateVersion7();
-        var forNone = Guid.CreateVersion7();
-        await nodeA.Publisher.PublishAsync(
-            new TenantInvoiceChanged { InvoiceId = forA }, ClientEventScope.Tenant("tenant-a"), Ct);
-        await nodeA.Publisher.PublishAsync(
-            new TenantInvoiceChanged { InvoiceId = forB }, ClientEventScope.Tenant("tenant-b"), Ct);
-        await nodeA.Publisher.PublishAsync(
-            new TenantInvoiceChanged { InvoiceId = forNone }, ClientEventScope.NoTenant, Ct);
-
-        var onA = await inA.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
-        var onB = await inB.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
-        var onNone = await inNone.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
-        onA.Scope.Should().Be(ClientEventScope.Tenant("tenant-a"));
-        onA.Payload.Should().Contain(forA.ToString());
-        onB.Scope.Should().Be(ClientEventScope.Tenant("tenant-b"));
-        onB.Payload.Should().Contain(forB.ToString());
-        onNone.Scope.Should().Be(ClientEventScope.NoTenant);
-        onNone.Payload.Should().Contain(forNone.ToString());
-
-        await Task.Delay(QuietWindow, Ct);
-        inA.Events.TryRead(out _).Should().BeFalse();
-        inB.Events.TryRead(out _).Should().BeFalse();
-        inNone.Events.TryRead(out _).Should().BeFalse();
+    private static ServiceProvider Node() {
+        var services = new ServiceCollection();
+        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        ClientEventsBetweenNodesTests.ConfigureNode(services);
+        return services.BuildServiceProvider();
     }
 
-    [Fact]
-    public async Task Spec0085_FR010_NotificationOfAnUnknownScopeKind_IsDropped_AndTheStreamStaysLive() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var node = await EventNode.StartAsync(fixture.ConnectionString, Ct);
-        using var handle = node.Source.Subscribe([
-            Subscription("test.invoiceChanged", ClientEventScope.Global),
-            Subscription("test.tenantInvoiceChanged", ClientEventScope.Tenant("tenant-a"))
+    private static ClientEventSubscriptionHandle Subscribe(IServiceProvider node) {
+        return node.GetRequiredService<IClientEventSubscriptionSource>().Subscribe([
+            new ClientEventSubscription { Topic = "test.invoiceChanged", Scope = ClientEventScope.Global },
+            new ClientEventSubscription { Topic = "test.noisyChanged", Scope = ClientEventScope.Global }
         ]);
-
-        // What a node of a newer build would send: a well-formed frame whose scope kind this build does not know.
-        await using (var command = node.Broadcaster.DataSource.CreateCommand("SELECT pg_notify($1, $2)")) {
-            command.Parameters.AddWithValue(new PostgreSqlClientEventOptions().ChannelName);
-            command.Parameters.AddWithValue(PostgreSqlClientEventPayloadTests.WithUnknownScopeKind());
-            await command.ExecuteNonQueryAsync(Ct);
-        }
-
-        await Task.Delay(QuietWindow, Ct);
-        handle.Events.TryRead(out _).Should().BeFalse();
-
-        await node.Publisher.PublishAsync(
-            new TenantInvoiceChanged { InvoiceId = Guid.CreateVersion7() }, ClientEventScope.Tenant("tenant-a"), Ct);
-        var delivered = await handle.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
-        delivered.Topic.Should().Be("test.tenantInvoiceChanged");
     }
 
-    /// <summary>Kills the LISTEN backend(s) server-side, simulating a dropped listen connection.</summary>
-    private static async Task TerminateListenBackendsAsync(string connectionString, CancellationToken ct) {
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(ct);
-        await using var command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity " +
-            "WHERE pid <> pg_backend_pid() AND query ILIKE 'LISTEN%'";
-        await command.ExecuteNonQueryAsync(ct);
-    }
-
-    /// <summary>One "node": a full client-event runtime with its running listener over its own data source.</summary>
-    private sealed class EventNode : IAsyncDisposable {
-        private readonly IAsyncDisposable _owner;
-        private readonly PostgreSqlClientEventListener _listener;
-
-        private EventNode(IServiceProvider provider, IAsyncDisposable owner, PostgreSqlClientEventListener listener) {
-            _owner = owner;
-            _listener = listener;
-            Source = provider.GetRequiredService<IClientEventSubscriptionSource>();
-            Publisher = provider.GetRequiredService<IClientEventPublisher>();
-            Broadcaster = provider.GetRequiredService<PostgreSqlClientEventBroadcaster>();
+    private sealed class Recorder(ConcurrentQueue<string> order) : INodeHintListener {
+        public void Received(string text) {
+            order.Enqueue(text);
         }
 
-        public IClientEventSubscriptionSource Source { get; }
-
-        public IClientEventPublisher Publisher { get; }
-
-        public PostgreSqlClientEventBroadcaster Broadcaster { get; }
-
-        public static async Task<EventNode> StartAsync(string connectionString, CancellationToken cancellationToken) {
-            var services = new ServiceCollection();
-            services.AddLogging();
-            services.ConfigureElarionJson(o => o.TypeInfoResolvers.Add(PostgreSqlClientEventTestContext.Default));
-            AddTopics(services);
-            services.AddElarionPostgreSqlClientEvents(connectionString);
-
-            var provider = services.BuildServiceProvider();
-            return await ListenAsync(provider, provider, cancellationToken);
-        }
-
-        /// <summary>
-        /// A node as a host composes it: the database named once (<c>UsePostgreSql</c>), the topics a module's
-        /// generated registration declares, and the package's default registration, which puts the broadcaster on the
-        /// host's data source.
-        /// </summary>
-        public static async Task<EventNode> StartComposedAsync(string connectionString, CancellationToken cancellationToken) {
-            var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings {
-                EnvironmentName = Environments.Production
-            });
-            builder.Services.AddLogging();
-            builder.Services.ConfigureElarionJson(o => o.TypeInfoResolvers.Add(PostgreSqlClientEventTestContext.Default));
-            ElarionComposition.Compose(builder, elarion => elarion.UsePostgreSql(connectionString), static elarion => {
-                AddTopics(elarion.Services);
-                PostgreSqlClientEventsPackageDefaults.Register(elarion);
-            }, static (services, validate) => services.BuildServiceProvider(
-                new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
-
-            var host = builder.Build();
-            return await ListenAsync(host.Services, new HostOwner(host), cancellationToken);
-        }
-
-        private static void AddTopics(IServiceCollection services) {
-            services.AddElarionClientEvents(events => events
-                .AddTopic<InvoiceChanged>("test.invoiceChanged")
-                .AddTopic<NoisyChanged>("test.noisyChanged")
-                .AddTopic<TenantInvoiceChanged>("test.tenantInvoiceChanged", t => t.PerTenant()));
-        }
-
-        private static async Task<EventNode> ListenAsync(
-            IServiceProvider provider, IAsyncDisposable owner, CancellationToken cancellationToken) {
-            var listener = provider.GetServices<IHostedService>().OfType<PostgreSqlClientEventListener>().Single();
-            await listener.StartAsync(cancellationToken);
-            await listener.Listening.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
-            return new EventNode(provider, owner, listener);
-        }
-
-        public async ValueTask DisposeAsync() {
-            await _listener.StopAsync(CancellationToken.None);
-            _listener.Dispose();
-            await _owner.DisposeAsync();
-        }
-
-        private sealed class HostOwner(IHost host) : IAsyncDisposable {
-            public ValueTask DisposeAsync() {
-                host.Dispose();
-                return ValueTask.CompletedTask;
-            }
+        public void Listening() {
         }
     }
 }
 
-/// <summary>Registration-shape tests for <c>AddElarionPostgreSqlClientEvents</c>; no database needed.</summary>
-public sealed class PostgreSqlClientEventsRegistrationTests {
-    private const string ConnectionString = "Host=localhost;Database=elarion;Username=elarion;Password=elarion";
-
-    [Fact]
-    public void ReplacesInProcessBroadcasterAndRegistersListener() {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddElarionClientEvents();
-        services.AddElarionPostgreSqlClientEvents(ConnectionString);
-
-        using var provider = services.BuildServiceProvider();
-        provider.GetRequiredService<IClientEventBroadcaster>().Should().BeOfType<PostgreSqlClientEventBroadcaster>();
-        provider.GetServices<IHostedService>()
-            .Should().ContainSingle(service => service is PostgreSqlClientEventListener);
-    }
-
-    [Fact]
-    public void IsAuthoritativeRegardlessOfRegistrationOrder() {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddElarionPostgreSqlClientEvents(ConnectionString);
-        services.AddElarionClientEvents();
-
-        using var provider = services.BuildServiceProvider();
-        provider.GetRequiredService<IClientEventBroadcaster>().Should().BeOfType<PostgreSqlClientEventBroadcaster>();
-    }
-
-    [Fact]
-    public void ThePackageDefault_OnAHostThatNamesPostgreSql_PutsTheBroadcasterOnTheHostsDataSource() {
-        using var host = Compose(elarion => elarion.UsePostgreSql(ConnectionString));
-
-        var broadcaster = host.Services.GetRequiredService<IClientEventBroadcaster>()
-            .Should().BeOfType<PostgreSqlClientEventBroadcaster>().Subject;
-        broadcaster.DataSource.Should().BeSameAs(host.Services.GetRequiredService<NpgsqlDataSource>());
-        host.Services.GetServices<IHostedService>()
-            .Should().ContainSingle(service => service is PostgreSqlClientEventListener);
-    }
-
-    [Fact]
-    public void ThePackageDefault_OnAHostWithoutItsConnectionString_Builds() {
-        // The schema export builds the host without the connection string and never starts it: no guard in the host.
-        using var host = Compose(elarion => elarion.UsePostgreSql(null));
-
-        host.Services.GetRequiredService<PostgreSqlClientEventOptions>().ChannelName.Should().Be("elarion_client_events");
-    }
-
-    [Fact]
-    public void ThePackageDefault_OnAHostWithoutPostgreSql_KeepsTheInProcessFanOut() {
-        using var host = Compose(elarion => elarion.UseInMemory());
-
-        host.Services.GetRequiredService<IClientEventBroadcaster>()
-            .Should().NotBeOfType<PostgreSqlClientEventBroadcaster>();
-        host.Services.GetServices<IHostedService>().Should().NotContain(service => service is PostgreSqlClientEventListener);
-    }
-
-    [Fact]
-    public void AnExplicitCall_AfterThePackageDefault_Wins() {
-        using var host = Compose(
-            elarion => elarion.UsePostgreSql(ConnectionString),
-            services => services.AddElarionPostgreSqlClientEvents(ConnectionString, o => o.ChannelName = "own_channel"));
-
-        host.Services.GetRequiredService<PostgreSqlClientEventOptions>().ChannelName.Should().Be("own_channel");
-        host.Services.GetRequiredService<PostgreSqlClientEventBroadcaster>().DataSource
-            .Should().NotBeSameAs(host.Services.GetRequiredService<NpgsqlDataSource>());
-        host.Services.GetServices<IHostedService>()
-            .Should().ContainSingle(service => service is PostgreSqlClientEventListener);
-    }
-
-    [Fact]
-    public void ABroadcasterTheHostRegisteredBeforehand_IsKept() {
-        var own = new RecordingBroadcaster();
-        using var host = Compose(
-            elarion => {
-                elarion.Services.AddSingleton<IClientEventBroadcaster>(own);
-                elarion.UsePostgreSql(ConnectionString);
-            });
-
-        host.Services.GetRequiredService<IClientEventBroadcaster>().Should().BeSameAs(own);
-        host.Services.GetServices<IHostedService>().Should().NotContain(service => service is PostgreSqlClientEventListener);
-    }
-
-    // A host composed as the generated AddElarion composes it: the database it names, the client-event runtime a module's
-    // generated registration adds, this package's default registration, then what the host registers after AddElarion.
-    private static IHost Compose(Action<IElarionBuilder> configure, Action<IServiceCollection>? after = null) {
-        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings {
-            EnvironmentName = Environments.Production
-        });
-        builder.Services.AddLogging();
-        ElarionComposition.Compose(builder, configure, static elarion => {
-            elarion.Services.AddElarionClientEvents();
-            PostgreSqlClientEventsPackageDefaults.Register(elarion);
-        }, static (services, validate) => services.BuildServiceProvider(
-            new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
-        after?.Invoke(builder.Services);
-        return builder.Build();
-    }
-
-    private sealed class RecordingBroadcaster : IClientEventBroadcaster {
-        public ValueTask BroadcastAsync(ClientEventEnvelope envelope, CancellationToken ct = default) {
-            return ValueTask.CompletedTask;
-        }
-    }
-}
-
-/// <summary>The wire form of a scope in the PostgreSQL broadcast; no database needed.</summary>
-public sealed class PostgreSqlClientEventPayloadTests {
+/// <summary>The form in which nodes, of two builds too, tell each other of an event.</summary>
+public sealed class ClientEventHintTests {
     private static ClientEventEnvelope Envelope(ClientEventScope scope) {
         return new ClientEventEnvelope {
             Id = Guid.CreateVersion7(),
@@ -498,29 +378,37 @@ public sealed class PostgreSqlClientEventPayloadTests {
         };
     }
 
-    /// <summary>A well-formed notification whose scope kind no build knows yet, as a newer node would send it.</summary>
+    /// <summary>A well-formed hint whose scope kind no build knows yet, as a newer node would send it.</summary>
     internal static string WithUnknownScopeKind() {
-        var payload = PostgreSqlClientEventPayload.Serialize(Envelope(ClientEventScope.Tenant("tenant-a")));
+        var text = ClientEventHint.Serialize(Envelope(ClientEventScope.Tenant("tenant-a")));
         const string known = "\"ScopeKind\":3";
-        payload.Should().Contain(known);
-        return payload.Replace(known, "\"ScopeKind\":99", StringComparison.Ordinal);
+        text.Should().Contain(known);
+        return text.Replace(known, "\"ScopeKind\":99", StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Spec0085_FR010_TenantScopes_RoundTripThroughTheWireForm(bool inTenant) {
-        var scope = inTenant ? ClientEventScope.Tenant("tenant-a") : ClientEventScope.NoTenant;
-        var envelope = Envelope(scope);
+    public void Spec0085_FR010_TenantScopes_SurviveTheWay(bool inTenant) {
+        var envelope = Envelope(inTenant ? ClientEventScope.Tenant("tenant-a") : ClientEventScope.NoTenant);
 
-        var wire = PostgreSqlClientEventPayload.Serialize(envelope);
+        ClientEventHint.TryDeserialize(ClientEventHint.Serialize(envelope), out var parsed).Should().BeTrue();
 
-        PostgreSqlClientEventPayload.TryDeserialize(wire, out var parsed).Should().BeTrue();
         parsed.Should().Be(envelope);
     }
 
+    // A node of the build before reads and writes exactly this, on this channel.
     [Fact]
-    public void Spec0085_FR010_TheExistingKindsKeepTheirWireNumbers() {
+    public void Spec0150_FR028_TheChannelAndTheText_AreThoseOfTheBuildBefore() {
+        var id = Guid.Parse("0197c3a0-0000-7000-8000-000000000001");
+
+        ClientEventHint.Channel.Should().Be("elarion_client_events");
+        ClientEventHint.Serialize(Envelope(ClientEventScope.Tenant("tenant-a")) with { Id = id }).Should().Be(
+            """{"Id":"0197c3a0-0000-7000-8000-000000000001","Topic":"test.tenantInvoiceChanged","ScopeKind":3,"ScopeValue":"tenant-a","Payload":"{}"}""");
+    }
+
+    [Fact]
+    public void Spec0085_FR010_TheExistingKindsKeepTheirNumbers() {
         // An older node reads these numbers; a renumbering would misroute events during a rolling deployment.
         ((int)ClientEventScopeKind.Global).Should().Be(0);
         ((int)ClientEventScopeKind.User).Should().Be(1);
@@ -531,16 +419,16 @@ public sealed class PostgreSqlClientEventPayloadTests {
 
     [Fact]
     public void Spec0085_FR010_AnUnknownScopeKind_IsRefusedWithoutThrowing() {
-        var read = () => PostgreSqlClientEventPayload.TryDeserialize(WithUnknownScopeKind(), out _);
+        var read = () => ClientEventHint.TryDeserialize(WithUnknownScopeKind(), out _);
 
         read.Should().NotThrow().Which.Should().BeFalse();
     }
 
     [Fact]
     public void Spec0085_FR010_ATenantScopeWithoutItsValue_IsRefusedWithoutThrowing() {
-        var wire = PostgreSqlClientEventPayload.Serialize(Envelope(ClientEventScope.Tenant("tenant-a")))
+        var text = ClientEventHint.Serialize(Envelope(ClientEventScope.Tenant("tenant-a")))
             .Replace("\"ScopeValue\":\"tenant-a\"", "\"ScopeValue\":null", StringComparison.Ordinal);
 
-        PostgreSqlClientEventPayload.TryDeserialize(wire, out _).Should().BeFalse();
+        ClientEventHint.TryDeserialize(text, out _).Should().BeFalse();
     }
 }

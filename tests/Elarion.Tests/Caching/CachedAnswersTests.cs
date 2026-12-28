@@ -1,12 +1,17 @@
 using System.Diagnostics;
+using System.Text.Json.Serialization;
 using AwesomeAssertions;
 using Elarion.Abstractions;
+using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Identity;
+using Elarion.Abstractions.Serialization;
 using Elarion.Caching;
+using Elarion.ClientEvents;
 using Elarion.Sql;
 using Elarion.Tests.Authorization;
+using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -17,7 +22,7 @@ namespace Elarion.Tests.Caching;
 /// What a cached query answers after a command, through the pipelines the build writes for <see cref="CacheTestsModule"/> (spec 0150).
 /// The same scenarios for every host; where a deployment has one node, both are the same.
 /// </summary>
-public abstract class CachedAnswersTests : IAsyncLifetime {
+public abstract partial class CachedAnswersTests : IAsyncLifetime {
     protected const string Id = "1";
 
     protected static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -171,8 +176,41 @@ public abstract class CachedAnswersTests : IAsyncLifetime {
         (await sending).IsSuccess.Should().Be(end is CommandEnd.Succeeds);
     }
 
+    /// <summary>How often a page is told by an event.</summary>
+    protected virtual int EventRounds => 50;
+
+    // A page that is told by an event queries again, on whatever node: it must not get the answer from before the change.
+    [Fact]
+    public async Task Spec0150_SC001_APageThatAnEventTells_IsNeverAnsweredWithTheOldState() {
+        var hints = There.Services.GetRequiredService<INodeHints>();
+        using var page = There.Services.GetRequiredService<IClientEventSubscriptionSource>().Subscribe(
+            [new ClientEventSubscription { Topic = CacheHost.Topic, Scope = ClientEventScope.Global }]);
+        await hints.ListeningAsync(ClientEventHint.Channel, Ct);
+        (await hints.CatchUpAsync(Ct)).Should().BeTrue();
+        var publisher = Here.Services.GetRequiredService<IClientEventPublisher>();
+
+        for (var round = 1; round <= EventRounds; round++) {
+            var name = $"round {round}";
+            await There.QueryAsync(Id);
+            (await Here.SendAsync(new RenameCacheNote.Command(Id, name))).IsSuccess.Should().BeTrue();
+            await publisher.PublishAsync(new CacheNoteChanged { Id = Id }, ClientEventScope.Global, Ct);
+            while ((await page.Events.ReadAsync(Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(30), Ct)).Topic != CacheHost.Topic) { }
+
+            (await There.QueryAsync(Id)).Should().Be(name);
+        }
+    }
+
+    internal sealed record CacheNoteChanged : IClientEvent {
+        public required string Id { get; init; }
+    }
+
+    [JsonSerializable(typeof(CacheNoteChanged))]
+    private sealed partial class CacheEventsContext : JsonSerializerContext;
+
     /// <summary>One node with the module of the tests, whose operations are sent as a transport does, each in a scope of its own.</summary>
     private protected sealed class CacheHost : IAsyncDisposable {
+        public const string Topic = "cacheNotes.changed";
+
         private readonly ServiceProvider _services;
 
         public CacheHost(Action<IServiceCollection> configure, bool hasModule = true) {
@@ -181,6 +219,8 @@ public abstract class CachedAnswersTests : IAsyncLifetime {
             services.AddSingleton(Probe);
             configure(services);
             services.AddElarionHandlerCaching();
+            services.ConfigureElarionJson(static json => json.TypeInfoResolvers.Add(CacheEventsContext.Default));
+            services.AddElarionClientEvents(static events => events.AddTopic<CacheNoteChanged>(Topic));
             services.AddElarionHandlerSender();
             services.AddSingleton<ICurrentUser>(new FakeCurrentUser());
             if (hasModule) {

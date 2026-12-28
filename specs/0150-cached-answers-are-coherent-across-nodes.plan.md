@@ -161,6 +161,9 @@ one generated file would miss the others. On a server that renders pages the val
 - **`IHandlerCacheInvalidationPolicy.IsDefault`** tells a command's default eviction from a declared one.
 - **`ElarionCapability.Caching` is gone.** Every host has the cache, so no module can require it in vain. Its value 1 is not used again.
 - **`ISqlSessionParticipant.PendingChanges` is a text**, the name of the context, because a sibling plan (0152) reports it in a message. `IUnitOfWork.HasPendingChanges` and `ISqlSession` say whether there is one.
+- **A node listens for client events from its first subscriber on**, as the cache does from its first cached query. A worker reads none, and holds no connection for them. `ClientEventSubscriberRegistry` is the listener, so
+  `IClientEventLocalDelivery` is gone and not internal.
+- **SC-001 is measured with the third slice**, on every host the scenarios of the cache run on: 1,000 rounds between two nodes on PostgreSQL, 50 on the others.
 
 ## Slices
 

@@ -291,7 +291,7 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   **Write cadence decides query meaning**: write-through → the reader is DB-fresh (the only cadence where
   it's a first-class query path); periodic checkpointing → the reader is bounded-stale (warm-restart
   mechanism, never a "live" view). Real-time views of hot in-memory state are **push** — the actor
-  publishes client events from its home and the Postgres fan-out reaches every instance's browsers —
+  publishes client events from its home, and with `Elarion:SeveralNodes` they reach every instance's browsers —
   never `IActorStateReader` polling. On a concurrent
   snapshot change the stale activation passivates and the turn transparently re-runs once on the
   reloaded snapshot (so write turns as reapplyable mutations; side effects before the write are

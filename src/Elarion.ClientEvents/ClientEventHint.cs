@@ -2,21 +2,21 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Elarion.Abstractions.ClientEvents;
 
-namespace Elarion.ClientEvents.PostgreSql;
+namespace Elarion.ClientEvents;
 
 /// <summary>
-/// The JSON payload carried on the notification channel: a <see cref="ClientEventEnvelope"/> flattened to
-/// wire-stable fields. Client events are light by convention (ids/refs, not entity bodies — ADR-0043), so a
-/// well-formed publish fits PostgreSQL's ~8000-byte notification payload limit; the broadcaster rejects
-/// oversized ones at publish time rather than letting nodes silently diverge.
+/// A client event as a hint between the nodes (ADR-0300): a <see cref="ClientEventEnvelope"/> as JSON, on a channel of its own.
 /// </summary>
 /// <remarks>
-/// The scope travels as <c>ScopeKind</c>, the number of its <see cref="ClientEventScopeKind"/>, and
-/// <c>ScopeValue</c>, its value (user id, resource key or tenant id; absent for <c>Global</c> and
-/// <c>NoTenant</c>). Kinds are only ever added: a node that reads a kind it does not know drops that one event
-/// and keeps listening, so a rolling deployment loses the new kinds' events until every node is new.
+/// Nodes of two builds read each other's texts during a deployment, so the channel and the names stay. The scope travels as
+/// <c>ScopeKind</c>, the number of its <see cref="ClientEventScopeKind"/>, and <c>ScopeValue</c>, its value (user id, resource key or
+/// tenant id; absent for <c>Global</c> and <c>NoTenant</c>). Kinds are only ever added: a node that reads a kind it does not know
+/// drops that one event.
 /// </remarks>
-internal sealed record PostgreSqlClientEventPayload {
+internal sealed record ClientEventHint {
+    /// <summary>The channel of the hints.</summary>
+    internal const string Channel = "elarion_client_events";
+
     public required Guid Id { get; init; }
 
     public required string Topic { get; init; }
@@ -29,20 +29,20 @@ internal sealed record PostgreSqlClientEventPayload {
 
     public static string Serialize(ClientEventEnvelope envelope) {
         return JsonSerializer.Serialize(
-            new PostgreSqlClientEventPayload {
+            new ClientEventHint {
                 Id = envelope.Id,
                 Topic = envelope.Topic,
                 ScopeKind = (int)envelope.Scope.Kind,
                 ScopeValue = envelope.Scope.Value,
                 Payload = envelope.Payload
             },
-            PostgreSqlClientEventJsonContext.Default.PostgreSqlClientEventPayload);
+            ClientEventHintJsonContext.Default.ClientEventHint);
     }
 
     public static bool TryDeserialize(string payload, out ClientEventEnvelope? envelope) {
         try {
             var parsed = JsonSerializer.Deserialize(
-                payload, PostgreSqlClientEventJsonContext.Default.PostgreSqlClientEventPayload);
+                payload, ClientEventHintJsonContext.Default.ClientEventHint);
             if (parsed is { Topic.Length: > 0, Payload: not null } && TryCreateScope(parsed, out var scope)) {
                 envelope = new ClientEventEnvelope {
                     Id = parsed.Id,
@@ -61,7 +61,7 @@ internal sealed record PostgreSqlClientEventPayload {
         return false;
     }
 
-    private static bool TryCreateScope(PostgreSqlClientEventPayload parsed, out ClientEventScope scope) {
+    private static bool TryCreateScope(ClientEventHint parsed, out ClientEventScope scope) {
         switch ((ClientEventScopeKind)parsed.ScopeKind) {
             case ClientEventScopeKind.Global:
                 scope = ClientEventScope.Global;
@@ -87,5 +87,5 @@ internal sealed record PostgreSqlClientEventPayload {
     }
 }
 
-[JsonSerializable(typeof(PostgreSqlClientEventPayload))]
-internal sealed partial class PostgreSqlClientEventJsonContext : JsonSerializerContext;
+[JsonSerializable(typeof(ClientEventHint))]
+internal sealed partial class ClientEventHintJsonContext : JsonSerializerContext;
