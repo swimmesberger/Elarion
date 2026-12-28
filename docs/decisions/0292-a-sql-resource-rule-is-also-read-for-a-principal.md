@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0292: A SQL resource rule is also read for a principal"
 description: "A [ResourceFilter<T>] over a [SqlRecord] also gives a predicate over a row and a candidate's id, AllowsPrincipal, which a statement splices to list who may access the row. Roles and claims come from ISqlPrincipalDirectory. A filter with a tenant claim or further members has no such method, so an incomplete answer does not compile."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-28T12:45:00Z }
-status: draft
+status: stable
 ---
 # ADR-0292: A SQL resource rule is also read for a principal
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-28
 - Amends: [ADR-0287](0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md), "'Who may see this record' is not answered on
   the SQL tier"

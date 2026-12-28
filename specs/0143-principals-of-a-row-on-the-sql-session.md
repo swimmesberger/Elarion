@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0143: The principals of a row on the SQL session"
 description: "A [ResourceFilter<T>] over a [SqlRecord] also answers which principals may access a row: a predicate over the row and a candidate's id, spliced into the statement that lists the candidates. A rule that cannot be answered completely has no such predicate."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-28T12:30:00Z }
-status: draft
+status: stable
 ---
 # Spec 0143: The principals of a row on the SQL session
 
