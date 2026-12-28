@@ -1,6 +1,6 @@
 ---
 title: Changing contracts
-description: What of an application outlives a build, which change of it breaks an open page, a stored row or an outsider, how the build warns of one, and how to get where you want without breaking anything.
+description: What of an application outlives a build, which change of it breaks an open page, a stored row or an outsider, how the build warns of one, how to ask the database what is left of an old form, and how to get where you want without breaking anything.
 icon: GitCompare
 ---
 
@@ -64,7 +64,7 @@ Find the row of your change and the column of what you change. † is explained 
 | Validate less strictly | fine † | fine | fine; note for another format of a text | fine in a request, **break** in an answer |
 | Change a default | note | note | – | note |
 | Remove or rename the contract | **break**, unless its [former name](#an-operation-needs-another-name) is kept | **break**, unless its former name is kept | **break** | **break** |
-| Drop a former name | note: a page older than the last release may still call it | **break** | – | – |
+| Drop a former name | note: a page older than the last release may still call it | **break**; ask [the database](#asking-the-database) whether a row still has it | – | – |
 | Ask for a sign-in, a role, or another or one more permission | note: the old page shows the refusal. Move the [grants](/docs/concepts/authorization#when-an-operation-is-renamed) of a renamed permission | – | **break** for a client event: an old page loses its whole event stream | **break** |
 | Declare a new error code | – | – | note | fine |
 | Require an idempotency key, or stop being idempotent | **break** | – | – | **break** |
@@ -137,7 +137,7 @@ The row holds the name, so the build has to find it. How depends on what it is:
 
 | Renamed | What keeps its rows |
 | --- | --- |
-| A job, a message, a journal entry, an event, a workflow, a consumer | Its former name in `Aliases`, until no row has it |
+| A job, a message, a journal entry, an event, a workflow, a consumer | Its former name in `Aliases`, until [no row has it](#asking-the-database) |
 | An idempotent command, also when its class moves to another namespace | The name in the warning: `[Idempotent(Operation = "Billing.IssueInvoice+Command")]`. Otherwise a retry over the deployment runs the command again |
 | A durable object, a setting | A [migration](/docs/capabilities/migrations) that renames the rows |
 | A signal | The old signal beside the new one, until no open run waits for it |
@@ -145,7 +145,8 @@ The row holds the name, so the build has to find it. How depends on what it is:
 
 ### An enum value or a kind has to go
 
-Stop writing it, and remove it one release later. In a stored payload, remove it once no row holds it.
+Stop writing it, and remove it one release later. In a stored payload, remove it once no row holds it:
+[`contracts check`](#asking-the-database) with the build that lacks it says so.
 
 ### Enum values and unions in an HTTP API
 
@@ -233,6 +234,43 @@ The state of a [durable object](/docs/capabilities/durable-objects) and the valu
 cannot wait like that: somebody calls and wants an answer now. A call on an old node that cannot read the state fails while the
 deployment rolls. So release the build that reads the new value first, and the one that writes it next.
 
+## Asking the database
+
+The rules know the shapes, not the rows. The new build can read them before it serves anybody:
+
+```bash
+dotnet run -- contracts check
+```
+
+```text
+This build cannot read these:
+  job 'invoicing.sendInvoice', 2 rows: Cannot be read as 'Billing.Invoicing.SendInvoice+Command' at '$.lines[].amount'.
+    019b51f0-8c11-7e30-9d0b-6f0c4f6f7a11
+    019b51f0-8c12-7a4e-b1f3-0d3b9d0f2c55
+Start a build that reads them, or let the type accept the old form again.
+This build does not know these names, and nothing of it would take their rows:
+  message 'invoicing.print', 1 row
+List a former name in the Aliases of its contract, switch the module of another on, or start the build that has it.
+
+Nothing is stored under these former names any more, so they may go:
+  workflow 'invoicing.reminder', now 'invoicing.dunning'
+```
+
+It writes nothing, starts no worker and prints no content, only the type, the member and the ids. It ends with 1 when something cannot
+be read, has an unknown name or could not be asked, so a pipeline can stop there. Run it with the new build after `db migrate` and before
+the new nodes start, and whenever you want to know whether an accepted break or a former name still has rows.
+
+| It reads | It does not read |
+| --- | --- |
+| Jobs, messages and event deliveries that wait | Dead ones: they count for a former name, and fail one by one when somebody tries them again |
+| Journal entries and events some consumer of this build has still to get | Entries every consumer has passed |
+| Open runs of workflows, [replayed](/docs/capabilities/workflows#deploying-while-runs-are-in-flight) up to their last recorded step, and the signals they keep | Runs that ended |
+| The states of durable objects, and settings | The keys of idempotent commands, which it names as not looked at |
+| The names of the commands clients still have to carry out | Their content, which the client reads |
+
+The options, the JSON document and what it does on a store per tenant are in the
+[reference](/docs/reference/commands#contracts-check).
+
 ## Your own store
 
 A table of your application that keeps a payload as JSON has the same problem. Name what it holds, and the build
@@ -250,6 +288,34 @@ services.TryAddEnumerable(ServiceDescriptor.Singleton<IStoredContracts, DraftCon
 
 `Kind` is the name of the block in `stored-schema.json`, and `Name` is what the row says it holds. The build assumes that such a row
 cannot wait for another node.
+
+Implement `CheckAsync` as well, and `contracts check` asks your table too. Without it, the command says that nobody looked.
+
+```csharp
+public async IAsyncEnumerable<StoredContractRows> CheckAsync(IServiceProvider services,
+    [EnumeratorCancellation] CancellationToken cancellationToken) {
+    var json = services.GetRequiredService<IElarionJsonSerialization>().Options;
+    var drafts = await services.GetRequiredService<ISqlSession>()
+        .QueryAsync<DraftRow>($"SELECT id, content FROM invoice_drafts ORDER BY id", cancellationToken);
+    foreach (var draft in drafts) {
+        yield return new StoredContractRows { Kind = "drafts", Name = "invoice", Open = 1 };
+
+        Exception? error = null;
+        try {
+            JsonSerializer.Deserialize(draft.Content, json.GetTypeInfo(typeof(InvoiceDraft)));
+        }
+        catch (JsonException ex) {
+            error = ex;
+        }
+
+        if (error is not null) yield return new StoredContractRows { Kind = "drafts", Name = "invoice", Row = $"draft {draft.Id}", Error = error };
+    }
+}
+```
+
+Give the exception as it is: the command names the type and the member of it, and never prints its message, which may quote the draft.
+Read a large table in pages. On a [store per tenant](/docs/capabilities/tenant-stores) the command calls it in the scope of each tenant and
+once outside of any, where a table that only the tenants have must answer nothing.
 
 ## What the check does not see
 

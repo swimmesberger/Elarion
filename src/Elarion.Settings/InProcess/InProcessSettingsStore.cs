@@ -33,6 +33,11 @@ public sealed class InProcessSettingsStore(ISettingsChangePublisher publisher, T
     }
 
     /// <inheritdoc />
+    public IAsyncEnumerable<(SettingsScope Scope, SettingEntry Entry)> ReadAllAsync(CancellationToken cancellationToken = default) {
+        return _entries.Select(static entry => (entry.Key.Scope, entry.Value)).ToAsyncEnumerable();
+    }
+
+    /// <inheritdoc />
     public ValueTask<SettingWriteResult> SetAsync(
         SettingsScope scope,
         string key,

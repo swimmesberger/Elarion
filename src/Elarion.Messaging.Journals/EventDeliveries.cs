@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Queues;
@@ -32,6 +33,9 @@ internal sealed class EventDeliveries(EventCatalog events, IElarionJsonSerializa
             DispatchAsync = (services, request, ct) => DeliverAsync(services, consumer, (EventDelivery)request, ct)
         })
     ];
+
+    /// <inheritdoc />
+    public StoredMessageNames? MessageNames { get; } = new(StoredContractKinds.Consumers, Prefix);
 
     public static string NameOf(string consumer) {
         return Prefix + consumer;

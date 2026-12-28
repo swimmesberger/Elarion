@@ -1,7 +1,9 @@
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Settings;
 using Elarion.Abstractions.Workflows;
+using Elarion.Settings;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Sqlite;
@@ -9,6 +11,7 @@ using Elarion.Testing.PostgreSql;
 using Elarion.Testing.Sql;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
+using Elarion.Tests.Schema;
 using Elarion.Tests.SqlTenancy;
 using Elarion.Workflows.Operations;
 using Microsoft.Extensions.DependencyInjection;
@@ -316,7 +319,14 @@ public abstract class WorkflowTestHostScenarios {
 
     [Fact]
     public async Task Spec0083_FR034_UnderAStorePerTenant_TheCheckCoversEveryTenantsStore_AndTenantLimitsItToOne() {
-        await using var host = await StartAsync(new TenantWorkflowsHost(this));
+        // A setting is in the store of its tenant, and the application's own store has none.
+        await using var host = await StartAsync(new TenantWorkflowsHost(this, static services => {
+            services.ConfigureElarionJson(static json => json.TypeInfoResolvers.Add(ContractCheckJsonContext.Default));
+            services.AddElarionSettings(static settings => settings.AddDefinitions([new SettingDefinition<int>("tests.days", new SettingDefinitionOptions(), 7)]));
+            services.AddElarionSqlSettings();
+        }));
+        await host.RunInScopeAsync("acme", (services, ct) => services.GetRequiredService<ISettingsStore>()
+            .SetAsync(SettingsScope.Global, "tests.days", "\"seven\"", null, cancellationToken: ct).AsTask(), cancellationToken: Ct);
         var stalls = Tag();
         var fits = Tag();
         WorkflowScripts.On(stalls, static async (input, run) => {
@@ -344,24 +354,28 @@ public abstract class WorkflowTestHostScenarios {
             return Result.Success();
         });
 
-        var all = await WorkflowStallTests.CheckAsync(host.Registrations, "check");
-        var globex = await WorkflowStallTests.CheckAsync(host.Registrations, "check", "--tenant", "globex");
-        var acme = await WorkflowStallTests.CheckAsync(host.Registrations, "check", "--tenant", "acme", "--json");
+        var all = await ContractCheckRun.RunAsync(host.Registrations, "check");
+        var globex = await ContractCheckRun.RunAsync(host.Registrations, "check", "--tenant", "globex");
+        var acme = await ContractCheckRun.RunAsync(host.Registrations, "check", "--tenant", "acme", "--json");
 
         all.ExitCode.Should().Be(1, all.Output);
         var acmeSection = all.Output[all.Output.IndexOf("Tenant 'acme':", StringComparison.Ordinal)
                                      ..all.Output.IndexOf("Tenant 'globex':", StringComparison.Ordinal)];
-        acmeSection.Should().MatchRegex($@"(?m)^test\.scripted\s+a\s+{acmeRun.RunId}\s+steps differ\s+2\s+deploy\s+check");
-        all.Output[all.Output.IndexOf("Tenant 'globex':", StringComparison.Ordinal)..]
-            .Should().Contain("Every open run fits this build (1 run replayed).");
+        acmeSection.Should().Contain($"where the record has 'deploy'.\n    a ({acmeRun.RunId})\n");
+        acmeSection.Should().Contain("  setting 'tests.days', 1 row: Cannot be read as 'System.Int32'.\n");
+        all.Output[all.Output.IndexOf("Tenant 'globex':", StringComparison.Ordinal)..].Should().Contain("This build can read what is stored: ");
+        all.Output.Should().StartWith("The application's own store:\nThis build can read what is stored: 0 rows.\n");
         globex.ExitCode.Should().Be(0, globex.Output);
-        globex.Output.Should().Contain("Tenant 'globex':").And.NotContain("Tenant 'acme'").And.NotContain(acmeRun.RunId.ToString());
+        globex.Output.Should().StartWith("Tenant 'globex':").And.NotContain("Tenant 'acme'").And.NotContain(acmeRun.RunId.ToString());
+        all.Output.Should().Contain("may go");
+        globex.Output.Should().NotContain("may go", "another store may still use the name");
         acme.ExitCode.Should().Be(1, acme.Output);
         using var document = System.Text.Json.JsonDocument.Parse(acme.Output);
         var store = document.RootElement.GetProperty("stores").EnumerateArray().Should().ContainSingle().Subject;
         store.GetProperty("kind").GetString().Should().Be("Tenant");
         store.GetProperty("tenantId").GetString().Should().Be("acme");
-        store.GetProperty("runs")[0].GetProperty("runId").GetGuid().Should().Be(acmeRun.RunId);
+        store.GetProperty("contracts").EnumerateArray().Single(static row => row.GetProperty("kind").GetString() == "workflows")
+            .GetProperty("failures")[0].GetProperty("examples")[0].GetString().Should().Be($"a ({acmeRun.RunId})");
         _steps.CallsOf(stalls).Select(static c => c.Number).Should().Equal([1, 2], "the check sent no step");
     }
 

@@ -137,9 +137,17 @@ internal interface ICommandLedger<TLayer> where TLayer : class, ICommandLayer {
     ValueTask<IReadOnlyDictionary<CommandPrincipal, Guid>> PeekAsync(IReadOnlyCollection<CommandPrincipal> principals,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// How many commands each name has, with the label its layer noted, whomever they are for (<c>contracts check</c>).
+    /// </summary>
+    IAsyncEnumerable<LedgerNames> CountAsync(CancellationToken cancellationToken);
+
     /// <summary>Deletes the commands that ended before a time.</summary>
     ValueTask DeleteEndedAsync(DateTimeOffset before, CancellationToken cancellationToken);
 }
+
+/// <summary>The commands of a layer under one name.</summary>
+internal readonly record struct LedgerNames(string? Label, string Name, long Open, long Ended);
 
 /// <summary>The times commands are written with.</summary>
 internal static class CommandTimes {

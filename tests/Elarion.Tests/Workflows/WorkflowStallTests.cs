@@ -8,27 +8,27 @@ using Elarion.Abstractions.Workflows;
 using Elarion.Hosting;
 using Elarion.Jobs;
 using Elarion.Tests.Jobs;
+using Elarion.Tests.Schema;
 using Elarion.Workflows;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Elarion.Tests.Workflows;
 
-/// <summary>Stalled runs and <c>workflows check</c> (spec 0083, FR-030 to FR-034) on PostgreSQL. Skips when Docker is unavailable.</summary>
+/// <summary>Stalled runs and <c>contracts check</c> (spec 0083, FR-030 to FR-034) on PostgreSQL. Skips when Docker is unavailable.</summary>
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlWorkflowStallTests(PostgreSqlJobStoreFixture fixture)
     : WorkflowStallTests(fixture), IClassFixture<PostgreSqlJobStoreFixture>;
 
-/// <summary>Stalled runs and <c>workflows check</c> (spec 0083, FR-030 to FR-034) on SQLite.</summary>
+/// <summary>Stalled runs and <c>contracts check</c> (spec 0083, FR-030 to FR-034) on SQLite.</summary>
 public sealed class SqliteWorkflowStallTests(SqliteJobStoreFixture fixture)
     : WorkflowStallTests(fixture), IClassFixture<SqliteJobStoreFixture>;
 
 /// <summary>
 /// A deployment while runs are in flight (spec 0083, FR-030 to FR-034, SC-004): a run whose recorded steps no longer fit
 /// the code stalls instead of failing, waits without a busy loop, and goes on by itself when a node of a build that fits
-/// starts; <c>workflows check</c> replays every open run against the build and lists the runs that would stall, changing
+/// starts; <c>contracts check</c> replays every open run against the build and lists the runs that would stall, changing
 /// nothing. A node is one build of the application: its build identity is a version, and the scripted workflow runs the
 /// method scripted for that version. The stall tests run real workers; the check tests advance runs on the test support's
 /// drain and change the scripted method between the advance and the check, as a deployment changes the code.
@@ -199,7 +199,7 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
             .Should().Be(1, "the signal is kept for code that fits");
     }
 
-    // workflows check (FR-033, FR-034)
+    // contracts check (FR-033, FR-034; spec 0161, FR-027)
 
     [Fact]
     public async Task Spec0083_FR033_FR034_TheCheck_ListsTheRunsThatWouldStall_AndTheUnknownNames_AndExitsWith1() {
@@ -229,21 +229,18 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         // The new build puts a step between the two the run has done.
         WorkflowScripts.On(inserted, Deploy(inserted, "backup", "check", "deploy"));
 
-        var (exitCode, output, error) = await CheckAsync(services, "check");
+        var (exitCode, output, error) = await ContractCheckRun.RunAsync(services, "check");
 
         exitCode.Should().Be(1, output);
         error.Should().BeEmpty();
-        output.Should().MatchRegex(
-            @"(?m)^workflow\s+key\s+run\s+cause\s+step\s+recorded\s+asked\s+stalled since$");
-        output.Should().MatchRegex($@"(?m)^test\.scripted\s+a\s+{a.RunId}\s+steps differ\s+2\s+deploy\s+check\s+-$");
-        output.Should().MatchRegex($@"(?m)^test\.scripted\s+c\s+{c.RunId}\s+answer unreadable\s+1\s+backup\s+-\s+-$");
-        output.Should().NotMatchRegex(@"(?m)^test\.scripted\s+b\s", "a run that fits is not listed");
+        output.Should().Contain("  workflow 'test.scripted', 1 row: It would stall with this build. The method asked for 'check' as number 2, "
+                                + $"where the record has 'deploy'.\n    a ({a.RunId})\n");
+        output.Should().Contain("  workflow 'test.scripted', 1 row: It would stall with this build. The recorded answer of the step 'backup', "
+                                + $"number 1, cannot be read any more.\n    c ({c.RunId})\n");
+        output.Should().NotContain("    b (", "a run that fits is not listed");
         output.Should().NotContain(d.RunId.ToString(), "a run under a former name is the workflow's, and fits");
-        output.Should().Contain("2 runs of 4 open would stall with this build");
-        output.Should().MatchRegex(@"(?m)^unknown workflow\s+open\s+ended$");
-        output.Should().MatchRegex(@"(?m)^test\.gone\s+1\s+0$");
-        output.Should().NotContain(WorkflowTestRegistration.RenamedFormer, "a former name is known");
-        output.Should().Contain("Runs of workflows this build does not know are open: test.gone.");
+        output.Should().Contain("nothing of it would take their rows:\n  workflow 'test.gone', 1 row\n");
+        output.Should().NotContain(WorkflowTestRegistration.RenamedFormer, "a former name is known, and in use");
         Steps.CallsOf(inserted).Select(static call => call.Number).Should().Equal([1, 2], "the check sent no step");
     }
 
@@ -264,11 +261,11 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
             return Result.Success();
         });
 
-        var (exitCode, output, _) = await CheckAsync(services, "check");
+        var (exitCode, output, _) = await ContractCheckRun.RunAsync(services, "check");
 
         exitCode.Should().Be(0, output);
-        output.Should().Contain("Every open run fits this build (2 runs replayed).");
-        output.Should().NotContain("unknown workflow");
+        output.Should().StartWith("This build can read what is stored: ");
+        output.Should().NotContain("does not know");
     }
 
     [Fact]
@@ -283,8 +280,8 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         var before = await SnapshotAsync(host);
         var calls = Steps.Calls.Count;
 
-        var (exitCode, output, _) = await CheckAsync(services, "check");
-        var json = await CheckAsync(services, "check", "--json");
+        var (exitCode, output, _) = await ContractCheckRun.RunAsync(services, "check");
+        var json = await ContractCheckRun.RunAsync(services, "check", "--json");
 
         exitCode.Should().Be(1, output);
         json.ExitCode.Should().Be(1);
@@ -304,50 +301,26 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         await StoreUnknownRunAsync(host, "test.gone", state: "succeeded");
         WorkflowScripts.On(tag, Deploy(tag, "backup", "check", "deploy"));
 
-        var (exitCode, output, error) = await CheckAsync(services, "check", "--json");
+        var (exitCode, output, error) = await ContractCheckRun.RunAsync(services, "check", "--json");
 
         exitCode.Should().Be(1, output);
         error.Should().BeEmpty();
         using var document = JsonDocument.Parse(output);
         var root = document.RootElement;
-        root.GetProperty("runsListed").GetInt32().Should().Be(1);
-        root.GetProperty("unknownWorkflowsOpen").GetBoolean().Should().BeFalse("the unknown name has only ended runs");
-        root.GetProperty("storesWithProblems").GetBoolean().Should().BeFalse();
-        var store = root.GetProperty("stores").EnumerateArray().Should().ContainSingle().Subject;
-        store.GetProperty("kind").GetString().Should().Be("Database", "enums by name");
-        store.GetProperty("tenantId").ValueKind.Should().Be(JsonValueKind.Null);
-        store.GetProperty("openRuns").GetInt64().Should().Be(1);
-        var run = store.GetProperty("runs").EnumerateArray().Should().ContainSingle().Subject;
-        run.GetProperty("workflow").GetString().Should().Be(WorkflowTestRegistration.Scripted);
-        run.GetProperty("key").GetString().Should().Be("a");
-        run.GetProperty("runId").GetGuid().Should().Be(a.RunId);
-        run.GetProperty("cause").GetString().Should().Be("StepsDiffer");
-        run.GetProperty("position").GetInt32().Should().Be(2);
-        run.GetProperty("recorded").GetString().Should().Be("deploy");
-        run.GetProperty("asked").GetString().Should().Be("check");
-        run.GetProperty("reason").GetString().Should().Contain("'check'").And.Contain("'deploy'");
-        run.GetProperty("stalledAt").ValueKind.Should().Be(JsonValueKind.Null);
-        var unknown = store.GetProperty("unknownWorkflows").EnumerateArray().Should().ContainSingle().Subject;
+        root.GetProperty("ok").GetBoolean().Should().BeFalse();
+        var contracts = root.GetProperty("stores").EnumerateArray().Should().ContainSingle().Subject.GetProperty("contracts").EnumerateArray()
+            .Where(static contract => contract.GetProperty("kind").GetString() == "workflows").ToArray();
+        contracts.Should().HaveCount(2);
+        var (unknown, scripted) = (contracts[0], contracts[1]);
+        scripted.GetProperty("name").GetString().Should().Be(WorkflowTestRegistration.Scripted);
+        scripted.GetProperty("open").GetInt64().Should().Be(1);
+        var failure = scripted.GetProperty("failures").EnumerateArray().Should().ContainSingle().Subject;
+        failure.GetProperty("rows").GetInt64().Should().Be(1);
+        failure.GetProperty("problem").GetString().Should().Contain("'check'").And.Contain("'deploy'");
+        failure.GetProperty("examples")[0].GetString().Should().Be($"a ({a.RunId})");
         unknown.GetProperty("name").GetString().Should().Be("test.gone");
-        unknown.GetProperty("open").GetInt64().Should().Be(0);
-        unknown.GetProperty("ended").GetInt64().Should().Be(1);
-    }
-
-    [Fact]
-    public async Task Spec0083_FR034_OnAHostWithOneDatabase_TheTenantOptions_AreAUsageError() {
-        var (_, services) = await CheckHostAsync();
-
-        var tenant = await CheckAsync(services, "check", "--tenant", "acme");
-        var json = await CheckAsync(services, "check", "--json", "--all-tenants");
-        var unknown = await CheckAsync(services, "check", "--catalog");
-
-        tenant.ExitCode.Should().Be(2);
-        tenant.Output.Should().Contain("workflows check --tenant acme acts on a store per tenant; this host keeps one database.");
-        json.ExitCode.Should().Be(2);
-        json.Output.Should().BeEmpty("a JSON run writes nothing but the document on the output");
-        json.Error.Should().Contain("this host keeps one database");
-        unknown.ExitCode.Should().Be(2);
-        unknown.Output.Should().Contain("does not take --catalog");
+        unknown.GetProperty("known").GetBoolean().Should().BeFalse();
+        (unknown.GetProperty("open").GetInt64(), unknown.GetProperty("ended").GetInt64()).Should().Be((0, 1), "it has only ended runs");
     }
 
     // Runs started on a node of v1 record the steps of its method and wait for the approval; a node of v2 replays the run
@@ -486,26 +459,5 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         var workers = await host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_workers");
         return $"messages {messages} attempts {attempts} due {dueNow} advances {advances} runs {runs} records {records} "
                + $"waiting records {waitingRecords} signals {signals} workers {workers}";
-    }
-
-    /// <summary>Runs <c>workflows &lt;args&gt;</c> with the command the registrations hold, as the command line finds it.</summary>
-    internal static async Task<(int ExitCode, string Output, string Error)> CheckAsync(IServiceCollection services,
-        params string[] args) {
-        var command = services
-            .Where(static descriptor => descriptor.ServiceType == typeof(IElarionCommand))
-            .Select(static descriptor => descriptor.ImplementationInstance)
-            .OfType<IElarionCommand>()
-            .Single(static command => command.Groups.Contains("workflows"));
-        var output = new StringWriter();
-        var error = new StringWriter();
-        var exitCode = await command.RunAsync(new ElarionCommandContext {
-            Services = services,
-            Configuration = new ConfigurationBuilder().Build(),
-            Environment = new JobStatusCommandTests.CommandEnvironment(),
-            Arguments = ["workflows", .. args],
-            Output = output,
-            Error = error
-        }, Ct);
-        return (exitCode, output.ToString(), error.ToString());
     }
 }

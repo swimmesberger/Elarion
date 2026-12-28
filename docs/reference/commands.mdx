@@ -1,14 +1,14 @@
 ---
 title: Commands
-description: The commands an application runs with dotnet run -- (composition, health, db migrate, db status, db snapshot, db dump, db reset, db seed, db drop-stream, db baseline, jobs status, key-ring, migration add), their options, the tenant they act on under a store per tenant, and their exit codes.
+description: The commands an application runs with dotnet run -- (composition, health, db migrate, db status, db snapshot, db dump, db reset, db seed, db drop-stream, db baseline, contracts check, jobs status, key-ring, migration add), their options, the tenant they act on under a store per tenant, and their exit codes.
 ---
 
 The commands run inside the application
 ([ADR-0150](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md),
 [ADR-0163](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0163-module-tooling.md)).
 Elarion core provides the entry and the `composition` command, `Elarion.AspNetCore` the command `health`, and
-`Elarion.Migrations` adds the database commands (`db …`, `migration add`) when the host calls `AddElarionMigrations`. The host enables them with one line after its
-registrations and before it builds:
+`Elarion.Migrations` adds the database commands (`db …`, `migration add`, `contracts check`) when the host calls `AddElarionMigrations`. The
+host enables them with one line after its registrations and before it builds:
 
 ```csharp
 var builder = WebApplication.CreateBuilder(args);
@@ -26,7 +26,7 @@ return 0;
 
 `RunElarionCommandAsync(this IHostApplicationBuilder, string[] args, CancellationToken)`, in the
 `Microsoft.Extensions.Hosting` namespace, runs a command when the first argument names one (`composition`,
-`health`, `db`, `migration`, `jobs`, `key-ring`) and returns its exit code; for any other arguments it returns `null`. A database command builds its own
+`health`, `db`, `migration`, `contracts`, `jobs`, `key-ring`) and returns its exit code; for any other arguments it returns `null`. A database command builds its own
 service provider from a copy of the builder's registrations and starts no hosted service, so `ApplyOnStartup` does
 not matter to it; `composition` and `health` build none. Output goes to standard output. Run a command with
 `dotnet run -- <command>`, or with the published executable: `./MyApp db status`.
@@ -362,6 +362,67 @@ never run there, and its baseline scripts never run. It creates nothing. Refused
 history is not empty, so it runs once per database. It is the step that adopts a database
 [`EnsureCreated` made](/docs/capabilities/migrations#from-ensurecreated-to-a-migration-stream) before the release
 whose create script would fail there.
+
+## contracts check
+
+```bash
+dotnet run -- contracts check
+dotnet run -- contracts check --json
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--json` | off | Write the report as one JSON document on standard output; errors go to standard error |
+| `--tenant <id>`, `--all-tenants` | the application's own store and every active tenant's | [On a store per tenant](#on-a-store-per-tenant), the stores to ask |
+
+Asks the database what this build cannot read of it, before the build serves anybody: jobs, messages and events that wait, open
+workflow runs, the states of durable objects, settings, and what a [store of your
+own](/docs/concepts/changing-contracts#your-own-store) answers. It lists, by contract and number:
+
+1. what this build cannot read, with the type, the member and the ids of the first rows, and the workflow runs that would stall or fail;
+2. the names this build does not know;
+3. the former names nothing is stored under any more, when it asked every store.
+
+It reads only, starts no worker, runs no handler, and never prints what is stored.
+[Asking the database](/docs/concepts/changing-contracts#asking-the-database) shows the text, and what it does not read.
+
+| Exit code | When |
+| --- | --- |
+| `0` | This build can read what it still has to. A name it does not know may have rows that ended |
+| `1` | Something cannot be read or has an unknown name; or a store could not be asked, because its tables are missing or behind the build; or the command failed |
+| `2` | A usage error; a tenant option on a host with one database among them |
+
+The document of `--json`:
+
+```json
+{
+  "ok": false,
+  "stores": [
+    {
+      "kind": "Database",
+      "tenantId": null,
+      "problem": null,
+      "contracts": [
+        { "kind": "jobs", "name": "invoicing.sendInvoice", "known": true, "presentName": null, "open": 14, "ended": 1,
+          "failures": [
+            { "problem": "Cannot be read as 'Billing.Invoicing.SendInvoice+Command' at '$.lines[].amount'.", "rows": 2,
+              "examples": ["019b51f0-8c11-7e30-9d0b-6f0c4f6f7a11", "019b51f0-8c12-7a4e-b1f3-0d3b9d0f2c55"] }
+          ] },
+        { "kind": "messages", "name": "invoicing.print", "known": false, "presentName": null, "open": 1, "ended": 0, "failures": [] }
+      ]
+    }
+  ],
+  "notRead": ["idempotencyKeys"],
+  "unusedFormerNames": [
+    { "kind": "workflows", "name": "invoicing.reminder", "presentName": "invoicing.dunning" }
+  ]
+}
+```
+
+The `kind` of a store is `Database` on a host with one database, and `Application` or `Tenant` under a store per tenant. The kinds of the
+contracts are the blocks of `stored-schema.json`. `open` counts the rows a build still has to read and `ended` those that are only history.
+`examples` has up to 100 ids, and the text shows five. `unusedFormerNames` is `null` when a store was not asked, because that one may
+still use a name.
 
 ## jobs status
 

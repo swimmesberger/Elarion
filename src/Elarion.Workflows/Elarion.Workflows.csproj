@@ -47,7 +47,6 @@
   <ItemGroup>
     <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
     <Compile Include="..\Shared\ClientEventFeed\**\*.cs" LinkBase="ClientEventFeed"/>
-    <Compile Include="..\Shared\Commands\**\*.cs" LinkBase="Commands"/>
     <Compile Include="..\Shared\Retries\**\*.cs" LinkBase="Retries"/>
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
     <Compile Include="..\Shared\StoredError\**\*.cs" LinkBase="StoredError"/>

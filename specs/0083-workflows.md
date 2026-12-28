@@ -98,7 +98,7 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
   **then** the run becomes stalled with a reason that names `check` and `deploy`, and it is not failed.
 - **Given** a stalled run, **when** a version is deployed whose steps fit its record again, **then** the run goes on
   by itself.
-- **Given** the new build and the production database, **when** the pipeline runs `dotnet run -- workflows check`,
+- **Given** the new build and the production database, **when** the pipeline runs `dotnet run -- contracts check`,
   **then** it lists every open run that would stall, with the workflow, the key and the step, changes nothing, and
   exits with 1 when there is one.
 
@@ -224,11 +224,11 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
   as a state of its own beside the end states of FR-024.
 - **FR-031**: A recorded answer that the code can no longer read MUST stall the run.
 - **FR-032**: A stalled run MUST go on by itself when a node runs code that fits its record.
-- **FR-033**: `workflows check` MUST replay every open run of the database against the build, up to its last recorded
+- **FR-033**: `contracts check` (`workflows check` until [spec 0161](0161-contracts-that-outlive-a-build.md)) MUST replay every open run of the database against the build, up to its last recorded
   step, list the runs that would stall with workflow, key and step, change nothing, send no step, and exit with 1 when
   it lists one. It MUST also list, with their own cause, the runs that would fail because their input no longer
   reads.
-- **FR-034**: `workflows check` MUST also name stored workflow names the build does not know, and take `--json` and,
+- **FR-034**: It MUST also name stored workflow names the build does not know, and take `--json` and,
   under a store per tenant, `--tenant` and `--all-tenants`, as `jobs status` does; workflows keep no catalog store,
   so it takes no `--catalog`.
 

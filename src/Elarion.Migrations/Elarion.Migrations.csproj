@@ -19,6 +19,8 @@
   <ItemGroup>
     <!-- The parsing of the command line, shared with the other packages that add commands. -->
     <Compile Include="..\Shared\Commands\**\*.cs" LinkBase="Commands"/>
+    <!-- How the stores tell that a table is missing, for contracts check. -->
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
   </ItemGroup>
 
   <ItemGroup>

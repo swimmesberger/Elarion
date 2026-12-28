@@ -49,3 +49,12 @@ internal sealed partial record ClientCommandRow {
         };
     }
 }
+
+/// <summary>The commands of a name, those that ended apart.</summary>
+[SqlRecord]
+internal sealed partial record ClientCommandNames {
+    public string? Label { get; init; }
+    public required string Name { get; init; }
+    public required long Open { get; init; }
+    public required long Ended { get; init; }
+}

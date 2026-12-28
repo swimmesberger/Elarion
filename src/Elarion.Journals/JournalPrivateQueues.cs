@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Queues;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,6 +27,9 @@ internal sealed class JournalPrivateQueues(JournalCatalog catalog) : IQueueHandl
             DispatchAsync = consumer.DispatchAsync
         })
     ];
+
+    /// <inheritdoc />
+    public StoredMessageNames? MessageNames { get; } = new(StoredContractKinds.Consumers, JournalConsumerDescriptor.PrivateQueuePrefix);
 
     public static string NameOf(string consumer) {
         return JournalConsumerDescriptor.PrivateQueuePrefix + consumer;

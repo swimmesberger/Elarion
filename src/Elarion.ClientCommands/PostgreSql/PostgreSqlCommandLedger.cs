@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
@@ -40,6 +41,17 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
             EndedAsync = static (services, end, ct) =>
                 services.GetRequiredService<PostgreSqlCommandLedger<TLayer>>().EndedAsync(end, ct)
         };
+    }
+
+    /// <inheritdoc />
+    public async IAsyncEnumerable<LedgerNames> CountAsync([EnumeratorCancellation] CancellationToken cancellationToken) {
+        var rows = await session.QueryAsync<ClientCommandNames>(
+                $"""
+                 SELECT label, name, count(CASE WHEN state < 3 THEN 1 END) AS open, count(CASE WHEN state >= 3 THEN 1 END) AS ended
+                 FROM {ClientCommandRow.Table} WHERE queue = {layer.Queue} GROUP BY label, name ORDER BY label, name
+                 """, cancellationToken)
+            .ConfigureAwait(false);
+        foreach (var row in rows) yield return new LedgerNames(row.Label, row.Name, row.Open, row.Ended);
     }
 
     /// <inheritdoc />

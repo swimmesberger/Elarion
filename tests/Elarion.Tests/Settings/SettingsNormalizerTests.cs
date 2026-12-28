@@ -249,6 +249,10 @@ internal sealed class RacingStore(ISettingsStore inner) : ISettingsStore {
         return inner.GetAllAsync(scope, ct);
     }
 
+    public IAsyncEnumerable<(SettingsScope Scope, SettingEntry Entry)> ReadAllAsync(CancellationToken ct = default) {
+        return inner.ReadAllAsync(ct);
+    }
+
     public async ValueTask<SettingWriteResult> SetAsync(SettingsScope scope, string key, string? value,
         string? protection, int? expectedVersion = null, CancellationToken ct = default) {
         if (expectedVersion is not null)

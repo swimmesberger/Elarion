@@ -16,6 +16,9 @@ public interface ISettingsStore {
     ValueTask<IReadOnlyList<SettingEntry>> GetAllAsync(SettingsScope scope,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Reads every entry of every scope, for <c>contracts check</c>, which asks what a new build finds stored.</summary>
+    IAsyncEnumerable<(SettingsScope Scope, SettingEntry Entry)> ReadAllAsync(CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Creates or updates an entry. <paramref name="protection"/> is the entry's protection metadata (see
     /// <see cref="SettingEntry.Protection"/>) and replaces the stored one. When <paramref name="expectedVersion"/>

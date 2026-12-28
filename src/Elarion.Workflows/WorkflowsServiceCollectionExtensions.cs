@@ -21,7 +21,7 @@ public static class WorkflowsServiceCollectionExtensions {
     /// <summary>
     /// Registers <see cref="IWorkflows"/>, the consumer of every composed <see cref="WorkflowDescriptor"/> on the queue, the
     /// migration stream <c>Elarion.Workflows</c> with the tables of the runs, the purge of ended runs and the sweep of stalled
-    /// ones on a node that runs messages, and <c>workflows check</c> on the command line; the queues and the job store too
+    /// ones on a node that runs messages, and what <c>contracts check</c> reads of the runs; the queues and the job store too
     /// when the host has none. The package's default registration calls it on a host with a SQL database; an application
     /// calls it only to register the store on a host it composes by hand.
     /// </summary>
@@ -71,10 +71,6 @@ public static class WorkflowsServiceCollectionExtensions {
         services.TryAddSingleton<WorkflowUpkeep>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, WorkflowUpkeep>(
             static sp => sp.GetRequiredService<WorkflowUpkeep>()));
-        // workflows check on the application's command line (FR-033, FR-034).
-        if (!services.Any(static d => d.ServiceType == typeof(IElarionCommand)
-                                      && ReferenceEquals(d.ImplementationInstance, WorkflowCommands.Instance)))
-            services.AddSingleton<IElarionCommand>(WorkflowCommands.Instance);
 
         StoreDatabase.AddStream(services, WorkflowsMigrations.Stream);
         if (services.All(static d => d.ServiceType != typeof(WorkflowsMigrationMarker))) {

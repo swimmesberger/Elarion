@@ -39,7 +39,7 @@ internal enum WorkflowRunMode {
 /// <param name="context">The run, its record and its services.</param>
 /// <param name="mode">Whether the call sends steps, checks the record in order, or takes a cancelled run's steps back.</param>
 /// <param name="dry">
-/// <c>workflows check</c> (FR-033): the call answers records as <paramref name="mode"/> does, and stops where it would send a
+/// <c>contracts check</c> (FR-033): the call answers records as <paramref name="mode"/> does, and stops where it would send a
 /// step, write a record, take a signal or wait; it sends nothing and writes nothing. A method that no longer fits its
 /// record ends it as an advance would stall.
 /// </param>

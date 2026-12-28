@@ -98,6 +98,15 @@ internal sealed class InMemoryCommandLedger<TLayer>(TLayer layer, TimeProvider t
         return ValueTask.CompletedTask;
     }
 
+    /// <inheritdoc />
+    public IAsyncEnumerable<LedgerNames> CountAsync(CancellationToken cancellationToken) {
+        lock (_lock)
+            return _commands.Values.GroupBy(static command => (command.Label, command.Name))
+                .Select(static commands => new LedgerNames(commands.Key.Label, commands.Key.Name,
+                    commands.Count(static command => command.IsOpen), commands.Count(static command => !command.IsOpen)))
+                .ToArray().ToAsyncEnumerable();
+    }
+
     private void EndOverdue() {
         var now = CommandTimes.Now(time);
         Guid[] overdue;

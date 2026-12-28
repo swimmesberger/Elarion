@@ -139,4 +139,15 @@ public sealed record QueueHandlerDescriptor {
 public interface IQueueHandlerSource {
     /// <summary>The consumers, read once.</summary>
     IReadOnlyList<QueueHandlerDescriptor> Handlers { get; }
+
+    /// <summary>
+    /// What the messages are named after, for a layer whose contracts wait as messages, so that <c>contracts check</c> tells of the
+    /// contract and not of the message. <see langword="null"/>, the default, for a layer whose messages are its own affair.
+    /// </summary>
+    StoredMessageNames? MessageNames => null;
 }
+
+/// <summary>How a layer names its messages: the prefix, and then the name of a contract.</summary>
+/// <param name="Kind">The kind of the contracts, one of <see cref="Contracts.StoredContractKinds"/>.</param>
+/// <param name="Prefix">What the names of the messages start with.</param>
+public sealed record StoredMessageNames(string Kind, string Prefix);

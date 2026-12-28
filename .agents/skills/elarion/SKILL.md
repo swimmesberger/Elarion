@@ -992,7 +992,8 @@ the Vite dev server and proxy the operations to the host.
   idempotent command keeps its key space with `[Idempotent(Operation = "<old full name>")]`. A table of your own that keeps a payload
   registers `IStoredContracts`. When the host's project has a folder `contracts`, the build warns with
   `ELCON001` and names the way out; repair the change, and accept it (`dotnet build -t:AcceptElarionContracts -p:Contracts="<name>"`) only
-  when the user means the break. Never edit the files in `contracts/` by hand.
+  when the user means the break. Never edit the files in `contracts/` by hand. `dotnet run -- contracts check` asks the database what this
+  build cannot read of it, which names it does not know, and which former names nothing uses any more; exit 1 stops a deployment.
 - **The operation wire is plain HTTP, not JSON-RPC** (ADR-0161). Each operation (`OperationTransports.Rpc`) has its own
   URL, `{prefix}/{operation}` with the name verbatim (`POST /rpc/invoices.create`); a query (`IQuery` request) is served
   under `QUERY` as well as `POST`, never `GET`. The body is the request DTO with `Content-Type: application/json` (else

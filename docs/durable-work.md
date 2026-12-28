@@ -335,7 +335,7 @@ is not failed. It goes on when code arrives that fits, or when an operator accep
 | Change a step's answer so the stored one does not read | stall |
 | Rewrite the flow | new workflow name; keep the old class until its runs have ended |
 
-**`dotnet run -- workflows check` says so before the deployment.** It replays every open run of the database against
+**`dotnet run -- contracts check` says so before the deployment.** It replays every open run of the database against
 the new code, up to the last recorded step, and lists the runs that would stall, with the step. This is safe because a
 workflow can do nothing but ask for steps. Temporal offers the replay of recorded histories in tests; here the
 histories are in the application's own database, and a pipeline can ask for all of them.
@@ -417,7 +417,7 @@ commits the rest.*
    priority** ([spec 0093](../specs/0093-queue-weights.md)): tiers of one priority share the starts of a node in
    proportion to their weights.
 5. **Workflows**: steps with their undo, delays, typed signals, schedules on workflows, the analyzers, the replaying
-   test host and `workflows check` ([spec 0083](../specs/0083-workflows.md)).
+   test host and the check before a deployment, now `contracts check` ([spec 0083](../specs/0083-workflows.md)).
 6. **Durable objects** (3.7). They need only slice 1 and the first part of slice 3, so they can also come
    before workflows.
 7. **Examples that show the choice**, the closing slice, done when slices 1 to 6 have shipped. A reader must be able

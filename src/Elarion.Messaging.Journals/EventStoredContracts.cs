@@ -20,6 +20,12 @@ internal sealed class EventStoredContracts(EventCatalog events) : IStoredContrac
             })
     ];
 
+    // An event is an entry of a journal, and its delivery a message: both read them.
+    /// <inheritdoc />
+    public IAsyncEnumerable<StoredContractRows> CheckAsync(IServiceProvider services, CancellationToken cancellationToken) {
+        return AsyncEnumerable.Empty<StoredContractRows>();
+    }
+
     private static string NameOf(string @event) {
         return $"{EventCatalog.Journal}/{@event}";
     }

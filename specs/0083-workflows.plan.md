@@ -56,7 +56,8 @@ The design page lists these as open. Each is a test that stays.
 2. **Steps that run as jobs.** FR-012.
 3. **Waiting**: signals, delays, timeouts. FR-017 to FR-022.
 4. **Undo and cancel.** FR-025 to FR-028.
-5. **Stalled runs and `workflows check`.** FR-030 to FR-034.
+5. **Stalled runs and `workflows check`.** FR-030 to FR-034. The command is part of `contracts check` since
+   [spec 0161](0161-contracts-that-outlive-a-build.md).
 6. **The analyzers.** FR-035 to FR-039. They come this late only in the stack's order; the first pull request already
    refuses a constructor with parameters, and no release happens before this one.
 7. **The test host.** FR-040, FR-041. Its replay check is used by the tests of pull requests 1 to 5 as soon as it

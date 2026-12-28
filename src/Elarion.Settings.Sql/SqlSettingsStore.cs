@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Elarion.Sql;
 
 namespace Elarion.Settings.Sql;
@@ -25,6 +26,8 @@ internal sealed class SqlSettingsStore(
     ISqlSession session,
     ISqlSettingsChangeNotifier changeNotifier,
     TimeProvider timeProvider) : ISettingsStore {
+    private const int PageSize = 500;
+
     /// <inheritdoc />
     public async ValueTask<SettingEntry?> GetAsync(SettingsScope scope, string key,
         CancellationToken cancellationToken = default) {
@@ -44,6 +47,24 @@ internal sealed class SqlSettingsStore(
                 $"{SettingRow.Select} WHERE kind = {scope.Kind} AND owner = {owner}", cancellationToken)
             .ConfigureAwait(false);
         return rows.ConvertAll(static row => row.ToEntry());
+    }
+
+    /// <inheritdoc />
+    public async IAsyncEnumerable<(SettingsScope Scope, SettingEntry Entry)> ReadAllAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken = default) {
+        SettingRow? last = null;
+        while (true) {
+            var after = last is null
+                ? SqlStatement.Empty
+                : new SqlStatement($" WHERE (kind, owner, key) > ({last.Kind}, {last.Owner}, {last.Key})");
+            var page = await session.QueryAsync<SettingRow>(
+                    $"{SettingRow.Select}{after} ORDER BY kind, owner, key LIMIT {PageSize}", cancellationToken)
+                .ConfigureAwait(false);
+            foreach (var row in page) yield return (new SettingsScope(row.Kind, row.Owner.Length == 0 ? null : row.Owner), row.ToEntry());
+            if (page.Count < PageSize) yield break;
+
+            last = page[^1];
+        }
     }
 
     /// <inheritdoc />

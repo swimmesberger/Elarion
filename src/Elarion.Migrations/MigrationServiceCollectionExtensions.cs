@@ -52,6 +52,8 @@ public static class MigrationServiceCollectionExtensions {
         services.TryAddSingleton(provider => new MigrationRunnerFactory(options, provider));
         // The database commands (ADR-0150) on the application's command line (builder.RunElarionCommandAsync).
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IElarionCommand>(MigrationCommands.Instance));
+        // contracts check, which every host with a database gets (ADR-0315).
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IElarionCommand>(ContractCommands.Instance));
         return services.AddElarionMigrationRunner(options, provider => {
             var logger = provider.GetService<ILogger<MigrationRunner>>();
             var factory = provider.GetRequiredService<MigrationRunnerFactory>();

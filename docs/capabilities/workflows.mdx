@@ -165,16 +165,16 @@ Which change of an input, an answer or a signal still reads the stored one is in
   types live in is not a new build.
 - **An operator can accept the change** (`workflows.runs.acceptChange`): the run goes on from its first record that no
   longer fits, and the recorded steps after it run again. It does not help a run whose input does not read.
-- **`workflows check` says so before the deployment.** It replays every open run of the database against the build,
+- **`contracts check` says so before the deployment.** It replays every open run of the database against the build,
   writes nothing, sends no step, and exits with 1 when a run would stall or fail, or a run of a workflow the build no
   longer knows is open:
 
 ```bash
-dotnet run --project src/MyApp -- workflows check
-dotnet run --project src/MyApp -- workflows check --json
+dotnet run --project src/MyApp -- contracts check
 ```
 
-Under a store per tenant it checks every tenant, or one with `--tenant`.
+It asks about [everything else that is stored](/docs/concepts/changing-contracts#asking-the-database) as well. Under a store per tenant it
+checks every tenant, or one with `--tenant`.
 
 ## What the build checks
 

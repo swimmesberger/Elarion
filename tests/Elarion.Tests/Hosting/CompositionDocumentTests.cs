@@ -266,8 +266,9 @@ public sealed class CompositionDocumentTests : IDisposable {
         Compose(builder);
 
         builder.Services.Count(static d => d.ServiceType == typeof(IElarionCommand))
-            .Should().Be(2, "the database commands and the composition command");
+            .Should().Be(3, "the database commands, contracts check and the composition command");
         (await builder.RunElarionCommandAsync(["db", "help"], Ct)).Should().Be(0);
+        (await builder.RunElarionCommandAsync(["contracts", "help"], Ct)).Should().Be(0);
     }
 
     // ADR-0209: a module-internal port is declared by the module's own registrations, not described by the build, so the

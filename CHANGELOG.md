@@ -21,6 +21,13 @@ minor releases may include breaking changes.
   event, workflow, signal, durable object, setting and client command, and the names of the consumers and idempotent commands. A table of
   your own joins with an `IStoredContracts`. See [Your own
   store](https://elarion.wimmesberger.dev/docs/concepts/changing-contracts#your-own-store).
+- **`contracts check` asks the database what a new build cannot read of it** (`Elarion.Migrations`, `Elarion.Abstractions` and the packages
+  with a store, spec 0161, ADR-0315): `dotnet run -- contracts check` lists jobs, messages, events, journal entries, signals, states and
+  settings the build cannot read, the workflow runs that would stall, the names it does not know, and the former names that may go. It
+  writes nothing, never prints what is stored, answers as JSON with `--json`, and ends with 1 when a deployment should stop. It replaces
+  `workflows check`: write `contracts check` in your pipeline. **[BREAKING]** for an `ISettingsStore` of your own: implement
+  `ReadAllAsync`, which reads every entry of every scope. See [Asking the
+  database](https://elarion.wimmesberger.dev/docs/concepts/changing-contracts#asking-the-database).
 - **An operation keeps its former names** (`Elarion.Abstractions`, `Elarion.AspNetCore`, `Elarion.AspNetCore.Mcp`, `Elarion.Agents`, spec 0161,
   ADR-0315): `[Operation("invoices.issue", Aliases = ["invoices.create"])]` still answers a page of the last release, on every transport
   that routes by name, with the permission of the present name. Documents, tools and the generated client show the present name only. A
@@ -555,7 +562,7 @@ minor releases may include breaking changes.
   (`WorkflowRunInfo.UndoIncomplete`). `IWorkflows.CancelAsync(run or key, undo)` ends a waiting run at once, asks a
   running one to stop, and answers what it did. A run whose steps no longer fit the code becomes stalled
   (`WorkflowRunState.Stalled`, with its reason) instead of failing, and goes on by itself when a node of a build that
-  fits starts; `workflows check` lists, before a deploy, the open runs that would stall and exits with 1. The build
+  fits starts; `contracts check` lists, before a deploy, the open runs that would stall and exits with 1. The build
   refuses a workflow method that reads the clock, makes a new `Guid` or awaits something other than its run, repeats
   a step's name or sends a constant one in a loop, waits inside `using`, `try … finally` or `lock`, or sends a request
   of its own project that has no handler: build errors `ELWF001` to `ELWF013`. With the Jobs module composed, the

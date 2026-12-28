@@ -67,8 +67,12 @@ journals or workflows may use one name.
   - `OperationAttribute.Aliases`, `OperationRoute.Aliases`.
   - `IStoredContracts`, one registration per store: `IReadOnlyList<StoredContract> Contracts` (kind, name, aliases,
     payload type, whether the payload is validated when it is handled) and
-    `IAsyncEnumerable<StoredContractFinding> CheckAsync(IServiceProvider, CancellationToken)`. The export reads the
-    first, `contracts check` both. The application registers its own store in the same way (FR-029).
+    `IAsyncEnumerable<StoredContractRows>? CheckAsync(IServiceProvider, CancellationToken)`, with a default of null that says "not
+    looked at". The export reads the first, `contracts check` both. The application registers its own store in the same way (FR-029).
+    A `StoredContractRows` has a kind and a name with counts, or the exception of one row. The command turns the exception into text
+    (`UnreadableValue`), from the type's own metadata, so no store has to know that its message may quote the content (FR-028).
+  - `IQueueHandlerSource.MessageNames`: jobs, events and private queues of consumers wait as messages, so the queue reads them all in
+    one pass, through the same `OpenAsync` as a worker, and tells of the job and not of the message.
   - `QueueErrors.Unreadable`, `ErrorCodes.IdempotencyAnswerUnreadable`, `MessageInfo.UnreadableSince`. No exception of its
     own: opening a message and handling it are two calls (`OpenAsync`, `DispatchAsync`), so whatever the first one throws
     means that the message cannot be read. That holds for every layer without a change in it.
@@ -127,9 +131,9 @@ journals or workflows may use one name.
   `ELRPC` group for FR-023; the route table finds a route by a former name. The counter
   `elarion.operation.former_name_calls` and the tag `elarion.operation.former_name` on the call's span, both in
   `OperationRoute.AdmitAsync`, which every transport calls first: one number for all of them, not a tag on the metric of each.
-- `Elarion`: the command `contracts check`, beside `CompositionCommand`; it finds the stores through `IStoredContracts`
-  and resolves no hosted service. `Elarion.Workflows` contributes its replay through the same seam; `WorkflowCommands`
-  is deleted.
+- `Elarion.Migrations`: the command `contracts check`, beside the database commands: every host with a database has that package, and
+  the command needs what they need, the tenants' stores and the pending steps. It finds the stores through `IStoredContracts` and
+  resolves no hosted service. `Elarion.Workflows` contributes its replay through the same seam; `WorkflowCommands` is deleted.
 - `Elarion.DurableObjects`, `Elarion.Settings`: a registration of `IStoredContracts` each.
   `ISettingResolver` already reports an unreadable value. A durable object and a setting have no `Aliases`: their way out in the
   message is the migration that renames the rows, which their pages show.
@@ -151,7 +155,9 @@ journals or workflows may use one name.
   the hour runs on `FakeTimeProvider`. The workflow and the alarm have theirs beside their own tests.
 - **Idempotency**: the decorator tests, with a stored answer written by hand.
 - **Former names**: generator snapshots, and one call per transport under the former name.
-- **`contracts check`**: beside the tests of `workflows check`, which move there.
+- **`contracts check`**: `ContractCheckTests` in `tests/Elarion.Tests/Schema/`, one host with every store, on PostgreSQL and SQLite;
+  `UnreadableValueTests` for what may be printed. The replay of open runs stays beside the stalled runs, and a store per tenant with the
+  workflow test host.
 
 ## Slices
 
@@ -164,7 +170,7 @@ adds the block `webhooks`.
 | 2, built | `ContractComparer` for `rpc-schema.json` and OpenAPI, compare and accept in the build, the published page | FR-001 to FR-005, FR-008 to FR-015, FR-030, FR-031 | slice 1 of plan 0162 |
 | 3, built | `Aliases` on `[Operation]` | FR-021 to FR-025 | – ; with 2 the check knows them |
 | 4, built | `IStoredContracts` and `stored-schema.json` | FR-006, FR-007 | 2 |
-| 5 | `contracts check`, in place of `workflows check` | FR-026 to FR-029 | 4 |
+| 5, built | `contracts check`, in place of `workflows check` | FR-026 to FR-029 | 4 |
 | 6 | A test application with `contracts/` and the check in CI; the time of a comparison with 300 operations | SC-002, SC-004 | 4 |
 
 Slice 1 mended what went wrong at every rolling deployment, so it was first. Slice 1 of

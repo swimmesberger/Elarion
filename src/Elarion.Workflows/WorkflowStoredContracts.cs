@@ -16,7 +16,16 @@ internal sealed class WorkflowStoredContracts(WorkflowCatalog catalog) : IStored
         }))
     ];
 
-    private static string NameOf(string workflow, string signal) {
+    /// <inheritdoc />
+    public IAsyncEnumerable<StoredContractRows> CheckAsync(IServiceProvider services, CancellationToken cancellationToken) {
+        // Where each tenant has a store, a run lives in one of them.
+        return WorkflowRunStore.IsOutsideTenant(services)
+            ? AsyncEnumerable.Empty<StoredContractRows>()
+            : WorkflowReplayCheck.ReadAsync(services, cancellationToken);
+    }
+
+    /// <summary>The name of a signal's contract: two workflows may each have a signal of the same name.</summary>
+    public static string NameOf(string workflow, string signal) {
         return $"{workflow}/{signal}";
     }
 }

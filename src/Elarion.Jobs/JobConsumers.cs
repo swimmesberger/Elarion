@@ -1,4 +1,5 @@
 using Elarion.Abstractions;
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
@@ -47,6 +48,9 @@ internal sealed class JobConsumers : IQueueHandlerSource {
 
     /// <inheritdoc />
     public IReadOnlyList<QueueHandlerDescriptor> Handlers { get; }
+
+    /// <inheritdoc />
+    public StoredMessageNames? MessageNames { get; } = new(StoredContractKinds.Jobs, JobMessages.Prefix);
 
     private QueueHandlerDescriptor ConsumerOf(JobDescriptor job) {
         var policy = _policies.Of(job);
