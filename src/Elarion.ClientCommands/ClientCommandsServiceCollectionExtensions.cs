@@ -1,9 +1,5 @@
 using Elarion.Abstractions.Connections;
-using Elarion.Abstractions.Queues;
 using Elarion.ClientCommands;
-using Elarion.ClientCommands.PostgreSql;
-using Elarion.ClientCommands.PostgreSql.Migrations;
-using Elarion.Sql.Stores;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
@@ -13,10 +9,6 @@ namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers client commands (spec 0144, ADR-0293).</summary>
 public static class ClientCommandsServiceCollectionExtensions {
-    // One instance, so that a second call is recognized.
-    private static readonly QueueHandlerDescriptor Consumer =
-        PostgreSqlCommandLedger<ClientCommandLayer>.Consumer(ClientCommandLayer.QueueName);
-
     /// <summary>
     /// Registers <see cref="IClientCommands"/> and <see cref="IClientCommandInbox"/> on the host's PostgreSQL database, and the
     /// migration stream <c>Elarion.ClientCommands</c> that creates their table, in the store of the tenant under a store per tenant.
@@ -44,16 +36,7 @@ public static class ClientCommandsServiceCollectionExtensions {
         Action<ClientCommandsOptions>? configure = null) {
         AddCore(services, configure);
         services.TryAddScoped<ClientCommandNotice>();
-        services.TryAddScoped<PostgreSqlCommandLedger<ClientCommandLayer>>();
-        services.AddScoped<ICommandLedger<ClientCommandLayer>>(static provider =>
-            provider.GetRequiredService<PostgreSqlCommandLedger<ClientCommandLayer>>());
-
-        StoreDatabase.AddStream(services, ClientCommandMigrations.Stream);
-        services.AddCodeMigration<ClientCommandTableMigration>();
-        // A host that adds the queues itself, before or after, keeps its options.
-        services.AddElarionQueues();
-        if (services.All(static descriptor => descriptor.IsKeyedService || !ReferenceEquals(descriptor.ImplementationInstance, Consumer)))
-            services.AddSingleton(Consumer);
+        CommandLedgerRegistration.AddPostgreSqlLedger<ClientCommandLayer>(services, ClientCommandLayer.QueueName);
         return services;
     }
 
@@ -74,7 +57,7 @@ public static class ClientCommandsServiceCollectionExtensions {
     /// <returns>The same service collection for chaining.</returns>
     public static IServiceCollection AddElarionInMemoryClientCommands(this IServiceCollection services) {
         AddCore(services, null);
-        services.AddSingleton<ICommandLedger<ClientCommandLayer>, InMemoryCommandLedger<ClientCommandLayer>>();
+        CommandLedgerRegistration.AddInMemoryLedger<ClientCommandLayer>(services);
         return services;
     }
 
@@ -97,7 +80,6 @@ public static class ClientCommandsServiceCollectionExtensions {
         services.AddScoped<IClientCommands, ClientCommandService>();
         services.RemoveAll<IClientCommandInbox>();
         services.AddScoped<IClientCommandInbox, ClientCommandInbox>();
-        services.RemoveAll<ICommandLedger<ClientCommandLayer>>();
         services.TryAddSingleton<ClientCommandLayer>();
         services.TryAddSingleton<ClientCommandWakes>();
         services.TryAddSingleton<ClientCommandCatalog>();

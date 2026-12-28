@@ -8,15 +8,17 @@ using Microsoft.CodeAnalysis.Text;
 namespace Elarion.Generators;
 
 /// <summary>
-/// Registers the records with <c>[ClientCommand]</c> (spec 0144, FR-001): one <c>ClientCommandDescriptor</c> per command, as
-/// content of its module, which then needs a provider of client commands. A declaration that cannot be used is
+/// Registers the records with <c>[ClientCommand]</c> as content of their module (spec 0144, FR-001 and FR-024): one
+/// <c>ClientCommandDescriptor</c> per command, with which the module needs a provider of client commands, or one
+/// <c>DeviceCommandDescriptor</c> for a record that implements <c>IDeviceCommand&lt;TKind&gt;</c>. A declaration that cannot be used is
 /// <c>ELCMD001</c>; two assemblies that declare one name are refused at the host's start.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ClientCommandGenerator : IIncrementalGenerator {
     internal const string ClientCommandAttributeMetadataName = "Elarion.Abstractions.Connections.ClientCommandAttribute";
 
-    private const string Descriptor = "global::Elarion.Abstractions.Connections.ClientCommandDescriptor";
+    private const string ClientDescriptor = "global::Elarion.Abstractions.Connections.ClientCommandDescriptor";
+    private const string DeviceDescriptor = "global::Elarion.Devices.DeviceCommandDescriptor";
 
     private static readonly TimeSpan Shortest = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan Longest = TimeSpan.FromDays(30);
@@ -31,8 +33,10 @@ public sealed class ClientCommandGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Error,
         true);
 
+    // Kind: of the devices it is for, or null for a command to any other client.
     private sealed record CommandInfo(
         string Name,
+        string? Kind,
         string Namespace,
         string TypeFqn,
         string TypeName,
@@ -97,9 +101,11 @@ public sealed class ClientCommandGenerator : IIncrementalGenerator {
 
         var location = (ctx.TargetNode as TypeDeclarationSyntax)?.Identifier.GetLocation();
         var contracts = type.AllInterfaces.Where(IsCommandInterface).ToList();
+        var kinds = type.AllInterfaces.Where(static contract => IsDeviceCommandInterface(contract, 1))
+            .Select(static contract => contract.TypeArguments[0]).ToList();
         var expiry = expires is null ? DefaultExpiry : HandlerRegistrationGenerator.ParseDuration(expires.Trim());
         var run = runsFor is null ? DefaultRun : HandlerRegistrationGenerator.ParseDuration(runsFor.Trim());
-        var problem = NameProblem(name) ?? TypeProblem(type, contracts)
+        var problem = NameProblem(name) ?? TypeProblem(type, contracts, kinds)
             ?? DurationProblem("Expires", expires, expiry) ?? DurationProblem("RunsFor", runsFor, run);
         if (problem is not null)
             return new CommandResult(null,
@@ -107,6 +113,7 @@ public sealed class ClientCommandGenerator : IIncrementalGenerator {
 
         return new CommandResult(new CommandInfo(
             name!,
+            kinds.Count == 1 ? KindOf(kinds[0]) : null,
             type.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() : string.Empty,
             type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             type.Name,
@@ -122,21 +129,50 @@ public sealed class ClientCommandGenerator : IIncrementalGenerator {
                && contract.ContainingNamespace.ToDisplayString() == "Elarion.Abstractions.Connections";
     }
 
+    /// <summary>Whether a type is <c>IDeviceCommand&lt;TKind&gt;</c>, or with two arguments <c>IDeviceCommand&lt;TKind, TResult&gt;</c>.</summary>
+    internal static bool IsDeviceCommandInterface(INamedTypeSymbol contract, int arity) {
+        return contract is { Name: "IDeviceCommand", ContainingType: null } && contract.Arity == arity
+               && contract.ContainingNamespace.ToDisplayString() == "Elarion.Devices";
+    }
+
+    /// <summary>The type of the result an interface of a command names, or null.</summary>
+    internal static ITypeSymbol? ResultOf(INamedTypeSymbol contract) {
+        return contract.Arity == 1 && IsCommandInterface(contract) ? contract.TypeArguments[0]
+            : IsDeviceCommandInterface(contract, 2) ? contract.TypeArguments[1]
+            : null;
+    }
+
+    // The name a [DeviceKind] class declares, in this assembly or another.
+    private static string? KindOf(ITypeSymbol type) {
+        foreach (var attribute in type.GetAttributes())
+            if (attribute.AttributeClass?.ToDisplayString() == DeviceKindGenerator.DeviceKindAttributeMetadataName
+                && attribute.ConstructorArguments.Length > 0)
+                return attribute.ConstructorArguments[0].Value as string;
+        return null;
+    }
+
     private static string? NameProblem(string? name) {
         return DeviceKindGenerator.IsName(name)
             ? null
             : "a name is 1 to 64 lowercase letters, digits, '-' and '.', starting with a letter";
     }
 
-    private static string? TypeProblem(INamedTypeSymbol type, IReadOnlyList<INamedTypeSymbol> contracts) {
+    private static string? TypeProblem(INamedTypeSymbol type, IReadOnlyList<INamedTypeSymbol> contracts, IReadOnlyList<ITypeSymbol> kinds) {
         if (type.TypeKind != TypeKind.Class || type.IsAbstract || type.TypeParameters.Length > 0)
             return "it is not on a record or class that can be created and has no type parameters";
         if (!DeviceKindGenerator.IsNameable(type))
             return "its class is private or protected; make it public or internal, so the generated registration can name it";
-        if (contracts.Count == 0) return "it does not implement IClientCommand or IClientCommand<TResult>";
+        if (contracts.Count > 0 && type.AllInterfaces.Any(static contract => contract is { Name: "IDeviceCommand", ContainingType: null }
+                && contract.ContainingNamespace.ToDisplayString() == "Elarion.Devices"))
+            return "it implements both IClientCommand and IDeviceCommand; a command is for a device or for another client";
+        if (contracts.Count == 0 && kinds.Count == 0)
+            return "it does not implement IClientCommand or IClientCommand<TResult>, nor, for a command to a device, IDeviceCommand<TKind> or "
+                   + "IDeviceCommand<TKind, TResult>";
+        if (kinds.Count > 1) return "it implements IDeviceCommand<TKind> for more than one kind; declare a command for each";
+        if (kinds.Count == 1 && KindOf(kinds[0]) is null) return $"{kinds[0].Name} is not marked [DeviceKind], so no device can be of that kind";
 
-        var results = contracts.Where(static contract => contract.Arity == 1).Select(static contract => contract.TypeArguments[0]).ToList();
-        if (results.Count > 1) return "it implements IClientCommand<TResult> more than once; a command has one type of result";
+        var results = type.AllInterfaces.Select(ResultOf).OfType<ITypeSymbol>().ToList();
+        if (results.Count > 1) return "it names more than one type of result; a command has one";
         return results.Count == 1 && results[0] is INamedTypeSymbol result && !DeviceKindGenerator.IsNameable(result)
             ? $"{result.Name} is private or protected; make it public or internal, so the generated registration can name it"
             : null;
@@ -155,7 +191,7 @@ public sealed class ClientCommandGenerator : IIncrementalGenerator {
     private static void Emit(SourceProductionContext spc, IReadOnlyList<ModuleScanner.Module> modules,
         IReadOnlyList<CommandInfo> commands) {
         var byModule = new Dictionary<ModuleScanner.Module, List<CommandInfo>>();
-        foreach (var group in commands.GroupBy(static command => command.Name, StringComparer.Ordinal)) {
+        foreach (var group in commands.GroupBy(static command => (command.Kind, command.Name))) {
             var declared = group.GroupBy(static command => command.TypeFqn, StringComparer.Ordinal)
                 .Select(static same => same.First())
                 .OrderBy(static command => command.TypeFqn, StringComparer.Ordinal)
@@ -163,7 +199,7 @@ public sealed class ClientCommandGenerator : IIncrementalGenerator {
             if (declared.Count > 1) {
                 foreach (var command in declared)
                     spc.ReportDiagnostic(DiagnosticInfo.Create(InvalidClientCommand, command.Location, command.Name,
-                        "more than one type declares it: "
+                        (command.Kind is null ? "more than one type declares it: " : $"more than one type declares it for the kind '{command.Kind}': ")
                         + string.Join(", ", declared.Select(static other => other.TypeFqn.Replace("global::", string.Empty))))
                         .ToDiagnostic());
                 continue;
@@ -188,7 +224,8 @@ public sealed class ClientCommandGenerator : IIncrementalGenerator {
             var module = pair.Key;
             var className = $"{module.Name}ClientCommandExtensions";
             var methodName = $"Add{module.Name}ClientCommands";
-            var ordered = pair.Value.OrderBy(static command => command.Name, StringComparer.Ordinal).ToList();
+            var ordered = pair.Value.OrderBy(static command => command.Kind, StringComparer.Ordinal)
+                .ThenBy(static command => command.Name, StringComparer.Ordinal).ToList();
             spc.AddSource($"{className}.g.cs",
                 SourceText.From(Registration(module, className, methodName, ordered), Encoding.UTF8));
 
@@ -219,14 +256,17 @@ public sealed class ClientCommandGenerator : IIncrementalGenerator {
             $"    public static {ModuleDefaultsEmitter.ServiceCollectionFqn} {methodName}(this {ModuleDefaultsEmitter.ServiceCollectionFqn} services)");
         sb.AppendLine("    {");
         foreach (var command in commands) {
-            sb.AppendLine($"        services.AddSingleton(new {Descriptor}");
+            sb.AppendLine($"        services.AddSingleton(new {(command.Kind is null ? ClientDescriptor : DeviceDescriptor)}");
             sb.AppendLine("        {");
             sb.AppendLine($"            Name = {SourceLiterals.String(command.Name)},");
+            if (command.Kind is not null) sb.AppendLine($"            Kind = {SourceLiterals.String(command.Kind)},");
             sb.AppendLine($"            Type = typeof({command.TypeFqn}),");
             sb.AppendLine($"            Expires = new global::System.TimeSpan({command.ExpiresTicks.ToString(CultureInfo.InvariantCulture)}L),");
             sb.AppendLine($"            RunsFor = new global::System.TimeSpan({command.RunsForTicks.ToString(CultureInfo.InvariantCulture)}L),");
             if (command.Replace) sb.AppendLine("            Replace = true,");
             sb.AppendLine("        });");
+            // The registry of devices says itself what a host without one lacks.
+            if (command.Kind is not null) continue;
             sb.AppendLine(
                 "        services.AddSingleton(new global::Elarion.Abstractions.Hosting.ElarionCapabilityUse { "
                 + "Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.ClientCommands, "

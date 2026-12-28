@@ -1,4 +1,5 @@
 using Elarion.Abstractions.Connections;
+using Elarion.ClientCommands;
 using Elarion.Connections;
 using Elarion.Devices;
 using Elarion.Devices.PostgreSql;
@@ -17,9 +18,9 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class DevicesPostgreSqlServiceCollectionExtensions {
     /// <summary>
     /// Registers <see cref="IDevices"/>, <see cref="IDeviceCredentials"/> and <see cref="HmacChallengeVerifier"/> on the
-    /// host's PostgreSQL database, and the migration streams <c>Elarion.Devices</c> and <c>Elarion.Devices.Work</c>
-    /// that create their tables; the second one holds the configuration versions and the commands, in the store of the tenant
-    /// under a store per tenant.
+    /// host's PostgreSQL database, and the migration streams that create their tables: <c>Elarion.Devices</c>, and in the store of
+    /// the tenant under a store per tenant <c>Elarion.Devices.Work</c> with the configuration versions and
+    /// <c>Elarion.ClientCommands</c> with the commands.
     /// </summary>
     /// <remarks>
     /// The host registers its database (<c>UsePostgreSql</c>), with or without EF Core contexts on it, and runs the migration
@@ -32,7 +33,7 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
     /// </para>
     /// <para>
     /// A command to a device is a message of the queue <c>devices.command</c>, so this adds the queues
-    /// (<c>AddElarionQueues()</c>).
+    /// (<c>AddElarionQueues()</c>), and at least one node has to run their worker.
     /// </para>
     /// <para>
     /// The open connections and streams of a device that is blocked, retired or paired again end on every node, and a client call
@@ -63,13 +64,9 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
         services.AddCodeMigration<DeviceStatusTablesMigration>();
         services.AddCodeMigration<DeviceLinkNumberMigration>();
         StoreDatabase.AddStream(services, DeviceWorkMigrations.Stream);
-        services.AddCodeMigration<DeviceWorkTablesMigration>();
-        services.AddCodeMigration<DeviceCommandsOnTheQueueMigration>();
-        // A command is a message of the queue (ADR-0291). A host that adds the queues itself, before or after, keeps its options.
-        services.AddElarionQueues();
-        if (services.All(static descriptor => descriptor.IsKeyedService
-                                                  || !ReferenceEquals(descriptor.ImplementationInstance, DeviceCommandMessages.Consumer)))
-            services.AddSingleton(DeviceCommandMessages.Consumer);
+        services.AddCodeMigration<DeviceConfigurationTableMigration>();
+        // The commands, whatever the host has for client commands (FR-028).
+        CommandLedgerRegistration.AddPostgreSqlLedger<DeviceCommandLayer>(services, DeviceCommandLayer.QueueName);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, DeviceKeyProtectionStart>());
         services.AddElarionSignInCheck<DeviceSignInCheck>();
         // A relay the host brought itself stays.

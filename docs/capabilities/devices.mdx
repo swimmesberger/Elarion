@@ -32,8 +32,8 @@ builder.Services.AddElarionPostgreSqlDevices();
 `IDevices` is a scoped service. It works on the request's SQL session, with or without EF Core, so whatever it writes is
 part of your unit of work: the device, its code and your own row commit together or not at all. Without a unit of work each
 call commits when it returns. The tables are `elarion_devices`, `elarion_device_pairing_codes`, `elarion_device_keys`,
-`elarion_device_status`, `elarion_device_history`, `elarion_device_configurations` and `elarion_device_commands`. SQLite is
-refused.
+`elarion_device_status`, `elarion_device_history` and `elarion_device_configurations`; the commands are in `elarion_client_commands`, the
+table of [client commands](/docs/capabilities/connections/client-commands). SQLite is refused.
 
 Tests can use `AddElarionInMemoryDevices()`, which has the same rules and no unit of work.
 
@@ -336,7 +336,7 @@ await configurations.ChangedAsync(deviceIds, ct);   // IDeviceConfigurations
 A command is something a device is to do once. You declare it as a record for one kind, with the type of its result if it has one:
 
 ```csharp
-[DeviceCommand("water", Expires = "10m")]
+[ClientCommand("water", Expires = "10m")]
 public sealed record Water(int Seconds) : IDeviceCommand<Valve, Watered>;
 
 public sealed record Watered(double Litres);
@@ -371,6 +371,10 @@ command is in one of these states:
   configuration.
 - A device can have 100 open commands. More fail with `device.commands_full`.
 
+These are the rules of every [client command](/docs/capabilities/connections/client-commands), and the attribute is the same. `IDeviceCommand`
+makes it a command to a device: `IDeviceCommands` checks the registry before it sends one, a name belongs to a kind, and `IClientCommands`
+neither sends nor shows it. `Elarion.Devices` brings all it needs along.
+
 ### Commands are messages of a queue
 
 On PostgreSQL each open command is a message of the [queue](/docs/capabilities/queues) `devices.command`, with the id of the command and one
@@ -395,7 +399,7 @@ The end of a command is an integration event, published once, in the transaction
 public sealed class NoteTheWatering(ISqlSession db) {
     [ConsumeEvent]
     public async ValueTask HandleAsync(DeviceCommandEnded e, CancellationToken ct) {
-        if (e is { Name: "water", State: DeviceCommandState.Succeeded })
+        if (e is { Name: "water", State: ClientCommandState.Succeeded })
             await db.ExecuteAsync($"UPDATE beds SET watered_at = {e.EndedAt} WHERE device_id = {e.DeviceId}", ct);
     }
 }
@@ -745,7 +749,7 @@ paired and your rows are not there: the device repeats its request, and the hand
 history are in the catalog too. `DeviceWentOffline` and `DeviceCameBack` reach the consumers of the device's tenant, twice if a
 crash comes between the event and the mark, and not at all for a tenant that is not active or a device without one.
 
-Configurations and commands are different: `elarion_device_configurations`, `elarion_device_commands` and the messages of the commands
+Configurations and commands are different: `elarion_device_configurations`, `elarion_client_commands` and the messages of the commands
 are in the tenant's store, so a change commits with the tenant's data. A device in no tenant has neither on such a host. Both are written before
 the rest of a report, so a crash in between repeats the part in the catalog.
 
@@ -859,12 +863,6 @@ app.MapGet("/account", ShowAccount)
         .RequireAssertion(context => !DevicePrincipal.IsDevice(context.User)));
 ```
 
-## Upgrade from devices with commands of their own table
-
-`Elarion.Devices` brings `Elarion.Queues` along, whose tables come with the stream `Elarion.Queues`. A command that is open when the
-migration runs has no message, so it ends as `Cancelled` and says so in its error; send it again. No `DeviceCommandEnded` is published for it.
-Stop the nodes of the earlier version before you migrate: what they send afterwards has no message either.
-
 ## Upgrade from devices without client calls
 
 `Elarion.Devices` brings `Elarion.Connections.PostgreSql` along, which adds one empty table, `elarion_client_calls`, in a stream of
@@ -872,8 +870,9 @@ its own, `Elarion.Connections`. Under a store per tenant it is in the catalog.
 
 ## Upgrade from devices without configuration and commands
 
-The migrations add one column with a default to `elarion_device_status`, and two empty tables in a second stream,
-`Elarion.Devices.Work`. Under a store per tenant that stream runs in every store.
+The migrations add one column with a default to `elarion_device_status`, and empty tables in three more streams:
+`Elarion.Devices.Work` for configurations, and `Elarion.ClientCommands` and `Elarion.Queues` for commands. Under a store per tenant these
+run in every store.
 
 ## Upgrade from pairing without devices
 

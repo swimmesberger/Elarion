@@ -33,6 +33,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
+    <!-- Device commands are a layer of their own on the same ledger (ADR-0293). -->
+    <InternalsVisibleTo Include="Elarion.Devices"/>
   </ItemGroup>
 
 </Project>

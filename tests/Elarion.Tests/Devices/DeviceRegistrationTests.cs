@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Queues;
+using Elarion.ClientCommands.PostgreSql.Migrations;
 using Elarion.Connections.PostgreSql.Migrations;
 using Elarion.Devices;
 using Elarion.Devices.PostgreSql;
@@ -30,7 +31,9 @@ public sealed class DeviceRegistrationTests {
             .Which.ImplementationType.Should().Be<PostgreSqlDeviceStore>();
         services.Should().ContainSingle(static descriptor => descriptor.ServiceType == typeof(IDeviceCredentialStore))
             .Which.ImplementationType.Should().Be<PostgreSqlDeviceCredentialStore>();
-        using var provider = services.BuildServiceProvider();
+        services.AddElarionPostgreSql("Host=unused");
+        // As a host in Development does.
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
         var options = provider.GetRequiredService<DeviceOptions>();
         options.CodeLength.Should().Be(10);
         options.AllowDeviceKeys.Should().BeTrue();
@@ -47,7 +50,7 @@ public sealed class DeviceRegistrationTests {
         using var provider = services.BuildServiceProvider();
         var streams = provider.GetServices<MigrationStream>().ToArray();
         streams.Select(static stream => stream.Name).Should()
-            .Equal("Elarion.Devices", "Elarion.Devices.Work", "Elarion.Queues", "Elarion.Connections");
+            .Equal("Elarion.Devices", "Elarion.Devices.Work", "Elarion.ClientCommands", "Elarion.Queues", "Elarion.Connections");
         streams[1].HistoryTableName.Should().Be("elarion_device_work_schema_history");
         var stream = streams[0];
         stream.Schema.Should().BeNull();
@@ -55,8 +58,8 @@ public sealed class DeviceRegistrationTests {
         provider.GetServices<ICodeMigration>().Select(static step => (step.GetType(), step.Version)).Should().Equal(
             (typeof(DeviceIdentityTablesMigration), "1"), (typeof(DeviceKeyProtectionMigration), "2"),
             (typeof(DevicesTableMigration), "3"), (typeof(DeviceStatusTablesMigration), "4"),
-            (typeof(DeviceLinkNumberMigration), "5"), (typeof(DeviceWorkTablesMigration), "1"),
-            (typeof(DeviceCommandsOnTheQueueMigration), "2"), (typeof(QueueTablesMigration), "1"), (typeof(QueueExpiryMigration), "2"),
+            (typeof(DeviceLinkNumberMigration), "5"), (typeof(DeviceConfigurationTableMigration), "1"),
+            (typeof(ClientCommandTableMigration), "1"), (typeof(QueueTablesMigration), "1"), (typeof(QueueExpiryMigration), "2"),
             (typeof(ClientCallTableMigration), "1"));
         services.Should().ContainSingle(static descriptor => descriptor.ImplementationType == typeof(DeviceKeyProtectionStart));
         services.Should().ContainSingle(static descriptor => descriptor.ServiceType == typeof(QueueHandlerDescriptor));

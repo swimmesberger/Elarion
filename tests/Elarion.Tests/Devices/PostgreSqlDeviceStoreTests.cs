@@ -333,16 +333,13 @@ public sealed class PostgreSqlDeviceStoreTests(PostgreSqlDevicesFixture fixture)
             "at,data,device_at,device_id,entry_key,id,kind,message,source");
         (await ColumnsAsync("elarion_device_configurations")).Should().Be(
             "applied,applied_at,device_id,error,failed,failed_at,wanted");
-        (await ColumnsAsync("elarion_device_commands")).Should().Be(
-            "arguments,created_at,device_id,ended_at,error,expires_at,id,kind,name,result,runs_for,sent_at,seq,state,tenant_id");
         (await host.ScalarAsync<string>(
             "SELECT string_agg(indexname, ',' ORDER BY indexname COLLATE \"C\") FROM pg_indexes "
             + "WHERE tablename LIKE 'elarion_device%' AND tablename NOT LIKE '%_schema_history'")).Should().Be(
-            "IX_elarion_device_commands_device_id_seq,IX_elarion_device_commands_ended_at,"
-            + "IX_elarion_device_commands_open,IX_elarion_device_history_at,IX_elarion_device_history_device_id_id,"
+            "IX_elarion_device_history_at,IX_elarion_device_history_device_id_id,"
             + "IX_elarion_device_pairing_codes_device_id,IX_elarion_device_pairing_codes_expires_on_utc,"
             + "IX_elarion_device_pairing_codes_paired_device_id,IX_elarion_devices_tenant_id_device_id,"
-            + "PK_elarion_device_commands,PK_elarion_device_configurations,PK_elarion_device_history,PK_elarion_device_keys,PK_elarion_device_pairing_codes,PK_elarion_device_status,"
+            + "PK_elarion_device_configurations,PK_elarion_device_history,PK_elarion_device_keys,PK_elarion_device_pairing_codes,PK_elarion_device_status,"
             + "PK_elarion_devices,UX_elarion_device_history_entry_key,UX_elarion_devices_hardware_id");
 
         Task<string> ColumnsAsync(string table) {

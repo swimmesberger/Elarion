@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Devices;
@@ -67,12 +68,12 @@ public sealed class PostgreSqlDeviceOpenWorkStoreTests(PostgreSqlDevicesFixture 
         await using (var scope = host.CreateScope()) {
             await using var unitOfWork = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
             (await scope.Get<IDevices>().ReportAsync(device.Id, new DeviceReport {
-                Configuration = new() { Applied = 1 }, Command = new() { Id = command, State = DeviceCommandState.Succeeded }
+                Configuration = new() { Applied = 1 }, Command = new() { Id = command, State = ClientCommandState.Succeeded }
             }, Ct)).IsSuccess.Should().BeTrue();
             await unitOfWork.RollbackAsync(Ct);
         }
 
-        (await caller.StateAsync(command)).Should().Be(DeviceCommandState.Waiting);
+        (await caller.StateAsync(command)).Should().Be(ClientCommandState.Waiting);
         (await caller.Configurations.FindAsync(device.Id, Ct))!.Applied.Should().BeNull();
     }
 
@@ -94,12 +95,12 @@ public sealed class PostgreSqlDeviceOpenWorkStoreTests(PostgreSqlDevicesFixture 
             (await device.Devices.TakeOpenWorkAsync(id, cancellationToken: Ct)).Value.Command!.Id.Should().Be(command);
             await device.ReportAsync(id, new DeviceReport {
                 SoftwareVersion = "2", Configuration = new() { Applied = 2 },
-                Command = new() { Id = command, State = DeviceCommandState.Failed, Error = "stuck" }
+                Command = new() { Id = command, State = ClientCommandState.Failed, Error = "stuck" }
             });
         }
 
         await using var caller = new DeviceCaller(host.Services);
-        (await caller.StateAsync(command)).Should().Be(DeviceCommandState.Failed);
+        (await caller.StateAsync(command)).Should().Be(ClientCommandState.Failed);
         (await caller.Devices.BlockAsync(id, Ct)).IsSuccess.Should().BeTrue();
         (await caller.Devices.FindAsync(id, Ct))!.State.Should().Be(DeviceState.Blocked);
     }
@@ -111,14 +112,14 @@ public sealed class PostgreSqlDeviceOpenWorkStoreTests(PostgreSqlDevicesFixture 
         var device = await caller.ConfiguredAsync();
         var done = await caller.SendAsync(device.Id, new OpenValve());
         await caller.TakeAsync(device.Id);
-        await caller.ReportAsync(device.Id, Outcome(done, DeviceCommandState.Succeeded, """{"percent":1}"""));
-        await caller.ReportAsync(device.Id, Outcome(done, DeviceCommandState.Succeeded, """{"percent":1}"""));
+        await caller.ReportAsync(device.Id, Outcome(done, ClientCommandState.Succeeded, """{"percent":1}"""));
+        await caller.ReportAsync(device.Id, Outcome(done, ClientCommandState.Succeeded, """{"percent":1}"""));
         var replaced = await caller.SendAsync(device.Id, new Blink());
         var cancelled = await caller.SendAsync(device.Id, new Blink());
         await caller.Commands.CancelAsync(cancelled, Ct);
 
         Ended(host).Select(static ended => (ended.CommandId, ended.State)).Should().Equal(
-            (done, DeviceCommandState.Succeeded), (replaced, DeviceCommandState.Cancelled), (cancelled, DeviceCommandState.Cancelled));
+            (done, ClientCommandState.Succeeded), (replaced, ClientCommandState.Cancelled), (cancelled, ClientCommandState.Cancelled));
         Ended(host)[0].Result!.Value.GetProperty("percent").GetInt32().Should().Be(1);
         Ended(host)[0].Kind.Should().Be(DeviceKindsUnderTest.Configured);
     }
@@ -141,7 +142,7 @@ public sealed class PostgreSqlDeviceOpenWorkStoreTests(PostgreSqlDevicesFixture 
 
         Ended(host).Where(ended => expected.Contains(ended.CommandId)).Should().HaveCount(expected.Count)
             .And.OnlyHaveUniqueItems(static ended => ended.CommandId)
-            .And.OnlyContain(static ended => ended.State == DeviceCommandState.Expired);
+            .And.OnlyContain(static ended => ended.State == ClientCommandState.Expired);
     }
 
     // FR-014: whoever asks at the same moment, one command is out.
@@ -159,7 +160,7 @@ public sealed class PostgreSqlDeviceOpenWorkStoreTests(PostgreSqlDevicesFixture 
             }));
             taken.Select(static command => command.Id).Distinct().Should().ContainSingle();
             taken[0].Arguments.GetProperty("percent").GetInt32().Should().Be(index);
-            await caller.ReportAsync(device.Id, Outcome(taken[0].Id, DeviceCommandState.Succeeded));
+            await caller.ReportAsync(device.Id, Outcome(taken[0].Id, ClientCommandState.Succeeded));
         }
     }
 
@@ -287,8 +288,8 @@ public sealed class TenantStoreDeviceOpenWorkTests(PostgreSqlMigrationsFixture f
         acme.Time.Advance(TimeSpan.FromHours(1));
         await host.Services.GetRequiredService<QueueWorker>().EndOverAsync();
         // The link looks at the same moment, and whichever of the two comes first ends it.
-        await Eventually(async () => await acme.StateAsync(command) == DeviceCommandState.Expired);
-        (await beta.StateAsync(elsewhere)).Should().Be(DeviceCommandState.Expired);
+        await Eventually(async () => await acme.StateAsync(command) == ClientCommandState.Expired);
+        (await beta.StateAsync(elsewhere)).Should().Be(ClientCommandState.Expired);
         host.Services.GetRequiredService<PublishedEvents>().All.Where(static item => item.Event is DeviceCommandEnded)
             .Select(static item => (item.Tenant, ((DeviceCommandEnded)item.Event).CommandId))
             .Should().BeEquivalentTo([("acme", command), ("beta", elsewhere)]);

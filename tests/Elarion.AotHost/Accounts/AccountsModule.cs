@@ -154,7 +154,7 @@ public sealed class ValveSettingsSource : IDeviceConfigurationSource<ValveSettin
 }
 
 /// <summary>Lets a valve water.</summary>
-[DeviceCommand("water", Expires = "10m")]
+[ClientCommand("water", Expires = "10m")]
 public sealed record Water(int Seconds) : IDeviceCommand<Valve, Watered>;
 
 /// <summary>What a watering came to.</summary>
@@ -193,7 +193,7 @@ public sealed class ReadDeviceLevel(IDeviceCalls calls) : IHandler<ReadDeviceLev
 [Operation("accounts.askDevice")]
 [HttpEndpoint("devices/ask")]
 public sealed class AskDevice(IDevices devices, ICurrentUser user) : IHandler<AskDevice.Command, Result<DeviceOpenWork>> {
-    public sealed record Command(DeviceConfigurationReport? Configuration, DeviceCommandReport? Outcome) : ICommand;
+    public sealed record Command(DeviceConfigurationReport? Configuration, ClientCommandReport? Outcome) : ICommand;
 
     public async ValueTask<Result<DeviceOpenWork>> HandleAsync(Command command, CancellationToken ct) {
         var id = user.GetDeviceId()!;

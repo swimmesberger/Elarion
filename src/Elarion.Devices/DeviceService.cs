@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Security.Cryptography;
 using Elarion.Abstractions;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.ClientCommands;
 
 namespace Elarion.Devices;
 
@@ -12,6 +13,7 @@ internal sealed partial class DeviceService(
     DeviceKinds kinds,
     DeviceContacts contacts,
     IDeviceOpenWorkStore openWork,
+    ICommandLedger<DeviceCommandLayer> commands,
     DeviceOpenWorkReader reader,
     TimeProvider timeProvider,
     IServiceProvider services) : IDevices {

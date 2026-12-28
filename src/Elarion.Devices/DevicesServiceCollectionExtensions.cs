@@ -1,3 +1,4 @@
+using Elarion.ClientCommands;
 using Elarion.Devices;
 
 // A registration extension lives in the namespace of the type it extends (ADR-0189).
@@ -21,6 +22,7 @@ public static class DevicesServiceCollectionExtensions {
         services.AddSingleton<IDeviceStore>(static provider => provider.GetRequiredService<InMemoryDeviceStore>());
         services.AddSingleton<IDeviceCredentialStore>(
             static provider => provider.GetRequiredService<InMemoryDeviceStore>());
+        CommandLedgerRegistration.AddInMemoryLedger<DeviceCommandLayer>(services);
         services.AddSingleton<InMemoryDeviceOpenWorkStore>();
         services.AddSingleton<IDeviceOpenWorkStore>(static provider => provider.GetRequiredService<InMemoryDeviceOpenWorkStore>());
         services.AddSingleton<IDeviceLinkStore>(static provider => provider.GetRequiredService<InMemoryDeviceOpenWorkStore>());

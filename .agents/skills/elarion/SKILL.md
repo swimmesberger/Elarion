@@ -457,7 +457,7 @@ WebSocket set `KeepAliveTimeout`, or a device that sends nothing counts as silen
 Keep no table of pending settings or instructions for devices, and send neither from a handler (ADR-0280). Settings: let the kind also
 implement `IConfiguredBy<ValveSettingsSource>`, an `IDeviceConfigurationSource<ValveSettings>` that reads your rows, and call
 `IDeviceConfigurations.ChangedAsync(deviceIds)` in the unit of work that changes them. Something to do once: declare
-`[DeviceCommand("water", Expires = "10m")] record Water(int Seconds) : IDeviceCommand<Valve, Watered>;`, call
+`[ClientCommand("water", Expires = "10m")] record Water(int Seconds) : IDeviceCommand<Valve, Watered>;`, call
 `IDeviceCommands.SendAsync(id, new Water(30))`, which returns an id and does not wait, and consume `DeviceCommandEnded` or read
 `GetResultAsync<Watered>(id)`. Send last in the unit of work, and to more than 5,000 devices in several. Arguments are stored in the clear, so a secret goes into the configuration. A
 question somebody waits for is neither: declare a `[ClientCall]` and call `IDeviceCalls.CallAsync(id, new ReadValve(3))`, which answers

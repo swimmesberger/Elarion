@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using AwesomeAssertions;
+using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Devices;
 using Elarion.Queues;
@@ -161,7 +162,7 @@ public abstract class DeviceOpenWorkContractTests {
         var first = await caller.SendAsync(device.Id, new OpenValve { Percent = 40, Note = "ä" });
         var second = await caller.SendAsync(device.Id, new OpenValve { Percent = 0 });
         var sentAt = caller.Now;
-        (await caller.StateAsync(first)).Should().Be(DeviceCommandState.Waiting);
+        (await caller.StateAsync(first)).Should().Be(ClientCommandState.Waiting);
 
         var run = (await caller.TakeAsync(device.Id)).Command!;
         run.Id.Should().Be(first);
@@ -174,26 +175,26 @@ public abstract class DeviceOpenWorkContractTests {
         (await caller.Commands.GetResultAsync<ValveOpened>(first, Ct)).Error.Code.Should().Be(DeviceErrorCodes.CommandOpen);
 
         caller.Time.Advance(TimeSpan.FromMinutes(1));
-        await caller.ReportAsync(device.Id, Outcome(first, DeviceCommandState.Running));
+        await caller.ReportAsync(device.Id, Outcome(first, ClientCommandState.Running));
         var running = (await caller.Commands.FindAsync(first, Ct))!;
-        running.State.Should().Be(DeviceCommandState.Running);
+        running.State.Should().Be(ClientCommandState.Running);
         running.SentAt.Should().Be(sentAt);
         running.ExpiresAt.Should().Be(caller.Now + TimeSpan.FromMinutes(10));
         caller.Time.Advance(TimeSpan.FromMinutes(5));
-        await caller.ReportAsync(device.Id, Outcome(first, DeviceCommandState.Running));
+        await caller.ReportAsync(device.Id, Outcome(first, ClientCommandState.Running));
         (await caller.Commands.FindAsync(first, Ct))!.ExpiresAt.Should().Be(running.ExpiresAt, "it is given its time once");
 
-        await caller.ReportAsync(device.Id, Outcome(first, DeviceCommandState.Succeeded, """{"percent":39}"""));
+        await caller.ReportAsync(device.Id, Outcome(first, ClientCommandState.Succeeded, """{"percent":39}"""));
         var ended = (await caller.Commands.FindAsync(first, Ct))!;
-        ended.State.Should().Be(DeviceCommandState.Succeeded);
+        ended.State.Should().Be(ClientCommandState.Succeeded);
         ended.EndedAt.Should().Be(caller.Now);
         (await caller.Commands.GetResultAsync<ValveOpened>(first, Ct)).Value.Percent.Should().Be(39);
-        await caller.ReportAsync(device.Id, Outcome(first, DeviceCommandState.Failed, error: "late"));
-        (await caller.StateAsync(first)).Should().Be(DeviceCommandState.Succeeded, "it has ended");
+        await caller.ReportAsync(device.Id, Outcome(first, ClientCommandState.Failed, error: "late"));
+        (await caller.StateAsync(first)).Should().Be(ClientCommandState.Succeeded, "it has ended");
 
         // The second one waited longer than it may.
         (await caller.TakeAsync(device.Id)).Command.Should().BeNull();
-        (await caller.StateAsync(second)).Should().Be(DeviceCommandState.Expired);
+        (await caller.StateAsync(second)).Should().Be(ClientCommandState.Expired);
         (await caller.Commands.GetResultAsync<ValveOpened>(second, Ct)).IsSuccess.Should().BeFalse();
         (await caller.Commands.GetResultAsync<ValveOpened>(Guid.CreateVersion7(), Ct)).Error.Code
             .Should().Be(DeviceErrorCodes.CommandNotFound);
@@ -214,7 +215,7 @@ public abstract class DeviceOpenWorkContractTests {
         foreach (var expires in new[] { TimeSpan.FromMilliseconds(999), TimeSpan.FromDays(30.1) })
             await FluentActions.Awaiting(() => caller.SendAsync(device.Id, new Blink(), expires))
                 .Should().ThrowAsync<ArgumentOutOfRangeException>();
-        for (var index = 0; index < DeviceCommandLimits.MaxOpen; index++)
+        for (var index = 0; index < ClientCommandLimits.MaxOpen; index++)
             await caller.SendAsync(device.Id, new OpenValve { Percent = index });
 
         (await CodeAsync(device.Id)).Should().Be(DeviceErrorCodes.CommandsFull);
@@ -230,12 +231,12 @@ public abstract class DeviceOpenWorkContractTests {
     public async Task FR012_ACommandInItsLastSecond_IsNotSent() {
         await using var caller = await CallerAsync();
         var device = await caller.ConfiguredAsync();
-        var late = await caller.SendAsync(device.Id, new OpenValve { Percent = 1 }, DeviceCommandLimits.ShortestExpiry);
-        caller.Time.Advance(DeviceCommandLimits.ShortestExpiry - TimeSpan.FromMilliseconds(900));
+        var late = await caller.SendAsync(device.Id, new OpenValve { Percent = 1 }, ClientCommandLimits.ShortestExpiry);
+        caller.Time.Advance(ClientCommandLimits.ShortestExpiry - TimeSpan.FromMilliseconds(900));
 
         (await caller.TakeAsync(device.Id)).Command.Should().BeNull();
 
-        (await caller.StateAsync(late)).Should().Be(DeviceCommandState.Expired);
+        (await caller.StateAsync(late)).Should().Be(ClientCommandState.Expired);
     }
 
     [Fact]
@@ -247,11 +248,11 @@ public abstract class DeviceOpenWorkContractTests {
 
         caller.Time.Advance(TimeSpan.FromSeconds(35));
         (await caller.TakeAsync(device.Id)).Command.Should().BeNull();
-        (await caller.StateAsync(command)).Should().Be(DeviceCommandState.Sent);
-        await caller.ReportAsync(device.Id, Outcome(command, DeviceCommandState.Failed, error: "stuck"));
+        (await caller.StateAsync(command)).Should().Be(ClientCommandState.Sent);
+        await caller.ReportAsync(device.Id, Outcome(command, ClientCommandState.Failed, error: "stuck"));
 
         var ended = (await caller.Commands.FindAsync(command, Ct))!;
-        ended.State.Should().Be(DeviceCommandState.Failed);
+        ended.State.Should().Be(ClientCommandState.Failed);
         ended.Error.Should().Be("stuck");
     }
 
@@ -266,10 +267,10 @@ public abstract class DeviceOpenWorkContractTests {
 
         var newest = await caller.SendAsync(device.Id, new Blink());
 
-        (await caller.StateAsync(sent)).Should().Be(DeviceCommandState.Sent);
-        (await caller.StateAsync(waiting)).Should().Be(DeviceCommandState.Cancelled);
-        (await caller.StateAsync(otherName)).Should().Be(DeviceCommandState.Waiting);
-        (await caller.StateAsync(newest)).Should().Be(DeviceCommandState.Waiting);
+        (await caller.StateAsync(sent)).Should().Be(ClientCommandState.Sent);
+        (await caller.StateAsync(waiting)).Should().Be(ClientCommandState.Cancelled);
+        (await caller.StateAsync(otherName)).Should().Be(ClientCommandState.Waiting);
+        (await caller.StateAsync(newest)).Should().Be(ClientCommandState.Waiting);
     }
 
     [Fact]
@@ -277,11 +278,11 @@ public abstract class DeviceOpenWorkContractTests {
         await using var caller = await CallerAsync();
         var device = await caller.ConfiguredAsync();
         var waiting = await caller.SendAsync(device.Id, new Blink());
-        for (var index = 1; index < DeviceCommandLimits.MaxOpen; index++) await caller.SendAsync(device.Id, new OpenValve());
+        for (var index = 1; index < ClientCommandLimits.MaxOpen; index++) await caller.SendAsync(device.Id, new OpenValve());
 
         var newest = await caller.SendAsync(device.Id, new Blink());
 
-        (await caller.StateAsync(waiting)).Should().Be(DeviceCommandState.Cancelled);
+        (await caller.StateAsync(waiting)).Should().Be(ClientCommandState.Cancelled);
         await caller.Commands.CancelAsync(newest, Ct);
         await caller.SendAsync(device.Id, new OpenValve());
         (await caller.Commands.SendAsync(device.Id, new Blink(), cancellationToken: Ct)).Error.Code
@@ -296,7 +297,7 @@ public abstract class DeviceOpenWorkContractTests {
         await caller.TakeAsync(device.Id);
         var waiting = await caller.SendAsync(device.Id, new OpenValve());
 
-        (await caller.Commands.CancelAsync(waiting, Ct)).Value.State.Should().Be(DeviceCommandState.Cancelled);
+        (await caller.Commands.CancelAsync(waiting, Ct)).Value.State.Should().Be(ClientCommandState.Cancelled);
         (await caller.Commands.CancelAsync(sent, Ct)).Error.Code.Should().Be(DeviceErrorCodes.CommandSent);
         (await caller.Commands.CancelAsync(Guid.CreateVersion7(), Ct)).Error.Code
             .Should().Be(DeviceErrorCodes.CommandNotFound);
@@ -309,21 +310,21 @@ public abstract class DeviceOpenWorkContractTests {
         var neighbour = await caller.ConfiguredAsync();
         var command = await caller.SendAsync(device.Id, new OpenValve());
 
-        await caller.ReportAsync(neighbour.Id, Outcome(command, DeviceCommandState.Running));
-        await caller.ReportAsync(neighbour.Id, Outcome(command, DeviceCommandState.Succeeded));
-        await caller.ReportAsync(device.Id, Outcome(Guid.CreateVersion7(), DeviceCommandState.Failed));
-        (await caller.StateAsync(command)).Should().Be(DeviceCommandState.Waiting);
+        await caller.ReportAsync(neighbour.Id, Outcome(command, ClientCommandState.Running));
+        await caller.ReportAsync(neighbour.Id, Outcome(command, ClientCommandState.Succeeded));
+        await caller.ReportAsync(device.Id, Outcome(Guid.CreateVersion7(), ClientCommandState.Failed));
+        (await caller.StateAsync(command)).Should().Be(ClientCommandState.Waiting);
 
         DeviceReport[] refused = [
-            Outcome(command, DeviceCommandState.Waiting), Outcome(command, DeviceCommandState.Cancelled),
-            Outcome(command, DeviceCommandState.Failed, error: new string('x', 501)),
-            Outcome(command, DeviceCommandState.Succeeded, $"\"{new string('x', 16 * 1024)}\""),
+            Outcome(command, ClientCommandState.Waiting), Outcome(command, ClientCommandState.Cancelled),
+            Outcome(command, ClientCommandState.Failed, error: new string('x', 501)),
+            Outcome(command, ClientCommandState.Succeeded, $"\"{new string('x', 16 * 1024)}\""),
             new() { Configuration = new() { Applied = -1 } }, new() { Configuration = new() { Failed = 0 } },
             new() { Configuration = new() { Failed = 1, Error = new string('x', 501) } }
         ];
         foreach (var report in refused)
             (await caller.Devices.ReportAsync(device.Id, report, Ct)).Error.Code.Should().Be(DeviceErrorCodes.ReportInvalid);
-        (await caller.StateAsync(command)).Should().Be(DeviceCommandState.Waiting);
+        (await caller.StateAsync(command)).Should().Be(ClientCommandState.Waiting);
     }
 
     [Fact]
@@ -336,7 +337,7 @@ public abstract class DeviceOpenWorkContractTests {
         var pages = new List<IReadOnlyList<Guid>>();
         long? before = null;
         do {
-            var page = await caller.Commands.ListAsync(device.Id, new DeviceCommandQuery { Limit = 2, Before = before }, Ct);
+            var page = await caller.Commands.ListAsync(device.Id, new ClientCommandQuery { Limit = 2, Before = before }, Ct);
             pages.Add([.. page.Items.Select(static command => command.Id)]);
             before = page.Next;
         } while (before is not null);
@@ -363,7 +364,7 @@ public abstract class DeviceOpenWorkContractTests {
         (await other.Configurations.ChangedAsync(device.Id, Ct)).Error.Code.Should().Be(DeviceErrorCodes.NotFound);
         (await other.Devices.TakeOpenWorkAsync(device.Id, cancellationToken: Ct)).Error.Code
             .Should().Be(DeviceErrorCodes.NotFound);
-        (await acme.StateAsync(command)).Should().Be(DeviceCommandState.Waiting);
+        (await acme.StateAsync(command)).Should().Be(ClientCommandState.Waiting);
     }
 
     [Fact]
@@ -388,11 +389,11 @@ public abstract class DeviceOpenWorkContractTests {
         caller.Time.Advance(TimeSpan.FromSeconds(30));
         await node.RoundAsync();
         // The clock starts a round of the node's own as well. This one passes over the rows that one is ending.
-        await Eventually(async () => await caller.StateAsync(waiting) == DeviceCommandState.Expired);
-        (await caller.StateAsync(sent)).Should().Be(DeviceCommandState.Sent, "its outcome may be on its way");
+        await Eventually(async () => await caller.StateAsync(waiting) == ClientCommandState.Expired);
+        (await caller.StateAsync(sent)).Should().Be(ClientCommandState.Sent, "its outcome may be on its way");
         caller.Time.Advance(TimeSpan.FromSeconds(30));
         await node.RoundAsync();
-        await Eventually(async () => await caller.StateAsync(sent) == DeviceCommandState.Expired);
+        await Eventually(async () => await caller.StateAsync(sent) == ClientCommandState.Expired);
 
         caller.Time.Advance(caller.Services.GetRequiredService<DeviceOptions>().HistoryRetention + TimeSpan.FromHours(1));
         await node.RoundAsync();
@@ -416,7 +417,7 @@ public abstract class DeviceOpenWorkContractTests {
 
         var second = await caller.SendAsync(device.Id, new OpenValve { Percent = 2 });
         await caller.ReportAsync(device.Id, new DeviceReport {
-            Link = link.Number, Configuration = new() { Applied = 1 }, Command = new() { Id = first, State = DeviceCommandState.Succeeded }
+            Link = link.Number, Configuration = new() { Applied = 1 }, Command = new() { Id = first, State = ClientCommandState.Succeeded }
         });
         await Eventually(() => target.Commands.SequenceEqual([first, second]));
         await caller.Configurations.ChangedAsync(device.Id, Ct);
@@ -448,11 +449,11 @@ public abstract class DeviceOpenWorkContractTests {
         await Eventually(() => older.Replaced && newer.Commands.SequenceEqual([command]));
         newer.Versions.Should().BeEmpty("it has version 1");
         (await caller.Devices.ReportAsync(device.Id,
-                Outcome(command, DeviceCommandState.Failed) with { Link = first.Number, SoftwareVersion = "old" }, Ct))
+                Outcome(command, ClientCommandState.Failed) with { Link = first.Number, SoftwareVersion = "old" }, Ct))
             .Error.Code.Should().Be(DeviceErrorCodes.LinkReplaced);
-        (await caller.StateAsync(command)).Should().Be(DeviceCommandState.Sent);
+        (await caller.StateAsync(command)).Should().Be(ClientCommandState.Sent);
         (await caller.Devices.FindAsync(device.Id, Ct))!.SoftwareVersion.Should().BeNull();
-        await caller.ReportAsync(device.Id, Outcome(command, DeviceCommandState.Failed) with { Link = second.Number });
+        await caller.ReportAsync(device.Id, Outcome(command, ClientCommandState.Failed) with { Link = second.Number });
     }
 
     [Fact]
@@ -478,9 +479,9 @@ public abstract class DeviceOpenWorkContractTests {
         });
     }
 
-    internal static DeviceReport Outcome(Guid id, DeviceCommandState state, string? result = null, string? error = null) {
+    internal static DeviceReport Outcome(Guid id, ClientCommandState state, string? result = null, string? error = null) {
         return new DeviceReport {
-            Command = new DeviceCommandReport {
+            Command = new ClientCommandReport {
                 Id = id, State = state, Result = result is null ? null : JsonElement.Parse(result), Error = error
             }
         };
@@ -532,7 +533,7 @@ internal static class DeviceOpenWorkCalls {
                 TestContext.Current.CancellationToken)).Value;
         }
 
-        public async Task<DeviceCommandState> StateAsync(Guid command) {
+        public async Task<ClientCommandState> StateAsync(Guid command) {
             return (await caller.Commands.FindAsync(command, TestContext.Current.CancellationToken))!.State;
         }
     }

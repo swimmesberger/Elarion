@@ -39,6 +39,8 @@ internal static class DeviceRegistration {
         services.RemoveAll<IDeviceCredentialStore>();
         services.RemoveAll<IDevicePresenceStore>();
         services.RemoveAll<IDeviceOpenWorkStore>();
+        // It holds a ledger in memory, which a store on PostgreSQL replaces.
+        services.RemoveAll<InMemoryDeviceOpenWorkStore>();
         services.RemoveAll<IDeviceLinkStore>();
         services.RemoveAll<IDeviceConfigurations>();
         services.AddScoped<IDeviceConfigurations, DeviceConfigurationService>();
@@ -50,6 +52,7 @@ internal static class DeviceRegistration {
         services.AddScoped<IDeviceCalls, DeviceCallService>();
         services.TryAddScoped<DeviceOpenWorkReader>();
         AddDeclarations(services);
+        services.TryAddSingleton<DeviceCommandLayer>();
         services.TryAddSingleton<DeviceLinkWakes>();
         services.TryAddSingleton<DeviceLinks>();
         services.TryAddSingleton<IDeviceLinks>(static provider => provider.GetRequiredService<DeviceLinks>());
