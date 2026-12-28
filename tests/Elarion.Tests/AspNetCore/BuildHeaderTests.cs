@@ -8,6 +8,7 @@ using Elarion.Abstractions.Identity;
 using Elarion.Hosting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Xunit;
@@ -37,6 +38,17 @@ public sealed class BuildHeaderTests {
         using var response = await SendAsync(host, method, url, contentType);
 
         response.StatusCode.Should().Be(status);
+        BuildOf(response).Should().Be("build-1");
+    }
+
+    // FR-008: the host answers the failure itself, and its exception handler clears the headers of the answer it replaces.
+    [Fact]
+    public async Task Spec0162_AFailureLeftToTheHost_NamesTheBuild() {
+        await using var host = await StartAsync(leaveToHost: true);
+
+        using var response = await SendAsync(host, "POST", "/rpc/things.break");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         BuildOf(response).Should().Be("build-1");
     }
 
@@ -107,7 +119,8 @@ public sealed class BuildHeaderTests {
         return await client.SendAsync(request, Ct);
     }
 
-    private static async Task<WebApplication> StartAsync(string? build = "build-1", bool requireAuthorization = false) {
+    private static async Task<WebApplication> StartAsync(
+        string? build = "build-1", bool requireAuthorization = false, bool leaveToHost = false) {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
@@ -120,6 +133,8 @@ public sealed class BuildHeaderTests {
                 static (_, _, _) => ValueTask.FromResult(Result<ResultUnit>.Success(default)), OperationTransports.Rpc)
             .MapDelegate<ThingCommand, Thing>("things.forbidden",
                 static (_, _, _) => ValueTask.FromResult<Result<Thing>>(AppError.Forbidden("Not you.")), OperationTransports.Rpc)
+            .MapDelegate<ThingCommand, Thing>("things.break",
+                static (_, _, _) => throw new InvalidOperationException("broken"), OperationTransports.Rpc)
             .Freeze());
         builder.Services.AddElarionOperations();
         builder.Services.AddElarionClientEvents(static events => events.AddTopic<ThingChanged>("test.thingChanged"));
@@ -127,7 +142,14 @@ public sealed class BuildHeaderTests {
         builder.Services.AddAuthentication().AddBearerToken();
         builder.Services.AddAuthorization();
 
+        if (leaveToHost) builder.Services.ConfigureElarionUnexpectedErrors(static o => o.LeaveToHost = static _ => true);
+
         var app = builder.Build();
+        if (leaveToHost)
+            app.UseExceptionHandler(static handler => handler.Run(static context => {
+                context.Response.StatusCode = StatusCodes.Status409Conflict;
+                return Task.CompletedTask;
+            }));
         app.UseAuthentication();
         app.UseElarion();
         app.UseAuthorization();

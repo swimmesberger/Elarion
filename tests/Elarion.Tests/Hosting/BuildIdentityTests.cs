@@ -2,9 +2,12 @@ using System.Reflection;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Agents;
 using Elarion.Blobs;
 using Elarion.Devices;
 using Elarion.Hosting;
+using Elarion.JsonRpc;
+using Elarion.Schema;
 using Elarion.Tests.Workflows;
 using Elarion.WebPush;
 using Elarion.Workflows;
@@ -56,6 +59,20 @@ public sealed class BuildIdentityTests {
         answerChanged.Value.Should().NotBe(before.Value).And.NotBe(handlerChanged.Value);
         BuildIdentity.Of(provider).Value.Should().Be(BuildIdentity.Of(assemblies).Value, "by default each assembly counts by its id");
         before.Value.Should().MatchRegex("^[0-9a-f]{32}$");
+    }
+
+    // An enum in a library of its own is a contract as soon as a request has a member of it, and no registration names that library.
+    [Fact]
+    public void Spec0162_FR009_TheBuild_CountsWhatItsAssembliesReference_DirectlyOrNot() {
+        var agents = typeof(AgentToolCatalog).Assembly;
+        var protocol = typeof(JsonRpcDispatcher).Assembly;
+        var schema = typeof(OperationSchemaExporter).Assembly;
+        agents.GetReferencedAssemblies().Should().NotContain(name => name.Name == schema.GetName().Name, "only the protocol uses it");
+        HashSet<Assembly> assemblies = [agents];
+
+        BuildIdentity.AddReferenced(assemblies);
+
+        assemblies.Should().Contain([agents, protocol, schema]);
     }
 
     // The registrations of a node whose module registered one handler, as its generated registration does.

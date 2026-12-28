@@ -19,6 +19,11 @@
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
   </ItemGroup>
 
+  <!-- The header that names the build, written by each package whose answers name it. -->
+  <ItemGroup>
+    <Compile Include="..\Shared\BuildHeader\**\*.cs" LinkBase="BuildHeader"/>
+  </ItemGroup>
+
   <!-- The build file that copies a packaged module's UI package into the web application and keeps it out of the host's
        static web assets (ADR-0215). -->
   <ItemGroup>

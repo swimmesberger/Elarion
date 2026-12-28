@@ -5,6 +5,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Serialization;
+using Elarion.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -103,6 +104,11 @@ internal sealed class OperationEndpoint {
                                               context, exception, UnexpectedErrorTransports.Rpc)) {
             await ElarionHttpResults.ToUnexpectedProblem(context, exception, _route.Name, UnexpectedErrorTransports.Rpc)
                 .ExecuteAsync(context).ConfigureAwait(false);
+        }
+        catch when (!context.Response.HasStarted) {
+            // Left to the host, whose exception handler clears the header written above.
+            BuildHeader.WriteAtStart(context);
+            throw;
         }
     }
 

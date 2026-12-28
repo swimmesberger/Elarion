@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -15,18 +16,18 @@ namespace Elarion.Hosting;
 /// <remarks>
 /// <para>
 /// The identity is a hash of the module version ids of the assemblies the application's code lives in: the entry assembly,
-/// every composed request handler with its request and response types, and what packages add as
-/// <see cref="BuildIdentityTypes"/>. A generic type counts with its type arguments, so the answer <c>T</c> of a
-/// <c>Result&lt;List&lt;T&gt;&gt;</c> counts. The handlers are those the generated registrations hold as
+/// every composed request handler with its request and response types, what packages add as
+/// <see cref="BuildIdentityTypes"/>, and every assembly these reference, directly or not. A generic type counts with its
+/// type arguments, so the answer <c>T</c> of a <c>Result&lt;List&lt;T&gt;&gt;</c> counts. The handlers are those the generated registrations hold as
 /// <see cref="HandlerMetadata"/>, keyed by request type; nothing is scanned. Assemblies of the runtime (<c>System</c>,
 /// <c>System.*</c>, <c>Microsoft.*</c>, <c>mscorlib</c>, <c>netstandard</c>) are left out: they change with a runtime
 /// update, not with the application's code.
 /// </para>
 /// <para>
 /// A deterministic build gives an assembly the same version id for the same source, so two nodes of one build agree, and a
-/// change to any of these assemblies gives a new identity. A change to an assembly none of them is, such as a helper
-/// library a handler calls, is not seen as a new build. Where the runtime cannot give a module version id, the assembly's
-/// full name and informational version stand in for it.
+/// change to any of these assemblies gives a new identity, also one to a library that holds the type of a member or a helper
+/// a handler calls. Native AOT does not know what an assembly references, so there only the ones named first count. Where the
+/// runtime cannot give a module version id, the assembly's full name and informational version stand in for it.
 /// </para>
 /// </remarks>
 public sealed class BuildIdentity {
@@ -80,7 +81,38 @@ public sealed class BuildIdentity {
             foreach (var type in added.Types)
                 Add(assemblies, type);
 
-        return [.. assemblies.Where(static a => !IsRuntime(a)).OrderBy(static a => a.FullName, StringComparer.Ordinal)];
+        AddReferenced(assemblies);
+        return [.. assemblies.Where(static a => !IsRuntime(a.GetName())).OrderBy(static a => a.FullName, StringComparer.Ordinal)];
+    }
+
+    // An enum or a record a contract only has as the type of a member is in the assembly of neither the handler nor its request.
+    [UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "A reference that was trimmed away is so on every node of the build, and what it held is not in the application.")]
+    internal static void AddReferenced(HashSet<Assembly> assemblies) {
+        var open = new Queue<Assembly>(assemblies);
+        while (open.TryDequeue(out var assembly)) {
+            if (IsRuntime(assembly.GetName())) continue;
+
+            AssemblyName[] references;
+            try {
+                references = assembly.GetReferencedAssemblies();
+            }
+            catch (NotSupportedException) {
+                return;
+            }
+
+            foreach (var reference in references) {
+                if (IsRuntime(reference)) continue;
+
+                try {
+                    var referenced = Assembly.Load(reference);
+                    if (assemblies.Add(referenced)) open.Enqueue(referenced);
+                }
+                catch (Exception ex) when (ex is IOException or BadImageFormatException) {
+                    // It is not deployed, on no node: nothing the application runs needs it.
+                }
+            }
+        }
     }
 
     private static void Add(HashSet<Assembly> assemblies, Type type) {
@@ -91,8 +123,8 @@ public sealed class BuildIdentity {
         foreach (var argument in type.GenericTypeArguments) Add(assemblies, argument);
     }
 
-    private static bool IsRuntime(Assembly assembly) {
-        var name = assembly.GetName().Name ?? "";
+    private static bool IsRuntime(AssemblyName assembly) {
+        var name = assembly.Name ?? "";
         return name is "System" or "mscorlib" or "netstandard"
                || name.StartsWith("System.", StringComparison.Ordinal)
                || name.StartsWith("Microsoft.", StringComparison.Ordinal);

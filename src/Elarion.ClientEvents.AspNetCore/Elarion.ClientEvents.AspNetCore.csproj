@@ -15,4 +15,9 @@
     <ProjectReference Include="..\Elarion.ClientEvents\Elarion.ClientEvents.csproj"/>
   </ItemGroup>
 
+  <!-- The header that names the build, written by each package whose answers name it. -->
+  <ItemGroup>
+    <Compile Include="..\Shared\BuildHeader\**\*.cs" LinkBase="BuildHeader"/>
+  </ItemGroup>
+
 </Project>

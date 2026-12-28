@@ -77,14 +77,13 @@ public static class ClientEventEndpointsExtensions {
         // `subscriptions` query parameter) exactly as the typed signature did.
         return endpoints.MapGet(pattern, (RequestDelegate)HandleRequestAsync)
             .WithMetadata(((Func<HttpContext, string?, CancellationToken, Task<IResult>>)ApiShape).Method,
-                endpoints.ServiceProvider.GetService<BuildIdentity>() ?? BuildIdentity.Of(endpoints.ServiceProvider));
+                BuildHeader.Of(endpoints.ServiceProvider));
     }
 
     private static async Task HandleRequestAsync(HttpContext context) {
         // A page that only listens hears of a deployment when its stream connects again (spec 0162). UseElarion() writes it
         // too, for the refusals of the middleware before this endpoint.
-        if (context.GetEndpoint()?.Metadata.GetMetadata<BuildIdentity>() is { } build)
-            context.Response.Headers[BuildIdentity.HttpHeader] = build.Value;
+        BuildHeader.WriteAtStart(context);
 
         // Replicates the optional [FromQuery]-style binding the typed signature had: absent → null,
         // repeated values → comma-joined.

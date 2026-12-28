@@ -1,3 +1,4 @@
+using Elarion.Hosting;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Elarion.Abstractions;
