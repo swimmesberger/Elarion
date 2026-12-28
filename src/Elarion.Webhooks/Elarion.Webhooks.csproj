@@ -40,6 +40,8 @@
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
     <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
     <Compile Include="..\Shared\CommitNotice\**\*.cs" LinkBase="CommitNotice"/>
+    <!-- The signature that Elarion.WebhookReceivers.AspNetCore checks. -->
+    <Compile Include="..\Shared\WebhookSignatures\**\*.cs" LinkBase="WebhookSignatures"/>
   </ItemGroup>
 
   <ItemGroup>

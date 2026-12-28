@@ -1,13 +1,11 @@
-using System.Globalization;
 using System.Security.Cryptography;
-using System.Text;
 using Elarion.Abstractions.Protection;
+using Elarion.WebhookSignatures;
 
 namespace Elarion.Webhooks;
 
 /// <summary>The secret of an endpoint and the signature it makes, after version 1 of Standard Webhooks.</summary>
 internal static class WebhookSecrets {
-    private const string Prefix = "whsec_";
     private const int Length = 32;
 
     /// <summary>How long the secret before a change signs as well.</summary>
@@ -19,7 +17,7 @@ internal static class WebhookSecrets {
     }
 
     public static string Create() {
-        return Prefix + Convert.ToBase64String(RandomNumberGenerator.GetBytes(Length));
+        return StandardWebhooks.SecretPrefix + Convert.ToBase64String(RandomNumberGenerator.GetBytes(Length));
     }
 
     /// <summary>The headers of one attempt. The id is that of the event, the same in every attempt; the time is that of the attempt.</summary>
@@ -28,15 +26,7 @@ internal static class WebhookSecrets {
     /// <param name="body">The bytes that are sent.</param>
     /// <param name="secrets">The secrets that sign, the newest first.</param>
     public static KeyValuePair<string, string>[] Headers(Guid eventId, DateTimeOffset at, ReadOnlySpan<byte> body, IEnumerable<string> secrets) {
-        var id = eventId.ToString("D");
-        var time = at.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
-        byte[] signed = [.. Encoding.UTF8.GetBytes($"{id}.{time}."), .. body];
-        return [
-            new KeyValuePair<string, string>("webhook-id", id),
-            new KeyValuePair<string, string>("webhook-timestamp", time),
-            new KeyValuePair<string, string>("webhook-signature",
-                string.Join(' ', secrets.Select(secret => "v1," + Convert.ToBase64String(HMACSHA256.HashData(KeyOf(secret), signed)))))
-        ];
+        return StandardWebhooks.Sign(eventId.ToString("D"), at, body, secrets.Select(KeyOf));
     }
 
     /// <summary>The secrets that sign now, the newest first.</summary>
@@ -48,6 +38,6 @@ internal static class WebhookSecrets {
     }
 
     private static byte[] KeyOf(string secret) {
-        return Convert.FromBase64String(secret[Prefix.Length..]);
+        return StandardWebhooks.KeyOf(secret) ?? throw new FormatException("The stored secret of a webhook endpoint cannot be read.");
     }
 }
