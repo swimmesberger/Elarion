@@ -3226,6 +3226,11 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A node that cannot renew its lease stops its runs before another node may take them over** (`Elarion.Queues`,
+  `Elarion.Journals`, on PostgreSQL). It cancelled the tokens of its running handlers at the moment its lease ended, which is
+  when another node may start the same work, so a handler without a transaction could still run for a moment beside its
+  second run. It now cancels them when nine tenths of the lease are over: after 27 of the 30 seconds of
+  `Elarion:Queues:LeaseDuration` and `Elarion:Journals:LeaseDuration`. Nothing changes in application code.
 - **`RunEachInTransactionAsync` no longer commits what a failed item left in another context**
   (`Elarion.EntityFrameworkCore.UnitOfWork`). It cleared only the change tracker of the context it was called on, while the
   commit saves every context on the session, so an unsaved change of a failed item in a second context was stored with the

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.MultiTenancy;
@@ -6,6 +7,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Sql;
 using Elarion.Sql.Sqlite;
+using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Elarion.Tests.Migrations;
 using Elarion.Tests.SqlTenancy;
@@ -182,6 +184,39 @@ public sealed class JournalNodeTests(JournalFixture fixture) : IClassFixture<Jou
         Assert.Equal((5, 5), (await first.Host.CountBusinessRowsAsync("order-state"), await first.Host.CountBusinessRowsAsync("order-paid")));
         // Alone at first, because the dead worker's call may have been the reason.
         Assert.Single(second.Script.Calls.First(static call => call.Consumer == "order-state").Numbers);
+    }
+
+    [Fact]
+    public async Task Spec0113_FR012_ANodeThatCannotRenew_StopsItsCallsBeforeAnotherMayTakeThemOver() {
+        await using var node = await fixture.StartAsync(start: false);
+        node.Options.LeaseDuration = TimeSpan.FromSeconds(2);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        node.Script.Behavior = async call => {
+            if (call.Consumer != "order-state" || stopped.Task.IsCompleted) return Result.Success();
+
+            started.TrySetResult();
+            try {
+                await Task.Delay(Timeout.Infinite, call.Token);
+            }
+            catch (OperationCanceledException) {
+                stopped.TrySetResult(Stopwatch.GetTimestamp());
+                throw;
+            }
+
+            return Result.Success();
+        };
+        await node.StartAsync();
+        await node.AppendAsync(new OrderPaid("a", 1));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var worker = await node.ValueAsync<Guid>(new SqlStatement($"SELECT id FROM elarion_journal_workers"));
+
+        await using (var scope = node.Host.CreateScope())
+            await PostgreSqlLeases.AssertRunStopsWithinTheLeaseAsync(scope, SqlStatement.Verbatim("elarion_journal_workers"), worker, stopped.Task, Ct);
+
+        // The node starts anew and reads the entry again.
+        await node.DoneAsync("order-state");
+        Assert.Equal([1, 1], node.Got("order-state"));
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
@@ -239,13 +240,13 @@ public abstract class JobLeaseTests(IJobStoreFixture fixture) : JobStoreTestBase
             "On SQLite a renewal that waits is a busy database, which is no failure (FR-036); PostgreSQL shows the hang.");
         var host = await RunningHostAsync();
         var tag = Tag();
-        var cancelled = new TaskCompletionSource<DateTimeOffset>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
         Script.On(tag, async call => {
             try {
                 await Task.Delay(Timeout.Infinite, call.Token);
             }
             catch (OperationCanceledException) {
-                cancelled.TrySetResult(DateTimeOffset.UtcNow);
+                cancelled.TrySetResult(Stopwatch.GetTimestamp());
                 throw;
             }
 
@@ -255,16 +256,9 @@ public abstract class JobLeaseTests(IJobStoreFixture fixture) : JobStoreTestBase
         await host.WaitForStateAsync(job.Id, JobState.Running);
         var worker = host.Worker.WorkerIds[""];
 
-        // Another transaction locks the worker's row: every renewal and claim of the worker hangs.
-        await using var scope = host.CreateScope();
-        await using var tx = await scope.Get<ISqlDatabase>().BeginTransactionAsync(Ct);
-        await tx.ExecuteAsync($"SELECT id FROM elarion_queue_workers WHERE id = {worker} FOR UPDATE", Ct);
-        var locked = DateTimeOffset.UtcNow;
-
-        var at = await cancelled.Task.WaitAsync(Wait.Default, Ct);
-        // Before the lease runs out, which is the earliest another worker may take the job.
-        (at - locked).Should().BeLessThan(Lease);
-        await tx.CommitAsync(Ct);
+        // Every renewal and claim of the worker hangs meanwhile.
+        await using (var scope = host.CreateScope())
+            await PostgreSqlLeases.AssertRunStopsWithinTheLeaseAsync(scope, SqlStatement.Verbatim("elarion_queue_workers"), worker, cancelled.Task, Ct);
 
         // The run that let go writes the job back as lost; it runs again.
         var again = await host.WaitForAsync(job.Id, info => info.Attempts >= 2);

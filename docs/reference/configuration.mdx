@@ -68,7 +68,7 @@ is read once, when the host starts.
 | `Elarion:Queues:MaxConcurrency` | `10` | How many calls of handlers run at once on this node, across its queues. A batch is one call. The deliveries of integration events, the queue `events`, are not among them: they have places of their own. |
 | `Elarion:Queues:PollingInterval` | `00:00:01` | How often an idle node looks for due messages nobody told it of. |
 | `Elarion:Queues:WakeOtherNodes` | `true` | PostgreSQL only. Whether a node that cannot start a message at once wakes the workers of the others. |
-| `Elarion:Queues:LeaseDuration` | `00:00:30` | How long the messages of a node that stopped renewing its lease stay with it. |
+| `Elarion:Queues:LeaseDuration` | `00:00:30` | How long the messages of a node that stopped renewing its lease stay with it. On PostgreSQL its running calls are cancelled after nine tenths of it. |
 | `Elarion:Queues:ShutdownGrace` | `00:00:10` | How long a stopping node lets its running handlers go on before it cancels them. |
 | `Elarion:Queues:ByName:{queue}:PerNode` | none | How many calls of the queue one node runs at once. `0` keeps the node out of the queue. The queue `events`, in which the [deliveries of integration events](/docs/capabilities/events/backends#places-of-their-own) wait, has `10` unless set. |
 | `Elarion:Queues:ByName:{queue}:AcrossNodes` | none | How many calls of the queue run at once across all nodes. |
@@ -90,7 +90,7 @@ host starts.
 | `Elarion:Journals:MaxConcurrency` | `10` | How many calls of consumers run at once on this node. A batch is one call. |
 | `Elarion:Journals:PollingInterval` | `00:00:01` | How often an idle node looks for entries nobody told it of. |
 | `Elarion:Journals:WakeOtherNodes` | `true` | PostgreSQL only. Whether an append wakes the workers of the other nodes. |
-| `Elarion:Journals:LeaseDuration` | `00:00:30` | How long the consumers of a node that stopped renewing its lease stay with it. |
+| `Elarion:Journals:LeaseDuration` | `00:00:30` | How long the consumers of a node that stopped renewing its lease stay with it. On PostgreSQL its running calls are cancelled after nine tenths of it. |
 | `Elarion:Journals:ShutdownGrace` | `00:00:10` | How long a stopping node lets its running handlers go on before it cancels them. |
 | `Elarion:Journals:ByName:{journal}:KeepDays` | the `KeepDays` of its `[Journal]` | How many days the journal's entries are kept. |
 

@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **Update**: a worker on PostgreSQL stops its runs at nine tenths of its lease, before another node may take them over, in [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) and the [plan of spec 0068](../specs/0068-durable-jobs.plan.md)
 * **Update**: [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) says why the nodes of a journal take turns on SQLite as those of a queue do
 * **Update**: [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) says why whatever a queue's worker writes on SQLite renews its lease, and why a node starts nothing while another worker misses its renewals: the renewal alone came too late beside handlers that write one after the other
 * **Update**: the [plan of spec 0141](../specs/0141-open-connections-end-with-the-sign-in.plan.md) has the check of ASP.NET Core Identity in `Elarion.AspNetCore`, because Identity no longer needs EF Core ([ADR-0288](decisions/0288-identity-has-stores-on-the-sql-session.md))
