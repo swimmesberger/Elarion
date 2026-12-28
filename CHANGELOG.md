@@ -46,9 +46,10 @@ minor releases may include breaking changes.
   that routes by name, with the permission of the present name. Documents, tools and the generated client show the present name only. A
   former name that is taken is the error `ELRPC035`, and the metric `elarion.operation.former_name_calls` says when nobody uses it any more.
   See [Renaming an operation](https://elarion.wimmesberger.dev/docs/capabilities/transports/operations#renaming-an-operation).
-- **The operation schema says more** (`Elarion.Schema`, `Elarion.AspNetCore`, ADR-0315): `keyRequired`, the `httpApi` of an endpoint, the
-  `module` and `requires` of a client event, the `packages` the composed modules come in, the size of a whole number as `format`, and
-  `x-elarion-reader-fills` for the members of a request the server fills in. The generated client is the same, but its generator refuses a
+- **The operation schema says more** (`Elarion.Schema`, `Elarion.AspNetCore`, ADR-0315): `keyRequired`, the `httpApi` of an endpoint or an
+  operation, the `module` and `requires` of a client event, the `packages` the composed modules come in, the size of a whole number as
+  `format`, `x-elarion-enum-numbers` for the values of an enum written as a number, and `x-elarion-reader-fills` for the members of a
+  request the server fills in. The generated client is the same, but its generator refuses a
   schema it does not know: update `@swimmesberger/elarion-client-generator` with the server packages. Export the schemas of your UI
   packages again.
 - **What a node of the build before cannot read waits for one that can** (`Elarion.Abstractions`, `Elarion`, `Elarion.Queues`,

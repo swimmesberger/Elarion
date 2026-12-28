@@ -35,6 +35,10 @@ public sealed class ContractRulesTests {
         new("Add a nullable member inside a durable object's state", ".n...", typeof(Nested<Plain>), typeof(Nested<WithNote>)) {
             Sample = new Nested<Plain>(new Plain(1)), Traits = ContractTraits.CannotWait | ContractTraits.ObjectState
         },
+        // Its first level is the state, where an old node keeps the member, and further in it is lost.
+        new("Add a nullable member to a durable object's state that holds itself", ".n...", typeof(Tree), typeof(TreeWithNote)) {
+            Sample = new Tree([new Tree([])]), Traits = ContractTraits.CannotWait | ContractTraits.ObjectState
+        },
         new("Add a nullable member inside a setting", ".....", typeof(Nested<Plain>), typeof(Nested<WithNote>)) {
             Sample = new Nested<Plain>(new Plain(1)), Traits = ContractTraits.CannotWait
         },
@@ -92,6 +96,17 @@ public sealed class ContractRulesTests {
         new("Add a case to a union without a discriminator", "BBBBB", typeof(Value<MailOrCall>), typeof(Value<MailCallOrVisit>)),
         new("Remove a case of a union without a discriminator", "BB.B.", typeof(Value<MailCallOrVisit>), typeof(Value<MailOrCall>)),
         new("Make a member of such a case optional", "BBBBB", typeof(Value<MailOrCall>), typeof(Value<LooseMailOrCall>)),
+        new("Give such a case a member another case has", "BBBBB", typeof(Value<MailOrCall>), typeof(Value<LetterWithNumberOrCall>)),
+        new("Give such a case a member no other case has", ".....", typeof(Value<MailOrCall>), typeof(Value<LetterWithNoteOrCall>)),
+        new("Remove a value of an enum that is written as a number", "BB.B.", typeof(Value<ThreeNumbers>), typeof(Value<TwoNumbers>)) {
+            Sample = new Value<ThreeNumbers>(ThreeNumbers.C)
+        },
+        new("Remove a flag of an enum that is written as a number", "BB.B.", typeof(Value<ThreeFlags>), typeof(Value<TwoFlags>)) {
+            Sample = new Value<ThreeFlags>(ThreeFlags.A | ThreeFlags.C)
+        },
+        new("Remove the name of a combination of flags", ".....", typeof(Value<NamedFlags>), typeof(Value<TwoFlags>)) {
+            Sample = new Value<NamedFlags>(NamedFlags.Both)
+        },
         new("Change a list of numbers to one of texts", "BBBBB", typeof(Value<int[]>), typeof(Value<string[]>)) { Sample = new Value<int[]>([1]) },
         new("Change a dictionary to an object", "BBBBB", typeof(Value<Dictionary<string, int>>), typeof(Value<Plain>)),
         new("Change a recursive type below the first level", "BB.B.", typeof(Tree), typeof(TreeWithName))
@@ -241,6 +256,27 @@ public sealed class ContractRulesTests {
 
     public union LooseMailOrCall(LooseLetter, PhoneCall);
 
+    public sealed record LetterWithNumber(string To, string Subject, int? Number = null);
+
+    public union LetterWithNumberOrCall(LetterWithNumber, PhoneCall);
+
+    public sealed record LetterWithNote(string To, string Subject, string? Note = null);
+
+    public union LetterWithNoteOrCall(LetterWithNote, PhoneCall);
+
+    public enum TwoNumbers { A, B }
+
+    public enum ThreeNumbers { A, B, C }
+
+    [Flags]
+    public enum TwoFlags { None = 0, A = 1, B = 2 }
+
+    [Flags]
+    public enum ThreeFlags { None = 0, A = 1, B = 2, C = 4 }
+
+    [Flags]
+    public enum NamedFlags { None = 0, A = 1, B = 2, Both = 3 }
+
     public sealed record Text(string Name);
 
     public sealed record Length20([property: StringLength(20)] string Name);
@@ -266,4 +302,6 @@ public sealed class ContractRulesTests {
     public sealed record Tree(IReadOnlyList<Tree> Children);
 
     public sealed record TreeWithName(IReadOnlyList<TreeWithName> Children, string Name);
+
+    public sealed record TreeWithNote(IReadOnlyList<TreeWithNote> Children, string? Note = null);
 }

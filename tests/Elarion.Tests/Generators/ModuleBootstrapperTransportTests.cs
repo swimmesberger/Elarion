@@ -510,6 +510,24 @@ public sealed class ModuleBootstrapperTransportTests {
             "new global::Elarion.AspNetCore.ElarionHttpApiMap(new string[] { \"partner\", \"public\" }, MapElarionHttpApi)");
     }
 
+    // The client calls it as an operation; the contract is on the route because outsiders call that one.
+    [Fact]
+    public void Spec0161_AnOperationThatIsARouteOfAnHttpApi_CarriesItsContractOnTheRoute() {
+        const string route = "[HttpEndpoint(\"parcels\")]";
+        var source = HttpApiSource.Replace(
+            $"[Operation(Transports = OperationTransports.None)]\n    {route}", $"[Operation(\"shipping.listParcels\")]\n    {route}",
+            StringComparison.Ordinal);
+        source.Should().NotBe(HttpApiSource);
+
+        var generated = RunGenerator(source, [], out _);
+
+        const string contract = "HttpEndpointContract { Name = \"shipping.listParcels\"";
+        generated.Should().Contain(contract);
+        var emitted = generated[generated.IndexOf(contract, StringComparison.Ordinal)..];
+        emitted[..emitted.IndexOf('\n')].Should().Contain("OnOperationWire = true");
+        RunGenerator(HttpApiSource, [], out _).Should().NotContain("OnOperationWire");
+    }
+
     [Fact]
     public void Spec0076_OneRouteTemplateInTwoHttpApis_IsNoDuplicate() {
         RunGeneratorDiagnostics(HttpApiSource).Should().NotContain(static diagnostic => diagnostic.Id == "ELHTTP002");

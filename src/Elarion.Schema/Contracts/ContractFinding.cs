@@ -27,7 +27,10 @@ internal sealed record ContractFinding {
 }
 
 /// <summary>A contract as a person names it: its kind (<c>Operation</c>), its name, and the module it belongs to.</summary>
-internal sealed record ContractIdentity(string Kind, string Name, string? Module = null);
+internal sealed record ContractIdentity(string Kind, string Name, string? Module = null) {
+    /// <summary>The name with the kind before it, <c>journal-entry:orders/placed</c>, for a name two kinds have.</summary>
+    public string Qualified => $"{Kind.Replace("'", "", StringComparison.Ordinal).Replace(' ', '-').ToLowerInvariant()}:{Name}";
+}
 
 /// <summary>One change of a released contract that is a note or a break.</summary>
 internal sealed record ContractChange(ContractIdentity Contract, ContractFinding Finding) {

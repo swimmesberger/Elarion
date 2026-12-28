@@ -130,15 +130,16 @@ Keep the member, or accept the break: dotnet build -t:AcceptElarionContracts -p:
 | Change the type of a member | **break**; whole number to number is fine | the same | **break**; between whole number and number is fine | by direction, as on the left; number to whole number is fine in an answer |
 | Make a whole number smaller (`long` to `int`) | note: the old page shows the message | **break** | fine | **break** in a request, fine in an answer |
 | Add an enum value, or a kind to a union with a discriminator | fine † | fine: an old node leaves it to a new one; note for the state of a durable object and a setting, which cannot wait | note: an old page passes it through | fine in a request, **break** in an answer |
-| Add a case to a union without a discriminator | **break**: an old payload may fit two cases now, and is refused | the same | **break** | **break** |
+| Add a case to a union without a discriminator, or give a case a member another case has | **break**: an old payload may fit two cases now, and is refused | the same | **break** | **break** |
 | Remove an enum value, a kind or a sort key | **break** | **break** | fine | **break** in a request, fine in an answer |
-| Validate more strictly (length, range, pattern, format, size) | note: the old page shows the message | **break** where the payload is validated when it is handled | fine | **break** in a request, fine in an answer |
+| Validate more strictly (length, range, pattern, format, size) | note: the old page shows the message | **break** where the payload is validated when it is handled, also when that is turned on | fine | **break** in a request, fine in an answer |
 | Validate less strictly | fine † | fine | fine; note for another format of a text | fine in a request, **break** in an answer |
 | Change the default of a member | note: an old page that leaves it out gets the new one | the same | – | note |
 | Remove or rename the contract | **break**, unless its former name is kept with `Aliases` | **break**, unless its former name is kept: with `Aliases`, for an idempotent command with `[Idempotent(Operation = …)]`, for a durable object and a setting by a migration that renames the rows | **break** (a topic, a session section) | **break**. A new version is a new API name |
-| Drop a former name | note: a page older than the last release may still call it | **break**. Ask `contracts check` whether a row still has it | – | – |
+| Drop a former name, or give it to another contract | note: a page older than the last release may still call it | **break**. Ask `contracts check` whether a row still has it | – | – |
 | Ask for a sign-in, a role, or another or one more permission | note: the old page shows the refusal. Grants of a renamed permission must be moved | – | **break** for a topic: the whole event stream of an old page is refused | **break** |
 | Declare a new error code | – | – | note: an undeclared error to an old page | fine |
+| Stop answering with an error code | – | – | fine | fine |
 | Make an operation idempotent with a required key, or no longer idempotent | **break** | – | – | **break** |
 | Make a query a command | **break**. The reverse is fine | – | – | the method of the route: **break** |
 | Change the prefix of the operations, or the route or method of an endpoint | **break** | – | – | **break** |
@@ -196,7 +197,8 @@ step of a prepared change is still reported, and is accepted then:
   list them, fail and change nothing, unless `Contracts` names each of them. With `Contracts` it MUST accept those named
   and leave the promise of every other one as it was; `*` names all.
 - **FR-013**: A name in `Contracts` that is neither a current nor a released contract MUST fail the command, with the
-  names that are close.
+  names that are close. A name more than one broken contract has MUST fail it too, and the kind before the name
+  (`job:orders.send`) MUST name one of them.
 - **FR-014**: Accepting twice in a row MUST change nothing the second time, so a pipeline can check that a repository is
   up to date.
 - **FR-015**: The contracts of a module that comes in a package MUST be reported in one warning for the module, which names

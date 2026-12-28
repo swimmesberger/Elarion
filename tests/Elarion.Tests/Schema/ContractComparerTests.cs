@@ -17,6 +17,13 @@ public sealed class ContractComparerTests {
     [InlineData("""{ "a.b": {} }""", """{ "a.c": { "aliases": ["a.b"] } }""", "")]
     [InlineData("""{ "a.c": { "aliases": ["a.b"] } }""", """{ "a.c": {} }""", "n It no longer answers to its former name 'a.b'")]
     [InlineData("""{ "a.c": { "aliases": ["a.b"] } }""", """{ "a.d": { "aliases": ["a.c", "a.b"] } }""", "")]
+    [InlineData("""{ "a.c": { "aliases": ["a.b"] } }""", """{ "a.b": {}, "a.c": {} }""",
+        "n It no longer answers to its former name 'a.b', which is another contract now")]
+    // An operation that is a route of an HTTP API as well: outsiders see no hidden button.
+    [InlineData("""{ "a.b": { "httpApi": "public", "requires": { "authenticated": true } } }""",
+        """{ "a.b": { "httpApi": "public", "requires": { "authenticated": true, "permissions": ["x.read"] } } }""",
+        "B The call asks for the permission 'x.read'")]
+    [InlineData("""{ "a.b": {} }""", """{ "a.b": { "httpApi": "public" } }""", "")]
     // Who may call.
     [InlineData("""{ "a.b": { "requires": { "authenticated": true } } }""",
         """{ "a.b": { "requires": { "authenticated": true, "permissions": ["x.read"] } } }""",
@@ -95,6 +102,14 @@ public sealed class ContractComparerTests {
     [InlineData("jobs", $$"""{ "payload": {{Id}}, "validated": true }""", $$"""{ "a": { "payload": {{ShortId}}, "validated": true } }""",
         "B 'id' of the command is validated more strictly (maxLength none to 5). What a stored row of the last release holds there may be refused. "
         + "Keep the rule, and check the stricter one in the handler for what is new.")]
+    // Nobody checked what was stored while the host had no validation.
+    [InlineData("jobs", $$"""{ "payload": {{ShortId}} }""", $$"""{ "a": { "payload": {{ShortId}}, "validated": true } }""",
+        "B 'id' of the command is validated more strictly (maxLength none to 5). What a stored row of the last release holds there may be refused. "
+        + "Keep the rule, and check the stricter one in the handler for what is new.")]
+    [InlineData("jobs", $$"""{ "payload": {{Id}} }""", $$"""{ "a": { "payload": {{Id}}, "validated": true } }""", "")]
+    [InlineData("jobs", """{ "aliases": ["z"] }""", """{ "a": {}, "z": {} }""",
+        "B It no longer answers to its former name 'z', which is another contract now. A stored row may still have it: 'contracts check' says "
+        + "whether one does. Keep the former name in Aliases until none does.")]
     [InlineData("jobs", $$"""{ "payload": {{OneState}} }""", $$"""{ "a": { "payload": {{TwoStates}} } }""", "")]
     [InlineData("objects", $$"""{ "payload": {{OneState}} }""", $$"""{ "a": { "payload": {{TwoStates}} } }""",
         "n 's' of the state may be 'b' now. A node of the last release cannot read it, and it cannot wait for another node.")]
@@ -211,6 +226,31 @@ public sealed class ContractComparerTests {
             .Should().BeEmpty();
     }
 
+    // The key of an idempotent operation is a header, with a way out of its own.
+    [Theory]
+    [InlineData("", "", "")]
+    [InlineData("", ", \"required\": true",
+        "B POST /a needs an idempotency key now. An outsider sends none and is refused. Set KeyRequired = false.")]
+    [InlineData(", \"required\": true", "", "")]
+    [InlineData(null, "", "")]
+    [InlineData(null, ", \"required\": true",
+        "B POST /a needs an idempotency key now. An outsider sends none and is refused. Set KeyRequired = false.")]
+    [InlineData("", null, "B POST /a is no longer idempotent. A retry of an outsider runs it twice. Keep [Idempotent].")]
+    public void Spec0161_FR001_TheIdempotencyKeyOfAnHttpApi(string? released, string? current, string expected) {
+        ContractComparer.CompareHttpApi("public", Document(released), Document(current))
+            .Select(static change => $"{(change.Level == ContractLevel.Break ? "B" : "n")} {ContractTexts.Describe(change.Finding)}")
+            .Should().Equal(Lines(expected));
+
+        static JsonObject Document(string? required) {
+            return Parse(required is null
+                ? """{ "paths": { "/a": { "post": {} } } }"""
+                : $$"""
+                    { "paths": { "/a": { "post": { "x-elarion-idempotent": true, "parameters": [
+                      { "name": "Idempotency-Key", "in": "header", "schema": { "type": "string" }{{required}} }] } } } }
+                    """);
+        }
+    }
+
     [Theory]
     [InlineData("Two", "Three", "B The answer 200 of GET /a may be 'c' now")]
     [InlineData("Three", "Two", "")]
@@ -268,6 +308,29 @@ public sealed class ContractComparerTests {
     public void Spec0161_FR001_AWayToSignInThatWorked_WorksStill(string released, string current, string expected) {
         CompareApi($$"""{ "/a": { "get": { "security": {{released}} } } }""", $$"""{ "/a": { "get": { "security": {{current}} } } }""")
             .Should().Equal(Lines(expected));
+    }
+
+    // What a caller sends counts, not what the document calls it.
+    [Theory]
+    [InlineData("""{ "Key": [] }""", """{ "Key": { "type": "apiKey", "in": "header", "name": "X-Key" } }""",
+        """{ "ApiKey": [] }""", """{ "ApiKey": { "type": "apiKey", "in": "header", "name": "x-key", "description": "Other." } }""", "")]
+    [InlineData("""{ "Key": [] }""", """{ "Key": { "type": "apiKey", "in": "header", "name": "X-Key" } }""",
+        """{ "Key": [] }""", """{ "Key": { "type": "apiKey", "in": "header", "name": "X-Api-Key" } }""",
+        "B GET /a asks for a sign-in with 'Key' (apikey header x-api-key)")]
+    [InlineData("""{ "Web": ["read"] }""", """{ "Web": { "type": "oauth2" } }""", """{ "Web": ["read", "write"] }""", """{ "Web": { "type": "oauth2" } }""",
+        "B GET /a asks for a sign-in with 'Web' (oauth2) and the scope 'read' and the scope 'write'")]
+    [InlineData("""{ "Web": ["read", "write"] }""", """{ "Web": { "type": "oauth2" } }""", """{ "Web": ["read"] }""", """{ "Web": { "type": "oauth2" } }""", "")]
+    public void Spec0161_FR001_AnotherSignIn_IsKnownByWhatACallerSends(
+        string released, string releasedSchemes, string current, string currentSchemes, string expected) {
+        Short(ContractComparer.CompareHttpApi("public", Document(released, releasedSchemes), Document(current, currentSchemes)))
+            .Should().Equal(Lines(expected));
+
+        static JsonObject Document(string security, string schemes) {
+            return Parse($$"""
+                           { "openapi": "3.1.1", "paths": { "/a": { "get": { "security": [{{security}}] } } },
+                             "components": { "securitySchemes": {{schemes}} } }
+                           """);
+        }
     }
 
     private static string Endpoint(string verb, string route, string place, string name) {

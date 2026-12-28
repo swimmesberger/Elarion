@@ -77,6 +77,7 @@ internal enum ContractChangeKind {
     EnumValueAdded,
     KindAdded,
     CaseAdded,
+    CaseMemberAdded,
     EnumValueRemoved,
     KindRemoved,
     CaseRemoved,
@@ -132,6 +133,8 @@ internal static class ContractRules {
         [ContractChangeKind.EnumValueAdded] = new(Fine, NoteIf(ContractTraits.CannotWait), Note, Fine, Break),
         [ContractChangeKind.KindAdded] = new(Fine, NoteIf(ContractTraits.CannotWait), Note, Fine, Break),
         [ContractChangeKind.CaseAdded] = new(Break, Break, Break, Break, Break),
+        // A member another case has: it told the two apart.
+        [ContractChangeKind.CaseMemberAdded] = new(Break, Break, Break, Break, Break),
         [ContractChangeKind.EnumValueRemoved] = new(Break, Break, Fine, Break, Fine),
         [ContractChangeKind.KindRemoved] = new(Break, Break, Fine, Break, Fine),
         [ContractChangeKind.CaseRemoved] = new(Break, Break, Fine, Break, Fine),

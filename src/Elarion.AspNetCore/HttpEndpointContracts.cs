@@ -7,7 +7,8 @@ namespace Elarion.AspNetCore;
 
 /// <summary>
 /// Reads the client contracts (<see cref="HttpEndpointContract"/>, ADR-0219) of the <c>[HttpEndpoint]</c> handlers a
-/// host mapped that are not on the operation wire: the input of the schema's <c>endpoints</c> block. The schema
+/// host mapped that are not on the operation wire, or that an HTTP API has as well: the input of the schema's
+/// <c>endpoints</c> block, and of the name of the HTTP API at an operation. The schema
 /// generation tool reads them from the built host; a test that exports a module's schema reads them from the
 /// application it mapped the module on.
 /// </summary>

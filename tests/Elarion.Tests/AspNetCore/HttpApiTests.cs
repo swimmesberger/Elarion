@@ -28,6 +28,7 @@ public sealed class HttpApiTests {
         using System.Threading.Tasks;
         using Elarion.Abstractions;
         using Elarion.Abstractions.Authorization;
+        using Elarion.Abstractions.Idempotency;
         using Elarion.Abstractions.Modules;
         using Microsoft.AspNetCore.Builder;
         using Microsoft.AspNetCore.Routing;
@@ -74,6 +75,17 @@ public sealed class HttpApiTests {
                 public sealed record Query : IQuery;
                 public ValueTask<Result<Parcel>> HandleAsync(Query request, CancellationToken ct) =>
                     ValueTask.FromResult<Result<Parcel>>(new Parcel("P-1"));
+            }
+
+            // An operation of the application's own client as well.
+            [Operation("shipping.sendParcel", Transports = OperationTransports.Rpc)]
+            [HttpEndpoint("parcels")]
+            [Idempotent]
+            [RequireAuthenticated]
+            public sealed class SendParcel : IHandler<SendParcel.Command, Result<Parcel>> {
+                public sealed record Command(string Code) : ICommand;
+                public ValueTask<Result<Parcel>> HandleAsync(Command request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<Parcel>>(new Parcel(request.Code));
             }
         }
 
@@ -206,6 +218,9 @@ public sealed class HttpApiTests {
         schema["endpoints"]!.AsObject().Where(static endpoint => endpoint.Value!["httpApi"]?.GetValue<string>() == "public")
             .Select(static endpoint => endpoint.Value!["route"]!.GetValue<string>()).Should().BeEquivalentTo(
                 "/api/v1/invoices/{id}", "/api/v1/invoices", "/api/v1/shipping/parcels", "/api/v1/products/featured");
+        // An operation that is a route of the HTTP API as well stays an operation of the client, and says whose it is besides.
+        schema["methods"]!["shipping.sendParcel"]!["httpApi"]!.GetValue<string>().Should().Be("public");
+        schema["endpoints"]!.AsObject().Should().NotContainKey("shipping.sendParcel");
         app.Services.GetServices<IBuildTimeDocument>().Where(static document => document.IsReleasedContract)
             .Select(static document => document.Path).Should().Equal("openapi/public.json");
     }

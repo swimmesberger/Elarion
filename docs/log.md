@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-29
+
+* **Update**: a review of the comparison with the last release found changes it did not report; [Changing contracts](concepts/changing-contracts.mdx) and [spec 0161](../specs/0161-contracts-that-outlive-a-build.md) name them
+
 ## 2026-12-28
 
 * **Update**: a review of [spec 0162](../specs/0162-an-old-client-and-a-new-server.md) corrected how a generated client tells the cases of a union without a discriminator apart, that [an open page asks for its update](capabilities/pwa.mdx#an-answer-that-does-not-fit) no more than once a minute, and what [the identity of a build](capabilities/hosting.mdx#the-identity-of-a-build) covers

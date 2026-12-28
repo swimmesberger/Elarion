@@ -50,7 +50,7 @@ internal sealed class ReleasedContracts(string folder, IReadOnlyList<ContractFil
             if (File.Exists(Released(file.Name)))
                 changes.AddRange(Compare(file.Name, Read(Released(file.Name)), Read(file.Path)));
         foreach (var name in GoneApis())
-            changes.Add(new ContractChange(new ContractIdentity("HTTP API", ApiName(name)), new ContractFinding {
+            changes.Add(new ContractChange(Api(name), new ContractFinding {
                 Kind = ContractChangeKind.ContractRemoved, Position = ContractPosition.OutsiderRequest
             }));
 
@@ -72,8 +72,11 @@ internal sealed class ReleasedContracts(string folder, IReadOnlyList<ContractFil
     /// Makes current contracts the released ones: without names all of them, unless one has a break; with names those, also
     /// the broken ones, and no other; with <c>*</c> all of them whatever they break.
     /// </summary>
-    /// <param name="names">Names of contracts or of packaged modules, or <c>*</c>.</param>
-    /// <exception cref="ContractsException">A name no contract has.</exception>
+    /// <param name="names">
+    /// Names of contracts, with their kind before them where two have the same (<c>job:invoices.send</c>), or of packaged modules,
+    /// or <c>*</c>.
+    /// </param>
+    /// <exception cref="ContractsException">A name no contract has, or two broken ones.</exception>
     public AcceptedContracts Accept(IReadOnlyCollection<string> names) {
         if (names.Count == 0) {
             var breaks = Compare().Where(static change => change.Level == ContractLevel.Break).ToList();
@@ -87,11 +90,12 @@ internal sealed class ReleasedContracts(string folder, IReadOnlyList<ContractFil
 
         var packages = Packages();
         RefuseUnknown(names, packages);
+        RefuseAmbiguous(names);
         var written = new Dictionary<string, string?>(StringComparer.Ordinal);
         foreach (var file in current) {
             var released = Released(file.Name);
             if (IsApi(file.Name)) {
-                if (names.Contains(ApiName(file.Name))) written[file.Name] = File.ReadAllText(file.Path);
+                if (Accepts(Api(file.Name))) written[file.Name] = File.ReadAllText(file.Path);
                 continue;
             }
 
@@ -101,11 +105,11 @@ internal sealed class ReleasedContracts(string folder, IReadOnlyList<ContractFil
             written[file.Name] = file.Name == StoredFile ? StoredContractSchemaExporter.Write(merged) : ContractComparer.Write(merged);
         }
 
-        foreach (var name in GoneApis().Where(name => names.Contains(ApiName(name)))) written[name] = null;
+        foreach (var name in GoneApis().Where(name => Accepts(Api(name)))) written[name] = null;
         return new AcceptedContracts { Changed = Save(written) };
 
         bool Accepts(ContractIdentity contract) {
-            return names.Contains(contract.Name)
+            return names.Contains(contract.Name) || names.Contains(contract.Qualified)
                    || (contract.Module is { } module && names.Contains(module) && packages.ContainsKey(module));
         }
     }
@@ -130,16 +134,19 @@ internal sealed class ReleasedContracts(string folder, IReadOnlyList<ContractFil
 
     private void RefuseUnknown(IReadOnlyCollection<string> names, IReadOnlyDictionary<string, string> packages) {
         var known = new HashSet<string>(packages.Keys, StringComparer.Ordinal) { OperationContracts.Prefix, OperationContracts.Vocabulary };
-        known.UnionWith(GoneApis().Select(ApiName));
+        var qualified = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var name in GoneApis()) Add(Api(name));
         foreach (var file in current)
-            if (IsApi(file.Name)) known.Add(ApiName(file.Name));
+            if (IsApi(file.Name)) Add(Api(file.Name));
             else
                 foreach (var path in new[] { file.Path, Released(file.Name) }.Where(File.Exists)) {
                     var document = Read(path);
-                    foreach (var block in Blocks(file.Name, document)) known.UnionWith(block.Entries(document).Select(static entry => entry.Key));
+                    foreach (var block in Blocks(file.Name, document))
+                        foreach (var (name, _) in block.Entries(document))
+                            Add(new ContractIdentity(block.Kind, name));
                 }
 
-        var unknown = names.Where(name => !known.Contains(name)).ToList();
+        var unknown = names.Where(name => !known.Contains(name) && !qualified.Contains(name)).ToList();
         if (unknown.Count == 0) return;
 
         throw new ContractsException(string.Join(" ", unknown.Select(name => {
@@ -147,6 +154,28 @@ internal sealed class ReleasedContracts(string folder, IReadOnlyList<ContractFil
             return $"No contract is named '{name}'."
                    + (close.Count > 0 ? $" Did you mean {string.Join(" or ", close.Select(static other => $"'{other}'"))}?" : "");
         })));
+
+        void Add(ContractIdentity contract) {
+            known.Add(contract.Name);
+            qualified.Add(contract.Qualified);
+        }
+    }
+
+    // An operation and a job may have one name, and who takes back the promise of the one has not looked at the other.
+    private void RefuseAmbiguous(IReadOnlyCollection<string> names) {
+        var ambiguous = SharedNames(Compare()).Where(shared => names.Contains(shared.Key)).ToList();
+        if (ambiguous.Count == 0) return;
+
+        throw new ContractsException(string.Join(" ", ambiguous.Select(static shared =>
+            $"More than one broken contract is named '{shared.Key}'. Name the one you mean: "
+            + $"{string.Join(" or ", shared.Select(static contract => $"'{contract.Qualified}'"))}.")));
+    }
+
+    /// <summary>The broken contracts whose name one of another kind has as well, by that name.</summary>
+    public static IEnumerable<IGrouping<string, ContractIdentity>> SharedNames(IEnumerable<ContractChange> changes) {
+        return changes.Where(static change => change.Level == ContractLevel.Break)
+            .Select(static change => change.Contract with { Module = null }).Distinct()
+            .GroupBy(static contract => contract.Name, StringComparer.Ordinal).Where(static contracts => contracts.Skip(1).Any());
     }
 
     // Released documents of HTTP APIs the build no longer writes.
@@ -162,6 +191,10 @@ internal sealed class ReleasedContracts(string folder, IReadOnlyList<ContractFil
 
     private static bool IsApi(string name) {
         return name.StartsWith(HttpApiFolder, StringComparison.Ordinal);
+    }
+
+    private static ContractIdentity Api(string name) {
+        return new ContractIdentity("HTTP API", ApiName(name));
     }
 
     private static string ApiName(string name) {

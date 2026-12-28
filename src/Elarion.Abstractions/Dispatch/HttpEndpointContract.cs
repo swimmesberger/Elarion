@@ -39,6 +39,12 @@ public sealed record HttpEndpointContract {
     /// </summary>
     public string? HttpApi { get; init; }
 
+    /// <summary>
+    /// Whether the handler is an operation of the operation wire as well. The generated client calls that; the contract is on
+    /// the route because outsiders call it, which counts for what the operation may ask of its callers.
+    /// </summary>
+    public bool OnOperationWire { get; init; }
+
     /// <summary>The request type.</summary>
     public required Type RequestType { get; init; }
 

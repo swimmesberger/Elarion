@@ -96,8 +96,16 @@ internal sealed class SchemaShape {
         return node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
     }
 
-    // The object at the end of a chain of local references; a schema of true, or an unknown reference, allows anything.
-    private static JsonObject Follow(JsonNode? node, JsonNode root) {
+    /// <summary>Whether a member of the object is <see langword="true"/>.</summary>
+    public static bool Is(JsonObject node, string flag) {
+        return node[flag] is JsonValue value && value.TryGetValue<bool>(out var set) && set;
+    }
+
+    /// <summary>
+    /// The object at the end of a chain of local references; a schema of true, or an unknown reference, allows anything and is
+    /// an empty object.
+    /// </summary>
+    public static JsonObject Follow(JsonNode? node, JsonNode root) {
         for (var hops = 0; hops < 32 && node is JsonObject schema; hops++) {
             if (Text(schema["$ref"]) is not { } pointer || !pointer.StartsWith('#')) return schema;
 
@@ -158,7 +166,7 @@ internal sealed class SchemaShape {
     private static List<JsonNode>? ValuesOf(JsonObject schema) {
         if (schema["const"] is { } constant) return [constant];
 
-        return schema["enum"] is JsonArray values ? [.. values.OfType<JsonNode>()] : null;
+        return (schema["enum"] ?? schema[OperationSchemaExporter.EnumNumbersKeyword]) is JsonArray values ? [.. values.OfType<JsonNode>()] : null;
     }
 
     // The declared types; a schema without them says its type by its members or its values, as the exporter writes the

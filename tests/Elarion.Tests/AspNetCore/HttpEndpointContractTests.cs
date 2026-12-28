@@ -166,6 +166,7 @@ public sealed class HttpEndpointContractTests {
         import["params"]!["properties"]!["attachments"]!["items"]!["x-elarion-file"]!.GetValue<bool>().Should().BeTrue();
         import["params"]!["required"]!.AsArray().Select(static v => v!.GetValue<string>()).Should().Equal("file");
         import["idempotent"]!.GetValue<bool>().Should().BeTrue();
+        import["keyRequired"]!.GetValue<bool>().Should().BeTrue("a call without a key is refused");
         import["result"].Should().BeNull();
         import["file"].Should().BeNull("the answer has no body");
     }

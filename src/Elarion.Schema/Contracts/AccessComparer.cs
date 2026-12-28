@@ -18,7 +18,7 @@ internal static class AccessComparer {
         var held = Names(before, "permissions");
         var roles = Names(before, "roles");
         var choices = Lists(before);
-        if (Is(now, "authenticated") && !Is(before, "authenticated")) Add("a sign-in");
+        if (SchemaShape.Is(now, "authenticated") && !SchemaShape.Is(before, "authenticated")) Add("a sign-in");
         foreach (var permission in Names(now, "permissions").Except(held)) Add($"the permission '{permission}'");
         // One of several is enough: implied when the caller held one of them, or one of a smaller choice.
         foreach (var choice in Lists(now))
@@ -28,7 +28,7 @@ internal static class AccessComparer {
         foreach (var entry in now["memberPermissions"] as JsonArray ?? [])
             if (!(before["memberPermissions"] as JsonArray ?? []).Any(other => JsonNode.DeepEquals(entry, other)))
                 Add($"a permission for each value of '{string.Join('.', (entry?["member"] as JsonArray ?? []).Select(SchemaShape.Text))}'");
-        if (Is(now, "serverChecks") && !Is(before, "serverChecks")) Add("a policy, a claim or a right to the resource");
+        if (SchemaShape.Is(now, "serverChecks") && !SchemaShape.Is(before, "serverChecks")) Add("a policy, a claim or a right to the resource");
 
         void Add(string demand) {
             report.Add(ContractChangeKind.AccessStricter, position, place, detail: demand);
@@ -43,9 +43,5 @@ internal static class AccessComparer {
         return requires["anyOfPermissions"] is JsonArray lists
             ? [.. lists.OfType<JsonArray>().Select(static list => list.Select(SchemaShape.Text).OfType<string>().ToHashSet(StringComparer.Ordinal))]
             : [];
-    }
-
-    private static bool Is(JsonObject requires, string flag) {
-        return requires[flag] is JsonValue value && value.TryGetValue<bool>(out var set) && set;
     }
 }

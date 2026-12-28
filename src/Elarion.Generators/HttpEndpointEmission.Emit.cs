@@ -93,8 +93,9 @@ internal static partial class HttpEndpointEmission {
             chain.Add($".WithMetadata({FileMarkerFqn})");
         if (entry.IsIdempotent)
             chain.Add($".WithMetadata({IdempotentMarkerFqn})");
-        // The client calls a handler the operation wire serves as an operation; only another one needs the contract.
-        if (entry.ClientContract is { OnRpc: false } clientContract)
+        // The client calls a handler the operation wire serves as an operation; only another one needs the contract, and one of
+        // an HTTP API, whose callers are not that client.
+        if (entry.ClientContract is { } clientContract && (!clientContract.OnRpc || entry.HttpApi is not null))
             chain.Add($".WithMetadata({ContractExpression(entry, clientContract, moduleTag)})");
         if (entry.DisableAntiforgery)
             chain.Add(".DisableAntiforgery()");
@@ -145,6 +146,8 @@ internal static partial class HttpEndpointEmission {
             $"Route = {Literal(entry.Route)}",
             $"RequestType = typeof({entry.RequestTypeFqn})"
         };
+        if (contract.OnRpc)
+            members.Add("OnOperationWire = true");
         if (entry.ResponseIsBinary)
             members.Add("AnswersFile = true");
         else if (entry.ResponseIsCreated)

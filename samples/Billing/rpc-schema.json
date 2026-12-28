@@ -253,7 +253,11 @@
           },
           "tier": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "x-elarion-enum-numbers": [
+              0,
+              1
+            ]
           }
         },
         "required": [
@@ -270,7 +274,11 @@
           },
           "tier": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "x-elarion-enum-numbers": [
+              0,
+              1
+            ]
           }
         },
         "required": [

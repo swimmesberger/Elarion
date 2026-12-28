@@ -13,6 +13,7 @@ internal static class ContractWarnings {
     public static IReadOnlyList<string> Describe(
         string project, IReadOnlyList<ContractChange> changes, IReadOnlyDictionary<string, string> packages) {
         var lines = new List<string>();
+        var shared = ReleasedContracts.SharedNames(changes).Select(static contracts => contracts.Key).ToHashSet(StringComparer.Ordinal);
         var groups = changes.GroupBy(change => change.Contract.Module is { } module && packages.ContainsKey(module)
             ? new ContractIdentity("Module", module, module)
             : change.Contract with { Module = null });
@@ -23,7 +24,7 @@ internal static class ContractWarnings {
             if (breaks.Count > 0) {
                 lines.Add($"{project} : warning {Code}: {(isPackage
                     ? $"Package '{packages[group.Key.Name]}' changed {Count(breaks)} of its module '{group.Key.Name}' that a page or a row of your last release still uses. Its changelog says what to do."
-                    : Warn(group.Key, breaks))} To accept: {Command(group.Key.Name)}");
+                    : Warn(group.Key, breaks))} To accept: {Command(!isPackage && shared.Contains(group.Key.Name) ? group.Key.Qualified : group.Key.Name)}");
                 plain = (isPackage ? breaks : breaks.Skip(Shown)).Select(static change => $"break: {Sentence(change)}").Concat(plain);
             }
 

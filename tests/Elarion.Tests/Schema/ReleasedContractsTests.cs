@@ -171,6 +171,23 @@ public sealed class ReleasedContractsTests : IDisposable {
         Snapshot().Should().BeEquivalentTo(before);
     }
 
+    // FR-012: an operation and a job may have one name, and only the one the developer looked at is accepted.
+    [Fact]
+    public void Spec0161_FR012_ANameOfTwoBrokenContracts_IsRefused_AndTheKindBeforeItNamesOne() {
+        Build("""{ "methods": { "a.send": { "readOnly": true } } }""", stored: """{ "title": "t", "jobs": { "a.send": {} } }""").Accept([]);
+        var next = Build("""{ "methods": { "a.send": {} } }""", stored: """{ "title": "t" }""");
+        Lines(next).Select(static line => line[(line.LastIndexOf("-p:", StringComparison.Ordinal) + 3)..]).Should()
+            .Equal("Contracts=\"operation:a.send\"", "Contracts=\"job:a.send\"");
+
+        var act = () => next.Accept(["a.send"]);
+        act.Should().Throw<ContractsException>().WithMessage(
+            "More than one broken contract is named 'a.send'. Name the one you mean: 'operation:a.send' or 'job:a.send'.");
+
+        next.Accept(["operation:a.send"]).Changed.Should().Equal("rpc-schema.json");
+        next.Compare().Should().ContainSingle().Which.Contract.Kind.Should().Be("Job");
+        next.Accept(["a.send"]).Changed.Should().Equal("stored-schema.json");
+    }
+
     [Fact]
     public void Spec0161_ANameBeforeAnythingWasReleased_Fails() {
         var act = () => Build(Operations(("a.list", "Plain"))).Accept(["a.list"]);

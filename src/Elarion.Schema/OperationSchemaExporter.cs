@@ -80,19 +80,21 @@ public static class OperationSchemaExporter {
             SnapshotSections = options.SnapshotSections ?? [.. services.GetServices<ClientSnapshotSection>()],
             ClientEventTopics = options.ClientEventTopics ?? services.GetService<ClientEventTopicManifest>(),
             ClientConstants = options.ClientConstants ?? services.GetService<IEnumerable<ModuleClientConstants>>()?.ToList(),
-            HandlerTypes = options.HandlerTypes ?? ResolveHandlerTypes(registry, services)
+            HandlerTypes = options.HandlerTypes ?? ResolveHandlerTypes(registry, options.HttpEndpoints ?? [], services)
         };
         return Generate(registry, services.GetService<IElarionJsonSerialization>()?.Options, options);
     }
 
     // Each handler registers its HandlerMetadata keyed by its request type; a hand-wired route has none.
-    private static Dictionary<Type, Type>? ResolveHandlerTypes(OperationDispatcher registry, IServiceProvider services) {
+    private static Dictionary<Type, Type>? ResolveHandlerTypes(
+        OperationDispatcher registry, IReadOnlyList<HttpEndpointContract> endpoints, IServiceProvider services) {
         if (services is not IKeyedServiceProvider keyed) return null;
 
         var handlerTypes = new Dictionary<Type, Type>();
-        foreach (var route in registry.AllRoutes)
-            if (keyed.GetKeyedService(typeof(HandlerMetadata), route.RequestType) is HandlerMetadata metadata)
-                handlerTypes[route.RequestType] = metadata.HandlerType;
+        foreach (var requestType in registry.AllRoutes.Select(static route => route.RequestType)
+                     .Concat(endpoints.Select(static endpoint => endpoint.RequestType)))
+            if (keyed.GetKeyedService(typeof(HandlerMetadata), requestType) is HandlerMetadata metadata)
+                handlerTypes[requestType] = metadata.HandlerType;
 
         return handlerTypes;
     }
@@ -127,7 +129,10 @@ public static class OperationSchemaExporter {
                 ex);
         }
 
+        var httpApis = (exportOptions?.HttpEndpoints ?? []).Where(static endpoint => endpoint is { OnOperationWire: true, HttpApi: not null })
+            .ToLookup(static endpoint => endpoint.RequestType, static endpoint => endpoint.HttpApi);
         var endpoints = (exportOptions?.HttpEndpoints ?? [])
+            .Where(static endpoint => !endpoint.OnOperationWire)
             .Where(endpoint => module is null || string.Equals(endpoint.Client?.Module, module, StringComparison.Ordinal))
             .OrderBy(static endpoint => endpoint.Name, StringComparer.Ordinal)
             .ToList();
@@ -155,6 +160,8 @@ public static class OperationSchemaExporter {
             // The module the operation belongs to (ADR-0162); omitted for an operation under no module.
             if (route.Client?.Module is { } owner) method["module"] = owner;
             if (BuildAliasesNode(route.Aliases) is { } aliases) method["aliases"] = aliases;
+            // The HTTP API the operation is a route of as well: others than the application's own client call it there.
+            if (httpApis[route.RequestType].FirstOrDefault() is { } httpApi) method["httpApi"] = httpApi;
             // Only emit the flag when set, so the schema stays byte-identical for non-idempotent methods.
             if (route.Idempotent) method["idempotent"] = true;
             if (IsKeyRequired(route.Idempotent, route.RequestType, exportOptions)) method["keyRequired"] = true;
@@ -1414,8 +1421,15 @@ public static class OperationSchemaExporter {
         return schema;
     }
 
+    /// <summary>
+    /// The vendor keyword beside <c>type</c> with the declared values of an enum that is written as a number, of a
+    /// <c>[Flags]</c> enum its bits. A reader refuses any other number (ADR-0130), so a value that is taken out is a break of what was sent or stored (ADR-0315). It is no
+    /// <c>enum</c>, which would turn the member's type in a generated client from a number into a list of them.
+    /// </summary>
+    internal const string EnumNumbersKeyword = "x-elarion-enum-numbers";
+
     // The size of a whole number, which JSON Schema leaves open: a value of the last release that is a long does not read
-    // as an int.
+    // as an int, and a number that is no value of an enum does not read as one.
     private static JsonNode InjectIntegerFormat(JsonSchemaExporterContext ctx, JsonNode schema) {
         if (schema is not JsonObject obj || obj.ContainsKey("format") || !IsIntegerSchema(obj)) return schema;
 
@@ -1432,8 +1446,25 @@ public static class OperationSchemaExporter {
             _ => null
         };
         if (format is not null) obj["format"] = format;
+        if (type.IsEnum)
+            obj[EnumNumbersKeyword] = new JsonArray([
+                .. EnumNumbers(type).Distinct().Select(static value => JsonNode.Parse(value))
+            ]);
 
         return schema;
+    }
+
+    // The numbers a reader accepts. Of [Flags] these are all combinations, so the list has the bits: a name for a combination
+    // may go without a number being refused.
+    private static IEnumerable<string> EnumNumbers(Type type) {
+        var declared = Enum.GetValuesAsUnderlyingType(type).Cast<object>();
+        if (!type.IsDefined(typeof(FlagsAttribute), inherit: false))
+            return declared.Select(static value => FormattableString.Invariant($"{value}"));
+
+        var all = declared.Aggregate(0UL, static (bits, value) =>
+            bits | (value is ulong large ? large : unchecked((ulong)Convert.ToInt64(value, CultureInfo.InvariantCulture))));
+        return Enumerable.Range(0, 64).Select(static bit => 1UL << bit).Where(bit => (all & bit) != 0)
+            .Select(static bit => bit.ToString(CultureInfo.InvariantCulture));
     }
 
     private static bool IsIntegerSchema(JsonObject schema) {

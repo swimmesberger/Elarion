@@ -3,11 +3,12 @@ import type {JsonSchema, RpcSchema} from './schema.js'
 
 // The members this generator knows of each object in rpc-schema.json, besides the JSON Schemas in it. A member the export
 // gains is added here with the code that reads it, or with a word on why the client has no use for it.
-// `packages`, `aliases`, `httpApi`, `keyRequired`, what an event requires and `x-elarion-reader-fills` are for the build that
-// compares the schema with the last release (ADR-0315): a call is the same with or without them, and goes to the present name.
+// `packages`, `aliases`, `httpApi`, `keyRequired`, what an event requires, `x-elarion-reader-fills` and `x-elarion-enum-numbers`
+// are for the build that compares the schema with the last release (ADR-0315): a call is the same with or without them, and
+// goes to the present name.
 const ROOT = ['$schema', 'title', 'prefix', 'module', 'packages', 'methods', 'endpoints', 'capabilities', 'events', 'constants']
 const METHOD = [
-  'params', 'result', 'errors', 'idempotent', 'keyRequired', 'maxRequestBytes', 'module', 'aliases', 'requires', 'readOnly',
+  'params', 'result', 'errors', 'idempotent', 'keyRequired', 'maxRequestBytes', 'module', 'aliases', 'httpApi', 'requires', 'readOnly',
   'tags', 'resources', 'presets', 'sortKeys', 'maxSortLevels', 'sortKeyFamilies',
 ]
 const ENDPOINT = [
@@ -32,7 +33,7 @@ const EVENT = ['payload', 'module', 'requires']
 const KEYWORD_PREFIX = 'x-elarion-'
 const KEYWORDS: ReadonlySet<string> = new Set([
   'x-elarion-file', 'x-elarion-upload', 'x-elarion-max-bytes', 'x-elarion-content-types', 'x-elarion-file-extensions',
-  'x-elarion-error-messages', 'x-elarion-visible-with', 'x-elarion-reader-fills',
+  'x-elarion-error-messages', 'x-elarion-visible-with', 'x-elarion-reader-fills', 'x-elarion-enum-numbers',
 ])
 
 /**

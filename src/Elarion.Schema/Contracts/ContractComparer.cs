@@ -117,8 +117,9 @@ internal static class ContractComparer {
 
                 block.Compare(before, after, report);
                 foreach (var alias in ContractBlock.Aliases(before))
-                    if (alias != successor && !now.ContainsKey(alias) && !ContractBlock.Aliases(after).Contains(alias, StringComparer.Ordinal))
-                        report.Add(ContractChangeKind.FormerNameDropped, block.Position, "", detail: $"'{alias}'");
+                    if (alias != successor && !ContractBlock.Aliases(after).Contains(alias, StringComparer.Ordinal))
+                        report.Add(ContractChangeKind.FormerNameDropped, block.Position, "",
+                            detail: now.ContainsKey(alias) ? $"'{alias}', which is another contract now" : $"'{alias}'");
             }
         }
     }

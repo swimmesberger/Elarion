@@ -58,8 +58,12 @@ internal static class StoredContractBlocks {
         return new ContractBlock {
             Kind = kind, Path = [member], Position = ContractPosition.Stored,
             Compare = (before, now, report) => {
-                var validated = now["validated"] is JsonValue value && value.TryGetValue<bool>(out var set) && set;
-                Compare(before, now, "payload", ContractPosition.Stored, place, report,
+                var validated = SchemaShape.Is(now, "validated");
+                // Nothing checked the rows of the last release, so for them every rule is a new one.
+                var released = validated && !SchemaShape.Is(before, "validated")
+                    ? new JsonObject { ["payload"] = SchemaComparer.WithoutRules(before["payload"]) }
+                    : before;
+                Compare(released, now, "payload", ContractPosition.Stored, place, report,
                     validated ? traits | ContractTraits.Validated : traits);
                 CompareRest(before, now, report);
             }

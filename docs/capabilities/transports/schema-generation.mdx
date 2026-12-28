@@ -218,6 +218,10 @@ those a call is refused without. The build warns about it with
 make it optional, or mark it `required` so a call without it is refused. A constructor parameter is not reported, since
 the serializer requires it itself unless it has a default.
 
+An enum without a string converter travels as a number. The member is an `integer` then, with its declared values beside it as
+`x-elarion-enum-numbers`, of a `[Flags]` enum its bits. The server refuses any other number, and the same comparison reports a
+value that is gone.
+
 For **response**, event and error-payload types, every non-nullable member is always written, so it is required.
 Result and event types must therefore not opt members out with `[JsonIgnore(Condition = WhenWritingDefault)]` (or
 `WhenWritingNull` on a non-nullable reference): the generator reports `ELRPC004` for a handler response graph, and

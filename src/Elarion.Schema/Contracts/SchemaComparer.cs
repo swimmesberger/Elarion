@@ -15,6 +15,8 @@ internal sealed class SchemaComparer {
     private readonly Action<ContractFinding> _report;
     // A type is compared once, where it is reached first: a recursive one ends, and a shared one is reported once.
     private readonly HashSet<(JsonObject Released, JsonObject Current)> _visited = [];
+    // Whether the state of a durable object was met again inside itself.
+    private bool _stateInsideItself;
 
     // Formats the serializer itself reads, and not only the validation: a text in another format does not become the value.
     private static readonly HashSet<string> TypeFormats = ["uuid", "date", "time", "date-time", "duration"];
@@ -36,7 +38,7 @@ internal sealed class SchemaComparer {
     private static readonly HashSet<string> Known = [
         "type", "enum", "const", "nullable", "anyOf", "oneOf", "allOf", "$ref", "properties", "required", "items", "additionalProperties",
         "format", "pattern", "multipleOf", "default", "x-elarion-file", "x-elarion-upload", OperationSchemaExporter.ReaderFillsKeyword,
-        .. Maxima, .. Minima, .. AllowedLists,
+        OperationSchemaExporter.EnumNumbersKeyword, .. Maxima, .. Minima, .. AllowedLists,
         "discriminator", "title", "description", "example", "examples", "$comment", "$schema", "$id", "$defs", "definitions",
         "x-elarion-error-messages"
     ];
@@ -61,6 +63,27 @@ internal sealed class SchemaComparer {
         comparer.CompareNodes(released, current, path, traits);
     }
 
+    /// <summary>A copy of a schema that allows what only the validation refuses; the types stay.</summary>
+    public static JsonNode? WithoutRules(JsonNode? node) {
+        if (node is not JsonObject schema) return node?.DeepClone();
+
+        var copy = new JsonObject();
+        foreach (var (keyword, value) in schema)
+            if (keyword is "pattern" or "multipleOf" || Maxima.Contains(keyword) || Minima.Contains(keyword) || AllowedLists.Contains(keyword)
+                || (keyword == "format" && SchemaShape.Text(value) is { } format && !TypeFormats.Contains(format) && !Integers.ContainsKey(format)))
+                continue;
+            else
+                copy[keyword] = value switch {
+                    JsonObject children when keyword is "properties" or "$defs" or "definitions" =>
+                        new JsonObject(children.Select(static child => KeyValuePair.Create(child.Key, WithoutRules(child.Value)))),
+                    JsonArray cases when keyword is "anyOf" or "oneOf" or "allOf" => new JsonArray([.. cases.Select(WithoutRules)]),
+                    JsonObject when keyword is "items" or "additionalProperties" => WithoutRules(value),
+                    _ => value?.DeepClone()
+                };
+
+        return copy;
+    }
+
     private bool Reads => ContractRules.Reads(_position);
 
     private void Report(ContractChangeKind kind, string path, ContractTraits traits, string detail = "") {
@@ -82,7 +105,10 @@ internal sealed class SchemaComparer {
     }
 
     private void CompareShapes(SchemaShape released, SchemaShape current, string path, ContractTraits traits) {
-        if (!_visited.Add((released.Source, current.Source))) return;
+        if (!_visited.Add((released.Source, current.Source))) {
+            CompareStateInsideItself(released, current, path, traits);
+            return;
+        }
 
         if (released.Cases is not null || current.Cases is not null) {
             CompareCases(released, current, path, traits);
@@ -101,6 +127,18 @@ internal sealed class SchemaComparer {
         foreach (var keyword in released.Node.Select(static entry => entry.Key).Union(current.Node.Select(static entry => entry.Key)))
             if (!Known.Contains(keyword) && !JsonNode.DeepEquals(released.Node[keyword], current.Node[keyword]))
                 Report(ContractChangeKind.Other, path, traits, keyword);
+    }
+
+    // A tree is compared at its first level, where an old node keeps what it does not know. Below, it loses that.
+    private void CompareStateInsideItself(SchemaShape released, SchemaShape current, string path, ContractTraits traits) {
+        if ((traits & ContractTraits.ObjectState) == 0 || _stateInsideItself || released.Source != SchemaShape.Of(_releasedRoot, _releasedRoot).Source)
+            return;
+
+        _stateInsideItself = true;
+        var required = current.Names("required");
+        foreach (var (name, _) in current.Properties ?? [])
+            if (released.Properties?.ContainsKey(name) != true && !required.Contains(name))
+                Report(ContractChangeKind.MemberAdded, $"{path}.{name}", traits | ContractTraits.InsideState);
     }
 
     // Whether the walk goes on: below another type nothing can be compared.
@@ -391,6 +429,13 @@ internal sealed class SchemaComparer {
             }
 
             open.Remove(closest);
+            // A member that told this case from another one tells it no longer. A required one is a break of its own where this
+            // build reads.
+            var required = closest.Names("required");
+            foreach (var (name, _) in closest.Properties ?? [])
+                if (shape.Properties?.ContainsKey(name) != true && !(Reads && required.Contains(name))
+                                                                && before.Any(other => other.Properties?.ContainsKey(name) == true))
+                    Report(ContractChangeKind.CaseMemberAdded, path.Length == 0 ? name : $"{path}.{name}", traits);
             CompareShapes(shape, closest, path, traits | ContractTraits.InUntaggedCase);
         }
 

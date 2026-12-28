@@ -44,7 +44,7 @@ A project file with the three targets, on SDK 11.0.101:
 }
 ```
 
-Two facts the operation schema does not hold today, found by running the export:
+Three facts the operation schema does not hold today, found by running the export:
 
 - **The size of a whole number.** `long` and `int` are both `"type": "integer"`, and a row with 5000000000 does not read as
   `int`. Both files get `"format": "int32"` or `"int64"`, which JSON Schema and OpenAPI know and the client generator
@@ -53,6 +53,9 @@ Two facts the operation schema does not hold today, found by running the export:
   in 0. In `stored-schema.json` and for params the exporter names such members beside `required`, as
   `"x-elarion-reader-fills": ["count"]`, from `JsonPropertyInfo.IsRequired`. It is a list on the object and not a mark on the member,
   because a member that is a `$ref` has no place for one. Without it the check would warn of an ordinary way to add a member.
+- **The values of an enum that is written as a number.** The schema says `integer`, and the reader refuses a number that is
+  no declared value (ADR-0130). The exporter names the values beside the type as `"x-elarion-enum-numbers": [0, 1, 2]`, so
+  taking one out is a break as it is for a name. Not as `enum`, which would change the type of the member in a generated client.
 
 An object's state is a payload under the name of the object. An event of `webhooks` is written and never read back, so
 its body is judged by the last column of the table. So is a client command, whose result comes back and is judged as a

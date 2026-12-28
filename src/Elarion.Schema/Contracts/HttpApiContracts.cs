@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Elarion.Abstractions.Idempotency;
 
 namespace Elarion.Schema.Contracts;
 
@@ -13,8 +14,12 @@ internal static partial class HttpApiContracts {
     // Words for a person, and names a document gives its shared types (FR-003).
     private static readonly HashSet<string> Words = [
         "openapi", "info", "tags", "components", "paths", "summary", "description", "security", "externalDocs",
-        "parameters", "requestBody", "responses"
+        "parameters", "requestBody", "responses",
+        // Says the same as the parameter of the key.
+        "x-elarion-idempotent"
     ];
+
+    private static readonly string IdempotencyKey = $"header {IdempotencyKeyNames.HttpHeader.ToLowerInvariant()}";
 
     public static void Compare(JsonObject released, JsonObject current, ContractReport report) {
         var now = Operations(current);
@@ -80,6 +85,14 @@ internal static partial class HttpApiContracts {
         }
 
         private void CompareParameters(Dictionary<string, JsonObject> before, Dictionary<string, JsonObject> now) {
+            // The key of an idempotent operation is a parameter like no other: it has a way out of its own.
+            before.Remove(IdempotencyKey, out var oldKey);
+            now.Remove(IdempotencyKey, out var newKey);
+            if (newKey is not null && SchemaShape.Is(newKey, "required") && !(oldKey is not null && SchemaShape.Is(oldKey, "required")))
+                report.Add(ContractChangeKind.IdempotencyKeyRequired, ContractPosition.OutsiderRequest, name);
+            if (oldKey is not null && newKey is null)
+                report.Add(ContractChangeKind.IdempotencyRemoved, ContractPosition.OutsiderRequest, name);
+
             foreach (var (key, parameter) in before) {
                 var member = SchemaShape.Text(parameter["name"]) ?? key;
                 var place = $"the {SchemaShape.Text(parameter["in"])} of {name}";
@@ -88,7 +101,7 @@ internal static partial class HttpApiContracts {
                     continue;
                 }
 
-                if (!Is(parameter, "required") && Is(other, "required"))
+                if (!SchemaShape.Is(parameter, "required") && SchemaShape.Is(other, "required"))
                     report.Add(ContractChangeKind.MemberBecameRequired, ContractPosition.OutsiderRequest, place, member);
                 SchemaComparer.Compare(parameter["schema"], other["schema"], ContractPosition.OutsiderRequest, place, report.Add,
                     path: member, releasedRoot: released, currentRoot: current);
@@ -98,7 +111,7 @@ internal static partial class HttpApiContracts {
             }
 
             foreach (var (key, parameter) in now)
-                if (!before.ContainsKey(key) && Is(parameter, "required"))
+                if (!before.ContainsKey(key) && SchemaShape.Is(parameter, "required"))
                     report.Add(ContractChangeKind.MemberAddedRequired, ContractPosition.OutsiderRequest,
                         $"the {SchemaShape.Text(parameter["in"])} of {name}", SchemaShape.Text(parameter["name"]) ?? key);
         }
@@ -106,7 +119,7 @@ internal static partial class HttpApiContracts {
         private void CompareBody(JsonObject? before, JsonObject? now) {
             var place = $"the body of {name}";
             if (before is null) {
-                if (now is not null && Is(now, "required"))
+                if (now is not null && SchemaShape.Is(now, "required"))
                     report.Add(ContractChangeKind.MemberAddedRequired, ContractPosition.OutsiderRequest, place);
                 return;
             }
@@ -116,7 +129,7 @@ internal static partial class HttpApiContracts {
                 return;
             }
 
-            if (!Is(before, "required") && Is(now, "required"))
+            if (!SchemaShape.Is(before, "required") && SchemaShape.Is(now, "required"))
                 report.Add(ContractChangeKind.MemberBecameRequired, ContractPosition.OutsiderRequest, place);
             CompareContent(before, now, ContractPosition.OutsiderRequest, place, report.Add);
         }
@@ -167,36 +180,43 @@ internal static partial class HttpApiContracts {
 
         // Each way to sign in that worked has to work still: one of the current ones asks for nothing beyond it.
         private void CompareSecurity(JsonNode? before, JsonNode? now) {
-            var ways = Ways(now);
+            var ways = Ways(now, current);
             if (ways.Count == 0) return;
 
-            foreach (var way in Ways(before) is { Count: > 0 } old ? old : [[]])
-                if (!ways.Any(other => other.IsSubsetOf(way))) {
+            foreach (var way in Ways(before, released) is { Count: > 0 } old ? old : [[]])
+                if (!ways.Any(other => other.Keys.All(way.ContainsKey))) {
                     report.Add(ContractChangeKind.AccessStricter, ContractPosition.OutsiderRequest, name,
-                        detail: "a sign-in with " + string.Join(" or ", ways.Select(static other => string.Join(" and ", other.Select(static s => $"'{s}'")))));
+                        detail: "a sign-in with " + string.Join(" or ", ways.Select(static other => string.Join(" and ", other.Values))));
                     return;
                 }
         }
 
-        private static List<HashSet<string>> Ways(JsonNode? security) {
-            return security is JsonArray list
-                ? [.. list.OfType<JsonObject>().Select(static way => way.Select(static entry => entry.Key).ToHashSet(StringComparer.Ordinal))]
-                : [];
+        // What each way asks for: by what a caller sends, which another header or another scheme changes and another name in
+        // the document does not, with the words for it. A scope is one more thing asked for.
+        private static List<Dictionary<string, string>> Ways(JsonNode? security, JsonObject root) {
+            var ways = new List<Dictionary<string, string>>();
+            foreach (var entry in (security as JsonArray ?? []).OfType<JsonObject>()) {
+                var way = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var (scheme, scopes) in entry) {
+                    var definition = Resolve(((root["components"] as JsonObject)?["securitySchemes"] as JsonObject)?[scheme], root);
+                    var sent = definition is null
+                        ? ""
+                        : string.Join(' ', ((string[])["type", "scheme", "in", "name", "openIdConnectUrl"])
+                            .Select(member => SchemaShape.Text(definition[member])).OfType<string>()).ToLowerInvariant();
+                    var key = sent.Length == 0 ? scheme : sent;
+                    way[key] = sent.Length == 0 ? $"'{scheme}'" : $"'{scheme}' ({sent})";
+                    foreach (var scope in (scopes as JsonArray ?? []).Select(SchemaShape.Text).OfType<string>())
+                        way[$"{key} {scope}"] = $"the scope '{scope}'";
+                }
+
+                ways.Add(way);
+            }
+
+            return ways;
         }
 
         private static JsonObject? Resolve(JsonNode? node, JsonObject root) {
-            for (var hops = 0; hops < 8; hops++) {
-                if (node is not JsonObject found || SchemaShape.Text(found["$ref"]) is not { } pointer) break;
-
-                node = root;
-                foreach (var segment in pointer.TrimStart('#', '/').Split('/')) node = (node as JsonObject)?[segment];
-            }
-
-            return node as JsonObject;
-        }
-
-        private static bool Is(JsonObject node, string flag) {
-            return node[flag] is JsonValue value && value.TryGetValue<bool>(out var set) && set;
+            return node is JsonObject ? SchemaShape.Follow(node, root) : null;
         }
     }
 }

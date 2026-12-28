@@ -96,11 +96,13 @@ internal static class OperationContracts {
 
     private static readonly HashSet<string> CallMembers = [
         "params", "result", "file", "errors", "requires", "idempotent", "keyRequired", "readOnly", "maxRequestBytes",
-        "aliases", "tags", "sortKeys", "sortKeyFamilies", "maxSortLevels", "verb", "route", "bindings"
+        "aliases", "tags", "sortKeys", "sortKeyFamilies", "maxSortLevels", "verb", "route", "bindings",
+        // Which HTTP API the route belongs to: the document of that API says what is gone there.
+        "httpApi"
     ];
 
     private static void CompareOperation(JsonObject before, JsonObject now, ContractReport report) {
-        var traits = Is(before, "idempotent") && Is(now, "idempotent") ? ContractTraits.Idempotent : ContractTraits.None;
+        var traits = SchemaShape.Is(before, "idempotent") && SchemaShape.Is(now, "idempotent") ? ContractTraits.Idempotent : ContractTraits.None;
         SchemaComparer.Compare(before["params"], now["params"], ContractPosition.Params, Request, report.Add, traits);
         CompareAnswer(before, now, report);
         CompareErrors(before["errors"] as JsonObject ?? [], now["errors"] as JsonObject ?? [], report);
@@ -108,11 +110,11 @@ internal static class OperationContracts {
         AccessComparer.Compare(before["requires"], now["requires"],
             now.ContainsKey("httpApi") ? ContractPosition.OutsiderRequest : ContractPosition.Params, "the call", report);
 
-        if (Is(now, "keyRequired") && !(Is(before, "keyRequired") && Is(before, "idempotent")))
-            report.Add(ContractChangeKind.IdempotencyKeyRequired, ContractPosition.Params, Request);
-        if (Is(before, "idempotent") && !Is(now, "idempotent"))
-            report.Add(ContractChangeKind.IdempotencyRemoved, ContractPosition.Params, Request);
-        if (Is(before, "readOnly") && !Is(now, "readOnly"))
+        if (SchemaShape.Is(now, "keyRequired") && !(SchemaShape.Is(before, "keyRequired") && SchemaShape.Is(before, "idempotent")))
+            report.Add(ContractChangeKind.IdempotencyKeyRequired, ContractPosition.Params, "it");
+        if (SchemaShape.Is(before, "idempotent") && !SchemaShape.Is(now, "idempotent"))
+            report.Add(ContractChangeKind.IdempotencyRemoved, ContractPosition.Params, "it");
+        if (SchemaShape.Is(before, "readOnly") && !SchemaShape.Is(now, "readOnly"))
             report.Add(ContractChangeKind.QueryBecameCommand, ContractPosition.Params, Request);
 
         CompareSort(before, now, report);
@@ -169,7 +171,7 @@ internal static class OperationContracts {
         SchemaComparer.Compare(before["result"], now["result"], ContractPosition.Answer, Answer, report.Add);
 
         static string Form(JsonObject call) {
-            return Is(call, "file") ? "a file" : call.ContainsKey("result") ? "JSON" : "nothing";
+            return SchemaShape.Is(call, "file") ? "a file" : call.ContainsKey("result") ? "JSON" : "nothing";
         }
     }
 
@@ -222,10 +224,6 @@ internal static class OperationContracts {
         return node is JsonValue value && long.TryParse(value.ToJsonString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var number)
             ? number
             : null;
-    }
-
-    private static bool Is(JsonObject entry, string flag) {
-        return entry[flag] is JsonValue value && value.TryGetValue<bool>(out var set) && set;
     }
 
     private static void CompareTopic(JsonObject before, JsonObject now, ContractReport report) {

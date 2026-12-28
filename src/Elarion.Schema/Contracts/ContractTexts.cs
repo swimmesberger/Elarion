@@ -35,6 +35,7 @@ internal static class ContractTexts {
             ContractChangeKind.EnumValueAdded => $"{member} may be {detail} now",
             ContractChangeKind.KindAdded => $"{inside} has the new kind {detail}",
             ContractChangeKind.CaseAdded => $"{inside} has the new case {detail}",
+            ContractChangeKind.CaseMemberAdded => $"{member} is new in one case of the union, and another case has it already",
             ContractChangeKind.EnumValueRemoved => $"{member} may no longer be {detail}",
             ContractChangeKind.KindRemoved => $"{inside} no longer has the kind {detail}",
             ContractChangeKind.CaseRemoved => $"{inside} no longer has the case {detail}",
@@ -48,8 +49,8 @@ internal static class ContractTexts {
             ContractChangeKind.FormerNameDropped => $"it no longer answers to its former name {detail}",
             ContractChangeKind.AccessStricter => $"{finding.Place} asks for {detail}",
             ContractChangeKind.ErrorAdded => $"it declares the new error code {detail}",
-            ContractChangeKind.IdempotencyKeyRequired => "it needs an idempotency key now",
-            ContractChangeKind.IdempotencyRemoved => "it is no longer idempotent",
+            ContractChangeKind.IdempotencyKeyRequired => $"{finding.Place} needs an idempotency key now",
+            ContractChangeKind.IdempotencyRemoved => $"{finding.Place} is no longer idempotent",
             ContractChangeKind.QueryBecameCommand => "it is a command now and no longer a query",
             ContractChangeKind.AddressChanged => $"{finding.Place} changed from {detail}",
             _ => $"'{Join(finding.Path, detail)}' of {finding.Place} is different"
@@ -72,7 +73,7 @@ internal static class ContractTexts {
                 ContractPosition.Answer => "A page of the last release still reads it.",
                 _ => "An outsider still uses it."
             };
-        if (finding is { Kind: ContractChangeKind.AccessStricter, Place: "a subscription" })
+        if (finding is { Kind: ContractChangeKind.AccessStricter, Place: AccessComparer.Subscription })
             return "A page of the last release loses its whole event stream when it may not subscribe.";
 
         return finding.Kind switch {
@@ -89,8 +90,8 @@ internal static class ContractTexts {
                 "A node of the last release that writes the state loses it.",
             ContractChangeKind.MemberRemoved or ContractChangeKind.OptionalMemberRemoved when ContractRules.Reads(finding.Position) =>
                 $"What {Lower(who)} {holds} there is dropped without a word.",
-            ContractChangeKind.CaseAdded or ContractChangeKind.CaseRemoved or ContractChangeKind.MemberBecameOptional
-                when ContractRules.Reads(finding.Position) => $"What {Lower(who)} {holds} may fit no case, or two, and is refused.",
+            ContractChangeKind.CaseAdded or ContractChangeKind.CaseMemberAdded or ContractChangeKind.CaseRemoved
+                or ContractChangeKind.MemberBecameOptional when ContractRules.Reads(finding.Position) => $"What {Lower(who)} {holds} may fit no case, or two, and is refused.",
             ContractChangeKind.ValidationStricter when finding.Position == ContractPosition.Params =>
                 $"{who} shows the message.",
             ContractChangeKind.IntegerNarrowed when finding.Position == ContractPosition.Params =>
@@ -99,6 +100,7 @@ internal static class ContractTexts {
                 "A node of the last release cannot read it, and it cannot wait for another node.",
             ContractChangeKind.EnumValueAdded or ContractChangeKind.KindAdded when finding.Position == ContractPosition.Answer =>
                 $"{who} passes it through without knowing it.",
+            ContractChangeKind.CaseMemberAdded => $"{who} tells the cases apart by it, and may refuse it here.",
             ContractChangeKind.ErrorAdded => $"{who} shows it as an error it does not know.",
             ContractChangeKind.DefaultChanged => $"Where {Lower(who)} leaves it out, the new one counts.",
             ContractChangeKind.AccessStricter when finding.Position == ContractPosition.Params =>
@@ -131,6 +133,7 @@ internal static class ContractTexts {
                 or ContractChangeKind.IntegerNarrowed => "Add a second member with the new type beside this one.",
             ContractChangeKind.EnumValueRemoved or ContractChangeKind.KindRemoved => "Stop writing it first, and remove it one release later.",
             ContractChangeKind.SortKeyRemoved => "Keep the key one release longer.",
+            ContractChangeKind.CaseMemberAdded => "Give the member a name no other case has, or the union a discriminator.",
             ContractChangeKind.CaseAdded or ContractChangeKind.CaseRemoved or ContractChangeKind.MemberBecameOptional =>
                 "Give the union a discriminator, or add a second contract with the new shape.",
             ContractChangeKind.ValidationStricter => "Keep the rule, and check the stricter one in the handler for what is new.",
@@ -139,7 +142,7 @@ internal static class ContractTexts {
             ContractChangeKind.FormerNameDropped => "Keep the former name in Aliases until none does.",
             ContractChangeKind.IdempotencyKeyRequired => "Set KeyRequired = false.",
             ContractChangeKind.IdempotencyRemoved => "Keep [Idempotent].",
-            ContractChangeKind.AccessStricter when finding.Place == "a subscription" => "Add a second topic that asks for it.",
+            ContractChangeKind.AccessStricter when finding.Place == AccessComparer.Subscription => "Add a second topic that asks for it.",
             ContractChangeKind.EnumValueAdded or ContractChangeKind.KindAdded or ContractChangeKind.ValidationLooser
                 or ContractChangeKind.TextFormatChanged => NewVersion(finding),
             ContractChangeKind.AddressChanged or ContractChangeKind.AccessStricter or ContractChangeKind.QueryBecameCommand

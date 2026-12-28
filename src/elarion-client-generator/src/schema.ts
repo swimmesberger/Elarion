@@ -77,6 +77,8 @@ export interface JsonSchema {
    * build that compares the schema with the last release; the generated types ask for them all the same.
    */
   'x-elarion-reader-fills'?: string[]
+  /** The declared values of an enum that travels as a number, for the same comparison: the generated type is a number. */
+  'x-elarion-enum-numbers'?: number[]
 }
 
 /**
@@ -109,6 +111,8 @@ export interface RpcMethodSchema {
   idempotent?: boolean
   /** Set when a call without an idempotency key is refused (`[Idempotent(KeyRequired = true)]`). */
   keyRequired?: boolean
+  /** The HTTP API the operation is a route of as well (ADR-0233), for the comparison with the last release only. */
+  httpApi?: string
   /** The largest request body in bytes (`[RequestLimits]`, ADR-0220); omitted when the handler declares none. */
   maxRequestBytes?: number
   /** The module the operation belongs to; read only to document it, a module schema holds its module's operations. */
