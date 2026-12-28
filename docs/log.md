@@ -2,6 +2,11 @@
 
 ## 2026-12-28
 
+* **Update**: [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) says why the nodes of a journal take turns on SQLite as those of a queue do
+* **Update**: [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) says why whatever a queue's worker writes on SQLite renews its lease, and why a node starts nothing while another worker misses its renewals: the renewal alone came too late beside handlers that write one after the other
+
+## 2026-12-28
+
 * **Update**: the [plan of spec 0141](../specs/0141-open-connections-end-with-the-sign-in.plan.md) has the check of ASP.NET Core Identity in `Elarion.AspNetCore`, because Identity no longer needs EF Core ([ADR-0288](decisions/0288-identity-has-stores-on-the-sql-session.md))
 * **Update**: a review of [spec 0141](../specs/0141-open-connections-end-with-the-sign-in.md): SC-003 names the 50 seconds the checks are asked at, FR-014 says that a role deleted for everybody is not noticed, and FR-018 that the call throws in a unit of work no handler owns. [ADR-0290](decisions/0290-what-is-open-is-asked-again-whether-its-sign-in-holds.md) compares the relay with the hints, and the glossary has the open sign-in
 * **Update**: [Open connections end with the sign-in](capabilities/open-sign-ins.mdx) and [ASP.NET Core Identity](capabilities/identity.mdx) describe the check of Identity. [Spec 0141](../specs/0141-open-connections-end-with-the-sign-in.md) and its plan say what Identity 11.0 showed: a removed passkey does not change the security stamp, and telling a lost role needs the role type

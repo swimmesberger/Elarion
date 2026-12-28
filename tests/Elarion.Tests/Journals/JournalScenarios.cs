@@ -4,7 +4,9 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
+using Elarion.Tests.Jobs;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -36,6 +38,112 @@ public sealed class SqliteJournalTests(JournalSqliteFixture fixture) : JournalSc
         await node.StartAsync();
         await SqliteLeases.AssertRenewalLastsAsync(node.Host, new SqlStatement($"SELECT lease_until FROM elarion_journal_workers"),
             node.Options.LeaseDuration, TestContext.Current.CancellationToken);
+    }
+
+    // The renewal waits for the file as every writer does, and in no order: beside consumers that write one after the other it may
+    // not get it for many leases. What the worker writes meanwhile keeps the lease.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Spec0113_FR012_TheNumberingAndTheEndOfACall_RenewTheLeaseAlong(bool transactional) {
+        await using var node = await StartAsync(false);
+        // The renewal itself comes after twelve minutes, and no poll writes how far the slices are, so neither is what this test
+        // sees. An append wakes the worker.
+        node.Options.LeaseDuration = TimeSpan.FromHours(1);
+        node.Options.PollingInterval = TimeSpan.FromMinutes(5);
+        await node.StartAsync();
+        var (consumer, other) = transactional ? ("note-copy", "note-outside") : ("note-outside", "note-copy");
+        await node.WaitAsync(() => Task.FromResult(node.Worker.SliceCount == 64));
+        // The end of its call would renew the lease too.
+        await node.ControlAsync(control => control.PauseAsync(other, ct: TestContext.Current.CancellationToken));
+        var numbered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        node.Script.Behavior = async call => {
+            numbered.TrySetResult(await HoldsLeaseAsync(node));
+            // In the consumer's transaction where it has one, which the move of the position is part of.
+            await EndLeaseAsync(call.Services.GetRequiredService<ISqlSession>());
+            return Result.Success();
+        };
+        await using (var scope = node.Host.CreateScope()) {
+            await EndLeaseAsync(scope.Session);
+            await scope.Get<IJournal<NoteEntry>>().AppendAsync(new NoteEntry("n", 1), TestContext.Current.CancellationToken);
+        }
+
+        await node.WaitAsync(async () =>
+            await node.ValueAsync<long>(new SqlStatement($"SELECT max(position) FROM elarion_journal_slices WHERE consumer = {consumer}")) == 1);
+        Assert.True(await numbered.Task, "The numbering renewed the lease.");
+        Assert.True(await HoldsLeaseAsync(node), "The end of the call renewed the lease.");
+    }
+
+    // A worker that missed renewals gets no slices before its lease is over, so both times have to move.
+    private static Task EndLeaseAsync(ISqlSession session) {
+        var over = DateTimeOffset.UtcNow.AddMinutes(-1);
+        return session.ExecuteAsync($"UPDATE elarion_journal_workers SET silent_from = {over}, lease_until = {over}",
+            TestContext.Current.CancellationToken);
+    }
+
+    private static async Task<bool> HoldsLeaseAsync(JournalNode node) {
+        var now = DateTimeOffset.UtcNow;
+        return await node.ValueAsync<long>(
+            new SqlStatement($"SELECT count(*) FROM elarion_journal_workers WHERE silent_from > {now} AND lease_until > {now}")) == 1;
+    }
+
+    [Fact]
+    public async Task Spec0113_FR012_NodesWhoseConsumersWriteOneAfterTheOther_KeepTheirSlices() {
+        // Twenty calls at a time wait for the one writer's place, and so do the renewals of the two leases, in no order: one may
+        // wait for many leases, while its node ends one call after the other.
+        await using var first = await fixture.StartAsync(false, static services => services.AddSingleton<ILoggerProvider, JobLogs>());
+        await using var second = fixture.Join(first, static services => services.AddSingleton<ILoggerProvider, JobLogs>());
+        JournalNode[] nodes = [first, second];
+        foreach (var node in nodes) {
+            node.Options.LeaseDuration = TimeSpan.FromSeconds(2);
+            node.Script.Behavior = static async call => {
+                await JournalNode.WriteAsync(call);
+                await Task.Delay(TimeSpan.FromMilliseconds(150), call.Token);
+                return Result.Success();
+            };
+            await node.StartAsync();
+        }
+
+        await first.WaitAsync(() => Task.FromResult(first.Worker.SliceCount == 32 && second.Worker.SliceCount == 32));
+        await first.AppendAsync([.. Enumerable.Range(1, 40).Select(static number => new OrderPaid($"k{number}", number))]);
+        await first.DoneAsync("order-state", "order-paid");
+
+        Assert.Empty(nodes.SelectMany(static node => node.Host.Services.GetServices<ILoggerProvider>().OfType<JobLogs>().Single().Entries)
+            .Where(static entry => entry.Level >= LogLevel.Warning).Select(static entry => entry.Message));
+        foreach (var consumer in new[] { "order-state", "order-paid" })
+            Assert.Equal(Enumerable.Range(1, 40), nodes.SelectMany(node => node.Got(consumer)).Order());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Spec0113_FR012_AWorkerThatDied_IsReplaced_AlsoWhileACallGoesOn(bool busy) {
+        // The one that lives lets the other have the file before it takes the slices, but not for as long as its own calls run.
+        await using var node = await fixture.StartAsync(false);
+        await using var dead = fixture.Join(node);
+        node.Options.LeaseDuration = dead.Options.LeaseDuration = TimeSpan.FromSeconds(2);
+        await node.StartAsync();
+        await dead.StartAsync();
+        await node.WaitAsync(() => Task.FromResult(node.Worker.SliceCount == 32 && dead.Worker.SliceCount == 32));
+        using var held = new CancellationTokenSource();
+        node.Script.Behavior = dead.Script.Behavior = async call => {
+            if (call.Consumer != "note-outside") return Result.Success();
+
+            await Task.WhenAny(Task.Delay(Timeout.Infinite, held.Token));
+            return Result.Success();
+        };
+        if (busy) {
+            await using var scope = node.Host.CreateScope();
+            await scope.Get<IJournal<NoteEntry>>().AppendManyAsync([.. Enumerable.Range(1, 40).Select(static number => new NoteEntry("n", number))],
+                TestContext.Current.CancellationToken);
+            await node.WaitAsync(() => Task.FromResult(node.Got("note-outside").Count > 0));
+        }
+
+        dead.Worker.Crash();
+        await node.AppendAsync([.. Enumerable.Range(1, 60).Select(static number => new OrderPaid($"k{number}", number))]);
+        await node.WaitAsync(() => Task.FromResult(node.Worker.SliceCount == 64));
+        await held.CancelAsync();
+        await node.DoneAsync("order-state", "order-paid");
     }
 }
 

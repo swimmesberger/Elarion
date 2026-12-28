@@ -249,6 +249,7 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
         const int count = 1_000;
         var host = await HostAsync();
         var prefix = Tag();
+        var ids = new Dictionary<string, Guid>(StringComparer.Ordinal);
         // Each handler writes its row, then lingers a little in its transaction, so a kill finds runs in flight.
         Script.Default = static async call => {
             await call.WriteRowAsync();
@@ -258,31 +259,59 @@ public abstract class JobCrashTests(IJobStoreFixture fixture) : JobStoreTestBase
         await using (var scope = host.CreateScope()) {
             var jobs = scope.Get<IJobs>();
             await using var unit = await scope.UnitOfWork.BeginAsync(new Elarion.Abstractions.Pipeline.UnitOfWorkOptions(), Ct);
-            for (var index = 0; index < count; index++)
-                await jobs.EnqueueAsync(new PlainJob($"{prefix}-{index:D4}"), Ct);
+            for (var index = 0; index < count; index++) {
+                var tag = $"{prefix}-{index:D4}";
+                ids[tag] = (await jobs.EnqueueAsync(new PlainJob(tag), Ct)).Id;
+            }
+
             await unit.CommitAsync(Ct);
         }
 
         var random = new Random(68);
         var nodes = new[] { await RunningPeerAsync(host), await RunningPeerAsync(host) };
+        List<JobTestHost> everyNode = [.. nodes];
         var kills = 0;
         while (await PendingAsync(host) > 0) {
             await Task.Delay(random.Next(100, 600), Ct);
-            if (kills >= 6) continue;
+            // A job whose process died three times ends as interrupted, without its effect (FR-037). On a slow machine the kills
+            // are far enough apart for one job to meet three of them, so none comes while a job has met two.
+            if (kills >= 6 || await host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_messages WHERE losses > 1") > 0) continue;
 
             var victim = random.Next(nodes.Length);
             nodes[victim].Crash();
             nodes[victim] = await RunningPeerAsync(host);
+            everyNode.Add(nodes[victim]);
             kills++;
         }
 
         kills.Should().BeGreaterThan(0);
+        (await WithoutEffectAsync(host, ids)).Should().BeEmpty(WarningsOf(everyNode));
         (await host.ValueAsync<long>($"SELECT count(*) FROM store_demo_rows WHERE tag LIKE {prefix + "-%"}"))
             .Should().Be(count);
         (await host.ValueAsync<long>(
                 $"SELECT count(*) FROM (SELECT tag FROM store_demo_rows WHERE tag LIKE {prefix + "-%"} GROUP BY tag HAVING count(*) <> 1) t"))
             .Should().Be(0);
         (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state <> {"succeeded"}")).Should().Be(0);
+    }
+
+    // The jobs that left no row, each with how it ended: a count alone does not say whether a job failed or lost its effect.
+    private static async Task<List<string>> WithoutEffectAsync(JobTestHost host, Dictionary<string, Guid> ids) {
+        List<string> written;
+        await using (var scope = host.CreateScope())
+            written = await scope.Session.QueryValuesAsync<string>($"SELECT tag FROM store_demo_rows", Ct);
+        List<string> without = [];
+        foreach (var tag in ids.Keys.Except(written, StringComparer.Ordinal)) {
+            var job = await host.GetAsync(ids[tag]);
+            without.Add($"{tag}: {job.State} after {job.Attempts} attempt(s), {job.LastError?.Code}: {job.LastError?.Message}");
+        }
+
+        return without;
+    }
+
+    private static string WarningsOf(IEnumerable<JobTestHost> nodes) {
+        return string.Join(Environment.NewLine, nodes.SelectMany(static (node, index) => node.Logs.Entries
+            .Where(static entry => entry.Level >= Microsoft.Extensions.Logging.LogLevel.Warning)
+            .Select(entry => $"node {index}: {entry.Level}: {entry.Message}")));
     }
 
     private static Task<long> PendingAsync(JobTestHost host) {
