@@ -3248,6 +3248,10 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **An event is delivered at once after `ElarionTestFixture.ResetAsync` under a running journal worker** (`Elarion.Journals`). When
+  the reset met the renewal of the worker's lease, the node registered itself twice and gave half of its slices to the
+  registration it did not use, so entries of those waited until that lease ended, 30 seconds by default. Only tests that reset
+  the database of a running host were affected; no package empties these tables in an application.
 - **A node that cannot renew its lease stops its runs before another node may take them over** (`Elarion.Queues`,
   `Elarion.Journals`, on PostgreSQL). It cancelled the tokens of its running handlers at the moment its lease ended, which is
   when another node may start the same work, so a handler without a transaction could still run for a moment beside its

@@ -5,6 +5,7 @@ using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
+using Elarion.Journals;
 using Elarion.Sql;
 using Elarion.Sql.Sqlite;
 using Elarion.Tests.Infrastructure;
@@ -132,6 +133,53 @@ public sealed class JournalNodeTests(JournalFixture fixture) : IClassFixture<Jou
         await second.DoneAsync("order-state", "order-paid");
         Assert.Equal(64, second.Worker.SliceCount);
         Assert.Equal(Enumerable.Range(1, 40), first.Got("order-paid").Concat(second.Got("order-paid")));
+    }
+
+    // The renewal finds its row gone and the loop hears of the reset, so both begin anew. A registration that one of them left
+    // behind would get half of the slices, and nobody would read those until its lease ends.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Spec0113_FR030_AResetUnderARunningWorker_LeavesOneRegistration(bool atOnce) {
+        await using var node = await fixture.StartAsync(services: static services =>
+            services.Configure<JournalsOptions>(static options => options.LeaseDuration = TimeSpan.FromSeconds(5)));
+        await node.WaitAsync(() => Task.FromResult(node.Worker.SliceCount == 64));
+        var first = Assert.Single(await WorkersAsync());
+        var database = node.Host.Services.GetRequiredService<JournalDatabase>();
+
+        await using (var scope = node.Host.CreateScope()) {
+            await using var unit = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+            await scope.Session.ExecuteAsync(SqlStatement.Verbatim("LOCK TABLE elarion_journal_workers IN EXCLUSIVE MODE"), Ct);
+            await scope.Session.ExecuteAsync($"DELETE FROM elarion_journal_workers", Ct);
+            if (atOnce) {
+                // Both are on their way to a new registration when the lock goes: the renewal comes every second.
+                database.Forget();
+                await Task.Delay(TimeSpan.FromSeconds(2.5), Ct);
+            }
+
+            await unit.CommitAsync(Ct);
+        }
+
+        await node.WaitAsync(async () => await WorkersAsync() is { Count: > 0 });
+        if (!atOnce) {
+            // The renewal was first.
+            var renewed = Assert.Single(await WorkersAsync());
+            Assert.NotEqual(first, renewed);
+            database.Forget();
+            await node.WaitAsync(async () => (await WorkersAsync()).Exists(id => id != renewed));
+        }
+
+        await Task.Delay(200, Ct);
+        Assert.Single(await WorkersAsync());
+        await node.WaitAsync(() => Task.FromResult(node.Worker.SliceCount == 64));
+        await node.AppendAsync(JournalNode.Paid("a", 3));
+        await node.DoneAsync("order-state", "order-paid");
+        Assert.Equal([1, 2, 3], node.Got("order-paid", "a"));
+
+        async Task<List<Guid>> WorkersAsync() {
+            await using var scope = node.Host.CreateScope();
+            return await scope.Session.QueryValuesAsync<Guid>($"SELECT id FROM elarion_journal_workers ORDER BY id", Ct);
+        }
     }
 
     [Theory]
