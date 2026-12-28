@@ -93,11 +93,13 @@ public enum ElarionCapability {
     /// </summary>
     ClientCommands = 17,
 
+    // 18 to 25 are given to changes that are on their way. The numbers are in compiled packages, so none is ever used for another meaning.
+
     /// <summary>
     /// A type of a module injects <c>IMailer</c> to send mails (spec 0158): <c>Elarion.Mail</c>, which registers it on a SQL
     /// database. The use names the type in <see cref="ElarionCapabilityUse.Handler"/>.
     /// </summary>
-    Mail = 18
+    Mail = 26
 }
 
 /// <summary>

@@ -37,6 +37,9 @@ internal sealed class MailServiceStandIn(FakeTimeProvider clock, bool isRelay) :
     /// <summary>What the service says of a mail it took.</summary>
     public Dictionary<string, string> Status { get; } = [];
 
+    /// <summary>The mail a person at the relay sent in place of another one.</summary>
+    public Dictionary<string, string> SentAgainAs { get; } = [];
+
     /// <summary>What goes wrong with every call until a test takes it away.</summary>
     public Fault? Always { get; set; }
 
@@ -108,7 +111,8 @@ internal sealed class MailServiceStandIn(FakeTimeProvider clock, bool isRelay) :
 
     private string Receipt(string id) {
         var code = _failureCodes.TryGetValue(id, out var known) ? $",\"failure_code\":\"{known}\"" : "";
-        return $$"""{"object":"email","id":"{{id}}","{{(isRelay ? "status" : "last_event")}}":"{{Status[id]}}"{{code}}}""";
+        var again = SentAgainAs.TryGetValue(id, out var other) ? $",\"resent_as\":\"{other}\"" : "";
+        return $$"""{"object":"email","id":"{{id}}","{{(isRelay ? "status" : "last_event")}}":"{{Status[id]}}"{{code}}{{again}}}""";
     }
 
     public static HttpResponseMessage Json(int status, string json) {

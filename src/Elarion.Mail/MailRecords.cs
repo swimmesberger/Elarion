@@ -59,6 +59,11 @@ internal sealed class MailRecords(
              """, ct);
     }
 
+    /// <summary>The mail that sends this one again; there is one at most.</summary>
+    public Task<MailStateRow?> FindAgainAsync(Guid id, CancellationToken ct) {
+        return session.QueryFirstOrDefaultAsync<MailStateRow>($"{MailStateRow.Select} WHERE again_of = {id}", ct);
+    }
+
     public Task<MailRow?> ReadAsync(Guid id, CancellationToken ct) {
         return session.QueryFirstOrDefaultAsync<MailRow>($"{MailRow.Select} WHERE id = {id}", ct);
     }
@@ -167,6 +172,30 @@ internal sealed class MailRecords(
                  """, ct)
             .ConfigureAwait(false);
         if (row is not null && !CanBeSentAgain(row.State)) await DropFilesAsync(id, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// What a person found out about an uncertain mail (FR-053), or <see langword="null"/> when it is not uncertain. Nobody asks the
+    /// service any more. It is no event, as nothing is that an uncertain mail becomes.
+    /// </summary>
+    public async Task<MailState?> SettleAsync(Guid id, bool wasSent, CancellationToken ct) {
+        var (state, code, message) = wasSent
+            ? (MailState.Sent, (string?)null, (string?)null)
+            : (MailState.Failed, MailErrorCodes.SettledAsNotSent, "A person settled that the mail was not sent.");
+        var now = Now;
+        var changed = await session.ExecuteAsync(
+                $"""
+                 UPDATE {MailRow.Table}
+                 SET state = {state}, ended_at = {now}, failure_code = {code}, failure_message = {message},
+                     follow_ended_at = coalesce(follow_ended_at, {now})
+                 WHERE id = {id} AND state = 'Uncertain'{TenantLabel.Matches(TenantLabel.Read(services))}
+                 """, ct)
+            .ConfigureAwait(false);
+        if (changed == 0) return null;
+
+        if (wasSent) await DropFilesAsync(id, ct).ConfigureAwait(false);
+        notice.AfterCommit(session, () => MailTelemetry.RecordEnded(state));
+        return state;
     }
 
     public Task DropFilesAsync(Guid id, CancellationToken ct) {

@@ -32,7 +32,7 @@ public sealed class ElarionCapabilityTests {
                 [ElarionCapability.Journals] = 15,
                 [ElarionCapability.RateLimiting] = 16,
                 [ElarionCapability.ClientCommands] = 17,
-                [ElarionCapability.Mail] = 18
+                [ElarionCapability.Mail] = 26
             });
     }
 }

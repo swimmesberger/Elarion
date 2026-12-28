@@ -77,6 +77,8 @@ internal sealed class Mailer(ISqlSession session, IQueueStore queue, MailRecords
 
             if (row.OnceKey is not null && await records.FindHolderAsync(row.TenantId, row.OnceKey, ct).ConfigureAwait(false) is { } holder)
                 return new EnqueuedMail(holder.Id, holder.State, EnqueuedMailOutcome.AlreadyEnqueued);
+            if (row.AgainOf is { } first && await records.FindAgainAsync(first, ct).ConfigureAwait(false) is { } again)
+                return new EnqueuedMail(again.Id, again.State, EnqueuedMailOutcome.AlreadyEnqueued);
         }
 
         return AppError.Conflict("Another mail with the same once-key changed at the same time.", "concurrency.mail_once_key");

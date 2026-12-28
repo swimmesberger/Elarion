@@ -16,7 +16,8 @@ minor releases may include breaking changes.
   `Uncertain` and is never sent again. `Confidential` stores a link or a code encrypted and deletes it once the mail was sent.
   `MailSendOptions.OnceKey` makes a command repeatable. A host composed with `AddElarion` on PostgreSQL or SQLite has it by referencing the
   package and setting `Elarion:Mail:Service`, `ApiKey` and `From`; without a service it captures its mails in Development and does not
-  start anywhere else. `ElarionTestFixture.Mail` lists the mails of a test host. The migration creates `elarion_mails` and
+  start anywhere else. The module `Mail` has the operations `mail.list`, `mail.get`, `mail.sendAgain`, `mail.settle` and `mail.cancel`, which
+  nobody may call before the host grants `ElarionPermissionSets.Mail.Read` or `.Operate`. `ElarionTestFixture.Mail` lists the mails of a test host. The migration creates `elarion_mails` and
   `elarion_mail_attachments`. See [Mail](https://elarion.wimmesberger.dev/docs/capabilities/mail).
 - **Hold one key of a queue** (`Elarion.Queues`, ADR-0314). `IQueueControl.HoldKeyAsync(queue, key, until, reason)` lets the messages of one
   key wait until a time, because the system that key stands for is away, while all others go on. The messages that wait use up no attempt.

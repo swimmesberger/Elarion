@@ -494,6 +494,10 @@ equal "the mail at the relay" \
   "$(jq -cn --arg key "$mail" '["/relay/emails", $key, "Bearer smoke", "grace@example.com", "Open https://aot.test/join?code=4711"]')" \
   "$(jq -c '[.path, .key, .authorization, .mail.to, .mail.text]' "$work/taken-mail")"
 
+call 200 POST /rpc/mail.list "${person[@]}" "${as_json[@]}" --data '{"filter":{"state":"Sent"}}'
+equal "the mail as an operator sees it" "[\"$mail\",\"grace@example.com\",true,null]" \
+  "$(jq -c '.items[0] | [.id, .recipient, .confidential, .subject]' "$work/body")"
+
 # A generic contract type: the generated metadata sets the init-only members of a page and writes them again.
 page='{"items":[{"id":"0199a1c4-0000-7000-8000-000000000001","name":"North"}],"page":2,"size":1,"total":3,"hasNext":true,"hasPrevious":true}'
 call 200 POST /pages/echo "${person[@]}" "${as_json[@]}" --data "{\"page\":$page}"

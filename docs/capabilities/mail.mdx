@@ -186,6 +186,38 @@ replace the key:
 { "Elarion": { "Mail": { "Service": "Resend", "Account": "acme", "ApiKey": "…", "From": "billing@acme.example" } } }
 ```
 
+## Looking at the mails, and helping
+
+A host with the package has the module `Mail`: operations for a page, a script or an agent of the people who run the application.
+Nobody may call them until the host grants a permission:
+
+```csharp
+builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
+    .Grant("support", ElarionPermissionSets.Mail.Read)        // look, change nothing
+    .Grant("operator", ElarionPermissionSets.Mail.Operate))); // look, send again, settle, cancel
+```
+
+| Operation | What it does | In `Read` |
+| --- | --- | --- |
+| `mail.list` | Lists the mails, newest first, a page at a time, by state, recipient and time: why each did not arrive, and what a waiting one waits for. | yes |
+| `mail.get` | Answers one mail with its text, the names of its files, and where the mail service has it. | yes |
+| `mail.sendAgain` | Sends a mail again that is `Failed`, `Expired` or `Bounced`. | |
+| `mail.settle` | Says of an `Uncertain` mail whether it was sent. | |
+| `mail.cancel` | Cancels a mail that waits. | |
+
+- **Sending again** makes a new mail with the same content, a key of its own and six days. It is refused when the mail service says that the
+  mail went out in the meantime, or does not say (`mail.sent_meanwhile`, `mail.receipt_unknown`). A mail is sent again once: a second click, or a
+  second person, gets the mail that exists.
+- **An uncertain mail** is not sent again before somebody found out what became of it, from the list of the mail service or from the recipient.
+  `mail.settle` with `wasSent: false` makes it `Failed`, and then `mail.sendAgain` works.
+- **A confidential mail** is shown without its subject and text, and cannot be sent again: its content is gone, and the link in it is most
+  likely too old. The person asks for a new one.
+- `mail.get` answers the HTML part as text. Show it in an `<iframe sandbox>` without scripts, for it is not yours.
+
+A caller in a tenant sees that tenant's mails. What somebody changed is in the [audit trail](/docs/concepts/auditing) of a host that has one.
+To have none of these operations, name the module [switchable](/docs/concepts/modules#switching-a-module-off) and set
+`Modules:Mail:Enabled` to `false`; the mails are sent as before.
+
 ## Confidential mails
 
 A link that resets a password, or a code for a sign-in, must not be readable in the database:

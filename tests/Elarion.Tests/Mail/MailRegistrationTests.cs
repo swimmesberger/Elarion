@@ -3,6 +3,7 @@ using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Mail;
 using Elarion.Hosting;
 using Elarion.Mail;
+using Elarion.Mail.Operations;
 using Elarion.Queues;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,6 +32,31 @@ public sealed class MailRegistrationTests {
 
         Assert.Equal(has, builder.Services.Any(static service => service.ServiceType == typeof(IMailer)));
         Assert.Equal(has, builder.Services.Any(static service => service.ServiceType == typeof(QueueWorker)));
+    }
+
+    [Theory]
+    [InlineData(ElarionDatabaseKind.InMemory, "sends mails, and no IMailer is registered")]
+    [InlineData(ElarionDatabaseKind.Sqlite, null)]
+    public void FR048_TheModuleOfTheOperations_NeedsASqlDatabase_AndIsWholeWithOne(ElarionDatabaseKind kind, string? refused) {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
+        builder.Services.AddLogging();
+        builder.Services.AddElarionMigrations(static options => options.ApplyOnStartup = false);
+        ElarionComposition.Compose(builder, elarion => {
+            if (kind == ElarionDatabaseKind.Sqlite) elarion.UseSqlite("Data Source=unused");
+            else elarion.UseInMemory();
+        }, static elarion => {
+            MailModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services);
+            MailPackageDefaults.Register(elarion);
+        }, static (services, validate) => services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
+
+        if (refused is not null) {
+            Assert.Contains(refused, Assert.Throws<InvalidOperationException>(builder.Build).Message);
+            return;
+        }
+
+        // Every operation and what it is made of can be resolved: the provider of a host in Development checks it.
+        using var app = builder.Build();
+        Assert.True(app.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(IHandler<SendMailAgain, Result<MailSentAgain>>)));
     }
 
     [Fact]

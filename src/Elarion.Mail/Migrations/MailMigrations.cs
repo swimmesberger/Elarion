@@ -39,8 +39,8 @@ internal sealed class MailTablesMigration : ICodeMigration {
             CREATE UNIQUE INDEX ux_elarion_mails_again_of ON elarion_mails (again_of) WHERE again_of IS NOT NULL;
             CREATE UNIQUE INDEX ux_elarion_mails_service_mail ON elarion_mails (service_mail_id, service, service_account)
                 WHERE service_mail_id IS NOT NULL;
-            CREATE INDEX ix_elarion_mails_state ON elarion_mails (tenant_id, state, id);
-            CREATE INDEX ix_elarion_mails_recipient ON elarion_mails (tenant_id, recipient, id);
+            CREATE INDEX ix_elarion_mails_state ON elarion_mails (state, id);
+            CREATE INDEX ix_elarion_mails_recipient ON elarion_mails (lower(recipient), id);
             CREATE INDEX ix_elarion_mails_expires ON elarion_mails (expires_at) WHERE state = 'Waiting';
             CREATE INDEX ix_elarion_mails_in_doubt ON elarion_mails (in_doubt_since) WHERE in_doubt_since IS NOT NULL;
             CREATE INDEX ix_elarion_mails_created ON elarion_mails (created_at);

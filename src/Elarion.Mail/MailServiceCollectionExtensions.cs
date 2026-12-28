@@ -3,6 +3,7 @@ using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.Queues;
 using Elarion.Mail;
 using Elarion.Mail.Migrations;
+using Elarion.Mail.Operations;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
 using Microsoft.Extensions.Configuration;
@@ -79,6 +80,10 @@ public static class MailServiceCollectionExtensions {
         services.AddScoped<MailRecords>();
         services.AddScoped<Mailer>();
         services.TryAddScoped<IMailer>(static provider => provider.GetRequiredService<Mailer>());
+        // The operations of the module write into the audit scope, which is inactive in a host without an audit trail.
+        services.AddElarionAuditing();
+        services.AddScoped<MailBrowser>();
+        services.AddScoped<MailRepairs>();
         services.AddSingleton(MailSendLayer.Consumer);
         services.AddSingleton(MailFollowLayer.Consumer);
         services.AddHostedService<MailStart>();
