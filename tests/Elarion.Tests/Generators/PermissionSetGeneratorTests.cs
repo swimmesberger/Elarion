@@ -221,14 +221,9 @@ public sealed class PermissionSetGeneratorTests {
     private static IReadOnlyList<MetadataReference> CreateMetadataReferences() {
         var trustedPlatformAssemblies = (string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES");
         trustedPlatformAssemblies.Should().NotBeNull();
-        // Elarion.Jobs, Elarion.Workflows and the device packages ship opt-in modules (ADR-0317), and the test suite's own
-        // fixtures ship modules whose permissions and sets a compilation that references them aggregates; the tests' modules
-        // are the only ones of their compilation.
-        return trustedPlatformAssemblies!
-            .Split(Path.PathSeparator)
-            .Where(static path =>
-                Path.GetFileName(path) is not ("Elarion.Jobs.dll" or "Elarion.Workflows.dll" or "Elarion.Devices.dll" or "Elarion.Devices.Updates.dll"
-                    or "Elarion.Tests.Fixtures.dll"))
+        // Without the packages that ship a module of their own, whose permissions and sets a compilation that references them
+        // aggregates: the tests' modules are the only ones of their compilation.
+        return SharedMetadataReferences.WithoutPackagedModules(trustedPlatformAssemblies!.Split(Path.PathSeparator))
             .Select(path => SharedMetadataReferences.FromFile(path))
             .ToArray();
     }
