@@ -20,6 +20,7 @@ body:
         - Elarion.Grpc
         - Elarion.AspNetCore
         - Elarion.AspNetCore.SchemaGeneration
+        - Elarion.Sql
         - Elarion.EntityFrameworkCore
         - Elarion.EntityFrameworkCore.Generators
         - "@swimmesberger/elarion-client-generator"

@@ -17,8 +17,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Paging on the session (spec 0031, ADR-0158) shares the sort grammar, the cursor codec and the page size rule
-         with the EF Core tier; Elarion.Paging is provider-neutral and depends on Abstractions only. -->
+    <!-- Paging on the session (spec 0031, ADR-0158) has its sort grammar, cursor codec and page size rule from
+         Elarion.Paging, which is provider-neutral and depends on Abstractions only. -->
     <ProjectReference Include="../Elarion.Paging/Elarion.Paging.csproj"/>
   </ItemGroup>
 

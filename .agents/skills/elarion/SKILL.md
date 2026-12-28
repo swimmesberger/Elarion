@@ -69,8 +69,7 @@ reason only where the route checks its caller itself (a webhook that verifies a 
 with `scope.SendAsync(request)` and as the application with `scope.SendAsApplicationAsync(request)`. See
 <https://elarion.wimmesberger.dev/docs/concepts/authorization#on-whose-behalf-the-application-acts>. `[HandlerScope(ServiceScope.Singleton)]` sets any handler's lifetime;
 `[McpTool("name")]` names an operation's MCP tool. New code reads and
-writes on the SQL session (`ISqlSession`, `Elarion.Sql`) with generated `[SqlRecord]` mappers; an application that
-already uses EF Core injects its context instead, and both commit in the same transaction:
+writes on the SQL session (`ISqlSession`, `Elarion.Sql`) with generated `[SqlRecord]` mappers:
 
 ```csharp
 namespace MyApp.Application.Modules.Clients.Handlers;
@@ -667,12 +666,11 @@ the Vite dev server and proxy the operations to the host.
   sharing rules, never the tenant scope) filters lists;
   data that belongs to a record (notes, files) uses `WhereAuthorizedVia(...)` on its owner's filter; extra rules are
   static members of the filter class named in `Allow` (grants) and `Require` (scopes, which a bypass does not lift):
-  an `IQueryAuthorizer<T>` made with `QueryAuthorizers` on EF Core; a hidden record's point check is
+  `static SqlStatement Name(SqlResourceRequest<T> request)`; a hidden record's point check is
   `[RequireResource(..., DenyAs = ResourceDenial.NotFound)]` — never a hand-copied visibility predicate per table.
   Over a `[SqlRecord]` the same attribute gives a predicate: splice
   `ContactAccess.Allows(user, ResourceOperation.Read)` into every list statement (nothing adds it for you); the point
-  check of `[RequireResource]` is registered with the module. `Allow` and `Require` name methods there,
-  `static SqlStatement Name(SqlResourceRequest<T> request)`. Who may see a row is
+  check of `[RequireResource]` is registered with the module. Who may see a row is
   `ContactAccess.AllowsPrincipal(principals, "u.id", operation)`, for a filter without those two and `TenantProperty`.
 - **The UI reads requirements from the contract.** The schema exports each method's `requires`, `readOnly` and
   `[ClientTag]` hints; gate actions with `canCall(rpcMethodInfo[method], capabilities)` instead of repeating
@@ -694,15 +692,24 @@ the Vite dev server and proxy the operations to the host.
   `code: "internal"` with a support `reference`; word it with `ConfigureElarionUnexpectedErrors`, never with an
   exception decorator or `IExceptionHandler`. "Not blank" is `[Required]` on the string (exported as a not-blank
   pattern), not a custom attribute.
-- **Inject the session or the concrete `DbContext`, nothing in between.** The SQL tier (`ISqlSession`, `[SqlRecord]`)
-  is where new code goes and is the only tier for NativeAOT; EF Core stays for an application built on it. No
-  repository layer, no `IAppDbContext`. On EF, entities pair an `IEntityTypeConfiguration<T>` marked
-  `[EntityConfiguration]` with `[GenerateDbSets]` on the DbContext. Commands already run in a framework transaction —
-  don't open your own. When a rule needs a lock,
-  use `db.LockRowAsync<TEntity>(id, RowLockMode…)` or `db.AdvisoryLockAsync(scope, key)` inside that transaction,
+- **Inject the session, nothing in between.** `ISqlSession` with `[SqlRecord]` types is the way to data. No
+  repository layer. Commands already run in a framework transaction — don't open your own. When a rule needs a lock,
+  find the row with a mode, `db.FindAsync(Order.ByKey(id), RowLockMode…, ct)`, or take
+  `db.AdvisoryLockAsync(scope, key, ct)` inside that transaction,
   never hand-written `FOR UPDATE`/`pg_advisory_xact_lock` SQL (one key scheme, `elarion.` scopes reserved). Always
   write the mode (`NoKeyUpdate` before changing the row, `Update` before deleting it); the locks work on PostgreSQL
-  and SQLite. A command that reads to keep a rule (the next number from a count, no overlap) or checks before it
+  and SQLite.
+- **EF Core is an adapter, for an application that has a `DbContext`.** It has a closed list of features and gets no new
+  ones: <https://elarion.wimmesberger.dev/docs/capabilities/entity-framework>. Write new tables on the session, and move
+  the old ones by <https://elarion.wimmesberger.dev/docs/capabilities/moving-from-ef-core>. Until then handlers inject the
+  concrete context (no `IAppDbContext`), registered with `UseDbContext`, never with `AddDbContext` or a pool; entities pair
+  an `IEntityTypeConfiguration<T>` marked `[EntityConfiguration]` with `[GenerateDbSets]` on the context, and
+  `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`. A context begins no transaction of its own, and
+  a statement of the session does not see its unsaved changes: call `SaveChangesAsync` first. Hold a row with
+  `context.LockRowAsync<TEntity>(id, RowLockMode…)`; row rules there are `IQueryAuthorizer<T>`s made with
+  `QueryAuthorizers`.
+- **A command that must not run beside another says so.** One that reads to keep a rule (the next number from a count, no
+  overlap) or checks before it
   inserts declares what excludes it instead of locking by hand: `[Exclusive("settlement", nameof(Command.SettlementId))]`
   on the handler (several members are several keys; no member is one constant key). Commands with the same scope and
   key run one after another, the lock is taken before the handler runs, and a wait past the lock timeout answers
@@ -716,15 +723,10 @@ the Vite dev server and proxy the operations to the host.
   and runs are declared with `[Transaction(IsolationLevel.Serializable, LockTimeout = "2s", Retries = 5)]` on the
   outermost command; `[TransactionIsolation]` no longer exists.
 - **One unit of work per request: the SQL session.** Name the database once in the composition entry
-  (`UsePostgreSql`, `UseSqlite`), and each context on it with
-  `UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection))`, never with
-  `AddDbContext` or a pool. A handler may inject the context, `ISqlSession` or both: everything commits together.
-  When a `[NoTransaction]` handler or a job needs its own transaction, begin it on the injected `IUnitOfWork`, not
-  with `db.Database.BeginTransactionAsync()`; when a job walks a list and each row needs its own, call
+  (`UsePostgreSql`, `UseSqlite`). When a `[NoTransaction]` handler or a job needs its own transaction, begin it on the
+  injected `IUnitOfWork`; when a job walks a list and each row needs its own, call
   `unitOfWork.RunEachInTransactionAsync(ids, work, logger, ct)`, not a loop of your own.
-  `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`; Identity's tables come from
-  `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the context.
-- **ASP.NET Core Identity needs no EF Core.** On the SQL session, declare `[SqlRecord("users")] public sealed partial class
+- **ASP.NET Core Identity needs no EF Core.** Declare `[SqlRecord("users")] public sealed partial class
   ApplicationUser : IdentityUser<Guid>` with `[SqlKey] public override Guid Id { get; set; }` (the role likewise on `roles`), and call
   `services.AddElarionIdentity<ApplicationUser, ApplicationRole>().AddElarionPostgreSqlStores<ApplicationUser, ApplicationRole, Guid>()`
   (`Elarion.Identity.PostgreSql`). Its migration stream creates the tables; a property of yours is a column you add in a migration.

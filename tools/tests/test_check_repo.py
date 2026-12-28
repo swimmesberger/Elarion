@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from check_repo import check  # noqa: E402
+from check_repo import EF_CORE, check  # noqa: E402
 
 PAGE = "---\ntype: {type}\ntitle: \"{title}\"\ndescription: \"{title}.\"\nstatus: stable\n---\n# {title}\n"
 ADR = "---\ntype: Architecture Decision Record\ntitle: \"ADR-{number}: One\"\nstatus: {status}\n---\n# ADR-{number}: One\n\n- Status: {word}\n- Date: 2026-01-01\n\n## Context\n"
@@ -77,6 +77,7 @@ internal sealed class TenantContext {
     private readonly string _name = "AsyncLocal<";
 }
 """
+PROJECT = "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    {reference}\n  </ItemGroup>\n</Project>\n"
 FIXTURE = {
     "AGENTS.md": "# Example\n",
     "CLAUDE.md": "@AGENTS.md\n",
@@ -105,6 +106,8 @@ FIXTURE = {
     "src/Elarion.Messaging.InMemory/EventDispatchPump.cs": PUMP,
     "src/Elarion.Connections/ClientConnectionRegistry.cs": REGISTRY,
     "src/Elarion/MultiTenancy/TenantContext.cs": PROSE,
+    # The projects that may reference EF Core: the list has to match what is there.
+    **{f"src/{name}/{name}.csproj": PROJECT.format(reference='<PackageReference Include="Microsoft.EntityFrameworkCore"/>') for name in EF_CORE},
 }
 
 
@@ -341,6 +344,34 @@ class RepositoryCheck(unittest.TestCase):
     def test_ambient_state_outside_src_or_in_build_output_is_not_reported(self):
         self.write("tests/Elarion.Tests/FlowTests.cs", "class FlowTests {\n    static AsyncLocal<int> Value = new();\n}\n")
         self.write("src/Elarion/obj/Release/Generated.cs", "class G {\n    static AsyncLocal<int> Value = new();\n}\n")
+        self.assertEqual(check(self.root), [])
+
+    def test_spec_0152_fr_014_a_project_that_is_not_listed_and_references_ef_core_is_reported(self):
+        for reference in ('<PackageReference Include="Microsoft.EntityFrameworkCore.Relational"/>',
+                          '<PackageReference PrivateAssets="all" Include="Npgsql.EntityFrameworkCore.PostgreSQL"/>',
+                          '<ProjectReference\n        Include="..\\Elarion.EntityFrameworkCore\\Elarion.EntityFrameworkCore.csproj"/>'):
+            with self.subTest(reference):
+                self.write("src/Elarion.Queues/Elarion.Queues.csproj", PROJECT.format(reference=reference))
+                self.assertFinding("src/Elarion.Queues/Elarion.Queues.csproj", "ADR-0303", "an extension needs a decision record")
+
+    def test_spec_0152_fr_014_a_sample_that_references_the_adapter_is_reported(self):
+        self.write("samples/Shop/Shop.csproj",
+                   PROJECT.format(reference='<ProjectReference Include="../../src/Elarion.EntityFrameworkCore/Elarion.EntityFrameworkCore.csproj"/>'))
+        self.assertFinding("samples/Shop/Shop.csproj", "Elarion.EntityFrameworkCore", "ADR-0303")
+
+    def test_spec_0152_fr_014_a_listed_project_that_is_gone_or_has_no_such_reference_is_reported(self):
+        name = "Elarion.EntityFrameworkCore.BulkOperations"
+        self.write(f"src/{name}/{name}.csproj", PROJECT.format(reference='<PackageReference Include="Npgsql"/>'))
+        self.assertFinding("tools/check_repo.py", name, "delete the entry", "ADR-0303")
+        (self.root / f"src/{name}/{name}.csproj").unlink()
+        self.assertFinding("tools/check_repo.py", name, "delete the entry", "ADR-0303")
+
+    def test_spec_0152_fr_014_a_comment_a_grant_of_internals_and_the_tests_pass(self):
+        self.write("src/Elarion.Sql/Elarion.Sql.csproj",
+                   PROJECT.format(reference='<!-- <PackageReference Include="Microsoft.EntityFrameworkCore"/> -->\n'
+                                            '    <InternalsVisibleTo Include="Elarion.EntityFrameworkCore.UnitOfWork"/>'))
+        self.write("tests/Elarion.Tests/Elarion.Tests.csproj",
+                   PROJECT.format(reference='<PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite"/>'))
         self.assertEqual(check(self.root), [])
 
     def test_the_check_reports_every_finding_of_a_run(self):

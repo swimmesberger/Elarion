@@ -7,8 +7,8 @@ namespace Elarion.Migrations;
 /// code steps, and EF Core migrations — merged into one version-ordered sequence per <see cref="MigrationStream"/>,
 /// each stream with a history of its own and all under one lock, so SQL, code and EF steps interleave within a
 /// release (ADR-0143). The streams of modules run in dependency order, the application's stream last; a stream's
-/// steps never interleave with another stream's. It is the schema tool of both host tiers:
-/// the EF-free (NativeAOT) tier with scripts and code steps, EF applications with EF migrations as a step source.
+/// steps never interleave with another stream's. An application writes scripts and
+/// code steps; the EF migrations of an application that still has them are one more step source.
 /// The database-specific work (locking, history-table SQL, SQL execution) is supplied by a provider
 /// through <see cref="IMigrationDatabase"/>; the engine here is provider-neutral.
 /// </summary>

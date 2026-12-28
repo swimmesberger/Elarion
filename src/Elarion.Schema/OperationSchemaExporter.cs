@@ -401,7 +401,7 @@ public static class OperationSchemaExporter {
         return node;
     }
 
-    // The sort maps of both tiers: SortMap<T> over IQueryable and the SQL tier's SqlSortMap<T> (spec 0031), and the
+    // The two sort maps: SqlSortMap<T> of the SQL session (spec 0031) and SortMap<T> of the EF Core adapter, and the
     // SortKeySet both derive from, which owns the keys this export reads.
     private const string SortKeySetTypeName = "Elarion.Paging.SortKeySet";
     private const string SortMapTypeName = "Elarion.Paging.SortMap`1";

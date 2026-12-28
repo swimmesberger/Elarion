@@ -8,6 +8,7 @@ status: draft
 
 - Status: Proposed
 - Date: 2026-12-05
+- Amended by: [ADR-0303](0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) (the package that slims Designer files is removed with its analyzers)
 - Related: [ADR-0081](0081-one-migration-plan.md) (EF migrations are steps of the migration plan),
   [spec 0009](../../specs/0009-migration-designer-files.md)
 

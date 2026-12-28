@@ -29,6 +29,9 @@ Run from anywhere: python3 tools/check_repo.py [ROOT]
      than the values AMBIENT lists, and each of those is directly preceded by a comment that starts with
      `// Ambient state (ADR-0247):` and names its reason. The source text is read with its comments and string
      literals blanked, so prose that names AsyncLocal is not ambient state.
+ 12. EF Core stays an adapter with a closed list of features (ADR-0303): no project under src/ or samples/ references a
+     package or a project whose name contains EntityFrameworkCore, other than the projects EF_CORE lists with a reason,
+     and every entry of that list names a project that has such a reference.
 
 Dependency, build-output, worktree, scratch and raw folders (SKIP below) are never entered.
 
@@ -60,6 +63,22 @@ AMBIENT = {
 }
 AMBIENT_MARK = "// Ambient state (ADR-0247):"
 AMBIENT_STATE = re.compile(r"\b(?:AsyncLocal|ThreadLocal)\s*<|\[\s*(?:(?:global::)?System\.)?ThreadStatic(?:Attribute)?\s*[\](,]")
+# The projects ADR-0303 lets reference EF Core or a package of its adapter: name -> why. An entry goes when its project no
+# longer has such a reference; a new one is an extension of the adapter and needs a decision record.
+EF_CORE = {
+    "Elarion.EntityFrameworkCore": "the adapter: model conventions, tenant scoping, protected columns, pages, rules",
+    "Elarion.EntityFrameworkCore.UnitOfWork": "the adapter: a context on the SQL session, row locks on an entity",
+    "Elarion.Authorization.EntityFrameworkCore": "the adapter: row rules over entities",
+    "Elarion.Migrations.EntityFrameworkCore": "the adapter: EF Core migrations as steps of the plan, the way off them",
+    "Elarion.EntityFrameworkCore.BulkOperations": "the bulk verbs, which need nothing of Elarion",
+    "Elarion.EntityFrameworkCore.Identity": "Identity's model on EF Core, until its stores on the session replace it",
+    "Elarion.AspNetCore.Identity": "registers Identity's EF Core stores, until the session's replace them",
+    "Elarion.Auditing.EntityFrameworkCore": "change capture, until it is removed",
+    "Elarion.EntityFrameworkCore.Design": "slim Designer files, until they are removed",
+    "Elarion.Messaging.InMemory": "delivers after a transaction a context began itself, until a context begins none",
+}
+EF_REFERENCE = re.compile(r"<(?:Package|Project)Reference\b[^>]*?\bInclude\s*=\s*\"([^\"]*EntityFrameworkCore[^\"]*)\"", re.I)
+EF_RECORD = "EF Core is an adapter with a closed list of features (ADR-0303), and an extension needs a decision record"
 
 
 def frontmatter(path: Path) -> tuple[dict[str, object], str]:
@@ -410,6 +429,24 @@ class Checker:
                     self.fail(source, f"line {number}: the ambient state {field} is not directly preceded by a comment that "
                                       f"starts with `{AMBIENT_MARK}` and names its reason (ADR-0247)")
 
+    def ef_core(self) -> None:
+        found: set[str] = set()
+        for folder in ("src", "samples"):
+            for project in walk(self.root / folder, "*.csproj"):
+                text = re.sub(r"<!--.*?-->", "", project.read_text(encoding="utf-8"), flags=re.S)
+                # A project's own generator is referenced by its path; the name of the file is what counts.
+                references = sorted({re.split(r"[\\/]", include)[-1].removesuffix(".csproj") for include in EF_REFERENCE.findall(text)})
+                if not references:
+                    continue
+                if folder == "src" and project.stem in EF_CORE:
+                    found.add(project.stem)
+                    continue
+                self.fail(project, f"references {', '.join(references)}: {EF_RECORD} and an entry in EF_CORE of "
+                                   "tools/check_repo.py; work on the SQL session (Elarion.Sql) instead")
+        for name in sorted(EF_CORE.keys() - found):
+            self.fail(self.root / "tools" / "check_repo.py", f"EF_CORE lists {name}, which no longer references EF Core or its "
+                                                             "adapter; delete the entry, the list only gets shorter (ADR-0303)")
+
     def inside(self, path: Path) -> bool:
         return path.resolve().is_relative_to(self.root.resolve())
 
@@ -450,7 +487,7 @@ class Checker:
 
     def run(self) -> list[str]:
         for step in (self.routers, self.mirrors, self.skills, self.mcp, self.bundle, self.site, self.decisions, self.specs,
-                     self.workspace, self.ambient):
+                     self.workspace, self.ambient, self.ef_core):
             step()
         return self.findings
 
