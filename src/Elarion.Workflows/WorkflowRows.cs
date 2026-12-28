@@ -80,7 +80,7 @@ internal sealed partial record WorkflowRunRow {
     public static readonly SqlStatement Columns = SqlStatement.Verbatim(WorkflowRunRowSqlMapper.Columns.All);
 }
 
-/// <summary>What a run is read under its lock for: everything but its input, its error and its stall.</summary>
+/// <summary>What a run is read under its lock for: everything but its input, its error and why it stalled.</summary>
 [SqlRecord("elarion_workflow_runs")]
 internal sealed partial record WorkflowRunHead {
     [SqlKey]
@@ -98,8 +98,13 @@ internal sealed partial record WorkflowRunHead {
 
     public bool Undoing { get; init; }
 
+    public DateTimeOffset? StalledOnUtc { get; init; }
+
     /// <summary>Whether the run waits for an advance or runs one.</summary>
     public bool IsOpen => State == WorkflowRunStates.Running;
+
+    /// <summary>The state as the operations answer it, which tells a stalled run from a running one.</summary>
+    public WorkflowRunState ShownState => IsOpen && StalledOnUtc is not null ? WorkflowRunState.Stalled : WorkflowRunStates.Of(State);
 
     /// <summary>The columns, for a <c>SELECT</c>.</summary>
     public static readonly SqlStatement Columns = SqlStatement.Verbatim(WorkflowRunHeadSqlMapper.Columns.All);

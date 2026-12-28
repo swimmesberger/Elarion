@@ -93,7 +93,7 @@ internal sealed class WorkflowStepJobs(TimeProvider time) : IJobParentObserver {
         if (services.GetService<WorkflowChangeFeed>() is { IsActive: true } changes) {
             var (tenant, noTenant) = WorkflowRunStore.AudienceOf(services, run.TenantId);
             WorkflowsCommitted.AfterCommit(session, services, changes, new WorkflowChange(run.Id, run.Workflow, step.Name,
-                step.Position, WorkflowStepStates.Of(step.State), tenant, noTenant));
+                step.Position, WorkflowStepStates.Of(step.State), RunState: null, tenant, noTenant));
         }
 
         var name = services.GetRequiredService<WorkflowCatalog>().CurrentName(run.Workflow);

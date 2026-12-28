@@ -141,9 +141,14 @@ too, without the numbers of runs.
 
 ## Following a run
 
-The client event `workflows.changed` tells a page that a step of a run started or ended, per tenant, with the permission
-`workflows.runs.get`. It names the run, the step, its position and state, never the key, input, request or answer. A step's end is
-sent after its record commits.
+The client event `workflows.changed` tells a page that a run changed, per tenant, with the permission `workflows.runs.get`:
+
+- **A step started or ended:** the event names the step, its position and its `state`, which is empty while the step's handler runs.
+- **The run itself changed:** the event has a `runState` and no step. A run starts, ends, stalls, fails an advance that is tried again, is
+  let go on by a repair, is asked to cancel, or gets a signal.
+
+It never has the key, the input, a request, an answer or an error; read the run again for those. An event is sent after its change commits.
+A node sends one event for each step and run in a quarter of a second, and for more than 50 of them a single one with `readAgain`.
 
 ## Audit trail
 

@@ -236,7 +236,9 @@ unique index for one open run per key, suspension by abandoning the method. Besi
 - **The client event `workflows.changed`** (per tenant, permission `workflows.runs:get`) names the run, the
   workflow, the step, its position and state, never the key, input, request, answer or error. A step's end is sent
   after its record commits; a rolled-back step announces nothing. A merging feed shared with `jobs.changed` sends at
-  most one event per step per quarter second and one "read again" for more than fifty.
+  most one event per step per quarter second and one "read again" for more than fifty. A change of the run itself is an
+  event with `runState` and no step (added for the page of plan 0165): a run ends in a transaction after its last step's,
+  and a failed advance or a stall writes no step, so a page told of steps alone would go on showing a run that runs.
 - **The changing operations are audited** like the Jobs module's, without a signal's value.
 - **The test host** reads a run with its steps through `host.Workflows`.
 

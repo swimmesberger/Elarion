@@ -465,7 +465,7 @@ internal static class WorkflowDrain {
 /// </summary>
 internal sealed class BeforeTheNextLock(Guid runId, string record, Action action) : ISqlCommandListener {
     /// <summary>The text the lock's statement starts with.</summary>
-    public const string Statement = "SELECT id, tenant_id, workflow, state, advances, cancel_mode, undoing FROM elarion_workflow_runs";
+    public const string Statement = "SELECT " + WorkflowRunHeadSqlMapper.Columns.All + " FROM elarion_workflow_runs";
 
     private int _written;
     private int _fired;

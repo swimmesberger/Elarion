@@ -266,7 +266,9 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
   fit, deleting the records from there on, so the recorded steps after it run again.
 - **FR-045**: The operations that change a run MUST be recorded in the audit trail of a host that has one.
 - **FR-046**: A step of a run that starts or ends MUST send a client event that names the run and the step, without
-  the request or the answer.
+  the request or the answer. A run that starts, ends, stalls or no longer does, fails an advance that is tried again or
+  waits again after one, is let go on by a repair, is asked to cancel or gets a signal MUST send one that names the run and
+  its state.
 
 ### Schedules
 

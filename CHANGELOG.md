@@ -582,7 +582,7 @@ minor releases may include breaking changes.
   a step's name or sends a constant one in a loop, waits inside `using`, `try … finally` or `lock`, or sends a request
   of its own project that has no handler: build errors `ELWF001` to `ELWF013`. The opt-in module `Workflows` has the
   operations on runs, each with its own permission in the module's permission sets; the client event `workflows.changed` tells a page about a
-  run's steps. `JobInfo.Parent` names the run a step's job belongs to. `[Schedule]` on a workflow whose input
+  run and its steps. `JobInfo.Parent` names the run a step's job belongs to. `[Schedule]` on a workflow whose input
   needs no value starts a run by the rules of a job's schedule, keyed `{workflow}.schedule` (`ELWF014` refuses one
   whose input needs a value). Advances and steps are spans under the trace that started the run, and runs, advances
   and steps are counted (`WorkflowTelemetry`, source and meter `Elarion.Workflows`). See

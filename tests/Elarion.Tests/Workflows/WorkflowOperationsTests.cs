@@ -471,7 +471,7 @@ public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) 
         (await GetAsync(host, start.RunId))!.Steps.Should().BeEmpty();
         // The feed's window passes on the application's clock; its send publishes everything the window held.
         clock.Advance(TimeSpan.FromSeconds(1));
-        var started = await ForAsync(publisher, start.RunId, static e => e.State is null);
+        var started = await ForAsync(publisher, start.RunId, static e => e is { Step: not null, State: null });
         await feed.Sending;
         publisher.Of(start.RunId).Should().NotContain(static p => p.Event.State != null, "a rollback announces no end");
 
@@ -714,7 +714,7 @@ public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) 
         var start = await StartAsync(host, tag, "secret-key:1", tenant: "acme");
 
         var drain = DrainAsync(host);
-        var started = await ForAsync(publisher, start.RunId, static e => e.State is null);
+        var started = await ForAsync(publisher, start.RunId, static e => e is { Step: not null, State: null });
         gate.SetResult();
         await drain;
         var ended = await ForAsync(publisher, start.RunId, static e => e.State == WorkflowStepState.Succeeded);
@@ -734,7 +734,8 @@ public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) 
 
         typeof(WorkflowChanged).GetProperties().Select(static p => p.Name).Should().BeEquivalentTo(
             nameof(WorkflowChanged.RunId), nameof(WorkflowChanged.Workflow), nameof(WorkflowChanged.Step),
-            nameof(WorkflowChanged.Position), nameof(WorkflowChanged.State), nameof(WorkflowChanged.ReadAgain));
+            nameof(WorkflowChanged.Position), nameof(WorkflowChanged.State), nameof(WorkflowChanged.RunState),
+            nameof(WorkflowChanged.ReadAgain));
         (await GetAsync(host, start.RunId, "acme"))!.State.Should().Be(WorkflowRunState.Succeeded);
     }
 
@@ -790,10 +791,11 @@ public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) 
     }
 
     // A node of one build, its worker started, with the operations; on its own database, or on another node's.
-    private async Task<JobTestHost> NodeAsync(string version, JobTestHost? peerOf = null) {
+    private async Task<JobTestHost> NodeAsync(string version, JobTestHost? peerOf = null, Action<IServiceCollection>? configure = null) {
         void Configure(IServiceCollection services) {
             WorkflowTestRegistration.Add(services, Steps, drain: false, version: version);
             Compose(services);
+            configure?.Invoke(services);
         }
 
         var node = peerOf is null ? await HostAsync(configure: Configure) : Peer(peerOf, Configure);

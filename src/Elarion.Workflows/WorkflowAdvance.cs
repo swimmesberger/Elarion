@@ -273,7 +273,10 @@ internal sealed class WorkflowAdvance(
                  """,
                 CancellationToken.None)
             .ConfigureAwait(false);
+        Tell(context.Run, WorkflowRunState.Running);
     }
+
+    private void Tell(WorkflowRunRow run, WorkflowRunState state) => runs.Tell(run.Id, run.Workflow, run.TenantId, state);
 
     // Ends the run and the message in one transaction. A cancel that came after the method returned finds the run ended.
     private async ValueTask<AppError?> EndAsync(WorkflowRunContext context, string state, AppError? error,
@@ -303,10 +306,13 @@ internal sealed class WorkflowAdvance(
 
         if (until < WorkflowRunStore.Never)
             await runs.SendAsync(context.Held!, until.Value, CancellationToken.None).ConfigureAwait(false);
-        if (context.Run.Error is not null)
+        if (context.Run.Error is not null) {
             await session.ExecuteAsync($"UPDATE elarion_workflow_runs SET error = NULL WHERE id = {context.Run.Id}",
                     CancellationToken.None)
                 .ConfigureAwait(false);
+            Tell(context.Run, WorkflowRunState.Running);
+        }
+
         await CommitAsync(scope).ConfigureAwait(false);
         return true;
     }
@@ -358,6 +364,7 @@ internal sealed class WorkflowAdvance(
                      """,
                     CancellationToken.None)
                 .ConfigureAwait(false);
+            if (!again) Tell(run, WorkflowRunState.Stalled);
             await CommitAsync(scope).ConfigureAwait(false);
         }
 
@@ -390,6 +397,7 @@ internal sealed class WorkflowAdvance(
                      """,
                     CancellationToken.None)
                 .ConfigureAwait(false);
+            Tell(context.Run, WorkflowRunState.Running);
             await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
@@ -535,7 +543,7 @@ internal sealed class WorkflowRunContext {
         if (_changes is not { } changes) return;
 
         var change = new WorkflowChange(Run.Id, Run.Workflow, name, position,
-            state is null ? null : WorkflowStepStates.Of(state), _audience.Tenant, _audience.NoTenant);
+            state is null ? null : WorkflowStepStates.Of(state), RunState: null, _audience.Tenant, _audience.NoTenant);
         if (state is null)
             changes.Changed(change);
         else

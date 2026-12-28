@@ -2,6 +2,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Workflows;
 using Elarion.AmbientTenant;
 using Elarion.Sql;
 using Elarion.Workflows.Operations;
@@ -215,6 +216,7 @@ internal sealed class WorkflowRunRepairs(ISqlSession session, IUnitOfWork unitOf
         // A new message has every attempt left.
         foreach (var message in messages) await queue.CancelAsync(message.Id, ct).ConfigureAwait(false);
         await runs.WakeAsync(locked, ct).ConfigureAwait(false);
+        runs.Tell(locked, WorkflowRunState.Running);
         return new WorkflowRunRepair(from, position, [.. deleted.Select(static r => r.Name)], Reopened: !open);
     }
 
