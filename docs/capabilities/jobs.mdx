@@ -774,6 +774,10 @@ any other process that knows the job, or the same application after its restart,
 minute**. A run that was taken over
 cannot change the job afterwards.
 
+On PostgreSQL, a worker that cannot renew its lease, because the database is away or hangs, cancels the tokens of its
+running jobs when nine tenths of the lease are over, after 27 seconds. So a run that passes its token on stops before
+another process may start the job again.
+
 `OnInterrupted` says what happens to the run that was cut off:
 
 | `OnInterrupted` | What happens |
@@ -965,8 +969,10 @@ Jobs are designed for PostgreSQL and also work on SQLite, with these differences
   them `[NoTransaction]`.
 - On PostgreSQL, taking over a job whose process died never waits long for a transaction of the application that still
   holds it: the job stays as it is and is tried again a few seconds later. SQLite has no such case.
-- On SQLite a process cannot renew its lease while another transaction holds the file, so its jobs are taken over only
-  when the lease stays over for a while longer.
+- On SQLite a process cannot renew its lease while another transaction holds the file. So every claim and every end of a
+  job renews the lease as well, and the other processes start no job while one misses its renewals, until it renewed or had
+  the file to itself for a second. Its jobs are taken over only after that. Keep the transactions of jobs short there: one
+  that lasts for much of the lease (`LeaseDuration`, 30 seconds) still holds up everyone.
 - Nodes wake each other on PostgreSQL only. On SQLite the workers poll; all processes on one file are on one machine.
 - The order of a key holds on both. SQLite's one writer gives enqueues their order, so none waits for a lock of the key.
 - A once-key and the waiting job of a key work on both. On SQLite the keys of a deleted job go by a trigger as well,

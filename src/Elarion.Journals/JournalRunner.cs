@@ -60,7 +60,7 @@ internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsO
         var ends = new Stack<int>();
         for (var from = 0; from < entries.Count;) {
             // Between two calls it stops for whatever changed meanwhile.
-            if (stopping.IsCancellationRequested || lease.Lost.IsCancellationRequested || consumer.Stopped || slice.LetGo
+            if (stopping.IsCancellationRequested || lease.Lost.IsCancellationRequested || consumer.Stopped || slice.LetGo || store.Yields
                 || slice.HeldUntil > time.GetUtcNow()) return;
 
             var alone = slice.Careful > 0 || consumer.FailedInARow >= LoneFailuresBeforeWaiting;

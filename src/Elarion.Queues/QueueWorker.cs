@@ -227,6 +227,8 @@ internal sealed class QueueWorker : BackgroundService {
         try {
             var store = await StoreAsync(scopes, ct).ConfigureAwait(false);
             await store.RegisterAsync(ct).ConfigureAwait(false);
+            if (store.Yields) return;
+
             await store.FreeMissedAsync().ConfigureAwait(false);
             await StartDueAsync(store, ct).ConfigureAwait(false);
             store.Polls++;
@@ -244,7 +246,7 @@ internal sealed class QueueWorker : BackgroundService {
         var roles = _roles.Held();
         if (await DueAsync(store, options, roles, ct).ConfigureAwait(false) is not { } due) return;
 
-        while (due.Count > 0) {
+        while (due.Count > 0 && !store.Yields) {
             var rooms = _catalog.Queues.Select(queue => RankOf(queue, options)).ToArray();
             var shared = rooms.Where(room => _catalog.Queue(room.Queue)!.OwnPlaces is null).ToArray();
             var plan = Plan(store.Shares.Begin(shared), due, options);

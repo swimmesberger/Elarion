@@ -95,7 +95,8 @@ handled without it. A handler whose effect cannot be rolled back, such as a call
 
 **What a handler writes in its transaction exists once**, also when its process dies at any moment. A message whose
 process died runs again, alone in its call; that attempt does not count as failed, but after three processes it is dead, so one message cannot take the application
-down again and again.
+down again and again. On PostgreSQL, a node that cannot renew its lease (`Elarion:Queues:LeaseDuration`) cancels the tokens
+of its running calls when nine tenths of it are over, before another node may take their messages over.
 
 ### Calling another system
 

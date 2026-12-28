@@ -62,6 +62,12 @@ public sealed class JournalSqliteFixture : SqliteStoreFixture {
         if (start) await node.StartAsync();
         return node;
     }
+
+    /// <summary>Another node on the same database file, not started.</summary>
+    public JournalNode Join(JournalNode node, Action<IServiceCollection>? services = null) {
+        var peer = CreatePeer((SqliteStoreTestHost)node.Owner, services);
+        return new JournalNode(StoreHostView.Of(peer), peer);
+    }
 }
 
 /// <summary>A node with the test module's journals, whose workers a test starts and stops.</summary>

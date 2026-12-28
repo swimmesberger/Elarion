@@ -43,11 +43,11 @@ internal sealed class JournalStoreWorker {
     private readonly WatchedConsumer[] _consumers;
     private readonly CancellationTokenSource _ended = new();
     private readonly HashSet<string> _unknownNames = new(StringComparer.Ordinal);
-    // SQLite: the workers whose lease was over in the last round, and when it was first seen.
-    private Dictionary<Guid, long> _suspected = [];
+    private readonly WriterTurns? _turns;
     private volatile WorkerLease? _lease;
     private Task _renewing = Task.CompletedTask;
     private Task _tending = Task.CompletedTask;
+    private Task _watching = Task.CompletedTask;
     private volatile bool _crashed;
     private volatile bool _reassign = true;
     private volatile bool _alone;
@@ -75,6 +75,13 @@ internal sealed class JournalStoreWorker {
             .ToDictionary(static name => name, static name => new WatchedJournal(name), StringComparer.Ordinal);
         _journals = [.. journals.Values];
         _consumers = [.. catalog.Consumers.Select(consumer => new WatchedConsumer(consumer, journals[consumer.Journal]))];
+        if (sql.IsPostgreSql) return;
+
+        _turns = new WriterTurns(scopes, tables.W, () => Lease.Id, () => Options.LeaseDuration,
+            () => _consumers.Sum(static consumer => consumer.Slices.Count(static slice => slice is { Busy: true })), () => {
+                _reassign = true;
+                hints.WakeOwn(key);
+            }, logger);
     }
 
     /// <summary>The tenant whose store it is; empty on one database and in the application's own store.</summary>
@@ -91,6 +98,9 @@ internal sealed class JournalStoreWorker {
     public WorkerLease Lease => _lease ?? throw new InvalidOperationException("The worker is not registered.");
 
     public bool IsRegistered => _lease is not null;
+
+    /// <summary>Whether no call may start now, because another worker needs the SQLite file.</summary>
+    public bool Yields => _turns is { Yields: true };
 
     /// <summary>How often the worker looked into this store.</summary>
     public int Polls { get; private set; }
@@ -200,6 +210,7 @@ internal sealed class JournalStoreWorker {
         for (var round = 1;; round++) {
             await using var scope = Scopes.CreateAsyncScope();
             await using var tx = await scope.ServiceProvider.GetRequiredService<ISqlDatabase>().BeginTransactionAsync(ct).ConfigureAwait(false);
+            await RenewAlongAsync(tx, ct).ConfigureAwait(false);
             var (last, part, more) = await steps.StepAsync(tx, journal, ct).ConfigureAwait(false);
             await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             if (!more) return (last, part);
@@ -249,6 +260,8 @@ internal sealed class JournalStoreWorker {
     }
 
     private void Start(Func<WatchedSlice, EntryPage?, bool> start) {
+        if (Yields) return;
+
         var now = _time.GetUtcNow();
         var count = _consumers.Length * JournalHash.Slices;
         // One consumer after the other, and each look begins with another slice, so a full node passes over none for long.
@@ -346,7 +359,9 @@ internal sealed class JournalStoreWorker {
     public async ValueTask EndAsync(IServiceProvider services, WorkerLease lease, WatchedSlice slice, EntryCall call,
         IReadOnlyDictionary<int, AppError>? failures, int attempts, CancellationToken ct) {
         var sent = Sent(call, failures, attempts);
-        var moved = await services.GetRequiredService<ISqlSession>().ExecuteAsync(
+        var session = services.GetRequiredService<ISqlSession>();
+        await RenewAlongAsync(session, ct).ConfigureAwait(false);
+        var moved = await session.ExecuteAsync(
                 $"""
                  UPDATE {_tables.S} SET position = {call.To}, trying = NULL, running = {false}, losses = 0, careful = {Math.Max(0, slice.Careful - 1)},
                      has_failed = {slice.HasFailed || sent.Count > 0}, held_until = NULL, hold_reason = NULL
@@ -439,6 +454,7 @@ internal sealed class JournalStoreWorker {
         var consumer = slice.Consumer;
         await InTransactionAsync(async services => {
             var session = services.GetRequiredService<ISqlSession>();
+            await RenewAlongAsync(session, CancellationToken.None).ConfigureAwait(false);
             var which = reach switch {
                 Reach.Slice => Mine(lease, slice),
                 Reach.Worker => new SqlStatement($"consumer = {consumer.Descriptor.Name} AND worker_id = {lease.Id}"),
@@ -507,6 +523,7 @@ internal sealed class JournalStoreWorker {
                 .ConfigureAwait(false);
         else {
             await using var tx = await scope.ServiceProvider.GetRequiredService<ISqlDatabase>().BeginTransactionAsync(ct).ConfigureAwait(false);
+            await RenewAlongAsync(tx, ct).ConfigureAwait(false);
             written = 0;
             foreach (var slice in slices)
                 written += await tx.ExecuteAsync(
@@ -562,7 +579,8 @@ internal sealed class JournalStoreWorker {
                 .ConfigureAwait(false);
         }
 
-        var gone = StillGone([.. workers.Where(worker => worker.Gone && worker.Id != lease.Id).Select(static worker => worker.Id)]);
+        HashSet<Guid> gone = [.. workers.Where(worker => worker.Gone && worker.Id != lease.Id).Select(static worker => worker.Id)];
+        if (_turns is not null) gone = _turns.StillGone(gone);
         var live = workers.Where(worker => !gone.Contains(worker.Id)).ToList();
         _alone = live.All(worker => worker.Id == lease.Id);
         if (live.TrueForAll(worker => worker.Id != lease.Id)) return; // The renewal starts anew.
@@ -614,6 +632,7 @@ internal sealed class JournalStoreWorker {
         List<SliceRow> taken = [];
         await using (var scope = Scopes.CreateAsyncScope()) {
             await using var tx = await scope.ServiceProvider.GetRequiredService<ISqlDatabase>().BeginTransactionAsync(ct).ConfigureAwait(false);
+            await RenewAlongAsync(tx, ct).ConfigureAwait(false);
             foreach (var row in rows) {
                 var descriptor = _catalog.Consumer(row.Consumer)!;
                 var next = row with { WorkerId = lease.Id, Version = row.Version + 1, Running = false };
@@ -653,16 +672,6 @@ internal sealed class JournalStoreWorker {
             .ConfigureAwait(false);
     }
 
-    // On SQLite a live worker cannot renew while another transaction keeps the file busy, and this node may be the first to
-    // write again. So a lease has to be over in two rounds, with the time for a renewal between them.
-    private HashSet<Guid> StillGone(HashSet<Guid> gone) {
-        if (_sql.IsPostgreSql) return gone;
-
-        var seen = gone.ToDictionary(static id => id, id => _suspected.GetValueOrDefault(id, Stopwatch.GetTimestamp()));
-        _suspected = seen;
-        return [.. gone.Where(id => Stopwatch.GetElapsedTime(seen[id]) > Options.LeaseDuration / 4)];
-    }
-
     // ---- The lease --------------------------------------------------------------------------------
 
     /// <summary>Registers this node in the store, unless it is, and renews its lease from then on.</summary>
@@ -674,6 +683,7 @@ internal sealed class JournalStoreWorker {
         _hints.TellOthers(Key);
         _renewing = OwnFlow.Start(this, static store => store.RenewAsync(store._ended.Token));
         _tending = OwnFlow.Start(this, static store => store.TendAsync(store._ended.Token));
+        if (_turns is not null) _watching = OwnFlow.Start(this, static store => store._turns!.WatchAsync(store._ended.Token));
     }
 
     private async Task PrepareAsync(CancellationToken ct) {
@@ -693,8 +703,24 @@ internal sealed class JournalStoreWorker {
                          {_sql.LeaseClock(RenewalInterval)}, {_sql.LeaseClock(SilentAfter)}, {_sql.LeaseClock(Options.LeaseDuration)})
                  """), ct)
             .ConfigureAwait(false);
-        lease.Renewed(Options.LeaseDuration - Stopwatch.GetElapsedTime(asked));
+        lease.Renewed(Options.LeaseDuration, Stopwatch.GetElapsedTime(asked));
         return lease;
+    }
+
+    // On SQLite the calls of this node may keep the file from its own renewal too (see WriterTurns). So whatever this worker
+    // writes there renews the lease as well, in the same transaction. PostgreSQL's renewal waits for no one.
+    private async ValueTask RenewAlongAsync(ISqlStatementSession on, CancellationToken ct) {
+        if (_sql.IsPostgreSql || _crashed || _lease is not { } lease) return;
+
+        await on.ExecuteAsync(Renewal(lease), ct).ConfigureAwait(false);
+    }
+
+    private SqlStatement Renewal(WorkerLease lease) {
+        return new SqlStatement(
+            $"""
+             UPDATE {_tables.W} SET silent_from = {_sql.LeaseClock(SilentAfter)}, lease_until = {_sql.LeaseClock(Options.LeaseDuration)}
+             WHERE id = {lease.Id}
+             """);
     }
 
     // It goes on while the runs of a stopping host end, so their slices stay theirs.
@@ -710,15 +736,11 @@ internal sealed class JournalStoreWorker {
                 // One whose runs have stopped is not renewed: its slices would stay with it and nobody would run them.
                 if (!lease.Lost.IsCancellationRequested) {
                     await using var scope = Scopes.CreateAsyncScope();
-                    renewed = await _sql.WriteLeaseAsync(scope.ServiceProvider, () => new SqlStatement(
-                            $"""
-                             UPDATE {_tables.W} SET silent_from = {_sql.LeaseClock(SilentAfter)}, lease_until = {_sql.LeaseClock(Options.LeaseDuration)}
-                             WHERE id = {lease.Id}
-                             """), CancellationToken.None)
+                    renewed = await _sql.WriteLeaseAsync(scope.ServiceProvider, () => Renewal(lease), CancellationToken.None)
                         .ConfigureAwait(false) > 0;
                 }
 
-                if (renewed) lease.Renewed(Options.LeaseDuration - Stopwatch.GetElapsedTime(asked));
+                if (renewed) lease.Renewed(Options.LeaseDuration, Stopwatch.GetElapsedTime(asked));
                 else await StartAnewAsync(lease).ConfigureAwait(false);
             }
             catch (Exception ex) when (StoreDialect.IsBusy(ex, _classifiers)) {
@@ -771,7 +793,7 @@ internal sealed class JournalStoreWorker {
     /// <summary>Lets go of the slices and ends the lease, once nothing runs any more.</summary>
     public async Task UnregisterAsync() {
         await _ended.CancelAsync().ConfigureAwait(false);
-        await Task.WhenAll(_renewing, _tending).ConfigureAwait(false);
+        await Task.WhenAll(_renewing, _tending, _watching).ConfigureAwait(false);
         if (_lease is not { } lease) return;
 
         var mine = _consumers.SelectMany(static consumer => consumer.Slices).OfType<WatchedSlice>().ToArray();

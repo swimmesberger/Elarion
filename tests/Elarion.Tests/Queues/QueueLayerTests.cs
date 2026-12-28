@@ -21,13 +21,12 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
         await using var test = await StartAsync(layer);
         var id = await SendAsync(test);
 
-        await test.WaitAsync(() => Task.FromResult(layer.Waits.Count == 1));
-        var wait = layer.Waits[0];
+        var info = await WaitsAgainAsync(test, layer, id);
+        var wait = Assert.Single(layer.Waits);
         Assert.Equal((id, 1, false, "layer.busy"), (wait.Id, wait.Attempts, wait.Postponed, wait.Error.Code));
         Assert.InRange(wait.DueAt - DateTimeOffset.UtcNow, TimeSpan.FromMinutes(59), TimeSpan.FromMinutes(61));
-        var info = await FindAsync(test, id);
         Assert.Equal((MessageState.Waiting, 1, ErrorKind.Internal, "layer.busy", "busy"),
-            (info!.State, info.Attempts, info.Error!.Kind, info.Error.Code, info.Error.Message));
+            (info.State, info.Attempts, info.Error!.Kind, info.Error.Code, info.Error.Message));
         Assert.NotNull(info.StartedAt);
         Assert.Null(info.Postponement);
     }
@@ -38,11 +37,10 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
         await using var test = await StartAsync(layer);
         var id = await SendAsync(test);
 
-        await test.WaitAsync(() => Task.FromResult(layer.Waits.Count == 1));
-        Assert.True(layer.Waits[0].Postponed);
-        var info = await FindAsync(test, id);
+        var info = await WaitsAgainAsync(test, layer, id);
+        Assert.True(Assert.Single(layer.Waits).Postponed);
         Assert.Equal((0, 1, TimeSpan.FromHours(2), "The printer is warm."),
-            (info!.Attempts, info.Postponement!.Count, info.Postponement.Total, info.Postponement.Reason));
+            (info.Attempts, info.Postponement!.Count, info.Postponement.Total, info.Postponement.Reason));
         Assert.Null(info.Error);
 
         await using (var scope = test.Host.CreateScope()) await scope.Get<IQueueStore>().MoveAsync(id, DateTimeOffset.UtcNow, Ct);
@@ -313,6 +311,13 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
     private static async Task<MessageInfo?> FindAsync(QueueTestHost test, Guid id) {
         await using var scope = test.Host.CreateScope();
         return (await scope.Get<IQueueStore>().FindAsync([id], Ct)).SingleOrDefault();
+    }
+
+    // The layer is told in the transaction that lets the message wait, so until that commits the message still runs.
+    private static async Task<MessageInfo> WaitsAgainAsync(QueueTestHost test, Layer layer, Guid id) {
+        MessageInfo? info = null;
+        await test.WaitAsync(async () => layer.Waits.Count > 0 && (info = await FindAsync(test, id))?.State == MessageState.Waiting);
+        return info!;
     }
 
     private sealed class Layer(Func<IServiceProvider, CancellationToken, Task<AppError?>> handle) {

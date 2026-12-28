@@ -3221,10 +3221,26 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A node that cannot renew its lease stops its runs before another node may take them over** (`Elarion.Queues`,
+  `Elarion.Journals`, on PostgreSQL). It cancelled the tokens of its running handlers at the moment its lease ended, which is
+  when another node may start the same work, so a handler without a transaction could still run for a moment beside its
+  second run. It now cancels them when nine tenths of the lease are over: after 27 of the 30 seconds of
+  `Elarion:Queues:LeaseDuration` and `Elarion:Journals:LeaseDuration`. Nothing changes in application code.
 - **`RunEachInTransactionAsync` no longer commits what a failed item left in another context**
   (`Elarion.EntityFrameworkCore.UnitOfWork`). It cleared only the change tracker of the context it was called on, while the
   commit saves every context on the session, so an unsaved change of a failed item in a second context was stored with the
   next item. It now clears every context on the session after each item.
+- **On SQLite, a busy node no longer takes a living one for dead** (`Elarion.Queues`, `Elarion.Jobs`). The renewal of a
+  worker's lease waits for the file's one writer in no order, so beside handlers that wrote one after the other it could
+  come later than the lease lasts. Other nodes, and even the node itself, then took its running messages over: they ran
+  again, and after three times a job ended as `Interrupted`, without its effect, though no process had died. Each claim and
+  each end of a message now renews the lease too, and a node starts nothing while another one misses its renewals, until
+  that one renewed or had the file to itself for a second. So the other nodes pause for a moment after a process died. What
+  a handler wrote in its transaction still took effect at most once. PostgreSQL was not affected.
+- **On SQLite, nodes that share a journal's consumers no longer take each other's slices while both live**
+  (`Elarion.Journals`). It had the same cause as in the queue: calls were rolled back and ran again, and the entries after
+  them ran one by one for a while. A node now lets one that misses its renewals have the file here too. PostgreSQL was not
+  affected.
 - **Many downloads at once no longer block each other on the connection pool** (`Elarion.Blobs.PostgreSql`). Outside a unit
   of work, `OpenReadAsync` read the metadata on the scope's SQL session, which kept that connection, and then waited for a
   second one for the content. As many downloads at once as the pool has connections waited for each other until Npgsql
