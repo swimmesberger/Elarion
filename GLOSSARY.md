@@ -813,7 +813,8 @@ _Avoid_: broken run, non-deterministic run
 
 **Role lease**:
 A PostgreSQL lease that makes exactly one instance hold a long-lived application role: a row of
-`elarion_role_leases`, renewed on the SQL session with or without EF Core. It is not a distributed-lock API.
+`elarion_role_leases`, renewed on the SQL session with or without EF Core. It elects a holder and routes nothing: work reaches the
+holder as a message or a job with the role (ADR-0310). It is not a distributed-lock API.
 _Avoid_: leader lock, distributed lock, mutex
 
 **Connection**:

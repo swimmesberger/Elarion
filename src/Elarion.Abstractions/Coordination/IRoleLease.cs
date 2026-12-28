@@ -9,8 +9,8 @@ namespace Elarion.Abstractions.Coordination;
 /// <remarks>
 /// Implementations are registered <b>keyed by role name</b>
 /// (<c>GetRequiredKeyedService&lt;IRoleLease&gt;("maintenance")</c>) and answer
-/// <see cref="IsHeld"/> from local state (no I/O — it is consulted on hot paths such as the actor
-/// call gate and the job worker's claims). <see cref="IsHeld"/> must turn <see langword="false"/>
+/// <see cref="IsHeld"/> from local state (no I/O — it is consulted on hot paths such as the job
+/// worker's claims). <see cref="IsHeld"/> must turn <see langword="false"/>
 /// before the underlying lease can have expired for another instance (a safety margin inside the
 /// lease duration), so a losing holder stops acting before its successor can start. Consumers gate
 /// per unit of work (per call, per polling cycle) rather than starting/stopping on leadership
@@ -29,12 +29,4 @@ public interface IRoleLease {
     /// <see langword="null"/> when unknown.
     /// </summary>
     string? CurrentHolder { get; }
-
-    /// <summary>
-    /// The holder's advertised base address (ADR-0050), or <see langword="null"/> when the holder is
-    /// unknown or does not advertise one. Like <see cref="IsHeld"/>, answered from local state
-    /// refreshed at heartbeat cadence — consumers (e.g. the role-holder proxy) tolerate it lagging a
-    /// failover by up to one renew interval.
-    /// </summary>
-    string? CurrentHolderAddress => null;
 }

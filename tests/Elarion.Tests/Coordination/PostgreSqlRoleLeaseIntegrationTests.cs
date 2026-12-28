@@ -95,30 +95,6 @@ public sealed class PostgreSqlRoleLeaseIntegrationTests(PostgreSqlRoleLeaseFixtu
     [Theory]
     [InlineData(StoreHost.EntityFrameworkCore)]
     [InlineData(StoreHost.Sql)]
-    public async Task HolderAddress_TravelsWithTheRow_AndFollowsTakeover(StoreHost kind) {
-        var host = await fixture.GetHostAsync(kind);
-        var time = new FakeTimeProvider();
-        var role = NewRole();
-        var first = CreateLease(host, time, role, "instance-a", "http://10.0.0.1:8080");
-        var second = CreateLease(host, time, role, "instance-b", "http://10.0.0.2:8080");
-
-        // The holder advertises; the blocked instance learns the holder's address from the row —
-        // the whole "how do I reach the holder" story is this one column (ADR-0050).
-        (await first.TryAcquireOrRenewAsync(TestToken)).Should().BeTrue();
-        first.CurrentHolderAddress.Should().Be("http://10.0.0.1:8080");
-        (await second.TryAcquireOrRenewAsync(TestToken)).Should().BeFalse();
-        second.CurrentHolderAddress.Should().Be("http://10.0.0.1:8080");
-
-        // Takeover: the address follows the role to its new holder.
-        time.Advance(TimeSpan.FromSeconds(31));
-        (await second.TryAcquireOrRenewAsync(TestToken)).Should().BeTrue();
-        (await first.TryAcquireOrRenewAsync(TestToken)).Should().BeFalse();
-        first.CurrentHolderAddress.Should().Be("http://10.0.0.2:8080");
-    }
-
-    [Theory]
-    [InlineData(StoreHost.EntityFrameworkCore)]
-    [InlineData(StoreHost.Sql)]
     public async Task IndependentRoles_ElectIndependentHolders(StoreHost kind) {
         var host = await fixture.GetHostAsync(kind);
         var time = new FakeTimeProvider();
@@ -159,8 +135,7 @@ public sealed class PostgreSqlRoleLeaseIntegrationTests(PostgreSqlRoleLeaseFixtu
     }
 
     private static PostgreSqlRoleLease CreateLease(
-        StoreTestHost host, FakeTimeProvider time, string role, string instanceId,
-        string? advertisedAddress = null) {
+        StoreTestHost host, FakeTimeProvider time, string role, string instanceId) {
         return new PostgreSqlRoleLease(
             host.Services.GetRequiredService<IServiceScopeFactory>(),
             new RoleLeaseOptions {
@@ -168,8 +143,7 @@ public sealed class PostgreSqlRoleLeaseIntegrationTests(PostgreSqlRoleLeaseFixtu
                 InstanceId = instanceId,
                 LeaseDuration = TimeSpan.FromSeconds(30),
                 RenewInterval = TimeSpan.FromSeconds(10),
-                HeldSafetyMargin = TimeSpan.FromSeconds(5),
-                AdvertisedAddress = advertisedAddress
+                HeldSafetyMargin = TimeSpan.FromSeconds(5)
             },
             time,
             NullLogger<PostgreSqlRoleLease>.Instance);

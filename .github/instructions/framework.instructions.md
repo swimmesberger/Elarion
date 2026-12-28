@@ -160,8 +160,9 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   message or a job for a role; it never assumes the node that reads a journal.
 - Default to request/reply plus client events. A bidirectional connection is justified only for interactive
   command rates, a connection that is itself state (such as a device link), or server-to-client RPC. The
-  registry is node-local; multi-node ingress is co-located with the actor home/role holder rather than made
-  into an implicit balancer.
+  registry is node-local, and a client call asks a client on any node.
+- A role lease elects one process and routes nothing (ADR-0310). Work for the holder is a message or a job with `Role`. Do not add
+  a proxy between nodes, the address of a node or a partition of roles; a request only the holder can answer is a rule of the ingress.
 - Client events are at-most-once, latest-wins re-query hints. Keep their payloads light and make clients
   converge by re-querying; they are not a durable event plane. Use an ordered stream only when losing a
   message makes the consumer wrong: from a journal when the items are committed facts, from an actor's `StreamHub`
@@ -170,9 +171,9 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 - Connection adapters own framing and transport lifecycle; codecs own protocol encoding/decoding. Socket-less
   simulated connections are first-class. Use the simulation package for gateway behavior tests; reserve real
   sockets for adapter integration tests.
-- Device pairing/authentication, actor placement, role routing, and cross-node client-event fan-out are
+- Device pairing/authentication, role leases, and cross-node client-event fan-out are
   security/correctness-sensitive seams. Preserve fail-closed behavior; consult the capability and ADR docs
-  before changing identity, leases, proxying, or durable delivery targeting.
+  before changing identity, leases, or the role of a message.
 
 ### Persistence, blobs, and SQL
 

@@ -25,11 +25,9 @@ internal sealed class PostgreSqlRoleLease(
     IServiceScopeFactory scopeFactory,
     RoleLeaseOptions options,
     TimeProvider timeProvider,
-    ILogger<PostgreSqlRoleLease> logger,
-    IInstanceAddressProvider? addressProvider = null) : IRoleLease {
+    ILogger<PostgreSqlRoleLease> logger) : IRoleLease {
     private long _heldUntilTimestamp;
     private volatile string? _currentHolder;
-    private volatile string? _currentHolderAddress;
 
     /// <inheritdoc />
     public string Role => options.RoleName;
@@ -39,9 +37,6 @@ internal sealed class PostgreSqlRoleLease(
 
     /// <inheritdoc />
     public string? CurrentHolder => _currentHolder;
-
-    /// <inheritdoc />
-    public string? CurrentHolderAddress => _currentHolderAddress;
 
     /// <summary>
     /// One acquisition/renewal attempt. Returns whether this instance holds the role afterwards.
@@ -54,10 +49,6 @@ internal sealed class PostgreSqlRoleLease(
         var now = timeProvider.GetUtcNow();
         var wasHeld = IsHeld;
 
-        // Explicit configuration wins; the provider seam is the auto-detected fallback (ADR-0050).
-        // Consulted per renewal (heartbeat cadence), because server addresses may only become known
-        // after the host has started listening.
-        var advertisedAddress = options.AdvertisedAddress ?? addressProvider?.GetInstanceAddress();
         var role = options.RoleName;
         var owner = options.InstanceId;
         var expiresOnUtc = now + options.LeaseDuration;
@@ -69,14 +60,12 @@ internal sealed class PostgreSqlRoleLease(
 
         // Renew when we already own the row, take over when the previous hold expired (now = the application
         // clock — the database clock is never consulted). One affected row = held. The target row is referenced
-        // through an alias, as ON CONFLICT's DO UPDATE WHERE needs. The address is cast explicitly: it is nullable,
-        // and PostgreSQL cannot infer the type of an untyped NULL parameter.
+        // through an alias, as ON CONFLICT's DO UPDATE WHERE needs.
         var acquired = await session.ExecuteAsync(
                 $"""
-                 INSERT INTO {RoleLeaseRow.Table} AS lease (role, owner, address, expires_on_utc)
-                 VALUES ({role}, {owner}, CAST({advertisedAddress} AS character varying), {expiresOnUtc})
-                 ON CONFLICT (role) DO UPDATE SET owner = EXCLUDED.owner, address = EXCLUDED.address,
-                     expires_on_utc = EXCLUDED.expires_on_utc
+                 INSERT INTO {RoleLeaseRow.Table} AS lease (role, owner, expires_on_utc)
+                 VALUES ({role}, {owner}, {expiresOnUtc})
+                 ON CONFLICT (role) DO UPDATE SET owner = EXCLUDED.owner, expires_on_utc = EXCLUDED.expires_on_utc
                  WHERE lease.owner = EXCLUDED.owner OR lease.expires_on_utc <= {now}
                  """,
                 cancellationToken)
@@ -88,7 +77,6 @@ internal sealed class PostgreSqlRoleLease(
                 ref _heldUntilTimestamp,
                 attemptTimestamp + (long)(holdFor.TotalSeconds * timeProvider.TimestampFrequency));
             _currentHolder = owner;
-            _currentHolderAddress = advertisedAddress;
             if (!wasHeld)
                 logger.LogInformation(
                     "Instance {InstanceId} acquired the role lease '{Role}'.",
@@ -100,7 +88,6 @@ internal sealed class PostgreSqlRoleLease(
         Volatile.Write(ref _heldUntilTimestamp, 0);
         var holder = await session.FindAsync(RoleLeaseRow.ByKey(role), cancellationToken).ConfigureAwait(false);
         _currentHolder = holder?.Owner;
-        _currentHolderAddress = holder?.Address;
         if (wasHeld)
             logger.LogWarning(
                 "Instance {InstanceId} lost the role lease '{Role}' to {Holder}.",

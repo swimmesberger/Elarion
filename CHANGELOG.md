@@ -401,11 +401,6 @@ minor releases may include breaking changes.
   own with `SET LOCAL lock_timeout = '10s'`. A long backfill in one transaction that meets a row held for more than two
   seconds now starts over: give it a longer limit. `LockTimeout` still bounds the wait for the migration lock alone. No
   effect on SQLite.
-- **The role-holder proxy forwards WebSockets** (`Elarion.AspNetCore`, spec 0109, ADR-0050): a socket opened on any node
-  below a prefix of `UseElarionRoleHolderProxy` or `UseElarionPartitionHolderProxy` reaches the node that holds the role,
-  over HTTP/1.1 and HTTP/2, so devices and browsers can connect to every node of a fleet and still meet their
-  single-homed actor. Subprotocol, compression and close status are the holder's. Such a handshake was refused before.
-  What to do: nothing. An open socket does not move when the role does.
 - **Array parameters in declared queries** (`Elarion.Sql`, spec 0102, ADR-0194): a `[SqlQuery]` method takes a `T[]`,
   `List<T>`, `IReadOnlyList<T>` or `IReadOnlyCollection<T>` and binds it as one PostgreSQL array, for `id = ANY(@ids)`,
   `status <> ALL(@statuses)`, `@>`, `<@`, `&&` and `unnest(@ids, @names)`. Elements bind as single values do (typed ids,
@@ -2972,7 +2967,7 @@ minor releases may include breaking changes.
   missing and refuses a database other than PostgreSQL. Removed, without an alias: the bundled generator
   `Elarion.Coordination.PostgreSql.Generators`, `[GenerateElarionRoleLeases]`, `UseElarionRoleLeases()`,
   `RoleLeaseEntity` and `ELROLE001`; `PostgreSqlRoleLease` is internal. `AddElarionPostgreSqlRoleLease`
-  and `AddElarionPostgreSqlRolePartition` lose their `<TDbContext>` type argument.
+  loses its `<TDbContext>` type argument.
 - **BREAKING: the app-password store is written once against the SQL session; `Elarion.AppPasswords.EntityFrameworkCore`
   is gone** (ADR-0145, spec 0018). Removed, without an alias: the package and its bundled generator
   `Elarion.AppPasswords.EntityFrameworkCore.Generators`, `[GenerateElarionAppPasswords]`, `UseElarionAppPasswords()`,
@@ -3206,6 +3201,21 @@ minor releases may include breaking changes.
   DROP TABLE IF EXISTS elarion_actor_snapshots;
   DROP TABLE IF EXISTS elarion_actor_schema_history;
   ```
+- **BREAKING: the proxies to the holder of a role, the addresses of nodes and the partitions of roles** (`Elarion.AspNetCore`,
+  `Elarion.Abstractions`, `Elarion.Coordination.PostgreSql`, spec 0157, ADR-0310). They existed for the home of an actor. A role lease
+  elects one process and says whether this one holds the role (`IsHeld`), a job and a message with a `Role` run there, and nothing of
+  that changes. Write instead:
+
+  | Removed | Write |
+  | --- | --- |
+  | `UseElarionRoleHolderProxy` | a rule of the ingress that asks each node with [an endpoint of yours](https://elarion.wimmesberger.dev/docs/capabilities/coordination#a-request-only-the-holder-can-answer); for a command, a message or a job with `Role` |
+  | `UseElarionPartitionHolderProxy` | nothing in the application: work per key spreads over the nodes in a [queue](https://elarion.wimmesberger.dev/docs/capabilities/queues) or a journal, and a client on another node is asked with a [client call](https://elarion.wimmesberger.dev/docs/capabilities/connections#on-several-nodes) |
+  | `AddElarionInstanceAddress`, `IInstanceAddressProvider`, `RoleLeaseOptions.AdvertisedAddress`, `IRoleLease.CurrentHolderAddress` | nothing: no part of Elarion calls another node. `CurrentHolder` still names the holder for logs |
+  | `AddElarionPostgreSqlRolePartition` with `RolePartitionOptions`, `GetPartitionRole`, `IRolePartition`, `RolePartitionTarget`, `RolePartitionHash` | one `AddElarionPostgreSqlRoleLease` per role, for the handful an application has |
+
+  Version 2 of the migration stream `Elarion.Coordination` drops the column `address` of `elarion_role_leases` and keeps the rows. A
+  node of the former version cannot renew after that and gives its roles up, so during a rolling update a role can be without a
+  holder for up to one lease duration, 30 seconds by default.
 - **BREAKING: leased work rows** (`Elarion.EntityFrameworkCore.LeasedWork`, ADR-0275). A queue of `Elarion.Queues` claims,
   leases, retries and gives up, on every database and without EF Core. Write instead:
   - The table's row to work on: a `[Queue("…")]` record with its id, sent in the transaction that stores the row; the worker's

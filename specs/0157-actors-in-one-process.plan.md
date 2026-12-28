@@ -177,8 +177,11 @@ Also `GLOSSARY.md` ("Actor" says one process; "Placement" goes; "Ordered stream"
 
 ## Not verified
 
-- A holder that is killed while pages follow the journal, over three hosts. The test of slice 2 does it.
-- The branches in flight as they will be when a slice starts. On 2026-12-28 neither `feat/client-commands` nor the branch on top of it used
-  a home, a proxy, a partition, a snapshot or an address of a node.
-- The refusals and the removal were read from the code and not tried: no generator was changed and no test was run for this plan.
-- The numbers of the spike on an idle machine and against a server with real network latency.
+All five slices are built. `OneReaderFeedTests` kills the holder while pages follow the journal, with three hosts in one test process.
+
+- The same with three processes on three machines, and with real network latency.
+- The times of the spike on an idle machine.
+- An ingress that asks the endpoint of a role. The endpoint has a test, the configuration of an ingress has none.
+- A rolling update across version 2 of `Elarion.Coordination` with a node of the former version running.
+- The branches in flight as they are when this one is merged. `feat/client-commands` is in; the designs of the contracts between releases
+  and of the notifications between nodes change the journals and the generators too.

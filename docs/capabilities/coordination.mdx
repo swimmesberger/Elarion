@@ -1,6 +1,6 @@
 ---
 title: Coordination & role leases
-description: Elect one instance for a coarse application role on PostgreSQL, gate work at the holder, and route HTTP traffic to it when needed.
+description: Elect one instance for a coarse application role on PostgreSQL, gate its work, send it messages, let an ingress find it, and lock rows and keys inside a transaction.
 ---
 
 Elarion has four deliberately different coordination shapes. Choose the one that matches the unit
@@ -71,40 +71,10 @@ the old holder stops acting before a successor may legitimately take over:
 | `RenewInterval` | 10 s | How often holders renew and non-holders try to acquire. |
 | `HeldSafetyMargin` | 5 s | How early local `IsHeld` becomes false before database expiry. |
 | `InstanceId` | Machine name + random suffix | Process identity written to the lease row. |
-| `AdvertisedAddress` | `null` | Explicit holder address for proxying; otherwise an `IInstanceAddressProvider` may supply it. |
 
 `LeaseDuration` must be greater than `RenewInterval + HeldSafetyMargin`.
 
-Role names are validated against the lease table's 128-character limit during registration. Fixed
-partitions validate their generated `{name}:partition-N` roles before adding any services.
-
-## Register a fixed role partition
-
-When a stable key should select one of several coarse roles without configuring process count, register
-a fixed partition. One process may hold several partitions; this does not add automatic balancing:
-
-```csharp
-builder.Services.AddElarionPostgreSqlRolePartition(partition => {
-    partition.Name = "devices";
-    partition.PartitionCount = 16;
-});
-```
-
-Resolve the keyed `IRolePartition` (keyed by the partition name) and call `Resolve(key)` (or
-`Resolve(scope, key)`) for the locally cached role/holder/address view — no I/O on the hot path:
-
-```csharp
-public sealed class DeviceRouter([FromKeyedServices("devices")] IRolePartition partition) {
-    public bool OwnsDevice(string deviceId) {
-        RolePartitionTarget target = partition.Resolve(deviceId);   // stable hash → one of 16 roles
-        return target.IsHeld;   // this process holds the partition's role lease
-        // target.Role is e.g. "devices:partition-7"; target.CurrentHolderAddress routes elsewhere.
-    }
-}
-```
-
-Roles are named `devices:partition-0` through `devices:partition-15`. `IRoleLeaseRegistry` exposes all
-configured leases to infrastructure such as the job worker, which runs a job bound to a role only while this process holds it.
+Role names are validated against the lease table's 128-character limit during registration.
 
 ## Gate every cycle
 
@@ -136,88 +106,48 @@ Do not start a permanent leader-only loop in response to a lease-change event. T
 no such event: database outages fail closed, and a holder can lose the role between any two cycles.
 Gate each call or polling cycle instead.
 
-`CurrentHolder` and `CurrentHolderAddress` are diagnostic/routing snapshots refreshed at heartbeat
-cadence. They may lag a failover by one renewal interval; correctness comes from `IsHeld`, not from
-comparing holder strings.
+`CurrentHolder` is a name for logs and operators, refreshed at heartbeat cadence. It may lag a failover by one renewal
+interval; correctness comes from `IsHeld`, not from comparing names. The table shows an operator the same:
+`SELECT role, owner, expires_on_utc FROM elarion_role_leases`.
 
-## Route HTTP to the holder
+## Work for the holder
 
-Some roles own live state or an ordered stream, so every public instance must accept the route while
-only the holder may execute it. `Elarion.AspNetCore` ships a small role-holder proxy for that shape:
-
-```csharp
-builder.Services.AddElarionInstanceAddress();
-builder.Services.AddElarionPostgreSqlRoleLease(options => {
-    options.RoleName = "maintenance";
-});
-
-var app = builder.Build();
-
-// Install before routing/auth so a non-holder never starts local execution.
-app.UseElarionRoleHolderProxy("maintenance", "/maintenance", "/maintenance-streams");
-
-app.MapMaintenanceEndpoints();
-```
-
-`AddElarionInstanceAddress()` advertises the server's bound address, replacing wildcard hosts with a
-non-loopback IPv4 address. Pass an explicit address behind NAT, a reverse proxy, or when nodes use
-HTTPS between themselves:
+A command for the one node that owns something live, such as the connection to a machine, is a message or a job that names the
+role. It waits in the database until the process that holds the role takes it, and goes to the next holder when the role
+moves:
 
 ```csharp
-builder.Services.AddElarionInstanceAddress("https://app-03.internal:8443");
+await labels.EnqueueAsync(new LabelToPrint(parcelId), new EnqueueOptions { Role = "printer" }, ct);
 ```
 
-The proxy forwards at most one hop and supports streaming responses such as SSE and WebSockets. It never retries or
-queues a request: an unknown/unreachable holder or a failover race returns `503` with
-`Retry-After`. The loop guard prevents a forwarded request from bouncing again. When the named lease
-is not registered (for example in single-instance development), the call installs no middleware.
+It is stored in the caller's transaction and tried again when it fails, like every [message](/docs/capabilities/queues). A job
+takes the same name in [`JobOptions.Role`](/docs/capabilities/jobs). The sender gets no answer: what the holder found out is a row
+the caller reads, or a [client event](/docs/capabilities/events/client-events).
 
-A WebSocket opened on any node below a prefix ends up on the holder, over HTTP/1.1 and HTTP/2; the
-forwarding node only relays bytes, so subprotocols, compression, and close statuses are the holder's.
-Three things to know about a forwarded socket:
+## A request only the holder can answer
 
-- It stays with the node that accepted it. When the role moves, open sockets do not follow, whether they
-  were forwarded or not; close them when the role is lost and let the clients reconnect.
-- A client that vanishes without closing is gone for the holder about a second later.
-- The holder sees its own address as `Host`, as for every forwarded request. With
-  [cross-origin protection](/docs/capabilities/hosting#cross-origin-protection-middleware), set the
-  public base URL so that a browser without `Sec-Fetch-Site` still counts as same-origin.
-
-The prefix list is intentionally the same rule a future ingress or service mesh would own. When
-external routing can target the holder directly, remove the in-app proxy rather than layering both.
-
-For a key-selected role, use the partition overload before routing:
+Few requests need the holder. Values it reads reach the pages of every node
+[through the database](/docs/capabilities/events/streams#live-values-on-every-node), and work for it is a message. When a request
+must arrive there all the same, the ingress sends it. Give the ingress an endpoint that answers `200` on the holder alone:
 
 ```csharp
-app.UseElarionPartitionHolderProxy(
-    "devices",
-    context => context.Request.Headers["X-Device-Id"].FirstOrDefault(),
-    "/device-api");
+using Elarion.Abstractions.Coordination;
+
+app.MapGet("/roles/market-feed", ([FromKeyedServices("market-feed")] IRoleLease lease) =>
+    lease.IsHeld ? Results.Ok() : Results.StatusCode(StatusCodes.Status503ServiceUnavailable)).AllowAnonymous();
 ```
 
-The resolver reads raw path/query/header state. Missing affinity keys return 400; holder failures use
-the same bounded 503 behavior as the coarse-role proxy.
+The rule of the ingress is a group with every node of the application in it, which gets the paths that belong to the role, such
+as `/market-feed/`, and whose active check asks this address. Only the holder passes, so only the holder gets the requests.
 
-When the target subsystem uses scoped affinity, pass that same stable scope. Virtual-sharded actors
-hash their logical actor name (the `[Actor(Name = ...)]` value, or the class name without `Actor`) and
-canonical key together, so actor ingress must use the scoped overload:
-
-```csharp
-app.UseElarionPartitionHolderProxy(
-    "actors",
-    "Order",
-    context => context.Request.Path.Value?.Split('/').LastOrDefault(),
-    "/orders");
-```
-
-## Actor home is a specialized role
-
-`AddElarionPostgreSqlActorHome()` composes the same mechanism under the reserved
-`"actors"` role for `[Actor(Placement = ActorPlacementMode.SingleHome)]` actors. Calls on other instances fail rather than
-forwarding through the actor runtime; host-owned HTTP prefixes can use
-`UseElarionRoleHolderProxy("actors", ...)` to reach a single home, or
-`UseElarionPartitionHolderProxy("actors", actorName, ...)` for virtual-sharded ingress. See [Actors](/docs/concepts/actors) for
-the placement and migration boundaries.
+- **It is no health check of the host.** Do not register it with `AddHealthChecks()`:
+  [`/healthz`](/docs/capabilities/hosting#health) answers for all checks together, so every node but the holder would count as
+  unhealthy, and the platform would restart it.
+- **It lags.** After the role moves, the ingress sends requests to the old node until it asks again. A request that must not run
+  there checks `IsHeld` itself.
+- **Open connections stay.** A stream or a socket does not follow the role. Close them when `IsHeld` turns false, and the client
+  connects again.
+- A load balancer that can only spread requests over all nodes cannot do this. Nothing in Elarion knows the address of a node.
 
 ## Failure behavior
 
@@ -229,9 +159,9 @@ the placement and migration boundaries.
   consensus protocol.
 - **Two processes on one machine:** the random `InstanceId` suffix keeps their identities distinct.
 
-The full rationale and proxy design are recorded in
+The reasons are recorded in
 [ADR-0049](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0049-role-leases.md) and
-[ADR-0050](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0050-role-holder-proxy.md).
+[ADR-0310](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0310-a-role-lease-elects-a-holder-and-routes-nothing.md).
 
 ## Row and advisory locks
 
