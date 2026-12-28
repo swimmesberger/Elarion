@@ -19,12 +19,17 @@ public static class NodeHintTelemetry {
     /// 1 while the node hears the hints of the others, and 0 while it does not: it then runs the handler of every cached query.
     /// </summary>
     public static readonly ObservableGauge<int> Listening = MeterInstance.CreateObservableGauge("elarion.hints.listening",
-        static () => Nodes.Keys.Where(static node => node.ShouldHear).Select(static node => new Measurement<int>(node.IsHearing ? 1 : 0)),
+        static () => Nodes.Keys.Select(Measure).OfType<int>().Select(static value => new Measurement<int>(value)),
         "{node}", "Whether the node hears the hints of the others");
 
     /// <summary>Counts the hints that could not be sent for a minute and were dropped.</summary>
     public static readonly Counter<long> Dropped = MeterInstance.CreateCounter<long>(
         "elarion.hints.dropped", "{hint}", "Hints that could not be sent for a minute");
+
+    /// <summary>What <see cref="Listening"/> says of <paramref name="node"/>, or nothing when it has no listener and so need not hear.</summary>
+    internal static int? Measure(PostgreSqlHints node) {
+        return !node.ShouldHear ? null : node.IsHearing ? 1 : 0;
+    }
 
     internal static void Add(PostgreSqlHints node) {
         Nodes[node] = true;

@@ -104,9 +104,9 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         builder.EnableRanges();
         builder.EnableNetworkTypes();
         configure?.Invoke(builder);
+        if (isNode) NodeMark.Apply(NodeMark.OptionsOf(services), builder.ConnectionStringBuilder);
         // A host that runs as a module (spec 0089, FR-011): after the application's own configuration, so the options it
         // set stay and the role is the last word.
-        if (isNode) NodeMark.Apply(NodeMark.OptionsOf(services), builder.ConnectionStringBuilder);
         if (!asLogin) RunAsModuleRole.Apply(services, builder.ConnectionStringBuilder);
         return builder.Build();
     }

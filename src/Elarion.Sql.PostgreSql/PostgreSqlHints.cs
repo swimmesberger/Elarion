@@ -442,7 +442,7 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
 
     // Connects and hears until the connection breaks or the token is cancelled; never returns otherwise.
     private async Task ListenAsync(bool wasInterrupted, CancellationToken stop) {
-        var echo = Guid.NewGuid().ToString("N");
+        var echo = Guid.CreateVersion7().ToString("N");
         var isHeard = false;
         TaskCompletionSource<bool>? asked = null;
         await using var connection = await (_direct ?? _dataSource).OpenConnectionAsync(stop).ConfigureAwait(false);

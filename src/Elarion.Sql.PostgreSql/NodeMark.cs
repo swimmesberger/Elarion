@@ -33,7 +33,7 @@ internal static class NodeMark {
 
     /// <summary>Puts the mark of a new node behind the application name of <paramref name="connection"/>.</summary>
     public static void Apply(NodeHintsOptions options, NpgsqlConnectionStringBuilder connection) {
-        var mark = Of(ScopeOf(options, connection.ConnectionString)) + Guid.NewGuid().ToString("N")[..8];
+        var mark = Of(ScopeOf(options, connection.ConnectionString)) + Guid.CreateVersion7().ToString("N")[^8..];
         // The server replaces what is not ASCII, by more characters than it had: do it here, where the length is counted.
         var own = string.Concat((connection.ApplicationName ?? string.Empty).Select(static c => char.IsAscii(c) ? c : '?')).Trim();
         var left = MaxNameLength - mark.Length - 1;

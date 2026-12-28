@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using AwesomeAssertions;
 using Elarion.Abstractions.Coordination;
@@ -289,8 +290,42 @@ public sealed class PostgreSqlNodeHintsTests(PostgreSqlMigrationsFixture fixture
             listener.RecordObservableInstruments();
         }
 
-        // Other tests run beside this one, and their nodes are in it as well.
+        // Other tests run beside this one, and their nodes are in it as well; the next test asks this one alone.
         values.Should().Contain(1);
+    }
+
+    [Fact]
+    public async Task Spec0150_FR013_TheMetricIsZeroWhileTheNodeDoesNotHear_AndHasNothingToSayOfOneThatNeedNot() {
+        var node = Node(Quick);
+        NodeHintTelemetry.Measure(node.PostgreSql).Should().BeNull();
+        var listener = new MeasuringListener(node.PostgreSql);
+        await using (node.Hints.Listen("one", listener)) {
+            await Wait.UntilAsync(() => listener.WhenHearing.Count == 1);
+            await ExecuteAsync($"SELECT pg_terminate_backend({node.PostgreSql.ListenerProcessId})");
+            await Wait.UntilAsync(() => listener.WhenHearing.Count == 2);
+        }
+
+        listener.WhenHearing.Should().Equal(1, 1);
+        listener.WhenInterrupted.Should().Equal(0);
+        NodeHintTelemetry.Measure(node.PostgreSql).Should().BeNull();
+    }
+
+    // Asks for the measurement at the moments at which it changes.
+    private sealed class MeasuringListener(PostgreSqlHints node) : INodeHintListener {
+        public ConcurrentQueue<int?> WhenHearing { get; } = new();
+
+        public ConcurrentQueue<int?> WhenInterrupted { get; } = new();
+
+        public void Received(string text) {
+        }
+
+        public void Listening() {
+            WhenHearing.Enqueue(NodeHintTelemetry.Measure(node));
+        }
+
+        public void Interrupted() {
+            WhenInterrupted.Enqueue(NodeHintTelemetry.Measure(node));
+        }
     }
 
     // FR-035.
@@ -333,7 +368,7 @@ public sealed class PostgreSqlNodeHintsTests(PostgreSqlMigrationsFixture fixture
 
     [Fact]
     public async Task Spec0150_FR035_ANodeThatIsAlone_AsksTwiceAndNeverAgain() {
-        // An application in a schema of its own, the connections of the test and one that is set up for several are no other node.
+        // An application in a schema of its own and the connections of the test are no other node.
         var (other, node) = (Node(several: false, schema: "other"), Node(several: false));
         await other.ConnectAsync();
         var log = new HintLog();
