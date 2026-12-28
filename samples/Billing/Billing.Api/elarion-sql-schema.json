@@ -60,6 +60,11 @@
           "kind": "code",
           "version": "2",
           "name": "QueueExpiryMigration"
+        },
+        {
+          "kind": "code",
+          "version": "3",
+          "name": "QueueUnreadableMigration"
         }
       ]
     },
@@ -1219,6 +1224,11 @@
         },
         {
           "name": "taken_until",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "unreadable_since_utc",
           "type": "timestamptz",
           "nullable": true
         }
