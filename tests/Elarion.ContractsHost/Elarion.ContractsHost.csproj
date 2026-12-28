@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- An application that has released its contracts (contracts/, ADR-0315). Every build of the solution compares it with them,
+       as the build of an application does: a change of the framework that describes an unchanged application differently, so that
+       each application would be told of breaks it did not make, fails here with ELCON001. It has a contract of every kind and
+       none of the modules the packages bring, because those may change (Modules:…:Enabled in appsettings.json). Do not
+       accept its contracts to make a build pass before you know why they differ. It is no sample. -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <WarnOnPackingNonPackableProject>false</WarnOnPackingNonPackableProject>
+    <TargetFrameworks></TargetFrameworks>
+    <TargetFramework>net11.0</TargetFramework>
+    <ElarionGenerateSchema>true</ElarionGenerateSchema>
+    <!-- As a pipeline has it with -warnaserror:ELCON001. TreatWarningsAsErrors is the compiler's and leaves it a warning. -->
+    <MSBuildWarningsAsErrors>$(MSBuildWarningsAsErrors);ELCON001</MSBuildWarningsAsErrors>
+    <ElarionSchemaToolPath>$(MSBuildThisFileDirectory)../../src/Elarion.AspNetCore.SchemaGeneration.Tool/bin/$(Configuration)/net11.0/dotnet-elarion-getrpcschema.dll</ElarionSchemaToolPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Elarion/Elarion.csproj"/>
+    <ProjectReference Include="../../src/Elarion.AspNetCore/Elarion.AspNetCore.csproj"/>
+    <ProjectReference Include="../../src/Elarion.AspNetCore.OpenApi/Elarion.AspNetCore.OpenApi.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Validation/Elarion.Validation.csproj"/>
+    <ProjectReference Include="../../src/Elarion.ClientEvents.AspNetCore/Elarion.ClientEvents.AspNetCore.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Sql.PostgreSql/Elarion.Sql.PostgreSql.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Migrations/Elarion.Migrations.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Idempotency.PostgreSql/Elarion.Idempotency.PostgreSql.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Jobs/Elarion.Jobs.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Workflows/Elarion.Workflows.csproj"/>
+    <ProjectReference Include="../../src/Elarion.DurableObjects/Elarion.DurableObjects.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Queues/Elarion.Queues.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Journals/Elarion.Journals.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Messaging.Journals/Elarion.Messaging.Journals.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Settings.Sql/Elarion.Settings.Sql.csproj"/>
+  </ItemGroup>
+
+  <!-- The generator as an analyzer, and the export the package brings with its tool. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Elarion.Generators/Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+    <ProjectReference Include="../../src/Elarion.AspNetCore.SchemaGeneration.Tool/Elarion.AspNetCore.SchemaGeneration.Tool.csproj"
+                      ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+  <Import Project="../../src/Elarion/buildTransitive/Elarion.targets"/>
+  <Import Project="../../src/Elarion.AspNetCore.SchemaGeneration/build/Elarion.AspNetCore.SchemaGeneration.props"/>
+  <Import Project="../../src/Elarion.AspNetCore.SchemaGeneration/build/Elarion.AspNetCore.SchemaGeneration.targets"/>
+
+</Project>

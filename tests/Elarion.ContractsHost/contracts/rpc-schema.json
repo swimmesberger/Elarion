@@ -1,0 +1,657 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Elarion operation schema",
+  "prefix": "/rpc",
+  "methods": {
+    "elarion.session": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "isAuthenticated": {
+                "type": "boolean"
+              },
+              "roles": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "permissions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "isAuthenticated",
+              "roles",
+              "permissions"
+            ]
+          },
+          "modules": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          },
+          "flags": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          },
+          "variants": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "sections": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "user",
+          "modules",
+          "flags",
+          "variants"
+        ]
+      }
+    },
+    "orders.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "Open",
+              "Shipped",
+              "Cancelled"
+            ]
+          },
+          "total": {
+            "type": "number"
+          },
+          "placedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dueOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "product": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "priceCents": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              },
+              "required": [
+                "product",
+                "quantity",
+                "priceCents"
+              ]
+            }
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "payment": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "kind"
+            ],
+            "anyOf": [
+              {
+                "properties": {
+                  "kind": {
+                    "const": "card"
+                  },
+                  "lastDigits": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "lastDigits"
+                ]
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "const": "transfer"
+                  },
+                  "reference": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "reference"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "status",
+          "total",
+          "placedAt",
+          "lines",
+          "labels"
+        ]
+      },
+      "module": "Orders",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "orders.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "orders.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "statuses": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "enum": [
+                "Open",
+                "Shipped",
+                "Cancelled"
+              ]
+            }
+          },
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
+          },
+          "take": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      },
+      "result": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "number": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "Open",
+                "Shipped",
+                "Cancelled"
+              ]
+            },
+            "total": {
+              "type": "number"
+            },
+            "placedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "dueOn": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "lines": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "product": {
+                    "type": "string"
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "format": "int32"
+                  },
+                  "priceCents": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "product",
+                  "quantity",
+                  "priceCents"
+                ]
+              }
+            },
+            "labels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "payment": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "kind"
+              ],
+              "anyOf": [
+                {
+                  "properties": {
+                    "kind": {
+                      "const": "card"
+                    },
+                    "lastDigits": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "lastDigits"
+                  ]
+                },
+                {
+                  "properties": {
+                    "kind": {
+                      "const": "transfer"
+                    },
+                    "reference": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "reference"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "number",
+            "status",
+            "total",
+            "placedAt",
+            "lines",
+            "labels"
+          ]
+        }
+      },
+      "module": "Orders",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "orders.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "orders.place": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^(?=[\\s\\S]*\\S)(?:[\\s\\S]*)$"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "product": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "priceCents": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              },
+              "required": [
+                "product",
+                "quantity",
+                "priceCents"
+              ]
+            },
+            "minItems": 1
+          },
+          "payment": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "kind"
+            ],
+            "anyOf": [
+              {
+                "properties": {
+                  "kind": {
+                    "const": "card"
+                  },
+                  "lastDigits": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "lastDigits"
+                ]
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "const": "transfer"
+                  },
+                  "reference": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "reference"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "number",
+          "lines"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "enum": [
+              "Open",
+              "Shipped",
+              "Cancelled"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ]
+      },
+      "module": "Orders",
+      "aliases": [
+        "orders.create"
+      ],
+      "idempotent": true,
+      "keyRequired": true,
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "idempotency.answer_unreadable": {
+          "kind": "conflict"
+        },
+        "idempotency.in_progress": {
+          "kind": "conflict"
+        },
+        "idempotency.key_required": {
+          "kind": "validation"
+        },
+        "idempotency.key_reused": {
+          "kind": "business_rule"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "orders.write"
+        ]
+      }
+    }
+  },
+  "capabilities": {
+    "modules": {
+      "Orders": {
+        "features": []
+      }
+    },
+    "permissions": [
+      {
+        "permission": "orders.get",
+        "resource": "orders",
+        "verb": "get"
+      },
+      {
+        "permission": "orders.list",
+        "resource": "orders",
+        "verb": "list"
+      },
+      {
+        "permission": "orders.read",
+        "resource": "orders",
+        "verb": "read"
+      },
+      {
+        "permission": "orders.write",
+        "resource": "orders",
+        "verb": "write"
+      }
+    ]
+  },
+  "events": {
+    "orders.changed": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "enum": [
+              "Open",
+              "Shipped",
+              "Cancelled"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ]
+      },
+      "module": "Orders",
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "orders.read"
+        ]
+      }
+    }
+  }
+}

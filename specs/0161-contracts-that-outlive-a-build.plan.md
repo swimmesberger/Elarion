@@ -147,8 +147,11 @@ journals or workflows may use one name.
   say what an old reader does (fine in a row or in params) also run that reader: the JSON of the first type is read as the
   second. The review found five cells wrong that way.
 - **The build**: a test that runs the tool's `compare` and `accept` on files in a temporary folder, and one build of a
-  test application in CI with `-warnaserror:ELCON001` and a `contracts/` folder of its own. It has no operations of Elarion's
-  modules, so a change of the framework never waits for this check.
+  test application, `tests/Elarion.ContractsHost`, with a contract of every kind and a `contracts/` folder of its own. It is part of the
+  solution and makes `ELCON001` an error, so each build of the solution checks it, in CI and at the desk. It has no operations of
+  Elarion's modules, so a change of the framework never waits for this check.
+- **The time** (SC-004): `compare` on a schema of 300 operations (1.2 MB), 100 jobs and 20 breaks takes 0.1 s with the start of the
+  process, measured on an Apple M-series laptop.
 - **Two builds**: `TwoBuilds` in `tests/Elarion.Tests/Infrastructure/`, two hosts over one database, on PostgreSQL and
   SQLite, whose JSON options differ: the older one cannot read some values. For a message, a batch, a job, an event, an
   entry and a consumer outside; attempts stay at zero, the newer host handles it (SC-003). The test says which node runs, and
@@ -171,7 +174,7 @@ adds the block `webhooks`.
 | 3, built | `Aliases` on `[Operation]` | FR-021 to FR-025 | – ; with 2 the check knows them |
 | 4, built | `IStoredContracts` and `stored-schema.json` | FR-006, FR-007 | 2 |
 | 5, built | `contracts check`, in place of `workflows check` | FR-026 to FR-029 | 4 |
-| 6 | A test application with `contracts/` and the check in CI; the time of a comparison with 300 operations | SC-002, SC-004 | 4 |
+| 6, built | A test application with `contracts/` and the check in CI; the time of a comparison with 300 operations | SC-002, SC-004 | 4 |
 
 Slice 1 mended what went wrong at every rolling deployment, so it was first. Slice 1 of
 [plan 0162](0162-an-old-client-and-a-new-server.plan.md) comes before slice 2: until then a new enum value and a wider limit

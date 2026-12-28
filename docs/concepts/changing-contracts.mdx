@@ -218,6 +218,9 @@ merges a break without saying so:
 dotnet build -warnaserror:ELCON001
 ```
 
+`TreatWarningsAsErrors` does not do that: the property is the compiler's, and the warning comes from the build. To have it in every
+build, put `<MSBuildWarningsAsErrors>ELCON001</MSBuildWarningsAsErrors>` into the host's project.
+
 **You deploy every merge.** Each merge is a release, so let each pull request accept what it changes, and have the pipeline check
 that the folder is up to date, as above. What was released is then what `main` holds, and a change in two steps needs two
 pull requests. When you would rather not commit the folder, let the pipeline fetch it from what is in production and name it:

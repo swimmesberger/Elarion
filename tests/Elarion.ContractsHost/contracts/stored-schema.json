@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Elarion stored contracts",
+  "jobs": {
+    "orders.print": {
+      "aliases": [
+        "orders.printSlip"
+      ],
+      "module": "Orders",
+      "validated": true,
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "copies": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "id",
+          "copies"
+        ]
+      }
+    }
+  },
+  "messages": {
+    "orders.pick": {
+      "module": "Orders",
+      "validated": true,
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "product": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "priceCents": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              },
+              "required": [
+                "product",
+                "quantity",
+                "priceCents"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "lines"
+        ]
+      }
+    }
+  },
+  "entries": {
+    "events/Elarion.ContractsHost.Orders.OrderCancelled": {
+      "module": "Orders",
+      "validated": true,
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reason"
+        ]
+      }
+    },
+    "orders.history/placed": {
+      "module": "Orders",
+      "validated": true,
+      "payload": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "number"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "total",
+          "id"
+        ]
+      }
+    },
+    "orders.history/shipped": {
+      "module": "Orders",
+      "validated": true,
+      "payload": {
+        "type": "object",
+        "properties": {
+          "parcel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    }
+  },
+  "workflows": {
+    "orders.delivery": {
+      "module": "Orders",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "orderId"
+        ]
+      }
+    }
+  },
+  "signals": {
+    "orders.delivery/arrived": {
+      "module": "Orders",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "signedBy": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "signedBy"
+        ]
+      }
+    }
+  },
+  "objects": {
+    "orders.stock": {
+      "module": "Orders",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "onHand": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "reserved": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        },
+        "required": [
+          "onHand",
+          "reserved"
+        ]
+      }
+    }
+  },
+  "settings": {
+    "orders:numbering": {
+      "module": "Orders",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "prefix": {
+            "type": "string"
+          },
+          "digits": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "prefix",
+          "digits"
+        ]
+      }
+    }
+  },
+  "consumers": {
+    "events.Elarion.ContractsHost.Orders.CancelledOrders": {},
+    "orders.statistics": {}
+  },
+  "idempotencyKeys": {
+    "Elarion.ContractsHost.Orders.PlaceOrder+Command": {}
+  }
+}
