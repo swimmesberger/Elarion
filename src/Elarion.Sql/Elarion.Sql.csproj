@@ -17,6 +17,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- A hint waits for a TransactionScope here as it does in a scope without a SQL session (ADR-0300). -->
+    <Compile Include="..\Shared\NodeHints\AmbientCommit.cs" LinkBase="NodeHints"/>
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Paging on the session (spec 0031, ADR-0158) shares the sort grammar, the cursor codec and the page size rule
          with the EF Core tier; Elarion.Paging is provider-neutral and depends on Abstractions only. -->
     <ProjectReference Include="../Elarion.Paging/Elarion.Paging.csproj"/>

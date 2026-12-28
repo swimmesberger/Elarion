@@ -1,6 +1,6 @@
 using System.Data.Common;
-using System.Transactions;
 using Elarion.Abstractions.Coordination;
+using Elarion.Coordination;
 
 namespace Elarion.Sql;
 
@@ -23,12 +23,7 @@ internal sealed class SqlCommitHints(SqlSession session, INodeHints hints) : ICo
             return;
         }
 
-        if (Transaction.Current is { } ambient) {
-            ambient.TransactionCompleted += (_, completed) => {
-                if (completed.Transaction?.TransactionInformation.Status != TransactionStatus.Aborted) hints.Send(channel, text);
-            };
-            return;
-        }
+        if (AmbientCommit.TrySend(hints, channel, text)) return;
 
         await hints.SendAsync(channel, text).ConfigureAwait(false);
         if (hints.ReachesOtherNodes) await hints.CatchUpAsync(cancellationToken).ConfigureAwait(false);
@@ -37,8 +32,8 @@ internal sealed class SqlCommitHints(SqlSession session, INodeHints hints) : ICo
     /// <inheritdoc />
     public void SendAfterCommit(string channel, string text) {
         NodeHint.Check(channel, text);
-        if (session.CurrentTransaction is null) hints.Send(channel, text);
-        else Add(ref _after, new NodeHint(channel, text));
+        if (session.CurrentTransaction is not null) Add(ref _after, new NodeHint(channel, text));
+        else if (!AmbientCommit.TrySend(hints, channel, text)) hints.Send(channel, text);
     }
 
     /// <inheritdoc />
@@ -103,7 +98,7 @@ internal sealed class SqlCommitHints(SqlSession session, INodeHints hints) : ICo
         if (_after?.Count > after) _after.RemoveRange(after, _after.Count - after);
     }
 
-    // Equal ones go once: a batch that evicts the same tag a thousand times says it once.
+    // The same one several times in a row goes once: a batch that evicts one tag a thousand times says it once.
     private static void Add(ref List<NodeHint>? list, NodeHint hint) {
         list ??= [];
         if (list.Count == 0 || list[^1] != hint) list.Add(hint);

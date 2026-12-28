@@ -214,8 +214,8 @@ public abstract class CommitHintsTests : IAsyncLifetime {
             await _hintsHere.SendAsync("one", "end");
             await Wait.UntilAsync(() => Here.Heard.Contains("end") && There.Heard.Contains("end"),
                 describe: () => string.Join(", ", There.Heard));
-            Here.Heard.Except(["end"]).Should().BeEquivalentTo(texts);
-            There.Heard.Except(["end"]).Should().BeEquivalentTo(texts);
+            Here.Heard.Where(static text => text != "end").Should().BeEquivalentTo(texts);
+            There.Heard.Where(static text => text != "end").Should().BeEquivalentTo(texts);
             (await _hintsThere.CatchUpAsync(Ct)).Should().BeTrue();
         }
 
@@ -223,6 +223,57 @@ public abstract class CommitHintsTests : IAsyncLifetime {
             await _here.DisposeAsync();
             await _there.DisposeAsync();
         }
+    }
+}
+
+/// <summary>A scope without a SQL session (<c>DirectCommitHints</c>): only a <see cref="TransactionScope"/> can hold a hint back.</summary>
+public sealed class CommitHintsWithoutASessionTests : IAsyncDisposable {
+    private readonly ServiceProvider _node = new ServiceCollection().AddLogging().AddElarionNodeHints().BuildServiceProvider();
+    private readonly HintLog _log = new();
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public ValueTask DisposeAsync() {
+        return _node.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InATransactionScope_AHintIsSentWhenTheScopeCompletes(bool completes) {
+        await using var _ = _node.GetRequiredService<INodeHints>().Listen("one", _log);
+        await using var scope = _node.CreateAsyncScope();
+        var hints = scope.ServiceProvider.GetRequiredService<ICommitHints>();
+        using (var transaction = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled)) {
+            await hints.SendAsync("one", "a", Ct);
+            hints.SendAfterCommit("one", "b");
+            _log.Heard.Should().BeEmpty();
+            if (completes) transaction.Complete();
+        }
+
+        _log.Heard.Should().Equal(completes ? ["a", "b"] : []);
+    }
+
+    [Fact]
+    public async Task InATransactionScope_ATextNoChannelCarries_IsRefusedAtOnce_AndNotAfterTheCommit() {
+        await using var scope = _node.CreateAsyncScope();
+        var hints = scope.ServiceProvider.GetRequiredService<ICommitHints>();
+        using var transaction = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled);
+
+        await hints.Awaiting(static hints => hints.SendAsync("one", "", Ct).AsTask()).Should().ThrowAsync<ArgumentException>();
+        hints.Invoking(static hints => hints.SendAfterCommit("one", "")).Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task WithoutATransaction_AHintIsSentAtOnce() {
+        await using var _ = _node.GetRequiredService<INodeHints>().Listen("one", _log);
+        await using var scope = _node.CreateAsyncScope();
+        var hints = scope.ServiceProvider.GetRequiredService<ICommitHints>();
+
+        await hints.SendAsync("one", "a", Ct);
+        hints.SendAfterCommit("one", "b");
+
+        _log.Heard.Should().Equal("a", "b");
     }
 }
 
@@ -287,13 +338,16 @@ public abstract class PostgreSqlCommitHintsTests(PostgreSqlMigrationsFixture fix
         await using var scope = Node.CreateAsyncScope();
         using (var transaction = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled)) {
             await WriteAsync(scope);
-            await scope.ServiceProvider.GetRequiredService<ICommitHints>().SendAsync("one", "a", Ct);
+            var hints = scope.ServiceProvider.GetRequiredService<ICommitHints>();
+            await hints.SendAsync("one", "a", Ct);
+            hints.SendAfterCommit("one", "b");
             await Task.Delay(100, Ct);
             log.Here.Heard.Should().BeEmpty();
+            log.There.Heard.Should().BeEmpty();
             if (completes) transaction.Complete();
         }
 
-        await log.HasAsync(completes ? ["a"] : []);
+        await log.HasAsync(completes ? ["a", "b"] : []);
     }
 }
 

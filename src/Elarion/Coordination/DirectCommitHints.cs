@@ -10,12 +10,9 @@ namespace Elarion.Coordination;
 internal sealed class DirectCommitHints(INodeHints hints) : ICommitHints {
     /// <inheritdoc />
     public async ValueTask SendAsync(string channel, string text, CancellationToken cancellationToken = default) {
-        if (Transaction.Current is { } ambient) {
-            ambient.TransactionCompleted += (_, completed) => {
-                if (completed.Transaction?.TransactionInformation.Status != TransactionStatus.Aborted) hints.Send(channel, text);
-            };
-            return;
-        }
+        // Before the wait, so that the caller hears of its mistake and not whoever ends the transaction.
+        NodeHint.Check(channel, text);
+        if (AmbientCommit.TrySend(hints, channel, text)) return;
 
         await hints.SendAsync(channel, text).ConfigureAwait(false);
         if (hints.ReachesOtherNodes) await hints.CatchUpAsync(cancellationToken).ConfigureAwait(false);
@@ -23,7 +20,8 @@ internal sealed class DirectCommitHints(INodeHints hints) : ICommitHints {
 
     /// <inheritdoc />
     public void SendAfterCommit(string channel, string text) {
-        hints.Send(channel, text);
+        NodeHint.Check(channel, text);
+        if (!AmbientCommit.TrySend(hints, channel, text)) hints.Send(channel, text);
     }
 
     /// <inheritdoc />
