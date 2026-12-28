@@ -9,10 +9,16 @@ namespace Elarion.Sql;
 /// <see cref="IPrincipalDirectory{TKey}"/>.
 /// </summary>
 /// <remarks>
+/// <para>
+/// A <see cref="ResourceFilterAttribute{TEntity}">[ResourceFilter]</see> over a SQL record reads it in <c>AllowsPrincipal</c>,
+/// its rule for any principal (ADR-0292). For a fact no filter states, put the statements into one of your own.
+/// </para>
+/// <para>
 /// <b>The contract is agreement with the live principal</b>, as for <see cref="IPrincipalDirectory{TKey}"/>: for every
 /// principal that can sign in, exactly the roles <c>ICurrentUser.IsInRole</c> answers for and the claims
 /// <c>ICurrentUser.HasClaim</c> answers for, those of its roles included. A host that adds roles or claims while it builds
 /// the principal registers a directory of its own that adds them here too.
+/// </para>
 /// </remarks>
 /// <example>
 /// <code>

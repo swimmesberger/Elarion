@@ -42,6 +42,10 @@ public sealed class PostgreSqlResourceFilterFixture : IAsyncLifetime {
                 id uuid PRIMARY KEY, owner_id uuid NULL, tenant_id uuid NOT NULL, hidden boolean NULL, name text NOT NULL);
             CREATE TABLE filtered_contact_members (
                 id uuid NOT NULL, contact_id uuid NOT NULL, user_id uuid NOT NULL, owner_id uuid NULL);
+            CREATE TABLE filtered_memos (id uuid PRIMARY KEY, owner_id uuid NULL, name text NOT NULL);
+            CREATE TABLE filtered_people (id uuid PRIMARY KEY, team uuid NOT NULL);
+            CREATE TABLE filtered_people_roles (person_id uuid NOT NULL, role text NOT NULL);
+            CREATE TABLE filtered_people_claims (person_id uuid NOT NULL, type text NOT NULL, value text NOT NULL);
             CREATE TABLE filtered_documents (id uuid PRIMARY KEY, tenant_id uuid NOT NULL, owner_id uuid NOT NULL);
             """);
         await command.ExecuteNonQueryAsync();

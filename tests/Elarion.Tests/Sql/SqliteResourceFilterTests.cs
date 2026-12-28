@@ -94,6 +94,34 @@ public sealed class SqliteResourceFilterTests : IDisposable {
     }
 
     [Fact]
+    public async Task Spec0143_FR008_ThePrincipalsOfARow_AreItsOwnerAndTheBypassHolders() {
+        await using var session = NewSession();
+        await session.ExecuteAsync($"CREATE TABLE people (id TEXT PRIMARY KEY, role TEXT, permission TEXT)", Ct);
+        await session.ExecuteAsync(
+            $"""
+             INSERT INTO people VALUES ('alice', NULL, NULL), ('bob', 'admin', NULL), ('carol', 'Admin', NULL),
+                                       ('dave', 'Editors', NULL), ('erin', NULL, 'notes.manage'), ('frank', NULL, 'notes')
+             """, Ct);
+        var grants = new AuthorizationOptions();
+        grants.Grant("Editors", "notes.manage");
+        var directory = new SqlTestDirectory<string>(
+            new SqlStatement($"SELECT id AS principal_id, role FROM people WHERE role IS NOT NULL"),
+            new SqlStatement(
+                $"SELECT id AS principal_id, 'permission' AS type, permission AS value FROM people WHERE permission IS NOT NULL"),
+            grants);
+
+        (await Of(FilteredNoteReaders.AllowsPrincipal(directory, "p.id", ResourceOperation.Read, "n")))
+            .Should().Equal("alice", "carol", "dave", "erin");
+        (await Of(FilteredNoteReaders.DeniesPrincipal(directory, "p.id", ResourceOperation.Read, "n")))
+            .Should().Equal("bob", "frank");
+
+        async Task<List<string>> Of(SqlStatement predicate) {
+            return await session.QueryValuesAsync<string>(
+                $"SELECT p.id FROM people p JOIN filtered_notes n ON n.id = {1L} WHERE {predicate} ORDER BY p.id", Ct);
+        }
+    }
+
+    [Fact]
     public async Task Shares_AreRefusedByName() {
         await using var session = NewSession();
         var user = new FakeCurrentUser {

@@ -45,7 +45,7 @@ for the SQL tier. That is not a burden in itself. The cost is the question every
 | Feature | On EF Core | On the SQL tier |
 |---|---|---|
 | In-process integration events | delivered after the commit | the same since 2026-12-17; dropped before (below) |
-| Rules on rows: `[ResourceFilter]`, `WhereAuthorized`, the point check from the same rule | built, with composition, an inverse and analyzers | built since ([ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md)): the same `[ResourceFilter]`, without the inverse (**done**) |
+| Rules on rows: `[ResourceFilter]`, `WhereAuthorized`, the point check from the same rule | built, with composition, an inverse and analyzers | built since ([ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md)): the same `[ResourceFilter]`, with the inverse for rules that do not ask the caller ([ADR-0292](decisions/0292-a-sql-resource-rule-is-also-read-for-a-principal.md)) (**done**) |
 | One transaction per item in a background job | `RunEachInTransactionAsync` on the context | the same on the `IUnitOfWork` (**done**, [ADR-0142](decisions/0142-the-sql-session-is-the-unit-of-work.md), point 5) |
 | Queue and log tables of the application | nothing any more | `Elarion.Queues` and `Elarion.Journals`, on both (**done**, [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)) |
 | Field-level change capture | from the change tracker | `IAuditScope.AddChange` by hand; decided, stays ([The SQL tier as the main path](sql-tier.md), 5.2) |

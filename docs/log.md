@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **Creation**: the draft [spec 0143](../specs/0143-principals-of-a-row-on-the-sql-session.md) with its plan and the proposed [ADR-0292](decisions/0292-a-sql-resource-rule-is-also-read-for-a-principal.md), which amends [ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md): a resource filter over a SQL record also answers who may access a row, because the principal directory now exists in SQL; built, waiting for approval
 * **Update**: approved [spec 0138](../specs/0138-sql-resource-filters.md) and accepted [ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md)
 * **Update**: a worker on PostgreSQL stops its runs at nine tenths of its lease, before another node may take them over, in [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) and the [plan of spec 0068](../specs/0068-durable-jobs.plan.md)
 * **Update**: [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) says why the nodes of a journal take turns on SQLite as those of a queue do

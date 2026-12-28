@@ -299,6 +299,11 @@ public sealed partial class SqlRecordMapperGenerator {
         Append("Tenant", Column(output.Tenant));
         Append("TenantClaimType", Text(filter.TenantClaimType));
         Append("SharedWith", filter.Shared ? $"global::{ResourceGrantSqlName}.SharedWith" : null);
+        // The rule for any principal (ADR-0292): a tenant claim and a further member answer for the caller alone, so such a
+        // filter has no method that would answer for the rest of the rule.
+        var ofPrincipals = filter is { Tenant: null, Allow.Count: 0, Require.Count: 0 };
+        Append("SharedWithPrincipal",
+            filter.Shared && ofPrincipals ? $"global::{ResourceGrantSqlName}.SharedWithPrincipal" : null);
         Append("ResourceTypeName", Text(filter.ResourceTypeName));
         Append("BypassPermission", Text(filter.BypassPermission));
         Append("BypassRole", Text(filter.BypassRole));
@@ -322,6 +327,26 @@ public sealed partial class SqlRecordMapperGenerator {
                                      }
                                  """);
         }
+
+        if (ofPrincipals)
+            foreach (var (name, what) in new[] {
+                         ("AllowsPrincipal", "The predicate over a row and a principal that holds when the principal may access the row for the operation (ADR-0292)."),
+                         ("DeniesPrincipal", "The predicate that holds when <c>AllowsPrincipal</c> does not.")
+                     }) {
+                builder.AppendLine();
+                builder.AppendLine($$"""
+                                         /// <summary>{{what}}</summary>
+                                         /// <param name="principals">Who holds which role and claim.</param>
+                                         /// <param name="principalId">The principal's id in the statement, named with its table or alias: <c>u.id</c>.</param>
+                                         /// <param name="operation">The operation.</param>
+                                         /// <param name="alias">The alias the statement gives the row's table, when it gives one.</param>
+                                         public static {{statement}} {{name}}<TKey>(
+                                             global::Elarion.Sql.ISqlPrincipalDirectory<TKey> principals, string principalId, {{operation}} operation, string? alias = null)
+                                             where TKey : notnull {
+                                             return __rule.{{name}}(principals, principalId, operation, alias);
+                                         }
+                                     """);
+            }
 
         builder.AppendLine("}");
         var fullName = filter.Namespace.Length == 0 ? filter.TypeName : filter.Namespace + "." + filter.TypeName;
