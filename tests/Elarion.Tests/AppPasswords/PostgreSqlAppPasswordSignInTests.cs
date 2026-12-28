@@ -70,7 +70,10 @@ public sealed class PostgreSqlAppPasswordSignInTests(PostgreSqlAppPasswordFixtur
 
         found.Should().HaveCount(2);
         found.Single(record => record.Id == person.Password.Id).ServiceAccount.Should().BeNull();
-        found.Single(record => record.Id == machine.Password.Id).ServiceAccount.Should().BeEquivalentTo(account);
+        // PostgreSQL keeps microseconds, and the clock of some systems is finer.
+        found.Single(record => record.Id == machine.Password.Id).ServiceAccount.Should().BeEquivalentTo(account, static options => options
+            .Using<DateTimeOffset>(static time => time.Subject.Should().BeCloseTo(time.Expectation, TimeSpan.FromMilliseconds(1)))
+            .WhenTypeIs<DateTimeOffset>());
         (await store.FindManyAsync([], Ct)).Should().BeEmpty();
     }
 
