@@ -35,6 +35,8 @@ and 3), not before, because they describe what runs.
 - `src/Elarion/Streams`: a value `StreamPosition` of a hub's id (64 random bits, made with the hub) and the number, with
   `TryParse` and a text of the form `<hub>-<number>`. `StreamItem<T>` has `Position` and keeps `Sequence` as its number.
   `StreamSubscribeOptions.ResumeAfterSequence` becomes `ResumeAfter`. With a foreign id the hub ignores it and applies `Replay`.
+- `StreamPositionJsonConverter`: the text stands for the position in JSON too. JavaScript reads 5782904893498234234 as
+  5782904893498234000, so the hub as a number would come back as another one.
 - `MapElarionStream`: the delegate gets a `StreamPosition?`. The journal's endpoints keep their number: a journal has one numbering
   on every node. So `TryReadResumePoint` stays for them, and the hub's endpoint gets its own reader.
 - Tests: `StreamHubTests` (own id, foreign id with each `Replay`, a gap), `StreamEndpointTests` (the id on the wire, `Last-Event-ID`

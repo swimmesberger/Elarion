@@ -42,6 +42,8 @@ removed, without a stub.
   as the hub keeps it.
 - **Given** the same reader, **when** it asks the hub of another node or of a restarted one, **then** it is answered as a new reader
   is, and the positions it gets differ from its own in a way it can see.
+- **Given** an item of a stream that a handler answers as JSON, **when** a browser reads it and hands the position back, **then** the hub
+  recognizes it.
 
 ### An author who used what goes is told what to write (P1)
 
@@ -89,7 +91,7 @@ removed, without a stub.
 ### Streams
 
 - **FR-020**: The position of an element of a `StreamHub` MUST name the hub as well as the number, and MUST have one text form that
-  the `id:` of a server-sent event carries and `Last-Event-ID` and `?after=` take back.
+  the `id:` of a server-sent event carries and `Last-Event-ID` and `?after=` take back, and that stands for it in JSON.
 - **FR-021**: A hub that is given a position of its own MUST answer what follows it, and show a gap as a jump in the numbers.
 - **FR-022**: A hub that is given a position of another hub MUST answer as it answers a reader without a position.
 - **FR-023**: A position that cannot be read MUST count as none, as today.

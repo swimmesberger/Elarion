@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 
 namespace Elarion.Streams;
 
@@ -10,10 +11,12 @@ namespace Elarion.Streams;
 /// <remarks>
 /// A reader keeps the position as it is and hands it back: as the <c>id:</c> of a Server-Sent Event, which a browser
 /// sends again by itself, or in <see cref="StreamSubscribeOptions.ResumeAfter"/>. Two positions with a different
-/// <see cref="Hub"/> are positions in different streams, and their numbers cannot be compared.
+/// <see cref="Hub"/> are positions in different streams, and their numbers cannot be compared. In JSON a position is its
+/// text, because JavaScript cannot hold the hub as a number.
 /// </remarks>
 /// <param name="Hub">The hub that numbered the element. Random, and never <c>0</c>.</param>
 /// <param name="Sequence">The number of the element in that hub, from 1; <c>0</c> is the place before the first.</param>
+[JsonConverter(typeof(StreamPositionJsonConverter))]
 public readonly record struct StreamPosition(ulong Hub, long Sequence) {
     private const int HubDigits = 16;
 

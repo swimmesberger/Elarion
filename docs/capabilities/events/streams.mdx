@@ -84,6 +84,7 @@ the one a restarted process makes. So a `StreamItem<T>` carries a `StreamPositio
 A subscriber hands it back in `ResumeAfter`. The same hub answers what follows; another one answers as it answers a new
 subscriber, by its `Replay` option, and the subscriber sees another `Position.Hub` than before. `hub.LastPosition` is the
 position of the latest publish: hand it out with a state you load, and the subscription continues where that state ends.
+In JSON a position is its text, `"3f9c0a51d27be846-5000"`; keep it as it is and send it back.
 
 Two contract points come with the single-sequencer design. **Serialize publishes with completion**: the
 ordering guarantees assume the producer serializes `PublishAsync` with `Complete`/`Fail` — automatic when

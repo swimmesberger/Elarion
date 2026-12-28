@@ -2027,7 +2027,7 @@ minor releases may include breaking changes.
   keep (`Sequence` still reads the number); `StreamSubscribeOptions.ResumeAfter` in place of `ResumeAfterSequence`;
   `StreamHub<T>.LastPosition` in place of `LastSequence`; the delegate of `MapElarionStream` and an actor's `Watch` take a
   `StreamPosition?` in place of a `long?`. The `id:` of an event is a text such as `3f9c0a51d27be846-5000`, and a client that
-  parsed it as a number keeps it as it is. A stream from a journal keeps its numbers. See
+  parsed it as a number keeps it as it is. In JSON the position is the same text. A stream from a journal keeps its numbers. See
   [Ordered streams](https://elarion.wimmesberger.dev/docs/capabilities/events/streams).
 - **A tenant entered inside the system scope is that tenant's work** (`Elarion`, `Elarion.Abstractions`, ADR-0294) **[BREAKING]**.
   `ITenantContext.Scope(id)` inside `SystemScope()` used to change nothing: queries, a bulk delete of EF Core included, still

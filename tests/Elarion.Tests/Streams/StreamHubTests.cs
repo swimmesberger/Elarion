@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using AwesomeAssertions;
 using Elarion.Streams;
 using Xunit;
@@ -162,6 +164,30 @@ public sealed class StreamHubTests {
     public void Position_OfAnotherText_IsNone(string? text) {
         StreamPosition.TryParse(text, out var position).Should().BeFalse();
         position.Should().Be(default(StreamPosition));
+    }
+
+    [Fact]
+    public void Spec0157_FR020_InJson_APositionIsItsText_BecauseJavaScriptRoundsTheHub() {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
+        var item = new StreamItem<int>(new StreamPosition(5782904893498234234, 17), 1);
+
+        var json = JsonSerializer.Serialize(item, options);
+
+        json.Should().Be("""{"position":"5041015c8ad4957a-17","value":1,"sequence":17}""");
+        JsonSerializer.Deserialize<StreamItem<int>>(json, options).Should().Be(item);
+    }
+
+    [Theory]
+    [InlineData("17")]
+    [InlineData("\"17\"")]
+    [InlineData("null")]
+    [InlineData("""{"hub":1,"sequence":17}""")]
+    public void InJson_AnythingElse_IsNoPosition(string json) {
+        var options = new JsonSerializerOptions { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
+
+        var read = () => JsonSerializer.Deserialize<StreamPosition>(json, options);
+
+        read.Should().Throw<JsonException>();
     }
 
     [Fact]
