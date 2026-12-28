@@ -83,6 +83,9 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   ownership, lifecycle, or resumable-upload behavior.
 - The schema/client chain is `[Operation]` → `rpc-schema.json` → generated TypeScript. Do not hand-write a
   parallel fetch client for the operation wire or a second transport registry.
+- A transport that routes by name looks an operation up with `OperationDispatcher.TryGetRoute`, which also knows former names
+  (`Aliases`, ADR-0315), records the call under `route.Name`, and calls `route.AdmitAsync` first, which counts a call under a former
+  name. What lists operations reads `RoutesFor`, so it shows the present name only.
 - What the schema gains, the comparison with the released contracts has to judge (ADR-0315): a new member of
   `rpc-schema.json` or a new `x-elarion-` keyword gets its rule in `src/Elarion.Schema/Contracts/` (else it is a note), its
   name in the TypeScript generator's `known-schema.ts` (else the generator refuses the schema), and a new sort of change a

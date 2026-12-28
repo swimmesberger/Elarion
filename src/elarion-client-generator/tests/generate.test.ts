@@ -5124,6 +5124,7 @@ describe('answers of a newer server (spec 0162)', () => {
     const compared = JSON.parse(JSON.stringify(schema)) as RpcSchema
     compared.packages = {Invoicing: 'Acme.Invoicing'}
     compared.methods['invoices.issue'].keyRequired = true
+    compared.methods['invoices.issue'].aliases = ['invoices.create']
     compared.methods['invoices.list'].params['x-elarion-reader-fills'] = ['page']
     compared.events!['invoices.changed'].module = 'Invoicing'
     compared.events!['invoices.changed'].requires = {authenticated: true, permissions: ['invoices.read']}

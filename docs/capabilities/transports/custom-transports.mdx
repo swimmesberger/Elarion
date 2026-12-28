@@ -172,6 +172,9 @@ call before you read its payload, ask the route once you have it and the seeded 
 if (await route.AdmitAsync(scope.ServiceProvider, caller: null, ct) is { } refusal) return MapError(refusal);
 ```
 
+`TryGetRoute` finds an operation under a [former name](/docs/capabilities/transports/operations#renaming-an-operation) as well. `route.Name` is
+the present name then, `route.FormerName` the one that was called, and `AdmitAsync` counts the call for you, so ask it for every route.
+
 The call counts once, whether you ask or not. So that anonymous callers count by their address, seed it with
 `context.Set(new CallerAddress(address))`, or set `RemoteAddress` on the `ClientConnection` your adapter creates.
 

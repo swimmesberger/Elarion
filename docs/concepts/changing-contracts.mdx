@@ -62,8 +62,9 @@ Find the row of your change and the column of what you change. † is explained 
 | Validate more strictly | note: the old page shows the message | **break** where the payload is validated when it is handled | fine | **break** in a request, fine in an answer |
 | Validate less strictly | fine † | fine | fine; note for another format of a text | fine in a request, **break** in an answer |
 | Change a default | note | note | – | note |
-| Remove or rename the contract | **break** | **break** | **break** | **break** |
-| Ask for a sign-in, a role, or another or one more permission | note: the old page shows the refusal | – | **break** for a client event: an old page loses its whole event stream | **break** |
+| Remove or rename the contract | **break**, unless its [former name](#an-operation-needs-another-name) is kept | **break**, unless its former name is kept | **break** | **break** |
+| Drop a former name | note: a page older than the last release may still call it | **break** | – | – |
+| Ask for a sign-in, a role, or another or one more permission | note: the old page shows the refusal. Move the [grants](/docs/concepts/authorization#when-an-operation-is-renamed) of a renamed permission | – | **break** for a client event: an old page loses its whole event stream | **break** |
 | Declare a new error code | – | – | note | fine |
 | Require an idempotency key, or stop being idempotent | **break** | – | – | **break** |
 | Make a query a command | **break**; the reverse is fine | – | – | **break** |
@@ -104,6 +105,17 @@ Rename the property and keep its name on the wire.
 ```csharp
 public sealed record InvoiceRow(int Id, [property: JsonPropertyName("dueDate")] DateOnly PayableUntil);
 ```
+
+### An operation needs another name
+
+Keep the former one in `Aliases`. It still answers, and the generated client calls the new one
+([Renaming an operation](/docs/capabilities/transports/operations#renaming-an-operation)).
+
+```csharp
+[Operation("invoices.issue", Aliases = ["invoices.create"])]
+```
+
+The metric `elarion.operation.former_name_calls` says whether anybody still calls it. Drop it when nobody does.
 
 ### A member has to go
 

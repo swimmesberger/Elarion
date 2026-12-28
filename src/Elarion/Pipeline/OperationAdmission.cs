@@ -32,6 +32,13 @@ public sealed class OperationAdmission(IServiceProvider services) : IOperationAd
         return null;
     }
 
+    /// <inheritdoc />
+    public void RecordFormerName(string operation, string formerName) {
+        HandlerTelemetry.RecordFormerName(operation, formerName);
+        // The span of the call, whichever transport opened it: both names are declared, so the tag is bounded.
+        Activity.Current?.SetTag("elarion.operation.former_name", formerName);
+    }
+
     /// <summary>
     /// Asks for a call that reached the way in, unless the transport did: <see langword="null"/> lets it in.
     /// </summary>

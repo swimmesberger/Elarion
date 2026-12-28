@@ -72,6 +72,18 @@ current user: make it `[AllowAnonymous]` or give it a scoped lifetime. Because `
 `[AllowAnonymous]` on the derived handler wins over an inherited base requirement. `[Operation]` is not inherited: a
 derived handler is an operation only when it carries `[Operation]` itself.
 
+### When an operation is renamed
+
+The permission is named after the present name of the operation. A
+[former name](/docs/capabilities/transports/operations#renaming-an-operation) keeps no permission of its own, so after a rename a caller
+with a grant of the old permission is refused under either name. Do one of these in the release that renames:
+
+- **Move the grants**: give whoever held `invoices.create` the permission `invoices.issue`, in the roles of your code, your database or your
+  identity provider.
+- **Accept both for a while**: `[RequirePermission("invoices", "issue", AnyOf = ["invoices.create"])]` on the handler, until the grants
+  are moved.
+- **Keep the old permission** for good: `[RequirePermission("invoices", "create")]`.
+
 ## Declaring requirements
 
 Annotate the handler class when the default does not fit:

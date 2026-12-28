@@ -94,7 +94,40 @@ public static class ElarionMcpServiceExtensions {
                     options));
         }
 
+        AnswerFormerToolNames(builder, McpMethods(metadata, options.Tools), toolNamesSeen, options);
+
         return builder;
+    }
+
+    // A client that read the tool list of an older release calls a renamed operation by its former tool name. The list does
+    // not show it, so the server's own lookup misses it; this one runs after that lookup and before the call.
+    private static void AnswerFormerToolNames(
+        IMcpServerBuilder builder, IEnumerable<RpcMcpMethodMetadata> methods, Dictionary<string, string> toolNames,
+        ElarionMcpOptions options) {
+        var former = new Dictionary<string, McpServerTool>(StringComparer.Ordinal);
+        foreach (var method in methods)
+            foreach (var alias in method.Aliases) {
+                var toolName = options.ToolNameTransform(alias);
+                if (!toolNames.TryAdd(toolName, method.MethodName)) {
+                    // A tool name that stayed when the operation was renamed.
+                    if (toolNames[toolName] == method.MethodName) continue;
+
+                    throw new InvalidOperationException(
+                        $"MCP tool name '{toolName}' is produced by both '{toolNames[toolName]}' and '{alias}', a former name of "
+                        + $"'{method.MethodName}'. Give one a [McpTool(ToolName = ...)], or remove the former name from its Aliases.");
+                }
+
+                // Called with the former name, so the dispatcher finds the operation by it and the call is counted.
+                former[toolName] = new ElarionMcpServerTool(alias, new Tool { Name = toolName }, options.IncludeErrorDetails);
+            }
+
+        if (former.Count == 0) return;
+
+        builder.WithRequestFilters(filters => filters.AddCallToolFilter(next => (context, ct) => {
+            if (context.MatchedPrimitive is null && context.Params?.Name is { } name && former.TryGetValue(name, out var tool))
+                context.MatchedPrimitive = tool;
+            return next(context, ct);
+        }));
     }
 
     /// <summary>The start's message for a host that serves MCP and chooses no tool (ADR-0234).</summary>

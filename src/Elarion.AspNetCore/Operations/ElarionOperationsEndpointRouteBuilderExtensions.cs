@@ -38,6 +38,7 @@ public static class ElarionOperationsEndpointRouteBuilderExtensions {
     /// pipeline; <c>RequireAuthorization()</c> on the group adds a host condition and replaces nothing.
     /// </returns>
     /// <remarks>
+    /// A former name of an operation (<see cref="OperationAttribute.Aliases"/>) has a URL as well, which no document shows.
     /// The operations are mapped once per host: a second call fails. <c>app.MapElarion()</c> maps them at
     /// <see cref="DefaultPrefix"/> unless this was called before it.
     /// </remarks>
@@ -58,8 +59,12 @@ public static class ElarionOperationsEndpointRouteBuilderExtensions {
         map.MarkMapped(prefix);
 
         var group = endpoints.MapGroup(prefix);
-        foreach (var route in dispatcher.RoutesFor(OperationTransports.Rpc).OrderBy(static r => r.Name, StringComparer.Ordinal))
+        foreach (var route in dispatcher.RoutesFor(OperationTransports.Rpc).OrderBy(static r => r.Name, StringComparer.Ordinal)) {
             MapOperation(group, route, new OperationEndpoint(route, options));
+            foreach (var formerName in route.Aliases)
+                if (dispatcher.TryGetRoute(formerName, OperationTransports.Rpc, out var former))
+                    MapFormerName(group, formerName, former, new OperationEndpoint(former, options));
+        }
 
         // A request no operation took: 404 for an unknown operation, 405 for a command called under QUERY, 415 for a
         // body that is not JSON (routing sets an operation aside for its content type). Literal routes win over this
@@ -102,6 +107,21 @@ public static class ElarionOperationsEndpointRouteBuilderExtensions {
             builder.WithMetadata(ElarionIdempotentEndpointMetadata.Instance);
         if (module is not null)
             builder.WithTags(module);
+    }
+
+    // The URL of a former name: the same operation with the same limits, in no document and without an endpoint name of its
+    // own, so what lists operations shows the present name only.
+    private static void MapFormerName(
+        RouteGroupBuilder group, string formerName, OperationRoute route, OperationEndpoint endpoint) {
+        var isQuery = OperationEndpoint.IsQuery(route);
+        var builder = group.MapMethods("/" + formerName, isQuery ? QueryMethods : CommandMethods,
+                (RequestDelegate)endpoint.InvokeAsync)
+            .WithMetadata(
+                new ElarionOperationEndpointMetadata(route.Name, isQuery, route.Client?.Module) { FormerName = formerName },
+                new AcceptsMetadata([.. OperationEndpoint.ContentTypes], route.RequestType))
+            .ExcludeFromDescription();
+        if (route.MaxRequestBytes is { } maxBytes)
+            builder.LimitElarionRequestBody(maxBytes);
     }
 
     private static readonly MethodInfo ShapeMethod = ((Action)OperationShape).Method;

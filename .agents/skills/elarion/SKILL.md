@@ -986,7 +986,8 @@ the Vite dev server and proxy the operations to the host.
   promised. Before you change an operation, a client event, an `[HttpApi]` or the payload of a job, message, event or workflow, look the
   change up in <https://elarion.wimmesberger.dev/docs/concepts/changing-contracts>. Safe: a new member that is nullable or has a default, a
   new operation, a new enum value (your own page passes it through). Not safe: a new required member, a renamed, removed or retyped one.
-  Keep the wire name of a renamed member with `[JsonPropertyName]`. When the host's project has a folder `contracts`, the build warns with
+  Keep the wire name of a renamed member with `[JsonPropertyName]`, and the former name of a renamed operation with
+  `[Operation("invoices.issue", Aliases = ["invoices.create"])]`; its permission is the new name's, so move the grants. When the host's project has a folder `contracts`, the build warns with
   `ELCON001` and names the way out; repair the change, and accept it (`dotnet build -t:AcceptElarionContracts -p:Contracts="<name>"`) only
   when the user means the break. Never edit the files in `contracts/` by hand.
 - **The operation wire is plain HTTP, not JSON-RPC** (ADR-0161). Each operation (`OperationTransports.Rpc`) has its own

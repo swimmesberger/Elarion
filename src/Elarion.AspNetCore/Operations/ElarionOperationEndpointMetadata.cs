@@ -18,8 +18,16 @@ public sealed class ElarionOperationEndpointMetadata {
         Module = module;
     }
 
-    /// <summary>The operation name, the last segment of the endpoint's route.</summary>
+    /// <summary>
+    /// The operation name, the last segment of the endpoint's route unless <see cref="FormerName"/> is set.
+    /// </summary>
     public string Operation { get; }
+
+    /// <summary>
+    /// The former name in the route, for the endpoint that serves the operation under one
+    /// (<see cref="Abstractions.OperationAttribute.Aliases"/>); otherwise <see langword="null"/>.
+    /// </summary>
+    public string? FormerName { get; init; }
 
     /// <summary>Whether the operation is a query, served under <c>QUERY</c> as well as <c>POST</c>.</summary>
     public bool IsQuery { get; }

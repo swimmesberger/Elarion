@@ -92,6 +92,23 @@ public static class HandlerTelemetry {
             "elarion.rate_limit.calls",
             description: "Total number of calls of operations with a rate limit policy by outcome");
 
+    /// <summary>
+    /// Counts the calls under a former name of an operation (ADR-0315), by <c>elarion.operation</c>, the present name, and
+    /// <c>elarion.operation.former_name</c>. A former name nobody calls any more may go.
+    /// </summary>
+    public static readonly Counter<long> FormerNameCount =
+        MeterInstance.CreateCounter<long>(
+            "elarion.operation.former_name_calls",
+            description: "Total number of calls of operations under a former name");
+
+    /// <summary>Records one call under a former name of an operation.</summary>
+    public static void RecordFormerName(string operation, string formerName) {
+        FormerNameCount.Add(1, new TagList {
+            { "elarion.operation", operation },
+            { "elarion.operation.former_name", formerName }
+        });
+    }
+
     /// <summary>Records one call a rate limit policy was asked about.</summary>
     public static void RecordRateLimit(string policy, string operation, bool admitted) {
         RateLimitCount.Add(1, new TagList {

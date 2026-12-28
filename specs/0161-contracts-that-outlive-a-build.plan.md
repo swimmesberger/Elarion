@@ -122,8 +122,9 @@ holds; the same goes for `consumers` and `idempotencyKeys`, which have a name an
   `BuildIdentityTypes`; the workflows add theirs and those of the jobs. A Native AOT program on 11.0.1 has a module version
   id, and it changes with the code, so the informational version only stands in where a runtime gives none.
 - `Elarion.Generators`: `Aliases` of an operation through discovery, the manifest and the route; a diagnostic of the
-  `ELRPC` group for FR-023; the route table finds a route by a former name. The tag `elarion.operation.former_name` on
-  the activity and the metric of a call.
+  `ELRPC` group for FR-023; the route table finds a route by a former name. The counter
+  `elarion.operation.former_name_calls` and the tag `elarion.operation.former_name` on the call's span, both in
+  `OperationRoute.AdmitAsync`, which every transport calls first: one number for all of them, not a tag on the metric of each.
 - `Elarion`: the command `contracts check`, beside `CompositionCommand`; it finds the stores through `IStoredContracts`
   and resolves no hosted service. `Elarion.Workflows` contributes its replay through the same seam; `WorkflowCommands`
   is deleted.
@@ -159,7 +160,7 @@ adds the block `webhooks`.
 | --- | --- | --- | --- |
 | 1, built | Payloads a node cannot read wait; idempotency; `BuildIdentity` | FR-016 to FR-018, FR-020, FR-032 | – |
 | 2, built | `ContractComparer` for `rpc-schema.json` and OpenAPI, compare and accept in the build, the published page | FR-001 to FR-005, FR-008 to FR-015, FR-030, FR-031 | slice 1 of plan 0162 |
-| 3 | `Aliases` on `[Operation]` | FR-021 to FR-025 | – ; with 2 the check knows them |
+| 3, built | `Aliases` on `[Operation]` | FR-021 to FR-025 | – ; with 2 the check knows them |
 | 4 | `IStoredContracts` and `stored-schema.json` | FR-006, FR-007 | 2 |
 | 5 | `contracts check`, in place of `workflows check` | FR-026 to FR-029 | 4 |
 | 6 | A test application with `contracts/` and the check in CI; the time of a comparison with 300 operations | SC-002, SC-004 | 4 |

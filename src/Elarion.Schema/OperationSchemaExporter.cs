@@ -154,6 +154,7 @@ public static class OperationSchemaExporter {
             };
             // The module the operation belongs to (ADR-0162); omitted for an operation under no module.
             if (route.Client?.Module is { } owner) method["module"] = owner;
+            if (BuildAliasesNode(route.Aliases) is { } aliases) method["aliases"] = aliases;
             // Only emit the flag when set, so the schema stays byte-identical for non-idempotent methods.
             if (route.Idempotent) method["idempotent"] = true;
             if (IsKeyRequired(route.Idempotent, route.RequestType, exportOptions)) method["keyRequired"] = true;
@@ -225,6 +226,11 @@ public static class OperationSchemaExporter {
         return schema.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
+    // The former names (ADR-0315), for the check of released contracts: a client calls the present name.
+    private static JsonArray? BuildAliasesNode(IReadOnlyList<string> aliases) {
+        return aliases.Count == 0 ? null : [.. aliases.Select(static alias => (JsonNode)alias)];
+    }
+
     // Whether a call without an idempotency key is refused ([Idempotent(KeyRequired)]), read from the handler where the host
     // names it: a client of the last release that sends none has to be told from one that may.
     private static bool IsKeyRequired(bool idempotent, Type requestType, OperationSchemaExportOptions? exportOptions) {
@@ -276,6 +282,7 @@ public static class OperationSchemaExporter {
                     responseType, requestOptions, SchemaDirection.Response, InjectReflectedResponseAnnotations);
 
             if (endpoint.Client?.Module is { } owner) entry["module"] = owner;
+            if (BuildAliasesNode(endpoint.Aliases) is { } aliases) entry["aliases"] = aliases;
             // The HTTP API the route belongs to (ADR-0233): others than the application's own client call it.
             if (endpoint.HttpApi is { } httpApi) entry["httpApi"] = httpApi;
             if (endpoint.Idempotent) entry["idempotent"] = true;

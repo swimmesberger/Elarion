@@ -16,6 +16,11 @@ minor releases may include breaking changes.
   `-p:Contracts="invoices.list"` accepts a break that is meant, and the diff of the folder shows it in the pull request. Without the folder
   nothing changes. See [Changing contracts](https://elarion.wimmesberger.dev/docs/concepts/changing-contracts), which has the rules for
   every contract that outlives a build.
+- **An operation keeps its former names** (`Elarion.Abstractions`, `Elarion.AspNetCore`, `Elarion.AspNetCore.Mcp`, `Elarion.Agents`, spec 0161,
+  ADR-0315): `[Operation("invoices.issue", Aliases = ["invoices.create"])]` still answers a page of the last release, on every transport
+  that routes by name, with the permission of the present name. Documents, tools and the generated client show the present name only. A
+  former name that is taken is the error `ELRPC035`, and the metric `elarion.operation.former_name_calls` says when nobody uses it any more.
+  See [Renaming an operation](https://elarion.wimmesberger.dev/docs/capabilities/transports/operations#renaming-an-operation).
 - **The operation schema says more** (`Elarion.Schema`, `Elarion.AspNetCore`, ADR-0315): `keyRequired`, the `httpApi` of an endpoint, the
   `module` and `requires` of a client event, the `packages` the composed modules come in, the size of a whole number as `format`, and
   `x-elarion-reader-fills` for the members of a request the server fills in. The generated client is the same, but its generator refuses a

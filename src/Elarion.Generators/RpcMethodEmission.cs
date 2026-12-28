@@ -85,6 +85,16 @@ internal static class RpcMethodEmission {
         DiagnosticSeverity.Error,
         true);
 
+    // Spec 0161, FR-023. The build of the application checks all composed modules; a dispatcher checks again at start.
+    public static readonly DiagnosticDescriptor FormerNameTaken = new(
+        "ELRPC035",
+        "A former name of an operation is taken",
+        "Operation '{0}' keeps the former name '{1}' in its Aliases, which is {2}; a call under it would mean either. "
+        + "Remove it from the Aliases{3}.",
+        "Elarion.Operations",
+        DiagnosticSeverity.Error,
+        true);
+
     public sealed record ParameterDescription(string PropertyName, string Description);
 
     /// <summary>One <c>[ClientTag(key, value)]</c> hint.</summary>
@@ -186,7 +196,9 @@ internal static class RpcMethodEmission {
         // [RequestLimits] on the handler (ADR-0220), which the operation wire enforces; null without one.
         long? MaxRequestBytes = null,
         // [RateLimit] on the handler (ADR-0286), the policy every transport asks; null without one.
-        string? RateLimit = null
+        string? RateLimit = null,
+        // The operation's former names (Aliases, ADR-0315), whole and verbatim, without a repeated one.
+        EquatableArray<string> Aliases = default
     );
 
     /// <summary>
@@ -217,7 +229,13 @@ internal static class RpcMethodEmission {
                 ? FormattableString.Invariant($", maxRequestBytes: {maxRequestBytes}L")
                 : "")
             + (entry.RateLimit is { } rateLimit ? $", rateLimit: {Literal(rateLimit)}" : "")
+            + (entry.Aliases.IsEmpty ? "" : $", aliases: {AliasesExpression(entry)}")
             + ");");
+    }
+
+    /// <summary>The former names of <paramref name="entry"/> as a C# expression.</summary>
+    internal static string AliasesExpression(Model entry) {
+        return $"new string[] {{ {string.Join(", ", entry.Aliases.Select(Literal))} }}";
     }
 
     internal static string ClientExpression(ClientMetadata? client, string? module) {
@@ -510,8 +528,22 @@ internal static class RpcMethodEmission {
             ReadResources(type, requestType, report),
             onAgent,
             onRpc ? RequestLimitsDiscovery.ReadMaxBytes(type) : null,
-            RateLimitDiscovery.ReadPolicy(type));
+            RateLimitDiscovery.ReadPolicy(type),
+            ReadAliases(attr));
         return true;
+    }
+
+    // Without an empty one and without a repeated one; the bus finds a name whatever its case.
+    private static EquatableArray<string> ReadAliases(AttributeData operation) {
+        foreach (var named in operation.NamedArguments)
+            if (named.Key == "Aliases" && named.Value is { Kind: TypedConstantKind.Array, IsNull: false })
+                return named.Value.Values.Select(static alias => alias.Value as string)
+                    .Where(static alias => !string.IsNullOrWhiteSpace(alias))
+                    .Select(static alias => alias!)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToEquatableArray();
+
+        return default;
     }
 
     /// <summary>
@@ -530,10 +562,12 @@ internal static class RpcMethodEmission {
         Action<DiagnosticInfo>? report) {
         var isOperation = false;
         var onRpc = false;
+        var aliases = default(EquatableArray<string>);
         foreach (var attribute in type.GetAttributes())
             if (attribute.AttributeClass?.ToDisplayString() == OperationAttributeMetadataName) {
                 isOperation = true;
                 onRpc |= ReadTransports(attribute, type).OnRpc;
+                aliases = ReadAliases(attribute);
             }
 
         // The manifest's operation pass already reports the declarations of an operation it registers; one that answers a
@@ -563,7 +597,8 @@ internal static class RpcMethodEmission {
             errors,
             ModuleScanner.BuildMetadataName(type),
             ReadClientMetadata(type, requestType, compilation),
-            RateLimit: RateLimitDiscovery.ReadPolicy(type));
+            RateLimit: RateLimitDiscovery.ReadPolicy(type),
+            Aliases: aliases);
     }
 
     private const string ReadsAttributeMetadataName = "Elarion.Abstractions.ReadsAttribute";

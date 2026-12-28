@@ -22,4 +22,12 @@ public interface IOperationAdmission {
     /// <returns><see langword="null"/> when the call is let in, otherwise the error to answer.</returns>
     ValueTask<AppError?> AdmitAsync(
         Type requestType, string policy, string operation, CallerAddress? caller, CancellationToken ct);
+
+    /// <summary>
+    /// Counts a call under a former name of an operation (<see cref="OperationAttribute.Aliases"/>), so a developer sees
+    /// when nobody uses it any more.
+    /// </summary>
+    /// <param name="operation">The operation's present name.</param>
+    /// <param name="formerName">The former name as it is declared.</param>
+    void RecordFormerName(string operation, string formerName);
 }

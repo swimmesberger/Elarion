@@ -25,6 +25,9 @@ namespace Elarion.Abstractions.Dispatch;
 public sealed class OperationDispatcher {
     private readonly Dictionary<string, OperationRoute> _building = new(StringComparer.OrdinalIgnoreCase);
     private FrozenDictionary<string, OperationRoute>? _frozen;
+    // The routes by former name, apart from the others so no list of operations shows one. Each is the operation's route
+    // with FormerName set.
+    private FrozenDictionary<string, OperationRoute> _former = FrozenDictionary<string, OperationRoute>.Empty;
 
     private FrozenDictionary<string, OperationRoute> Routes =>
         _frozen ?? throw new InvalidOperationException("Call Freeze() after registering all handlers.");
@@ -51,6 +54,9 @@ public sealed class OperationDispatcher {
     /// <param name="rateLimit">
     /// The rate limit policy the operation names (<see cref="RateLimitAttribute"/>); <see langword="null"/> for none.
     /// </param>
+    /// <param name="aliases">
+    /// The operation's former names (<see cref="OperationAttribute.Aliases"/>); <see langword="null"/> for none.
+    /// </param>
     public OperationDispatcher Map<TRequest, TResponse>(
         string name,
         OperationTransports transports = OperationTransports.All,
@@ -58,7 +64,8 @@ public sealed class OperationDispatcher {
         IReadOnlyList<ErrorContract>? errors = null,
         OperationClientMetadata? client = null,
         long? maxRequestBytes = null,
-        string? rateLimit = null)
+        string? rateLimit = null,
+        IReadOnlyList<string>? aliases = null)
         where TRequest : class {
         if (_frozen is not null)
             throw new InvalidOperationException("Cannot register handlers after Freeze() has been called.");
@@ -83,7 +90,7 @@ public sealed class OperationDispatcher {
             },
             idempotent,
             errors,
-            client) { MaxRequestBytes = maxRequestBytes, RateLimit = rateLimit, ServiceType = typeof(IOperation<TRequest, Result<TResponse>>) };
+            client) { MaxRequestBytes = maxRequestBytes, RateLimit = rateLimit, Aliases = aliases ?? [], ServiceType = typeof(IOperation<TRequest, Result<TResponse>>) };
 
         return this;
     }
@@ -106,7 +113,8 @@ public sealed class OperationDispatcher {
         IReadOnlyList<ErrorContract>? errors = null,
         OperationClientMetadata? client = null,
         long? maxRequestBytes = null,
-        string? rateLimit = null)
+        string? rateLimit = null,
+        IReadOnlyList<string>? aliases = null)
         where TRequest : class {
         if (_frozen is not null)
             throw new InvalidOperationException("Cannot register handlers after Freeze() has been called.");
@@ -129,7 +137,7 @@ public sealed class OperationDispatcher {
             },
             idempotent,
             errors,
-            client) { MaxRequestBytes = maxRequestBytes, RateLimit = rateLimit };
+            client) { MaxRequestBytes = maxRequestBytes, RateLimit = rateLimit, Aliases = aliases ?? [] };
 
         return this;
     }
@@ -138,28 +146,57 @@ public sealed class OperationDispatcher {
     /// Freezes the registry into a <see cref="FrozenDictionary{TKey,TValue}"/> for fast lookups. Must be called once
     /// after all <c>Map</c>/<c>MapDelegate</c> registrations and before any routing; reads throw until it is.
     /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// A former name (<see cref="OperationAttribute.Aliases"/>) is the name of an operation, or a former name of two.
+    /// </exception>
     public OperationDispatcher Freeze() {
-        _frozen ??= _building.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+        if (_frozen is not null) return this;
+
+        _former = FormerNames().ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+        _frozen = _building.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
         return this;
     }
 
-    /// <summary>Looks up the route registered under <paramref name="name"/> (case-insensitive).</summary>
-    public bool TryGetRoute(string name, out OperationRoute route) {
-        return Routes.TryGetValue(name, out route!);
+    // Checked when every operation is known: a former name may be that of an operation registered later, of another module.
+    private Dictionary<string, OperationRoute> FormerNames() {
+        var former = new Dictionary<string, OperationRoute>(StringComparer.OrdinalIgnoreCase);
+        foreach (var route in _building.Values)
+            foreach (var alias in route.Aliases) {
+                if (_building.TryGetValue(alias, out var present))
+                    throw new InvalidOperationException(
+                        $"The operation '{route.Name}' keeps the former name '{alias}', which is the name of the operation "
+                        + $"'{present.Name}': a call under it would mean either. Remove it from the Aliases of '{route.Name}'.");
+                if (!former.TryAdd(alias, route with { FormerName = alias }) && former[alias].Name != route.Name)
+                    throw new InvalidOperationException(
+                        $"The operations '{former[alias].Name}' and '{route.Name}' both keep the former name '{alias}': a call "
+                        + "under it would mean either. Remove it from the Aliases of one.");
+            }
+
+        return former;
     }
 
     /// <summary>
-    /// Looks up the route registered under <paramref name="name"/> only when it is exposed on
-    /// <paramref name="transport"/> — so a JSON-RPC call to an MCP-only operation reports "not found".
+    /// Looks up the route registered under <paramref name="name"/> (case-insensitive), or under a former name of the
+    /// operation; <see cref="OperationRoute.FormerName"/> then says which.
+    /// </summary>
+    public bool TryGetRoute(string name, out OperationRoute route) {
+        return Routes.TryGetValue(name, out route!) || _former.TryGetValue(name, out route!);
+    }
+
+    /// <summary>
+    /// Looks up the route registered under <paramref name="name"/>, or under a former name of the operation, only when it
+    /// is exposed on <paramref name="transport"/> — so a JSON-RPC call to an MCP-only operation reports "not found".
     /// </summary>
     public bool TryGetRoute(string name, OperationTransports transport, out OperationRoute route) {
-        if (Routes.TryGetValue(name, out route!) && (route.Transports & transport) != 0) return true;
+        if (TryGetRoute(name, out route) && (route.Transports & transport) != 0) return true;
 
         route = null!;
         return false;
     }
 
-    /// <summary>All registered routes — e.g. for schema export or a tool catalogue.</summary>
+    /// <summary>
+    /// All registered routes, each once and under its present name — e.g. for schema export or a tool catalogue.
+    /// </summary>
     public IReadOnlyCollection<OperationRoute> AllRoutes => Routes.Values;
 
     /// <summary>The routes exposed on <paramref name="transport"/> (the subset a given transport adapter serves).</summary>
@@ -169,13 +206,13 @@ public sealed class OperationDispatcher {
 
     /// <summary>
     /// Dispatches <paramref name="request"/> to the handler registered under <paramref name="name"/>, in the
-    /// given <paramref name="scope"/>. Returns <see cref="AppError.NotFound"/> when no route matches — a
+    /// given <paramref name="scope"/>; a former name of an operation finds it as well. Returns <see cref="AppError.NotFound"/> when no route matches — a
     /// name-routed transport that needs a distinct "method not found" wire code should check
     /// <see cref="TryGetRoute(string, out OperationRoute)"/> first.
     /// </summary>
     public ValueTask<Result<object>> DispatchAsync(
         string name, object request, IServiceProvider scope, CancellationToken ct) {
-        if (!Routes.TryGetValue(name, out var route))
+        if (!TryGetRoute(name, out var route))
             return ValueTask.FromResult(
                 Result<object>.Failure(AppError.NotFound($"No handler is registered for '{name}'.")));
 

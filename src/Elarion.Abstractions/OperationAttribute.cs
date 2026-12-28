@@ -32,6 +32,9 @@ namespace Elarion.Abstractions;
 /// [Operation("clients.list", Transports = OperationTransports.Rpc)]  // explicit name, operation wire only
 /// public sealed class ListClients(...) : IHandler&lt;ListClients.Query, Result&lt;ListClients.Response&gt;&gt; { ... }
 ///
+/// [Operation("invoices.issue", Aliases = ["invoices.create"])]       // renamed: the former name still answers
+/// public sealed class IssueInvoice(...) : IHandler&lt;IssueInvoice.Command, Result&lt;IssueInvoice.Response&gt;&gt; { ... }
+///
 /// [Operation(Transports = OperationTransports.None)]                 // reached by its type only, e.g. through gRPC
 /// public sealed class GetQuote(...) : IHandler&lt;GetQuote.Query, Result&lt;GetQuote.Response&gt;&gt; { ... }
 /// </code>
@@ -63,4 +66,16 @@ public sealed class OperationAttribute : Attribute {
     /// <see cref="OperationTransports.None"/> on one is the build error <c>ELRPC005</c>.
     /// </remarks>
     public OperationTransports Transports { get; init; } = OperationTransports.All;
+
+    /// <summary>
+    /// The operation's former names, whole (<c>"invoices.create"</c>). A call under one is served as a call under the
+    /// present name, on every transport that routes by name, so a client of the last release goes on working after a
+    /// rename. Lists of operations, the generated client and the documents show the present name only.
+    /// </summary>
+    /// <remarks>
+    /// A former name carries no permission of its own: the present name's counts, also for a call under a former one. A
+    /// former name that another operation has, or keeps as well, is the build error <c>ELRPC035</c>. The metric
+    /// <c>elarion.operation.former_name_calls</c> says whether anybody still uses one (ADR-0315).
+    /// </remarks>
+    public string[] Aliases { get; init; } = [];
 }

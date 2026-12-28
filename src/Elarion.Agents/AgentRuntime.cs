@@ -218,10 +218,14 @@ public sealed class AgentTurnHost(
         // A command a read-only turn was not offered (ADR-0212) is still the agent's: the mode check below answers it, so
         // the model learns why it cannot run rather than that it does not exist, and it runs if the owner has since
         // switched the session to read/write.
-        var tool = turn.Tools.FirstOrDefault(t => string.Equals(t.Name, toolName, StringComparison.Ordinal)) ??
-                   catalog.For(turn.Agent).FirstOrDefault(t => !t.IsQuery && string.Equals(t.Name, toolName, StringComparison.Ordinal));
+        var former = catalog.FindFormer(turn.Agent, toolName);
+        var name = former?.Name ?? toolName;
+        var tool = turn.Tools.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.Ordinal)) ??
+                   catalog.For(turn.Agent).FirstOrDefault(t => !t.IsQuery && string.Equals(t.Name, name, StringComparison.Ordinal));
         if (tool is null)
             return AgentToolReply.Error("tool.unknown", $"There is no tool named '{toolName}'.");
+        if (former is not null)
+            tool = tool with { FormerOperation = former.FormerOperation };
 
         turn.Emit(new AgentToolCallStarted {
             ToolCallId = toolCallId, Tool = tool.Name, Operation = tool.Operation, Arguments = arguments.Clone()

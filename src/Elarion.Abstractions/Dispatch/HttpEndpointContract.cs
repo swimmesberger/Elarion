@@ -17,6 +17,12 @@ public sealed record HttpEndpointContract {
     /// </summary>
     public required string Name { get; init; }
 
+    /// <summary>
+    /// The former names of the operation (<see cref="OperationAttribute.Aliases"/>). Its route has none: they tell a check
+    /// of released contracts that an endpoint of another name is this one.
+    /// </summary>
+    public IReadOnlyList<string> Aliases { get; init; } = [];
+
     /// <summary>The HTTP method.</summary>
     public required HttpVerb Verb { get; init; }
 

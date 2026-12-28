@@ -816,6 +816,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         // Operation names key the single shared bus, so a collision (across modules, or an inferred name clashing
         // with an explicit one) would silently drop a handler at runtime — report it at compile time instead.
         ReportDuplicateOperationNames(rpcByModule, unmatchedRpc, diagnostics);
+        ReportTakenFormerNames(rpcByModule.Values.SelectMany(static entries => entries).Concat(unmatchedRpc), diagnostics);
         ReportUnreadResources(rpcByModule, unmatchedRpc, diagnostics);
 
         // A filter of this compilation is accessible here whatever its accessibility, so it is registered directly;
@@ -966,6 +967,29 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         foreach (var pair in rpcByModule.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
             Scan(pair.Value, pair.Key);
         Scan(unmatchedRpc, null);
+    }
+
+    // A former name must lead to one operation, in one module or across them (spec 0161, FR-023).
+    private static void ReportTakenFormerNames(
+        IEnumerable<RpcMethodEmission.Model> operations, List<DiagnosticInfo> diagnostics) {
+        var ordered = operations.OrderBy(static entry => entry.MethodName, StringComparer.Ordinal).ToList();
+        var present = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in ordered) present[entry.MethodName] = entry.MethodName;
+
+        var former = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in ordered)
+            foreach (var alias in entry.Aliases)
+                if (present.TryGetValue(alias, out var owner))
+                    Report(entry, alias, owner == entry.MethodName ? "its present name" : $"the name of operation '{owner}'", "");
+                else if (former.TryGetValue(alias, out var other) && other != entry.MethodName)
+                    Report(entry, alias, $"a former name of operation '{other}' as well", " of one");
+                else
+                    former[alias] = entry.MethodName;
+
+        void Report(RpcMethodEmission.Model entry, string alias, string taken, string which) {
+            diagnostics.Add(DiagnosticInfo.Create(
+                RpcMethodEmission.FormerNameTaken, (Location?)null, entry.MethodName, alias, taken, which));
+        }
     }
 
     private static int RpcMethodOrder(RpcMethodEmission.Model a, RpcMethodEmission.Model b) {

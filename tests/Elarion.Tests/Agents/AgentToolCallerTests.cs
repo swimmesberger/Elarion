@@ -5,7 +5,9 @@ using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Diagnostics;
 using Elarion.Pipeline;
+using Elarion.Tests.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -51,6 +53,22 @@ public sealed class AgentToolCallerTests {
         result.Should().NotContain("forbidden").And.Contain("\"ed\"");
     }
 
+    // Spec 0161, FR-021 and FR-022: a session that began before the operation was renamed still names the old tool.
+    [Fact]
+    public async Task Spec0161_AToolCallUnderAFormerName_RunsTheOperation_AndNoListShowsIt() {
+        await using var host = Host("notes.hidden");
+        var ed = User("ed", Permission);
+        using var meter = new MeterCollector(HandlerTelemetry.MeterName);
+
+        var session = await host.OpenAsync(ed);
+        var run = await host.RunAsync(ed, session, "call notes_hidden {}");
+
+        run.Results.Single().Content.ToString().Should().Contain("\"ed\"");
+        host.Runtime.Turns.Single().Tools.Select(static tool => tool.Name).Should().Equal("notes_secret");
+        meter.Measurements.Should().ContainSingle(static m => m.InstrumentName == "elarion.operation.former_name_calls"
+                                                              && m.HasTag("elarion.operation.former_name", "notes.hidden"));
+    }
+
     private static ClaimsPrincipal User(string id, params string[] permissions) {
         Claim[] claims = [new("sub", id), new(ClaimTypes.Role, "reader"), .. permissions.Select(static p => new Claim("permission", p))];
         return new ClaimsPrincipal(new ClaimsIdentity(claims, "test"));
@@ -59,11 +77,13 @@ public sealed class AgentToolCallerTests {
     // The agents' host with one Notes operation that relies on its operation permission, wired as the generator wires
     // it: the handler without an authorization stage, since it has no resource rule, and the way in, whose authorization
     // stage checks who may call.
-    private static AgentTestHost Host() {
+    private static AgentTestHost Host(params string[] formerNames) {
         return AgentTestHost.Create(services: services => {
             services.AddElarionAuthorization();
+            services.AddElarionOperationAdmission();
             services.AddSingleton(new OperationDispatcher()
-                .Map<ReadSecret, Secret>(Permission, client: new OperationClientMetadata { Module = "Notes" })
+                .Map<ReadSecret, Secret>(Permission, client: new OperationClientMetadata { Module = "Notes" },
+                    aliases: formerNames)
                 .Freeze());
             services.AddScoped<IHandler<ReadSecret, Result<Secret>>>(static sp => Pipeline(sp, wayIn: false));
             services.AddScoped<IOperation<ReadSecret, Result<Secret>>>(static sp =>

@@ -2612,6 +2612,73 @@ public sealed class ModuleBootstrapperTransportTests {
         diagnostics.Should().NotContain(d => d.Id == "ELRPC003");
     }
 
+    // Spec 0161, FR-021 and FR-022: the former names reach the bus, the tool metadata and the contract of a route through the
+    // manifest of the module's assembly; a repeated one counts once.
+    [Fact]
+    public void Spec0161_Bootstrapper_RegistersTheFormerNamesOfAnOperation() {
+        var generated = RunGenerator(RenamedSource(
+            "[Operation(\"invoices.issue\", Aliases = [\"invoices.create\", \"Invoices.Create\", \"billing.createInvoice\"])]",
+            "[Operation(\"invoices.export\", Transports = OperationTransports.None, Aliases = [\"invoices.dump\"])] [HttpEndpoint(\"/export\")]"),
+            out var compilation);
+
+        const string names = "new string[] { \"invoices.create\", \"billing.createInvoice\" }";
+        generated.Should().Contain("aliases: " + names + ");");
+        generated.Should().Contain("    Aliases = " + names + ",");
+        generated.Should().Contain("Aliases = new string[] { \"invoices.dump\" }");
+        compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(static d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("invoices.list", "", "is the name of operation 'invoices.list'")]
+    [InlineData("Invoices.List", "", "is the name of operation 'invoices.list'")]
+    [InlineData("invoices.issue", "", "is its present name")]
+    [InlineData("invoices.create", ", Aliases = [\"invoices.create\"]", "is a former name of operation 'invoices.issue' as well")]
+    public void Spec0161_FR023_Bootstrapper_RefusesAFormerNameThatIsTaken(string alias, string others, string says) {
+        var diagnostics = RunGeneratorDiagnostics(RenamedSource(
+            $"[Operation(\"invoices.issue\", Aliases = [\"{alias}\"])]", $"[Operation(\"invoices.list\"{others})]"));
+
+        var taken = diagnostics.Should().ContainSingle(static d => d.Id == "ELRPC035").Subject;
+        taken.Severity.Should().Be(DiagnosticSeverity.Error);
+        taken.GetMessage(CultureInfo.InvariantCulture).Should().Contain(says).And.Contain($"'{alias}'");
+    }
+
+    // Two operations of two modules, so what is refused within a module is refused across them as well.
+    private static string RenamedSource(string first, string second) {
+        return $$"""
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+            using Elarion.Abstractions.Modules;
+
+            namespace Sample.Billing {
+                [AppModule("Billing")]
+                public static class BillingModule { }
+
+                {{first}}
+                public sealed class IssueInvoice : IHandler<IssueInvoice.Command, Result<IssueInvoice.Response>> {
+                    public sealed record Command;
+                    public sealed record Response(string V);
+                    public ValueTask<Result<Response>> HandleAsync(Command request, CancellationToken ct) =>
+                        ValueTask.FromResult<Result<Response>>(new Response("a"));
+                }
+            }
+
+            namespace Sample.Reports {
+                [AppModule("Reports")]
+                public static class ReportsModule { }
+
+                {{second}}
+                public sealed class ListInvoices : IHandler<ListInvoices.Query, Result<ListInvoices.Response>> {
+                    public sealed record Query : IQuery;
+                    public sealed record Response(string V);
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) =>
+                        ValueTask.FromResult<Result<Response>>(new Response("b"));
+                }
+            }
+            """;
+    }
+
     // ADR-0162: each operation carries its module to the bus, where the schema export and the OpenAPI tags read it.
     [Fact]
     public void Bootstrapper_RecordsTheModuleOfEachOperation() {

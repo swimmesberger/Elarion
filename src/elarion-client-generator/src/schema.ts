@@ -111,6 +111,8 @@ export interface RpcMethodSchema {
   maxRequestBytes?: number
   /** The module the operation belongs to; read only to document it, a module schema holds its module's operations. */
   module?: string
+  /** The operation's former names (`[Operation(Aliases = …)]`), which the server still answers; the client calls the present one. */
+  aliases?: string[]
   /** What a caller needs, as far as a client can tell; omitted when the handler declares nothing. */
   requires?: RpcMethodRequirementsSchema
   /** Set when the request is an IQuery: the operation only reads, and the client sends it with the QUERY method. */
@@ -155,6 +157,7 @@ export interface HttpEndpointSchema {
   /** Set when a success is a file: its bytes as the body. */
   file?: boolean
   module?: string
+  aliases?: string[]
   /** The HTTP API the route belongs to (`[HttpApi]`, ADR-0233); absent for a route of the application's own client. */
   httpApi?: string
   idempotent?: boolean

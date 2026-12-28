@@ -176,6 +176,9 @@ or that MCP cannot carry (a streamed file, a stream operation), it has no effect
 public sealed class CreateClient : IHandler<...> { ... }
 ```
 
+A renamed operation with a [former name](/docs/capabilities/transports/operations#renaming-an-operation) gives a tool of the new name. The
+list shows that one only, and a client that read the list before still gets an answer under the old tool name.
+
 ## Options
 
 ```csharp

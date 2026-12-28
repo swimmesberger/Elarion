@@ -202,6 +202,7 @@ The operation name is **optional**: `[Operation]` alone is valid. When omitted, 
 | --- | --- | --- | --- |
 | `name` | `string?` (ctor) → `Name` | optional | The operation name, e.g. `"clients.create"`. When omitted, inferred by convention as `{module}.{operation}`. |
 | `Transports` | `OperationTransports` (init, `[Flags]`) | `All` (`Rpc \| Mcp \| Connection \| Agent`) | Which transports that route by name may carry the operation. MCP and agents serve an operation only when the host's or the agent's tool selection chooses it ([Choosing the tools](/docs/capabilities/transports/mcp#choosing-the-tools)). |
+| `Aliases` | `string[]` (init) | empty | The names the operation had before, whole. A call under one is served as a call under the present name ([Renaming an operation](/docs/capabilities/transports/operations#renaming-an-operation)). |
 
 **`OperationTransports`:** `None` (= 0, no transport that routes by name: the operation keeps its name, permission and audit action and is reached by its type, or by its route when it has `[HttpEndpoint]`), `Rpc` (= 1, the [operation wire](/docs/capabilities/transports/operations); a query is served under `QUERY` as well as `POST`), `Mcp` (= 2), `Connection` (= 4, bidirectional connection dispatch), `Agent` (= 8, [agents](/docs/capabilities/agents)), `All` (= `Rpc \| Mcp \| Connection \| Agent`).
 

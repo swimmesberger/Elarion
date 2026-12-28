@@ -49,6 +49,8 @@ internal static class McpMetadataEmission {
                 sb.AppendLine($"{indent}    Tags = new string[] {{ {tags} }},");
             if (entry.ToolName is not null)
                 sb.AppendLine($"{indent}    ToolName = {Literal(entry.ToolName)},");
+            if (!entry.Aliases.IsEmpty)
+                sb.AppendLine($"{indent}    Aliases = {RpcMethodEmission.AliasesExpression(entry)},");
             if (entry.Description is not null)
                 sb.AppendLine($"{indent}    Description = {Literal(entry.Description)},");
             if (entry.Parameters.Count > 0) {

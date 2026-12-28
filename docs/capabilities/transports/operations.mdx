@@ -142,6 +142,28 @@ the build error [`ELMOD019`](/docs/reference/diagnostics#elmod--module-boundarie
 `ELRPC003`
 ([ADR-0162](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0162-an-operation-belongs-to-one-module.md)).
 
+### Renaming an operation
+
+Give the operation its new name and keep the former one in `Aliases`:
+
+```csharp
+[Operation("invoices.issue", Aliases = ["invoices.create"])]
+public sealed class IssueInvoice : IHandler<IssueInvoice.Command, Result<IssueInvoice.Response>> { /* ... */ }
+```
+
+An open page that still calls `/rpc/invoices.create` gets the answer of `invoices.issue`, with the same checks and limits. So does a
+call through MCP, a connection, an agent or a transport of your own. A new page calls the new name: the generated client, the OpenAPI
+document and the list of tools show no other.
+
+- Write each former name whole, with its module: `invoices.create`. Also when the name was inferred and you renamed the class or the
+  module.
+- The new name's [permission](/docs/concepts/authorization#when-an-operation-is-renamed) counts, also for a call under the former one.
+- A former name that another operation has, or keeps as well, is the build error `ELRPC035`. For a dispatcher you fill by hand it stops
+  the start.
+- A proxy that lets only listed URLs through needs the former URL too.
+- Calls under a former name are counted by the metric `elarion.operation.former_name_calls`, and their span has the tag
+  `elarion.operation.former_name`. Drop the name when nobody uses it.
+
 An open page calls the operations of the release it came with. Which change of one it survives, and how the build warns of one it
 does not, is in [Changing contracts](/docs/concepts/changing-contracts).
 

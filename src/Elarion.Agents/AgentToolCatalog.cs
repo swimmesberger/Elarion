@@ -16,6 +16,12 @@ public sealed record AgentTool {
     /// <summary>The operation it runs, for example <c>notes.create</c>.</summary>
     public required string Operation { get; init; }
 
+    /// <summary>
+    /// The name the invoker calls the operation by when the model used a former tool name, so the call is counted under it;
+    /// <see langword="null"/> otherwise.
+    /// </summary>
+    internal string? FormerOperation { get; init; }
+
     /// <summary>The description the model reads.</summary>
     public required string Description { get; init; }
 
@@ -48,7 +54,7 @@ public sealed class AgentToolCatalog {
     private readonly OperationDispatcher _dispatcher;
     private readonly IRpcMcpMetadataSource? _metadata;
     private readonly JsonSerializerOptions _json;
-    private readonly ConcurrentDictionary<string, IReadOnlyList<AgentTool>> _byAgent = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, AgentTools> _byAgent = new(StringComparer.Ordinal);
 
     /// <summary>Creates the catalogue over the application's dispatcher.</summary>
     /// <param name="dispatcher">The application's handler dispatcher.</param>
@@ -67,13 +73,26 @@ public sealed class AgentToolCatalog {
     /// <exception cref="InvalidOperationException">Two chosen operations get the same tool name.</exception>
     public IReadOnlyList<AgentTool> For(AgentDefinition agent) {
         ArgumentNullException.ThrowIfNull(agent);
+        return ToolsOf(agent).Listed;
+    }
+
+    /// <summary>
+    /// The tool a former name of an operation gave (<c>[Operation(Aliases = …)]</c>), which no list shows: a session that
+    /// began before the rename may still call it. <see langword="null"/> when <paramref name="toolName"/> is none.
+    /// </summary>
+    internal AgentTool? FindFormer(AgentDefinition agent, string toolName) {
+        return ToolsOf(agent).Former.GetValueOrDefault(toolName);
+    }
+
+    private AgentTools ToolsOf(AgentDefinition agent) {
         return _byAgent.GetOrAdd(agent.Name, static (_, state) => state.Catalog.Build(state.Agent.Tools),
             (Catalog: this, Agent: agent));
     }
 
-    private IReadOnlyList<AgentTool> Build(ToolSelection selection) {
+    private AgentTools Build(ToolSelection selection) {
+        var former = new Dictionary<string, AgentTool>(StringComparer.Ordinal);
         if (selection.IsEmpty)
-            return [];
+            return new AgentTools([], former);
 
         var tools = new List<AgentTool>();
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -101,7 +120,20 @@ public sealed class AgentToolCatalog {
             });
         }
 
-        return tools;
+        // After the present names, so one of them wins over a former name of its own operation.
+        foreach (var tool in tools)
+            foreach (var alias in _dispatcher.TryGetRoute(tool.Operation, out var route) ? route.Aliases : []) {
+                var toolName = alias.Replace('.', '_');
+                if (names.TryAdd(toolName, tool.Operation))
+                    former[toolName] = tool with { FormerOperation = alias };
+                else if (names[toolName] != tool.Operation)
+                    throw new InvalidOperationException(
+                        $"The agent tool name '{toolName}' is produced by both '{names[toolName]}' and '{alias}', a former name of "
+                        + $"'{tool.Operation}'; give one a [McpTool(ToolName = ...)], or remove the former name from its Aliases.");
+            }
+
+        return new AgentTools(tools, former);
     }
 
+    private sealed record AgentTools(IReadOnlyList<AgentTool> Listed, IReadOnlyDictionary<string, AgentTool> Former);
 }

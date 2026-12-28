@@ -378,6 +378,11 @@ generated TypeScript client, which `@swimmesberger/elarion-client-generator` wri
 prefix and each operation's module, and can be exported for one module, whose client it then is (ADR-0162, ADR-0169).
 _Avoid_: OpenAPI document (a different artefact), contract file, IDL, JSON-RPC schema
 
+**Former name**:
+A name an operation, a job, a queue, a journal entry, a workflow or a consumer had in an earlier release and still answers to, declared
+with `Aliases`. A call or a row under it is served as under the present name; lists show the present one only.
+_Avoid_: alias for the present name, old name, deprecated name
+
 **Released contract**:
 A shape of the last release that something outside the running build still holds, so changing it can break a page, a
 node or a row of that release. A **wire contract** is held by a client (an operation, an event topic, a session

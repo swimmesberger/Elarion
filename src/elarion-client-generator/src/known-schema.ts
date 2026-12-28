@@ -3,15 +3,15 @@ import type {JsonSchema, RpcSchema} from './schema.js'
 
 // The members this generator knows of each object in rpc-schema.json, besides the JSON Schemas in it. A member the export
 // gains is added here with the code that reads it, or with a word on why the client has no use for it.
-// `packages`, `httpApi`, `keyRequired`, what an event requires and `x-elarion-reader-fills` are for the build that compares
-// the schema with the last release (ADR-0315): a call is the same with or without them.
+// `packages`, `aliases`, `httpApi`, `keyRequired`, what an event requires and `x-elarion-reader-fills` are for the build that
+// compares the schema with the last release (ADR-0315): a call is the same with or without them, and goes to the present name.
 const ROOT = ['$schema', 'title', 'prefix', 'module', 'packages', 'methods', 'endpoints', 'capabilities', 'events', 'constants']
 const METHOD = [
-  'params', 'result', 'errors', 'idempotent', 'keyRequired', 'maxRequestBytes', 'module', 'requires', 'readOnly', 'tags',
-  'resources', 'presets', 'sortKeys', 'maxSortLevels', 'sortKeyFamilies',
+  'params', 'result', 'errors', 'idempotent', 'keyRequired', 'maxRequestBytes', 'module', 'aliases', 'requires', 'readOnly',
+  'tags', 'resources', 'presets', 'sortKeys', 'maxSortLevels', 'sortKeyFamilies',
 ]
 const ENDPOINT = [
-  'verb', 'route', 'httpApi', 'params', 'bindings', 'result', 'file', 'module', 'idempotent', 'keyRequired',
+  'verb', 'route', 'httpApi', 'params', 'bindings', 'result', 'file', 'module', 'aliases', 'idempotent', 'keyRequired',
   'maxRequestBytes', 'errors', 'requires', 'readOnly', 'tags',
 ]
 const BINDING = ['in', 'name']

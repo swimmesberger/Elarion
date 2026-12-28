@@ -26,11 +26,18 @@ public sealed record RpcMcpMethodMetadata {
     /// </summary>
     public string? ToolName { get; init; }
 
+    /// <summary>
+    /// The operation's former names (<see cref="OperationAttribute.Aliases"/>). A tool server lists none and answers a call
+    /// of a tool named after one.
+    /// </summary>
+    public IReadOnlyList<string> Aliases { get; init; } = [];
+
     /// <summary>The tool description from a class-level <c>[Description]</c>, or <see langword="null"/> when absent.</summary>
     public string? Description { get; init; }
 
     /// <summary>Per-parameter descriptions sourced from <c>[Description]</c> on request members; empty when none.</summary>
     public IReadOnlyList<RpcMcpParameterDescriptor> Parameters { get; init; } = [];
+
     /// <summary>
     /// The surfaces the entry describes a tool for: <see cref="OperationTransports.Mcp"/>, <see cref="OperationTransports.Agent"/>
     /// or both (ADR-0207). The table covers both, so the MCP server lists only the entries that include MCP, and an

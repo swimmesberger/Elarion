@@ -102,8 +102,8 @@ public sealed class AgentToolInvoker(
         var context = new DispatchScopeContext();
         context.Set(user);
         context.Set(call);
-        var result = await RpcToolInvoker.InvokeAsync(dispatcher, OperationTransports.Agent, tool.Operation, arguments,
-            services, json.Options,
+        var result = await RpcToolInvoker.InvokeAsync(dispatcher, OperationTransports.Agent,
+            tool.FormerOperation ?? tool.Operation, arguments, services, json.Options,
             new RpcToolCallOptions { Context = context, IdempotencyKey = call.Key, TelemetrySystem = "agent" },
             ct).ConfigureAwait(false);
 

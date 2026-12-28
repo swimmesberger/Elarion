@@ -45,6 +45,19 @@ public sealed record OperationRoute(
     public string? RateLimit { get; init; }
 
     /// <summary>
+    /// The operation's former names (<see cref="OperationAttribute.Aliases"/>). The dispatcher finds the route under each
+    /// as well; a list of operations shows <see cref="Name"/> only.
+    /// </summary>
+    public IReadOnlyList<string> Aliases { get; init; } = [];
+
+    /// <summary>
+    /// The former name the caller used, when <see cref="OperationDispatcher"/> found the route under one; otherwise
+    /// <see langword="null"/>. <see cref="Name"/> is the present name either way, so whatever records the call by the
+    /// route's name records it under the present one.
+    /// </summary>
+    public string? FormerName { get; init; }
+
+    /// <summary>
     /// The service the route resolves from the call scope: the operation's way in,
     /// <see cref="IOperation{TRequest,TResponse}"/> of <see cref="RequestType"/> and a <see cref="Result{T}"/> of
     /// <see cref="ResponseType"/>, for a route <see cref="OperationDispatcher.Map{TRequest,TResponse}"/> built
@@ -56,7 +69,7 @@ public sealed record OperationRoute(
     /// <summary>
     /// Asks the rate limit policy of the operation (ADR-0286). A transport calls it as soon as it has the route and the
     /// scope the operation runs in, before it reads the arguments, and answers the error when there is one. Without a
-    /// policy it answers at once.
+    /// policy it answers at once. It also counts a call under a former name (<see cref="FormerName"/>).
     /// </summary>
     /// <param name="scope">The scope the operation runs in, seeded with the caller.</param>
     /// <param name="caller">
@@ -66,6 +79,10 @@ public sealed record OperationRoute(
     /// <returns><see langword="null"/> when the call is let in.</returns>
     public ValueTask<AppError?> AdmitAsync(IServiceProvider scope, CallerAddress? caller, CancellationToken ct) {
         ArgumentNullException.ThrowIfNull(scope);
+        // Counted here because every transport asks here. A dispatcher composed by hand may have no admission: it counts nothing.
+        if (FormerName is { } formerName)
+            scope.GetService<IOperationAdmission>()?.RecordFormerName(Name, formerName);
+
         return RateLimit is { } policy
             ? scope.GetRequiredService<IOperationAdmission>().AdmitAsync(RequestType, policy, Name, caller, ct)
             : default;

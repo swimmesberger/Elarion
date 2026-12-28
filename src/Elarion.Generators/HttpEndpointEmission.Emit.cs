@@ -160,6 +160,8 @@ internal static partial class HttpEndpointEmission {
                             + $"Source = {ns}.HttpMemberSource.{ContractSource(member.Source)}, "
                             + $"Name = {Literal(member.LookupName)} }}"))
                         + " }");
+        if (!contract.Aliases.IsEmpty)
+            members.Add($"Aliases = {RpcMethodEmission.AliasesExpression(contract)}");
         if (contract.IsIdempotent)
             members.Add("Idempotent = true");
         if (entry.MaxRequestBytes is { } maxRequestBytes)
