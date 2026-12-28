@@ -3312,6 +3312,9 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A device's audit entries include its cancelled commands** (`Elarion.Devices`, spec 0164). The entry of `devices.commands.cancel` had the
+  device's id under the resource `devices.commands`, so neither the device's entries nor the command's had it. It now names the command, with
+  the device as its parent; the detail `commandId` is gone.
 - **Under a store per tenant, a call in no tenant is recorded in the audit trail** (`Elarion.Auditing.PostgreSql`, ADR-0318). The
   trail had no store to write to: a command without a transaction, such as `jobs.retryMany`, did its work and then answered with an
   error. Such a call is now recorded in the tenant catalog, in `elarion_catalog_audit_log`, where retention and sealing run too; the

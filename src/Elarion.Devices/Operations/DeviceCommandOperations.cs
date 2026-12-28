@@ -61,9 +61,14 @@ internal sealed class CancelDeviceCommandHandler(IDeviceCommands commands, IAudi
     : IHandler<CancelDeviceCommand, Result<SentDeviceCommand>> {
     /// <inheritdoc />
     public async ValueTask<Result<SentDeviceCommand>> HandleAsync(CancelDeviceCommand command, CancellationToken ct) {
-        audit.AddDetail("commandId", command.CommandId.ToString());
+        var id = command.CommandId.ToString();
+        audit.SetResourceId(id);
         var cancelled = await commands.CancelAsync(command.CommandId, ct).ConfigureAwait(false);
-        if (cancelled.IsSuccess) audit.SetResourceId(cancelled.Value.DeviceId);
+        // The device as the parent, so that the entry is among those of the device too.
+        if (cancelled.IsSuccess) {
+            audit.SetResource(DevicesModule.CommandsResource, id, DevicesModule.Resource, cancelled.Value.DeviceId);
+        }
+
         return cancelled;
     }
 }

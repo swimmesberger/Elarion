@@ -173,13 +173,16 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
         page.Items.Should().ContainSingle().Which.Arguments.GetProperty("percent").GetInt32().Should().Be(7);
         (await OkAsync<CancelDeviceCommand, SentDeviceCommand>(host, new CancelDeviceCommand { CommandId = command })).State
             .Should().Be(DeviceCommandState.Cancelled);
-        _trail.Records.Should().ContainSingle(static record => record.Outcome == AuditOutcome.Succeeded)
-            .Which.ResourceId.Should().Be(device.Id);
+        // The command is what was changed, and its device the parent: a device's entries hold what was done to its commands.
+        var entry = _trail.Records.Should().ContainSingle(static record => record.Outcome == AuditOutcome.Succeeded).Subject;
+        (entry.ResourceType, entry.ResourceId).Should().Be(("devices.commands", command.ToString()));
+        (entry.ParentResourceType, entry.ParentResourceId).Should().Be(("devices", device.Id));
 
         var sent = await caller.SendAsync(device.Id, new OpenValve());
         await caller.TakeAsync(device.Id);
         (await ErrorAsync<CancelDeviceCommand, SentDeviceCommand>(host, new CancelDeviceCommand { CommandId = sent }))
             .Should().Be(DeviceErrorCodes.CommandSent);
+        _trail.Records.Should().Contain(record => record.Outcome != AuditOutcome.Succeeded && record.ResourceId == sent.ToString());
         (await CallAsync<CancelDeviceCommand, SentDeviceCommand>(host, new CancelDeviceCommand { CommandId = sent }, Viewer))
             .Error.Kind.Should().Be(ErrorKind.Forbidden);
     }

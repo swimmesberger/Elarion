@@ -122,6 +122,7 @@ search provider for trace ids. Labels: `audit.resource.<name>`, `audit.action.<n
 
 - The Jobs, Devices and DeviceUpdates pages name the section, contribute their record page and search provider, and place
   `RelatedLinks` on their detail pages.
+- `devices.commands.cancel` names the command as its resource and the device as its parent, so a device's entries hold it.
 
 ## Test seams
 
