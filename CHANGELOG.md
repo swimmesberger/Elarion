@@ -2091,7 +2091,7 @@ application to one version together.
   its key ring with `PersistKeysTo…` starts and keeps it there; it is refused only when the database already holds a key ring. On SQLite
   a host is refused outside Development only when it sets a master key.
 - **Smaller breaks of the two changes above.** `MigrationOptions.HistoryTableName` refuses a name that is no plain identifier where it is set, not when
-  the plan runs. `IJobContext`, `IDeviceLinks` and `IElarionBuilder` have new members, for an implementation of your own.
+  the plan runs. `AddElarionMigrations()` without any step is valid and logs it, where it used to refuse the start: a host may use no store yet. `IJobContext`, `IDeviceLinks` and `IElarionBuilder` have new members, for an implementation of your own.
   `ElarionHostRequirement.Service` is the name of the service as a `string` instead of its `Type`; write `requirement.Service` for
   `requirement.Service.Name`. `AddElarionDeviceUpdates()` without a public key no longer throws; the host is refused at start.
 - **A tenant entered inside the system scope is that tenant's work** (`Elarion`, `Elarion.Abstractions`, ADR-0294) **[BREAKING]**.

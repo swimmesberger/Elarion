@@ -46,7 +46,6 @@ public class MigrationRunner : IMigrationRunner {
     /// catalog, those of <see cref="MigrationStore.Tenant"/> on a tenant's store. <see langword="null"/>, the default,
     /// runs both on one database. Every stream still takes part in deciding which stream a step belongs to.
     /// </param>
-    /// <exception cref="InvalidOperationException">No step source and no stream is configured at all.</exception>
     /// <exception cref="MigrationException">A stream is malformed, named twice, or shares its history with another.</exception>
     public MigrationRunner(IMigrationDatabase database, MigrationOptions options, ILogger? logger = null,
         IServiceProvider? services = null, IEnumerable<IMigrationStepSource>? additionalSources = null,
@@ -70,10 +69,6 @@ public class MigrationRunner : IMigrationRunner {
 
         sources.AddRange(options.StepSources);
         if (additionalSources is not null) sources.AddRange(additionalSources);
-
-        if (sources.Count == 0)
-            throw new InvalidOperationException(
-                "A migration runner requires at least one step source: options.AddScripts(assembly, resourceNamePrefix), a registered ICodeMigration, an EF Core migration source, or a migration stream.");
 
         _sources = sources;
     }
@@ -123,7 +118,11 @@ public class MigrationRunner : IMigrationRunner {
         }
 
         await session.EndPlanAsync(cancellationToken);
-        if (applied.Count == 0)
+        // Valid: a store brings its steps when something uses it (ADR-0306), and a host may use none yet, or none any more.
+        if (_sources.Count == 0)
+            _logger.LogInformation(
+                "The migration plan has no steps. They come from options.AddScripts(assembly, resourceNamePrefix), a registered ICodeMigration, a module's schema, or a store the application uses.");
+        else if (applied.Count == 0)
             _logger.LogInformation("Schema is up to date; no migrations to apply.");
         else
             _logger.LogInformation("Recorded {Count} migration step(s).", applied.Count);

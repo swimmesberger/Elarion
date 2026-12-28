@@ -65,16 +65,14 @@ public sealed class MigrationsServiceCollectionExtensionsTests {
     }
 
     [Fact]
-    public void WithoutAnyStepSource_FailsWhenTheRunnerIsResolved() {
+    public void WithoutAnyStepSource_TheRunnerIsThere_ForAStoreBringsItsStepsWhenItIsUsed() {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddElarionPostgreSql(ConnectionString);
         services.AddElarionMigrations(_ => { });
 
         using var provider = services.BuildServiceProvider();
-        var act = () => provider.GetRequiredService<IMigrationRunner>();
-
-        act.Should().Throw<InvalidOperationException>().WithMessage("*at least one step source*");
+        provider.GetRequiredService<IMigrationRunner>().Should().NotBeNull();
     }
 
     [Fact]
