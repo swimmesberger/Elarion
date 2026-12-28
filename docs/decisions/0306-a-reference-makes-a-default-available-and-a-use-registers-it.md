@@ -7,9 +7,10 @@ status: stable
 ---
 # ADR-0306: A reference makes a default available, and a use registers it
 
-- Status: Accepted (2026-12-28; not built yet)
+- Status: Accepted (2026-12-28)
 - Date: 2026-12-28
-- Amends: [ADR-0152](0152-one-composition-entry-and-generation-on-reference.md), "Package defaults"
+- Amends: [ADR-0152](0152-one-composition-entry-and-generation-on-reference.md), "Package defaults", and
+  [ADR-0261](0261-the-key-ring-lives-in-the-database-under-one-master-key.md), point 5 (a host without a master key)
 - Related: [ADR-0143](0143-module-migration-streams.md) (point 7: the tables follow the build, not the
   configuration), [ADR-0145](0145-framework-stores-are-written-once-against-the-sql-session.md) (a stream per store),
   [ADR-0305](0305-a-package-is-a-battery-and-keeps-its-internals.md) (the merges that need this),
@@ -87,7 +88,8 @@ because what their handlers inject (`IJobs`, `ISchedules`, `IQueueStore`, intern
 
 7. **One exception, by name: the key ring** (`Elarion.DataProtection`). ASP.NET Core's cookies and antiforgery tokens use Data
    Protection without Elarion seeing it, and keys in the file system of a container are lost with it. On PostgreSQL the
-   reference stores the keys in the database unless the host chose another place. A second exception needs an ADR.
+   reference registers the key ring's table, and the keys go there once the host sets a master key. Outside Development a host needs
+   either that key or another place of its own choice, or it does not start. A second exception needs an ADR.
 
 8. **Two tests hold it.** One composes a host that references every package, names PostgreSQL and declares no module. It has no
    migration stream, no hosted service and no connection besides those on a written list, which starts with the key ring, the
@@ -109,7 +111,7 @@ because what their handlers inject (`IJobs`, `ISchedules`, `IQueueStore`, intern
 | App passwords, resource grants | called by hand | by use of `IAppPasswords`, `IServiceAccounts`, `IResourceGrantStore`, or a resource filter with shares |
 | Devices; device updates | refuse and name a method | by use of `IDevices`, `IDeviceCommands`, `IDeviceConfigurations`, `IDeviceCalls`, `IDeviceCredentials`; of `IDeviceReleases` |
 | WebDAV, Web Push, blobs, role leases | called by hand | the host's one call, or the package that builds on them, brings the store too |
-| Key ring | by reference and a database | the same (point 7) |
+| Key ring | by reference and a database | the same (point 7); the keys move with the master key |
 
 The defaults of client events between nodes, of the cache's PostgreSQL store and of actor snapshots go with their packages (ADR-0300,
 ADR-0301, ADR-0309).
@@ -138,7 +140,7 @@ ADR-0301, ADR-0309).
 - Reading attributes of constructor parameter types costs the generator a lookup per parameter. The parameters are read already
   to register the types.
 - Jobs, devices and device updates bring a module that a reference composes today, and that module uses them. Their gate takes
-  effect when such modules are opt-in (ADR-0317, accepted and not built yet); until then a reference to one of the three is a use.
+  effect when such modules are opt-in (ADR-0317); until then a reference to one of the three is a use.
 
 ## Rejected alternatives
 

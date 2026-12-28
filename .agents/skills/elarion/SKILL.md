@@ -340,7 +340,7 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   `IActorState` they share one ETag-guarded snapshot row — safe, but optimistic). For one
   authoritative activation app-wide, mark it `[Actor(Placement = ActorPlacementMode.SingleHome)]` and register the home
   lease (`AddElarionPostgreSqlActorHome()` after `AddElarionMigrations()` — the home is the `"actors"` role of the
-  generic `IRoleLease` leader-election primitive in `Elarion.Coordination.PostgreSql`, written on the SQL session
+  generic `IRoleLease` leader-election primitive in `Elarion.Sql.PostgreSql`, written on the SQL session
   with its table in the migration stream `Elarion.Coordination`, with or without EF Core): one instance is elected home, calls elsewhere fail with
   `ActorNotHomedException` (for HTTP endpoints, SSE and WebSockets, bridge with the role-holder proxy —
   `app.UseElarionRoleHolderProxy("actors", "/live-prefixes…")` before routing + `AddElarionInstanceAddress()`
@@ -395,8 +395,8 @@ To ask one connected client and wait for its answer, declare a **client call**,
 the codes in `ClientCallErrorCodes` say whether the client can have acted (`client.call_failed`, `client.no_answer`) or did
 nothing (the others). It is sent at most once and never kept; for something to do later use a client command. A command
 handler that calls needs `[NoTransaction]`, or the call throws. Check the answer like a request, and put the permission on
-the handler. In tests, `SimulatedClientConnection.InvokeResponder` answers. On several nodes reference
-`Elarion.Connections.PostgreSql` (`Elarion.Devices` brings it along), or a client of another node is `client.not_connected`.
+the handler. In tests, `SimulatedClientConnection.InvokeResponder` answers. It reaches the clients of every
+node on PostgreSQL; on another database a client of another node is `client.not_connected`.
 
 To tell one client to do something once, also when it is away now, declare a **client command**,
 `[ClientCommand("kiosk.update", Expires = "12h")] record UpdateKiosk(string Version) : IClientCommand<KioskUpdated>;`, reference
@@ -426,7 +426,7 @@ devices, set `o.SingleConnectionPerPrincipal = true` on the endpoint: a device t
 and `o.KeepAliveInterval` with `o.KeepAliveTimeout`, so that a device without power is noticed. On every adapter a send beyond
 `MaxPendingSends` throws `ClientConnectionSendQueueFullException`, and one nobody takes within `SendTimeout` ends the link.
 
-Raw TCP devices use `Elarion.Connections.Tcp` — same authenticator/codec seams over
+Raw TCP devices use `Elarion.Connections` — same authenticator/codec seams over
 `AddElarionTcpConnectionListener/Dialer<THandler>` (or `TcpConnectionEndpoints.Apply*` for
 bindings-as-data), plus a required `Framer` because TCP has no message boundaries. What the adapter owns
 so you don't: optional **TLS before framing** (`o.Tls = new TcpServerTlsOptions/TcpClientTlsOptions { … }`
@@ -461,8 +461,8 @@ it if the codec defers work. Hot value-type requests use the explicit-generic `I
 (the marker overload boxes a struct request).
 
 Don't hand-roll devices, pairing codes or device credentials — `Elarion.Devices` owns them (ADR-0269):
-`AddElarionPostgreSqlDevices()` (on the SQL session; its tables come from its own migration
-stream) gives you `IDevices`, whose writes are part of the handler's unit of work. An operator's handler calls
+the reference alone registers the store on PostgreSQL (its tables come from its own migration
+stream; `AddElarionPostgreSqlDevices(o => …)` sets options) and gives you `IDevices`, whose writes are part of the handler's unit of work. An operator's handler calls
 `CreateAsync(new DeviceCreateOptions { Kind = "greenhouse.valve", Name = … })`, inserts the application's own row with
 `created.Value.Id`, and `IssueCodeAsync(id)`; every call returns a `Result`. The device calls an anonymous, rate-limited
 operation of yours that calls `PairAsync(new DevicePairingRequest { Code, Token, HardwareId })`. Let the device make the
@@ -513,15 +513,15 @@ its secret (no TLS) gets a device key: set `AllowDeviceKeys`, reference `Elarion
 handshake with `HmacChallengeVerifier`. `AddElarionInMemoryDevices()` is for tests.
 
 Whatever the application encrypts (secret settings, protected columns, the VAPID key, cookies) opens only with the Data Protection
-key ring. On PostgreSQL reference `Elarion.DataProtection.PostgreSql` instead of calling `PersistKeysTo…`: `AddElarion` registers it,
-the key ring lives encrypted in the database, and the one secret to keep is `Elarion__KeyRing__MasterKey`, made by
+key ring. On PostgreSQL reference `Elarion.DataProtection` and set a master key instead of calling `PersistKeysTo…`: the key
+ring then lives encrypted in the database, and the one secret to keep is `Elarion__KeyRing__MasterKey`, made by
 `dotnet run -- key-ring new-master-key`. Never invent, log or commit a master key, and never replace one to get past a refused start:
 the message names the id of the one that fits. An application that had `PersistKeysTo…` keeps that call for one release, and
 `SetApplicationName` for good. Read <https://elarion.wimmesberger.dev/docs/capabilities/key-ring> before changing a master key.
 
 Don't hand-roll Basic auth for calendar apps or feed links — `Elarion.AppPasswords` owns app passwords (ADR-0111):
-`AddElarionPostgreSqlAppPasswords(section)` (`Elarion.AppPasswords.PostgreSql`, on the SQL session; its table comes from its own migration stream), your own
-own-account operations calling `IAppPasswords.CreateAsync(user.UserId, name, AppPasswordScope.Dav, ct)` (secret returned
+injecting `IAppPasswords` registers the store on PostgreSQL (its table comes from its own migration stream, its options from the section
+`AppPasswords`); you write the own-account operations calling `IAppPasswords.CreateAsync(user.UserId, name, AppPasswordScope.Dav, ct)` (secret returned
 once), `ListAsync` and `RevokeAsync`, and `AddAuthentication().AddElarionAppPasswordAuthentication()` with
 `AddElarionIdentityAppPasswordPrincipals<TUser>()` or `o.Events.OnCreatePrincipal`. Name the scheme only on the DAV
 routes, never as the default. An app with its own credential table keeps it behind `o.Events.OnVerifyCredential`.
@@ -539,9 +539,9 @@ password (`new AppPasswordCreateOptions { Holder = new AppPasswordHolder("agent-
 `user.GetAppPasswordHolder()` in the handler and end it with `RevokeAllAsync(userId, holder)`; it grants nothing, and no
 table of your own is needed. `ListAllAsync` and `RevokeAnyAsync` check no owner: administrators' handlers only.
 
-Don't hand-roll a CalDAV server, a change log or an ICS feed endpoint — `Elarion.CalDav` publishes calendars
-(ADR-0111): `AddElarionPostgreSqlWebDav(section)` (the store on the SQL session; its tables come from its own migration stream),
-`AddElarionCalDav(section)`, `app.MapElarionDav()`. Who sees which calendar is a query handler of an
+Don't hand-roll a CalDAV server, a change log or an ICS feed endpoint — `Elarion.WebDav` publishes calendars
+(ADR-0111): `AddElarionCalDav()` (options: the sections `WebDav` and `CalDav`; a source brings the store on PostgreSQL, whose tables
+come from its own migration stream) and `app.MapElarionDav()`. Who sees which calendar is a query handler of an
 `ICalDavSource<TSelf>` request (static `SourceName`), marked `[Operation(Transports = OperationTransports.None)]` because
 a calendar app is a caller (without it the source answers `forbidden` and lists nothing; `[RequirePermission]`/resource
 rules apply), registered with
@@ -551,7 +551,7 @@ rules apply), registered with
 `CalDavLinks.FeedUrl`. Syncing an external calendar: `CalDavClient.DiscoverAsync`/`SyncAsync(calendar, state)`; store the
 returned state string and schedule the steps yourself.
 
-Address books work the same way — `Elarion.CardDav` (ADR-0113): `AddElarionCardDav(section)` beside the same store and
+Address books work the same way, in the same package (ADR-0113): `AddElarionCardDav()` and
 `MapElarionDav()`; an `ICardDavSource<TSelf>` query handler, `[Operation(Transports = OperationTransports.None)]` as for
 CalDAV, registered with `AddElarionCardDavSource<TQuery>()` decides
 who sees which address book, and the handler that changes the data calls
@@ -563,7 +563,7 @@ book per viewer: register a live source, `AddElarionCardDavLiveSource<TQuery, TB
 `WhereAuthorized` (CTag only, no sync token); an application with only live books registers no DAV store. Keep URLs of a replaced server with `PublishedAddressBookInfo.Segment` / `PublishedCalendarInfo.Segment`.
 
 Don't hand-roll Web Push either — `Elarion.WebPush` owns notifying users whose app is **closed** (ADR-0076):
-`AddElarionSqlWebPush(o => o.Subject = "mailto:…")` (`Elarion.WebPush.Sql`, on the SQL session; its tables come
+`AddElarionSqlWebPush(o => o.Subject = "mailto:…")` (on the SQL session; its tables come
 from its migration stream, so nothing goes on the context), three `[Operation]`s delegating to `WebPushSubscriptionService` (subscribe, unsubscribe, public key — so your
 pipeline applies) that `app.MapElarionWebPush()` binds over HTTP (or call them as operations), plus `AddElarionSettingsDataProtection()`
 (the VAPID private key is protected at rest),
@@ -727,17 +727,20 @@ the Vite dev server and proxy the operations to the host.
 - **ASP.NET Core Identity needs no EF Core.** On the SQL session, declare `[SqlRecord("users")] public sealed partial class
   ApplicationUser : IdentityUser<Guid>` with `[SqlKey] public override Guid Id { get; set; }` (the role likewise on `roles`), and call
   `services.AddElarionIdentity<ApplicationUser, ApplicationRole>().AddElarionPostgreSqlStores<ApplicationUser, ApplicationRole, Guid>()`
-  (`Elarion.Identity.PostgreSql`). Its migration stream creates the tables; a property of yours is a column you add in a migration.
+  (`Elarion.Identity`). Its migration stream creates the tables; a property of yours is a column you add in a migration.
   `UserManager.Users` is not supported: query the record. A handler that signs in answers a wrong password with a successful
   `Result`, because a failed one rolls the lockout count back.
-- **The framework's stores are written on the SQL session and are not in your model.** The idempotency
-  keys, the audit trail and the actor snapshots (registered by the composition entry when their package is
-  referenced), the job store, the resource grants
-  (`AddElarionPostgreSqlResourceGrants()`), settings (`AddElarionSqlSettings()`), Web Push (`AddElarionSqlWebPush(…)`),
-  WebDAV (`AddElarionPostgreSqlWebDav()`), the PostgreSQL blob stores (`AddElarionPostgreSqlBlobLifecycle()`,
-  `AddElarionPostgreSqlStagedUploads()`), the role leases, the actor snapshots, app passwords and devices name
-  no context, work with or without EF Core, and bring their tables as migration streams of their own (ADR-0145):
-  register `AddElarionMigrations()` before them, and map nothing of theirs on the context. Settings and Web Push run on
+- **A store registers itself where you use it. Do not add a call for it.** A reference makes a package's default available;
+  an attribute (`[Idempotent]`, `[Auditable]`, `[Job]`, a declared setting, a filter with `Shared = true`) or a constructor
+  parameter (`IJobs`, `IQueue<T>`, `ISettingsManager`, `IAppPasswords`, `IDevices`) in a module, a kernel service or the host's
+  project registers its store, tables and worker (ADR-0306). A minimal API, a middleware or a service asked for by name is not
+  seen: state it with `elarion.DeclareUse(ElarionCapability.Jobs)` inside `builder.AddElarion(…)`. The package's own method is for
+  its options (`AddElarionPostgreSqlAuditing(o => …)`), in either order; a section of the configuration wins over code. Host
+  calls remain for Web Push (`AddElarionSqlWebPush(…)`), the DAV protocols, the PostgreSQL blob stores
+  (`AddElarionPostgreSqlBlobLifecycle()`, `AddElarionPostgreSqlStagedUploads()`), role leases and Identity.
+- **The framework's stores are written on the SQL session and are not in your model.** They name no context, work with or
+  without EF Core, and bring their tables as migration streams of their own (ADR-0145): register `AddElarionMigrations()`
+  before `AddElarion`, and map nothing of theirs on the context. Settings and Web Push run on
   PostgreSQL or SQLite, the others on PostgreSQL. `[Audited]` entities add their changes to the audit record with
   `AddElarionAuditChangeCapture<AppDbContext>()`.
 - **On the SQL tier (`Elarion.Sql`), load and save a row by its key, not by hand-written SQL.** Mark the key
@@ -861,7 +864,7 @@ the Vite dev server and proxy the operations to the host.
   rest, `TestIdentityProxy` signs people in for a host with proxy identity, and `PostgreSqlTestRelay`
   (`Elarion.Testing.PostgreSql`) cuts or freezes its database. Keep it to what only the executable shows; handlers are
   tested through the fixture.
-- **Test against the application's database, through the fixture.** Reference `Elarion.Testing.Sql` (and
+- **Test against the application's database, through the fixture.** Reference `Elarion.Testing` (and
   `Elarion.Testing.PostgreSql` for PostgreSQL) in the test project, subclass `ElarionTestFixture` once per
   application, start the real host in `StartHostAsync` with `database.ConnectionString` (or `database.Redirect(services)`
   for a host built by hand), and share it as a class fixture. Run handlers in `await host.BeginScopeAsync(user)`, which

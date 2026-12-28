@@ -29,7 +29,9 @@ public interface IElarionBuilder {
 
 public sealed record ElarionCapabilityUse {
     public const string Host = "<Host>";                // new: the Module of a kernel service, a host class and DeclareUse
+    public Type? Contract { get; init; }                // new: the contract a type injects, for the refusal
     public bool IsModuleSwitchedOff { get; init; }      // new: a refusal skips it, Uses does not
+    public bool IsRequired { get; }                     // new: neither optional nor of a switched-off module
 }
 ```
 
@@ -70,17 +72,26 @@ public sealed record ElarionCapabilityUse {
   `IsModuleEnabled`. A module without the method was compiled earlier and records as before.
 - **`Elarion.Generators`, contracts.** `ProtectedColumnUseGenerator` becomes the generator of all contract uses. For each constructor
   parameter of a module's type, a kernel service or a class of the host, it reads the attribute of the parameter's type (of the
-  definition, for `IQueue<T>`; of `T`, for `IEnumerable<T>`) and records one use per type and capability, optional when the parameter is
-  nullable or has a default value. It keeps values only, no symbols (ADR-0006).
+  definition, for `IQueue<T>`; of `T`, for `IEnumerable<T>`) and records one use per type and contract, optional when the parameter is
+  nullable or has a default value. The requirement of a module is met by the capability's provider, or by a registration of each contract
+  its types inject: a host may bring just the one it needs. It keeps values only, no symbols (ADR-0006).
 - **`Elarion`**: `ElarionBuilder` keeps the stated uses. `ElarionHostRequirements` skips uses of modules that are off, and so does the check
   of policies in the rate limiter's default, which reads the same records. The requirement kind `Settings` and `SettingsSubsystem` go:
   settings are a capability. `ElarionComposition.ProviderOf` names the provider of each new one.
 - **Options.** Queues, journals, jobs and workflows read their section of the configuration when their options are resolved, from the
-  host's `IConfiguration`; the parameter `configuration` of their methods goes. Whether a worker runs is asked by the worker at its start,
+  host's `IConfiguration`; the parameter `configuration` of their methods goes. So do the ones of app passwords and WebDAV. All read it through `src/Shared/SectionOptions`,
+  where the section wins over code. The options of idempotency and of the audit trail have no section; each call configures the one instance.
+  Whether a worker runs is asked by the worker at its start,
   not by the registration (`QueuesRegistration.AddOrRemoveWorker` today).
 - **The defaults**: the table of ADR-0306, one package at a time. Each asks first whether the host registered the store (FR-013).
   `JobsPackageDefaults.AddModuleUses` and the placeholders of the device modules go.
-- **Idempotency**: used by `[Idempotent]` handlers and by every consumer of integration events. The start check keeps accepting a
+- **What stays (FR-013)**: a battery's own method replaces what it finds, because a call the host writes is meant to win. Its default is not
+  such a call, so it puts the host's registrations back (`src/Shared/HostRegistrations`), for each contract beside the store as well.
+- **Consumers of events**: a handler with an inbox and the relay of an actor's method use the event consumers. Every consumer of an
+  integration event also uses the bus, optionally: without one nothing is delivered and nothing fails. The relay of a journal uses the journals.
+- **The key ring's check** counts an optional use too, against the letter of FR-012: the host has the protector, and what it encrypts
+  is lost with the keys. A module that is switched off protects nothing on the node, and does not count.
+- **Idempotency**: used by `[Idempotent]` handlers and by every consumer of integration events with an inbox. The start check keeps accepting a
   transactional bus without an inbox, for hosts without the store.
 - **Device updates**: `AddElarionDeviceUpdates` no longer throws; `DeviceUpdateOptions.Problem()` moves to the start check of a module that
   is on. The default registers the store without options.
@@ -102,8 +113,14 @@ whose module is off.
 7. Agents, client calls (FR-001).
 8. Settings, app passwords, resource grants, devices, device updates register by themselves (FR-005, FR-013). Jobs and the two
    device packages leave the exception list when their modules are opt-in (ADR-0317). If that is built first, they are never on it.
-9. WebDAV, Web Push: the host's one call brings the store (FR-005).
+9. WebDAV, Web Push: the host's one call brings the store (FR-005). For WebDAV that is the registration of a source, because an
+   application with live sources alone needs no store.
 10. The published pages and the changelog, with each task.
+
+**Built**: all ten. The key ring moves into the database with the master key and not with the reference, because
+[merge 6 of plan 0154](0154-fewer-packages-with-closed-internals.plan.md) put its store beside the protected columns: a host that references the package for
+those keeps the place it chose for its key ring. A migration plan without any step is valid now: a host whose last store goes would not start
+otherwise (FR-008).
 
 The channel for hints between nodes (ADR-0300, plan 0150, slice 1) goes first where both touch the same default. Client events need
 nothing here: they have no store, and their PostgreSQL package goes with it.
@@ -121,7 +138,7 @@ nothing here: they have no store, and their PostgreSQL package goes with it.
 | FR-008 | A database with the idempotency tables, a host without the use, then with it again |
 | FR-009 | The defaults called in both orders give the same registrations; `Elarion:Queues` holds for devices alone, web push alone, and devices with jobs; a bus registered after `AddElarion` |
 | FR-010 | `tests/Elarion.AotHost`, which CI publishes and calls |
-| FR-013 | A host with its own `IAppPasswordStore`, and one with its own `ISettingsStore`: no stream of the default |
+| FR-013 | A host with its own store, per battery: no stream of the default. A host with its own service beside the store: it answers, over the battery's store |
 | FR-014 | Each battery registered in an empty collection; its public contracts against the attribute |
 | SC-002 | The samples and the template build and pass with unchanged hosts |
 

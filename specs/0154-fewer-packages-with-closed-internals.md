@@ -51,8 +51,7 @@ Given an application on 0.5.2 or on a build of `main`:
 
 - When a contributor adds a project for a store without a dependency of its own, then the review finds the rule that places it
   in the battery.
-- When a project opens its internals to another package that did not have them, then `make check` fails and names both.
-- When a pair on the list no longer has its grant, then `make check` fails until the entry is gone.
+- When a project opens its internals to another package, then `make check` fails and names both.
 - When a contributor adds a package without a row on the package page, then `make check` fails and names it.
 - When a refusal or a diagnostic names a package that does not exist, then a test fails and names the text.
 
@@ -68,9 +67,8 @@ Given an application on 0.5.2 or on a build of `main`:
 - FR-005: No package MUST gain ASP.NET Core, Entity Framework Core or a cloud SDK by a move. A battery that gains Npgsql is named in
   the changelog. A module's assembly MUST NOT need a database provider for what it declares.
 - FR-006: `Elarion.Sql` MUST NOT depend on `Elarion`, and `Elarion` MUST NOT depend on an Elarion package but `Elarion.Abstractions`.
-- FR-007: No package MUST get access to the internals of another one anew. A pair that has it when this is built MAY keep it until
-  its code is worked on. Tests and benchmarks are excepted.
-- FR-008: `make check` MUST fail for a project that violates FR-007, and for a listed pair whose grant is gone.
+- FR-007: No package MUST have access to the internals of another one. Tests and benchmarks are excepted.
+- FR-008: `make check` MUST fail for a project that violates FR-007.
 - FR-009: Every sentence with which a host is refused, every diagnostic and every published page MUST name the package that exists
   after the move.
 - FR-010: The changelog MUST list each removed package and the one to reference instead.
@@ -82,7 +80,7 @@ Given an application on 0.5.2 or on a build of `main`:
 - SC-001: Of the 96 packages of today, 62 are left once the accepted designs the map names are built as well. New batteries come
   on top.
 - SC-002: The Billing sample and the project template change in their package references only.
-- SC-003: The grants of internals from one package to another only become fewer: 35 today, at most 20 after the moves.
+- SC-003: No grant of internals from one package to another is left, of 36 before.
 - SC-004: A database of the last release starts under the new packages with no pending migration that the move caused.
 
 ## Out of scope

@@ -7,7 +7,7 @@ status: stable
 ---
 # ADR-0305: A package is a battery, and keeps its internals to itself
 
-- Status: Accepted (2026-12-28; not built yet)
+- Status: Accepted (2026-12-28)
 - Date: 2026-12-28
 - Amends: [ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 2 (its rule
   about internals becomes general)
@@ -72,9 +72,8 @@ in one release than in five. Of the 36 names that go with this map, 13 have neve
    - The code is shared source in `src/Shared/`, compiled into both, when it is mechanics without shared state.
    - The two are one package.
 
-   `tools/check_repo.py` refuses a new `InternalsVisibleTo` that names anything but `Elarion.Tests` and `Elarion.Benchmarks`. The
-   pairs that exist are on a list that only gets shorter. They are closed when their code is worked on, not in a campaign. The tool
-   sees the grant and not its uses: that an existing pair reaches for more is for the review to see.
+   `tools/check_repo.py` refuses an `InternalsVisibleTo` that names anything but `Elarion.Tests` and `Elarion.Benchmarks`. The
+   pairs that existed were closed together with the moves, so there is no list of exceptions.
 
 7. **Only assemblies move.** Namespaces, type names, registration methods, migration streams and table names stay as they are,
    so a `using` keeps compiling and no database notices.
@@ -82,8 +81,8 @@ in one release than in five. Of the 36 names that go with this map, 13 have neve
 ### The result
 
 96 packages become **62**. The [plan of spec 0154](../../specs/0154-fewer-packages-with-closed-internals.plan.md) has the row of
-every package with its reason; until it is built, that table is the map, and afterwards
-[the package page](../reference/packages.mdx) is.
+every package with its reason. The rows below that are not in italics are built;
+[the package page](../reference/packages.mdx) says what exists today.
 
 | What moves | Where | Packages |
 |---|---|---|
@@ -130,14 +129,14 @@ Where the rule needs a second look:
   `Elarion.Testing` the session, connections and client events. No package gains ASP.NET Core, EF Core or a cloud SDK.
 - A battery that lists its store in one package must not switch the store on by being referenced. ADR-0306 is therefore built
   before the first merge that adds a store.
-- The moves end 35 of the 112 internal uses. The other 77, in 20 pairs, are closed one by one, mostly by making a member public.
-  That costs little while nothing is promised.
+- The moves end 35 of the 112 internal uses. The other 77, in 20 pairs, were closed mostly by making a member public, hidden from
+  the editor's list. That costs little while nothing is promised. Where a public member would have shown a store's inside, a
+  narrow contract took its place, such as `IDeviceNotes` for what device updates keep with a device.
 - The six packages an application with modules, a database and HTTP starts with (`Elarion.Abstractions`, `Elarion`, `Elarion.Sql`,
   `Elarion.Sql.PostgreSql`, `Elarion.AspNetCore`, `Elarion.Validation`) depend on no other one after the moves, and `Elarion`
   depends on `Elarion.Abstractions` alone.
-- The database stores, the audit trail among them, paging and migrations were merged in a scratch copy: it compiled after one
-  file of shared source that would have been included twice was dropped. The other merges were checked on the graph of
-  project references only: it has no cycle.
+- On a host with PostgreSQL, a reference to `Elarion.DataProtection` for protected columns now has the key ring's store within
+  reach. It is the master key that moves the key ring into the database, and not the reference (ADR-0306, point 7).
 - Names of removed packages stay on nuget.org. The 23 released ones are marked as deprecated there, with the package that
   took them in.
 

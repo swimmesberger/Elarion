@@ -202,20 +202,22 @@ Every step is a pull request, or a few, after which the solution builds and the 
 | Step | What | Spec |
 |---|---|---|
 | 1 | Capabilities, the attribute on contracts, the gates, the test with an empty host | 0155 |
-| 2 | The check against new internals, with today's pairs as a list that may only shrink | 0154 |
+| 2 | The check against new internals | 0154 |
 | 3 | What blocks a merge: tenancy's use of `Elarion`, the two interfaces of the session, the SQL of shares | 0154 |
 | 4 | The merges, below, and the admission rule in its places | 0154 |
-| 5 | The remaining pairs of internals, each when its code is worked on | 0154 |
+| 5 | The remaining pairs of internals | 0154 |
 
 Step 2 depends on nothing. A merge that puts a table into a package that did not bring one waits for the gate of that store in step 1.
 The channel for hints between nodes (ADR-0300, slice 1) goes before the merges, because it changes files that they move. No step
-blocks a release. Steps 1 to 4 belong into one release if they can, so that an application adapts once; step 5 has no date.
+blocks a release. Steps 1 to 4 belong into one release if they can, so that an application adapts once.
+
+**Built**: steps 1 to 5, with merges 1 to 11. Merges 12 to 16 belong to the designs they name.
 
 ## Step 3: what blocks a merge
 
 - **`Elarion.Sql.Tenancy` → `Elarion`.** It uses `JobRun` (whether this run is a job, its id, its command type) and
-  `JobCatalog.TryFor`. `IJobContext` gets the first, and `IJobDescriptorSource` becomes public in `Elarion.Abstractions.Jobs` for
-  the second; workflows need it as well. The registration of `ITenantContext` moves from `AddElarionTenantStores` to
+  `JobCatalog.TryFor`. `IJobContext` gets `CommandType` for the first and `ScheduledInEveryStore` for the second, and
+  `IJobDescriptorSource` becomes public in `Elarion.Abstractions.Jobs`; workflows need it as well. The registration of `ITenantContext` moves from `AddElarionTenantStores` to
   `UsePostgreSqlTenantStores` and `UseSqliteTenantStores`; those packages reference `Elarion`.
 - **`Elarion.Messaging.InMemory` → `Elarion.Sql`.** `ISqlSessionParticipant`, `ISqlSessionEnlistment` and `SqlSavepointAction` move to the
   assembly `Elarion.Abstractions`, with their namespace. They need `System.Data.Common` only. ADR-0303 adds a member to the first.
@@ -257,31 +259,30 @@ not included twice. The other merges were not compiled. A script that merges the
 ## Steps 2 and 5: internals
 
 `tools/check_repo.py` reads every `InternalsVisibleTo`, in projects and in source. Allowed are `Elarion.Tests` and
-`Elarion.Benchmarks`. A list in the tool names the remaining pairs; a pair that is not on it fails, and so does an entry whose
-grant is gone. The tool cannot see whether a grant is used.
+`Elarion.Benchmarks`, and nothing else.
 
-35 grants exist, and 31 of them are used. The other four go at once: `Elarion.Sql` to `Elarion.Jobs` and to `Elarion.Sql.Tenancy`,
+36 grants existed, one of them new with client commands, and 31 of the 35 counted for this plan were used. The other four go at once: `Elarion.Sql` to `Elarion.Jobs` and to `Elarion.Sql.Tenancy`,
 `Elarion.WebDav` to `Elarion.WebDav.AspNetCore` and to `Elarion.WebDav.PostgreSql`. A build confirms each, because an internal constant leaves
 no trace in the metadata that was counted.
 
-77 uses in 20 pairs remain after step 3 and the merges:
+77 uses in 20 pairs remained after step 3 and the merges. They are closed as follows:
 
 | User → owner | Uses | How it is closed |
 |---|---|---|
-| Jobs → `Elarion` | 9 | `IJobRunStore`, `JobListing`, `JobAttemptReport`, `ResolvedJobSchedule` become public in the namespace `Elarion.Jobs`; `ScheduleClock` is shared source |
+| Jobs → `Elarion` | 9 | `IJobRunStore`, `JobListing`, `JobAttemptReport`, `ResolvedJobSchedule` become public in the namespace `Elarion.Jobs`; `ScheduleClock` moves to `Elarion.Jobs` |
 | Workflows → `Elarion` | 9 | Marks and frames of after-commit work become public members of `AfterCommitWork`; `UnitOfWorkRuns` and the failure answers a public seam in `Elarion.Pipeline`; `OwnFlow` is shared source already |
 | DurableObjects → `Elarion` | 4 | The same members as workflows |
 | Testing → `Elarion` | 4 | `IJobTestSupport` becomes public, as the ones of queues and journals are; `PlainCommandHint` is shared source |
-| Devices.Updates, Devices.AspNetCore → Devices | 15 | `IDeviceWork`, `DeviceKinds`, `DeviceTimes`, `DeviceErrors`, `DeviceChange` become public in Devices; the store's part for updates gets a public contract in place of `PostgreSqlDeviceStore` |
+| Devices.Updates, Devices.AspNetCore → Devices | 15 | `DeviceKinds` becomes public in Devices; what updates write and read with a device is the contract `IDeviceNotes`, which only the PostgreSQL store has; `IDeviceLinks.CanServeAsync` answers whether this node may serve a device |
 | Sql.PostgreSql, Sql.Sqlite → Sql | 8 | A public contract for a database provider in `Elarion.Migrations`; `TenantStoreComposition` becomes public there |
 | Identity → Sql | 3 | `SqlCommandExecution` and the two statement helpers become public for generated code and stores |
-| Connections → Abstractions | 5 | The transitions of `ClientConnectionState` move to `Elarion.Connections`; `InvokeAsync` becomes public |
+| Connections → Abstractions | 5 | A connection's transitions are made through `ClientConnectionState.Registration`, which its registry holds; `InvokeAsync` becomes public |
 | `Elarion` → Abstractions | 4 | Read-only properties of `AuthorizationOptions` and `ValidationErrorData.Flatten` become public |
-| JsonRpc → Schema | 4 | Public options of `OperationSchemaExporter` |
-| Testing → Connections | 3 | A public way to run a TCP connection over a given stream |
+| JsonRpc → Schema | 4 | `OperationSchemaExporter.ExportRequest` |
+| Testing → Connections | 3 | `TcpStreamConnection`: a TCP connection over a given stream |
 | AspNetCore.WebUi → AspNetCore | 2 | Shared source |
 | Grpc → `Elarion` | 2 | `SignInEndedFailure` becomes public |
-| One each: Copilot → Agents, AppPasswords.AspNetCore → AppPasswords, Devices → `Elarion`, EntityFrameworkCore → Sql (goes with ADR-0303), Testing.AspNetCore → Testing | 5 | `AgentToolReply.Error`, `AppPasswordMatch.IsStored`, `EachInTransaction` and `MarkCommitted` become public; `Durations` is shared source |
+| One each: Copilot → Agents, AppPasswords.AspNetCore → AppPasswords, Devices → `Elarion`, EntityFrameworkCore → Sql (goes with ADR-0303), Testing.AspNetCore → Testing | 5 | `AgentToolReply.Error`, `AppPasswordMatch.IsStored`, `EachInTransaction`, `Durations` and `MarkCommitted` become public |
 
 A member that only framework packages and generated code need carries `[EditorBrowsable(Never)]`.
 
@@ -295,12 +296,12 @@ migration.
 | Requirement | Test |
 |---|---|
 | FR-001, FR-010 | Review, with the map; the package page is the map afterwards |
-| FR-002, FR-003 | The existing tests of every store, with only project references changed; the streams compared by name and checksum |
+| FR-002, FR-003 | The existing tests of every store, with only project references changed; `PackageMovesTests` compares each stream and the checksums of its scripts with those before the moves |
 | FR-004 | The empty host of spec 0155 |
-| FR-005, FR-006, FR-011 | A test over the project graph: the third-party dependencies each package may have, no path from `Elarion.Sql` to `Elarion`, `Elarion` with one project reference. A module with shares compiles against `Elarion.Sql` alone |
-| FR-007, FR-008 | `tools/tests`: a project with a foreign grant fails, and so does a listed pair without its grant |
+| FR-005, FR-006, FR-011 | `PackageGraphTests` over the project graph: the third-party dependencies each package may have, no path from `Elarion.Sql` to `Elarion`, `Elarion` with one project reference. A module with shares compiles against `Elarion.Sql` alone |
+| FR-007, FR-008 | `tools/tests`: a project with a foreign grant fails |
 | FR-012 | `tools/tests`: a package without a row on the package page fails |
-| FR-009 | A test that every package name in a refusal and a diagnostic is a project of `src/`; the link check of the website |
+| FR-009 | `PackageNamesTests`: every package name in a refusal and a diagnostic is a project of `src/`; the link check of the website |
 
 ## Edits outside `src/` and `tests/`
 
