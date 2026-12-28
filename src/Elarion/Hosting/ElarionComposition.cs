@@ -199,12 +199,12 @@ public static class ElarionComposition {
                 "reference Elarion.Caching, or Elarion.Caching.PostgreSql"),
             ElarionCapability.Resilience => (Name<IResiliencePipelineRunner>(), "reference Elarion.Resilience"),
             ElarionCapability.Idempotency => (Name<IIdempotencyStore>(),
-                "reference Elarion.Idempotency.PostgreSql, or call UseInMemory()"),
+                "run the host on PostgreSQL (UsePostgreSql), or call UseInMemory()"),
             // With the durable bus no inbox is needed; ElarionHostRequirements asks for that first.
             ElarionCapability.EventConsumers => (Name<IIdempotencyStore>(),
                 "reference Elarion.Messaging.Journals and name a SQL database for durable events, or give the host's "
-                + "other event bus an inbox: reference Elarion.Idempotency.PostgreSql, or call UseInMemory()"),
-            ElarionCapability.Auditing => (Name<IAuditTrail>(), "reference Elarion.Auditing.PostgreSql"),
+                + "other event bus an inbox: run it on PostgreSQL (UsePostgreSql), or call UseInMemory()"),
+            ElarionCapability.Auditing => (Name<IAuditTrail>(), "reference Elarion.Auditing, and run the host on PostgreSQL (UsePostgreSql)"),
             ElarionCapability.FeatureFlags => (Name<IFeatureFlagService>(), "declare the flag in a composed module"),
             ElarionCapability.Transactions => (Name<IUnitOfWork>(),
                 "name the database with UsePostgreSql, UseSqlite or UseInMemory"),
@@ -230,18 +230,18 @@ public static class ElarionComposition {
                 "reference Elarion.ClientCommands, and run the host on PostgreSQL (UsePostgreSql); a test host calls "
                 + "AddElarionInMemoryClientCommands()"),
             ElarionCapability.ClientCalls => (Name<IClientCalls>(),
-                "reference Elarion.Connections.PostgreSql"),
+                "reference Elarion.Connections"),
             ElarionCapability.IntegrationEvents => (Name<IIntegrationEventBus>(),
                 "reference Elarion.Messaging.Journals, and name a SQL database with UsePostgreSql or UseSqlite; a host without "
                 + "one calls AddElarionInMemoryEventBus()"),
             ElarionCapability.ResourceGrants => (Name<IResourceGrantStore>(),
-                "reference Elarion.Authorization.PostgreSql, and run the host on PostgreSQL (UsePostgreSql)"),
+                "run the host on PostgreSQL (UsePostgreSql)"),
             // The contracts of packages this one does not reference.
             ElarionCapability.Agents => ("Elarion.Agents.AgentSessions", "reference Elarion.Agents"),
             ElarionCapability.Settings => ("Elarion.Settings.ISettingsManager",
-                "reference Elarion.Settings.Sql, and name the database with UsePostgreSql, UseSqlite or UseInMemory"),
+                "reference Elarion.Settings, and name the database with UsePostgreSql, UseSqlite or UseInMemory"),
             ElarionCapability.AppPasswords => ("Elarion.AppPasswords.IAppPasswords",
-                "reference Elarion.AppPasswords.PostgreSql, and run the host on PostgreSQL (UsePostgreSql); a test host calls "
+                "reference Elarion.AppPasswords, and run the host on PostgreSQL (UsePostgreSql); a test host calls "
                 + "AddElarionAppPasswords() and AddElarionInMemoryAppPasswordStore()"),
             ElarionCapability.Devices => ("Elarion.Devices.IDevices",
                 "reference Elarion.Devices, and run the host on PostgreSQL (UsePostgreSql); a test host calls "

@@ -293,7 +293,7 @@ public sealed class SqlSortMapBuilder<T> {
         return SqlSortMap<T>.Create(entries, keys, familyEntries, families, _maxLevels);
     }
 
-    // FR-003's rules for one prefix, as SortMapBuilder checks them (SortKeyFamily keeps them internal to Elarion.Paging).
+    // FR-003's rules for one prefix, as SortMapBuilder checks them for the other tier.
     private static void CheckPrefix(string prefix) {
         ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
         if (prefix[0] is '+' or '-')

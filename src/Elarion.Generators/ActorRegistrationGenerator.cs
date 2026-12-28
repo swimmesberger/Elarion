@@ -816,6 +816,19 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
                 ModuleDefaultsEmitter.AddActorsMethod,
                 "Actors",
                 $"{nsPrefix}{className}.{methodName}(services);");
+
+            // The relay of an actor's method is a consumer like a handler: of a journal, or of an event with its inbox.
+            var uses = kvp.Value.OrderBy(static actor => actor.ActorTypeFqn, StringComparer.Ordinal)
+                .SelectMany(static actor => actor.Consumers
+                    .Select(static consumer => consumer.Journal is null ? "EventConsumers" : "Journals")
+                    .Distinct(StringComparer.Ordinal)
+                    .OrderBy(static capability => capability, StringComparer.Ordinal)
+                    .Select(capability => (capability, type: CapabilityUseEmission.ClassNameOf(actor.ActorTypeFqn))))
+                .Select(use => CapabilityUseEmission.OfModule(use.capability, module.Name, use.type))
+                .ToList();
+            if (uses.Count > 0)
+                ModuleDefaultsEmitter.EmitUses(spc, module.Namespace, module.TypeName,
+                    ModuleDefaultsEmitter.RecordActorUsesMethod, "ActorUses", uses);
         }
     }
 

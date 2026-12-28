@@ -34,7 +34,7 @@ public static class DeviceUpdatesServiceCollectionExtensions {
         configure?.Invoke(options);
         if (options.Mistake() is { } mistake) throw new InvalidOperationException(mistake);
 
-        if (services.All(static descriptor => descriptor.IsKeyedService || descriptor.ServiceType != typeof(IDeviceStore)))
+        if (services.All(static descriptor => descriptor.IsKeyedService || descriptor.ServiceType != typeof(IDevices)))
             services.AddElarionPostgreSqlDevices();
         services.TryAddSingleton(TimeProvider.System);
         services.AddElarionAuditing();

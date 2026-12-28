@@ -9,7 +9,7 @@ passkeys. Elarion wires it to the [current user](/docs/capabilities/current-user
 
 | Your accounts live | Packages | Section |
 | --- | --- | --- |
-| on the SQL session, without EF Core | `Elarion.Identity.PostgreSql`, `Elarion.AspNetCore` | [On the SQL session](#on-the-sql-session) |
+| on the SQL session, without EF Core | `Elarion.Identity`, `Elarion.AspNetCore` | [On the SQL session](#on-the-sql-session) |
 | in an EF Core `DbContext` | `Elarion.EntityFrameworkCore.Identity`, `Elarion.AspNetCore.Identity` | [On EF Core](#on-ef-core) |
 
 Both have the same tables, so an application can [move from EF Core](#moving-from-ef-core) without copying an account. Identity

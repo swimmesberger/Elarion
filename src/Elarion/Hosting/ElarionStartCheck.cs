@@ -127,7 +127,7 @@ internal sealed class ElarionStartCheck(
             } => "Class",
             _ => "Handler"
         };
-        var does = use.Contract is { } contract ? $"injects {contract}" : ElarionComposition.Describe(use.Capability);
+        var does = use.Contract is { } contract ? $"injects {ElarionHostRequirements.NameOf(contract)}" : ElarionComposition.Describe(use.Capability);
         return isHost
             ? $"The host: {char.ToLowerInvariant(kind[0])}{kind[1..]} {use.Handler}{others} {does}"
             : $"{kind} {use.Handler} of module {use.Module}{others} {does}";

@@ -4,8 +4,7 @@ namespace Elarion.Settings;
 
 /// <summary>
 /// The settings sink: a swappable read/write store keyed by <see cref="SettingsScope"/> and a hierarchical
-/// string key. The database backend on the SQL session (<c>Elarion.Settings.Sql</c>) is one implementation; an
-/// in-process store ships in this package, and Redis or other backends can implement the same contract.
+/// string key. This package brings one on the SQL session and one in the process' memory, and Redis or other backends can implement the same contract.
 /// The store is the <i>store layer</i> of the resolver only — application code reads through
 /// <see cref="ISettingsManager"/>, which layers defaults and configuration pins over it. Listening is a separate
 /// concern — see <see cref="ISettingsChangeSource"/>.

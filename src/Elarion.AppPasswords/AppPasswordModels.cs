@@ -177,7 +177,7 @@ public sealed record AppPasswordMatch {
     /// Whether Elarion's store holds the credential: set by <see cref="IAppPasswords"/>, and kept when an application's check
     /// passes its match on. One of the application's own is not judged by that store.
     /// </summary>
-    internal bool IsStored { get; init; }
+    public bool IsStored { get; internal init; }
 }
 
 /// <summary>An app password as an <see cref="IAppPasswordStore"/> keeps it: its listing data and the hash of its secret.</summary>

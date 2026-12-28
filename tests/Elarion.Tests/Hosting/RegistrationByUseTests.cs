@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using System.Reflection;
 using AwesomeAssertions;
+using Elarion.Abstractions.Agents;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Connections;
@@ -12,11 +14,13 @@ using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Workflows;
+using Elarion.Agents;
 using Elarion.Agents.Operations;
 using Elarion.AppPasswords;
 using Elarion.Connections;
 using Elarion.Devices;
 using Elarion.Devices.Operations;
+using Elarion.Devices.Updates;
 using Elarion.Devices.Updates.Operations;
 using Elarion.Hosting;
 using Elarion.Jobs.Operations;
@@ -106,16 +110,29 @@ public sealed class RegistrationByUseTests {
         [typeof(ISettingsStore)] = ElarionCapability.Settings,
         [typeof(IAppPasswordStore)] = ElarionCapability.AppPasswords,
         [typeof(IResourceGrantStore)] = ElarionCapability.ResourceGrants,
-        [typeof(IDevices)] = ElarionCapability.Devices
+        [typeof(IDevices)] = ElarionCapability.Devices,
+        [typeof(IDeviceReleases)] = ElarionCapability.DeviceUpdates,
+        [typeof(IAgentSessionStore)] = ElarionCapability.Agents
     };
+
+    // A service of a battery beside its store, which a host may bring on its own.
+    private static readonly (Type Contract, ElarionCapability Capability)[] BesideTheStore = [
+        (typeof(IServiceAccountStore), ElarionCapability.AppPasswords),
+        (typeof(IResourceAuthorizer), ElarionCapability.ResourceGrants),
+        (typeof(IClientCommandInbox), ElarionCapability.ClientCommands),
+        .. from contract in new[] { typeof(IDeviceCredentials), typeof(IDeviceConfigurations), typeof(IDeviceCommands), typeof(IDeviceCalls) }
+           from capability in new[] { ElarionCapability.Devices, ElarionCapability.DeviceUpdates }
+           select (contract, capability),
+        (typeof(IDeviceUpdates), ElarionCapability.DeviceUpdates)
+    ];
 
     // Public services of a battery that name no capability, because application code does not reach the battery through them.
     private static readonly Dictionary<string, string[]> WithoutACapability = new() {
         ["The application implements or registers them, and the battery reads them all."] = [
-            "IQueueHandlerSource", "QueueHandlerDescriptor", "IJournalConsumerSource", "JournalDescriptor", "IJobEndObserver",
+            "IQueueHandlerSource", "QueueHandlerDescriptor", "IJobDescriptorSource", "IJournalConsumerSource", "JournalDescriptor", "IJobEndObserver",
             "IClientConnectionObserver", "IAgentApprovalPolicy", "IVariableSource", "ElarionCapabilityUse"
         ],
-        ["A test drives the battery with them, on a host that has it."] = ["IQueueTestSupport", "IJournalTestSupport", "IEventTestSupport"],
+        ["A test drives the battery with them, on a host that has it."] = ["IQueueTestSupport", "IJournalTestSupport", "IJobTestSupport", "IEventTestSupport"],
         ["Part of an audited handler, which is a use already."] = ["IAuditScope", "AuditScope"],
         ["Options the host sets."] = [
             "IdempotencyPurgeOptions", "AuditRetentionOptions", "ClientCommandsOptions", "AgentsOptions", "CopilotAgentOptions",
@@ -134,6 +151,8 @@ public sealed class RegistrationByUseTests {
     public static TheoryData<ElarionCapability> Capabilities => [.. Stores.Keys];
 
     public static TheoryData<Type> StoreContracts => [.. Contracts.Keys];
+
+    public static TheoryData<Type, ElarionCapability> ContractsBesideTheStore => new(BesideTheStore);
 
     [Fact]
     public void Spec0155_FR001_FR011_AHostThatUsesNothing_HasNoTableAndNoWorker_OfAReferencedPackage() {
@@ -193,18 +212,50 @@ public sealed class RegistrationByUseTests {
     [MemberData(nameof(StoreContracts))]
     public void Spec0155_FR013_AStoreTheHostRegisteredBefore_Stays_WithoutATableBesideIt(Type contract) {
         var capability = Contracts[contract];
-        var own = new ServiceDescriptor(contract, static _ => throw new NotSupportedException(), ServiceLifetime.Scoped);
+        var own = new ServiceDescriptor(contract, static _ => throw new NotSupportedException(),
+            // The agents' turns outlive a request.
+            contract == typeof(IAgentSessionStore) ? ServiceLifetime.Singleton : ServiceLifetime.Scoped);
         foreach (var reversed in new[] { false, true }) {
             using var host = Compose(elarion => State(elarion, capability), reversed, services => services.Add(own)).Build();
 
             Streams(host).Should().NotContain("Elarion." + capability switch {
                 ElarionCapability.IntegrationEvents => "Journals",
                 ElarionCapability.ClientCalls => "Connections",
+                ElarionCapability.DeviceUpdates => "Devices.Updates",
                 _ => capability.ToString()
             });
             using var scope = host.Services.CreateScope();
             var resolve = () => scope.ServiceProvider.GetRequiredService(contract);
             resolve.Should().Throw<NotSupportedException>("the host's own registration is the one that answers");
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(ContractsBesideTheStore))]
+    public void Spec0155_FR013_AServiceTheHostRegisteredBefore_Stays_BesideTheStoreOfTheBattery(Type contract, ElarionCapability capability) {
+        var own = new ServiceDescriptor(contract, static _ => throw new NotSupportedException(), ServiceLifetime.Scoped);
+        foreach (var reversed in new[] { false, true }) {
+            using var host = Compose(elarion => State(elarion, capability), reversed, services => services.Add(own)).Build();
+
+            Streams(host).Should().BeEquivalentTo(StreamsWithoutAUse.Concat(Stores[capability]));
+            using var scope = host.Services.CreateScope();
+            var resolve = () => scope.ServiceProvider.GetServices(contract);
+            resolve.Should().Throw<NotSupportedException>("the host's own registration is the one that answers");
+        }
+    }
+
+    [Fact]
+    public async Task WhatTheFrameworkStandsInWith_GivesWayToTheDatabase_AlsoWhenTheHostAskedForItBefore() {
+        foreach (var reversed in new[] { false, true }) {
+            using var host = Compose(static elarion => {
+                State(elarion, ElarionCapability.Agents);
+                State(elarion, ElarionCapability.ResourceGrants);
+            }, reversed, static services => services.AddElarionAuthorization().AddElarionAgents(new AgentsOptions(), Path.GetTempPath())).Build();
+
+            await using var scope = host.Services.CreateAsyncScope();
+            scope.ServiceProvider.GetServices<IAgentSessionStore>().Should().ContainSingle().Which.GetType().Name.Should().Be("PostgreSqlAgentSessionStore");
+            scope.ServiceProvider.GetServices<IResourceAuthorizer>().Should().ContainSingle().Which.GetType().Name.Should()
+                .Be("PostgreSqlGrantResourceAuthorizer");
         }
     }
 
@@ -217,6 +268,8 @@ public sealed class RegistrationByUseTests {
             .SelectMany(capability => Services(Compose(elarion => State(elarion, capability))))
             .Except(framework)
             .Where(static type => type.IsVisible && type.GetCustomAttribute<UsesCapabilityAttribute>() is null)
+            // Public for the framework's own packages only.
+            .Where(static type => type.GetCustomAttribute<EditorBrowsableAttribute>() is not { State: EditorBrowsableState.Never })
             .Select(static type => type.Name)
             .Distinct()
             .Except(known);

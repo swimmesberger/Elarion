@@ -20,8 +20,8 @@ namespace Elarion.Generators;
 /// <para>
 /// Only constructor parameters count, as in <see cref="ModuleDependencyDiscovery"/>: they are what the container
 /// resolves. The attribute is read from the definition of a generic contract, and through <c>IEnumerable&lt;T&gt;</c>, which
-/// the container would resolve to nothing without a word. A type uses a capability optionally when every parameter that
-/// names it may be missing. A SQL resource filter with shares uses the table of grants, although it injects nothing.
+/// the container would resolve to nothing without a word. Each contract is a use of its own, and an optional one
+/// when every parameter of its type may be missing. A SQL resource filter with shares uses the table of grants, although it injects nothing.
 /// </para>
 /// </remarks>
 [Generator(LanguageNames.CSharp)]
@@ -51,6 +51,7 @@ public sealed class ContractUseGenerator : IIncrementalGenerator {
                 .OrderBy(static use => use.Namespace, StringComparer.Ordinal)
                 .ThenBy(static use => use.TypeName, StringComparer.Ordinal)
                 .ThenBy(static use => use.Capability, StringComparer.Ordinal)
+                .ThenBy(static use => use.Contract, StringComparer.Ordinal)
                 .ToEquatableArray())
             .WithTrackingName("ContractUses");
 
@@ -74,8 +75,8 @@ public sealed class ContractUseGenerator : IIncrementalGenerator {
     /// <param name="Namespace">The type's namespace, which places it in a module.</param>
     /// <param name="TypeName">The type's simple name.</param>
     /// <param name="Capability">The member's name in <c>ElarionCapability</c>.</param>
-    /// <param name="Contract">The name of the contract injected, the first one that may not be missing; null for a filter with shares.</param>
-    /// <param name="IsOptional">Every parameter that names the capability may be missing.</param>
+    /// <param name="Contract">The contract injected, as <c>typeof</c> takes it; null for a filter with shares.</param>
+    /// <param name="IsOptional">Every parameter of the contract may be missing.</param>
     /// <param name="IsRegistered">The host registers the type from any assembly: a kernel service or a resource filter.</param>
     internal sealed record Use(string Namespace, string TypeName, string Capability, string? Contract, bool IsOptional, bool IsRegistered);
 
@@ -98,7 +99,8 @@ public sealed class ContractUseGenerator : IIncrementalGenerator {
         if (ctx.SemanticModel.GetDeclaredSymbol(ctx.Node, ct) is not INamedTypeSymbol type)
             return EquatableArray<Use>.Empty;
 
-        SortedDictionary<string, (string Contract, bool IsOptional)>? capabilities = null;
+        // By contract: a host that implements one of them itself still needs the others.
+        SortedDictionary<string, (string Capability, bool IsOptional)>? contracts = null;
         foreach (var constructor in type.InstanceConstructors) {
             if (constructor.IsImplicitlyDeclared)
                 continue;
@@ -109,23 +111,23 @@ public sealed class ContractUseGenerator : IIncrementalGenerator {
 
                 var isOptional = parameter.HasExplicitDefaultValue
                                  || parameter.Type.NullableAnnotation == NullableAnnotation.Annotated;
-                capabilities ??= new SortedDictionary<string, (string, bool)>(StringComparer.Ordinal);
-                if (!capabilities.TryGetValue(injected.Capability, out var known) || (known.IsOptional && !isOptional))
-                    capabilities[injected.Capability] = (injected.Contract, isOptional);
+                contracts ??= new SortedDictionary<string, (string, bool)>(StringComparer.Ordinal);
+                if (!contracts.TryGetValue(injected.Contract, out var known) || (known.IsOptional && !isOptional))
+                    contracts[injected.Contract] = (injected.Capability, isOptional);
             }
         }
 
-        if (capabilities is null)
+        if (contracts is null)
             return EquatableArray<Use>.Empty;
 
         var isService = type.GetAttributes()
             .Any(static attribute => attribute.AttributeClass?.ToDisplayString() == ServiceAttributeName);
-        return capabilities
-            .Select(pair => new Use(NamespaceOf(type), type.Name, pair.Key, pair.Value.Contract, pair.Value.IsOptional, isService))
+        return contracts
+            .Select(pair => new Use(NamespaceOf(type), type.Name, pair.Value.Capability, pair.Key, pair.Value.IsOptional, isService))
             .ToEquatableArray();
     }
 
-    // The capability the parameter's type names, as the member of the enum the attribute holds, and the type's name.
+    // The capability the parameter's type names, as the member of the enum the attribute holds, and the type as typeof takes it.
     private static (string Capability, string Contract)? CapabilityOf(ITypeSymbol type) {
         if (type is not INamedTypeSymbol named)
             return null;
@@ -141,7 +143,8 @@ public sealed class ContractUseGenerator : IIncrementalGenerator {
 
             foreach (var member in capabilities.GetMembers())
                 if (member is IFieldSymbol { HasConstantValue: true } field && Equals(field.ConstantValue, value))
-                    return (field.Name, named.Name);
+                    return (field.Name, (named.IsGenericType ? named.ConstructUnboundGenericType() : named)
+                        .ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
         }
 
         return null;

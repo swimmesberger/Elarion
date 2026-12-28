@@ -192,13 +192,9 @@ public sealed class TelemetryApiTests(TelemetryHost host) {
             Path.Combine(AppContext.BaseDirectory, "elarion-sql-schema.json"), Ct);
         snapshot.Tables.Should().Contain(table => table.Name == "device_provisioning");
 
+        // With or without a release key: the tables follow the build, and not whether a node runs the module.
         var differences = await SchemaDrift.CheckAsync(host.Services, snapshot, Ct);
-        // The snapshot is the schema of a node without a release key. The host under test has one, and with it the tables of
-        // Elarion.Devices.Updates.
-        string[] updates = [
-            "public.elarion_device_releases", "public.elarion_device_rollouts", "public.elarion_device_updates"
-        ];
-        differences.Where(difference => !updates.Contains(difference.Object)).Should().BeEmpty();
+        differences.Should().BeEmpty();
     }
 
     // Three reads of one screen in one round trip: each result is its own statement's. The name and the presence are Elarion's.

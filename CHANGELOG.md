@@ -3,12 +3,24 @@
 All notable changes to Elarion are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
-adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While Elarion is pre-1.0,
-minor releases may include breaking changes.
+adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0 any release may break: a better design
+wins over compatibility, and an entry says what went and what to write instead (ADR-0307). Move all Elarion packages of an
+application to one version together.
 
 ## [Unreleased]
 
 ### Added
+- **A host states a use the build does not see** (`Elarion.Abstractions`, spec 0155, ADR-0306).
+  `elarion.DeclareUse(ElarionCapability.Jobs)` in `builder.AddElarion(…)` registers the store of a referenced package for a minimal API,
+  a middleware or a service asked for by name. `[UsesCapability(ElarionCapability.Jobs)]` on a contract says that a type that injects
+  it uses the capability, so a package of your own registers its default the same way (`IElarionBuilder.Uses`). See
+  [What a reference does, and what a use does](https://elarion.wimmesberger.dev/docs/capabilities/hosting#what-a-reference-does-and-what-a-use-does).
+- **What the packages needed of each other's internals is public** (ADR-0305), so a package of your own can build the same.
+  `AddElarionInMemoryIdempotencyStore()` (`Elarion`) registers the in-memory idempotency store by itself;
+  `IDeviceLinks.CanServeAsync` (`Elarion.Devices`) says whether this node may serve a device, which a transport of your own asks before
+  it accepts a link; `TcpStreamConnection.RunAsync` (`Elarion.Connections`) runs a TCP connection over any stream;
+  `IJobContext.CommandType` and `ScheduledInEveryStore` say what the current job is. Members that only framework packages and generated code
+  need are hidden from the editor's list.
 - **Client commands** (new package `Elarion.ClientCommands`, spec 0144, ADR-0293). Tell one client, such as a kiosk or an edge agent, to
   do something once, also when it is away now. `[ClientCommand("kiosk.update", Expires = "12h")]` on a record declares it, and
   `IClientCommands.SendAsync(principalId, command)` stores it in the caller's transaction. The client gets its commands one at a time in the
@@ -17,7 +29,7 @@ minor releases may include breaking changes.
   days. A command nobody did in time expires. A host composed with `AddElarion` on PostgreSQL has it by referencing the package;
   `AddElarionInMemoryClientCommands()` is for tests. The build reports `ELCMD001`, and a host that declares one and cannot keep it does not
   start. See [Client commands](https://elarion.wimmesberger.dev/docs/capabilities/connections/client-commands).
-- **Resource filters on the SQL tier** (`Elarion.Sql`, `Elarion.Authorization.PostgreSql`, `Elarion.Generators`, ADR-0287,
+- **Resource filters on the SQL tier** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Generators`, ADR-0287,
   spec 0138). `[ResourceFilter<Contact>]`, until now for EF Core entities, declares which rows of a `[SqlRecord]` a caller may
   access: owner, tenant claim, shares, a bypass permission or role, and further grants (`Allow`) and scopes (`Require`) as
   static methods that answer a `SqlStatement`. A list splices `ContactAccess.Allows(user, operation)`, and
@@ -27,7 +39,7 @@ minor releases may include breaking changes.
   your own. A keyed `IResourceAuthorizer` written by hand for such a record can go. A filter over a type that is a `[SqlRecord]`
   is no `IQueryAuthorizer<T>` any more; for an EF Core query, map a type without `[SqlRecord]`. See
   [Resource authorization](https://elarion.wimmesberger.dev/docs/concepts/resource-authorization#on-elarionsql).
-- **Who may see a record, on the SQL session** (`Elarion.Sql`, `Elarion.Authorization.PostgreSql`, spec 0143, ADR-0292). A
+- **Who may see a record, on the SQL session** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, spec 0143, ADR-0292). A
   `[ResourceFilter<Contact>]` over a `[SqlRecord]` also has `ContactAccess.AllowsPrincipal(principals, "u.id", operation)`, a
   predicate over a row and a candidate: a statement that splices it lists the principals who may access the row, by the owner,
   the shares and the bypass, with the roles and claims of an `ISqlPrincipalDirectory<TKey>`. `DeniesPrincipal` is its
@@ -39,7 +51,7 @@ minor releases may include breaking changes.
   composed rule no longer needs a second class and a registration. A name that is no such member is `ELRES006`. `IdProperty` is
   now nullable; unset, it is still `Id` for an entity. See
   [Rules the properties do not express](https://elarion.wimmesberger.dev/docs/concepts/resource-authorization#rules-the-properties-do-not-express).
-- **ASP.NET Core Identity without EF Core** (`Elarion.Identity.PostgreSql`, new; `Elarion.Sql`, `Elarion.AspNetCore`, ADR-0288, spec
+- **ASP.NET Core Identity without EF Core** (`Elarion.Identity`, new; `Elarion.Sql`, `Elarion.AspNetCore`, ADR-0288, spec
   0139). `AddElarionIdentity<TUser, TRole>().AddElarionPostgreSqlStores<TUser, TRole, TKey>()` keeps users, roles, claims, external
   logins, tokens, second factors, lockout and passkeys on the SQL session, so they commit with the handler's other writes. The user and
   role are the application's own `[SqlRecord]` types, and a property more is a column more. The migration stream `Elarion.Identity`
@@ -85,7 +97,7 @@ minor releases may include breaking changes.
   `-32007` in JSON-RPC; the generated client has `isRateLimited`; a job, a queue message or a journal
   entry whose handler answers it is tried again. A `switch` over
   `ErrorKind`, or over the generated client's `RpcErrorKind`, has one more case.
-- **The key ring in the database** (`Elarion.DataProtection.PostgreSql`, new; spec 0100, ADR-0261). Reference the package and
+- **The key ring in the database** (`Elarion.DataProtection`, spec 0100, ADR-0261). Reference the package and
   set `Elarion:KeyRing:MasterKey`, and the Data Protection key ring lives in the application's PostgreSQL, every entry
   encrypted under that one master key. A dump, the master key and the server's roles then restore secret settings, protected
   columns, the Web Push key pair and sign-ins, in any directory. `dotnet run -- key-ring new-master-key` makes the master
@@ -101,7 +113,7 @@ minor releases may include breaking changes.
   that item only and is logged with it, a cancellation ends the run, and the result has the counts. Use it in place of a
   hand-written loop over `BeginAsync` and `CommitAsync` in a `[NoTransaction]` job. See
   [One transaction per item](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#one-transaction-per-item).
-- **Queues** (`Elarion.Queues`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0275, spec
+- **Queues** (`Elarion.Queues`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing`, ADR-0275, spec
   0126). `[Queue("media.make-thumbnail")]` on a record makes it a message: `IQueue<T>.EnqueueAsync` sends it in the
   caller's transaction, and its one handler, an `IHandler<T>` or an `IHandler<Batch<T>>`, takes it in a transaction that
   also ends it. A failed batch is tried again in halves until the failing message stands alone. `Key` keeps two messages
@@ -123,7 +135,7 @@ minor releases may include breaking changes.
   `MessageOutcome` has the new case `Expired`; `QueueHandlerDescriptor.OpenAsync` and `DispatchAsync` are no longer `required` and may be
   `null` for a consumer outside. A second `AddElarionQueues` now adds its options to those of the first, `RunWorker` included. See
   [A consumer outside the application](https://elarion.wimmesberger.dev/docs/capabilities/queues#a-consumer-outside-the-application).
-- **Journals** (`Elarion.Journals`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0275, spec
+- **Journals** (`Elarion.Journals`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing`, ADR-0275, spec
   0113). `[Journal("orders", Key = nameof(OrderId))]` on an abstract record and `[JournalEntry("paid")]` on the types that
   derive from it make a journal: `IJournal<T>.AppendAsync` writes an entry in the caller's transaction, and every handler
   with `[ConsumeJournal("name")]`, of an entry or of a `Batch<T>`, reads them from a position of its own that moves in its
@@ -146,11 +158,11 @@ minor releases may include breaking changes.
   restart, without an actor or a route to its node. A position whose entries are gone is a 409, `journal.position_lost`.
   A journal without consumers now numbers its entries and lets the old ones go too. See
   [Reading it as a stream](https://elarion.wimmesberger.dev/docs/capabilities/journals#reading-it-as-a-stream).
-- **A notification is sent per device, with a retry** (`Elarion.WebPush`, `Elarion.WebPush.Sql`, spec 0123).
+- **A notification is sent per device, with a retry** (`Elarion.WebPush`, spec 0123).
   `IWebPushQueue.EnqueueToUsersAsync` writes one message for each device of the recipients in the caller's transaction. A
   device whose push service fails is tried again alone, at the time the service names, until the notification's time to live
   has passed; a refusal that no retry heals is a dead message with the reason. `IWebPushSender` still sends at once, and
-  has `SendToSubscriptionAsync` for one device. `Elarion.WebPush.Sql` now brings `Elarion.Queues`. An implementation of
+  has `SendToSubscriptionAsync` for one device. `Elarion.WebPush` now brings `Elarion.Queues`. An implementation of
   `IWebPushSender` of your own needs the new method. See
   [Web Push](https://elarion.wimmesberger.dev/docs/capabilities/web-push#sending).
 - **Operators see the dead messages of every queue** (`Elarion.Jobs`, `Elarion.Abstractions`, `Elarion.Queues`, spec 0122).
@@ -199,11 +211,11 @@ minor releases may include breaking changes.
   that says whether the client can have done something. Every codec that implements `InvokeAsync` carries it; a
   `ClientCallException` lets one say "not ready", "busy", "unknown" or "failed". `IUnitOfWork.IsOpen` says whether a transaction is
   open; a client call refuses to run inside one.
-- **Client calls across nodes** (new package `Elarion.Connections.PostgreSql`, ADR-0282). Referenced by a host that names PostgreSQL,
-  it lets `IClientCalls` reach a client on whichever node it is connected to. The call is a short-lived row in the unlogged table
+- **Client calls across nodes** (`Elarion.Connections`, ADR-0282). On a host that names PostgreSQL, `IClientCalls` reaches a
+  client on whichever node it is connected to. The call is a short-lived row in the unlogged table
   `elarion_client_calls`, and there is no directory of connections. A host without `AddElarion` calls
-  `AddElarionPostgreSqlClientCalls()`. `Elarion.Devices` brings the package along, so `AddElarionPostgreSqlDevices()` adds the
-  connection kernel and the migration stream `Elarion.Connections` too: one more table with the next migration.
+  `AddElarionPostgreSqlClientCalls()`. Devices use it, so a host with devices has the migration stream `Elarion.Connections`
+  too: one more table with the next migration.
 - **Ask a device and wait for its answer** (`Elarion.Devices`, `Elarion.Devices.AspNetCore`, `Elarion.Devices.Client`, spec 0133).
   `IDeviceCalls.CallAsync(deviceId, call)` makes a client call to a device the caller sees, for a question that somebody waits
   for; a command stays the way to have something done later as well. The device protocol carries it as a JSON-RPC request of the
@@ -345,7 +357,7 @@ minor releases may include breaking changes.
   again. On a host with `AddElarionConnections()` they end as `Revoked` on every node within a second of the commit, and
   within a minute when the notice between the nodes is lost. Connections of people are not touched, whatever their id.
 - **The server ends a connection, with a reason and a deadline** (`Elarion.Abstractions`, `Elarion.Connections`,
-  `Elarion.Connections.AspNetCore`, `Elarion.Connections.Tcp`, `Elarion.Connections.Simulation`, spec 0110, ADR-0268).
+  `Elarion.Connections.AspNetCore`, `Elarion.Testing`, spec 0110, ADR-0268).
   `IClientConnectionSink.CloseAsync(reason)` closes on every transport, with `Requested`, `Replaced`, `Revoked` or
   `ServerStopping`, which a WebSocket client receives as `1000`, `4001`, `1008` or `1012`. No message is handled after the
   call, one being handled may finish, and a client that does not answer is cut off after `CloseTimeout` (new on
@@ -354,7 +366,7 @@ minor releases may include breaking changes.
   it as `elarion.connection.end`. A stopping host closes its connections as soon as it begins to stop, instead of waiting
   its whole shutdown timeout for WebSocket clients, and refuses new WebSockets with `503` and `Retry-After`.
 - **A client that does not read or is gone has a limited cost** (`Elarion.Connections.AspNetCore`,
-  `Elarion.Connections.Tcp`, spec 0110): a WebSocket endpoint admits `MaxPendingSends` sends per connection, 256 by default,
+  `Elarion.Connections`, spec 0110): a WebSocket endpoint admits `MaxPendingSends` sends per connection, 256 by default,
   and refuses more at once; on both adapters a send that is not taken within `SendTimeout`, 30 seconds by default, ends the
   connection; `KeepAliveTimeout` on a WebSocket endpoint ends a connection whose client answers no ping. All of them, and
   TCP's `ShutdownGracePeriod`, can be set per connection.
@@ -363,7 +375,7 @@ minor releases may include breaking changes.
   `Retry-After`, together with the headers the handler set. `ElarionConnectionSocketOptions.Subprotocols` lists what an
   endpoint speaks, in its order of preference; the handshake context and the connection show the selected one as
   `Subprotocol`, and a client that offers none of them gets `400`.
-- **One connection per principal** (`Elarion.Connections`, `Elarion.Connections.AspNetCore`, `Elarion.Connections.Tcp`,
+- **One connection per principal** (`Elarion.Connections`, `Elarion.Connections.AspNetCore`,
   spec 0110, ADR-0268): with `SingleConnectionPerPrincipal` on a WebSocket or TCP endpoint, off by default, a device that
   connects again replaces its older connection on that endpoint of the node. The older one ends as `Replaced` and is
   unregistered before the new one is registered, so observers never see a device go offline after it came back.
@@ -387,7 +399,7 @@ minor releases may include breaking changes.
   format, a pattern and the rule for other languages. Secrets issued before, and those moved over from an application's own
   store, keep working: verification does not look at the checksum. Nothing stored changes. A new secret is six characters
   longer, 54 with the default prefix, which matters only to code that expects the old length.
-- **An app password names what uses it for its owner** (`Elarion.AppPasswords`, `Elarion.AppPasswords.PostgreSql`,
+- **An app password names what uses it for its owner** (`Elarion.AppPasswords`,
   `Elarion.AppPasswords.AspNetCore`, ADR-0266, spec 0107). `AppPasswordCreateOptions.Holder` takes an
   `AppPasswordHolder`, a kind and an id in the application's words (`agent-session`, `build-job`). The owner stays the person
   or the service account, with the same permissions; the holder grants nothing. It is in `AppPasswordInfo` and
@@ -398,7 +410,7 @@ minor releases may include breaking changes.
   `AppPasswords:MaxHeldPerUser` (100 by default) instead of `MaxPerUser`. The table gets two columns with version 4 of its
   stream. Create the first one with a holder once every node runs this version: an earlier node loses the holder when it
   rotates the app password.
-- **A migration step waits a short time for a lock** (`Elarion.Migrations`, `Elarion.Sql.PostgreSql`, spec 0106,
+- **A migration step waits a short time for a lock** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, spec 0106,
   ADR-0264): on PostgreSQL every step has a `lock_timeout` of two seconds by default, so a schema change that meets a
   long query during a rolling deployment no longer makes every later query on that table wait. A step that does not get
   its lock, or loses a deadlock, is rolled back and runs again after a pause, with a warning in the log; after ten runs,
@@ -473,7 +485,7 @@ minor releases may include breaking changes.
   takes an `ICommand` and answers a `Result`, so a step's command no longer needs `ICommand<TCommand, Unit>`; undo works
   in every combination of plain and typed steps. It is recorded as the step of `Unit`, so a run recorded by either form
   replays under the other.
-- **A plain command is sent without `Unit`** (`Elarion.Abstractions`, `Elarion`, `Elarion.Testing.Sql`,
+- **A plain command is sent without `Unit`** (`Elarion.Abstractions`, `Elarion`, `Elarion.Testing`,
   `Elarion.AspNetCore`, `Elarion.Generators`): `sender.SendAsync(new ArchiveClient.Command(id), ct)` takes an `ICommand`
   whose handler answers nothing and answers a `Result`, in place of `SendAsync<ArchiveClient.Command, Unit>(…)`: on
   `IHandlerSender`, `IOperationSender`, and `ElarionTestScope.SendAsync` and `SendAsApplicationAsync`. A request that
@@ -500,7 +512,7 @@ minor releases may include breaking changes.
   only `Elarion.Abstractions`. See
   [Durable objects](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects).
 - **Workflows: a process of several commands as one method** (`Elarion.Workflows`, `Elarion.Abstractions`,
-  `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0241, spec 0083, first part). `[Workflow("stacks.safeDeploy")]` on
+  `Elarion.Generators`, `Elarion.Testing`, ADR-0241, spec 0083, first part). `[Workflow("stacks.safeDeploy")]` on
   a class that implements `IWorkflow<TInput>` declares a workflow; its `RunAsync` sends handlers as named steps with
   `run.StepAsync(name, request)`, and each step's answer is recorded once, so a run goes on after a crash from what it
   has done. `IWorkflows.StartAsync<TWorkflow, TInput>(input, key)` starts a run in the caller's unit of work, and a
@@ -538,7 +550,7 @@ minor releases may include breaking changes.
   new scopes with a warning until it is updated. See
   [Client events](https://elarion.wimmesberger.dev/docs/capabilities/events/client-events#per-tenant-topics).
 - **Durable jobs: a command handler that runs later and does not get lost** (`Elarion.Jobs`, `Elarion.Abstractions`,
-  `Elarion`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0221, spec 0068). `[Job("invoices.sendEmail")]` on the
+  `Elarion`, `Elarion.Generators`, `Elarion.Testing`, ADR-0221, spec 0068). `[Job("invoices.sendEmail")]` on the
   handler of a command makes the command enqueueable. `IJobs.EnqueueAsync` stores it in the application's own
   PostgreSQL or SQLite database, in the caller's transaction, so the job exists exactly when the caller's data does; a
   worker in every process runs it through the handler's whole pipeline, in the tenant and under the trace that
@@ -566,7 +578,7 @@ minor releases may include breaking changes.
   New diagnostics: `ELJOB001` to `ELJOB007`. See
   [Durable jobs](https://elarion.wimmesberger.dev/docs/capabilities/jobs).
 - **Schedules: a job that starts by the clock, once for the whole application** (`Elarion.Jobs`,
-  `Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0221, spec 0069).
+  `Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, `Elarion.Testing`, ADR-0221, spec 0069).
   `[Schedule(Cron = "0 0 8 * * *", TimeZone = "Europe/Vienna")]` or `[Schedule(Every = "15m")]` beside `[Job]` enqueues
   the job's command when its time comes. What runs is a job, with its retries, its key and its place in `IJobs`. The
   schedules are rows of the table `elarion_job_schedules`.
@@ -586,7 +598,7 @@ minor releases may include breaking changes.
   - **Tenants:** under a store per tenant a schedule runs once in each tenant's store, inside the tenant, and
     `ITenantLoop` refuses to run inside such a job.
   - **Testing:** `host.Jobs.AdvanceAsync(TimeSpan)` moves the host's `FakeTimeProvider`, starts the schedules that
-    came due and runs the due jobs. `RunDueAsync` leaves schedules alone. `Elarion.Testing.Sql` therefore brings
+    came due and runs the due jobs. `RunDueAsync` leaves schedules alone. `Elarion.Testing` therefore brings
     `Microsoft.Extensions.TimeProvider.Testing`.
   - **Retention:** the last twenty succeeded runs of a schedule are kept, whatever the retention of other jobs.
 
@@ -631,7 +643,7 @@ minor releases may include breaking changes.
   polling interval and no job. SQLite keeps polling. The seam is `ISqlHints` in `Elarion.Sql`. See
   [Waking other nodes](https://elarion.wimmesberger.dev/docs/capabilities/jobs#waking-other-nodes).
 - **Jobs across tenants: work of the whole application runs once, in no tenant** (`Elarion.Abstractions`,
-  `Elarion.Jobs`, `Elarion.Sql.Tenancy`, `Elarion.Generators`, ADR-0224, spec 0070). `[AcrossTenants]` beside `[Job]`
+  `Elarion.Jobs`, `Elarion.Sql`, `Elarion.Generators`, ADR-0224, spec 0070). `[AcrossTenants]` beside `[Job]`
   on a `[NoTransaction]` handler makes the job run once and in no tenant, whatever tenant enqueued it; anything else
   is the build error `ELTEN002`. On a host with one database the job is stored without a tenant. Under a store per
   tenant the job and its schedule are kept in the tenant catalog (migration stream `Elarion.Jobs.Catalog`, applied by
@@ -639,7 +651,7 @@ minor releases may include breaking changes.
   `ITenantLoop` works inside it. There, an enqueue of such a job inside a tenant's open unit of work throws, and
   `IJobs` and `ISchedules` answer in a tenant for that tenant's jobs and in no tenant for the jobs across tenants.
   See [Jobs across tenants](https://elarion.wimmesberger.dev/docs/capabilities/jobs#jobs-across-tenants).
-- **Jobs across tenants: hand a command out to every tenant, once** (`Elarion.Sql.Tenancy`, `Elarion.Generators`,
+- **Jobs across tenants: hand a command out to every tenant, once** (`Elarion.Sql`, `Elarion.Generators`,
   ADR-0224, spec 0070). `ITenantJobs.EnqueueInEachAsync(command)` in a job across tenants enqueues the command as an
   ordinary job in every active tenant, each with its own transaction and retries. A hand-out that runs again, in a
   later attempt, after a crash or after `RetryAsync`, gives a tenant no second job while its store keeps the first. A
@@ -673,7 +685,7 @@ minor releases may include breaking changes.
   See
   [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs).
 - **A job postponed by a busy service** (`Elarion.Jobs`, `Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
-  `Elarion.Testing.Sql`, ADR-0252, spec 0092). `AppError.RetryAfter(delay, message)` makes the job wait without using up
+  `Elarion.Testing`, ADR-0252, spec 0092). `AppError.RetryAfter(delay, message)` makes the job wait without using up
   one of its attempts. `[Job(MaxPostponed = "3d")]` limits how long a job may wait this way in all, one day by default;
   past it the job ends as failed with `job.postponed_too_long` (new diagnostic `ELJOB015` for a value that cannot be
   used). With `holdQueue: true` no node starts a job of the queue until the delay has passed; the hold ends by itself,
@@ -702,7 +714,7 @@ minor releases may include breaking changes.
   gets the stamp of its UI package below `obj/<configuration>/`. See
   [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs#the-page).
 - **One job type for several tiers: the queue chosen at enqueue, and a priority among queues**
-  (`Elarion.Abstractions`, `Elarion.Jobs`, `Elarion.Sql.Tenancy`, `Elarion.Generators`, spec 0084).
+  (`Elarion.Abstractions`, `Elarion.Jobs`, `Elarion.Sql`, `Elarion.Generators`, spec 0084).
   `[Job(…, OtherQueues = ["ocr-premium"])]` declares further queues a job may wait in, and
   `JobOptions.Queue` names one at the enqueue (`TenantJobsOptions.Queue` for a hand-out to every tenant). A queue the
   job does not declare is refused before anything is stored, and by the build where it is a constant (`ELJOB013`).
@@ -784,8 +796,7 @@ minor releases may include breaking changes.
   unchanged. The published example is now an `async` `HandleAsync` that returns an `AppError` directly and its items
   from a local iterator function. See
   [The handler contract](https://elarion.wimmesberger.dev/docs/capabilities/transports/server-streaming#the-handler-contract).
-- **Sort keys known only at run time: a sort map declares key families a request binds** (`Elarion.Paging`,
-  `Elarion.Sql`, `Elarion.Schema`, `@swimmesberger/elarion-client-generator`, ADR-0122, spec 0087).
+- **Sort keys known only at run time: a sort map declares key families a request binds** (`Elarion.Sql`, `Elarion.Schema`, `@swimmesberger/elarion-client-generator`, ADR-0122, spec 0087).
   `SortMapBuilder<T>.AddFamily("field:")` and `SqlSortMapBuilder<T>.AddFamily` declare a prefix next to the keys, with
   tiebreakers of its own; `SortMap<T>.WithFamily(prefix, resolver)` and `SqlSortMap<T>.WithFamily` return a map with a
   resolver bound for one request, which answers what a name orders by (`SortKeySelector<T>.By(selector, SortNulls.Last)`
@@ -839,7 +850,7 @@ minor releases may include breaking changes.
   document transformer of its own may now see it twice; remove its transformer, or keep it and describe its schemes.
   Rebuild an assembly with `[HttpEndpoint]` handlers: its routes now carry their handler's requirement.
 - **API tokens: an app password a script sends as a Bearer token, cut to the permissions it names**
-  (`Elarion.AppPasswords`, `Elarion.AppPasswords.AspNetCore`, `Elarion.AppPasswords.PostgreSql`, ADR-0237, spec 0081).
+  (`Elarion.AppPasswords`, `Elarion.AppPasswords.AspNetCore`, ADR-0237, spec 0081).
   `AppPasswordScope.Api(…)` names permissions and permission sets; creating one checks the names against the
   permission catalog and fails with `app_password.unknown_permission` for a name no enabled module declares.
   `AddElarionApiTokenAuthentication` adds the scheme `ElarionApiToken`, which reads `Authorization: Bearer`, accepts
@@ -853,8 +864,7 @@ minor releases may include breaking changes.
   listing, the match and the record carry `ExpiresAt`, and creating a password removes the user's expired ones first,
   so they do not count toward `MaxPerUser`. The PostgreSQL store's migration stream gains version 2: the column
   `expires_at`, and `scope` widened to 2000 characters for API scopes. Existing passwords get no expiry.
-- **Service accounts: a machine signs in as itself, not as a person** (`Elarion.AppPasswords`,
-  `Elarion.AppPasswords.PostgreSql`, `Elarion.AppPasswords.AspNetCore`, ADR-0256, spec 0094). `IServiceAccounts` creates,
+- **Service accounts: a machine signs in as itself, not as a person** (`Elarion.AppPasswords`, `Elarion.AppPasswords.AspNetCore`, ADR-0256, spec 0094). `IServiceAccounts` creates,
   changes, lists, disables, enables and deletes accounts with a name, a description and roles; an app password belongs to
   an `AppPasswordOwner`, a person or a service account. The schemes sign an account in with its id, name and roles without
   code of the host (`OnCreateServiceAccountPrincipal` replaces that), and `ICurrentUser.IsServiceAccount()` tells it from a
@@ -881,7 +891,7 @@ minor releases may include breaking changes.
   ceiling over the host's own or the default, so a host checker that grants more is cut too, and a caller with a
   ceiling is refused by an operation that requires no permission. `IPermissionGrants.SetContains` expands a set; its
   default knows no set, so another implementation admits less, never more.
-- **A sealed audit trail: a change to the audit table shows** (`Elarion.Auditing.PostgreSql`, `Elarion.Abstractions`,
+- **A sealed audit trail: a change to the audit table shows** (`Elarion.Auditing`, `Elarion.Abstractions`,
   ADR-0229, spec 0072). `AddElarionAuditSealing(seals => seals.SignWith(keyId, key))` starts a worker that gathers the
   records written since the last seal into an audit seal, every minute by default: the count and a SHA-256 digest of
   its records and the signature of the seal before it, signed with HMAC-SHA-256 and a key the host takes from its
@@ -942,8 +952,7 @@ minor releases may include breaking changes.
   0009 FR-020). With `Elarion.EntityFrameworkCore.Design`, the older of two Designer files that take their model from
   the snapshot is a warning naming the newer migration, which is added again; before, it threw only when its model was
   read.
-- **An agent session's access mode** (`Elarion.Abstractions`, `Elarion.Agents`, `Elarion.Agents.Copilot`,
-  `Elarion.Agents.PostgreSql`, ADR-0212, spec 0058). A session is read-only or read/write, and its owner chooses with
+- **An agent session's access mode** (`Elarion.Abstractions`, `Elarion.Agents`, `Elarion.Agents.Copilot`, ADR-0212, spec 0058). A session is read-only or read/write, and its owner chooses with
   `agents.sessions.setAccessMode` under the most its agent allows: `AccessMode(highest, initial)` on the agent's
   definition, read-only for both unless configured. Read-only runs the application's queries and the remote MCP tools
   that declare `readOnlyHint` or that the agent lists with `ReadOnlyMcpTools`; a command is refused when it would run,
@@ -1049,7 +1058,7 @@ minor releases may include breaking changes.
 - **MCP tools and agents under Native AOT** (`Elarion.JsonRpc`, `Elarion.Schema`, `Elarion.AspNetCore.Mcp`, the agent
   packages, ADR-0208). A tool's input schema is built from the request's JSON metadata
   (`RpcMcpInputSchema.Build(JsonTypeInfo, …)`), with the one schema builder `rpc-schema.json` uses, so
-  `Elarion.AspNetCore.Mcp`, `Elarion.Agents`, `Elarion.Agents.Copilot` and `Elarion.Agents.PostgreSql` are
+  `Elarion.AspNetCore.Mcp`, `Elarion.Agents` and `Elarion.Agents.Copilot` are
   AOT-compatible, and an application published with Native AOT lists the same tools as its JIT build. Under Native AOT
   only, a request described by a hand-written `JsonSerializerContext` does not have its initializers observed: a
   non-nullable member whose only default is an initializer is listed as required.
@@ -1087,10 +1096,10 @@ minor releases may include breaking changes.
   `ElarionAgentsSpawnedOnly=true` leaves out the in-process library (about 190 MB) when the runtime is spawned.
   The SDK needs `Microsoft.Extensions.AI.Abstractions` 11.0.1: an application that references the package and pins
   Microsoft.Extensions.AI itself pins at least that (see the package page's pinned versions).
-- **Agent sessions on PostgreSQL** (new `Elarion.Agents.PostgreSql`, ADR-0207). The durable `IAgentSessionStore` on the
+- **Agent sessions on PostgreSQL** (`Elarion.Agents`, ADR-0207). The durable `IAgentSessionStore` on the
   SQL session: sessions and their ownership record in `elarion_agent_sessions`, the runtime's session state in
   `elarion_agent_session_files`, from a migration stream of its own (`Elarion.Agents`), so a session resumes on any node.
-  A host that references the package and names a PostgreSQL database gets it in place of the file-system store. With
+  A host that names a PostgreSQL database gets it in place of the file-system store. With
   more than one node, a session's turns and the answers to its approvals must reach the same node: route by session, or
   run agents on one node.
 - **The people directory** (`Elarion.Abstractions`, `Elarion`, `Elarion.EntityFrameworkCore.Identity`, `Elarion.Testing`,
@@ -1240,7 +1249,7 @@ minor releases may include breaking changes.
   gains `parseDuration`, `formatDuration`, `parseLocalDate`, `weekStart`, `calendarMonth`, `useListSearch`, and on the
   form `setIssue` and `schema`. No new runtime dependency. See
   [Pickers](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages#pickers).
-- **`db status` compares every EF Core model with the schema snapshot** (`Elarion.Migrations`,
+- **`db status` compares every EF Core model with the schema snapshot** (`Elarion.Sql`,
   `Elarion.Migrations.EntityFrameworkCore`, ADR-0192, spec 0023, FR-026). An application that moves from EF Core to the
   SQL tier one table at a time had two descriptions of the tables not yet moved, the scripts with their snapshot and the
   EF model, and nothing compared them. The drift check now compares each registered context's design-time model with
@@ -1284,7 +1293,7 @@ minor releases may include breaking changes.
   parameter is not reported. Give the member an initializer or make it nullable to make it optional, or mark it
   `required` so a call without it is refused. See
   [Diagnostics](https://elarion.wimmesberger.dev/docs/reference/diagnostics#elrpc--operation-generation).
-- **From `EnsureCreated` to a migration stream** (`Elarion.Migrations`, `Elarion.Migrations.EntityFrameworkCore`,
+- **From `EnsureCreated` to a migration stream** (`Elarion.Sql`, `Elarion.Migrations.EntityFrameworkCore`,
   ADR-0188). An EF Core application whose schema came from `Database.EnsureCreated()` had no way onto the migration
   plan but a throwaway program. `dotnet run -- migration add create_schema --from-dbcontext AppDbContext` now writes
   the context's create script (what `Database.GenerateCreateScript()` writes) as `Migrations/V{timestamp}__create_schema.sql`
@@ -1293,7 +1302,7 @@ minor releases may include breaking changes.
   `dotnet run -- db baseline <version> [--stream <name>]` marks a database whose tables exist as being at that version
   (`BaselineAsync`), so the script never runs there. The option needs `Elarion.Migrations.EntityFrameworkCore`, which
   registers the generator through `builder.AddElarion(…)` (or `services.AddEntityFrameworkCreateScripts()`); the seam is
-  the new `IModelScriptGenerator` of `Elarion.Migrations`. The Billing sample now creates its schema from such a script
+  the new `IModelScriptGenerator` of `Elarion.Sql`. The Billing sample now creates its schema from such a script
   instead of a hosted `EnsureCreated`. See
   [From EnsureCreated to a migration stream](https://elarion.wimmesberger.dev/docs/capabilities/migrations#from-ensurecreated-to-a-migration-stream).
 - **A declared property of a record shaped by the snapshot maps by its own name** (`Elarion.Sql`, ADR-0185). In a
@@ -1367,7 +1376,7 @@ minor releases may include breaking changes.
   unknown. Run `db snapshot` again: a non-null property over a column now proven nullable fails the build
   (`ELSQL024`, `ELSQL040`), and a record from the schema gets non-null properties for the columns now proven
   non-null. See [Views](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#views).
-- **A view column's nullability is derived from the view's plan** (`Elarion.Sql.PostgreSql`, `Elarion.Migrations`,
+- **A view column's nullability is derived from the view's plan** (`Elarion.Sql.PostgreSql`, `Elarion.Sql`,
   `Elarion.Sql.Generators`, ADR-0178). `db snapshot` plans each view and materialized view with `EXPLAIN (VERBOSE,
   FORMAT JSON)` and records a column as non-null only when the plan proves it: a `NOT NULL` column of a base table or
   view outside the nullable side of an outer join, a literal, `count(*)`, a ranking function, or a `coalesce` with a
@@ -1412,8 +1421,8 @@ minor releases may include breaking changes.
   [Unique constraints as declared errors](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#unique-constraints-as-declared-errors).
 - **`InsertOrGetAsync(row)`** (`Elarion.Sql`, ADR-0173). A keyed record whose key is not generated inserts the row
   unless one with its key exists, and answers `SqlInsertOrGet<T>(Row, Inserted)` with the row as stored.
-- **Module roles in PostgreSQL** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Migrations`,
-  `Elarion.EntityFrameworkCore.UnitOfWork`, `Elarion.Testing.Sql`, ADR-0172, ADR-0248, spec 0089).
+- **Module roles in PostgreSQL** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`,
+  `Elarion.EntityFrameworkCore.UnitOfWork`, `Elarion.Testing`, ADR-0172, ADR-0248, spec 0089).
   `UsePostgreSql(…).UseModuleRoles()` (or after `UsePostgreSqlTenantStores`) gives every module with a schema a
   `NOLOGIN` role, `{login}_{schema}`, that owns its schema's objects and may only use the other modules' schemas and
   read their read surfaces, and the application a role, `{login}$app`, for its own stream and the framework's stores;
@@ -1449,7 +1458,7 @@ minor releases may include breaking changes.
   and `ReleaseConnection`, the `IMigrationSession` hooks `BeginPlanAsync`, `EnterStreamAsync`, `CompleteStreamAsync`
   and `EndPlanAsync` with `MigrationSessionPlan`, and an optional `PostgreSqlModuleRoleOptions` on the
   `PostgreSqlMigrationDatabase` constructors.
-- **Read surfaces and derived read dependencies** (`Elarion.Abstractions`, `Elarion`, `Elarion.Migrations`,
+- **Read surfaces and derived read dependencies** (`Elarion.Abstractions`, `Elarion`, `Elarion.Sql`,
   ADR-0171). A module publishes the relations of its schema other modules may read with `[ReadSurface("schema.name", …)]`
   on its `[AppModule]` class or `[assembly: ReadSurface]` in its contract assembly; every other relation of its schema
   is private. The build finds the schema-qualified names a module's SQL text names (string literals, `[SqlRecord]`
@@ -1487,8 +1496,8 @@ minor releases may include breaking changes.
   `UseModuleRoles()`, a test of Statistics runs on a host that runs as Statistics and is refused TimeTracking's private
   table, and the module projects check their statements against the host's schema snapshot. See
   `samples/TimeTracking/README.md`.
-- **Orphaned migration streams are reported, and `db drop-stream` drops one** (`Elarion.Migrations`,
-  `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`, `Elarion.Sql.Tenancy`). A history table that no stream of the plan
+- **Orphaned migration streams are reported, and `db drop-stream` drops one** (`Elarion.Sql`,
+  `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`). A history table that no stream of the plan
   keeps its history in, left by a module the application no longer composes, is listed by `db status` and
   `db migrate` as `orphaned` without failing either; its schema and data stay, so a module composed again resumes
   from its recorded history. `db drop-stream <schema> [--force]` drops it deliberately: the schema with its tables,
@@ -1498,21 +1507,21 @@ minor releases may include breaking changes.
   `IMigrationRunner.FindOrphanedStreamsAsync` and `DropStreamAsync`, and `IMigrationSession.FindHistoriesAsync` and
   `DropStreamAsync` for a provider, each a default interface member. See
   [When the composition changes](https://elarion.wimmesberger.dev/docs/capabilities/migrations#when-the-composition-changes).
-- **A test fixture for a store per tenant** (`Elarion.Testing.Sql`, `Elarion.Testing.PostgreSql`, ADR-0166, spec
+- **A test fixture for a store per tenant** (`Elarion.Testing`, `Elarion.Testing.PostgreSql`, ADR-0166, spec
   0037). `TenantStoreTestFixture` leases the tenant catalog per parallel test worker, provisions the tenants it
   declares, and keeps their stores beside the catalog: a database `{catalog}_{tenant}` on the PostgreSQL test server,
   files in the new `ElarionTestDatabase.TenantDirectory` on SQLite, dropped with the catalog. `BeginScopeAsync(tenantId,
   user)` rolls back inside one tenant and `RunInScopeAsync(tenantId, …)` commits. A reset drops and forgets the tenants
   a test provisioned, activates a declared tenant a test suspended, and empties each declared tenant's store and writes
-  its required data again. `Elarion.Testing.Sql` now depends on `Elarion.Sql.Tenancy`. See
+  its required data again. See
   [A store per tenant](https://elarion.wimmesberger.dev/docs/capabilities/testing#a-store-per-tenant).
-- **Database commands per tenant** (`Elarion.Migrations`, `Elarion.Sql.Tenancy`, ADR-0166, spec 0037). On a store per
+- **Database commands per tenant** (`Elarion.Sql`, ADR-0166, spec 0037). On a store per
   tenant, `db migrate`, `db status`, `db seed` and `db reset` take `--tenant <id>`, `--all-tenants` or `--catalog`.
   Without one, `db migrate` and `db status` act on the catalog and then every active tenant's store, each under a
   heading; `db seed` runs on scopes without a tenant; `db reset` drops every tenant store the catalog records, then
   the catalog. `db reset --tenant` rebuilds one tenant's store and `db reset --catalog` is refused. A tenant migrated
-  on its own is recorded in the catalog. **Breaking** for code written against the unreleased
-  `Elarion.Sql.Tenancy`: `ITenantStoreMigrator` gains `ListTenantsAsync`, `OpenAsync` (a `TenantStoreTarget`) and
+  on its own is recorded in the catalog. **Breaking** for code written against an earlier build of
+  `Elarion.Sql`: `ITenantStoreMigrator` gains `ListTenantsAsync`, `OpenAsync` (a `TenantStoreTarget`) and
   `DropStoresAsync`, and `ITenantStoreProvider` gains `CreateTools`. `db status` on a store per tenant now checks every
   active tenant's store as well as the catalog. See
   [Commands on a store per tenant](https://elarion.wimmesberger.dev/docs/reference/commands#on-a-store-per-tenant).
@@ -1605,7 +1614,7 @@ minor releases may include breaking changes.
   rename the operation in one of them. A duplicate inside one module stays the warning `ELRPC003`.
 - **The composition document lists each module's operations** (`Elarion`, ADR-0162): `operations`, the names of the
   module's operations on the operation wire, sorted, in format 1.
-- **Described statements on the SQL tier** (`Elarion.Sql`, `Elarion.Migrations`, `Elarion.Sql.PostgreSql`,
+- **Described statements on the SQL tier** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`,
   ADR-0159, spec 0032). On PostgreSQL, `db snapshot` now describes every fixed-text statement of the application on its
   throwaway database, without running it, and writes the parameter and result column types into
   `elarion-sql-schema.json` (a new optional `statements` list, format 1 unchanged). The build then fails on a statement
@@ -1636,7 +1645,7 @@ minor releases may include breaking changes.
   `NULLS LAST` and orders NULLs alike on PostgreSQL and SQLite; `Reversed()` gives the exact reverse of an order, and
   `SqlOrderTerm` carries `Nulls` and `Reversed()`. A nullable column still cannot be a `SqlSortMap` key. See
   [Sorting by a column a request names](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#sorting-by-a-column-a-request-names).
-- **A store per tenant on the SQL tier: `Elarion.Sql.Tenancy`** (ADR-0160, spec 0033). Each tenant's data lives in a
+- **A store per tenant on the SQL tier** (`Elarion.Sql`, ADR-0160, spec 0033). Each tenant's data lives in a
   database (PostgreSQL) or a file (SQLite) of its own inside one instance: register
   `AddElarionPostgreSqlTenantStores(catalogConnectionString)` or
   `AddElarionSqliteTenantStores(catalogConnectionString, directory)` instead of `AddElarionPostgreSql`/`AddElarionSqlite`.
@@ -1659,22 +1668,22 @@ minor releases may include breaking changes.
   catalog. A `null` connection string still builds the host for the schema export; the start refuses a missing
   catalog connection string, a missing SQLite directory and a missing migration plan (`AddElarionMigrations`). See
   [Register it](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#1-register-it).
-- **The framework's background work under a store per tenant** (`Elarion.Abstractions`, `Elarion.Sql.Tenancy`,
-  `Elarion.Messaging.Outbox`, `Elarion.Idempotency.PostgreSql`, `Elarion.Auditing.PostgreSql`, `Elarion.Blobs`,
+- **The framework's background work under a store per tenant** (`Elarion.Abstractions`, `Elarion.Sql`,
+  `Elarion.Messaging.Outbox`, `Elarion.Sql.PostgreSql`, `Elarion.Auditing`, `Elarion.Blobs`,
   `Elarion.Settings.DataProtection`, ADR-0164, spec 0033). The outbox's delivery and retention purge, the idempotency
   keys' purge, the audit retention, the blob and staged-upload garbage collectors and the settings' start-time
   re-protection now run in every tenant store the node serves, four at a time
   (`TenantStoreOptions.BackgroundConcurrency`), in scopes inside the tenant: the outbox delivers each tenant's messages
   and its consumers write to that tenant's store. Before, each was refused without a tenant, and the outbox logged
   "Outbox delivery cycle failed" on every poll. A tenant whose work fails is logged with its id and the others go on.
-  The workers reach the stores through the new loop across stores, `IStoreLoop`, which `Elarion.Sql.Tenancy` registers;
+  The workers reach the stores through the new loop across stores, `IStoreLoop`, which `Elarion.Sql` registers;
   a host with one database registers none and its workers run as before. `TenantRunResult` moves to
   `Elarion.Abstractions.MultiTenancy`. See
   [The framework's own background work](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#the-frameworks-own-background-work).
 - **The catalog session** (`Elarion.Sql`, ADR-0160): `ISqlCatalogSession` and `ISqlCatalogDatabase`, the session and
   handle on the database that belongs to no tenant, a type of their own beside `ISqlSession`. On a host with one
   database the catalog session is the scope's session; `AddElarionSqlCatalogDatabase(factory)` keeps it apart.
-- **Two sets of migration steps** (`Elarion.Migrations`, ADR-0160): `MigrationStream.Store` puts a stream in the
+- **Two sets of migration steps** (`Elarion.Sql`, ADR-0160): `MigrationStream.Store` puts a stream in the
   catalog's set (`MigrationStore.Catalog`) or the tenant's (the default); `MigrationRunnerFactory` builds a runner of one
   set over any database, `MigrationPosition` says where a store stands, and `MigrationStreamInfo.Store` reports the set.
 - **Pagination on the SQL session** (`Elarion.Sql`, ADR-0158, spec 0031). `db.QueryOffsetPageAsync<T>(sql, request,
@@ -1687,9 +1696,9 @@ minor releases may include breaking changes.
   `Record.SortBy.Column` for every non-nullable column of a type a cursor carries; it shares `Validate`, the sort
   grammar and the schema export (`sortKeys`, `maxSortLevels`, `ELRPC012`) with `SortMap<T>`. See
   [Pages](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#pages).
-- **`SortKeySet` and `PageSize`** (`Elarion.Paging`): the sort grammar, the cap and `Validate` shared by `SortMap<T>`
+- **`SortKeySet` and `PageSize`** (`Elarion.Sql`): the sort grammar, the cap and `Validate` shared by `SortMap<T>`
   and `SqlSortMap<T>`, and the page-size rule (`DefaultMax` 100, `Fallback` 20) of both tiers.
-- **Test support for applications on the SQL session: `Elarion.Testing.Sql` and `Elarion.Testing.PostgreSql`**
+- **Test support for applications on the SQL session: `Elarion.Testing` and `Elarion.Testing.PostgreSql`**
   (ADR-0154, spec 0027). Subclass `ElarionTestFixture` once per application and start the real host in
   `StartHostAsync` with the database it hands you; it leases a migrated database per parallel test worker from a pool
   (a PostgreSQL container through `PostgreSqlTestServer`, any image, or a named server; SQLite files through
@@ -1699,7 +1708,7 @@ minor releases may include breaking changes.
   scope after such a test resets first. `Statements.Repeated()` lists a statement run many times on one session, a
   query per row. Without a container runtime the fixture records `UnavailableReason` and the tests skip. See
   [Testing](https://elarion.wimmesberger.dev/docs/capabilities/testing).
-- **Required data as a step of the migration plan, and seed data** (`Elarion.Migrations`, ADR-0154, spec 0027). An
+- **Required data as a step of the migration plan, and seed data** (`Elarion.Sql`, ADR-0154, spec 0027). An
   `IRequiredData` (`AddRequiredData<T>()`) is a repeatable step of kind `data` that runs under the plan's lock after
   the versioned steps and again when its `Revision` changes, beside repeatable scripts. An `ISeedData`
   (`AddSeedData<T>()`) holds development data: `dotnet run -- db seed` loads it into a migrated database, and
@@ -1797,7 +1806,7 @@ minor releases may include breaking changes.
   `DecisionDialog`, `PreviewDialog`, `ErrorState`. The application sets the token values and keeps its shell
   layout. The Billing sample's web app runs on them and no longer carries copied shadcn/ui components. See
   [UI packages](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages).
-- **Database commands in the application** (`Elarion.Migrations`, ADR-0150, spec 0023). A host that calls
+- **Database commands in the application** (`Elarion.Sql`, ADR-0150, spec 0023). A host that calls
   `if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;` before `Build()` answers
   `dotnet run -- db migrate`, `db status` (exit code 1 when a step is pending or invalid, the schema snapshot is
   stale, or the database differs from it), `db snapshot`, `db dump` (a baseline script of one stream, through
@@ -1806,7 +1815,7 @@ minor releases may include breaking changes.
   starts no hosted service. `AddElarionPostgreSql` and `AddElarionSqlite` register the provider's
   `IMigrationDatabaseTools`; `IMigrationRunner.DescribePlan()` lists the streams and steps of the plan. See
   [Commands](https://elarion.wimmesberger.dev/docs/reference/commands).
-- **The schema snapshot, `elarion-sql-schema.json`** (`Elarion.Migrations`, ADR-0150, spec 0023). `db snapshot`
+- **The schema snapshot, `elarion-sql-schema.json`** (`Elarion.Sql`, ADR-0150, spec 0023). `db snapshot`
   runs the whole plan, code steps, EF Core steps and every stream included, on a throwaway database and writes every
   table and view with its columns, keys, comments and allowed values, PostgreSQL enum types, and the steps it was
   written from, sorted, for review. `SchemaDrift.CheckAsync(services, snapshot)` compares a live database with it.
@@ -1856,7 +1865,7 @@ minor releases may include breaking changes.
 - **`ELSQL013`–`ELSQL015`** (`Elarion.Sql`, Error): an invalid key property, a misplaced `[SqlVersion]`, and a
   version type that can neither be incremented nor is generated. `ELSQL011` also reserves `ByKey` and `Set`.
 - **`uint` columns** (`Elarion.Sql`): mapped, and bound as `xid` under `[UseElarionSql(Provider = SqlProvider.Npgsql)]`.
-- **Baseline scripts: `B{version}__{description}.sql`** (`Elarion.Migrations`, ADR-0139, spec 0012). A migration
+- **Baseline scripts: `B{version}__{description}.sql`** (`Elarion.Sql`, ADR-0139, spec 0012). A migration
   script that holds the schema after the step of its version runs only on a database whose history is empty, and
   every versioned step at or below its version is then skipped; a database with history never runs it. A new
   database no longer replays the whole history, old steps may be deleted, and an application leaves EF Core's
@@ -1926,7 +1935,7 @@ minor releases may include breaking changes.
 - **The host refuses to start an inconsistent module composition** (`Elarion`, `ModuleSwitches.EnsureStartable`).
   `AddElarion` first fails, naming every module involved, when configuration switches off a module the host did not
   name switchable, or a module an enabled module depends on.
-- **Migration streams: a module that owns a schema migrates on its own** (`Elarion.Migrations`, ADR-0143, spec 0016).
+- **Migration streams: a module that owns a schema migrates on its own** (`Elarion.Sql`, ADR-0143, spec 0016).
   `[AppModule("TimeTracking", Schema = "time_tracking")]` gives the module a migration stream: its own version
   sequence and its own history, `time_tracking.elarion_schema_history` on PostgreSQL (the schema is created when
   missing) and `time_tracking_elarion_schema_history` on SQLite, on the application's one connection under the
@@ -1951,7 +1960,7 @@ minor releases may include breaking changes.
   (`Elarion.Abstractions`, `Elarion.Sql`), with default implementations: the seams a repeated run needs. A scope says
   whether it began the transaction or joined one; only the owner runs a transaction again. `ResetAsync` discards what
   a failed run left in the scope; the EF Core participant clears the change tracker of its context.
-- **`Elarion.Idempotency.PostgreSql`** (ADR-0145, spec 0018): the durable idempotency store with the event inbox
+- **Idempotency on the SQL session** (`Elarion.Sql.PostgreSql`, ADR-0145, spec 0018): the durable idempotency store with the event inbox
   (`AddElarionPostgreSqlIdempotency()`), written once against the SQL session, so it works in an EF Core host and in an
   EF-free NativeAOT host alike. See [Idempotency](https://elarion.wimmesberger.dev/docs/concepts/idempotency).
 - **The framework's stores bring migration streams of their own** (ADR-0145): `Elarion.Outbox`
@@ -1960,8 +1969,8 @@ minor releases may include breaking changes.
   by the host's migration plan. Version 1 of each creates its tables only where they are missing, and refuses a
   database other than PostgreSQL with a message that names the store. See
   [Migrations](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-migration-streams).
-- **`Elarion.AppPasswords.PostgreSql`** (ADR-0145, spec 0018): the durable app-password store,
-  `AddElarionPostgreSqlAppPasswords(configuration, configure)`, written once against the SQL session, so it works in an
+- **App passwords on the SQL session** (`Elarion.AppPasswords`, ADR-0145, spec 0018): the durable app-password store,
+  `AddElarionPostgreSqlAppPasswords(configure)`, written once against the SQL session, so it works in an
   EF Core host and an EF-free host alike. Each call runs on a session of its own, outside the request's unit of work.
   Its table is version 1 of the stream `Elarion.AppPasswords` (`elarion_app_passwords_schema_history`). See
   [App passwords](https://elarion.wimmesberger.dev/docs/capabilities/app-passwords).
@@ -1970,13 +1979,13 @@ minor releases may include breaking changes.
   host and an EF-free host alike. Each call runs on a session of its own, outside the request's unit of work. Their
   tables are version 1 of the stream `Elarion.Devices` (`elarion_devices_schema_history`). See
   [Device identity](https://elarion.wimmesberger.dev/docs/capabilities/devices).
-- **`Elarion.Authorization.PostgreSql`** (ADR-0145, spec 0018): the resource-grants store and the grants-backed
+- **Shares on the SQL session** (`Elarion.Sql.PostgreSql`, ADR-0145, spec 0018): the resource-grants store and the grants-backed
   `[RequireResource]` point check, `AddElarionPostgreSqlResourceGrants()`, written once against the SQL session, so
   they work in an EF Core host and an EF-free host alike. A grant joins the unit of work's transaction; the point check
   is one `EXISTS` on the request's session. The table is version 1 of the stream `Elarion.ResourceGrants`
   (`elarion_resource_grants_schema_history`). See
   [Resource authorization](https://elarion.wimmesberger.dev/docs/concepts/resource-authorization#sharing-with-users-and-roles).
-- **`Elarion.WebDav.PostgreSql`** (ADR-0145, spec 0018): the published-collection store of CalDAV and CardDAV
+- **Published calendars and address books on the SQL session** (`Elarion.WebDav`, ADR-0145, spec 0018): the published-collection store of CalDAV and CardDAV
   (`AddElarionPostgreSqlWebDav()`), written once against the SQL session, so a publish joins the handler's unit of
   work in an EF Core host and in an EF-free NativeAOT host alike. Its tables come from the migration stream
   `Elarion.WebDav` (`elarion_webdav_schema_history`), which creates them only where they are missing and refuses a
@@ -1988,19 +1997,19 @@ minor releases may include breaking changes.
   EF Core mapping produced by default; version 1 of each creates the tables only where they are missing and refuses a
   database other than PostgreSQL by name. See
   [Blob storage](https://elarion.wimmesberger.dev/docs/capabilities/blob-storage#postgresql-setup).
-- **`Elarion.Settings.Sql`** (ADR-0145, spec 0018): the durable settings store (`AddElarionSqlSettings()`), written
+- **Settings on the SQL session** (`Elarion.Settings`, ADR-0145, spec 0018): the durable settings store (`AddElarionSqlSettings()`), written
   once against the SQL session on PostgreSQL and SQLite, so it works in an EF Core host and in an EF-free host alike.
   Its migration stream `Elarion.Settings` (`elarion_settings_schema_history`) creates `elarion_settings` where it is
   missing. A write inside the unit of work commits with the handler's writes; its in-process change notification
   follows the session's transaction (announced after commit, dropped on rollback and on a rollback to a savepoint
   taken before the write). `ISqlSettingsChangeNotifier` is the seam a backend-aware change source replaces. See
   [Settings](https://elarion.wimmesberger.dev/docs/concepts/settings#the-database-store).
-- **`Elarion.WebPush.Sql`** (ADR-0145, spec 0018): the durable Web Push stores (`AddElarionSqlWebPush()`) for push
+- **Web Push on the SQL session** (`Elarion.WebPush`, ADR-0145, spec 0018): the durable Web Push stores (`AddElarionSqlWebPush()`) for push
   subscriptions and the VAPID key pair, written once against the SQL session on PostgreSQL and SQLite, so they work in
   an EF Core host and in an EF-free host alike. Its migration stream `Elarion.WebPush`
   (`elarion_webpush_schema_history`) creates `elarion_push_subscriptions` and `elarion_vapid_keys` where they are
   missing. See [Web Push](https://elarion.wimmesberger.dev/docs/capabilities/web-push#wiring).
-- **`Elarion.Auditing.PostgreSql`** (ADR-0045, ADR-0145, spec 0018): the durable audit trail
+- **The audit trail on the SQL session** (`Elarion.Auditing`, new; ADR-0045, ADR-0145, spec 0018): the durable audit trail
   (`AddElarionPostgreSqlAuditing()`), written once against the SQL session, so an `[Auditable]` handler's success
   record commits with its business writes whether the handler wrote through an EF Core context enlisted in the session
   or through the session itself, and an EF-free host gets the same trail. Denial and failure records are written on a
@@ -2026,6 +2035,65 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **Fewer packages: one per feature, its store included** (spec 0154, ADR-0305) **[BREAKING]**. 21 packages went into the one they serve, and two
+  have a new name. Namespaces, types, registration methods, migration streams, tables and configuration keys stay as they are, so code
+  compiles once the references are replaced, and an existing database has nothing to migrate.
+
+  | Remove the reference to | Reference instead |
+  |---|---|
+  | `Elarion.Paging`, `Elarion.Migrations`, `Elarion.Sql.Tenancy` | `Elarion.Sql` |
+  | `Elarion.Idempotency.PostgreSql`, `Elarion.Authorization.PostgreSql`, `Elarion.Coordination.PostgreSql` | `Elarion.Sql.PostgreSql` |
+  | `Elarion.Settings.Sql`, `Elarion.Settings.Configuration` | `Elarion.Settings` |
+  | `Elarion.AppPasswords.PostgreSql` | `Elarion.AppPasswords` |
+  | `Elarion.WebDav.PostgreSql`, `Elarion.CalDav`, `Elarion.CardDav` | `Elarion.WebDav` |
+  | `Elarion.WebPush.Sql` | `Elarion.WebPush` |
+  | `Elarion.Agents.PostgreSql` | `Elarion.Agents` |
+  | `Elarion.DataProtection.PostgreSql` | `Elarion.DataProtection` |
+  | `Elarion.Connections.PostgreSql`, `Elarion.Connections.Tcp` | `Elarion.Connections` |
+  | `Elarion.Blobs.Tus` | `Elarion.Blobs.AspNetCore` |
+  | `Elarion.Testing.Sql`, `Elarion.Connections.Simulation` | `Elarion.Testing` |
+  | `Elarion.Connections.AspNetCore.Simulation` | `Elarion.Testing.AspNetCore` |
+  | `Elarion.Auditing.PostgreSql` (new name) | `Elarion.Auditing` |
+  | `Elarion.Identity.PostgreSql` (new name) | `Elarion.Identity` |
+
+  Remove an old reference also where the new package is there already: the old one stays on nuget.org at its last version and brings
+  the same types a second time. `Elarion.AppPasswords` and `Elarion.WebDav` now bring `Npgsql`. See [Packages](https://elarion.wimmesberger.dev/docs/reference/packages).
+- **A store is registered because it is used, not because its package is referenced** (spec 0155, ADR-0306) **[BREAKING]**. An attribute
+  (`[Idempotent]`, `[Auditable]`, `[Job]`, `[Queue]`, a declared setting, a filter with `Shared = true`) or a constructor parameter
+  (`IJobs`, `IQueue<T>`, `ISettingsManager`, `IAppPasswords`, `IDevices`, …) on a type of a composed module, a kernel service or a class
+  of the host's project registers the store with its tables and its worker. What to do:
+  - **Declare what the build does not see.** A host that uses jobs, queues, journals, workflows, durable objects, client commands or the
+    integration event bus only in a minimal API, a middleware, through `GetRequiredService` or in a library's class it registers by hand adds
+    `elarion.DeclareUse(ElarionCapability.Jobs)` to `builder.AddElarion(…)`. Without it the container says that the service is not registered.
+  - **Remove calls that are no longer needed:** `AddElarionSettings()`, `AddElarionSqlSettings()`, `AddElarionPostgreSqlAppPasswords(…)`,
+    `AddElarionPostgreSqlResourceGrants()`, `AddElarionPostgreSqlDevices()` and `AddElarionDeviceUpdates()`, unless they set options. They still
+    work, and a host without `AddElarion` keeps them.
+  - **Tables that nothing uses any more stay in the database** with their history, and nothing reads them. Drop them when you like.
+  - **A few tables are new.** A host on PostgreSQL with a handler that consumes integration events has `elarion_idempotency_keys`, also on the durable
+    bus, which leaves it empty; and a module that is switched off has its tables. An application with a schema snapshot writes it anew with `db snapshot`.
+  - A host that publishes integration events and has no bus is refused at start, where it failed at the first publish, and so is one that injects
+    another contract whose package is missing, unless it registers the contract itself. A module that is switched off refuses no host.
+  - **Rebuild a module that ships as a package.** One built before records no constructor parameter, so a store it only injects is not
+    registered. Until it is rebuilt, the host states the use with `DeclareUse`.
+  - A store of your own, or a single service such as `IDeviceCredentials` or `IResourceAuthorizer`, is registered **before** `AddElarion` to stay.
+- **Stores read their section of the configuration themselves** (spec 0155) **[BREAKING]**. These methods lose their `configuration` parameter
+  and take only `Action<TOptions>`: `AddElarionQueues`, `AddElarionJournals`, `AddElarionJobs`, `AddElarionWorkflows`,
+  `AddElarionAppPasswords`, `AddElarionPostgreSqlAppPasswords`, `AddElarionWebDav`, `AddElarionPostgreSqlWebDav`, `AddElarionCalDav` and
+  `AddElarionCardDav`; `AddElarionDurableObjects` and `AddElarionDurableEvents` take nothing. Delete the argument
+  (`builder.Configuration`, or `builder.Configuration.GetSection("WebDav")`). The sections are `AppPasswords`, `WebDav`, `CalDav` and `CardDav`,
+  and those of `Elarion:` as before; a host that bound another section renames it. The configuration wins over code, and it no longer matters
+  which call comes first, or whether it stands before `AddElarion` or after it. That holds for `AddElarionPostgreSqlIdempotency` and
+  `AddElarionPostgreSqlAuditing` too, whose options were ignored after `AddElarion`.
+- **A calendar or address-book source brings its store** (`Elarion.WebDav`, spec 0155). `AddElarionPostgreSqlWebDav()` is needed only to set options in
+  code. An application with live sources alone has no store and no table.
+- **The master key moves the key ring into the database, not the reference** (`Elarion.DataProtection`, spec 0100, ADR-0306) **[BREAKING]** for a host on a
+  build of `main`. The package that protects columns now also holds the store of the key ring. A host that references it, sets no master key and keeps
+  its key ring with `PersistKeysTo…` starts and keeps it there; it is refused only when the database already holds a key ring. On SQLite
+  a host is refused outside Development only when it sets a master key.
+- **Smaller breaks of the two changes above.** `MigrationOptions.HistoryTableName` refuses a name that is no plain identifier where it is set, not when
+  the plan runs. `IJobContext`, `IDeviceLinks` and `IElarionBuilder` have new members, for an implementation of your own.
+  `ElarionHostRequirement.Service` is the name of the service as a `string` instead of its `Type`; write `requirement.Service` for
+  `requirement.Service.Name`. `AddElarionDeviceUpdates()` without a public key no longer throws; the host is refused at start.
 - **A tenant entered inside the system scope is that tenant's work** (`Elarion`, `Elarion.Abstractions`, ADR-0294) **[BREAKING]**.
   `ITenantContext.Scope(id)` inside `SystemScope()` used to change nothing: queries, a bulk delete of EF Core included, still
   spanned every tenant, and events and jobs belonged to none. Now the scope entered last is in force until its handle is
@@ -2061,7 +2129,7 @@ minor releases may include breaking changes.
   - **Attempts:** a postponed start does not count in `JobInfo.Attempts` and `IJobContext.Attempt`, and
     `IJobContext.Attempt` starts at 1 again after an operator's retry.
 - **Integration events are kept in a journal and delivered to each consumer on its own** (`Elarion.Messaging.Journals`,
-  new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Messaging.InMemory`, `Elarion.Testing.Sql`, spec 0127,
+  new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Messaging.InMemory`, `Elarion.Testing`, spec 0127,
   ADR-0275) **[BREAKING]**. A host that references the package and has a SQL database has a durable `IIntegrationEventBus`
   without registering one. A publish appends one entry in the caller's transaction, whoever listens; each `[ConsumeEvent]`
   consumer reads it from a position of its own and gets it as a message of the queue `events`. No publisher and no consumer
@@ -2193,8 +2261,8 @@ minor releases may include breaking changes.
   every device again. A stored key that does not open makes `HmacChallengeVerifier.VerifyAsync` throw
   `ColumnProtectionException`. See [How device keys rest](docs/capabilities/devices.mdx).
 - **Who calls is decided by what code resolves** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
-  `Elarion.AspNetCore`, `Elarion.WebPush.AspNetCore`, `Elarion.WebDav`, `Elarion.Testing`, `Elarion.Testing.Sql`,
-  `Elarion.Jobs`, `Elarion.Workflows`, `Elarion.DurableObjects`, `Elarion.Sql.Tenancy`, spec 0088, ADR-0246, ADR-0247)
+  `Elarion.AspNetCore`, `Elarion.WebPush.AspNetCore`, `Elarion.WebDav`, `Elarion.Testing`,
+  `Elarion.Jobs`, `Elarion.Workflows`, `Elarion.DurableObjects`, `Elarion.Sql`, spec 0088, ADR-0246, ADR-0247)
   **[BREAKING]** for code written against the unreleased application call of spec 0086. A transport resolves an
   operation's way in (`IOperation<,>`, `IStreamOperation<,>`, see Added), which checks who may call; the application
   resolves the handler (`IHandler<,>`, `IStreamHandler<,>`, `IHandlerSender`), whose pipeline evaluates only resource
@@ -2264,7 +2332,7 @@ minor releases may include breaking changes.
     returned, where it counted on from the consumer's depth, and a cycle that creates a new scope at every step is not
     bounded by the limit.
 - **Module roles no longer switch the role per statement** (`Elarion.Abstractions`, `Elarion`, `Elarion.AspNetCore`,
-  `Elarion.Generators`, `Elarion.Connections`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Sql.Tenancy`,
+  `Elarion.Generators`, `Elarion.Connections`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`,
   `Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0248, spec 0089) **[BREAKING]** for code written against the unreleased
   module boundaries of ADR-0172. The SQL session, the one-shot sessions and transactions and an EF Core context no
   longer switch the connection's role to the module whose code runs (`SET LOCAL ROLE`, `SET ROLE`, `RESET ROLE`), and
@@ -2290,7 +2358,7 @@ minor releases may include breaking changes.
   | `ELSG021`, a module contract its forwarder could not implement | nothing; remove its suppressions |
 - **A handler is code; an operation is the way in** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
   `Elarion.Grpc`, `Elarion.AspNetCore`, `Elarion.Actors`, `Elarion.WebDav`, `Elarion.WebPush.AspNetCore`,
-  `Elarion.Testing.Sql`, ADR-0245, spec 0086) **[BREAKING]**. `[Operation]`, the new name of `[Handler]`, is the one
+  `Elarion.Testing`, ADR-0245, spec 0086) **[BREAKING]**. `[Operation]`, the new name of `[Handler]`, is the one
   declaration that lets a caller reach a handler: on the operation wire, MCP, connections and agents, under a route with
   `[HttpEndpoint]`, through the host's mapping of a stream, and by type through gRPC, a custom transport or an endpoint
   of the host. Only an operation has a permission. A handler without it (a job's, an event consumer, a step a job sends)
@@ -2430,7 +2498,7 @@ minor releases may include breaking changes.
 - **The build describes a job's saved state** (`Elarion.Generators`): the type of every `IJobContext.SaveAsync<T>` and
   `LoadAsync<T>` in a module joins the module's JSON metadata, so no `JsonSerializerContext` is written for it. A `T`
   that is a type parameter is `ELJOB014`; a shape the generator leaves to a context is `ELRPC016` at the call.
-- **`host.Jobs.RunDueAsync()` runs due jobs in the order the claim takes them** (`Elarion`, `Elarion.Testing.Sql`):
+- **`host.Jobs.RunDueAsync()` runs due jobs in the order the claim takes them** (`Elarion`, `Elarion.Testing`):
   the queue of the highest priority first, then the due time, so a test of priority needs no real worker.
 - **A cron time that a clock change skips now runs at the end of the gap** (`Elarion.Abstractions`, spec 0069
   FR-011). `CronExpression.GetNextOccurrence` used to drop a local time that does not exist on the night the clock goes
@@ -2477,14 +2545,13 @@ minor releases may include breaking changes.
   rows and drops `staged_uploads.data`; that stream now runs after `Elarion.Blobs`. This change leaves the interfaces as
   they are. SQL of your own that reads `blob_contents` must read the rows of a blob in `byte_offset` order.
   See [Content I/O](https://elarion.wimmesberger.dev/docs/capabilities/blob-storage#content-io).
-- **BREAKING: an app password has an owner that is a person or a service account** (`Elarion.AppPasswords`,
-  `Elarion.AppPasswords.PostgreSql`, `Elarion.AppPasswords.AspNetCore`, ADR-0256, spec 0094). Calls of `IAppPasswords` with
+- **BREAKING: an app password has an owner that is a person or a service account** (`Elarion.AppPasswords`, `Elarion.AppPasswords.AspNetCore`, ADR-0256, spec 0094). Calls of `IAppPasswords` with
   a user id and rows copied into `elarion_app_passwords` keep working. What changes: an implementation of
   `IAppPasswords` or `IAppPasswordStore` implements the members with `AppPasswordOwner`, `ReplaceAsync`, `FindAsync`,
   `ListAllAsync` and those for a holder (`RemoveHeldAsync` in a store, which also counts app passwords with a holder apart),
   and `AddAsync` instead of `TryAddAsync`; `AppPasswordCredentialContext.RequiredKind` is
   `Accepts(scope)`, because a scheme no longer accepts one kind; the contexts' `Options` is `AppPasswordSchemeOptions`, the
-  base of both schemes' options; `AppPasswordScopeKind.Other` is `Application`. `Elarion.AppPasswords.PostgreSql` now
+  base of both schemes' options; `AppPasswordScopeKind.Other` is `Application`. `Elarion.AppPasswords` now
   references `Npgsql`, and `Elarion.AppPasswords.AspNetCore` references `Elarion`. Run the migration plan before the new
   version serves requests, as for every store.
 - **BREAKING: the bulk verbs are one package with nothing to register, and the upsert is a verb of its own**
@@ -2630,7 +2697,7 @@ minor releases may include breaking changes.
   - An `AppError` that is exactly what a declared error is described as (the error as `Data`, with its code, kind and
     message) is that case when it enters a result with declared errors, also when the handler returns it itself. An
     error whose kind or message was changed stays an `AppError`.
-- **Upload `Location` headers and the cross-origin protection follow the public base URL** (`Elarion.Blobs.Tus`,
+- **Upload `Location` headers and the cross-origin protection follow the public base URL** (`Elarion.Blobs.AspNetCore`,
   `Elarion.AspNetCore`, spec 0054). The tus endpoints start their `Location` header with `IPublicBaseUrl` when the host
   knows one, and build it from the request as before when it does not. The cross-origin protection treats the public
   base URL's origin as the request's own, so a host behind a proxy without forwarded headers that sets `PublicBaseUrl`
@@ -2789,7 +2856,7 @@ minor releases may include breaking changes.
 - **BREAKING (binary): `PostgreSqlMigrationDatabase`'s constructors take a trailing optional
   `PostgreSqlModuleRoleOptions? moduleRoles`** (`Elarion.Sql.PostgreSql`, ADR-0172). Source that calls them compiles
   unchanged; an assembly compiled against the previous signature must be rebuilt.
-- **A database ahead of the migration plan is refused** (`Elarion.Migrations`). A stream whose history records a
+- **A database ahead of the migration plan is refused** (`Elarion.Sql`). A stream whose history records a
   version above every version its plan knows (its versioned steps and baseline scripts) was migrated by a newer
   release; `ValidateAsync` now reports it and `MigrateAsync` refuses it before any step runs, naming the stream, the
   newest recorded version and step, and the newest version the plan knows. Before, the older plan ran on it. Recorded
@@ -2828,9 +2895,8 @@ minor releases may include breaking changes.
   script: `npm rm @swimmesberger/elarion-jsonrpc-client-generator && npm i -D @swimmesberger/elarion-client-generator`,
   `elarion-client-generator --schema … --out …`. The generated files are unchanged apart from their header.
 - **BREAKING: `RunElarionCommandAsync` moved to Elarion core** (ADR-0163). The application command line is an entry of
-  `Elarion` in the `Microsoft.Extensions.Hosting` namespace, and `Elarion.Migrations` adds the database commands to it
-  as an `IElarionCommand` when the host calls `AddElarionMigrations`; `Elarion.Migrations` now references
-  `Elarion.Abstractions`. A host on the Web or Worker SDK gets the namespace through its implicit usings and changes
+  `Elarion` in the `Microsoft.Extensions.Hosting` namespace, and `Elarion.Sql` adds the database commands to it
+  as an `IElarionCommand` when the host calls `AddElarionMigrations`. A host on the Web or Worker SDK gets the namespace through its implicit usings and changes
   nothing; any other host adds `using Microsoft.Extensions.Hosting;`, and a `using Elarion.Migrations;` kept only for
   this call can go.
 - **BREAKING: the generated TypeScript client calls the operation wire** (`@swimmesberger/elarion-jsonrpc-client-generator`,
@@ -2860,10 +2926,10 @@ minor releases may include breaking changes.
 - **The scheduler claims, role leases, app passwords and device identity live in the catalog** (ADR-0160): their
   streams are the catalog's set, and they open their sessions on `ISqlCatalogDatabase`. On a host with one database
   that is the same database as before; nothing changes there.
-- **BREAKING: `Elarion.Paging` no longer depends on EF Core, and the `IQueryable` paging helpers move to
+- **BREAKING: `Elarion.Paging`, now in `Elarion.Sql`, no longer depends on EF Core, and the `IQueryable` paging helpers move to
   `Elarion.EntityFrameworkCore`** (ADR-0158). `ToKeysetPageAsync`, `ToOffsetPageAsync` and
   `QueryablePagingExtensions.DefaultMaxSize` keep their namespace (`Elarion.Paging`); a project that used them through
-  `Elarion.Paging` alone references `Elarion.EntityFrameworkCore`. `Elarion.Paging` is now AOT-compatible.
+  the package `Elarion.Paging` alone references `Elarion.EntityFrameworkCore`.
 - **BREAKING: `SortBy` is a reserved member name of a `[SqlRecord]`** (`Elarion.Sql`, `ELSQL011`), for the generated
   sortable columns. Rename a member called `SortBy`; a column can keep its SQL name with `[SqlColumn("sort_by")]`.
 - **BREAKING: the caller who built a data source owns it** (`Elarion.Sql.PostgreSql`, ADR-0154).
@@ -2871,7 +2937,7 @@ minor releases may include breaking changes.
   is disposed, so one source can serve several hosts. A host that relied on the container to dispose it disposes it
   itself after the host stops. The connection-string overload is unchanged: the container disposes the source it
   built.
-- **A custom `IMigrationDatabaseTools` implements `EmptyTablesAsync`** (`Elarion.Migrations`). A provider outside the
+- **A custom `IMigrationDatabaseTools` implements `EmptyTablesAsync`** (`Elarion.Sql`). A provider outside the
   repository adds the member; a custom `IMigrationRunner` may implement `RunRepeatableStepsAsync`, whose default
   throws `NotSupportedException`.
 - **BREAKING: `RowLockMode` moves to `Elarion.Abstractions.Coordination`, and the mode of a row lock is always
@@ -2889,8 +2955,8 @@ minor releases may include breaking changes.
   dispatcher that JSON-RPC, MCP and the session operation share, registers the kernel services of the host and of every
   referenced Elarion assembly, and calls the default of every package the host references: a package that registers
   something publishes an `IElarionPackageDefaults`, so referencing `Elarion.Validation`, `Elarion.Caching`
-  (`.PostgreSql`), `Elarion.Resilience`, `Elarion.Messaging.Outbox`, `Elarion.Idempotency.PostgreSql`,
-  `Elarion.Auditing.PostgreSql`, `Elarion.Actors.PostgreSql`, `Elarion.AspNetCore`, `Elarion.AspNetCore.Mcp` or
+  (`.PostgreSql`), `Elarion.Resilience`, `Elarion.Messaging.Outbox`, `Elarion.Sql.PostgreSql`,
+  `Elarion.Auditing`, `Elarion.Actors.PostgreSql`, `Elarion.AspNetCore`, `Elarion.AspNetCore.Mcp` or
   `Elarion.AspNetCore.OpenApi` is the registration, where it matters only when a composed module uses the capability
   or the host names PostgreSQL. The host names its database (`UsePostgreSql`, `UseSqlite`, or `UseInMemory()` for the
   in-memory stand-ins, which nothing registers as a side effect any more) and, where it wants, the claims of the
@@ -2957,7 +3023,7 @@ minor releases may include breaking changes.
   outbox's bus, dispatcher and delivery worker are internal now. The outbox keeps its table on PostgreSQL (the EF
   store's SQLite support never worked: SQLite cannot order or compare its timestamps), and its claim takes
   `FOR UPDATE SKIP LOCKED`, so concurrent workers take disjoint batches without waiting.
-- **BREAKING: the role leases are written once against the SQL session** (`Elarion.Coordination.PostgreSql`,
+- **BREAKING: the role leases are written once against the SQL session** (`Elarion.Sql.PostgreSql`,
   ADR-0145, spec 0018). A lease acquires, renews and releases on a session of its own instead of the application's
   `DbContext`, so an EF-free host elects role holders too, and `elarion_role_leases` comes from the migration stream
   `Elarion.Coordination` (`elarion_coordination_schema_history`), whose first step creates it only where it is
@@ -2987,7 +3053,7 @@ minor releases may include breaking changes.
   `UseElarionDeviceIdentity()`, `AddElarionDeviceIdentityEntityFrameworkCore<TDbContext>()`,
   `EfCoreDeviceKeyStore<TDbContext>`, `EfCoreDevicePairingCodeStore<TDbContext>`, `DeviceKeyEntity`,
   `DevicePairingCodeEntity`, `DeviceIdentityEntitySql` and `ELDEV001`. The stores keep their tables on PostgreSQL.
-- **BREAKING: the resource-grants store and point check move to `Elarion.Authorization.PostgreSql`, written once
+- **BREAKING: the resource-grants store and point check move to `Elarion.Sql.PostgreSql`, written once
   against the SQL session** (ADR-0145, spec 0018). `Elarion.Authorization.EntityFrameworkCore` keeps the filter check
   (`AddElarionResourceFilterCheck`) and the read side of the `[ResourceFilter] Shared` rule (`IResourceGrantSource`,
   `ResourceGrantEntity`). Removed, without an alias: `AddElarionResourceAuthorization<TDbContext>()`,
@@ -3025,7 +3091,7 @@ minor releases may include breaking changes.
   `[GenerateElarionSettings]`, `UseElarionSettings()`, `AddElarionSettingsEntityFrameworkCore<TDbContext>()`,
   `EfCoreSettingsStore<TDbContext>`, the `Setting` entity, `IEfCoreSettingsChangeNotifier` (now
   `ISqlSettingsChangeNotifier`, which takes the write's `ISqlSession`) and `ELSET001`. `Elarion.Settings.PostgreSql`
-  depends on `Elarion.Settings.Sql` instead of EF Core and issues `pg_notify` on the write's session.
+  no longer depends on EF Core and issues `pg_notify` on the write's session.
 - **BREAKING: the Web Push stores are written once against the SQL session; `Elarion.WebPush.EntityFrameworkCore` is
   gone** (ADR-0145, spec 0018). The subscription store writes on the scope's SQL session, so a subscribe commits with
   the handler's writes whichever way the handler wrote, and the VAPID key store on a session of its own, on PostgreSQL
@@ -3038,13 +3104,13 @@ minor releases may include breaking changes.
   provider does without a converter).
 - **BREAKING: the audit trail is written once against the SQL session; `Elarion.Auditing.EntityFrameworkCore` keeps
   only change capture** (ADR-0045, ADR-0145, spec 0018). The trail writes `elarion_audit_log` on the request's SQL
-  session (package `Elarion.Auditing.PostgreSql`), and its table comes from the migration stream `Elarion.Auditing`
+  session (package `Elarion.Auditing`), and its table comes from the migration stream `Elarion.Auditing`
   instead of the application's EF Core model. The trail learns that its transaction committed from the session, not
   from an EF Core transaction interceptor. Removed, without an alias: `AddElarionAuditingEntityFrameworkCore<TDbContext>()`
   (now `AddElarionAuditChangeCapture<TDbContext>()`, which registers change capture only and takes no retention
   options), `EfCoreAuditTrail<TDbContext>`, `AuditLogEntry`, `[GenerateElarionAuditing]` with its bundled generator
   `Elarion.Auditing.EntityFrameworkCore.Generators`, `UseElarionAuditing()`, `ELAUD001`; `AuditRetentionOptions`
-  moved to `Elarion.Auditing.PostgreSql`. The framework no longer maps the table into your model, so an audit screen
+  moved to `Elarion.Auditing`. The framework no longer maps the table into your model, so an audit screen
   reads it with a statement or an entity of its own.
 - **No `AddElarionSqlMappers` for an assembly whose `[SqlRecord]`s are all internal** (`Elarion.Sql`): no other
   assembly can name those mappers, and the assembly reaches each through the record's static mapper. A package with
@@ -3368,7 +3434,7 @@ minor releases may include breaking changes.
   on an empty execution context; its turns still run as the actor's module and as the application's code, and the
   `actor.process` span still parents under the caller's `actor.call` span. What to do: nothing, unless a turn relied
   on the first caller's context; pass what it needs as an argument of the call.
-- **A TCP connection frames a queued send without another sender's execution context** (`Elarion.Connections.Tcp`,
+- **A TCP connection frames a queued send without another sender's execution context** (`Elarion.Connections`,
   spec 0086 FR-042). When sends contend, the frames queued behind the current writer are framed and written by a
   drainer task, which started on the execution context of the sender that handed it the queue. A custom
   `TcpMessageFramer` therefore framed every queued message with that sender's `Activity.Current`, logging scopes and
@@ -3462,18 +3528,18 @@ minor releases may include breaking changes.
   it decides to answer `204` and no JSON context described `Unit`. The framework's own JSON context now does, so the
   operation answers `204` on the AOT-strict default as the [operation wire](https://elarion.wimmesberger.dev/docs/capabilities/transports/operations#answers-and-error-codes)
   page says.
-- **`db status` and `db snapshot` note the snapshot's tables no EF Core context maps** (`Elarion.Migrations`,
+- **`db status` and `db snapshot` note the snapshot's tables no EF Core context maps** (`Elarion.Sql`,
   ADR-0192, spec 0023, FR-026). The page said a table only one side knows is a note, but only a model's table the
   snapshot lacks was. One `note` after the contexts now names the snapshot's tables that no context maps, in the
   stream and schema of a table a context was compared with (the SQL tier's own tables, or one a context stopped
   mapping); views, other streams' tables and other schemas are left out. It does not fail `db status`. See
   [An EF Core model and the snapshot](https://elarion.wimmesberger.dev/docs/capabilities/migrations#an-ef-core-model-and-the-snapshot).
-- **`db status` and `db snapshot` say when an EF Core model matches the snapshot** (`Elarion.Migrations`, ADR-0192,
+- **`db status` and `db snapshot` say when an EF Core model matches the snapshot** (`Elarion.Sql`, ADR-0192,
   spec 0023, FR-026). A context that agreed with the schema snapshot printed nothing, so the output did not show that
   it was compared at all. Each such context now prints one line, `AppDbContext matches the schema snapshot (9 table(s)
   compared).`, like the database's own line; it is not a `model` line and does not fail `db status`. See
   [db status](https://elarion.wimmesberger.dev/docs/reference/commands#db-status).
-- **`migration add --from-dbcontext` refuses a create script that lacks tables the snapshot records** (`Elarion.Migrations`,
+- **`migration add --from-dbcontext` refuses a create script that lacks tables the snapshot records** (`Elarion.Sql`,
   `Elarion.Migrations.EntityFrameworkCore`, ADR-0188, spec 0023, FR-027). After some tables moved to the SQL tier, the
   context no longer mapped them, and `--kind B` silently wrote a baseline script without them: a new database built
   from it lacked tables the schema snapshot describes. When a snapshot records the stream, the command now compares the
@@ -3490,14 +3556,14 @@ minor releases may include breaking changes.
   the statement (`WHERE tenant_id = {tenant}`). `ELSQL068` now also checks a row record's statement, which it did not
   see before; suppress it on the member that builds the statement for work in the system scope. See
   [Row records from a statement](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#row-records-from-a-statement).
-- **`migration add <name>` writes where the stream reads its scripts** (`Elarion.Migrations`, spec 0023, FR-025).
+- **`migration add <name>` writes where the stream reads its scripts** (`Elarion.Sql`, spec 0023, FR-025).
   Without `--from-dbcontext` it still wrote the empty script to `Migrations/` of the host, where a stream that reads
   its scripts from another assembly never picked it up. It now finds the folder as `--from-dbcontext` does, takes
   `--stream <name>` for a module's stream (exit code 2 for one the plan does not have), exits with 2 and asks for
   `--output` when it cannot find the folder, prints the full path, and warns when the stream will not read the file. A
   host whose application stream reads its own `Migrations/` (`AddScripts(typeof(Program).Assembly, "MyApp.Migrations.")`)
   gets the same folder as before. See [migration add](https://elarion.wimmesberger.dev/docs/reference/commands#migration-add).
-- **`migration add --from-dbcontext` writes where the stream reads its scripts** (`Elarion.Migrations`, spec 0023,
+- **`migration add --from-dbcontext` writes where the stream reads its scripts** (`Elarion.Sql`, spec 0023,
   FR-025). It wrote the application's stream's script to `Migrations/` of the host, although the stream read its
   scripts from another assembly through `AddScripts`, which never picked the file up. Without `--output` it now writes
   into the folder the stream's `AddScripts` prefix names in the project of that assembly (found as the one project file
@@ -3563,7 +3629,7 @@ minor releases may include breaking changes.
 - **EF Core migrations on the SQL session are discovered** (`Elarion.Migrations.EntityFrameworkCore`): the plan
   disposes the scope it discovers a context's migrations in asynchronously, so a context registered with
   `AddElarionDbContext`, which lives on the SQL session, no longer fails discovery.
-- **The Web Push VAPID key pair lives in the tenant catalog** (`Elarion.WebPush.Sql`, ADR-0160): it is one pair for
+- **The Web Push VAPID key pair lives in the tenant catalog** (`Elarion.WebPush`, ADR-0160): it is one pair for
   the application, so it has a catalog stream of its own, `Elarion.WebPush.Keys` (history
   `elarion_webpush_keys_schema_history`), and is read on the catalog session. Under a store per tenant the key store
   was refused for want of a tenant; on a host with one database nothing moves, and version 1 of the new stream finds
@@ -3630,8 +3696,8 @@ minor releases may include breaking changes.
   context on the in-memory provider. The [Tutorial](https://elarion.wimmesberger.dev/docs/tutorial) builds Billing the
   same way: one schema script, SQL records with key statements, the duplicate email answered by a unique constraint as
   the declared error `ClientEmailTaken`, the jobs as single statements, and the schema snapshot checked in the build.
-  [Installation](https://elarion.wimmesberger.dev/docs/getting-started/installation) lists `Elarion.Sql`, the providers
-  and `Elarion.Migrations`; [Project structure](https://elarion.wimmesberger.dev/docs/getting-started/project-structure)
+  [Installation](https://elarion.wimmesberger.dev/docs/getting-started/installation) lists `Elarion.Sql` and the
+  providers; [Project structure](https://elarion.wimmesberger.dev/docs/getting-started/project-structure)
   and [Why Elarion](https://elarion.wimmesberger.dev/docs/why-elarion) describe the SQL tier as the data access. EF Core
   stays the path for an existing EF model and for ASP.NET Core Identity; each page points to
   [Entity Framework Core](https://elarion.wimmesberger.dev/docs/capabilities/entity-framework) in one paragraph.

@@ -9,9 +9,6 @@
     <!-- The tenant context of a store per tenant (AddElarionTenantScoping). -->
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
-    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
-    <!-- A store per tenant (ADR-0160): this provider's half of it, AddElarion…TenantStores. -->
-    <ProjectReference Include="..\Elarion.Sql.Tenancy\Elarion.Sql.Tenancy.csproj"/>
   </ItemGroup>
 
   <ItemGroup>

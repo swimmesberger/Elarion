@@ -24,7 +24,7 @@ public static class ElarionAspNetIdentityServiceCollectionExtensions {
     /// <see cref="AddElarionIdentitySignInCheck{TUser, TRole}"/> as well.
     /// </summary>
     /// <remarks>
-    /// The stores are added to the builder it returns: <c>AddElarionPostgreSqlStores</c> of <c>Elarion.Identity.PostgreSql</c>
+    /// The stores are added to the builder it returns: <c>AddElarionPostgreSqlStores</c> of <c>Elarion.Identity</c>
     /// keeps the accounts on the SQL session. On EF Core, <c>Elarion.AspNetCore.Identity</c> has an overload that takes the
     /// <c>DbContext</c> and adds its stores.
     /// <para>

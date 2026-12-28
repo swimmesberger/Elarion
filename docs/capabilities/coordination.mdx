@@ -34,7 +34,7 @@ than growing a membership system inside the application.
 
 ## Register the database and the migration plan
 
-Add `Elarion.Coordination.PostgreSql`. The leases are written on the
+Add `Elarion.Sql.PostgreSql`. The leases are written on the
 [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work), so they work the same in a host with EF Core and
 in an EF-free one: register the PostgreSQL database and the [migration plan](/docs/capabilities/migrations), and the
 first lease registration adds the stream `Elarion.Coordination`, which creates `elarion_role_leases` (history table

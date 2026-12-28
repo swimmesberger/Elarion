@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Elarion.Abstractions.Jobs;
 using Elarion.Queues;
 
@@ -9,9 +10,11 @@ namespace Elarion.Jobs;
 /// (<see cref="MessageRun"/>); this adds what only a job has.
 /// </summary>
 /// <remarks>
-/// Every handler the job's handler calls in process shares the scope and so sees the same job.
+/// Every handler the job's handler calls in process shares the scope and so sees the same job. For the package of the job
+/// store; a handler injects <see cref="IJobContext"/>.
 /// </remarks>
-internal sealed class JobRun : IJobContext, IResponseSink {
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class JobRun : IJobContext, IResponseSink {
     private object? _command;
     private MessageRun? _message;
     private IJobRunStore? _store;
@@ -30,7 +33,7 @@ internal sealed class JobRun : IJobContext, IResponseSink {
 
     /// <inheritdoc />
     /// <remarks>A job in the application's own store is not marked.</remarks>
-    public string? ScheduleInTenant { get; set; }
+    public string? ScheduledInEveryStore { get; set; }
 
     /// <summary>Whether someone may wait for the handler's answer (<see cref="IJobStore"/>).</summary>
     public bool ExpectsAnswer { get; private set; }
@@ -97,7 +100,8 @@ internal sealed class JobRun : IJobContext, IResponseSink {
 }
 
 /// <summary>Where the run of a job keeps its progress and its state: the job's record.</summary>
-internal interface IJobRunStore {
+[EditorBrowsable(EditorBrowsableState.Never)]
+public interface IJobRunStore {
     /// <summary>Keeps a progress report, now or a little later.</summary>
     ValueTask ReportAsync(int? percent, string? text, CancellationToken ct);
 

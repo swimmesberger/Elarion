@@ -47,7 +47,7 @@ Pick the packages that match your app:
 
 | Your app | Packages | Steps |
 | --- | --- | --- |
-| EF-free / NativeAOT | `Elarion.Migrations` + a provider (`Elarion.Sql.PostgreSql` / `Elarion.Sql.Sqlite`) | SQL scripts + code steps |
+| EF-free / NativeAOT | `Elarion.Sql` + a provider (`Elarion.Sql.PostgreSql` / `Elarion.Sql.Sqlite`) | SQL scripts + code steps |
 | Uses EF Core | The same, plus `Elarion.Migrations.EntityFrameworkCore` | EF migrations + SQL scripts + code steps |
 | Either, with real deploy infrastructure | Bundles / `migrations script --idempotent` / Flyway in CI | Replace the tool, don't grow the default |
 
@@ -512,8 +512,9 @@ registers its stream and its steps in its registration call, so the host only ca
 streams keep their tables in the application's schema and name their history table instead
 (`MigrationStream.HistoryTableName`):
 
-The idempotency, actor-snapshot, audit-trail, queue, journal and job registrations are made by `builder.AddElarion(…)` when
-their packages are referenced and the host names its database; the others are host calls.
+`builder.AddElarion(…)` makes most of these registrations by itself, where the application
+[uses](/docs/capabilities/hosting#what-a-reference-does-and-what-a-use-does) what the store belongs to. Leases, blobs, staged uploads,
+Identity, Web Push and sealing are host calls.
 
 | Registration | Stream | History table | Tables |
 | --- | --- | --- | --- |

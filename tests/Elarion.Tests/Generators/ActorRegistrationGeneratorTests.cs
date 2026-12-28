@@ -494,6 +494,9 @@ public sealed class ActorRegistrationGeneratorTests {
         generated.Should()
             .Contain(
                 "OrderFulfillment_OnShipped_EventRelayRegistration.AddOrderFulfillment_OnShipped_EventRelay(services)");
+        // Spec 0155, FR-002: the relay is a consumer with an inbox, like a handler.
+        generated.Should().Contain("static partial void RecordActorUses(").And.Contain(
+            "ElarionCapability.EventConsumers, Module = \"Sample\", Handler = \"OrderFulfillmentActor\", IsModuleSwitchedOff = isSwitchedOff");
         // Spec 0104: its deliveries are stored under the actor's method, and no transaction is held open around the turn.
         generated.Should().Contain("Name = \"events.Sample.Orders.OrderFulfillmentActor.OnShipped\"");
         generated.Should().NotContain("TransactionDecorator");

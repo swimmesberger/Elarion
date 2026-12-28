@@ -22,7 +22,7 @@ behavior behind each attribute see the linked capability or concept page.
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | `string` (ctor) | required | Unique module name; used for the switch key `Modules:{Name}:Enabled`, the assembly attributes below, and logging. |
-| `Schema` | `string?` (named) | `null` | The schema that holds the module's data, a plain identifier (`"time_tracking"`). It gives the module a [migration stream](/docs/capabilities/migrations#module-migration-streams) of its own: its own versions and its history in that schema. The generated `AddElarion` registers the stream with `AddElarionMigrationStream`, outside the module's switch, when the host references `Elarion.Migrations`. `null` keeps the module's steps in the application's stream. |
+| `Schema` | `string?` (named) | `null` | The schema that holds the module's data, a plain identifier (`"time_tracking"`). It gives the module a [migration stream](/docs/capabilities/migrations#module-migration-streams) of its own: its own versions and its history in that schema. The generated `AddElarion` registers the stream with `AddElarionMigrationStream`, outside the module's switch. `null` keeps the module's steps in the application's stream. |
 | `Database` | `ElarionDatabaseKind` (named) | not set | The database the module's stores and migration stream are written for. A host on another SQL database refuses to start before it migrates; a host on `UseInMemory()` is not refused. Not set makes no claim. A module written for several databases declares a part per database with `[ModuleDatabasePart]` instead ([A module for more than one database](/docs/concepts/modules#a-module-for-more-than-one-database)). |
 
 The class may optionally implement convention-based statics: `ConfigureServices(IServiceCollection, IConfiguration)`, `MapEndpoints(IEndpointRouteBuilder)`, and `ConfigureEndpointGroup(IEndpointRouteBuilder)`. It declares no JSON hook: the `JsonSerializerContext` classes under the module's namespace are the module's ([serialization](/docs/capabilities/serialization#a-modules-json-contexts)).
@@ -912,8 +912,8 @@ See [Feature flags](/docs/capabilities/feature-flags).
 
 <Callout type="info">
   The `[Idempotent]` attribute, seams, decorator, and in-memory default store live in `Elarion.Abstractions`/`Elarion`;
-  the durable PostgreSQL key store ships in `Elarion.Idempotency.PostgreSql`
-  (registered by `builder.AddElarion(…)` when the host names PostgreSQL), on the SQL session, with or without EF
+  the durable PostgreSQL key store ships in `Elarion.Sql.PostgreSql`
+  (registered by `builder.AddElarion(…)` when a handler is idempotent and the host names PostgreSQL), on the SQL session, with or without EF
   Core; its table comes from the store's own migration stream. Without a database, `UseInMemory()` registers the
   in-memory store; nothing registers it as a side effect.
 </Callout>
@@ -1231,7 +1231,7 @@ Operation requirements are class attributes the handler-registration generator r
 | `OwnerProperty` | `string?` (init) | `null` | A **grant**: the column equals the caller's `UserId`. Type `Guid`, `string`, `int` or `long`; on Elarion.Sql also a type whose converter stores one of these. |
 | `TenantProperty` | `string?` (init) | `null` | A **scope**: the column equals the caller's tenant claim. The same types. |
 | `TenantClaimType` | `string` (init) | `"tenant"` | The claim type the tenant value is read from. |
-| `Shared` | `bool` (init) | `false` | A **grant**: a share in the resource-grants table for the caller's user id **or any of their roles**, for the operation asked. Needs `Elarion.Authorization.PostgreSql` for a SQL record. On EF Core it needs `Elarion.Authorization.EntityFrameworkCore` and `ResourceTypeName` (else `ELRES005`), makes the filter a **scoped service** (no static `Specification`), and `WhereAuthorized` asks for `Read` by default. |
+| `Shared` | `bool` (init) | `false` | A **grant**: a share in the resource-grants table for the caller's user id **or any of their roles**, for the operation asked. On EF Core it needs `Elarion.Authorization.EntityFrameworkCore` and `ResourceTypeName` (else `ELRES005`), makes the filter a **scoped service** (no static `Specification`), and `WhereAuthorized` asks for `Read` by default. |
 | `ResourceTypeName` | `string?` (init) | `null` | The discriminator the shares are recorded under (e.g. `"Contact"`). Unset, it is the full type name on Elarion.Sql. |
 | `IdProperty` | `string?` (init) | the `[SqlKey]`, or `Id` on EF Core | The property an id names a row by; its text is a share's resource id. Required for a composite `[SqlKey]`, unless the filter is neither registered nor shared. |
 | `BypassPermission` | `string?` (init) | `null` | A permission (`"{resource}.{verb}"`) whose holders need no grant; the scopes still apply. A caller holds it by the host's grants, permission sets expanded, or a permission claim (`ICurrentUser.HoldsPermission`). |
@@ -1304,7 +1304,7 @@ See [Multi-tenancy](/docs/capabilities/multi-tenancy).
 
 ### `[Keyset<TEntity>]`
 
-- **Package:** `Elarion.Paging` · **Applies to:** class (generic attribute, `where TEntity : class`)
+- **Package:** `Elarion.Sql` · **Applies to:** class (generic attribute, `where TEntity : class`)
 - **Triggers:** declares an ordered keyset (seek) definition for `TEntity` on the annotated partial class. The EF Core generator fills the class with a reflection-free `IKeysetDefinition<TEntity>` implementation (ordering, seek predicate, opaque cursor codec) plus a static `Definition` singleton, so handlers page via `source.ToKeysetPageAsync(request, MyKeyset.Definition, selector)`. Declared on a dedicated partial class (not the entity), so an entity may have any number of orderings. Non-partial or nested keyset classes are reported (`ELKEY005`).
 
 | Parameter | Type | Default | Meaning |

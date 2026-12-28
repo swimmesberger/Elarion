@@ -1,6 +1,7 @@
 using System.Reflection;
 using Elarion.Abstractions.Hosting;
 using Elarion.Devices.Updates.Operations;
+using Elarion.Hosting.Defaults;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -22,10 +23,16 @@ public sealed class DeviceUpdatesPackageDefaults : IElarionPackageDefaults {
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
-        if (!elarion.Uses(ElarionCapability.DeviceUpdates) || elarion.Database is not { Kind: ElarionDatabaseKind.PostgreSql })
+        // Releases the host keeps itself bring their own store, and need no table beside it.
+        if (!elarion.Uses(ElarionCapability.DeviceUpdates)
+            || elarion.Database is not { Kind: ElarionDatabaseKind.PostgreSql }
+            || elarion.Services.Any(static descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == typeof(IDeviceReleases)
+                                                         && descriptor.ImplementationType != typeof(DeviceReleaseService)))
             return;
 
-        elarion.Services.AddElarionDeviceUpdates();
+        // It brings the devices too when their own default did not run yet.
+        HostRegistrations.Keep(elarion.Services, static services => services.AddElarionDeviceUpdates(), typeof(IDeviceUpdates),
+            typeof(IDeviceCredentials), typeof(IDeviceConfigurations), typeof(IDeviceCommands), typeof(IDeviceCalls));
         elarion.CheckAtStart(Gap);
     }
 
@@ -34,9 +41,9 @@ public sealed class DeviceUpdatesPackageDefaults : IElarionPackageDefaults {
         if (!provider.GetServices<ElarionCapabilityUse>().Any(static use => use is { Capability: ElarionCapability.DeviceUpdates, IsRequired: true }))
             return null;
 
-        using var scope = provider.CreateScope();
-        return scope.ServiceProvider.GetService<IDeviceStore>() is not PostgreSql.PostgreSqlDeviceStore
-            ? OtherStore
-            : provider.GetRequiredService<DeviceUpdateOptions>().Problem();
+        // The devices are rows beside the rollouts exactly when they can be noted about.
+        return provider.GetRequiredService<IServiceProviderIsService>().IsService(typeof(IDeviceNotes))
+            ? provider.GetRequiredService<DeviceUpdateOptions>().Problem()
+            : OtherStore;
     }
 }

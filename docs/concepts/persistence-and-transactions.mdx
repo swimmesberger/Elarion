@@ -658,11 +658,11 @@ afresh.
 | Store / bus | Technique | Participates in your transaction |
 |---|---|---|
 | **Framework command boundary** (the transaction stage over `IUnitOfWork`) | the SQL session opens the transaction, every context joins it; commits on success, rolls back otherwise | Yes — it *is* your transaction (commands & integration events) |
-| **Settings** (`Elarion.Settings.Sql`) | `INSERT … ON CONFLICT` / `UPDATE` / `DELETE` on the session; change notification after commit | Yes |
-| **Audit trail** (`Elarion.Auditing.PostgreSql`) | an `INSERT` on the session after the session's participants flushed; failure records on a session of their own | Yes — the success record commits with the command |
-| **Resource grants** (`Elarion.Authorization.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` and `DELETE` on the session | Yes — the share commits with the command |
+| **Settings** (`Elarion.Settings`) | `INSERT … ON CONFLICT` / `UPDATE` / `DELETE` on the session; change notification after commit | Yes |
+| **Audit trail** (`Elarion.Auditing`) | an `INSERT` on the session after the session's participants flushed; failure records on a session of their own | Yes — the success record commits with the command |
+| **Resource grants** (`Elarion.Sql.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` and `DELETE` on the session | Yes — the share commits with the command |
 | **Messages, jobs, entries and integration events** (`IQueue<T>`, `IJobs`, `IJournal<T>`, `IIntegrationEventBus` of `Elarion.Messaging.Journals`) | an `INSERT` on the session at once: one row per message, job, entry or event, whoever consumes it | Yes |
-| **Idempotency** (`Elarion.Idempotency.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` on the session | Yes — the key commits with the command |
+| **Idempotency** (`Elarion.Sql.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` on the session | Yes — the key commits with the command |
 | **Blob store** (`Elarion.Blobs.PostgreSql`) | metadata via SQL on the session; content as `bytea` rows of a fixed size, written row by row via raw Npgsql on the session's connection and transaction | Yes — metadata + content together |
 | **Domain events** (`IDomainEventBus`) | dispatched inline in your scope | Yes — runs inside your transaction |
 | **Integration events** (in-memory) | a session participant: held while the transaction is open, delivered **after commit**, dropped on rollback; at once outside a transaction | Commit-gated (see below) |
@@ -731,7 +731,7 @@ green InMemory test is false confidence. It does **not**:
   `ON CONFLICT`, or unique-index violations;
 - apply your migrations or database constraints.
 
-The test fixture of `Elarion.Testing.Sql` does this for an application: a migrated database of its own on a
+The test fixture of `Elarion.Testing` does this for an application: a migrated database of its own on a
 PostgreSQL container (`Elarion.Testing.PostgreSql`) or a SQLite file, the host started against it, a rolled-back
 transaction around each test's handlers, and a skip, never a failure, when no container runtime runs. See
 [Testing](/docs/capabilities/testing):

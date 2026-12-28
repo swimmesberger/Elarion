@@ -6,7 +6,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Settings\Elarion.Settings.csproj"/>
-    <ProjectReference Include="..\Elarion.Settings.Sql\Elarion.Settings.Sql.csproj"/>
   </ItemGroup>
 
   <ItemGroup>

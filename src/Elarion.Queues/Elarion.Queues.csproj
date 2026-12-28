@@ -10,7 +10,6 @@
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
-    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
     <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"

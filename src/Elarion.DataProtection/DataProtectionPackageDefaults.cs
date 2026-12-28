@@ -20,7 +20,7 @@ public sealed class DataProtectionPackageDefaults : IElarionPackageDefaults {
     /// <summary>The sentence the host refuses to start with when the key ring is not persisted.</summary>
     internal const string UnpersistedKeyRing =
         "Protected columns need a persisted Data Protection key ring outside Development: "
-        + "reference Elarion.DataProtection.PostgreSql, or call PersistKeysToDbContext, "
+        + "run the host on PostgreSQL (UsePostgreSql), where Elarion.DataProtection keeps the key ring in the database, or call "
         + "PersistKeysToFileSystem or another PersistKeysTo… on AddDataProtection(); Data Protection's fallback keeps the "
         + "keys on this machine, or in memory in a container, and every protected column is lost with them.";
 
@@ -34,11 +34,19 @@ public sealed class DataProtectionPackageDefaults : IElarionPackageDefaults {
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
-        if (elarion.Uses(ElarionCapability.ProtectedColumns))
-            elarion.Services.AddElarionColumnProtection();
+        // A protector the host registers itself with AddElarionColumnProtection, before or after, is checked whoever uses it.
+        var isDefault = elarion.Uses(ElarionCapability.ProtectedColumns)
+                        && elarion.Services.All(static descriptor => descriptor.IsKeyedService || descriptor.ServiceType != typeof(IColumnProtector));
+        if (isDefault) elarion.Services.AddElarionColumnProtection();
 
-        // Also for a protector the host registered itself with AddElarionColumnProtection: the check reads what was built.
-        elarion.CheckAtStart(static provider => KeyRingGap(provider));
+        elarion.CheckAtStart(provider => !isDefault || Protects(provider) ? KeyRingGap(provider) : null);
+    }
+
+    // A module that is switched off here protects nothing on this node. A use that may go without a protector counts: there is one
+    // now, and what it encrypts is lost with the keys.
+    private static bool Protects(IServiceProvider provider) {
+        return provider.GetServices<ElarionCapabilityUse>()
+            .Any(static use => use is { Capability: ElarionCapability.ProtectedColumns, IsModuleSwitchedOff: false });
     }
 
     /// <summary>

@@ -24,7 +24,7 @@ namespace Elarion.Settings.PostgreSql;
 /// </remarks>
 internal sealed class PostgreSqlTransactionalSettingsChangeNotifier(
     PostgreSqlSettingsChangeOptions options,
-    SessionSettingsChangeNotifier afterCommit,
+    ISqlSettingsChangeNotifier afterCommit,
     ISqlCatalogSession? catalog) : ISqlSettingsChangeNotifier {
     /// <inheritdoc />
     public async ValueTask NotifyAsync(

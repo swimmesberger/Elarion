@@ -14,19 +14,24 @@ namespace Elarion.JsonRpc.Mcp;
 /// parameter descriptions.
 /// </summary>
 public static class RpcMcpInputSchema {
+    private const string Reflection =
+        "Options without generated metadata reflect over the request type, which is not supported under trimming or Native AOT. Pass the request's JsonTypeInfo.";
+
     /// <summary>
     /// Generates the input-schema <see cref="JsonElement"/> for <paramref name="requestType"/> using
     /// <paramref name="jsonOptions"/> (for property naming + type resolution), injecting the supplied
     /// parameter descriptions. Options without a resolver fall back to reflection; prefer
     /// <see cref="Build(JsonTypeInfo, IReadOnlyList{RpcMcpParameterDescriptor})"/>.
     /// </summary>
-    [RequiresUnreferencedCode(OperationSchemaExporter.SchemaReflectionMessage)]
-    [RequiresDynamicCode(OperationSchemaExporter.SchemaReflectionMessage)]
+    [RequiresUnreferencedCode(Reflection)]
+    [RequiresDynamicCode(Reflection)]
     public static JsonElement Build(
         Type requestType,
         JsonSerializerOptions jsonOptions,
         IReadOnlyList<RpcMcpParameterDescriptor> parameterDescriptions) {
-        var options = OperationSchemaExporter.CreateSchemaOptions(jsonOptions);
+        ArgumentNullException.ThrowIfNull(jsonOptions);
+        var options = new JsonSerializerOptions(jsonOptions);
+        if (options.TypeInfoResolver is null) options.TypeInfoResolver = new DefaultJsonTypeInfoResolver();
         return Build(options.GetTypeInfo(requestType), parameterDescriptions);
     }
 
@@ -58,14 +63,9 @@ public static class RpcMcpInputSchema {
             injectDescriptions = (ctx, schema) => InjectDescription(ctx, schema, descriptionsByPropertyName);
         }
 
-        // MCP tool input schemas share the JSON-RPC schema builder and inherit the DataAnnotations constraint
-        // keywords (ADR-0027), so a tool's declared shape matches what the server enforces; descriptor
-        // descriptions compose on top when present.
-        Func<JsonSchemaExporterContext, JsonNode, JsonNode> transform = injectDescriptions is null
-            ? OperationSchemaExporter.InjectReflectedConstraints
-            : (ctx, schema) => injectDescriptions(ctx, OperationSchemaExporter.InjectReflectedConstraints(ctx, schema));
-
-        var schemaNode = OperationSchemaExporter.BuildSchemaNode(requestType, SchemaDirection.Request, transform);
+        // The schema of the export, with the DataAnnotations keywords (ADR-0027), so a tool's declared shape matches what the
+        // server enforces; the descriptions compose on top.
+        var schemaNode = OperationSchemaExporter.ExportRequest(requestType, injectDescriptions);
 
         // Parse + clone so the returned element owns its memory independently of the transient JsonNode.
         using var document = JsonDocument.Parse(schemaNode.ToJsonString());

@@ -8,11 +8,9 @@
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Actors\Elarion.Actors.csproj"/>
     <!-- The actor home (ADR-0048) is sugar over the generic role lease (ADR-0049). -->
-    <ProjectReference Include="..\Elarion.Coordination.PostgreSql\Elarion.Coordination.PostgreSql.csproj"/>
+    <ProjectReference Include="..\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
     <!-- The store is written once against the SQL session (ADR-0145); its row is a generated [SqlRecord] mapper. -->
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
-    <!-- Its table is a step of the host's migration plan, in a stream of its own (ADR-0143). -->
-    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
   </ItemGroup>
 
   <!-- The row mapper is generated into this assembly; nothing of the generator ships with the package. -->

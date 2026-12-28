@@ -11,7 +11,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>
 /// Wires change capture for the audit trail over a host's EF Core context (ADR-0045): the field-level changes of
 /// <c>[Audited]</c> entities, collected at every <c>SaveChanges</c> of an audited invocation. The trail that stores the
-/// records is registered separately (<c>AddElarionPostgreSqlAuditing</c> in <c>Elarion.Auditing.PostgreSql</c>,
+/// records is registered separately (<c>AddElarionPostgreSqlAuditing</c> in <c>Elarion.Auditing</c>,
 /// ADR-0145).
 /// </summary>
 public static class AuditingEntityFrameworkCoreServiceCollectionExtensions {

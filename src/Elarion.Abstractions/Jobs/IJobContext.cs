@@ -113,11 +113,11 @@ public interface IJobContext {
     Type? CommandType { get; }
 
     /// <summary>
-    /// The name of the job this scope runs, when a schedule runs it in the store of one tenant; <see langword="null"/>
-    /// otherwise. Such a job runs once per tenant already, so code that would visit every tenant refuses to start in it, as
-    /// the loop across tenants does (spec 0069, FR-023).
+    /// The name of the job this scope runs, when its schedule runs it once in every store of the host;
+    /// <see langword="null"/> otherwise, as on a host with one store. Code that would visit every store itself refuses to
+    /// start in such a job, as the loop across tenants does (spec 0069, FR-023).
     /// </summary>
-    string? ScheduleInTenant { get; }
+    string? ScheduledInEveryStore { get; }
 
     /// <summary>
     /// Stores how far the running job is, so that <see cref="IJobs.GetAsync"/> and the operations of the Jobs module

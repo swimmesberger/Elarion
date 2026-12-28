@@ -24,7 +24,7 @@ public enum ElarionCapability {
     /// <summary>A handler is <c>[Idempotent]</c>: an <c>IIdempotencyStore</c>.</summary>
     Idempotency = 3,
 
-    /// <summary>A handler is <c>[Auditable]</c>: an <c>IAuditTrail</c> (Elarion.Auditing.PostgreSql).</summary>
+    /// <summary>A handler is <c>[Auditable]</c>: an <c>IAuditTrail</c> (Elarion.Auditing).</summary>
     Auditing = 4,
 
     /// <summary>A handler is behind a <c>[FeatureGate]</c>: an <c>IFeatureFlagService</c>.</summary>
@@ -102,7 +102,7 @@ public enum ElarionCapability {
 
     /// <summary>
     /// A type calls the devices and applications that are connected (<c>IClientCalls</c>): the relay between nodes, which
-    /// <c>Elarion.Connections.PostgreSql</c> registers on PostgreSQL.
+    /// <c>Elarion.Connections</c> registers on PostgreSQL.
     /// </summary>
     ClientCalls = 19,
 
@@ -166,10 +166,11 @@ public sealed record ElarionCapabilityUse {
     public string? Detail { get; init; }
 
     /// <summary>
-    /// The name of the contract the type injects (<c>IJobs</c>), when the use is a constructor parameter whose type names its
-    /// capability; <see langword="null"/> when the type declares the capability or the host states the use.
+    /// The contract the type injects (<c>typeof(IJobs)</c>, <c>typeof(IQueue&lt;&gt;)</c>), when the use is a constructor
+    /// parameter whose type names its capability; <see langword="null"/> when the type declares the capability or the host
+    /// states the use. A host that implements the contract itself is not refused for the rest of the capability.
     /// </summary>
-    public string? Contract { get; init; }
+    public Type? Contract { get; init; }
 
     /// <summary>
     /// Whether the type works without the capability's provider, and uses it only where the host has one: an

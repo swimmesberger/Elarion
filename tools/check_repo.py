@@ -30,8 +30,7 @@ Run from anywhere: python3 tools/check_repo.py [ROOT]
      `// Ambient state (ADR-0247):` and names its reason. The source text is read with its comments and string
      literals blanked, so prose that names AsyncLocal is not ambient state.
  12. No project under src/ opens its internals to another package (ADR-0305): a grant of InternalsVisibleTo, in a
-     project, a props or targets file or in C#, names Elarion.Tests or Elarion.Benchmarks, or is one of the pairs
-     INTERNALS lists. That list only becomes shorter: a pair whose grant is gone is a finding too.
+     project, a props or targets file or in C#, names Elarion.Tests or Elarion.Benchmarks.
  13. Every package of src/, NuGet and npm, has a row on the package page (docs/reference/packages.mdx).
 
 Dependency, build-output, worktree, scratch and raw folders (SKIP below) are never entered.
@@ -67,27 +66,6 @@ AMBIENT_STATE = re.compile(r"\b(?:AsyncLocal|ThreadLocal)\s*<|\[\s*(?:(?:global:
 
 # Who may use the internals of a package: its tests and its benchmarks (ADR-0305).
 INTERNALS_FRIENDS = ("Elarion.Tests", "Elarion.Benchmarks")
-# The packages that still open their internals to other packages: owner -> friends. Remove a pair with its grant; never
-# add one: what another package needs is public, moves to the package that needs it, or is shared source.
-INTERNALS: dict[str, tuple[str, ...]] = {
-    "Elarion": ("Elarion.Devices", "Elarion.DurableObjects", "Elarion.Grpc", "Elarion.Jobs", "Elarion.Messaging.InMemory", "Elarion.Testing.Sql", "Elarion.Workflows"),
-    "Elarion.Abstractions": ("Elarion", "Elarion.Connections"),
-    "Elarion.Agents": ("Elarion.Agents.Copilot", "Elarion.Agents.PostgreSql"),
-    "Elarion.AppPasswords": ("Elarion.AppPasswords.AspNetCore",),
-    "Elarion.AspNetCore": ("Elarion.AspNetCore.WebUi",),
-    "Elarion.ClientCommands": ("Elarion.Devices",),
-    "Elarion.Connections.Tcp": ("Elarion.Connections.Simulation",),
-    "Elarion.Devices": ("Elarion.Devices.AspNetCore", "Elarion.Devices.Updates"),
-    "Elarion.Migrations": ("Elarion.Sql.PostgreSql", "Elarion.Sql.Sqlite"),
-    "Elarion.Schema": ("Elarion.JsonRpc",),
-    "Elarion.Settings": ("Elarion.Settings.Configuration",),
-    "Elarion.Settings.Sql": ("Elarion.Settings.PostgreSql",),
-    "Elarion.Sql": ("Elarion.EntityFrameworkCore.UnitOfWork", "Elarion.Identity.PostgreSql", "Elarion.Sql.PostgreSql"),
-    "Elarion.Sql.Tenancy": ("Elarion.Sql.PostgreSql", "Elarion.Sql.Sqlite"),
-    "Elarion.Testing.Sql": ("Elarion.Testing.AspNetCore",),
-    "Elarion.WebDav": ("Elarion.CalDav", "Elarion.CardDav"),
-    "Elarion.WebPush": ("Elarion.WebPush.Sql",),
-}
 INTERNALS_GRANT = re.compile(r"""<InternalsVisibleTo\s[^>]*?\bInclude\s*=\s*["']([^"']*)["']""")
 INTERNALS_ATTRIBUTE = re.compile(r"\bInternalsVisibleTo(?:Attribute)?\s*\(")
 PACKAGE_PAGE = "docs/reference/packages.mdx"
@@ -457,7 +435,6 @@ class Checker:
                                       f"starts with `{AMBIENT_MARK}` and names its reason (ADR-0247)")
 
     def internals(self) -> None:
-        granted: set[tuple[str, str]] = set()
         for pattern in ("*.csproj", "*.props", "*.targets", "*.cs"):
             for source in walk(self.root / "src", pattern):
                 text = source.read_text(encoding="utf-8")
@@ -467,18 +444,10 @@ class Checker:
                 for friend in cs_friends(text) if pattern == "*.cs" else project_friends(text):
                     # The public key of a strong-named friend is not part of its name.
                     name = friend.partition(",")[0].strip()
-                    if name in INTERNALS_FRIENDS:
-                        continue
-                    granted.add((folder, name))
-                    if name not in INTERNALS.get(folder, ()):
+                    if name not in INTERNALS_FRIENDS:
                         self.fail(source, f"opens the internals of {folder} to {name}, which ADR-0305 does not allow: make public "
                                           "what the other package needs, move the code to the package that needs it, or compile "
                                           "it into both from src/Shared")
-        for owner, friends in INTERNALS.items():
-            for friend in friends:
-                if (owner, friend) not in granted:
-                    self.findings.append(f"tools/check_repo.py: INTERNALS lists {owner} -> {friend}, and no project of src/ grants "
-                                         "it any more; remove the pair, so that it cannot come back (ADR-0305)")
 
     def packages(self) -> None:
         names = {}

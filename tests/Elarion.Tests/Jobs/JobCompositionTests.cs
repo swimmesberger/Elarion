@@ -168,11 +168,14 @@ public sealed class JobCompositionTests {
         var uses = builder.Services
             .Where(static descriptor => descriptor.ServiceType == typeof(Elarion.Abstractions.Hosting.ElarionCapabilityUse))
             .Select(static descriptor => (Elarion.Abstractions.Hosting.ElarionCapabilityUse)descriptor.ImplementationInstance!)
-            .Where(static use => use.Module == "Jobs" && use.Capability == Elarion.Abstractions.Hosting.ElarionCapability.Jobs)
+            .Where(static use => use.Module == "Jobs" && use.Capability is Elarion.Abstractions.Hosting.ElarionCapability.Jobs
+                or Elarion.Abstractions.Hosting.ElarionCapability.Queues)
+            .Select(static use => use.Handler)
+            .Distinct()
             .ToList();
 
         handlers.Should().Contain([nameof(ListQueuesHandler), nameof(PauseQueueHandler), nameof(ResumeQueueHandler)]);
-        uses.Select(static use => use.Handler).Should().BeEquivalentTo(handlers, "one use of the job store per operation");
+        uses.Should().BeEquivalentTo(handlers, "each operation uses the jobs, or the queues they are messages of");
     }
 
     [Fact]

@@ -8,7 +8,7 @@ namespace Elarion.Settings;
 
 /// <summary>
 /// The default registration of <c>Elarion.Settings</c> (ADR-0152): the settings, registered when the host names a database and a module
-/// declares a setting or a type injects one of their contracts. <c>Elarion.Settings.Sql</c> keeps them in a SQL database.
+/// declares a setting or a type injects one of their contracts. On a host with a SQL database they are kept there.
 /// </summary>
 /// <remarks>Called by the generated composition of every host that references this package; an application does not
 /// call it.</remarks>

@@ -1,9 +1,7 @@
 using System.Security.Claims;
-using Elarion.Abstractions.MultiTenancy;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 
@@ -13,9 +11,7 @@ namespace Elarion.Devices.AspNetCore;
 /// Signs a device in at the protocol's address by its scheme, whatever the default scheme and the fallback policy of the host
 /// are (spec 0121, FR-024, FR-025, FR-038).
 /// </summary>
-internal sealed class DeviceProtocolAuthentication(
-    IOptions<AuthenticationOptions> authentication,
-    ILogger<DeviceProtocolAuthentication> logger) {
+internal sealed class DeviceProtocolAuthentication(IOptions<AuthenticationOptions> authentication) {
     private static readonly TimeSpan StoreRetry = TimeSpan.FromSeconds(30);
 
     /// <summary>The name <c>AddElarionDevices</c> gave the scheme; null when nobody added it.</summary>
@@ -32,7 +28,9 @@ internal sealed class DeviceProtocolAuthentication(
             return new Caller { Status = StatusCodes.Status403Forbidden };
         if (!result.Succeeded || result.Properties.GetParameter<DeviceIdentity>(DeviceAuthenticationHandler.DeviceParameter) is not { } device)
             return Unauthorized(context, "Bearer error=\"invalid_token\"");
-        if (!await CanBeServedAsync(context, device, cancellationToken).ConfigureAwait(false))
+        // Of the request, not of the constructor: the host asks for the scheme while it maps its endpoints.
+        var links = context.RequestServices.GetRequiredService<IDeviceLinks>();
+        if (!await links.CanServeAsync(device, cancellationToken).ConfigureAwait(false))
             return new Caller { Status = StatusCodes.Status503ServiceUnavailable, RetryAfter = StoreRetry };
 
         return new Caller { Principal = result.Principal, Device = device };
@@ -41,26 +39,6 @@ internal sealed class DeviceProtocolAuthentication(
     private static Caller Unauthorized(HttpContext context, string challenge) {
         context.Response.Headers[HeaderNames.WWWAuthenticate] = challenge;
         return new Caller { Status = StatusCodes.Status401Unauthorized };
-    }
-
-    // Under a store per tenant the tenant can be suspended or its store behind: the device is to come back, not to be told
-    // that something it did failed.
-    private async ValueTask<bool> CanBeServedAsync(HttpContext context, DeviceIdentity device,
-        CancellationToken cancellationToken) {
-        var services = context.RequestServices;
-        if (device.TenantId is null || services.GetService<IStoreLoop>() is null) return true;
-
-        await using var scope = services.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope();
-        try {
-            using var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(device.TenantId);
-            await scope.ServiceProvider.GetRequiredService<IDeviceOpenWorkStore>()
-                .FindConfigurationAsync(device.Id, cancellationToken).ConfigureAwait(false);
-            return true;
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested) {
-            logger.LogWarning(ex, "Device {DeviceId} is asked to come back: the store of its tenant is not available.", device.Id);
-            return false;
-        }
     }
 
     /// <summary>A device, or the status of a refusal.</summary>

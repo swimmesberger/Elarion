@@ -345,7 +345,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .Combine(context.CompilationProvider)
             .Select(static (source, _) => ProbeReferencedSiblings(source.Left, source.Right))
             .WithTrackingName("BootstrapperSiblings");
-        // Whether the host can register migration streams (ADR-0143): Elarion.Migrations is referenced.
+        // Whether the host can register migration streams (ADR-0143): Elarion.Sql is referenced.
         var hasMigrationStreams = context.CompilationProvider
             .Select(static (compilation, _) =>
                 compilation.GetTypeByMetadataName(MigrationStreamMetadataName) is not null);
@@ -1741,7 +1741,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     /// module switches: a switched-off module's steps still run and its tables stay. A stream's scopes are the
     /// module's own assembly under its namespace and each of its parts as a whole (ADR-0140's membership); it depends
     /// on the streams of the modules it depends on or reads (ADR-0171), directly or through modules without a stream,
-    /// and carries the module's read surface. Emitted only when the host references Elarion.Migrations.
+    /// and carries the module's read surface. Emitted only when the host references Elarion.Sql.
     /// </summary>
     private static void AppendMigrationStreams(StringBuilder sb, Composition composition) {
         if (!composition.HasMigrationStreams)

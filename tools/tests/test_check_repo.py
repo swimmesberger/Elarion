@@ -8,11 +8,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import check_repo  # noqa: E402
 from check_repo import check  # noqa: E402
 
 PAGE = "---\ntype: {type}\ntitle: \"{title}\"\ndescription: \"{title}.\"\nstatus: stable\n---\n# {title}\n"
@@ -128,7 +126,7 @@ FIXTURE = {
     "src/Elarion.Connections/ClientConnectionRegistry.cs": REGISTRY,
     "src/Elarion/MultiTenancy/TenantContext.cs": PROSE,
     "src/Elarion/Elarion.csproj": PROJECT.format(friends="Elarion.Tests;Elarion.Benchmarks"),
-    "src/Elarion.Connections/Elarion.Connections.csproj": PROJECT.format(friends="Elarion"),
+    "src/Elarion.Connections/Elarion.Connections.csproj": PROJECT.format(friends="Elarion.Tests"),
 }
 
 
@@ -141,9 +139,6 @@ class RepositoryCheck(unittest.TestCase):
         os.symlink("../.agents/skills", self.root / ".claude" / "skills")
         (self.root / ".cursor").mkdir()
         os.symlink("../.mcp.json", self.root / ".cursor" / "mcp.json")
-        listed = mock.patch.object(check_repo, "INTERNALS", {"Elarion.Connections": ("Elarion",)})
-        listed.start()
-        self.addCleanup(listed.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -383,10 +378,6 @@ class RepositoryCheck(unittest.TestCase):
     def test_generated_text_that_opens_internals_passes(self):
         self.write("src/Elarion/Emitter.cs", 'class E {\n    const string Text = "[assembly: InternalsVisibleTo(\\"Elarion.Jobs\\")]";\n}\n')
         self.assertEqual(check(self.root), [])
-
-    def test_a_listed_pair_without_its_grant_is_reported(self):
-        self.write("src/Elarion.Connections/Elarion.Connections.csproj", PROJECT.format(friends="Elarion.Tests"))
-        self.assertFinding("tools/check_repo.py", "Elarion.Connections -> Elarion", "remove the pair")
 
     def test_a_package_without_a_row_on_the_package_page_is_reported(self):
         self.write("src/Elarion.Jobs/Elarion.Jobs.csproj", PROJECT.format(friends="Elarion.Tests"))

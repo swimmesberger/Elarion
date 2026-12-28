@@ -20,7 +20,6 @@
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Sql\Elarion.Sql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
-    <ProjectReference Include="..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
   </ItemGroup>
 
   <!-- Integration events on the SQL session (ADR-0275): a publish appends to a journal, and each consumer gets the event

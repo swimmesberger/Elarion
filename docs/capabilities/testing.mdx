@@ -20,10 +20,9 @@ packages give it what Rails, Laravel, Django and Ecto give theirs
 
 | Package | What it holds |
 | --- | --- |
-| `Elarion.Testing` | The concurrent test call, `ConcurrentCalls`, and the [host as a process](#the-published-host): `ElarionHostProcess`, `CallOperationAsync` and `TestIdentityProxy`. Depends on `Elarion.Abstractions` only. |
-| `Elarion.Testing.Sql` | The fixture (`ElarionTestFixture`), the test scope, the database pool, the SQLite test server and the statement log. Provider-neutral; no container library. |
+| `Elarion.Testing` | The concurrent test call, `ConcurrentCalls`, and the [host as a process](#the-published-host): `ElarionHostProcess`, `CallOperationAsync` and `TestIdentityProxy`; the fixture (`ElarionTestFixture`), the test scope, the database pool, the SQLite test server and the statement log; [simulated connections](/docs/capabilities/connections/testing). Provider-neutral; no container library. |
 | `Elarion.Testing.PostgreSql` | `PostgreSqlTestServer`: a PostgreSQL container through Testcontainers, or a server the run names. `PostgreSqlTestRelay`: a connection to it that a test can cut and freeze. |
-| `Elarion.Testing.AspNetCore` | The web fixture (`ElarionWebTestFixture`): a host composed on a `WebApplicationBuilder`, served in memory, with HTTP clients that call as a given user. |
+| `Elarion.Testing.AspNetCore` | The web fixture (`ElarionWebTestFixture`): a host composed on a `WebApplicationBuilder`, served in memory, with HTTP clients that call as a given user. `WebSocketTestHost`: a real WebSocket upgrade. |
 
 All four are referenced by test projects only, and none depends on a test framework: the fixture's
 `InitializeAsync` and `DisposeAsync` are the ones xUnit's `IAsyncLifetime` calls.

@@ -23,7 +23,7 @@ internal static class CapabilityUseEmission {
     /// <param name="handler">The class name of the type that uses the capability.</param>
     /// <param name="isOptional">Whether the type works without a provider.</param>
     /// <param name="detail">What the type needs from the provider by name.</param>
-    /// <param name="contract">The name of the contract the type injects, unless it declares the capability.</param>
+    /// <param name="contract">The contract the type injects, as <c>typeof</c> takes it, unless it declares the capability.</param>
     /// <param name="switchedOff">The expression that says whether the module is switched off.</param>
     public static string OfModule(string capability, string module, string handler, bool isOptional = false,
         string? detail = null, string? contract = null, string switchedOff = SwitchedOffParameter) {
@@ -35,13 +35,18 @@ internal static class CapabilityUseEmission {
         return Statement(capability, HostModule, handler, isOptional, null, contract, string.Empty);
     }
 
+    /// <summary>The class name a use says, of a type known by its fully qualified name.</summary>
+    public static string ClassNameOf(string typeFqn) {
+        return typeFqn.Substring(typeFqn.LastIndexOfAny(['.', ':']) + 1);
+    }
+
     private static string Statement(string capability, string module, string handler, bool isOptional, string? detail,
         string? contract, string switchedOff) {
         return "global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, "
                + $"new {UseFqn} {{ Capability = {CapabilityFqn}.{capability}, Module = {module}, Handler = {Literal(handler)}"
                + (isOptional ? ", IsOptional = true" : string.Empty)
                + (detail is null ? string.Empty : $", Detail = {Literal(detail)}")
-               + (contract is null ? string.Empty : $", Contract = {Literal(contract)}")
+               + (contract is null ? string.Empty : $", Contract = typeof({contract})")
                + switchedOff + " });";
     }
 

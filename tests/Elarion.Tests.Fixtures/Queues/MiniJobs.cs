@@ -95,7 +95,7 @@ internal sealed class MiniJobContext(IMessageContext message) : IJobContext {
     public int Attempt => message.Attempt;
     public DateTimeOffset? PlannedFor => null;
     public Type? CommandType => null;
-    public string? ScheduleInTenant => null;
+    public string? ScheduledInEveryStore => null;
     public ValueTask ReportAsync(int? percent, string? text, CancellationToken ct = default) => ValueTask.CompletedTask;
     public ValueTask SaveAsync<T>(T state, CancellationToken ct = default) where T : class => throw new NotSupportedException();
     public ValueTask<T?> LoadAsync<T>(CancellationToken ct = default) where T : class => throw new NotSupportedException();

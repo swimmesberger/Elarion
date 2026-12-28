@@ -106,9 +106,7 @@ public static class SettingsPostgreSqlServiceCollectionExtensions {
         services.AddScoped<ISqlSettingsChangeNotifier>(static provider =>
             new PostgreSqlTransactionalSettingsChangeNotifier(
                 provider.GetRequiredService<PostgreSqlSettingsChangeOptions>(),
-                new SessionSettingsChangeNotifier(
-                    provider.GetRequiredService<SettingsChangeDispatch>(),
-                    provider.GetRequiredService<ISqlSessionEnlistment>()),
+                provider.GetRequiredKeyedService<ISqlSettingsChangeNotifier>(ISqlSettingsChangeNotifier.InProcess),
                 provider.GetService<ISqlCatalogSession>()));
 
         services.TryAddEnumerable(

@@ -80,7 +80,7 @@ public sealed record ElarionHostRequirement {
     /// </summary>
     public required string Reason { get; init; }
 
-    /// <summary>What the host does to provide it, as the start check says it (<c>reference Elarion.Auditing.PostgreSql</c>).</summary>
+    /// <summary>What the host does to provide it, as the start check says it (<c>reference Elarion.Auditing</c>).</summary>
     public required string Remedy { get; init; }
 
     /// <summary>What the host's registrations give the service: the names of its implementations, or the database the host names.</summary>
@@ -109,7 +109,7 @@ public sealed record ElarionHostRequirement {
 /// foreach (var requirement in ElarionHostRequirements.Of(builder.Services, "TimeTracking"))
 ///     Console.WriteLine($"{requirement.Service} ({requirement.Reason}): {requirement.Remedy}.");
 /// // IOwnerDirectory (required port): register exactly one implementation.
-/// // IAuditTrail ([Auditable] handlers: AddItem): reference Elarion.Auditing.PostgreSql.
+/// // IAuditTrail ([Auditable] handlers: AddItem): reference Elarion.Auditing.
 /// // ElarionDatabase (written for PostgreSQL): compose it into a host on PostgreSQL.
 /// </code>
 /// </example>
@@ -209,6 +209,8 @@ public static class ElarionHostRequirements {
                                      && string.Equals(descriptor.ServiceType.FullName, provider.Contract, StringComparison.Ordinal))
                 .Select(DescribeImplementation)
                 .ToList();
+            // A host may implement just what its modules inject, such as a scheduler of its own.
+            if (implementations.Count == 0) implementations = OwnImplementations(services, group);
             // A delivery that ends in its consumer's transaction needs no inbox (spec 0127).
             if (group.Key.Capability == ElarionCapability.EventConsumers && TransactionalEventBus(services) is { } bus)
                 implementations = [bus];
@@ -229,6 +231,22 @@ public static class ElarionHostRequirements {
 
         AddDatabases(services, requirements);
         return requirements;
+    }
+
+    // What implements the contracts the uses inject, when there is one for each of them and no use declares the capability.
+    private static List<string> OwnImplementations(IServiceCollection services, IEnumerable<ElarionCapabilityUse> uses) {
+        var implementations = new List<string>();
+        foreach (var contract in uses.Select(static use => use.Contract).Distinct()) {
+            var own = contract is null ? null : services.LastOrDefault(descriptor =>
+                !descriptor.IsKeyedService
+                && (descriptor.ServiceType == contract
+                    || (descriptor.ServiceType.IsConstructedGenericType && descriptor.ServiceType.GetGenericTypeDefinition() == contract)));
+            if (own is null) return [];
+
+            implementations.Add(DescribeImplementation(own));
+        }
+
+        return implementations;
     }
 
     // The database a module or a composed part is written for (ADR-0209), from what the build knows of the composition:
@@ -353,6 +371,12 @@ public static class ElarionHostRequirements {
         return items.Count == 1 ? items[0] : string.Join(", ", items.Take(items.Count - 1)) + " and " + items[^1];
     }
 
+    /// <summary>The name of a contract as a sentence says it: <c>IQueue</c> for <c>IQueue&lt;T&gt;</c>.</summary>
+    internal static string NameOf(Type contract) {
+        var arity = contract.Name.IndexOf('`');
+        return arity < 0 ? contract.Name : contract.Name[..arity];
+    }
+
     internal static string DescribeImplementation(ServiceDescriptor descriptor) {
         return descriptor.ImplementationType?.Name
                ?? descriptor.ImplementationInstance?.GetType().Name
@@ -369,7 +393,7 @@ public static class ElarionHostRequirements {
     // What declares the capability, then what injects a contract of it, by contract.
     private static string ReasonOf(ElarionCapability capability, IEnumerable<ElarionCapabilityUse> uses) {
         return string.Join("; ", uses
-            .GroupBy(static use => use.Contract)
+            .GroupBy(static use => use.Contract is { } contract ? NameOf(contract) : null)
             .OrderBy(static group => group.Key, StringComparer.Ordinal)
             .Select(group => (group.Key is null ? HandlersThat(capability) : $"types that inject {group.Key}") + ": "
                              + string.Join(", ", group.Select(static use => use.Handler).Distinct(StringComparer.Ordinal))));

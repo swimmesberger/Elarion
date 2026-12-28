@@ -81,7 +81,7 @@ public sealed class ContractUseGeneratorTests {
         uses.Should().Contain("static partial void RecordContractUses(");
         uses.Should().Contain(
             "Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.ProtectedColumns, Module = \"Gateway\", "
-            + "Handler = \"RotateKey\", Contract = \"IColumnProtector\", IsModuleSwitchedOff = isSwitchedOff }");
+            + "Handler = \"RotateKey\", Contract = typeof(global::Elarion.Abstractions.Protection.IColumnProtector), IsModuleSwitchedOff = isSwitchedOff }");
         uses.Should().Contain("Handler = \"UpstreamSecrets\"");
         uses.Should().NotContain("Unrelated").And.NotContain("Reading\"");
         uses.IndexOf("RotateKey", StringComparison.Ordinal).Should()
@@ -93,19 +93,19 @@ public sealed class ContractUseGeneratorTests {
         var uses = Generated(Run(Module).Result, ModuleFile);
 
         uses.Should().Contain(
-            "ElarionCapability.Queues, Module = \"Gateway\", Handler = \"Readings\", Contract = \"IQueue\", IsModuleSwitchedOff");
+            "ElarionCapability.Queues, Module = \"Gateway\", Handler = \"Readings\", Contract = typeof(global::Elarion.Abstractions.Queues.IQueue<>), IsModuleSwitchedOff");
         uses.Should().Contain(
-            "ElarionCapability.Jobs, Module = \"Gateway\", Handler = \"EveryScheduler\", Contract = \"IJobs\", IsModuleSwitchedOff");
+            "ElarionCapability.Jobs, Module = \"Gateway\", Handler = \"EveryScheduler\", Contract = typeof(global::Elarion.Abstractions.Jobs.IJobs), IsModuleSwitchedOff");
     }
 
     [Fact]
     public void Spec0155_FR012_AParameterThatMayBeMissing_IsAnOptionalUse() {
         Generated(Run(Module).Result, ModuleFile).Should().Contain(
-            "Handler = \"MayGoWithout\", IsOptional = true, Contract = \"IJobs\"");
+            "Handler = \"MayGoWithout\", IsOptional = true, Contract = typeof(global::Elarion.Abstractions.Jobs.IJobs)");
     }
 
     [Fact]
-    public void Spec0155_FR012_AType_ThatNeedsTheCapabilityOnce_NeedsIt() {
+    public void Spec0155_FR012_AType_NeedsTheContract_ThatMayNotBeMissing() {
         var uses = Generated(Run(
             """
             #nullable enable
@@ -121,7 +121,8 @@ public sealed class ContractUseGeneratorTests {
             }
             """).Result, ModuleFile);
 
-        uses.Should().Contain("Handler = \"Imports\", Contract = \"ISchedules\"").And.NotContain("IsOptional");
+        uses.Should().Contain("Handler = \"Imports\", Contract = typeof(global::Elarion.Abstractions.Jobs.ISchedules)")
+            .And.Contain("Handler = \"Imports\", IsOptional = true, Contract = typeof(global::Elarion.Abstractions.Jobs.IJobs)");
     }
 
     [Theory]

@@ -175,6 +175,9 @@ public sealed class JournalGeneratorTests {
         else Assert.Contains(role, registration);
         Assert.Contains("BillingActor", Source(source, "AppActorExtensions.g.cs"));
         Assert.Contains("Billing_OnPaid_JournalRelayRegistration.__JournalDescriptor()", Source(source, "AppActorExtensions.g.cs"));
+        // Spec 0155, FR-002: like a handler that consumes the journal, it uses the journals.
+        Assert.Contains("ElarionCapability.Journals, Module = \"App\", Handler = \"BillingActor\", IsModuleSwitchedOff = isSwitchedOff",
+            Source(source, "Sample_App_AppModuleElarionModuleServices.ActorUses.g.cs"));
     }
 
     [Theory]

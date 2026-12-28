@@ -165,7 +165,7 @@ public sealed class UpdatePropertyHandler(AppDbContext db, IAuditScope audit)
 
 Changes are **independent of the resource axis** — they are recorded whether or not you named a resource.
 
-Reference the durable trail (`Elarion.Auditing.PostgreSql`) and, for `[Audited]` EF Core entities, register change capture
+Reference the durable trail (`Elarion.Auditing`) and, for `[Audited]` EF Core entities, register change capture
 over your `DbContext` (`Elarion.Auditing.EntityFrameworkCore`). When a composed module has an `[Auditable]` handler and
 the host names PostgreSQL, `builder.AddElarion(…)` registers the trail; a host with such a handler and no trail refuses
 to start:
@@ -384,8 +384,7 @@ The transaction makes the outcome paths physically asymmetric, so two thin decor
 
 ## Retention
 
-**Off by default** — an audit trail that silently deletes itself is a compliance bug. Opt in deliberately, before
-`builder.AddElarion(…)`, because the first registration's options hold:
+**Off by default** — an audit trail that silently deletes itself is a compliance bug. Opt in deliberately:
 
 ```csharp
 builder.Services.AddElarionPostgreSqlAuditing(o => {

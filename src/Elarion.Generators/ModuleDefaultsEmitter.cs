@@ -59,6 +59,8 @@ internal static class ModuleDefaultsEmitter {
     public const string RecordClientCommandUsesMethod = "RecordClientCommandUses";
     public const string RecordSettingUsesMethod = "RecordSettingUses";
     public const string RecordContractUsesMethod = "RecordContractUses";
+    public const string RecordEventConsumerUsesMethod = "RecordEventConsumerUses";
+    public const string RecordActorUsesMethod = "RecordActorUses";
 
     public const string ServiceCollectionFqn =
         "global::Microsoft.Extensions.DependencyInjection.IServiceCollection";
@@ -106,7 +108,9 @@ internal static class ModuleDefaultsEmitter {
         RecordDurableObjectUsesMethod,
         RecordClientCommandUsesMethod,
         RecordSettingUsesMethod,
-        RecordContractUsesMethod
+        RecordContractUsesMethod,
+        RecordEventConsumerUsesMethod,
+        RecordActorUsesMethod
     ];
 
     public static string SiblingClassName(string moduleTypeName) {

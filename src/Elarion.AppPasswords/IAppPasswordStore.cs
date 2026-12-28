@@ -3,7 +3,7 @@ using Elarion.Abstractions.Hosting;
 namespace Elarion.AppPasswords;
 
 /// <summary>
-/// Where app passwords are kept (ADR-0111). <c>Elarion.AppPasswords.PostgreSql</c> provides the durable store on the
+/// Where app passwords are kept (ADR-0111). <c>AddElarionPostgreSqlAppPasswords</c> registers the durable store on the
 /// application's database, with or without EF Core, <c>AddElarionInMemoryAppPasswordStore()</c> one for tests. An application whose
 /// credentials live elsewhere replaces the scheme's credential check instead and needs no store.
 /// </summary>

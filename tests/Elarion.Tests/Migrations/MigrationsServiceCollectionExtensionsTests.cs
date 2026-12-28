@@ -161,11 +161,8 @@ public sealed class MigrationsServiceCollectionExtensionsTests {
     }
 
     [Fact]
-    public void InvalidHistoryTableName_FailsAtRunnerConstruction() {
-        var options = new MigrationOptions { HistoryTableName = "bad name; drop" };
-        options.AddScripts(typeof(MigrationsServiceCollectionExtensionsTests).Assembly);
-
-        var act = () => new PostgreSqlMigrationRunner(ConnectionString, options);
+    public void AHistoryTableNameThatIsNoIdentifier_IsRefusedWhereItIsSet() {
+        var act = () => new MigrationOptions { HistoryTableName = "bad name; drop" };
 
         act.Should().Throw<MigrationException>().WithMessage("*bad name; drop*");
     }

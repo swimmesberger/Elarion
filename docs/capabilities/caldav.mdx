@@ -10,11 +10,9 @@ answers the calendar apps' WebDAV requests from it, so sync is exact on every no
 
 | Package | Role |
 | --- | --- |
-| `Elarion.WebDav` | The WebDAV core without a wire: the hardened XML reader, the `DavDispatcher`, `sync-collection`, the store seam `IDavCollectionStore`. NativeAOT-safe. |
-| `Elarion.WebDav.PostgreSql` | The store and its journal on the SQL session, with or without EF Core; its tables come from a migration stream of its own. PostgreSQL. |
-| `Elarion.CalDav` | Calendar sources, `ICalDavPublisher`, the calendar properties and reports. NativeAOT-safe. |
+| `Elarion.WebDav` | Everything without a wire: the WebDAV core (the hardened XML reader, the `DavDispatcher`, `sync-collection`), the store with its journal on the application's PostgreSQL database, calendar sources with `ICalDavPublisher`, the calendar properties and reports, and the same for [address books](/docs/capabilities/carddav). NativeAOT-safe. |
 | `Elarion.WebDav.AspNetCore` | The host: `MapElarionDav()`, `/.well-known/caldav`, the app-password scheme on the DAV routes only. |
-| `Elarion.AppPasswords` (+ `.EntityFrameworkCore`, `.AspNetCore`) | The credential calendar apps send: see [App passwords](/docs/capabilities/app-passwords). |
+| `Elarion.AppPasswords` (+ `.AspNetCore`) | The credential calendar apps send: see [App passwords](/docs/capabilities/app-passwords). |
 
 Address books are served from the same packages and host by [CardDAV](/docs/capabilities/carddav).
 
@@ -24,21 +22,15 @@ Why it is shaped this way, and what was rejected, is in
 ## Getting started
 
 ```bash
-dotnet add package Elarion.CalDav
-dotnet add package Elarion.WebDav.PostgreSql
-```
-
-```bash
+dotnet add package Elarion.WebDav
 dotnet add package Elarion.WebDav.AspNetCore
-dotnet add package Elarion.AppPasswords.PostgreSql
+dotnet add package Elarion.AppPasswords
 dotnet add package Elarion.AppPasswords.AspNetCore
 ```
 
 ```csharp
 builder.Services.AddElarionMigrations();               // runs the store's migration stream
-builder.Services.AddElarionPostgreSqlWebDav(builder.Configuration.GetSection("WebDav"));
-builder.Services.AddElarionCalDav(builder.Configuration.GetSection("CalDav"));
-builder.Services.AddElarionPostgreSqlAppPasswords(builder.Configuration.GetSection("AppPasswords"));
+builder.Services.AddElarionCalDav();
 builder.Services.AddAuthentication()
     .AddElarionAppPasswordAuthentication();          // plus AddElarionIdentityAppPasswordPrincipals<TUser>() or OnCreatePrincipal
 
@@ -281,13 +273,17 @@ objects as written, a counter, and a journal of changes:
 | `elarion_dav_objects` | The objects: name, `uid`, strong `etag`, `content`, `content_type`, the time span they cover (`range_start`, `range_end`). |
 | `elarion_dav_changes` | One row per change: the counter it was given, the object name, added/changed/removed, and when. |
 
-Register the store on the host's PostgreSQL database; the host runs the migration plan:
+A calendar source or an address-book source of the application (`AddElarionCalDavSource`, `AddElarionCardDavSource`) brings the
+store with it; an application with live sources alone has none, and no table. The host names the database and runs the
+migration plan:
 
 ```csharp
 builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // the SQL session, with or without EF Core contexts on it
 builder.Services.AddElarionMigrations();
-builder.Services.AddElarionPostgreSqlWebDav(builder.Configuration.GetSection("WebDav"));
 ```
+
+`AddElarionPostgreSqlWebDav(options => …)` registers the store by itself, for a host that sets its options in code. Each call reads its options from the section of its name (`WebDav`, `CalDav`, `CardDav`), and the configuration wins over what
+the call sets in code.
 
 The store is written once against the [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work)
 ([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md)),

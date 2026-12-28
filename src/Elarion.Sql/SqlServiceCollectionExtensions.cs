@@ -79,7 +79,7 @@ public static class SqlServiceCollectionExtensions {
     /// <see cref="ISqlCatalogSession"/> becomes a session of its own on it, beside the scope's <see cref="ISqlSession"/>.
     /// That session is not the unit of work: there is no transaction across two databases, so each of its statements
     /// commits on its own. Replaces the catalog registrations an <c>AddElarionSqlDatabase</c> overload made, in either
-    /// order. A store per tenant (<c>Elarion.Sql.Tenancy</c>) calls it; a host with one database does not.
+    /// order. A store per tenant calls it; a host with one database does not.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="catalog">The catalog's data source; the caller who registered it owns it.</param>

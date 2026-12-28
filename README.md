@@ -131,7 +131,7 @@ public package, grouped by capability, with the reason to add each one.
 |-----------------------------|----------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|
 | Application model           | `Elarion`                                          | `Validation`, `Resilience`, caching, and feature-flag providers                                                     |
 | Hosting and transports      | `Elarion.AspNetCore`                               | OpenAPI, MCP, schema generation, Identity, `Elarion.Grpc` for unary/server-streaming mapping, or a custom transport |
-| Data access                 | `Elarion.Sql`, `Elarion.Migrations`                | PostgreSQL or SQLite access with generated row mappers, and the migration plan (SQL + code steps); no EF Core       |
+| Data access                 | `Elarion.Sql`                                      | PostgreSQL or SQLite access with generated row mappers, and the migration plan (SQL + code steps); no EF Core       |
 | Data access with EF Core    | `Elarion.EntityFrameworkCore`                      | For an application with an EF Core model: unit of work, paging, bulk operations, and data-level authorization       |
 | Migration plan for EF hosts | `Elarion.Migrations.EntityFrameworkCore`           | EF migrations as plan steps, interleaved with SQL scripts and C# backfills in one history                           |
 | Events and live clients     | `Elarion.Queues`, `Elarion.Journals`, `Elarion.Jobs`, `Elarion.Messaging.Journals`, `Elarion.ClientEvents`, `Elarion.ClientCommands` | PostgreSQL fan-out and SSE transport; `Elarion.WebPush` to notify users whose app is closed                        |
@@ -143,8 +143,7 @@ public package, grouped by capability, with the reason to add each one.
 | Contacts                    | `Elarion.Contacts`                                 | `.vcf` imports of any vCard version with every contact and located error, and vCard 3.0 or 4.0 exports             |
 | Web UI in the executable    | `Elarion.AspNetCore.WebUi`                         | The built web application inside the host's Native AOT executable: compressed at build time, one file to deploy     |
 | Runtime settings            | `Elarion.Settings`                                 | Database persistence on PostgreSQL or SQLite, configuration reload, and PostgreSQL cross-node notifications         |
-| Testing                     | `Elarion.Testing`                                  | The concurrent test call: a command sent many times at once, every result returned in order                         |
-| SQL test fixture            | `Elarion.Testing.Sql`, `.PostgreSql`               | A migrated database per test worker, the host started on it, a rolled-back scope or a reset per test                 |
+| Testing                     | `Elarion.Testing`, `.PostgreSql`                   | A migrated database per test worker, the host started on it, a clean state per test, and a command sent many times at once |
 | Frontend tooling            | `@swimmesberger/elarion-client-generator`  | Typed frontend contributions and framework bindings; `@swimmesberger/elarion-pwa` to install as an app, `@swimmesberger/elarion-webpush` for browser push |
 
 Package names follow capability boundaries: neutral contracts and runtimes do not pull provider or host

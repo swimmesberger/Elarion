@@ -3,6 +3,7 @@ using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Protection;
 using Elarion.Devices.Operations;
 using Elarion.Devices.PostgreSql;
+using Elarion.Hosting.Defaults;
 using Microsoft.Extensions.DependencyInjection;
 
 [assembly: AssemblyMetadata(IElarionPackageDefaults.ManifestKey, "global::Elarion.Devices.DevicesPackageDefaults")]
@@ -29,8 +30,10 @@ public sealed class DevicesPackageDefaults : IElarionPackageDefaults {
         // What the modules declare needs no store, and an application that brings its own IDevices reads it too.
         DeviceRegistration.AddDeclarations(services);
         services.AddElarionAuditing();
+        // One of the services over the store may still be the host's own.
         if (elarion.Database is { Kind: ElarionDatabaseKind.PostgreSql } && !HasOtherStore(services))
-            services.AddElarionPostgreSqlDevices();
+            HostRegistrations.Keep(services, static services => services.AddElarionPostgreSqlDevices(),
+                typeof(IDeviceCredentials), typeof(IDeviceConfigurations), typeof(IDeviceCommands), typeof(IDeviceCalls));
     }
 
     private static bool HasOtherStore(IServiceCollection services) {

@@ -39,7 +39,7 @@ where a UI needs page numbers and a total count.
 
 <Callout type="info">
   The `Page<T>` and `OffsetPage<T>` envelopes and the `IKeysetPageRequest`/`IOffsetPageRequest` contracts live in
-  `Elarion.Abstractions.Paging`. `Elarion.Paging` holds what both data tiers share and depends on no provider: the sort
+  `Elarion.Abstractions.Paging`. `Elarion.Sql`, namespace `Elarion.Paging`, holds what both data tiers share and depends on no provider: the sort
   grammar (`SortKeySet`, `SortMap<T>`), the cursor codec, `[Keyset<T>]` and `PageSize`. The calls that run a page come
   with the data tier; reference its package in the project that owns your records or entities and the handlers:
 
@@ -50,14 +50,13 @@ where a UI needs page numbers and a total count.
   <PackageReference Include="Elarion.Sql" Version="0.5.2" />
   ```
 
-  `Elarion.Sql` pages a hand-written statement (`QueryKeysetPageAsync`, `QueryOffsetPageAsync`) and brings
-  `Elarion.Paging` along.
+  `Elarion.Sql` pages a hand-written statement (`QueryKeysetPageAsync`, `QueryOffsetPageAsync`).
 
   </Tab>
   <Tab value="EF Core">
 
   ```xml
-  <PackageReference Include="Elarion.Paging" Version="0.5.2" />
+  <PackageReference Include="Elarion.Sql" Version="0.5.2" />
   <PackageReference Include="Elarion.EntityFrameworkCore" Version="0.5.2" />
   ```
 

@@ -13,8 +13,6 @@
     <ProjectReference Include="..\Elarion.Queues\Elarion.Queues.csproj"/>
     <!-- The records are written on the SQL session (ADR-0145), with generated [SqlRecord] mappers. -->
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
-    <!-- Their table is a step of the host's migration plan, in a stream of its own (ADR-0143). -->
-    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
   </ItemGroup>
 
   <!-- The row mappers are generated into this assembly; nothing of the generator ships with the package. -->
@@ -26,6 +24,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\HostRegistrations\**\*.cs" LinkBase="HostRegistrations"/>
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
     <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
@@ -33,8 +32,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
-    <!-- Device commands are a layer of their own on the same ledger (ADR-0293). -->
-    <InternalsVisibleTo Include="Elarion.Devices"/>
   </ItemGroup>
 
 </Project>

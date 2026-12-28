@@ -14,7 +14,7 @@ public readonly record struct IdempotencyStoreKey(string Operation, IdempotencyS
 
 /// <summary>
 /// The atomic idempotency-record store. Implementations claim, complete, abandon, and purge keys; the durable
-/// PostgreSQL implementation (<c>Elarion.Idempotency.PostgreSql</c>, on the SQL session) writes the record in the
+/// PostgreSQL implementation (<c>Elarion.Sql.PostgreSql</c>, on the SQL session) writes the record in the
 /// caller's transaction and relies on a database unique constraint to serialize concurrent duplicates across nodes.
 /// </summary>
 [UsesCapability(ElarionCapability.Idempotency)]

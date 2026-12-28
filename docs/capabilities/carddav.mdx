@@ -11,9 +11,9 @@ serves calendars and address books alike.
 
 | Package | Role |
 | --- | --- |
-| `Elarion.CardDav` | Address-book sources, `ICardDavPublisher`, the address-book properties and reports. NativeAOT-safe. |
-| `Elarion.WebDav`, `Elarion.WebDav.PostgreSql`, `Elarion.WebDav.AspNetCore` | The WebDAV core, the store and the host, shared with CalDAV: see [CalDAV](/docs/capabilities/caldav#the-host). |
-| `Elarion.AppPasswords` (+ `.EntityFrameworkCore`, `.AspNetCore`) | The credential contacts apps send: see [App passwords](/docs/capabilities/app-passwords). |
+| `Elarion.WebDav` | Address-book sources, `ICardDavPublisher`, the address-book properties and reports; the WebDAV core and the store are shared with CalDAV. NativeAOT-safe. |
+| `Elarion.WebDav.AspNetCore` | The host, shared with CalDAV: see [CalDAV](/docs/capabilities/caldav#the-host). |
+| `Elarion.AppPasswords` (+ `.AspNetCore`) | The credential contacts apps send: see [App passwords](/docs/capabilities/app-passwords). |
 | `Elarion.Contacts` | The contact model, reader and writer: see [Contacts](/docs/capabilities/contacts). |
 
 Why it is shaped this way, and what was left out, is in
@@ -23,14 +23,12 @@ Why it is shaped this way, and what was left out, is in
 ## Getting started
 
 ```bash
-dotnet add package Elarion.CardDav
-dotnet add package Elarion.WebDav.PostgreSql
+dotnet add package Elarion.WebDav
 dotnet add package Elarion.WebDav.AspNetCore
 ```
 
 ```csharp
-builder.Services.AddElarionPostgreSqlWebDav(builder.Configuration.GetSection("WebDav"));   // tables: its own migration stream
-builder.Services.AddElarionCardDav(builder.Configuration.GetSection("CardDav"));
+builder.Services.AddElarionCardDav();   // its options: the section CardDav
 // app passwords and MapElarionDav() as on the CalDAV page; nothing else changes on the host
 ```
 
@@ -217,8 +215,8 @@ and its values are escaped as a read entry's are. `contact.ToProperties(ContactF
 list to start from.
 
 An application whose address books are all live needs no store: `AddElarionCardDav()` and its live sources are all it
-registers, without `AddElarionPostgreSqlWebDav` and its tables. `ICardDavPublisher` still resolves, and says
-which store to register if it is used for a published source.
+registers, and it gets no table. `ICardDavPublisher` still resolves, and says which store to register if it is used for a
+published source.
 
 - **Answered by a CTag, without sync tokens.** A live address book answers `getctag`, has no `sync-token`, and does not
   offer `sync-collection` (a `sync-collection` answers `403` with `supported-report`). Every contacts app falls back to
@@ -302,7 +300,7 @@ import a `.vcf` file, which `ContactWriter.ToStreamedFile` produces) and Apple's
 
 ## Configuration
 
-`AddElarionCardDav(configuration)` binds `CardDavOptions` from the `CardDav` section. Contact data uses
+`AddElarionCardDav()` reads `CardDavOptions` from the `CardDav` section. Contact data uses
 `Elarion.Contacts`' own options:
 
 | Key | Default |

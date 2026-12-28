@@ -4,8 +4,8 @@ description: Compose an Elarion host with builder.AddElarion, app.UseElarion and
 ---
 
 The host composes the modules it references and serves their operations. It names its choices, its database and the
-options only it can give, in one call; every capability a composed module uses is registered because a module uses it
-and its package is referenced. Modules own application logic.
+options only it can give, in one call; a capability is registered because something in the application
+[uses it](#what-a-reference-does-and-what-a-use-does) and its package is referenced. Modules own application logic.
 
 ## Host project references
 
@@ -59,9 +59,9 @@ needs no `using`. It composes in this order, once (a second call throws):
 3. The kernel services and resilience policies of every referenced assembly, never gated (see
    [Services](/docs/concepts/services#kernel-services)).
 4. The operation dispatcher, built once and shared by every transport, with the session operation.
-5. The default of every referenced package, which reads what the modules use and what the host chose: the validator,
-   the handler cache, the resilience runtime, the job store, the idempotency store, the audit trail, actor snapshots,
-   the operation wire, MCP, OpenAPI.
+5. The default of every referenced package, which registers what the application uses and the host's choices allow: the
+   validator, the handler cache, the resilience runtime, the stores of jobs, queues, journals, workflows, settings,
+   idempotency keys and the audit trail, the operation wire, MCP, OpenAPI.
 6. The framework's own defaults: the claims current user, authorization, after-commit work, `TimeProvider`, and the
    node timers when a module has one.
 
@@ -142,6 +142,59 @@ See [Serialization](/docs/capabilities/serialization) for the canonical `IElario
   you need the full contract regardless of runtime gating.
 </Callout>
 
+## What a reference does, and what a use does
+
+**A reference makes the default of a package available. A use registers it**: its store, its tables, its worker
+([ADR-0306](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0306-a-reference-makes-a-default-available-and-a-use-registers-it.md)).
+A package that only comes along with another one costs a host nothing. These are uses:
+
+- a declaration on a type of a composed module: `[Idempotent]`, `[Auditable]`, `[Cacheable]`, `[Job]`, `[Queue]`, `[Workflow]`,
+  `[ClientCommand]`, `[ConsumeEvent]` of an integration event and `[ConsumeJournal]`, on a method of an actor too, a declared
+  setting, a resource filter with `Shared = true`;
+- a constructor parameter whose type is a contract of the package, such as `IJobs`, `IQueue<T>`, `IIntegrationEventBus`,
+  `ISettingsManager`, `IAppPasswords`, `IDevices` or `IClientCalls`: on a type of a composed module, on a
+  [kernel service](/docs/concepts/services#kernel-services), or on a class of the host's own project. A parameter that may be
+  missing (`IJobs? jobs = null`) registers a referenced package and refuses no host without it.
+
+So a handler that injects `IJobs` is all it takes: the host has the job store, its tables and its worker, on the database it
+names. The tables follow the build and not the configuration: a module that is switched off with `Modules:{Name}:Enabled`
+counts, so two nodes of one database have the same tables.
+
+What works on its own is registered with the reference: validation, MCP, OpenAPI, and the [key ring](/docs/capabilities/key-ring),
+which Data Protection uses without a type that says so. A package with a module of its own, such as `Elarion.Jobs`, `Elarion.Devices`
+or `Elarion.Agents`, is used by that module.
+
+### A use the build does not see
+
+A minimal API, a middleware's `InvokeAsync`, a service asked for by name and a class of a library that the host registers by
+hand take their services where the build does not look. The host states such a use:
+
+```csharp
+builder.AddElarion(elarion => {
+    elarion.UsePostgreSql(connectionString);
+    elarion.DeclareUse(ElarionCapability.IntegrationEvents);   // app.MapPost("/webhook", (IIntegrationEventBus bus) => …)
+});
+```
+
+Without the statement the container says that the service is not registered, at the first request or, for a parameter of a minimal
+API, by reading it from the request's body. `ElarionCapability` is in `Elarion.Abstractions.Hosting`.
+
+### Options, and a store of your own
+
+What a package's own method sets in code holds whether the host calls it before `AddElarion` or after:
+`builder.Services.AddElarionPostgreSqlAuditing(o => o.RetainFor = TimeSpan.FromDays(730))`. The stores that have a section in the
+configuration read it by themselves, and the configuration wins over code.
+
+A store the host registers itself **before** `AddElarion` stays, and the default adds neither a table nor a worker beside it.
+A single service of a package stays too, such as an `IDeviceCredentials` or an `IServiceAccountStore` of the host's own: the
+package registers the rest around it. And a host that implements every contract its modules inject, say an `ISchedules`, is not
+refused because the package behind it is missing.
+
+### What a store leaves behind
+
+A host that stops using a capability no longer registers its store. The tables and their migration history stay in the database,
+untouched, and a host that uses it again continues with them.
+
 ## What the host refuses to start without
 
 A host with a gap does not run half-composed. It refuses, once, with every gap in one message, each one sentence that
@@ -149,7 +202,7 @@ names what needs it and how to supply it:
 
 ```text
 The host cannot start:
-- Handler invoicing.createInvoice of module Invoicing (and 1 more) is [Auditable], and no IAuditTrail is registered: reference Elarion.Auditing.PostgreSql.
+- Handler invoicing.createInvoice of module Invoicing (and 1 more) is [Auditable], and no IAuditTrail is registered: reference Elarion.Auditing, and run the host on PostgreSQL (UsePostgreSql).
 - Module TimeTracking requires IWorkerDirectory, and no implementation is registered.
 ```
 
@@ -162,11 +215,10 @@ When the service provider is built, before the container's own validation, the c
   on `UseInMemory()` runs no migrations and is not refused;
 - a capability a composed module uses without its provider: a handler that validates its request, caches its
   results, is `[Resilient]`, is idempotent, is `[Auditable]`, is behind a feature gate, or runs in a transaction, and a
-  type that injects `IColumnProtector` ([protected columns](/docs/capabilities/protected-columns));
+  type that injects a contract of a package the host lacks, or whose store does not run on its database. A module that is
+  switched off refuses no host;
 - a [required port](/docs/concepts/cross-module-communication#required-ports-and-extension-points) of a composed
-  module without exactly one implementation;
-- a composed module that declares [settings](/docs/concepts/settings#a-modules-settings) without the settings
-  subsystem (`AddElarionSettings`).
+  module without exactly one implementation.
 
 A composed module that reads the [read surface](/docs/concepts/modules#reading-across-modules) of a module the host
 does not compose is refused earlier, by the host's build (`ELMOD024`): the composition is fixed at build time.
@@ -179,8 +231,9 @@ When the host starts, as its first hosted service and before any other touches i
 - a web host that serves HTTP and never called `app.MapElarion()`;
 - devices on PostgreSQL that may have [device keys](/docs/capabilities/devices#device-keys) (`AllowDeviceKeys`), without an
   `IColumnProtector` to encrypt the keys with;
-- a host that references `Elarion.DataProtection.PostgreSql`, outside Development, without a
-  [master key](/docs/capabilities/key-ring#what-the-start-refuses), with a damaged one, or on SQLite;
+- a host on PostgreSQL that references `Elarion.DataProtection`, outside Development, without a
+  [master key](/docs/capabilities/key-ring#what-the-start-refuses) and without another place for its key ring, one with a damaged
+  master key, and one on SQLite with a master key;
 - any other gap a package's start check finds.
 
 Only then does a host on PostgreSQL [wait for its database](#a-database-that-comes-up-later). After its migrations, a host
@@ -206,7 +259,7 @@ same at start.
 What the composition refuses for a module can be read before a host starts:
 `ElarionHostRequirements.Of(builder.Services, "TimeTracking")` lists, from the registrations after `AddElarion`
 without building a provider, the module's **host requirements**: each required port, the provider of each
-capability its handlers use, with the handlers, the settings subsystem when the module declares settings, and the
+capability its types use, with the types, and the
 database the module is written for, or its parts per database, each with the remedy above and whether the registrations
 provide it. A module that configuration switches off keeps only its database requirement, since its migration stream
 runs either way. The start
@@ -217,9 +270,9 @@ listed unless it is missing.
 
 ```csharp
 foreach (var requirement in ElarionHostRequirements.Of(builder.Services, "TimeTracking"))
-    Console.WriteLine($"{requirement.Service.Name} ({requirement.Reason}): {requirement.Remedy}.");
+    Console.WriteLine($"{requirement.Service} ({requirement.Reason}): {requirement.Remedy}.");
 // IWorkerDirectory (required port): register exactly one implementation.
-// IAuditTrail ([Auditable] handlers: RecordTime): reference Elarion.Auditing.PostgreSql.
+// IAuditTrail ([Auditable] handlers: RecordTime): reference Elarion.Auditing, and run the host on PostgreSQL (UsePostgreSql).
 // ElarionDatabase (written for PostgreSQL): compose it into a host on PostgreSQL.
 ```
 

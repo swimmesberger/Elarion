@@ -297,10 +297,9 @@ Write options (`ContactWriteOptions`) are passed per call, not configured. See
 
 ## WebDAV
 
-`AddElarionWebDav(configuration)` (and `AddElarionPostgreSqlWebDav(configuration)`, and
-`AddElarionCalDav`, which calls it) binds `WebDavOptions` (package `Elarion.WebDav`), conventionally from the `WebDav`
-section (`WebDavOptions.SectionName`), with the configuration-binding source generator. The values are validated when
-the host starts.
+`WebDavOptions` (package `Elarion.WebDav`) are read from the `WebDav` section (`WebDavOptions.SectionName`) by whichever call
+registers WebDAV: `AddElarionCalDav()`, `AddElarionCardDav()` or `AddElarionPostgreSqlWebDav()`. What the last one sets in code
+(`options => …`) is the default the section overrides. The values are validated when the host starts.
 
 | Key | Default |
 | --- | --- |
@@ -317,8 +316,8 @@ See [CalDAV](/docs/capabilities/caldav#configuration).
 
 ## CalDAV
 
-`AddElarionCalDav(configuration)` binds `CalDavOptions` (package `Elarion.CalDav`), conventionally from the `CalDav`
-section (`CalDavOptions.SectionName`). Calendar data uses `Elarion.Calendars`' own option types, not limits of this
+`AddElarionCalDav()` reads `CalDavOptions` (package `Elarion.WebDav`) from the `CalDav` section
+(`CalDavOptions.SectionName`), which wins over what `AddElarionCalDav(options => …)` sets. Calendar data uses `Elarion.Calendars`' own option types, not limits of this
 package.
 
 | Key | Default |
@@ -336,8 +335,8 @@ See [CalDAV](/docs/capabilities/caldav#configuration).
 
 ## CardDAV
 
-`AddElarionCardDav(configuration)` binds `CardDavOptions` (package `Elarion.CardDav`), conventionally from the `CardDav`
-section (`CardDavOptions.SectionName`). Contact data uses `Elarion.Contacts`' own option type, not limits of this
+`AddElarionCardDav()` reads `CardDavOptions` (package `Elarion.WebDav`) from the `CardDav` section
+(`CardDavOptions.SectionName`), which wins over what `AddElarionCardDav(options => …)` sets. Contact data uses `Elarion.Contacts`' own option type, not limits of this
 package; the store, journal and request limits are `WebDav`'s.
 
 | Key | Default |
@@ -349,10 +348,9 @@ See [CardDAV](/docs/capabilities/carddav#configuration).
 
 ## App passwords
 
-`AddElarionAppPasswords(configuration)` (and `AddElarionPostgreSqlAppPasswords(configuration)`)
-binds `AppPasswordOptions` (package `Elarion.AppPasswords`), conventionally from the `AppPasswords` section
-(`AppPasswordOptions.SectionName`), with the configuration-binding source generator. The values are validated when the
-host starts.
+`AppPasswordOptions` (package `Elarion.AppPasswords`) are read from the `AppPasswords` section
+(`AppPasswordOptions.SectionName`), which wins over what `AddElarionPostgreSqlAppPasswords(options => …)` sets in code. The values are
+validated when the host starts.
 
 | Key | Default |
 | --- | --- |
@@ -370,11 +368,11 @@ See [App passwords](/docs/capabilities/app-passwords).
 
 ## Key ring
 
-Read by `Elarion.DataProtection.PostgreSql` at start, on top of what `AddElarionPostgreSqlKeyRing` sets in code.
+Read by `Elarion.DataProtection` at start, on top of what `AddElarionPostgreSqlKeyRing` sets in code.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `Elarion:KeyRing:MasterKey` | none | The master key the key ring in the database is encrypted under, made by `key-ring new-master-key`. Required outside Development. |
+| `Elarion:KeyRing:MasterKey` | none | The master key the key ring in the database is encrypted under, made by `key-ring new-master-key`. Required outside Development, unless the host keeps its key ring elsewhere (`PersistKeysTo…`). |
 | `Elarion:KeyRing:PreviousMasterKey` | none | The master key before it, while it is being changed. |
 
 Both are secrets: set them as environment variables (`Elarion__KeyRing__MasterKey`) or through a secret store, not in
@@ -491,9 +489,9 @@ a new version serves, and before a host that runs as a module serves, because it
 
 ## Idempotency purge (options, not config)
 
-`AddElarionPostgreSqlIdempotency(configure => …)` (from `Elarion.Idempotency.PostgreSql`) takes an optional
+`AddElarionPostgreSqlIdempotency(configure => …)` (from `Elarion.Sql.PostgreSql`) takes an optional
 `Action<IdempotencyPurgeOptions>` configured in code rather than `appsettings`. `builder.AddElarion(…)` registers the
-store without options; to set them, call this **before** `AddElarion`, because the first registration's options hold. It tunes the background
+store by itself; call this, before or after it, to set the options. It tunes the background
 `IdempotencyKeyPurgeService` that reclaims expired keys:
 
 | Option | Default |

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Threading.Channels;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.AmbientTenant;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
@@ -74,6 +75,24 @@ internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, ISqlHintLis
 
         _hints?.Send(Channel, string.Create(CultureInfo.InvariantCulture, $"l:{number}:{device.Id}"));
         return link;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<bool> CanServeAsync(DeviceIdentity device, CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(device);
+        if (device.TenantId is null || _services.GetService<IStoreLoop>() is null) return true;
+
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        try {
+            using var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(device.TenantId);
+            await scope.ServiceProvider.GetRequiredService<IDeviceOpenWorkStore>()
+                .FindConfigurationAsync(device.Id, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested) {
+            _logger.LogWarning(ex, "Device {DeviceId} is asked to come back: the store of its tenant is not available.", device.Id);
+            return false;
+        }
     }
 
     /// <inheritdoc />

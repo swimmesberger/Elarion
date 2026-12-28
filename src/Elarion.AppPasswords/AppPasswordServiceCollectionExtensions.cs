@@ -18,7 +18,7 @@ public static class AppPasswordServiceCollectionExtensions {
     /// </summary>
     /// <remarks>
     /// Registers no store: app passwords are durable credentials, so a silent in-memory default would lose them on
-    /// restart. Add <c>AddElarionPostgreSqlAppPasswords()</c> (production, <c>Elarion.AppPasswords.PostgreSql</c>),
+    /// restart. Add <c>AddElarionPostgreSqlAppPasswords()</c> (production),
     /// <see cref="AddElarionInMemoryAppPasswordStore"/> (tests, development) or an <see cref="IAppPasswordStore"/> of
     /// your own. Resolving <see cref="IAppPasswords"/> without a store throws, and so does <see cref="IServiceAccounts"/>
     /// without an <see cref="IServiceAccountStore"/>, which the first two bring.
@@ -46,7 +46,7 @@ public static class AppPasswordServiceCollectionExtensions {
         services.TryAddScoped<IAppPasswords>(provider => new AppPasswordService(
             provider.GetService<IAppPasswordStore>() ?? throw new InvalidOperationException(
                 "No IAppPasswordStore is registered. Call AddElarionPostgreSqlAppPasswords() "
-                + "(Elarion.AppPasswords.PostgreSql), AddElarionInMemoryAppPasswordStore() for tests, or "
+                + "on a host with PostgreSQL, AddElarionInMemoryAppPasswordStore() for tests, or "
                 + "register an IAppPasswordStore of your own."),
             provider.GetRequiredService<IOptions<AppPasswordOptions>>(),
             provider.GetRequiredService<TimeProvider>(),
@@ -55,7 +55,7 @@ public static class AppPasswordServiceCollectionExtensions {
         services.TryAddScoped<IServiceAccounts>(provider => new ServiceAccountService(
             provider.GetService<IServiceAccountStore>() ?? throw new InvalidOperationException(
                 "No IServiceAccountStore is registered. Call AddElarionPostgreSqlAppPasswords() "
-                + "(Elarion.AppPasswords.PostgreSql), AddElarionInMemoryAppPasswordStore() for tests, or "
+                + "on a host with PostgreSQL, AddElarionInMemoryAppPasswordStore() for tests, or "
                 + "register an IServiceAccountStore beside your own IAppPasswordStore."),
             provider.GetRequiredService<TimeProvider>(),
             provider.GetService<IOpenSignIns>()));

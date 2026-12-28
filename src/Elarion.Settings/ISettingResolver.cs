@@ -9,7 +9,7 @@ namespace Elarion.Settings;
 /// scope), the <b>store</b> value, and — only for definitions declared <c>Pinnable</c> in the global scope — a
 /// <b>configuration</b> value that <i>pins</i> the definition. <see cref="ISettingsManager"/> reads through it, so
 /// code never sees a value other than the one that takes effect; the <c>IConfiguration</c> provider in
-/// <c>Elarion.Settings.Configuration</c> is a projection of it, not a second source of truth.
+/// the <c>IConfiguration</c> source of <c>AddElarionSettingsConfiguration</c> is a projection of it, not a second source of truth.
 /// </summary>
 /// <remarks>
 /// The pin check itself lives in <see cref="ISettingPins"/> (a singleton that never touches the store). Bulk

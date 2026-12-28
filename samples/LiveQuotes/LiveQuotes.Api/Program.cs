@@ -47,7 +47,7 @@ app.UseElarion(); // snapshot claims into the scoped ICurrentUser
 
 // The role-holder proxy (ADR-0050): in this single-process sample it installs NOTHING (no role
 // lease is registered), so the pipeline is untouched. The moment you scale to a homogeneous fleet —
-// add Elarion.Coordination.PostgreSql + UsePostgreSql/AddElarionMigrations/AddElarionPostgreSqlActorHome() — every
+// add Elarion.Sql.PostgreSql + UsePostgreSql/AddElarionMigrations/AddElarionPostgreSqlActorHome() — every
 // instance serves these prefixes by transparently forwarding to the actor home. Inefficient by one
 // hop and deliberately so: the prefix list below IS the ingress rule you'll eventually write; move
 // it to your load balancer and delete this line.

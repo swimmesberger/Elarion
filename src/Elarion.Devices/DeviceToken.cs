@@ -43,8 +43,11 @@ public static class DeviceToken {
         return token.Length is >= MinLength and <= MaxLength && HasAlphabet(token);
     }
 
-    /// <summary>Whether <paramref name="text"/> is base64url of any length but none.</summary>
-    internal static bool HasAlphabet(ReadOnlySpan<char> text) {
+    /// <summary>
+    /// Whether <paramref name="text"/> is base64url of any length but none: a credential with such a token is one of a device, if
+    /// maybe a wrong one, and belongs to no other scheme.
+    /// </summary>
+    public static bool HasAlphabet(ReadOnlySpan<char> text) {
         return !text.IsEmpty && !text.ContainsAnyExcept(Allowed);
     }
 }

@@ -51,7 +51,7 @@ public sealed class JobCatalog {
     }
 
     /// <summary>The job whose handler takes <paramref name="commandType"/>, if a composed handler with <c>[Job]</c> does.</summary>
-    internal bool TryFor(Type commandType, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JobDescriptor? descriptor) {
+    public bool TryFor(Type commandType, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JobDescriptor? descriptor) {
         ArgumentNullException.ThrowIfNull(commandType);
         return _byCommand.TryGetValue(commandType, out descriptor);
     }

@@ -27,7 +27,7 @@ public sealed class ModuleSettingsStartCheckTests {
 
         act.Should().Throw<InvalidOperationException>().WithMessage(
             "The host cannot start:*- Class [SettingDefinitions] of module Billing declares settings, and no ISettingsManager is "
-            + "registered: reference Elarion.Settings.Sql, and name the database with UsePostgreSql, UseSqlite or UseInMemory.");
+            + "registered: reference Elarion.Settings, and name the database with UsePostgreSql, UseSqlite or UseInMemory.");
     }
 
     [Fact]

@@ -312,6 +312,18 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
                 ModuleDefaultsEmitter.AddEventConsumersMethod,
                 "EventConsumers",
                 $"{nsPrefix}{className}.{methodName}(services);");
+
+            // Whoever consumes integration events needs a bus that delivers them. Without one nothing is delivered and nothing
+            // fails, so the use refuses no host; what a consumer cannot do without, its inbox, is the handler's use.
+            var uses = kvp.Value.Where(static consumer => consumer.Plane == "Integration")
+                .Select(static consumer => CapabilityUseEmission.ClassNameOf(consumer.ConsumerTypeFqn))
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(static name => name, StringComparer.Ordinal)
+                .Select(name => CapabilityUseEmission.OfModule("IntegrationEvents", module.Name, name, true))
+                .ToList();
+            if (uses.Count > 0)
+                ModuleDefaultsEmitter.EmitUses(spc, module.Namespace, module.TypeName,
+                    ModuleDefaultsEmitter.RecordEventConsumerUsesMethod, "EventConsumerUses", uses);
         }
     }
 

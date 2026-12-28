@@ -20,8 +20,6 @@
     <ProjectReference Include="..\Elarion.Jobs\Elarion.Jobs.csproj"/>
     <!-- The run and step tables are written on the SQL session (ADR-0145), with generated [SqlRecord] mappers. -->
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
-    <!-- Its tables are a step of the host's migration plan, in a stream of its own (ADR-0143). -->
-    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
   </ItemGroup>
 
   <!-- The row mappers are generated into this assembly; nothing of the generator ships with the package. -->
@@ -48,6 +46,7 @@
     <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
     <Compile Include="..\Shared\ClientEventFeed\**\*.cs" LinkBase="ClientEventFeed"/>
     <Compile Include="..\Shared\Commands\**\*.cs" LinkBase="Commands"/>
+    <Compile Include="..\Shared\OwnFlow\**\*.cs" LinkBase="OwnFlow"/>
     <Compile Include="..\Shared\Retries\**\*.cs" LinkBase="Retries"/>
     <Compile Include="..\Shared\SectionOptions\**\*.cs" LinkBase="SectionOptions"/>
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
