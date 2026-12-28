@@ -79,6 +79,37 @@ describe("the compact ErrorState", () => {
     expect(screen.queryByRole("button")).toBeNull()
   })
 
+  // Spec 0162, "Page and server do not fit together".
+  it.each([true, false])("offers to reload a page that does not fit the server, and to try a query again (compact: %s)", async (compact) => {
+    const reload = vi.fn()
+    vi.stubGlobal("location", {reload})
+    const onRetry = vi.fn()
+    try {
+      const {container} = render(
+        <ErrorState compact={compact} error={rpcError({status: 404, kind: "not_found", code: "operation.not_found"})} onRetry={onRetry}/>,
+        {wrapper: wrapper()}
+      )
+      const alert = screen.getByRole("alert")
+      expect(alert.dataset.kind).toBe("contract_mismatch")
+      expect(alert.textContent).toContain("This page and the server do not fit together")
+      expect(await violations(container)).toEqual([])
+      await userEvent.click(screen.getByRole("button", {name: "Try again"}))
+      expect(onRetry).toHaveBeenCalledOnce()
+      expect(reload).not.toHaveBeenCalled()
+      await userEvent.click(screen.getByRole("button", {name: "Reload the page"}))
+      expect(reload).toHaveBeenCalledOnce()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("does not offer to send a command again that was carried out, and says that it was", () => {
+    const refused = Object.assign(new Error("Boom"), {name: "RpcResultValidationError", readOnly: false})
+    render(<ErrorState compact error={refused} onRetry={() => {}}/>, {wrapper: wrapper()})
+    expect(screen.getByRole("alert").textContent).toContain("It was carried out")
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Reload the page"])
+  })
+
   it.each([true, false])("says the page's message instead of the kind's text (compact: %s)", (compact) => {
     render(<ErrorState compact={compact} error={rpcError({kind: "forbidden", code: "forbidden"})} message="Ask your administrator."/>, {wrapper: wrapper()})
     expect(screen.getByRole("alert").textContent).toBe("Ask your administrator.")

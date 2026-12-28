@@ -368,6 +368,12 @@ found, conflict, forbidden, signed out, business rule, decision required, intern
 unavailable, timeout, no connection. A business rule's own message is shown as it is; retry is offered only where
 trying again can help, and the support reference can be copied. `classifyError(error)` gives the same view to a page that renders errors itself.
 
+An operation the server does not know, and an answer the page cannot read, are the kind `contract_mismatch`: page and server run
+different builds, and the error does not tell which one is old. The view says that they do not fit together and has a button that
+reloads the page. With `onRetry` it offers to try again as well, except after a command whose answer could not be read: that was
+carried out, and the text says so. The texts are the labels `elarion.error.contract_mismatch.title`, `.description` and
+`.carried-out`, and `elarion.action.reload`.
+
 The error state stands in the place of what could not be loaded. `compact` makes it a line or two beside other content:
 the failure of an action above a table, in a dialog, below a button. Without an error it shows nothing, so a page renders
 it unconditionally.

@@ -65,7 +65,8 @@ z.union([z.strictObject({ … }), z.strictObject({ … }), z.object({ … }).pas
   with five. It asks through the existing throttle of `check()`, and only when an answer arrives, so there is no timer. An
   application calls the existing `check({ force: true })` for a contract mismatch, as the page shows today with `ZodError`.
 - `src/elarion-ui-headless`: `ErrorKind` gains `contract_mismatch`, before the kind of the status in `classifyError`; its
-  `retryable` is what FR-017 says; labels. `src/elarion-ui`: the button in the error view.
+  `retryable` is what FR-017 says; labels, with a text of its own for a command that was carried out. `src/elarion-ui`: the
+  button in the error view.
 
 ## Where the tests sit
 
@@ -74,7 +75,7 @@ z.union([z.strictObject({ … }), z.strictObject({ … }), z.object({ … }).pas
 - `type-check.ts`: a complete `switch`, a `Record<Status, string>`, and `?? value`.
 - `update.test.ts`: the first value asks once, another one at once and after 1, 2, 4 and 8 minutes more, a known one never,
   alternating ones once a minute.
-- `errors.test.ts` of the UI package: the kind, and `retryable` for an unknown operation, a query and a command.
+- `form.test.ts` and `react.test.tsx` of the headless UI package, `alert.test.tsx` of the other one: the kind, and `retryable` for an unknown operation, a query and a command.
 - The operation wire's tests: the header on a success, on a refusal and on 404; the same value for two hosts of one
   build. The event stream's.
 - `generate.test.ts`: a schema with an unknown member and one with an unknown keyword.
@@ -83,16 +84,16 @@ z.union([z.strictObject({ … }), z.strictObject({ … }), z.object({ … }).pas
 
 | # | Slice | Covers | Needs |
 | --- | --- | --- | --- |
-| 1 | Open answers, `RpcResultValidationError`, the strict generator | FR-001 to FR-007, FR-018, FR-019 | – |
+| 1, built | Open answers, `RpcResultValidationError`, the strict generator | FR-001 to FR-007, FR-018, FR-019 | – |
 | 2, built | The header, `onServerBuild`, `serverBuild` | FR-008 to FR-014, FR-020 | `BuildIdentity` |
-| 3 | `isContractMismatch`, the UI packages | FR-015 to FR-017 | 1 |
+| 3, built | `isContractMismatch`, the UI packages | FR-015 to FR-017 | 1 |
 
 ## Published pages and other files to change with the code
 
 - `capabilities/transports/typescript-client.mdx` (what passes, labels and `switch`, `RpcResultValidationError`),
   `operations.mdx` (the header, CORS), `capabilities/events/client-events.mdx`, `capabilities/pwa.mdx` (the second
-  trigger; the paragraph on the empty list goes), `concepts/frontend-modules/ui-packages.mdx` and
-  `concepts/results-and-errors.mdx` where errors are classified, `concepts/changing-contracts.mdx` of spec 0161.
+  trigger; the paragraph on the empty list goes), `concepts/frontend-modules/ui-packages.mdx`, where errors are classified, and
+  `concepts/changing-contracts.mdx` of spec 0161.
 - The samples' `rpc-schemas.ts` and clients are generated again, and their start files get `onServerBuild`.
 - `CHANGELOG.md` and the `elarion` skill.
 

@@ -1,10 +1,11 @@
 import {StrictMode} from "react"
 import {createRoot} from "react-dom/client"
-import {QueryClient, QueryClientProvider} from "@tanstack/react-query"
+import {MutationCache, QueryCache, QueryClient, QueryClientProvider} from "@tanstack/react-query"
 import {RouterProvider} from "@tanstack/react-router"
 import {createContributionRegistry, place} from "@swimmesberger/elarion-contributions"
 import {ContributionProvider} from "@swimmesberger/elarion-contributions/react"
 import {moduleMounts} from "@swimmesberger/elarion-contributions/tanstack-router"
+import {classifyError} from "@swimmesberger/elarion-ui-headless"
 import {shellNavigation} from "@swimmesberger/elarion-ui-headless/react"
 import {updates} from "@/lib/updates"
 import {loadCapabilities} from "@/platform/session"
@@ -12,7 +13,15 @@ import {ShellRoot} from "@/platform/ShellRoot"
 import {manifests, router} from "./app"
 import "./index.css"
 
-const queryClient = new QueryClient()
+// An operation the server does not know, or an answer this page cannot read: ask whether a newer web app is there. classifyError
+// knows the errors of every module's client.
+const askForUpdate = (error: unknown) => {
+  if (classifyError(error).kind === "contract_mismatch") void updates.check({force: true})
+}
+const queryClient = new QueryClient({
+  queryCache: new QueryCache({onError: askForUpdate}),
+  mutationCache: new MutationCache({onError: askForUpdate}),
+})
 
 // The look follows the system's light or dark preference: the token values in index.css switch under `.dark`.
 const prefersDark = window.matchMedia("(prefers-color-scheme: dark)")

@@ -85,6 +85,7 @@ interface GeneratedClientModule {
   }
   isRetryable(error: unknown): boolean
   isServiceUnavailable(error: unknown): boolean
+  isContractMismatch(error: unknown): boolean
 }
 
 interface RpcApiForTests {
@@ -5128,6 +5129,26 @@ describe('answers of a newer server (spec 0162)', () => {
     expect(command).toMatchObject({name: 'RpcResultValidationError', method: 'invoices.issue', readOnly: false})
     await expect(answering({items: [{...valid, status: 'Overdue'}]}).call('invoices.list', {status: 'Draft'}))
       .resolves.toMatchObject({items: [{status: 'Overdue'}]})
+  })
+
+  it('FR-015, FR-016: names the errors of a page and a server that do not fit together, and repeats none', async () => {
+    const client = await importGeneratedClient(generateRpcClientFiles(schema))
+    const problem = (status: number, code: string) =>
+      new Response(JSON.stringify({code, detail: 'No.'}), {status, headers: {'Content-Type': 'application/problem+json'}})
+    const failure = async (response: Response): Promise<unknown> =>
+      client.createRpcClient({fetch: async () => response}).call('invoices.issue', {}).then(() => undefined, (error: unknown) => error)
+
+    const unknownOperation = await failure(problem(404, 'operation.not_found'))
+    const refusedAnswer = await failure(new Response('{}'))
+    for (const error of [unknownOperation, refusedAnswer, new Error('mapped', {cause: refusedAnswer})]) {
+      expect(client.isContractMismatch(error)).toBe(true)
+      expect(client.isRetryable(error)).toBe(false)
+    }
+
+    for (const error of [await failure(problem(404, 'not_found')), await failure(problem(500, 'internal')),
+      await failure(new Response('<html>')), new TypeError('Failed to fetch'), undefined]) {
+      expect(client.isContractMismatch(error)).toBe(false)
+    }
   })
 
   it('FR-010, FR-011: hands the build of every answer to onServerBuild, sends nothing, and works without the header', async () => {

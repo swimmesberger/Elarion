@@ -4,6 +4,7 @@ import {
   classifyError,
   createForm,
   createLabels,
+  errorLabelKeys,
   getPath,
   requiredMembers,
   setPath,
@@ -119,6 +120,27 @@ describe("error states", () => {
     expect(classifyError(new RpcError("conflict", "concurrency.conflict", "Reload")).retryable).toBe(false)
     const limited = Object.assign(new Error("Slow down"), {name: "RpcError", status: 429, code: "rate_limited"})
     expect(classifyError(limited)).toMatchObject({kind: "rate_limited", retryable: true})
+  })
+
+  // Spec 0162, "Page and server do not fit together".
+  it("names a page and a server that do not fit together, and offers a retry only where nothing was carried out", () => {
+    const unknown = Object.assign(new Error("There is no operation 'x'."), {name: "RpcError", status: 404, kind: "not_found", code: "operation.not_found"})
+    expect(classifyError(unknown)).toMatchObject({kind: "contract_mismatch", code: "operation.not_found", retryable: true})
+
+    const refused = (readOnly: boolean) => Object.assign(new Error("m"), {name: "RpcResultValidationError", readOnly, fieldErrors: {id: ["Required"]}})
+    // The errors of the answer are no errors of a form.
+    expect(classifyError(refused(true))).toMatchObject({kind: "contract_mismatch", code: "contract_mismatch", retryable: true, fieldErrors: {}})
+    expect(classifyError(new Error("mapped", {cause: refused(false)}))).toMatchObject({kind: "contract_mismatch", retryable: false})
+  })
+
+  it("says what helps, and that a command was carried out, in texts the application can replace", () => {
+    const labels = createLabels({messages: {"elarion.error.contract_mismatch.title": "Passt nicht zusammen"}})
+    const refused = (readOnly: boolean) => classifyError(Object.assign(new Error("m"), {name: "RpcResultValidationError", readOnly}))
+    expect(labels.t(errorLabelKeys(refused(true)).title)).toBe("Passt nicht zusammen")
+    expect(labels.t(errorLabelKeys(refused(true)).description)).toContain("try again")
+    expect(labels.t(errorLabelKeys(refused(false)).description)).toContain("It was carried out")
+    expect(labels.t(errorLabelKeys(refused(false)).description)).not.toContain("try again")
+    expect(errorLabelKeys("contract_mismatch").description).toBe("elarion.error.contract_mismatch.description")
   })
 
   it("judges an error wrapped by the application's mapError by its cause", () => {

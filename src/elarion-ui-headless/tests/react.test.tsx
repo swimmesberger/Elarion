@@ -340,6 +340,23 @@ describe("useCommand", () => {
     expect(notify).toHaveBeenCalledWith({kind: "error", title: "Not possible", description: "Closed period"})
   })
 
+  it("notifies that a command was carried out when the page cannot read its answer", async () => {
+    const {client} = fakeClient({
+      create: async () => {
+        throw Object.assign(new Error('The answer of "invoices.create" does not have the shape'), {name: "RpcResultValidationError", readOnly: false})
+      },
+    })
+    const notify = vi.fn()
+    const {wrapper} = harness({notify})
+    const {result} = renderHook(() => useCommand(client, "invoices.create"), {wrapper})
+    await act(() => result.current.submit({number: "7", amountCents: 100}))
+    expect(notify).toHaveBeenCalledWith({
+      kind: "error",
+      title: "This page and the server do not fit together",
+      description: expect.stringContaining("It was carried out") as string,
+    })
+  })
+
   it("reports whether the caller may send it", () => {
     const {client} = fakeClient()
     const {wrapper} = harness()

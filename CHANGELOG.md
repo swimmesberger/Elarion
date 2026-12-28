@@ -35,6 +35,12 @@ minor releases may include breaking changes.
   leaves: `createRpcApi({ onServerBuild: updates.serverBuild })`, the same for `createElarionEvents` and the shell's `transport`. When a page
   reloads has not changed. For a page on another origin, expose the header in the CORS policy. `Elarion.ClientEvents.AspNetCore` references
   `Elarion` now. See [Hearing of a new server](https://elarion.wimmesberger.dev/docs/capabilities/pwa#hearing-of-a-new-server).
+- **A page and a server that do not fit together have an error of their own** (`@swimmesberger/elarion-client-generator`,
+  `@swimmesberger/elarion-ui-headless`, `@swimmesberger/elarion-ui`, spec 0162, ADR-0316). `isContractMismatch(error)` of the generated
+  client is true for `operation.not_found` and `RpcResultValidationError`: ask the update watcher then. In the UI packages the error has the
+  kind `contract_mismatch`, and `ErrorState` offers to reload the page. **[BREAKING]** for a complete table over `ErrorKind`: it needs
+  a line for `contract_mismatch`. See [An answer that does not
+  fit](https://elarion.wimmesberger.dev/docs/capabilities/pwa#an-answer-that-does-not-fit).
 - **An operation keeps its former names** (`Elarion.Abstractions`, `Elarion.AspNetCore`, `Elarion.AspNetCore.Mcp`, `Elarion.Agents`, spec 0161,
   ADR-0315): `[Operation("invoices.issue", Aliases = ["invoices.create"])]` still answers a page of the last release, on every transport
   that routes by name, with the permission of the present name. Documents, tools and the generated client show the present name only. A

@@ -8,6 +8,7 @@ import {paramsSchemaOf, type ElarionClient, type MethodMap, type MethodName, typ
 import {createCommand, type Command, type CommandOutcome, type CommandSnapshot, type DecisionAnswer} from "../command.js"
 import {createForm, visibleClientError, type Form} from "../form.js"
 import {decideCall} from "../gating.js"
+import {errorLabelKeys} from "../labels.js"
 import type {StandardSchemaLike} from "../schema.js"
 import {useShell, type Shell} from "./shell.js"
 import type {ErrorView} from "../errors.js"
@@ -114,10 +115,15 @@ function notifySuccess<P, R>(shell: Shell, message: UseCommandOptions<P, R>["suc
 }
 
 function notifyError(shell: Shell, error: ErrorView): void {
-  const title = shell.labels.t(`elarion.error.${error.kind}.title`)
-  const description = error.kind === "internal" && error.reference !== undefined
-    ? shell.labels.t("elarion.error.internal.reference", {reference: error.reference})
-    : error.message
+  const keys = errorLabelKeys(error)
+  const title = shell.labels.t(keys.title)
+  let description = error.message
+  if (error.kind === "internal" && error.reference !== undefined) {
+    description = shell.labels.t("elarion.error.internal.reference", {reference: error.reference})
+  } else if (error.kind === "contract_mismatch") {
+    // The message names an operation or the member of an answer; what the person needs is whether it was carried out.
+    description = shell.labels.t(keys.description)
+  }
   shell.notify({kind: "error", title, description})
 }
 

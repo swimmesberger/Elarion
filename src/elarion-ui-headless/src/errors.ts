@@ -1,5 +1,5 @@
 // An error state per AppError kind. The generated client throws RpcError (a server answer with a stable code,
-// ADR-0080), RpcTransportError, RpcTimeoutError, RpcParamsValidationError and the decision-cancelled error; this
+// ADR-0080), RpcTransportError, RpcTimeoutError, RpcParamsValidationError, RpcResultValidationError and the decision-cancelled error; this
 // file reads them by their contract (the RpcError's `kind`, else its HTTP `status`; the error names), never by class
 // identity, so it works with every module's own generated client and with an application's mapError that keeps the
 // original as `cause`.
@@ -19,6 +19,8 @@ export type ErrorKind =
   | "unavailable"
   | "timeout"
   | "network"
+  /** Page and server do not fit together: the server does not know the operation, or the page cannot read its answer. */
+  | "contract_mismatch"
   | "cancelled"
 
 /** A classified error: its kind, its stable code, the server's message, and what a form needs from it. */
@@ -35,7 +37,10 @@ export interface ErrorView {
   readonly fieldErrors: FieldErrors
   /** Validation messages that belong to no field. */
   readonly formErrors: readonly string[]
-  /** Whether sending the same call again can succeed. */
+  /**
+   * Whether to offer the person to send the same call again: it can succeed, and it repeats nothing that was carried out. A
+   * query client that repeats calls by itself asks the generated `isRetryable`, which leaves out a `contract_mismatch`.
+   */
   readonly retryable: boolean
   /** The error as thrown. */
   readonly cause: unknown
@@ -69,6 +74,9 @@ const KIND_BY_STATUS: Readonly<Record<number, ErrorKind>> = {
 // The codes a retry can clear (the generated isRetryable).
 const RETRYABLE_CODES: ReadonlySet<string> = new Set(["internal", "idempotency.in_progress", "concurrency.contended", "concurrency.locked"])
 
+// The code of a name the operation wire does not serve.
+const OPERATION_NOT_FOUND = "operation.not_found"
+
 interface RpcErrorLike {
   readonly kind?: unknown
   readonly status?: unknown
@@ -100,6 +108,10 @@ function classifyOne(current: unknown, original: unknown): ErrorView | undefined
     const status = typeof current.status === "number" ? current.status : undefined
     // A 503 is the service being away (maintenance, a restart), with or without a problem details body.
     if (status === 503) return view("unavailable", "unavailable", current.message, original, {retryable: true})
+    // Not a thing that is gone, although it is a 404. Another node may know the operation while a deployment rolls.
+    if (current.code === OPERATION_NOT_FOUND) {
+      return view("contract_mismatch", current.code, current.message, original, {retryable: true})
+    }
     const kind = typeof current.kind === "string" && SERVER_KINDS.has(current.kind)
       ? current.kind as ErrorKind
       : (status !== undefined ? KIND_BY_STATUS[status] : undefined) ?? "internal"
@@ -123,6 +135,11 @@ function classifyOne(current: unknown, original: unknown): ErrorView | undefined
         retryable: false,
       })
     }
+    case "RpcResultValidationError":
+      // The call succeeded: a query may be sent again, a command was carried out.
+      return view("contract_mismatch", "contract_mismatch", current.message, original, {
+        retryable: (current as Error & { readOnly?: boolean }).readOnly === true,
+      })
     case "RpcTransportError": {
       const status = (current as Error & { status?: number }).status ?? 0
       if (status === 503) return view("unavailable", "unavailable", current.message, original, {retryable: true})

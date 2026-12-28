@@ -648,6 +648,23 @@ export function isServiceUnavailable(error: unknown): boolean {
   return false
 }
 
+/**
+ * Whether this client and the server that answered do not fit together: the server does not know the operation, or its
+ * answer does not have the shape the client was generated for (RpcResultValidationError). Either side can be the older
+ * one, and the error does not tell which: the page may have been open since before a deployment, or a new page met a
+ * node that still runs the old build. So ask for the update of the application (`updates.check({ force: true })` of
+ * @swimmesberger/elarion-pwa) and offer to reload. isRetryable is false for both. A command whose answer was refused was
+ * carried out. An error mapError wrapped is judged by its `cause`.
+ */
+export function isContractMismatch(error: unknown): boolean {
+  for (let current = error, depth = 0; current !== undefined && current !== null && depth < 8; depth++) {
+    if (current instanceof RpcError) return current.code === 'operation.not_found'
+    if (current instanceof RpcResultValidationError) return true
+    current = current instanceof Error ? current.cause : undefined
+  }
+  return false
+}
+
 // Thrown locally (before the request reaches the wire) when params fail the generated Zod
 // params schema. `cause` carries the underlying Zod error with the structured issues.
 export class RpcParamsValidationError extends Error {

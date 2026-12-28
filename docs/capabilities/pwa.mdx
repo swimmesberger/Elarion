@@ -340,14 +340,28 @@ and the rules above decide when the page reloads:
 A page on another origin than its API needs the header [exposed by the CORS
 policy](/docs/capabilities/transports/operations#the-build-of-the-server). Without it only the return to the foreground asks.
 
-A response that fails the running build's validation is the surest sign a newer contract is live. Force a check
-there (it still reloads only on the next safe page change):
+### An answer that does not fit
+
+An operation the server does not know, and an answer the page cannot read, say that page and server run different builds. Force a check
+there, in an installed app and in a browser tab alike. It still reloads only on the next safe page change:
 
 ```ts
+import { isContractMismatch } from './generated/rpc-client'
+
+const askForUpdate = (error: unknown) => {
+  if (isContractMismatch(error)) void updates.check({ force: true })
+}
+
 const queryClient = new QueryClient({
-  queryCache: new QueryCache({ onError: (error) => error instanceof RpcResultValidationError && void updates.check({ force: true }) }),
+  queryCache: new QueryCache({ onError: askForUpdate }),
+  mutationCache: new MutationCache({ onError: askForUpdate }),
 })
 ```
+
+`isContractMismatch` knows the errors of the client it was generated with. An application with
+[UI packages](/docs/concepts/frontend-modules/ui-packages#errors) asks `classifyError(error).kind === 'contract_mismatch'` of
+`@swimmesberger/elarion-ui-headless` instead, which knows those of every module's client. Their error view tells the person that page and
+server do not fit together, and has a reload button.
 
 `isPending()`/`subscribe()` back an "Update available" hint, and `reloadNow()` applies the update at once from an
 explicit "Reload" button. Without a build step to publish a version file, compare the hashed entry script instead —

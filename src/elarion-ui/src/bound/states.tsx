@@ -8,6 +8,7 @@ import {
   GitMergeIcon,
   LockIcon,
   LogInIcon,
+  RefreshCwIcon,
   ServerCrashIcon,
   WifiOffIcon,
   type LucideIcon,
@@ -32,6 +33,7 @@ const ICONS: Readonly<Record<ErrorKind, LucideIcon>> = {
   unavailable: ClockIcon,
   timeout: ClockIcon,
   network: WifiOffIcon,
+  contract_mismatch: RefreshCwIcon,
   cancelled: BanIcon,
 }
 
@@ -43,7 +45,7 @@ const SERVER_WORDED: ReadonlySet<ErrorKind> = new Set(["business_rule", "validat
 export interface ErrorStateProps {
   /** What a call threw, or its {@link ErrorView}; nothing shows without one. */
   readonly error: unknown
-  /** Adds a retry button where a retry can help. */
+  /** Adds a retry button where a retry can help. Where page and server do not fit together, a reload button shows without it. */
   readonly onRetry?: () => void
   /** What to say instead of the text for the error's kind: a label key, or the text itself. */
   readonly message?: string
@@ -64,12 +66,20 @@ export function ErrorState({error, onRetry, message, compact = false, className}
       <CopyButton text={view.reference} what="elarion.error.internal.reference.what"/>
     </p>
   )
-  const retry = onRetry !== undefined && view.retryable && (
-    <Button type="button" variant="outline" size="sm" onClick={onRetry}>{labels.t("elarion.action.retry")}</Button>
+  const mayRetry = onRetry !== undefined && view.retryable
+  const actions = (mayRetry || view.kind === "contract_mismatch") && (
+    <div className="flex flex-wrap items-center gap-2">
+      {mayRetry && <Button type="button" variant="outline" size="sm" onClick={onRetry}>{labels.t("elarion.action.retry")}</Button>}
+      {view.kind === "contract_mismatch" && (
+        <Button type="button" variant="outline" size="sm" onClick={() => globalThis.location.reload()}>
+          {labels.t("elarion.action.reload")}
+        </Button>
+      )}
+    </div>
   )
   if (compact) {
     return (
-      <Alert role="alert" variant="destructive" data-kind={view.kind} title={title} action={retry} className={className}>
+      <Alert role="alert" variant="destructive" data-kind={view.kind} title={title} action={actions} className={className}>
         {description !== undefined && <p>{description}</p>}
         {reference}
       </Alert>
@@ -82,14 +92,14 @@ export function ErrorState({error, onRetry, message, compact = false, className}
       <p className="font-medium">{title}</p>
       {description !== undefined && <p className="max-w-prose text-sm text-muted-foreground">{description}</p>}
       {reference}
-      {retry}
+      {actions}
     </div>
   )
 }
 
 function wording(labels: Labels, view: ErrorView, message: string | undefined): { readonly title: string; readonly description: string | undefined } {
   if (message !== undefined) return {title: labels.t(message), description: undefined}
-  const keys = errorLabelKeys(view.kind)
+  const keys = errorLabelKeys(view)
   const description = SERVER_WORDED.has(view.kind) && view.message !== ""
     ? view.message
     : labels.has(keys.description) ? labels.t(keys.description) : undefined

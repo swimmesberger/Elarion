@@ -198,7 +198,8 @@ a request that takes too long with `RpcTimeoutError`; `mapError(error, context)`
 application's own (keep the original as `cause`); `isRetryable(error)` tells a failure a retry can clear (network,
 timeout, `408`/`429`/`5xx`, `internal`, `idempotency.in_progress`, `concurrency.contended`, `concurrency.locked`) from
 a decided answer; `isServiceUnavailable(error)` recognises a `503` (maintenance, a stopped installation), with or
-without a problem details body.
+without a problem details body; `isContractMismatch(error)` recognises a server that does not know the operation and an answer
+this client cannot read, so the application can ask for its update and offer to reload.
 
 ## Framework adapters
 

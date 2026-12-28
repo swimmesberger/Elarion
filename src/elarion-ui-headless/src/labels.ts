@@ -1,7 +1,7 @@
 // Labels and formatting. Every text Elarion's components show is a key under the namespace `elarion`, with an
 // English default here; an application supplies its other locales and may override any key (ADR-0112, section 5).
 // Modules use the same service for their own namespaces.
-import type {ErrorKind} from "./errors.js"
+import type {ErrorKind, ErrorView} from "./errors.js"
 
 /** Parameters interpolated into a label: `{name}` in the text is replaced by `params.name`. */
 export type LabelParams = Readonly<Record<string, string | number>>
@@ -37,6 +37,7 @@ export const defaultLabels: Readonly<Record<string, string>> = {
   "elarion.action.confirm": "Confirm",
   "elarion.action.dismiss": "Dismiss",
   "elarion.action.retry": "Try again",
+  "elarion.action.reload": "Reload the page",
   "elarion.action.submit": "Save",
   "elarion.action.submitting": "Saving…",
   "elarion.action.commit": "Apply",
@@ -134,12 +135,20 @@ export const defaultLabels: Readonly<Record<string, string>> = {
   "elarion.error.timeout.description": "Try again.",
   "elarion.error.network.title": "No connection",
   "elarion.error.network.description": "Check the connection and try again.",
+  "elarion.error.contract_mismatch.title": "This page and the server do not fit together",
+  "elarion.error.contract_mismatch.description": "Reload the page. If that does not help, try again in a few minutes.",
+  "elarion.error.contract_mismatch.carried-out": "It was carried out, but this page cannot show the result. Reload the page to see it.",
   "elarion.error.cancelled.title": "Cancelled",
 }
 
-/** The label key of an error kind's title and description. */
-export function errorLabelKeys(kind: ErrorKind): { readonly title: string; readonly description: string } {
-  return {title: `elarion.error.${kind}.title`, description: `elarion.error.${kind}.description`}
+/**
+ * The label keys of an error's title and description, by its kind. A classified error tells more than its kind: a command
+ * whose answer the page cannot read was carried out, and its description says so.
+ */
+export function errorLabelKeys(error: ErrorKind | ErrorView): { readonly title: string; readonly description: string } {
+  const kind = typeof error === "string" ? error : error.kind
+  const carriedOut = kind === "contract_mismatch" && typeof error !== "string" && !error.retryable
+  return {title: `elarion.error.${kind}.title`, description: `elarion.error.${kind}.${carriedOut ? "carried-out" : "description"}`}
 }
 
 /** Options of {@link createLabels}. */

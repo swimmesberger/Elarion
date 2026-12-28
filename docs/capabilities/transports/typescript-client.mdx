@@ -674,6 +674,11 @@ const queryClient = new QueryClient({
   answer the server decided (validation, not found, conflict — `concurrency.conflict` among them, which asks the user
   to reload first — forbidden, unauthorized, business rule, a decision), a params, result or protocol error and a call the
   caller aborted.
+- **Page and server that do not fit together.** `isContractMismatch(error)` is true for `operation.not_found` and for
+  `RpcResultValidationError`. It does not say which side is old: the page may have been open since before a deployment, or a new
+  page met a node that still runs the old build. Ask the update watcher
+  ([the wiring](/docs/capabilities/pwa#an-answer-that-does-not-fit)) and offer to reload. A query, or an operation the server does not
+  know, can be called again when the person asks for it. A command whose answer failed was carried out.
 
 An unexpected server error (an exception, `code: "internal"`) carries a support reference in `error.reference` —
 the server's configured [unexpected-error](/docs/concepts/results-and-errors#unexpected-errors) answer. Show it next
