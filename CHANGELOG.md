@@ -30,7 +30,9 @@ minor releases may include breaking changes.
   with `countOnly`. `retry`, `retryFrom` and `acceptChange` take `preview` and name the steps that would run again. `workflows.runs.list`
   also filters by trouble, by start and end time and by trace, and `workflows.runs.get` answers the run's trace, the job of each step, the
   signals the run keeps, and what accepting a change repeats. An unreadable signal value is refused with the members that are wrong. A
-  role that holds `workflows:read` or `workflows:operate` has the new permissions. See
+  role that holds `workflows:read` or `workflows:operate` has the new permissions. The module's page is the UI package
+  `@swimmesberger/elarion-workflows` inside the NuGet package: mount it with `...workflows(rootRoute)`. It shows the workflows, their runs
+  and each run with its steps, and what a repair repeats before it is applied. See
   [Operating workflows](https://elarion.wimmesberger.dev/docs/capabilities/operating-workflows).
 - **Settings can be operated** (`Elarion.Settings`, spec 0163, ADR-0317). The new
   [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules) `Settings` has the operations `settings.list`,

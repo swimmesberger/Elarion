@@ -2,6 +2,118 @@
 // Source: Billing sample (rpc-schema.json)
 
 export interface RpcMethods {
+  "auditTrail.get": {
+    params: {
+    id: string
+  }
+    result: {
+    item: {
+      id: string
+      occurredAt: string
+      action: string
+      module?: string | null | undefined
+      userId?: string | null | undefined
+      userName?: string | null | undefined
+      tenantId?: string | null | undefined
+      resource?: string | null | undefined
+      resourceId?: string | null | undefined
+      parentResource?: string | null | undefined
+      parentResourceId?: string | null | undefined
+      outcome: "Succeeded" | "Failed" | "Denied"
+      errorKind?: string | null | undefined
+      traceId?: string | null | undefined
+      changeCount: number
+    }
+    changes: ({
+      entity: string
+      entityId?: string | null | undefined
+      property: string
+      oldValue?: string | null | undefined
+      newValue?: string | null | undefined
+      kind: "Added" | "Modified" | "Deleted"
+    })[]
+    details: unknown
+    unreadable: boolean
+    seal: {
+      state: "NotSealed" | "Waiting" | "Holds" | "Broken"
+      number?: number | null | undefined
+      sealedAt?: string | null | undefined
+      tenantNotCovered: boolean
+    }
+  }
+    errors: {
+      "audit_trail.not_found": { kind: "not_found"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "auditTrail.list": {
+    params: {
+    filter?: {
+      resource?: string | null | undefined
+      resourceId?: string | null | undefined
+      userId?: string | null | undefined
+      from?: string | null | undefined
+      before?: string | null | undefined
+      action?: string | null | undefined
+      outcome?: ("Succeeded" | "Failed" | "Denied") | null | undefined
+      traceId?: string | null | undefined
+      includeReads?: boolean | null | undefined
+    } | null | undefined
+    after?: string | null | undefined
+    before?: string | null | undefined
+    size?: number
+  }
+    result: {
+    items: ({
+      id: string
+      occurredAt: string
+      action: string
+      module?: string | null | undefined
+      userId?: string | null | undefined
+      userName?: string | null | undefined
+      tenantId?: string | null | undefined
+      resource?: string | null | undefined
+      resourceId?: string | null | undefined
+      parentResource?: string | null | undefined
+      parentResourceId?: string | null | undefined
+      outcome: "Succeeded" | "Failed" | "Denied"
+      errorKind?: string | null | undefined
+      traceId?: string | null | undefined
+      changeCount: number
+    })[]
+    startCursor?: string | null | undefined
+    endCursor?: string | null | undefined
+    hasNext: boolean
+    hasPrevious: boolean
+    from?: string | null | undefined
+    readsLeftOut: boolean
+  }
+    errors: {
+      "audit_trail.invalid_filter": { kind: "validation"; data: undefined }
+      "audit_trail.malformed_cursor": { kind: "validation"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "auditTrail.status": {
+    params: unknown
+    result: {
+    sealed: boolean
+    retainFor?: string | null | undefined
+    extent?: {
+      oldestAt?: string | null | undefined
+      newestSeal?: number | null | undefined
+      newestSealAt?: string | null | undefined
+      waiting: number
+      oldestWaitingAt?: string | null | undefined
+    } | null | undefined
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
   "clients.create": {
     params: {
     name: string
@@ -278,6 +390,7 @@ export interface RpcMethods {
       enqueuedBefore?: string | null | undefined
       endedFrom?: string | null | undefined
       endedBefore?: string | null | undefined
+      traceId?: string | null | undefined
     }
     after?: string | null | undefined
     countOnly?: boolean
@@ -294,6 +407,7 @@ export interface RpcMethods {
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
       "jobs.empty_filter": { kind: "validation"; data: undefined }
+      "jobs.invalid_request": { kind: "validation"; data: undefined }
       "jobs.malformed_cursor": { kind: "validation"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
@@ -455,7 +569,11 @@ export interface RpcMethods {
         text?: string | null | undefined
         reportedAt: string
       } | null | undefined
-      parentId?: string | null | undefined
+      parent?: {
+        resource: string
+        id: string
+      } | null | undefined
+      traceId?: string | null | undefined
     }
     command: unknown
     savedState?: unknown
@@ -477,6 +595,7 @@ export interface RpcMethods {
       enqueuedBefore?: string | null | undefined
       endedFrom?: string | null | undefined
       endedBefore?: string | null | undefined
+      traceId?: string | null | undefined
     } | null | undefined
     after?: string | null | undefined
     before?: string | null | undefined
@@ -516,7 +635,11 @@ export interface RpcMethods {
         text?: string | null | undefined
         reportedAt: string
       } | null | undefined
-      parentId?: string | null | undefined
+      parent?: {
+        resource: string
+        id: string
+      } | null | undefined
+      traceId?: string | null | undefined
     })[]
     startCursor?: string | null | undefined
     endCursor?: string | null | undefined
@@ -525,6 +648,7 @@ export interface RpcMethods {
   }
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.invalid_request": { kind: "validation"; data: undefined }
       "jobs.malformed_cursor": { kind: "validation"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
@@ -608,7 +732,11 @@ export interface RpcMethods {
     id: string
   }
     result: {
-    outcome: "Waiting" | "NotRetryable" | "NewerWaits" | "NotFound"
+    outcome: "Waiting" | "NotRetryable" | "NewerWaits" | "RecordedByParent" | "NotFound"
+    parent?: {
+      resource: string
+      id: string
+    } | null | undefined
   }
     errors: {
       "concurrency.conflict": { kind: "conflict"; data: undefined }
@@ -629,6 +757,7 @@ export interface RpcMethods {
       enqueuedBefore?: string | null | undefined
       endedFrom?: string | null | undefined
       endedBefore?: string | null | undefined
+      traceId?: string | null | undefined
     }
     after?: string | null | undefined
     countOnly?: boolean
@@ -637,6 +766,7 @@ export interface RpcMethods {
     retried: number
     notRetryable: number
     newerWaits: number
+    recordedByParent: number
     notFound: number
     matched: number
     more: boolean
@@ -645,6 +775,7 @@ export interface RpcMethods {
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
       "jobs.empty_filter": { kind: "validation"; data: undefined }
+      "jobs.invalid_request": { kind: "validation"; data: undefined }
       "jobs.malformed_cursor": { kind: "validation"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
@@ -793,6 +924,217 @@ export interface RpcMethods {
       } }
     }
   }
+  "settings.list": {
+    params: {
+    search?: string | null | undefined
+  }
+    result: {
+    settings: ({
+      key: string
+      module?: string | null | undefined
+      description?: string | null | undefined
+      field: {
+        members?: ({
+          name: string
+          description?: string | null | undefined
+          kind: "Text" | "Integer" | "Decimal" | "Boolean" | "Choice" | "Date" | "Time" | "DateTime" | "Duration" | "Record" | "Json"
+          isRequired: boolean
+          minimum?: string | null | undefined
+          maximum?: string | null | undefined
+          minimumIsExclusive: boolean
+          maximumIsExclusive: boolean
+          minLength?: number | null | undefined
+          maxLength?: number | null | undefined
+          maxDecimalPlaces?: number | null | undefined
+          pattern?: string | null | undefined
+          choices?: {
+            value: unknown
+            name: string
+          }[] | null | undefined
+        })[] | null | undefined
+        kind: "Text" | "Integer" | "Decimal" | "Boolean" | "Choice" | "Date" | "Time" | "DateTime" | "Duration" | "Record" | "Json"
+        isRequired: boolean
+        minimum?: string | null | undefined
+        maximum?: string | null | undefined
+        minimumIsExclusive: boolean
+        maximumIsExclusive: boolean
+        minLength?: number | null | undefined
+        maxLength?: number | null | undefined
+        maxDecimalPlaces?: number | null | undefined
+        pattern?: string | null | undefined
+        choices?: {
+          value: unknown
+          name: string
+        }[] | null | undefined
+      }
+      isSecret: boolean
+      access: "Editable" | "Pinned" | "ModuleOnly"
+      source: "Default" | "Store" | "Configuration" | "ConfigurationFallback"
+      value?: unknown
+      hasValue: boolean
+      version: number
+      changedAt?: string | null | undefined
+      configurationKey?: string | null | undefined
+      environmentVariable?: string | null | undefined
+      isOutOfLimits: boolean
+      unreadableReason?: string | null | undefined
+    })[]
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "settings.application_wide": { kind: "forbidden"; data: undefined }
+      "settings.tenant_required": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "settings.reset": {
+    params: {
+    key: string
+    version: number
+  }
+    result: {
+    key: string
+    module?: string | null | undefined
+    description?: string | null | undefined
+    field: {
+      members?: ({
+        name: string
+        description?: string | null | undefined
+        kind: "Text" | "Integer" | "Decimal" | "Boolean" | "Choice" | "Date" | "Time" | "DateTime" | "Duration" | "Record" | "Json"
+        isRequired: boolean
+        minimum?: string | null | undefined
+        maximum?: string | null | undefined
+        minimumIsExclusive: boolean
+        maximumIsExclusive: boolean
+        minLength?: number | null | undefined
+        maxLength?: number | null | undefined
+        maxDecimalPlaces?: number | null | undefined
+        pattern?: string | null | undefined
+        choices?: {
+          value: unknown
+          name: string
+        }[] | null | undefined
+      })[] | null | undefined
+      kind: "Text" | "Integer" | "Decimal" | "Boolean" | "Choice" | "Date" | "Time" | "DateTime" | "Duration" | "Record" | "Json"
+      isRequired: boolean
+      minimum?: string | null | undefined
+      maximum?: string | null | undefined
+      minimumIsExclusive: boolean
+      maximumIsExclusive: boolean
+      minLength?: number | null | undefined
+      maxLength?: number | null | undefined
+      maxDecimalPlaces?: number | null | undefined
+      pattern?: string | null | undefined
+      choices?: {
+        value: unknown
+        name: string
+      }[] | null | undefined
+    }
+    isSecret: boolean
+    access: "Editable" | "Pinned" | "ModuleOnly"
+    source: "Default" | "Store" | "Configuration" | "ConfigurationFallback"
+    value?: unknown
+    hasValue: boolean
+    version: number
+    changedAt?: string | null | undefined
+    configurationKey?: string | null | undefined
+    environmentVariable?: string | null | undefined
+    isOutOfLimits: boolean
+    unreadableReason?: string | null | undefined
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "settings.application_wide": { kind: "forbidden"; data: undefined }
+      "settings.concurrency_conflict": { kind: "conflict"; data: {
+        key: string
+      } }
+      "settings.not_editable": { kind: "business_rule"; data: undefined }
+      "settings.not_found": { kind: "not_found"; data: undefined }
+      "settings.pinned": { kind: "business_rule"; data: {
+        key: string
+      } }
+      "settings.tenant_required": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "settings.set": {
+    params: {
+    key: string
+    value: unknown
+    version: number
+  }
+    result: {
+    key: string
+    module?: string | null | undefined
+    description?: string | null | undefined
+    field: {
+      members?: ({
+        name: string
+        description?: string | null | undefined
+        kind: "Text" | "Integer" | "Decimal" | "Boolean" | "Choice" | "Date" | "Time" | "DateTime" | "Duration" | "Record" | "Json"
+        isRequired: boolean
+        minimum?: string | null | undefined
+        maximum?: string | null | undefined
+        minimumIsExclusive: boolean
+        maximumIsExclusive: boolean
+        minLength?: number | null | undefined
+        maxLength?: number | null | undefined
+        maxDecimalPlaces?: number | null | undefined
+        pattern?: string | null | undefined
+        choices?: {
+          value: unknown
+          name: string
+        }[] | null | undefined
+      })[] | null | undefined
+      kind: "Text" | "Integer" | "Decimal" | "Boolean" | "Choice" | "Date" | "Time" | "DateTime" | "Duration" | "Record" | "Json"
+      isRequired: boolean
+      minimum?: string | null | undefined
+      maximum?: string | null | undefined
+      minimumIsExclusive: boolean
+      maximumIsExclusive: boolean
+      minLength?: number | null | undefined
+      maxLength?: number | null | undefined
+      maxDecimalPlaces?: number | null | undefined
+      pattern?: string | null | undefined
+      choices?: {
+        value: unknown
+        name: string
+      }[] | null | undefined
+    }
+    isSecret: boolean
+    access: "Editable" | "Pinned" | "ModuleOnly"
+    source: "Default" | "Store" | "Configuration" | "ConfigurationFallback"
+    value?: unknown
+    hasValue: boolean
+    version: number
+    changedAt?: string | null | undefined
+    configurationKey?: string | null | undefined
+    environmentVariable?: string | null | undefined
+    isOutOfLimits: boolean
+    unreadableReason?: string | null | undefined
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "settings.application_wide": { kind: "forbidden"; data: undefined }
+      "settings.concurrency_conflict": { kind: "conflict"; data: {
+        key: string
+      } }
+      "settings.invalid_value": { kind: "validation"; data: undefined }
+      "settings.not_editable": { kind: "business_rule"; data: undefined }
+      "settings.not_found": { kind: "not_found"; data: undefined }
+      "settings.pinned": { kind: "business_rule"; data: {
+        key: string
+      } }
+      "settings.tenant_required": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
   "timeTracking.addTask": {
     params: {
     targetId: string
@@ -926,26 +1268,141 @@ export interface RpcMethods {
       } }
     }
   }
+  "workflows.list": {
+    params: unknown
+    result: {
+    workflows: ({
+      name: string
+      isKnown: boolean
+      formerNames: string[]
+      module?: string | null | undefined
+      signals: ({
+        name: string
+        value: {
+          members?: ({
+            name: string
+            description?: string | null | undefined
+            kind: "Text" | "Integer" | "Decimal" | "Boolean" | "Choice" | "Date" | "Time" | "DateTime" | "Duration" | "Record" | "Json"
+            isRequired: boolean
+            minimum?: string | null | undefined
+            maximum?: string | null | undefined
+            minimumIsExclusive: boolean
+            maximumIsExclusive: boolean
+            minLength?: number | null | undefined
+            maxLength?: number | null | undefined
+            maxDecimalPlaces?: number | null | undefined
+            pattern?: string | null | undefined
+            choices?: {
+              value: unknown
+              name: string
+            }[] | null | undefined
+          })[] | null | undefined
+          kind: "Text" | "Integer" | "Decimal" | "Boolean" | "Choice" | "Date" | "Time" | "DateTime" | "Duration" | "Record" | "Json"
+          isRequired: boolean
+          minimum?: string | null | undefined
+          maximum?: string | null | undefined
+          minimumIsExclusive: boolean
+          maximumIsExclusive: boolean
+          minLength?: number | null | undefined
+          maxLength?: number | null | undefined
+          maxDecimalPlaces?: number | null | undefined
+          pattern?: string | null | undefined
+          choices?: {
+            value: unknown
+            name: string
+          }[] | null | undefined
+        }
+      })[]
+      schedule?: {
+        name: string
+        cron?: string | null | undefined
+        timeZone?: string | null | undefined
+        every?: string | null | undefined
+        nextAt?: string | null | undefined
+        pausedAt?: string | null | undefined
+      } | null | undefined
+      runs?: {
+        open: number
+        inTrouble: number
+        stalled: number
+        failed: number
+      } | null | undefined
+    })[]
+    succeededRetention: string
+    failedRetention: string
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
   "workflows.runs.acceptChange": {
     params: {
     id: string
+    preview?: boolean
+    previewFingerprint?: string | null | undefined
   }
     result: {
-    from: string
+    from?: string | null | undefined
+    position: number
     deleted: string[]
     reopened: boolean
+    previewFingerprint?: string | null | undefined
   }
     errors: {
       "concurrency.conflict": { kind: "conflict"; data: undefined }
       "concurrency.contended": { kind: "conflict"; data: undefined }
       "concurrency.locked": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
+      "preview.changed": { kind: "conflict"; data: {
+        from?: string | null | undefined
+        position: number
+        deleted: string[]
+        reopened: boolean
+        previewFingerprint?: string | null | undefined
+      } }
+      "preview.unsupported": { kind: "internal"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
       "workflows.not_found": { kind: "not_found"; data: undefined }
       "workflows.not_stalled": { kind: "conflict"; data: undefined }
       "workflows.run_advancing": { kind: "conflict"; data: undefined }
       "workflows.step_job_open": { kind: "conflict"; data: undefined }
       "workflows.step_undone": { kind: "conflict"; data: undefined }
+      "workflows.tenant_required": { kind: "forbidden"; data: undefined }
+    }
+  }
+  "workflows.runs.acceptChangeMany": {
+    params: {
+    filter: {
+      workflow?: string | null | undefined
+      state?: ("Running" | "Succeeded" | "Failed" | "Cancelled" | "Stalled") | null | undefined
+      key?: string | null | undefined
+      inTrouble?: boolean
+      startedFrom?: string | null | undefined
+      startedBefore?: string | null | undefined
+      endedFrom?: string | null | undefined
+      endedBefore?: string | null | undefined
+      traceId?: string | null | undefined
+    }
+    after?: string | null | undefined
+    countOnly?: boolean
+  }
+    result: {
+    repaired: number
+    notRepaired: {
+      code: string
+      count: number
+    }[]
+    matched: number
+    more: boolean
+    next?: string | null | undefined
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "workflows.empty_filter": { kind: "validation"; data: undefined }
+      "workflows.invalid_request": { kind: "validation"; data: undefined }
+      "workflows.malformed_cursor": { kind: "validation"; data: undefined }
       "workflows.tenant_required": { kind: "forbidden"; data: undefined }
     }
   }
@@ -966,6 +1423,42 @@ export interface RpcMethods {
       "workflows.tenant_required": { kind: "forbidden"; data: undefined }
     }
   }
+  "workflows.runs.cancelMany": {
+    params: {
+    filter: {
+      workflow?: string | null | undefined
+      state?: ("Running" | "Succeeded" | "Failed" | "Cancelled" | "Stalled") | null | undefined
+      key?: string | null | undefined
+      inTrouble?: boolean
+      startedFrom?: string | null | undefined
+      startedBefore?: string | null | undefined
+      endedFrom?: string | null | undefined
+      endedBefore?: string | null | undefined
+      traceId?: string | null | undefined
+    }
+    undo: boolean
+    after?: string | null | undefined
+    countOnly?: boolean
+  }
+    result: {
+    cancelled: number
+    undoing: number
+    stopRequested: number
+    alreadyEnded: number
+    notFound: number
+    matched: number
+    more: boolean
+    next?: string | null | undefined
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "workflows.empty_filter": { kind: "validation"; data: undefined }
+      "workflows.invalid_request": { kind: "validation"; data: undefined }
+      "workflows.malformed_cursor": { kind: "validation"; data: undefined }
+      "workflows.tenant_required": { kind: "forbidden"; data: undefined }
+    }
+  }
   "workflows.runs.get": {
     params: {
     id: string
@@ -975,12 +1468,23 @@ export interface RpcMethods {
       id: string
       workflow: string
       key: string
+      tenantId?: string | null | undefined
       state: "Running" | "Succeeded" | "Failed" | "Cancelled" | "Stalled"
       advances: number
       startedAt: string
       endedAt?: string | null | undefined
       stalledAt?: string | null | undefined
       undoIncomplete: boolean
+      error?: {
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
+        message: string
+        code: string
+        data?: unknown
+      } | null | undefined
+      trouble?: {
+        attempts: number
+        nextAt?: string | null | undefined
+      } | null | undefined
       waitsFor?: {
         kind: "Signal" | "Delay" | "Job"
         record: string
@@ -991,13 +1495,12 @@ export interface RpcMethods {
     }
     dueAt?: string | null | undefined
     input: unknown
-    error?: {
-      kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
-      message: string
-      code: string
-      data?: unknown
+    traceId?: string | null | undefined
+    stall?: {
+      reason: string
+      position?: number | null | undefined
+      repeats: string[]
     } | null | undefined
-    stallReason?: string | null | undefined
     cancelRequested: boolean
     undoing: boolean
     steps: ({
@@ -1015,7 +1518,24 @@ export interface RpcMethods {
         code: string
         data?: unknown
       } | null | undefined
+      job?: {
+        name: string
+        state: "Waiting" | "Running" | "Succeeded" | "Failed" | "Interrupted" | "Cancelled" | "Superseded"
+        attempts: number
+        dueAt?: string | null | undefined
+        lastError?: {
+          kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
+          message: string
+          code: string
+          data?: unknown
+        } | null | undefined
+      } | null | undefined
     })[]
+    keptSignals: {
+      name: string
+      sentAt: string
+      value: unknown
+    }[]
   }
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
@@ -1030,6 +1550,12 @@ export interface RpcMethods {
       workflow?: string | null | undefined
       state?: ("Running" | "Succeeded" | "Failed" | "Cancelled" | "Stalled") | null | undefined
       key?: string | null | undefined
+      inTrouble?: boolean
+      startedFrom?: string | null | undefined
+      startedBefore?: string | null | undefined
+      endedFrom?: string | null | undefined
+      endedBefore?: string | null | undefined
+      traceId?: string | null | undefined
     } | null | undefined
     after?: string | null | undefined
     before?: string | null | undefined
@@ -1040,12 +1566,23 @@ export interface RpcMethods {
       id: string
       workflow: string
       key: string
+      tenantId?: string | null | undefined
       state: "Running" | "Succeeded" | "Failed" | "Cancelled" | "Stalled"
       advances: number
       startedAt: string
       endedAt?: string | null | undefined
       stalledAt?: string | null | undefined
       undoIncomplete: boolean
+      error?: {
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
+        message: string
+        code: string
+        data?: unknown
+      } | null | undefined
+      trouble?: {
+        attempts: number
+        nextAt?: string | null | undefined
+      } | null | undefined
       waitsFor?: {
         kind: "Signal" | "Delay" | "Job"
         record: string
@@ -1062,7 +1599,45 @@ export interface RpcMethods {
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
+      "workflows.invalid_request": { kind: "validation"; data: undefined }
       "workflows.malformed_cursor": { kind: "validation"; data: undefined }
+      "workflows.tenant_required": { kind: "forbidden"; data: undefined }
+    }
+  }
+  "workflows.runs.retry": {
+    params: {
+    id: string
+    preview?: boolean
+    previewFingerprint?: string | null | undefined
+  }
+    result: {
+    from?: string | null | undefined
+    position: number
+    deleted: string[]
+    reopened: boolean
+    previewFingerprint?: string | null | undefined
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "preview.changed": { kind: "conflict"; data: {
+        from?: string | null | undefined
+        position: number
+        deleted: string[]
+        reopened: boolean
+        previewFingerprint?: string | null | undefined
+      } }
+      "preview.unsupported": { kind: "internal"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "workflows.newer_run": { kind: "conflict"; data: undefined }
+      "workflows.not_found": { kind: "not_found"; data: undefined }
+      "workflows.not_retryable": { kind: "conflict"; data: undefined }
+      "workflows.nothing_failed": { kind: "conflict"; data: undefined }
+      "workflows.run_advancing": { kind: "conflict"; data: undefined }
+      "workflows.step_job_open": { kind: "conflict"; data: undefined }
+      "workflows.step_undone": { kind: "conflict"; data: undefined }
       "workflows.tenant_required": { kind: "forbidden"; data: undefined }
     }
   }
@@ -1070,17 +1645,29 @@ export interface RpcMethods {
     params: {
     id: string
     step: string
+    preview?: boolean
+    previewFingerprint?: string | null | undefined
   }
     result: {
-    from: string
+    from?: string | null | undefined
+    position: number
     deleted: string[]
     reopened: boolean
+    previewFingerprint?: string | null | undefined
   }
     errors: {
       "concurrency.conflict": { kind: "conflict"; data: undefined }
       "concurrency.contended": { kind: "conflict"; data: undefined }
       "concurrency.locked": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
+      "preview.changed": { kind: "conflict"; data: {
+        from?: string | null | undefined
+        position: number
+        deleted: string[]
+        reopened: boolean
+        previewFingerprint?: string | null | undefined
+      } }
+      "preview.unsupported": { kind: "internal"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
       "workflows.newer_run": { kind: "conflict"; data: undefined }
       "workflows.not_found": { kind: "not_found"; data: undefined }
@@ -1089,6 +1676,41 @@ export interface RpcMethods {
       "workflows.step_job_open": { kind: "conflict"; data: undefined }
       "workflows.step_not_found": { kind: "not_found"; data: undefined }
       "workflows.step_undone": { kind: "conflict"; data: undefined }
+      "workflows.tenant_required": { kind: "forbidden"; data: undefined }
+    }
+  }
+  "workflows.runs.retryMany": {
+    params: {
+    filter: {
+      workflow?: string | null | undefined
+      state?: ("Running" | "Succeeded" | "Failed" | "Cancelled" | "Stalled") | null | undefined
+      key?: string | null | undefined
+      inTrouble?: boolean
+      startedFrom?: string | null | undefined
+      startedBefore?: string | null | undefined
+      endedFrom?: string | null | undefined
+      endedBefore?: string | null | undefined
+      traceId?: string | null | undefined
+    }
+    after?: string | null | undefined
+    countOnly?: boolean
+  }
+    result: {
+    repaired: number
+    notRepaired: {
+      code: string
+      count: number
+    }[]
+    matched: number
+    more: boolean
+    next?: string | null | undefined
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "workflows.empty_filter": { kind: "validation"; data: undefined }
+      "workflows.invalid_request": { kind: "validation"; data: undefined }
+      "workflows.malformed_cursor": { kind: "validation"; data: undefined }
       "workflows.tenant_required": { kind: "forbidden"; data: undefined }
     }
   }

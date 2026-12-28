@@ -1,7 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- The static web assets SDK packs the module's UI package into this NuGet package, as a Razor class library packs
+       its wwwroot (ADR-0215). -->
+  <Sdk Name="Microsoft.NET.Sdk.StaticWebAssets"/>
+
+  <!-- The module's UI package lives in web/ (ADR-0214): npm builds it, so the project leaves its files out. -->
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);web/**</DefaultItemExcludes>
+  </PropertyGroup>
 
   <PropertyGroup>
-    <Description>Durable workflows for Elarion (spec 0083): a class marked [Workflow] sends handlers as named steps, each answer is recorded once, and a run goes on after a crash or a deployment by replaying its method against the record. A run goes on by a message of Elarion.Queues, and a step can run as a job of Elarion.Jobs, on PostgreSQL and SQLite; its tables are a migration stream of their own.</Description>
+    <Description>Durable workflows for Elarion (spec 0083): a class marked [Workflow] sends handlers as named steps, each answer is recorded once, and a run goes on after a crash or a deployment by replaying its method against the record. A run goes on by a message of Elarion.Queues, and a step can run as a job of Elarion.Jobs, on PostgreSQL and SQLite; its tables are a migration stream of their own. Has the opt-in module Workflows, with operations and a page that show why a run does not go on and let one or many go on.</Description>
     <PackageTags>elarion;workflows;durable;saga;replay;postgresql;sqlite;dotnet</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
@@ -39,6 +47,12 @@
                       PrivateAssets="all"/>
   </ItemGroup>
   <Import Project="..\Elarion\buildTransitive\Elarion.targets"/>
+
+  <!-- The operator's page (spec 0165, FR-025): the module's UI package, built (web/dist), travels in this NuGet package
+       (ADR-0215). Build it before packing: npm run build at the repository root, or in web/. -->
+  <ItemGroup>
+    <ElarionUiPackage Include="web/package.json"/>
+  </ItemGroup>
 
   <ItemGroup>
     <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>

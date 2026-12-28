@@ -14,6 +14,7 @@
     "src/Elarion.Devices.Updates/web",
     "src/Elarion.Auditing.PostgreSql/web",
     "src/Elarion.Settings/web",
+    "src/Elarion.Workflows/web",
     "samples/Billing/suite/time-tracking/web",
     "samples/Billing/Billing.Web/module-packages/help",
     "samples/Billing/Billing.Application/Modules/Clients/web",

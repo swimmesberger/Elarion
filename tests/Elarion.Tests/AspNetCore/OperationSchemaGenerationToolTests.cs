@@ -375,6 +375,7 @@ public sealed class OperationSchemaGenerationToolTests {
     [InlineData("Elarion.Jobs")]
     [InlineData("Elarion.Auditing.PostgreSql")]
     [InlineData("Elarion.Settings")]
+    [InlineData("Elarion.Workflows")]
     public async Task TheSchemaOfAnOperatorPage_IsTheModules(string package) {
         var root = FindRepositoryRoot();
         var directory = Directory.CreateTempSubdirectory("elarion-package-schema-").FullName;

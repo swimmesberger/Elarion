@@ -32,10 +32,12 @@ export interface ClientSnapshot {
 
 /** Module names declared by the backend (enabled at schema-export time). */
 export const Modules = {
+  "AuditTrail": "AuditTrail",
   "Clients": "Clients",
   "Core": "Core",
   "Invoicing": "Invoicing",
   "Jobs": "Jobs",
+  "Settings": "Settings",
   "TimeTracking": "TimeTracking",
   "Workflows": "Workflows",
 } as const
@@ -50,6 +52,12 @@ export type FlagName = (typeof Flags)[keyof typeof Flags]
 
 /** The declared permission catalog, nested by resource → verb (values are the composed claim strings). */
 export const Permissions = {
+  "auditTrail": {
+    "export": "auditTrail.export",
+    "get": "auditTrail.get",
+    "list": "auditTrail.list",
+    "status": "auditTrail.status",
+  },
   "clients": {
     "create": "clients.create",
     "get": "clients.get",
@@ -96,6 +104,11 @@ export const Permissions = {
     "get": "receipts.get",
     "upload": "receipts.upload",
   },
+  "settings": {
+    "list": "settings.list",
+    "reset": "settings.reset",
+    "set": "settings.set",
+  },
   "timeTracking": {
     "addTask": "timeTracking.addTask",
     "book": "timeTracking.book",
@@ -103,16 +116,23 @@ export const Permissions = {
     "listTasks": "timeTracking.listTasks",
     "searchTargets": "timeTracking.searchTargets",
   },
+  "workflows": {
+    "list": "workflows.list",
+  },
   "workflows.runs": {
     "acceptChange": "workflows.runs.acceptChange",
+    "acceptChangeMany": "workflows.runs.acceptChangeMany",
     "cancel": "workflows.runs.cancel",
+    "cancelMany": "workflows.runs.cancelMany",
     "get": "workflows.runs.get",
     "list": "workflows.runs.list",
+    "retry": "workflows.runs.retry",
     "retryFrom": "workflows.runs.retryFrom",
+    "retryMany": "workflows.runs.retryMany",
     "signal": "workflows.runs.signal",
   },
 } as const
-export type PermissionName = "clients.create" | "clients.get" | "clients.list" | "clients.setTier" | "invoices.clientDunning" | "invoices.create" | "invoices.export" | "invoices.getExport" | "invoices.list" | "invoices.recordPayment" | "invoices.sendStatus" | "invoices.unbilledTime" | "jobs.cancel" | "jobs.cancelMany" | "jobs.deadMessages.get" | "jobs.deadMessages.list" | "jobs.deadMessages.remove" | "jobs.deadMessages.retry" | "jobs.deadMessages.retryMany" | "jobs.get" | "jobs.list" | "jobs.queues.list" | "jobs.queues.pause" | "jobs.queues.resume" | "jobs.retry" | "jobs.retryMany" | "jobs.schedules.list" | "jobs.schedules.pause" | "jobs.schedules.resume" | "jobs.schedules.runNow" | "receipts.get" | "receipts.upload" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets" | "workflows.runs.acceptChange" | "workflows.runs.cancel" | "workflows.runs.get" | "workflows.runs.list" | "workflows.runs.retryFrom" | "workflows.runs.signal"
+export type PermissionName = "auditTrail.export" | "auditTrail.get" | "auditTrail.list" | "auditTrail.status" | "clients.create" | "clients.get" | "clients.list" | "clients.setTier" | "invoices.clientDunning" | "invoices.create" | "invoices.export" | "invoices.getExport" | "invoices.list" | "invoices.recordPayment" | "invoices.sendStatus" | "invoices.unbilledTime" | "jobs.cancel" | "jobs.cancelMany" | "jobs.deadMessages.get" | "jobs.deadMessages.list" | "jobs.deadMessages.remove" | "jobs.deadMessages.retry" | "jobs.deadMessages.retryMany" | "jobs.get" | "jobs.list" | "jobs.queues.list" | "jobs.queues.pause" | "jobs.queues.resume" | "jobs.retry" | "jobs.retryMany" | "jobs.schedules.list" | "jobs.schedules.pause" | "jobs.schedules.resume" | "jobs.schedules.runNow" | "receipts.get" | "receipts.upload" | "settings.list" | "settings.reset" | "settings.set" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets" | "workflows.list" | "workflows.runs.acceptChange" | "workflows.runs.acceptChangeMany" | "workflows.runs.cancel" | "workflows.runs.cancelMany" | "workflows.runs.get" | "workflows.runs.list" | "workflows.runs.retry" | "workflows.runs.retryFrom" | "workflows.runs.retryMany" | "workflows.runs.signal"
 
 /** No role vocabulary in the schema — any string is accepted. */
 export type RoleName = string

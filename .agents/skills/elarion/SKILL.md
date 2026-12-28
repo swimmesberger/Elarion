@@ -106,7 +106,9 @@ missing `AddScoped`. A module is always on unless the host names it in `[assembl
 only then does `Modules:{Name}:Enabled` switch it off. The operations and pages with which a person operates a package
 (`Jobs`, `Workflows`, `Devices`, `DeviceUpdates`) are opt-in modules: the host names those it wants,
 `[assembly: OptInModules("Jobs")]`, and grants `ElarionPermissionSets.Jobs.Operate`. Without the line the package works and has
-no operations.
+no operations. Their pages come in the NuGet package and are mounted with a line each, `...jobs(rootRoute)` or
+`...workflows(rootRoute)` (`routes as workflows` of `@swimmesberger/elarion-workflows`), with their `labels` spread into the shell's; name
+your workflows for the page with `workflows.workflow.<name>`. Write no page or handler of your own to look at jobs or runs.
 
 **Modules over assemblies.** A type belongs to the module whose `[AppModule]` namespace contains it, or to the module
 its assembly names: `[assembly: ModuleContracts("TimeTracking")]` on a contract assembly (every public type there is

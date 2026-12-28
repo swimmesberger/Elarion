@@ -114,6 +114,11 @@ export type RpcEndpoint<M extends RpcMethod> = (
 
 export interface RpcApi {
   readonly $client: RpcClient
+  readonly "auditTrail": {
+    readonly "get": RpcEndpoint<"auditTrail.get">
+    readonly "list": RpcEndpoint<"auditTrail.list">
+    readonly "status": RpcEndpoint<"auditTrail.status">
+  }
   readonly "clients": {
     readonly "create": RpcEndpoint<"clients.create">
     readonly "get": RpcEndpoint<"clients.get">
@@ -163,6 +168,11 @@ export interface RpcApi {
     readonly "get": RpcEndpoint<"receipts.get">
     readonly "upload": RpcEndpoint<"receipts.upload">
   }
+  readonly "settings": {
+    readonly "list": RpcEndpoint<"settings.list">
+    readonly "reset": RpcEndpoint<"settings.reset">
+    readonly "set": RpcEndpoint<"settings.set">
+  }
   readonly "timeTracking": {
     readonly "addTask": RpcEndpoint<"timeTracking.addTask">
     readonly "book": RpcEndpoint<"timeTracking.book">
@@ -171,12 +181,17 @@ export interface RpcApi {
     readonly "searchTargets": RpcEndpoint<"timeTracking.searchTargets">
   }
   readonly "workflows": {
+    readonly "list": RpcEndpoint<"workflows.list">
     readonly "runs": {
       readonly "acceptChange": RpcEndpoint<"workflows.runs.acceptChange">
+      readonly "acceptChangeMany": RpcEndpoint<"workflows.runs.acceptChangeMany">
       readonly "cancel": RpcEndpoint<"workflows.runs.cancel">
+      readonly "cancelMany": RpcEndpoint<"workflows.runs.cancelMany">
       readonly "get": RpcEndpoint<"workflows.runs.get">
       readonly "list": RpcEndpoint<"workflows.runs.list">
+      readonly "retry": RpcEndpoint<"workflows.runs.retry">
       readonly "retryFrom": RpcEndpoint<"workflows.runs.retryFrom">
+      readonly "retryMany": RpcEndpoint<"workflows.runs.retryMany">
       readonly "signal": RpcEndpoint<"workflows.runs.signal">
     }
   }
@@ -191,6 +206,9 @@ export interface RpcClient {
 }
 
 const rpcMethodNames = [
+  "auditTrail.get",
+  "auditTrail.list",
+  "auditTrail.status",
   "clients.create",
   "clients.get",
   "clients.list",
@@ -224,16 +242,24 @@ const rpcMethodNames = [
   "jobs.schedules.runNow",
   "receipts.get",
   "receipts.upload",
+  "settings.list",
+  "settings.reset",
+  "settings.set",
   "timeTracking.addTask",
   "timeTracking.book",
   "timeTracking.listEntries",
   "timeTracking.listTasks",
   "timeTracking.searchTargets",
+  "workflows.list",
   "workflows.runs.acceptChange",
+  "workflows.runs.acceptChangeMany",
   "workflows.runs.cancel",
+  "workflows.runs.cancelMany",
   "workflows.runs.get",
   "workflows.runs.list",
+  "workflows.runs.retry",
   "workflows.runs.retryFrom",
+  "workflows.runs.retryMany",
   "workflows.runs.signal",
 ] as const satisfies readonly RpcMethod[]
 
@@ -289,6 +315,9 @@ export interface RpcMethodInfo {
  * the server authorizes every call.
  */
 export const rpcMethodInfo: { readonly [M in RpcMethod]: RpcMethodInfo } = {
+  "auditTrail.get": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["auditTrail.get"],"roles":[],"serverChecks":false},"tags":{}},
+  "auditTrail.list": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["auditTrail.list"],"roles":[],"serverChecks":false},"tags":{}},
+  "auditTrail.status": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["auditTrail.status"],"roles":[],"serverChecks":false},"tags":{}},
   "clients.create": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["clients.create"],"roles":[],"serverChecks":false},"tags":{}},
   "clients.get": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["clients.get"],"roles":[],"serverChecks":false},"tags":{}},
   "clients.list": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["clients.list"],"roles":[],"serverChecks":false},"tags":{}},
@@ -322,16 +351,24 @@ export const rpcMethodInfo: { readonly [M in RpcMethod]: RpcMethodInfo } = {
   "jobs.schedules.runNow": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["jobs.schedules.runNow"],"roles":[],"serverChecks":false},"tags":{}},
   "receipts.get": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["receipts.get"],"roles":[],"serverChecks":false},"tags":{}},
   "receipts.upload": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["receipts.upload"],"roles":[],"serverChecks":false},"tags":{}},
+  "settings.list": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["settings.list"],"roles":[],"serverChecks":false},"tags":{}},
+  "settings.reset": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["settings.reset"],"roles":[],"serverChecks":false},"tags":{}},
+  "settings.set": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["settings.set"],"roles":[],"serverChecks":false},"tags":{}},
   "timeTracking.addTask": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["timeTracking.addTask"],"roles":[],"serverChecks":false},"tags":{}},
   "timeTracking.book": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["timeTracking.book"],"roles":[],"serverChecks":false},"tags":{}},
   "timeTracking.listEntries": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["timeTracking.listEntries"],"roles":[],"serverChecks":false},"tags":{}},
   "timeTracking.listTasks": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["timeTracking.listTasks"],"roles":[],"serverChecks":false},"tags":{}},
   "timeTracking.searchTargets": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["timeTracking.searchTargets"],"roles":[],"serverChecks":false},"tags":{}},
+  "workflows.list": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["workflows.list"],"roles":[],"serverChecks":false},"tags":{}},
   "workflows.runs.acceptChange": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["workflows.runs.acceptChange"],"roles":[],"serverChecks":false},"tags":{}},
+  "workflows.runs.acceptChangeMany": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["workflows.runs.acceptChangeMany"],"roles":[],"serverChecks":false},"tags":{}},
   "workflows.runs.cancel": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["workflows.runs.cancel"],"roles":[],"serverChecks":false},"tags":{}},
+  "workflows.runs.cancelMany": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["workflows.runs.cancelMany"],"roles":[],"serverChecks":false},"tags":{}},
   "workflows.runs.get": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["workflows.runs.get"],"roles":[],"serverChecks":false},"tags":{}},
   "workflows.runs.list": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["workflows.runs.list"],"roles":[],"serverChecks":false},"tags":{}},
+  "workflows.runs.retry": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["workflows.runs.retry"],"roles":[],"serverChecks":false},"tags":{}},
   "workflows.runs.retryFrom": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["workflows.runs.retryFrom"],"roles":[],"serverChecks":false},"tags":{}},
+  "workflows.runs.retryMany": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["workflows.runs.retryMany"],"roles":[],"serverChecks":false},"tags":{}},
   "workflows.runs.signal": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["workflows.runs.signal"],"roles":[],"serverChecks":false},"tags":{}},
 }
 
@@ -340,10 +377,13 @@ export const rpcMethodInfo: { readonly [M in RpcMethod]: RpcMethodInfo } = {
  * [Reads], a command writes the ones it declares with [Writes], and either has its name's prefix up to the last dot
  * unless it opted out.
  */
-export type RpcResource = "clients" | "elarion" | "invoices" | "jobs" | "jobs.deadMessages" | "jobs.queues" | "jobs.schedules" | "receipts" | "timeTracking" | "workflows.runs"
+export type RpcResource = "auditTrail" | "clients" | "elarion" | "invoices" | "jobs" | "jobs.deadMessages" | "jobs.queues" | "jobs.schedules" | "receipts" | "settings" | "timeTracking" | "workflows" | "workflows.runs"
 
 /** What each method reads (a query) or writes (any other method). */
 export const rpcMethodResources: { readonly [M in RpcMethod]: readonly RpcResource[] } = {
+  "auditTrail.get": ["auditTrail"],
+  "auditTrail.list": ["auditTrail"],
+  "auditTrail.status": ["auditTrail"],
   "clients.create": ["clients"],
   "clients.get": ["clients"],
   "clients.list": ["clients"],
@@ -377,20 +417,28 @@ export const rpcMethodResources: { readonly [M in RpcMethod]: readonly RpcResour
   "jobs.schedules.runNow": ["jobs.schedules"],
   "receipts.get": ["receipts"],
   "receipts.upload": ["receipts"],
+  "settings.list": ["settings"],
+  "settings.reset": ["settings"],
+  "settings.set": ["settings"],
   "timeTracking.addTask": ["timeTracking"],
   "timeTracking.book": ["timeTracking"],
   "timeTracking.listEntries": ["timeTracking"],
   "timeTracking.listTasks": ["timeTracking"],
   "timeTracking.searchTargets": ["timeTracking"],
+  "workflows.list": ["workflows"],
   "workflows.runs.acceptChange": ["workflows.runs"],
+  "workflows.runs.acceptChangeMany": ["workflows.runs"],
   "workflows.runs.cancel": ["workflows.runs"],
+  "workflows.runs.cancelMany": ["workflows.runs"],
   "workflows.runs.get": ["workflows.runs"],
   "workflows.runs.list": ["workflows.runs"],
+  "workflows.runs.retry": ["workflows.runs"],
   "workflows.runs.retryFrom": ["workflows.runs"],
+  "workflows.runs.retryMany": ["workflows.runs"],
   "workflows.runs.signal": ["workflows.runs"],
 }
 
-const rpcInvalidations: Partial<Record<RpcMethod, readonly RpcMethod[]>> = {"clients.create":["clients.get","clients.list"],"clients.setTier":["clients.get","clients.list"],"invoices.create":["invoices.clientDunning","invoices.getExport","invoices.list","invoices.sendStatus","invoices.unbilledTime"],"invoices.export":["invoices.clientDunning","invoices.getExport","invoices.list","invoices.sendStatus","invoices.unbilledTime"],"invoices.recordPayment":["invoices.clientDunning","invoices.getExport","invoices.list","invoices.sendStatus","invoices.unbilledTime"],"jobs.cancel":["jobs.get","jobs.list"],"jobs.cancelMany":["jobs.get","jobs.list"],"jobs.deadMessages.remove":["jobs.deadMessages.get","jobs.deadMessages.list"],"jobs.deadMessages.retry":["jobs.deadMessages.get","jobs.deadMessages.list"],"jobs.deadMessages.retryMany":["jobs.deadMessages.get","jobs.deadMessages.list"],"jobs.queues.pause":["jobs.queues.list"],"jobs.queues.resume":["jobs.queues.list"],"jobs.retry":["jobs.get","jobs.list"],"jobs.retryMany":["jobs.get","jobs.list"],"jobs.schedules.pause":["jobs.schedules.list"],"jobs.schedules.resume":["jobs.schedules.list"],"jobs.schedules.runNow":["jobs.schedules.list"],"receipts.upload":["receipts.get"],"timeTracking.addTask":["timeTracking.listEntries","timeTracking.listTasks","timeTracking.searchTargets"],"timeTracking.book":["timeTracking.listEntries","timeTracking.listTasks","timeTracking.searchTargets"],"workflows.runs.acceptChange":["workflows.runs.get","workflows.runs.list"],"workflows.runs.cancel":["workflows.runs.get","workflows.runs.list"],"workflows.runs.retryFrom":["workflows.runs.get","workflows.runs.list"],"workflows.runs.signal":["workflows.runs.get","workflows.runs.list"]}
+const rpcInvalidations: Partial<Record<RpcMethod, readonly RpcMethod[]>> = {"clients.create":["clients.get","clients.list"],"clients.setTier":["clients.get","clients.list"],"invoices.create":["invoices.clientDunning","invoices.getExport","invoices.list","invoices.sendStatus","invoices.unbilledTime"],"invoices.export":["invoices.clientDunning","invoices.getExport","invoices.list","invoices.sendStatus","invoices.unbilledTime"],"invoices.recordPayment":["invoices.clientDunning","invoices.getExport","invoices.list","invoices.sendStatus","invoices.unbilledTime"],"jobs.cancel":["jobs.get","jobs.list"],"jobs.cancelMany":["jobs.get","jobs.list"],"jobs.deadMessages.remove":["jobs.deadMessages.get","jobs.deadMessages.list"],"jobs.deadMessages.retry":["jobs.deadMessages.get","jobs.deadMessages.list"],"jobs.deadMessages.retryMany":["jobs.deadMessages.get","jobs.deadMessages.list"],"jobs.queues.pause":["jobs.queues.list"],"jobs.queues.resume":["jobs.queues.list"],"jobs.retry":["jobs.get","jobs.list"],"jobs.retryMany":["jobs.get","jobs.list"],"jobs.schedules.pause":["jobs.schedules.list"],"jobs.schedules.resume":["jobs.schedules.list"],"jobs.schedules.runNow":["jobs.schedules.list"],"receipts.upload":["receipts.get"],"settings.reset":["settings.list"],"settings.set":["settings.list"],"timeTracking.addTask":["timeTracking.listEntries","timeTracking.listTasks","timeTracking.searchTargets"],"timeTracking.book":["timeTracking.listEntries","timeTracking.listTasks","timeTracking.searchTargets"],"workflows.runs.acceptChange":["workflows.runs.get","workflows.runs.list"],"workflows.runs.acceptChangeMany":["workflows.runs.get","workflows.runs.list"],"workflows.runs.cancel":["workflows.runs.get","workflows.runs.list"],"workflows.runs.cancelMany":["workflows.runs.get","workflows.runs.list"],"workflows.runs.retry":["workflows.runs.get","workflows.runs.list"],"workflows.runs.retryFrom":["workflows.runs.get","workflows.runs.list"],"workflows.runs.retryMany":["workflows.runs.get","workflows.runs.list"],"workflows.runs.signal":["workflows.runs.get","workflows.runs.list"]}
 
 /**
  * The queries a successful call of `method` makes stale: every query that reads a resource the method writes. Empty
@@ -427,7 +475,7 @@ export function invalidationKeys(method: RpcMethod, options: RpcInvalidationOpti
 
 // The error codes each method declares (ADR-0080), with the kind each fails with: an error's kind is read here
 // first, because the HTTP status alone does not tell it (409 answers a conflict and a decision alike).
-const rpcErrorKinds: Partial<Record<RpcMethod, Readonly<Record<string, RpcErrorKind>>>> = {"clients.create":{"clients.email_taken":"conflict","concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized","validation":"validation"},"clients.get":{"clients.not_found":"not_found","forbidden":"forbidden","unauthorized":"unauthorized"},"clients.list":{"forbidden":"forbidden","unauthorized":"unauthorized"},"clients.setTier":{"clients.not_found":"not_found","concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized"},"invoices.clientDunning":{"forbidden":"forbidden","unauthorized":"unauthorized"},"invoices.create":{"accounts.credit_limit_exceeded":"business_rule","concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","invoices.client_not_found":"not_found","unauthorized":"unauthorized","validation":"validation"},"invoices.export":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","invoices.client_not_found":"not_found","unauthorized":"unauthorized","validation":"validation"},"invoices.getExport":{"forbidden":"forbidden","invoices.export_not_found":"not_found","unauthorized":"unauthorized"},"invoices.list":{"forbidden":"forbidden","unauthorized":"unauthorized"},"invoices.recordPayment":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","invoices.not_found":"not_found","unauthorized":"unauthorized"},"invoices.sendStatus":{"forbidden":"forbidden","invoices.not_found":"not_found","unauthorized":"unauthorized"},"invoices.unbilledTime":{"forbidden":"forbidden","invoices.client_not_found":"not_found","unauthorized":"unauthorized"},"jobs.cancel":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized"},"jobs.cancelMany":{"forbidden":"forbidden","jobs.empty_filter":"validation","jobs.malformed_cursor":"validation","unauthorized":"unauthorized"},"jobs.deadMessages.get":{"forbidden":"forbidden","jobs.dead_message_not_found":"not_found","unauthorized":"unauthorized"},"jobs.deadMessages.list":{"forbidden":"forbidden","jobs.malformed_cursor":"validation","unauthorized":"unauthorized"},"jobs.deadMessages.remove":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized"},"jobs.deadMessages.retry":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized"},"jobs.deadMessages.retryMany":{"forbidden":"forbidden","jobs.empty_filter":"validation","jobs.malformed_cursor":"validation","unauthorized":"unauthorized"},"jobs.get":{"forbidden":"forbidden","jobs.not_found":"not_found","unauthorized":"unauthorized"},"jobs.list":{"forbidden":"forbidden","jobs.malformed_cursor":"validation","unauthorized":"unauthorized"},"jobs.queues.list":{"forbidden":"forbidden","unauthorized":"unauthorized"},"jobs.queues.pause":{"forbidden":"forbidden","jobs.application_wide":"forbidden","jobs.invalid_request":"validation","unauthorized":"unauthorized"},"jobs.queues.resume":{"forbidden":"forbidden","jobs.application_wide":"forbidden","jobs.invalid_request":"validation","unauthorized":"unauthorized"},"jobs.retry":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized"},"jobs.retryMany":{"forbidden":"forbidden","jobs.empty_filter":"validation","jobs.malformed_cursor":"validation","unauthorized":"unauthorized"},"jobs.schedules.list":{"forbidden":"forbidden","unauthorized":"unauthorized"},"jobs.schedules.pause":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","jobs.application_wide":"forbidden","jobs.invalid_request":"validation","jobs.schedule_not_found":"not_found","unauthorized":"unauthorized"},"jobs.schedules.resume":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","jobs.application_wide":"forbidden","jobs.invalid_request":"validation","jobs.schedule_not_found":"not_found","unauthorized":"unauthorized"},"jobs.schedules.runNow":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","jobs.application_wide":"forbidden","jobs.invalid_request":"validation","jobs.schedule_not_found":"not_found","unauthorized":"unauthorized"},"receipts.get":{"forbidden":"forbidden","receipts.not_found":"not_found","unauthorized":"unauthorized"},"receipts.upload":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","receipts.client_not_found":"not_found","unauthorized":"unauthorized","validation":"validation"},"timeTracking.addTask":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","time_tracking.target_unknown":"not_found","time_tracking.task_name_taken":"conflict","unauthorized":"unauthorized","validation":"validation"},"timeTracking.book":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","time_tracking.target_unknown":"not_found","time_tracking.task_unknown":"not_found","unauthorized":"unauthorized","validation":"validation"},"timeTracking.listEntries":{"forbidden":"forbidden","paging.sort_key_unknown":"validation","unauthorized":"unauthorized"},"timeTracking.listTasks":{"forbidden":"forbidden","unauthorized":"unauthorized","validation":"validation"},"timeTracking.searchTargets":{"forbidden":"forbidden","unauthorized":"unauthorized","validation":"validation"},"workflows.runs.acceptChange":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized","workflows.not_found":"not_found","workflows.not_stalled":"conflict","workflows.run_advancing":"conflict","workflows.step_job_open":"conflict","workflows.step_undone":"conflict","workflows.tenant_required":"forbidden"},"workflows.runs.cancel":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized","workflows.tenant_required":"forbidden"},"workflows.runs.get":{"forbidden":"forbidden","unauthorized":"unauthorized","workflows.not_found":"not_found","workflows.tenant_required":"forbidden"},"workflows.runs.list":{"forbidden":"forbidden","unauthorized":"unauthorized","workflows.malformed_cursor":"validation","workflows.tenant_required":"forbidden"},"workflows.runs.retryFrom":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized","workflows.newer_run":"conflict","workflows.not_found":"not_found","workflows.not_retryable":"conflict","workflows.run_advancing":"conflict","workflows.step_job_open":"conflict","workflows.step_not_found":"not_found","workflows.step_undone":"conflict","workflows.tenant_required":"forbidden"},"workflows.runs.signal":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized","workflows.invalid_request":"validation","workflows.not_found":"not_found","workflows.signal_not_found":"not_found","workflows.signal_unreadable":"validation","workflows.tenant_required":"forbidden"}}
+const rpcErrorKinds: Partial<Record<RpcMethod, Readonly<Record<string, RpcErrorKind>>>> = {"auditTrail.get":{"audit_trail.not_found":"not_found","forbidden":"forbidden","unauthorized":"unauthorized"},"auditTrail.list":{"audit_trail.invalid_filter":"validation","audit_trail.malformed_cursor":"validation","forbidden":"forbidden","unauthorized":"unauthorized"},"auditTrail.status":{"forbidden":"forbidden","unauthorized":"unauthorized"},"clients.create":{"clients.email_taken":"conflict","concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized","validation":"validation"},"clients.get":{"clients.not_found":"not_found","forbidden":"forbidden","unauthorized":"unauthorized"},"clients.list":{"forbidden":"forbidden","unauthorized":"unauthorized"},"clients.setTier":{"clients.not_found":"not_found","concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized"},"invoices.clientDunning":{"forbidden":"forbidden","unauthorized":"unauthorized"},"invoices.create":{"accounts.credit_limit_exceeded":"business_rule","concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","invoices.client_not_found":"not_found","unauthorized":"unauthorized","validation":"validation"},"invoices.export":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","invoices.client_not_found":"not_found","unauthorized":"unauthorized","validation":"validation"},"invoices.getExport":{"forbidden":"forbidden","invoices.export_not_found":"not_found","unauthorized":"unauthorized"},"invoices.list":{"forbidden":"forbidden","unauthorized":"unauthorized"},"invoices.recordPayment":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","invoices.not_found":"not_found","unauthorized":"unauthorized"},"invoices.sendStatus":{"forbidden":"forbidden","invoices.not_found":"not_found","unauthorized":"unauthorized"},"invoices.unbilledTime":{"forbidden":"forbidden","invoices.client_not_found":"not_found","unauthorized":"unauthorized"},"jobs.cancel":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized"},"jobs.cancelMany":{"forbidden":"forbidden","jobs.empty_filter":"validation","jobs.invalid_request":"validation","jobs.malformed_cursor":"validation","unauthorized":"unauthorized"},"jobs.deadMessages.get":{"forbidden":"forbidden","jobs.dead_message_not_found":"not_found","unauthorized":"unauthorized"},"jobs.deadMessages.list":{"forbidden":"forbidden","jobs.malformed_cursor":"validation","unauthorized":"unauthorized"},"jobs.deadMessages.remove":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized"},"jobs.deadMessages.retry":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized"},"jobs.deadMessages.retryMany":{"forbidden":"forbidden","jobs.empty_filter":"validation","jobs.malformed_cursor":"validation","unauthorized":"unauthorized"},"jobs.get":{"forbidden":"forbidden","jobs.not_found":"not_found","unauthorized":"unauthorized"},"jobs.list":{"forbidden":"forbidden","jobs.invalid_request":"validation","jobs.malformed_cursor":"validation","unauthorized":"unauthorized"},"jobs.queues.list":{"forbidden":"forbidden","unauthorized":"unauthorized"},"jobs.queues.pause":{"forbidden":"forbidden","jobs.application_wide":"forbidden","jobs.invalid_request":"validation","unauthorized":"unauthorized"},"jobs.queues.resume":{"forbidden":"forbidden","jobs.application_wide":"forbidden","jobs.invalid_request":"validation","unauthorized":"unauthorized"},"jobs.retry":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized"},"jobs.retryMany":{"forbidden":"forbidden","jobs.empty_filter":"validation","jobs.invalid_request":"validation","jobs.malformed_cursor":"validation","unauthorized":"unauthorized"},"jobs.schedules.list":{"forbidden":"forbidden","unauthorized":"unauthorized"},"jobs.schedules.pause":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","jobs.application_wide":"forbidden","jobs.invalid_request":"validation","jobs.schedule_not_found":"not_found","unauthorized":"unauthorized"},"jobs.schedules.resume":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","jobs.application_wide":"forbidden","jobs.invalid_request":"validation","jobs.schedule_not_found":"not_found","unauthorized":"unauthorized"},"jobs.schedules.runNow":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","jobs.application_wide":"forbidden","jobs.invalid_request":"validation","jobs.schedule_not_found":"not_found","unauthorized":"unauthorized"},"receipts.get":{"forbidden":"forbidden","receipts.not_found":"not_found","unauthorized":"unauthorized"},"receipts.upload":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","receipts.client_not_found":"not_found","unauthorized":"unauthorized","validation":"validation"},"settings.list":{"forbidden":"forbidden","settings.application_wide":"forbidden","settings.tenant_required":"forbidden","unauthorized":"unauthorized"},"settings.reset":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","settings.application_wide":"forbidden","settings.concurrency_conflict":"conflict","settings.not_editable":"business_rule","settings.not_found":"not_found","settings.pinned":"business_rule","settings.tenant_required":"forbidden","unauthorized":"unauthorized"},"settings.set":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","settings.application_wide":"forbidden","settings.concurrency_conflict":"conflict","settings.invalid_value":"validation","settings.not_editable":"business_rule","settings.not_found":"not_found","settings.pinned":"business_rule","settings.tenant_required":"forbidden","unauthorized":"unauthorized"},"timeTracking.addTask":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","time_tracking.target_unknown":"not_found","time_tracking.task_name_taken":"conflict","unauthorized":"unauthorized","validation":"validation"},"timeTracking.book":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","time_tracking.target_unknown":"not_found","time_tracking.task_unknown":"not_found","unauthorized":"unauthorized","validation":"validation"},"timeTracking.listEntries":{"forbidden":"forbidden","paging.sort_key_unknown":"validation","unauthorized":"unauthorized"},"timeTracking.listTasks":{"forbidden":"forbidden","unauthorized":"unauthorized","validation":"validation"},"timeTracking.searchTargets":{"forbidden":"forbidden","unauthorized":"unauthorized","validation":"validation"},"workflows.list":{"forbidden":"forbidden","unauthorized":"unauthorized"},"workflows.runs.acceptChange":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","preview.changed":"conflict","preview.unsupported":"internal","unauthorized":"unauthorized","workflows.not_found":"not_found","workflows.not_stalled":"conflict","workflows.run_advancing":"conflict","workflows.step_job_open":"conflict","workflows.step_undone":"conflict","workflows.tenant_required":"forbidden"},"workflows.runs.acceptChangeMany":{"forbidden":"forbidden","unauthorized":"unauthorized","workflows.empty_filter":"validation","workflows.invalid_request":"validation","workflows.malformed_cursor":"validation","workflows.tenant_required":"forbidden"},"workflows.runs.cancel":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized","workflows.tenant_required":"forbidden"},"workflows.runs.cancelMany":{"forbidden":"forbidden","unauthorized":"unauthorized","workflows.empty_filter":"validation","workflows.invalid_request":"validation","workflows.malformed_cursor":"validation","workflows.tenant_required":"forbidden"},"workflows.runs.get":{"forbidden":"forbidden","unauthorized":"unauthorized","workflows.not_found":"not_found","workflows.tenant_required":"forbidden"},"workflows.runs.list":{"forbidden":"forbidden","unauthorized":"unauthorized","workflows.invalid_request":"validation","workflows.malformed_cursor":"validation","workflows.tenant_required":"forbidden"},"workflows.runs.retry":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","preview.changed":"conflict","preview.unsupported":"internal","unauthorized":"unauthorized","workflows.newer_run":"conflict","workflows.not_found":"not_found","workflows.not_retryable":"conflict","workflows.nothing_failed":"conflict","workflows.run_advancing":"conflict","workflows.step_job_open":"conflict","workflows.step_undone":"conflict","workflows.tenant_required":"forbidden"},"workflows.runs.retryFrom":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","preview.changed":"conflict","preview.unsupported":"internal","unauthorized":"unauthorized","workflows.newer_run":"conflict","workflows.not_found":"not_found","workflows.not_retryable":"conflict","workflows.run_advancing":"conflict","workflows.step_job_open":"conflict","workflows.step_not_found":"not_found","workflows.step_undone":"conflict","workflows.tenant_required":"forbidden"},"workflows.runs.retryMany":{"forbidden":"forbidden","unauthorized":"unauthorized","workflows.empty_filter":"validation","workflows.invalid_request":"validation","workflows.malformed_cursor":"validation","workflows.tenant_required":"forbidden"},"workflows.runs.signal":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized","workflows.invalid_request":"validation","workflows.not_found":"not_found","workflows.signal_not_found":"not_found","workflows.signal_unreadable":"validation","workflows.tenant_required":"forbidden"}}
 
 /** True when `error` is an RpcError carrying one of the error codes `method` declares. */
 export function isRpcMethodError<M extends RpcMethod>(method: M, error: unknown): error is RpcMethodError<M> {
@@ -1061,3 +1109,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isObjectLike(value: unknown): value is Record<string, unknown> {
   return (typeof value === 'object' && value !== null) || typeof value === 'function'
 }
+
+/** @internal What the client of the HTTP endpoints (http-client.ts) shares with this one; not for applications. */
+export const rpcInternals = {
+  anySignal,
+  defaultErrorCode,
+  defaultIdempotencyKey,
+  mergeHeaders,
+  parseJsonObject,
+  parseTimeoutTag,
+  setApiPath,
+  validationData,
+} as const

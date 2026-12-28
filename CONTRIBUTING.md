@@ -51,7 +51,7 @@ npm test
 npm pack --dry-run --workspace src/elarion-ui   # each package under src/elarion-* you changed
 ```
 
-`Elarion.Jobs`, `Elarion.Auditing.PostgreSql`, `Elarion.Settings`, `Elarion.Devices` and `Elarion.Devices.Updates` carry their
+`Elarion.Jobs`, `Elarion.Auditing.PostgreSql`, `Elarion.Settings`, `Elarion.Workflows`, `Elarion.Devices` and `Elarion.Devices.Updates` carry their
 module's UI package (`web/` in the project's folder) in their NuGet package. A build without it works, but `dotnet pack` refuses a package whose UI package was not built: run the
 npm block first, then build and pack.
 

@@ -3,6 +3,570 @@
   "title": "Elarion operation schema",
   "prefix": "/rpc",
   "methods": {
+    "auditTrail.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The entry\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "occurredAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "action": {
+                "type": "string"
+              },
+              "module": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "userId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "userName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tenantId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "resource": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "resourceId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "parentResource": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "parentResourceId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "outcome": {
+                "enum": [
+                  "Succeeded",
+                  "Failed",
+                  "Denied"
+                ]
+              },
+              "errorKind": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "changeCount": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "occurredAt",
+              "action",
+              "outcome",
+              "changeCount"
+            ]
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entity": {
+                  "type": "string"
+                },
+                "entityId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "property": {
+                  "type": "string"
+                },
+                "oldValue": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "newValue": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "enum": [
+                    "Added",
+                    "Modified",
+                    "Deleted"
+                  ]
+                }
+              },
+              "required": [
+                "entity",
+                "property",
+                "kind"
+              ]
+            }
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "unreadable": {
+            "type": "boolean"
+          },
+          "seal": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "enum": [
+                  "NotSealed",
+                  "Waiting",
+                  "Holds",
+                  "Broken"
+                ]
+              },
+              "number": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "sealedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "tenantNotCovered": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "state",
+              "tenantNotCovered"
+            ]
+          }
+        },
+        "required": [
+          "item",
+          "changes",
+          "details",
+          "unreadable",
+          "seal"
+        ]
+      },
+      "module": "AuditTrail",
+      "errors": {
+        "audit_trail.not_found": {
+          "kind": "not_found"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "auditTrail.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "auditTrail.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "resource": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The entries of one resource type, such as invoices. With resourceId also the entries that name the record as their parent."
+              },
+              "resourceId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of one record of the resource; needs resource."
+              },
+              "userId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The entries of one person, by their id."
+              },
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The entries from this time on."
+              },
+              "before": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The entries before this time."
+              },
+              "action": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The entries of one operation, such as invoices.send, or with a trailing dot of every operation that begins with it, such as invoices."
+              },
+              "outcome": {
+                "enum": [
+                  "Succeeded",
+                  "Failed",
+                  "Denied",
+                  null
+                ],
+                "description": "The entries with one outcome: Succeeded, Failed or Denied."
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The entries of one trace, by the trace id an error message names."
+              },
+              "includeReads": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Whether the list also holds the entries that reading the audit trail made; it leaves them out otherwise."
+              }
+            },
+            "description": "Which entries; leave it out for the last thirty days."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The endCursor of the page before, to read the page after it."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The startCursor of the page after, to read the page before it."
+          },
+          "size": {
+            "type": "integer",
+            "description": "How many entries a page holds: 20 unless set, at most 100."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "occurredAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "action": {
+                  "type": "string"
+                },
+                "module": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "userId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "userName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tenantId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "resource": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "resourceId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "parentResource": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "parentResourceId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "outcome": {
+                  "enum": [
+                    "Succeeded",
+                    "Failed",
+                    "Denied"
+                  ]
+                },
+                "errorKind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "traceId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "changeCount": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "occurredAt",
+                "action",
+                "outcome",
+                "changeCount"
+              ]
+            }
+          },
+          "startCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "readsLeftOut": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasNext",
+          "hasPrevious",
+          "readsLeftOut"
+        ]
+      },
+      "module": "AuditTrail",
+      "errors": {
+        "audit_trail.invalid_filter": {
+          "kind": "validation"
+        },
+        "audit_trail.malformed_cursor": {
+          "kind": "validation"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "auditTrail.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "auditTrail.status": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "sealed": {
+            "type": "boolean"
+          },
+          "retainFor": {
+            "$comment": "Represents a System.TimeSpan value.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?(\\d\u002B\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$"
+          },
+          "extent": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "oldestAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "newestSeal": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "newestSealAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "waiting": {
+                "type": "integer"
+              },
+              "oldestWaitingAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "waiting"
+            ]
+          }
+        },
+        "required": [
+          "sealed"
+        ]
+      },
+      "module": "AuditTrail",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "auditTrail.status"
+        ]
+      },
+      "readOnly": true
+    },
     "clients.create": {
       "params": {
         "type": "object",
@@ -1136,6 +1700,13 @@
                 ],
                 "format": "date-time",
                 "description": "The jobs that ended before this time."
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The jobs enqueued in one trace, by its id of 32 hexadecimal digits; needs enqueuedFrom and enqueuedBefore, at most 31 days apart."
               }
             },
             "description": "Which jobs, as jobs.list takes it; at least one part must be set."
@@ -1199,6 +1770,9 @@
           "kind": "forbidden"
         },
         "jobs.empty_filter": {
+          "kind": "validation"
+        },
+        "jobs.invalid_request": {
           "kind": "validation"
         },
         "jobs.malformed_cursor": {
@@ -1898,12 +2472,30 @@
                   "reportedAt"
                 ]
               },
-              "parentId": {
+              "parent": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "resource": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "resource",
+                  "id"
+                ]
+              },
+              "traceId": {
                 "type": [
                   "string",
                   "null"
-                ],
-                "format": "uuid"
+                ]
               }
             },
             "required": [
@@ -2021,6 +2613,13 @@
                 ],
                 "format": "date-time",
                 "description": "The jobs that ended before this time."
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The jobs enqueued in one trace, by its id of 32 hexadecimal digits; needs enqueuedFrom and enqueuedBefore, at most 31 days apart."
               }
             },
             "description": "Which jobs; leave it out for every job."
@@ -2222,12 +2821,30 @@
                     "reportedAt"
                   ]
                 },
-                "parentId": {
+                "parent": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "resource": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "resource",
+                    "id"
+                  ]
+                },
+                "traceId": {
                   "type": [
                     "string",
                     "null"
-                  ],
-                  "format": "uuid"
+                  ]
                 }
               },
               "required": [
@@ -2272,6 +2889,9 @@
       "errors": {
         "forbidden": {
           "kind": "forbidden"
+        },
+        "jobs.invalid_request": {
+          "kind": "validation"
         },
         "jobs.malformed_cursor": {
           "kind": "validation"
@@ -2635,7 +3255,27 @@
               "Waiting",
               "NotRetryable",
               "NewerWaits",
+              "RecordedByParent",
               "NotFound"
+            ]
+          },
+          "parent": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "resource": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "resource",
+              "id"
             ]
           }
         },
@@ -2740,6 +3380,13 @@
                 ],
                 "format": "date-time",
                 "description": "The jobs that ended before this time."
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The jobs enqueued in one trace, by its id of 32 hexadecimal digits; needs enqueuedFrom and enqueuedBefore, at most 31 days apart."
               }
             },
             "description": "Which jobs, as jobs.list takes it; at least one part must be set."
@@ -2772,6 +3419,9 @@
           "newerWaits": {
             "type": "integer"
           },
+          "recordedByParent": {
+            "type": "integer"
+          },
           "notFound": {
             "type": "integer"
           },
@@ -2792,6 +3442,7 @@
           "retried",
           "notRetryable",
           "newerWaits",
+          "recordedByParent",
           "notFound",
           "matched",
           "more"
@@ -2803,6 +3454,9 @@
           "kind": "forbidden"
         },
         "jobs.empty_filter": {
+          "kind": "validation"
+        },
+        "jobs.invalid_request": {
           "kind": "validation"
         },
         "jobs.malformed_cursor": {
@@ -3437,6 +4091,1031 @@
         ]
       }
     },
+    "settings.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A text the key or the description of the settings holds; leave it out for every setting."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "settings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "module": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "field": {
+                  "type": "object",
+                  "properties": {
+                    "members": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "kind": {
+                            "enum": [
+                              "Text",
+                              "Integer",
+                              "Decimal",
+                              "Boolean",
+                              "Choice",
+                              "Date",
+                              "Time",
+                              "DateTime",
+                              "Duration",
+                              "Record",
+                              "Json"
+                            ]
+                          },
+                          "isRequired": {
+                            "type": "boolean"
+                          },
+                          "minimum": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "maximum": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "minimumIsExclusive": {
+                            "type": "boolean"
+                          },
+                          "maximumIsExclusive": {
+                            "type": "boolean"
+                          },
+                          "minLength": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "maxLength": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "maxDecimalPlaces": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "pattern": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "choices": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "value": true,
+                                "name": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "value",
+                                "name"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "kind",
+                          "isRequired",
+                          "minimumIsExclusive",
+                          "maximumIsExclusive"
+                        ]
+                      }
+                    },
+                    "kind": {
+                      "enum": [
+                        "Text",
+                        "Integer",
+                        "Decimal",
+                        "Boolean",
+                        "Choice",
+                        "Date",
+                        "Time",
+                        "DateTime",
+                        "Duration",
+                        "Record",
+                        "Json"
+                      ]
+                    },
+                    "isRequired": {
+                      "type": "boolean"
+                    },
+                    "minimum": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "maximum": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "minimumIsExclusive": {
+                      "type": "boolean"
+                    },
+                    "maximumIsExclusive": {
+                      "type": "boolean"
+                    },
+                    "minLength": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "maxLength": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "maxDecimalPlaces": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "pattern": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "choices": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "$ref": "#/properties/settings/items/properties/field/properties/members/items/properties/choices/items"
+                      }
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "isRequired",
+                    "minimumIsExclusive",
+                    "maximumIsExclusive"
+                  ]
+                },
+                "isSecret": {
+                  "type": "boolean"
+                },
+                "access": {
+                  "enum": [
+                    "Editable",
+                    "Pinned",
+                    "ModuleOnly"
+                  ]
+                },
+                "source": {
+                  "enum": [
+                    "Default",
+                    "Store",
+                    "Configuration",
+                    "ConfigurationFallback"
+                  ]
+                },
+                "value": true,
+                "hasValue": {
+                  "type": "boolean"
+                },
+                "version": {
+                  "type": "integer"
+                },
+                "changedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "configurationKey": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "environmentVariable": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "isOutOfLimits": {
+                  "type": "boolean"
+                },
+                "unreadableReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "field",
+                "isSecret",
+                "access",
+                "source",
+                "hasValue",
+                "version",
+                "isOutOfLimits"
+              ]
+            }
+          }
+        },
+        "required": [
+          "settings"
+        ]
+      },
+      "module": "Settings",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "settings.application_wide": {
+          "kind": "forbidden"
+        },
+        "settings.tenant_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "settings.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "settings.reset": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The key of the setting, such as mail:retries."
+          },
+          "version": {
+            "type": "integer",
+            "description": "The version of the setting as settings.list answered it, 0 when no value is stored. The call is refused when the setting was changed since."
+          }
+        },
+        "required": [
+          "key",
+          "version"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "module": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "field": {
+            "type": "object",
+            "properties": {
+              "members": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "kind": {
+                      "enum": [
+                        "Text",
+                        "Integer",
+                        "Decimal",
+                        "Boolean",
+                        "Choice",
+                        "Date",
+                        "Time",
+                        "DateTime",
+                        "Duration",
+                        "Record",
+                        "Json"
+                      ]
+                    },
+                    "isRequired": {
+                      "type": "boolean"
+                    },
+                    "minimum": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "maximum": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "minimumIsExclusive": {
+                      "type": "boolean"
+                    },
+                    "maximumIsExclusive": {
+                      "type": "boolean"
+                    },
+                    "minLength": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "maxLength": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "maxDecimalPlaces": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "pattern": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "choices": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "value": true,
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "value",
+                          "name"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "kind",
+                    "isRequired",
+                    "minimumIsExclusive",
+                    "maximumIsExclusive"
+                  ]
+                }
+              },
+              "kind": {
+                "enum": [
+                  "Text",
+                  "Integer",
+                  "Decimal",
+                  "Boolean",
+                  "Choice",
+                  "Date",
+                  "Time",
+                  "DateTime",
+                  "Duration",
+                  "Record",
+                  "Json"
+                ]
+              },
+              "isRequired": {
+                "type": "boolean"
+              },
+              "minimum": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "maximum": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "minimumIsExclusive": {
+                "type": "boolean"
+              },
+              "maximumIsExclusive": {
+                "type": "boolean"
+              },
+              "minLength": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "maxLength": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "maxDecimalPlaces": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "pattern": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "choices": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "$ref": "#/properties/field/properties/members/items/properties/choices/items"
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "isRequired",
+              "minimumIsExclusive",
+              "maximumIsExclusive"
+            ]
+          },
+          "isSecret": {
+            "type": "boolean"
+          },
+          "access": {
+            "enum": [
+              "Editable",
+              "Pinned",
+              "ModuleOnly"
+            ]
+          },
+          "source": {
+            "enum": [
+              "Default",
+              "Store",
+              "Configuration",
+              "ConfigurationFallback"
+            ]
+          },
+          "value": true,
+          "hasValue": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "changedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "configurationKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environmentVariable": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isOutOfLimits": {
+            "type": "boolean"
+          },
+          "unreadableReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "field",
+          "isSecret",
+          "access",
+          "source",
+          "hasValue",
+          "version",
+          "isOutOfLimits"
+        ]
+      },
+      "module": "Settings",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "settings.application_wide": {
+          "kind": "forbidden"
+        },
+        "settings.concurrency_conflict": {
+          "kind": "conflict",
+          "data": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key"
+            ]
+          }
+        },
+        "settings.not_editable": {
+          "kind": "business_rule"
+        },
+        "settings.not_found": {
+          "kind": "not_found"
+        },
+        "settings.pinned": {
+          "kind": "business_rule",
+          "data": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key"
+            ]
+          }
+        },
+        "settings.tenant_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "settings.reset"
+        ]
+      }
+    },
+    "settings.set": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The key of the setting, such as mail:retries."
+          },
+          "value": true,
+          "version": {
+            "type": "integer",
+            "description": "The version of the setting as settings.list answered it, 0 when no value is stored. The call is refused when the setting was changed since."
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "version"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "module": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "field": {
+            "type": "object",
+            "properties": {
+              "members": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "kind": {
+                      "enum": [
+                        "Text",
+                        "Integer",
+                        "Decimal",
+                        "Boolean",
+                        "Choice",
+                        "Date",
+                        "Time",
+                        "DateTime",
+                        "Duration",
+                        "Record",
+                        "Json"
+                      ]
+                    },
+                    "isRequired": {
+                      "type": "boolean"
+                    },
+                    "minimum": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "maximum": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "minimumIsExclusive": {
+                      "type": "boolean"
+                    },
+                    "maximumIsExclusive": {
+                      "type": "boolean"
+                    },
+                    "minLength": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "maxLength": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "maxDecimalPlaces": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "pattern": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "choices": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "value": true,
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "value",
+                          "name"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "kind",
+                    "isRequired",
+                    "minimumIsExclusive",
+                    "maximumIsExclusive"
+                  ]
+                }
+              },
+              "kind": {
+                "enum": [
+                  "Text",
+                  "Integer",
+                  "Decimal",
+                  "Boolean",
+                  "Choice",
+                  "Date",
+                  "Time",
+                  "DateTime",
+                  "Duration",
+                  "Record",
+                  "Json"
+                ]
+              },
+              "isRequired": {
+                "type": "boolean"
+              },
+              "minimum": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "maximum": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "minimumIsExclusive": {
+                "type": "boolean"
+              },
+              "maximumIsExclusive": {
+                "type": "boolean"
+              },
+              "minLength": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "maxLength": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "maxDecimalPlaces": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "pattern": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "choices": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "$ref": "#/properties/field/properties/members/items/properties/choices/items"
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "isRequired",
+              "minimumIsExclusive",
+              "maximumIsExclusive"
+            ]
+          },
+          "isSecret": {
+            "type": "boolean"
+          },
+          "access": {
+            "enum": [
+              "Editable",
+              "Pinned",
+              "ModuleOnly"
+            ]
+          },
+          "source": {
+            "enum": [
+              "Default",
+              "Store",
+              "Configuration",
+              "ConfigurationFallback"
+            ]
+          },
+          "value": true,
+          "hasValue": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "changedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "configurationKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environmentVariable": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isOutOfLimits": {
+            "type": "boolean"
+          },
+          "unreadableReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "field",
+          "isSecret",
+          "access",
+          "source",
+          "hasValue",
+          "version",
+          "isOutOfLimits"
+        ]
+      },
+      "module": "Settings",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "settings.application_wide": {
+          "kind": "forbidden"
+        },
+        "settings.concurrency_conflict": {
+          "kind": "conflict",
+          "data": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key"
+            ]
+          }
+        },
+        "settings.invalid_value": {
+          "kind": "validation"
+        },
+        "settings.not_editable": {
+          "kind": "business_rule"
+        },
+        "settings.not_found": {
+          "kind": "not_found"
+        },
+        "settings.pinned": {
+          "kind": "business_rule",
+          "data": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key"
+            ]
+          }
+        },
+        "settings.tenant_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "settings.set"
+        ]
+      }
+    },
     "timeTracking.addTask": {
       "params": {
         "type": "object",
@@ -4034,6 +5713,352 @@
       },
       "readOnly": true
     },
+    "workflows.list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "workflows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "isKnown": {
+                  "type": "boolean"
+                },
+                "formerNames": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "module": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "signals": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "object",
+                        "properties": {
+                          "members": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "description": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "kind": {
+                                  "enum": [
+                                    "Text",
+                                    "Integer",
+                                    "Decimal",
+                                    "Boolean",
+                                    "Choice",
+                                    "Date",
+                                    "Time",
+                                    "DateTime",
+                                    "Duration",
+                                    "Record",
+                                    "Json"
+                                  ]
+                                },
+                                "isRequired": {
+                                  "type": "boolean"
+                                },
+                                "minimum": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "maximum": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "minimumIsExclusive": {
+                                  "type": "boolean"
+                                },
+                                "maximumIsExclusive": {
+                                  "type": "boolean"
+                                },
+                                "minLength": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "maxLength": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "maxDecimalPlaces": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "pattern": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "choices": {
+                                  "type": [
+                                    "array",
+                                    "null"
+                                  ],
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "value": true,
+                                      "name": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "value",
+                                      "name"
+                                    ]
+                                  }
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "kind",
+                                "isRequired",
+                                "minimumIsExclusive",
+                                "maximumIsExclusive"
+                              ]
+                            }
+                          },
+                          "kind": {
+                            "enum": [
+                              "Text",
+                              "Integer",
+                              "Decimal",
+                              "Boolean",
+                              "Choice",
+                              "Date",
+                              "Time",
+                              "DateTime",
+                              "Duration",
+                              "Record",
+                              "Json"
+                            ]
+                          },
+                          "isRequired": {
+                            "type": "boolean"
+                          },
+                          "minimum": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "maximum": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "minimumIsExclusive": {
+                            "type": "boolean"
+                          },
+                          "maximumIsExclusive": {
+                            "type": "boolean"
+                          },
+                          "minLength": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "maxLength": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "maxDecimalPlaces": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "pattern": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "choices": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "items": {
+                              "$ref": "#/properties/workflows/items/properties/signals/items/properties/value/properties/members/items/properties/choices/items"
+                            }
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "isRequired",
+                          "minimumIsExclusive",
+                          "maximumIsExclusive"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "value"
+                    ]
+                  }
+                },
+                "schedule": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "cron": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "timeZone": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "every": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "nextAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "pausedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ]
+                },
+                "runs": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "open": {
+                      "type": "integer"
+                    },
+                    "inTrouble": {
+                      "type": "integer"
+                    },
+                    "stalled": {
+                      "type": "integer"
+                    },
+                    "failed": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "open",
+                    "inTrouble",
+                    "stalled",
+                    "failed"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "isKnown",
+                "formerNames",
+                "signals"
+              ]
+            }
+          },
+          "succeededRetention": {
+            "$comment": "Represents a System.TimeSpan value.",
+            "type": "string",
+            "pattern": "^-?(\\d\u002B\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$"
+          },
+          "failedRetention": {
+            "$comment": "Represents a System.TimeSpan value.",
+            "type": "string",
+            "pattern": "^-?(\\d\u002B\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$"
+          }
+        },
+        "required": [
+          "workflows",
+          "succeededRetention",
+          "failedRetention"
+        ]
+      },
+      "module": "Workflows",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.list"
+        ]
+      },
+      "readOnly": true
+    },
     "workflows.runs.acceptChange": {
       "params": {
         "type": "object",
@@ -4042,6 +6067,17 @@
             "type": "string",
             "format": "uuid",
             "description": "The run\u0027s id."
+          },
+          "preview": {
+            "type": "boolean",
+            "description": "Only answer what would run again, and change nothing."
+          },
+          "previewFingerprint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The previewFingerprint of the preview that was confirmed: the call is refused when it would do something else."
           }
         },
         "required": [
@@ -4052,7 +6088,13 @@
         "type": "object",
         "properties": {
           "from": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": "integer"
           },
           "deleted": {
             "type": "array",
@@ -4062,10 +6104,16 @@
           },
           "reopened": {
             "type": "boolean"
+          },
+          "previewFingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
-          "from",
+          "position",
           "deleted",
           "reopened"
         ]
@@ -4083,6 +6131,46 @@
         },
         "forbidden": {
           "kind": "forbidden"
+        },
+        "preview.changed": {
+          "kind": "conflict",
+          "data": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "position": {
+                "type": "integer"
+              },
+              "deleted": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "reopened": {
+                "type": "boolean"
+              },
+              "previewFingerprint": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "position",
+              "deleted",
+              "reopened"
+            ]
+          }
+        },
+        "preview.unsupported": {
+          "kind": "internal"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -4110,6 +6198,172 @@
         "authenticated": true,
         "permissions": [
           "workflows.runs.acceptChange"
+        ]
+      }
+    },
+    "workflows.runs.acceptChangeMany": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "object",
+            "properties": {
+              "workflow": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The runs of one workflow, such as orders.fulfil."
+              },
+              "state": {
+                "enum": [
+                  "Running",
+                  "Succeeded",
+                  "Failed",
+                  "Cancelled",
+                  "Stalled",
+                  null
+                ],
+                "description": "The runs in one state: Running, Stalled, Succeeded, Failed or Cancelled."
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The runs of one key, as it was started with."
+              },
+              "inTrouble": {
+                "type": "boolean",
+                "description": "Only the open runs whose last advance failed and is tried again."
+              },
+              "startedFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The runs started from this time on."
+              },
+              "startedBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The runs started before this time."
+              },
+              "endedFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The runs that ended from this time on."
+              },
+              "endedBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The runs that ended before this time."
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The runs started in one trace, by its id of 32 hexadecimal digits; needs startedFrom and startedBefore, at most 31 days apart."
+              }
+            },
+            "description": "Which runs, as workflows.runs.list takes it; at least one part must be set."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The next of the call before, to go on after the runs it looked at."
+          },
+          "countOnly": {
+            "type": "boolean",
+            "description": "Only count the runs the call would look at, at most 1000, and change none."
+          }
+        },
+        "required": [
+          "filter"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "repaired": {
+            "type": "integer"
+          },
+          "notRepaired": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "code",
+                "count"
+              ]
+            }
+          },
+          "matched": {
+            "type": "integer"
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "repaired",
+          "notRepaired",
+          "matched",
+          "more"
+        ]
+      },
+      "module": "Workflows",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.empty_filter": {
+          "kind": "validation"
+        },
+        "workflows.invalid_request": {
+          "kind": "validation"
+        },
+        "workflows.malformed_cursor": {
+          "kind": "validation"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.acceptChangeMany"
         ]
       }
     },
@@ -4177,6 +6431,174 @@
         ]
       }
     },
+    "workflows.runs.cancelMany": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "object",
+            "properties": {
+              "workflow": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The runs of one workflow, such as orders.fulfil."
+              },
+              "state": {
+                "enum": [
+                  "Running",
+                  "Succeeded",
+                  "Failed",
+                  "Cancelled",
+                  "Stalled",
+                  null
+                ],
+                "description": "The runs in one state: Running, Stalled, Succeeded, Failed or Cancelled."
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The runs of one key, as it was started with."
+              },
+              "inTrouble": {
+                "type": "boolean",
+                "description": "Only the open runs whose last advance failed and is tried again."
+              },
+              "startedFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The runs started from this time on."
+              },
+              "startedBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The runs started before this time."
+              },
+              "endedFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The runs that ended from this time on."
+              },
+              "endedBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The runs that ended before this time."
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The runs started in one trace, by its id of 32 hexadecimal digits; needs startedFrom and startedBefore, at most 31 days apart."
+              }
+            },
+            "description": "Which runs, as workflows.runs.list takes it; at least one part must be set."
+          },
+          "undo": {
+            "type": "boolean",
+            "description": "Whether the undos of each run\u0027s recorded steps run first, newest first."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The next of the call before, to go on after the runs it looked at."
+          },
+          "countOnly": {
+            "type": "boolean",
+            "description": "Only count the runs the call would look at, at most 1000, and change none."
+          }
+        },
+        "required": [
+          "filter",
+          "undo"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "cancelled": {
+            "type": "integer"
+          },
+          "undoing": {
+            "type": "integer"
+          },
+          "stopRequested": {
+            "type": "integer"
+          },
+          "alreadyEnded": {
+            "type": "integer"
+          },
+          "notFound": {
+            "type": "integer"
+          },
+          "matched": {
+            "type": "integer"
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cancelled",
+          "undoing",
+          "stopRequested",
+          "alreadyEnded",
+          "notFound",
+          "matched",
+          "more"
+        ]
+      },
+      "module": "Workflows",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.empty_filter": {
+          "kind": "validation"
+        },
+        "workflows.invalid_request": {
+          "kind": "validation"
+        },
+        "workflows.malformed_cursor": {
+          "kind": "validation"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.cancelMany"
+        ]
+      }
+    },
     "workflows.runs.get": {
       "params": {
         "type": "object",
@@ -4206,6 +6628,12 @@
               },
               "key": {
                 "type": "string"
+              },
+              "tenantId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "state": {
                 "enum": [
@@ -4239,6 +6667,60 @@
               },
               "undoIncomplete": {
                 "type": "boolean"
+              },
+              "error": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "Validation",
+                      "NotFound",
+                      "Conflict",
+                      "Forbidden",
+                      "BusinessRule",
+                      "Internal",
+                      "Unauthorized",
+                      "DecisionRequired",
+                      "RateLimited"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "data": true
+                },
+                "required": [
+                  "kind",
+                  "message",
+                  "code"
+                ]
+              },
+              "trouble": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "attempts": {
+                    "type": "integer"
+                  },
+                  "nextAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "attempts"
+                ]
               },
               "waitsFor": {
                 "type": [
@@ -4301,43 +6783,37 @@
             "format": "date-time"
           },
           "input": true,
-          "error": {
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stall": {
             "type": [
               "object",
               "null"
             ],
             "properties": {
-              "kind": {
-                "enum": [
-                  "Validation",
-                  "NotFound",
-                  "Conflict",
-                  "Forbidden",
-                  "BusinessRule",
-                  "Internal",
-                  "Unauthorized",
-                  "DecisionRequired",
-                  "RateLimited"
+              "reason": {
+                "type": "string"
+              },
+              "position": {
+                "type": [
+                  "integer",
+                  "null"
                 ]
               },
-              "message": {
-                "type": "string"
-              },
-              "code": {
-                "type": "string"
-              },
-              "data": true
+              "repeats": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
             },
             "required": [
-              "kind",
-              "message",
-              "code"
-            ]
-          },
-          "stallReason": {
-            "type": [
-              "string",
-              "null"
+              "reason",
+              "repeats"
             ]
           },
           "cancelRequested": {
@@ -4421,6 +6897,76 @@
                     "message",
                     "code"
                   ]
+                },
+                "job": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "Waiting",
+                        "Running",
+                        "Succeeded",
+                        "Failed",
+                        "Interrupted",
+                        "Cancelled",
+                        "Superseded"
+                      ]
+                    },
+                    "attempts": {
+                      "type": "integer"
+                    },
+                    "dueAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "lastError": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "Validation",
+                            "NotFound",
+                            "Conflict",
+                            "Forbidden",
+                            "BusinessRule",
+                            "Internal",
+                            "Unauthorized",
+                            "DecisionRequired",
+                            "RateLimited"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "code": {
+                          "type": "string"
+                        },
+                        "data": true
+                      },
+                      "required": [
+                        "kind",
+                        "message",
+                        "code"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "state",
+                    "attempts"
+                  ]
                 }
               },
               "required": [
@@ -4432,6 +6978,27 @@
                 "recordedAt"
               ]
             }
+          },
+          "keptSignals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "sentAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "value": true
+              },
+              "required": [
+                "name",
+                "sentAt",
+                "value"
+              ]
+            }
           }
         },
         "required": [
@@ -4439,7 +7006,8 @@
           "input",
           "cancelRequested",
           "undoing",
-          "steps"
+          "steps",
+          "keptSignals"
         ]
       },
       "module": "Workflows",
@@ -4499,6 +7067,49 @@
                   "null"
                 ],
                 "description": "The runs of one key, as it was started with."
+              },
+              "inTrouble": {
+                "type": "boolean",
+                "description": "Only the open runs whose last advance failed and is tried again."
+              },
+              "startedFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The runs started from this time on."
+              },
+              "startedBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The runs started before this time."
+              },
+              "endedFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The runs that ended from this time on."
+              },
+              "endedBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The runs that ended before this time."
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The runs started in one trace, by its id of 32 hexadecimal digits; needs startedFrom and startedBefore, at most 31 days apart."
               }
             },
             "description": "Which runs; leave it out for every run."
@@ -4541,6 +7152,12 @@
                 "key": {
                   "type": "string"
                 },
+                "tenantId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "state": {
                   "enum": [
                     "Running",
@@ -4573,6 +7190,60 @@
                 },
                 "undoIncomplete": {
                   "type": "boolean"
+                },
+                "error": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "Validation",
+                        "NotFound",
+                        "Conflict",
+                        "Forbidden",
+                        "BusinessRule",
+                        "Internal",
+                        "Unauthorized",
+                        "DecisionRequired",
+                        "RateLimited"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "data": true
+                  },
+                  "required": [
+                    "kind",
+                    "message",
+                    "code"
+                  ]
+                },
+                "trouble": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "attempts": {
+                      "type": "integer"
+                    },
+                    "nextAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "attempts"
+                  ]
                 },
                 "waitsFor": {
                   "type": [
@@ -4661,6 +7332,9 @@
         "unauthorized": {
           "kind": "unauthorized"
         },
+        "workflows.invalid_request": {
+          "kind": "validation"
+        },
         "workflows.malformed_cursor": {
           "kind": "validation"
         },
@@ -4676,7 +7350,7 @@
       },
       "readOnly": true
     },
-    "workflows.runs.retryFrom": {
+    "workflows.runs.retry": {
       "params": {
         "type": "object",
         "properties": {
@@ -4685,21 +7359,33 @@
             "format": "uuid",
             "description": "The run\u0027s id."
           },
-          "step": {
-            "type": "string",
-            "description": "The name of the step to run again from, as workflows.runs.get shows it."
+          "preview": {
+            "type": "boolean",
+            "description": "Only answer what would run again, and change nothing."
+          },
+          "previewFingerprint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The previewFingerprint of the preview that was confirmed: the call is refused when it would do something else."
           }
         },
         "required": [
-          "id",
-          "step"
+          "id"
         ]
       },
       "result": {
         "type": "object",
         "properties": {
           "from": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": "integer"
           },
           "deleted": {
             "type": "array",
@@ -4709,10 +7395,16 @@
           },
           "reopened": {
             "type": "boolean"
+          },
+          "previewFingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
-          "from",
+          "position",
           "deleted",
           "reopened"
         ]
@@ -4730,6 +7422,199 @@
         },
         "forbidden": {
           "kind": "forbidden"
+        },
+        "preview.changed": {
+          "kind": "conflict",
+          "data": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "position": {
+                "type": "integer"
+              },
+              "deleted": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "reopened": {
+                "type": "boolean"
+              },
+              "previewFingerprint": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "position",
+              "deleted",
+              "reopened"
+            ]
+          }
+        },
+        "preview.unsupported": {
+          "kind": "internal"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.newer_run": {
+          "kind": "conflict"
+        },
+        "workflows.not_found": {
+          "kind": "not_found"
+        },
+        "workflows.not_retryable": {
+          "kind": "conflict"
+        },
+        "workflows.nothing_failed": {
+          "kind": "conflict"
+        },
+        "workflows.run_advancing": {
+          "kind": "conflict"
+        },
+        "workflows.step_job_open": {
+          "kind": "conflict"
+        },
+        "workflows.step_undone": {
+          "kind": "conflict"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.retry"
+        ]
+      }
+    },
+    "workflows.runs.retryFrom": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The run\u0027s id."
+          },
+          "step": {
+            "type": "string",
+            "description": "The name of the step to run again from, as workflows.runs.get shows it."
+          },
+          "preview": {
+            "type": "boolean",
+            "description": "Only answer what would run again, and change nothing."
+          },
+          "previewFingerprint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The previewFingerprint of the preview that was confirmed: the call is refused when it would do something else."
+          }
+        },
+        "required": [
+          "id",
+          "step"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": "integer"
+          },
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reopened": {
+            "type": "boolean"
+          },
+          "previewFingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "position",
+          "deleted",
+          "reopened"
+        ]
+      },
+      "module": "Workflows",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "preview.changed": {
+          "kind": "conflict",
+          "data": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "position": {
+                "type": "integer"
+              },
+              "deleted": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "reopened": {
+                "type": "boolean"
+              },
+              "previewFingerprint": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "position",
+              "deleted",
+              "reopened"
+            ]
+          }
+        },
+        "preview.unsupported": {
+          "kind": "internal"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -4763,6 +7648,172 @@
         "authenticated": true,
         "permissions": [
           "workflows.runs.retryFrom"
+        ]
+      }
+    },
+    "workflows.runs.retryMany": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "object",
+            "properties": {
+              "workflow": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The runs of one workflow, such as orders.fulfil."
+              },
+              "state": {
+                "enum": [
+                  "Running",
+                  "Succeeded",
+                  "Failed",
+                  "Cancelled",
+                  "Stalled",
+                  null
+                ],
+                "description": "The runs in one state: Running, Stalled, Succeeded, Failed or Cancelled."
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The runs of one key, as it was started with."
+              },
+              "inTrouble": {
+                "type": "boolean",
+                "description": "Only the open runs whose last advance failed and is tried again."
+              },
+              "startedFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The runs started from this time on."
+              },
+              "startedBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The runs started before this time."
+              },
+              "endedFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The runs that ended from this time on."
+              },
+              "endedBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The runs that ended before this time."
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The runs started in one trace, by its id of 32 hexadecimal digits; needs startedFrom and startedBefore, at most 31 days apart."
+              }
+            },
+            "description": "Which runs, as workflows.runs.list takes it; at least one part must be set."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The next of the call before, to go on after the runs it looked at."
+          },
+          "countOnly": {
+            "type": "boolean",
+            "description": "Only count the runs the call would look at, at most 1000, and change none."
+          }
+        },
+        "required": [
+          "filter"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "repaired": {
+            "type": "integer"
+          },
+          "notRepaired": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "code",
+                "count"
+              ]
+            }
+          },
+          "matched": {
+            "type": "integer"
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "repaired",
+          "notRepaired",
+          "matched",
+          "more"
+        ]
+      },
+      "module": "Workflows",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.empty_filter": {
+          "kind": "validation"
+        },
+        "workflows.invalid_request": {
+          "kind": "validation"
+        },
+        "workflows.malformed_cursor": {
+          "kind": "validation"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.retryMany"
         ]
       }
     },
@@ -4859,8 +7910,139 @@
       }
     }
   },
+  "endpoints": {
+    "auditTrail.export": {
+      "verb": "GET",
+      "route": "/audit-trail/export",
+      "params": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The entries from this time on; required."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The entries before this time, at most 366 days after from; required."
+          },
+          "resource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entries of one resource type, such as invoices."
+          },
+          "resourceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of one record of the resource; needs resource."
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entries of one person, by their id."
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entries of one operation, or with a trailing dot of every operation that begins with it."
+          },
+          "outcome": {
+            "enum": [
+              "Succeeded",
+              "Failed",
+              "Denied",
+              null
+            ],
+            "description": "The entries with one outcome: Succeeded, Failed or Denied."
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entries of one trace, by its id."
+          }
+        }
+      },
+      "bindings": {
+        "from": {
+          "in": "query",
+          "name": "From"
+        },
+        "before": {
+          "in": "query",
+          "name": "Before"
+        },
+        "resource": {
+          "in": "query",
+          "name": "Resource"
+        },
+        "resourceId": {
+          "in": "query",
+          "name": "ResourceId"
+        },
+        "userId": {
+          "in": "query",
+          "name": "UserId"
+        },
+        "action": {
+          "in": "query",
+          "name": "Action"
+        },
+        "outcome": {
+          "in": "query",
+          "name": "Outcome"
+        },
+        "traceId": {
+          "in": "query",
+          "name": "TraceId"
+        }
+      },
+      "file": true,
+      "module": "AuditTrail",
+      "errors": {
+        "audit_trail.invalid_filter": {
+          "kind": "validation"
+        },
+        "audit_trail.invalid_range": {
+          "kind": "validation"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "auditTrail.export"
+        ]
+      },
+      "readOnly": true
+    }
+  },
   "capabilities": {
     "modules": {
+      "AuditTrail": {
+        "features": []
+      },
       "Clients": {
         "features": [
           "bulk-import",
@@ -4876,6 +8058,9 @@
       "Jobs": {
         "features": []
       },
+      "Settings": {
+        "features": []
+      },
       "TimeTracking": {
         "features": []
       },
@@ -4884,6 +8069,26 @@
       }
     },
     "permissions": [
+      {
+        "permission": "auditTrail.export",
+        "resource": "auditTrail",
+        "verb": "export"
+      },
+      {
+        "permission": "auditTrail.get",
+        "resource": "auditTrail",
+        "verb": "get"
+      },
+      {
+        "permission": "auditTrail.list",
+        "resource": "auditTrail",
+        "verb": "list"
+      },
+      {
+        "permission": "auditTrail.status",
+        "resource": "auditTrail",
+        "verb": "status"
+      },
       {
         "permission": "clients.create",
         "resource": "clients",
@@ -5045,6 +8250,21 @@
         "verb": "upload"
       },
       {
+        "permission": "settings.list",
+        "resource": "settings",
+        "verb": "list"
+      },
+      {
+        "permission": "settings.reset",
+        "resource": "settings",
+        "verb": "reset"
+      },
+      {
+        "permission": "settings.set",
+        "resource": "settings",
+        "verb": "set"
+      },
+      {
         "permission": "timeTracking.addTask",
         "resource": "timeTracking",
         "verb": "addTask"
@@ -5070,14 +8290,29 @@
         "verb": "searchTargets"
       },
       {
+        "permission": "workflows.list",
+        "resource": "workflows",
+        "verb": "list"
+      },
+      {
         "permission": "workflows.runs.acceptChange",
         "resource": "workflows.runs",
         "verb": "acceptChange"
       },
       {
+        "permission": "workflows.runs.acceptChangeMany",
+        "resource": "workflows.runs",
+        "verb": "acceptChangeMany"
+      },
+      {
         "permission": "workflows.runs.cancel",
         "resource": "workflows.runs",
         "verb": "cancel"
+      },
+      {
+        "permission": "workflows.runs.cancelMany",
+        "resource": "workflows.runs",
+        "verb": "cancelMany"
       },
       {
         "permission": "workflows.runs.get",
@@ -5090,9 +8325,19 @@
         "verb": "list"
       },
       {
+        "permission": "workflows.runs.retry",
+        "resource": "workflows.runs",
+        "verb": "retry"
+      },
+      {
         "permission": "workflows.runs.retryFrom",
         "resource": "workflows.runs",
         "verb": "retryFrom"
+      },
+      {
+        "permission": "workflows.runs.retryMany",
+        "resource": "workflows.runs",
+        "verb": "retryMany"
       },
       {
         "permission": "workflows.runs.signal",
@@ -5101,6 +8346,31 @@
       }
     ],
     "permissionSets": [
+      {
+        "id": "auditTrail:operate",
+        "module": "AuditTrail",
+        "name": "operate",
+        "label": "Look at and export the audit trail",
+        "description": "Search the audit trail, read an entry, and take a range of entries away as a file. Each is recorded.",
+        "permissions": [
+          "auditTrail.export",
+          "auditTrail.get",
+          "auditTrail.list",
+          "auditTrail.status"
+        ]
+      },
+      {
+        "id": "auditTrail:read",
+        "module": "AuditTrail",
+        "name": "read",
+        "label": "Look at the audit trail",
+        "description": "Search the audit trail, and read an entry with the values that were changed. Changes nothing; each look is recorded.",
+        "permissions": [
+          "auditTrail.get",
+          "auditTrail.list",
+          "auditTrail.status"
+        ]
+      },
       {
         "id": "jobs:operate",
         "module": "Jobs",
@@ -5144,6 +8414,28 @@
         ]
       },
       {
+        "id": "settings:operate",
+        "module": "Settings",
+        "name": "operate",
+        "label": "Change the settings",
+        "description": "See the application\u0027s settings, set one and reset one. A secret can be replaced and not read. Each change is recorded.",
+        "permissions": [
+          "settings.list",
+          "settings.reset",
+          "settings.set"
+        ]
+      },
+      {
+        "id": "settings:read",
+        "module": "Settings",
+        "name": "read",
+        "label": "Look at the settings",
+        "description": "See the application\u0027s settings with the value in force and where it comes from. No secret is shown. Changes nothing.",
+        "permissions": [
+          "settings.list"
+        ]
+      },
+      {
         "id": "timeTracking:bookTime",
         "module": "TimeTracking",
         "name": "bookTime",
@@ -5172,13 +8464,18 @@
         "module": "Workflows",
         "name": "operate",
         "label": "Operate workflows",
-        "description": "Look at the workflow runs, cancel and signal them, run one again from a step, and let a stalled one go on with the current code.",
+        "description": "Look at the workflows and their runs, cancel and signal runs, let failed ones go on, run one again from a step, and let stalled ones go on with the current code; cancel, retry and accept for many at once.",
         "permissions": [
+          "workflows.list",
           "workflows.runs.acceptChange",
+          "workflows.runs.acceptChangeMany",
           "workflows.runs.cancel",
+          "workflows.runs.cancelMany",
           "workflows.runs.get",
           "workflows.runs.list",
+          "workflows.runs.retry",
           "workflows.runs.retryFrom",
+          "workflows.runs.retryMany",
           "workflows.runs.signal"
         ]
       },
@@ -5187,8 +8484,9 @@
         "module": "Workflows",
         "name": "read",
         "label": "Look at workflows",
-        "description": "List the workflow runs and read one with its input, its steps and their answers. Changes nothing.",
+        "description": "List the workflows and their runs, and read a run with its input, its steps and their answers. Changes nothing.",
         "permissions": [
+          "workflows.list",
           "workflows.runs.get",
           "workflows.runs.list"
         ]
@@ -5321,6 +8619,16 @@
               "Failed",
               "Waiting",
               "TimedOut",
+              null
+            ]
+          },
+          "runState": {
+            "enum": [
+              "Running",
+              "Succeeded",
+              "Failed",
+              "Cancelled",
+              "Stalled",
               null
             ]
           },

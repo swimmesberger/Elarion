@@ -9,6 +9,7 @@ import {labels as invoicingLabels} from "@billing/invoicing"
 import {labels as auditTrailLabels} from "@swimmesberger/elarion-audit-trail"
 import {labels as jobsLabels} from "@swimmesberger/elarion-jobs"
 import {labels as settingsLabels} from "@swimmesberger/elarion-settings"
+import {labels as workflowsLabels} from "@swimmesberger/elarion-workflows"
 
 export const labels = createLabels({
   locale: "en-GB",
@@ -21,6 +22,7 @@ export const labels = createLabels({
     ...jobsLabels,
     ...auditTrailLabels,
     ...settingsLabels,
+    ...workflowsLabels,
     // ...and the app may say any of them its own way: here time is booked on clients.
     "timeTracking.column.target": "Client",
     "timeTracking.field.target": "Client",
@@ -35,5 +37,9 @@ export const labels = createLabels({
     "settings.dunning:reminder.senderName.label": "Sender",
     "settings.dunning:reminder.replyTo.label": "Reply to",
     "settings.dunning:reminder.closing.label": "Closing lines",
+    // What the workflows page calls the app's workflow, its signal and the signal's value; without these it shows their names.
+    "workflows.workflow.invoicing.dunning": "Dunning of an invoice",
+    "workflows.workflow.invoicing.dunning.signal.paid": "Payment received",
+    "workflows.workflow.invoicing.dunning.signal.paid.paidAt.label": "Paid at",
   },
 })
