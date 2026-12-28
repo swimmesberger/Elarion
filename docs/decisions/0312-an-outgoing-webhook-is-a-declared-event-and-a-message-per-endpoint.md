@@ -65,8 +65,9 @@ The queue has the transaction, the retries and the id. What is left is easy to g
     record, and the record keeps that a delivery arrived once.
 11. **A connection goes only to an address that was checked.** The package has an HTTP client of its own that resolves the name, refuses the
     call if any address is not public, and connects to the one it checked, while the name stays in the request and in the check of the
-    certificate. It follows no redirect, uses no proxy it was not told of, sends no cookies, and closes a connection after a minute, so the
-    check is not older than that. It holds for every attempt. The check when a URL is entered is only for a quick answer to the user.
+    certificate. It follows no redirect, fetches nothing a certificate names, uses no proxy it was not told of, sends no cookies, and closes
+    a connection after a minute, so the check is not older than that. It holds for every attempt. The check when a URL is entered is only
+    for a quick answer to the user.
 12. **`https` on port 443 only, and no address in place of a name.** A host may allow other ports, named networks for receivers in its own
     (`Elarion:Webhooks:AllowedNetworks`), and `http` in Development only.
 13. **What a receiver answers is not kept.** The record has the status and the time, never the body or a header: if a check has a gap after

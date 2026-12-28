@@ -167,14 +167,15 @@ webhook-signature: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
 - **FR-027**: No connection MUST be made to an address that is loopback, private, link-local, shared, multicast, reserved, or one of these
   written as IPv6, unless `AllowedNetworks` names it. When one of the addresses of a name is refused, the request MUST fail.
 - **FR-028**: The check MUST hold for the very address the connection uses, in every attempt, and at most one minute before the request.
-  With a proxy that the host names, the proxy decides, and the page MUST say so.
+  Nothing else MUST be called on the way: no redirect, and no URL in the certificate of the server. With a proxy that the host names, the
+  proxy decides, and the page MUST say so.
 - **FR-029**: The certificate MUST be checked for the name in the URL.
 - **FR-030**: The body and headers of the answer MUST NOT be stored, logged or shown. The record MUST name the status, or that there was no
   answer and why: `address`, `connection`, `certificate` or `time`.
 - **FR-031**: A name that does not exist and one whose address is refused MUST give a user the same answer, `address`. The log MUST tell
   them apart.
 - **FR-032**: A request MUST NOT have a header that the specification or HTTP does not need: no `traceparent`, no cookie, no name of the
-  application.
+  application. Its `User-Agent`, which HTTP asks for and common firewalls insist on, MUST be the same for every application.
 
 ### Operations
 

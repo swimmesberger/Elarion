@@ -24,9 +24,11 @@ Before them the queue learns to hold a key, slice 0 of [plan 0158](0158-mail.pla
 
 ## Contract, `Elarion.Abstractions.Webhooks`
 
-`IWebhookEvent`, `WebhookEventAttribute`, `IWebhookPublisher`, `WebhookEventType` (name, description, requirements, type), the integration
-event `WebhookEndpointDisabled`, `WebhookErrorCodes`. `IWebhookPublisher` has `[UsesCapability(ElarionCapability.Webhooks)]`, with the next
-free number.
+`IWebhookEvent`, `WebhookEventAttribute`, `IWebhookPublisher`, `WebhookEventType` (name, description, module, requirements, type) and the
+integration event `WebhookEndpointDisabled`. `IWebhookPublisher` has `[UsesCapability(ElarionCapability.Webhooks)]`, number 27. It answers
+no result, as the other publishers do not: a type that is not declared and a body that is too large are mistakes of the module and throw.
+The size is checked before anybody asks for the event, so that it does not fail for the first time with the first customer.
+`WebhookErrorCodes` is in the package, whose operations are the only ones that answer them.
 
 A `[WebhookEvent]` is a contract with people nobody can ask to change. ADR-0315, proposed at the same time, judges it as the answer of an
 HTTP API: removing or renaming an event or a member is a break, adding a member is none. Whichever of the two comes second adds the block
@@ -40,7 +42,7 @@ HTTP API: removing or renaming an event or a member is a break, adding a member 
 
 | Diagnostic | When |
 | --- | --- |
-| `ELWHK001` (error) | The name has not the form of FR-001, or is `webhook.test` |
+| `ELWHK001` (error) | The name has not the form of FR-001 or is `webhook.test`, the record has no `[WebhookEvent]` or cannot be named by the registration, or it has a requirement nobody can ask when an event is chosen (`[RequireResource]`, `[AllowAnonymous]`) |
 | `ELWHK002` (error) | Two event types of a compilation have one name; across assemblies the host refuses to start |
 | `ELWHK003` (warning) | The type is outside every module |
 | `ELWHK004` (error) | The type is also a domain, integration or client event |
@@ -51,7 +53,8 @@ References `Elarion.Queues`, `Elarion.Sql.PostgreSql`, `Elarion.Migrations`. No 
 tenant's store.
 
 - `elarion_webhook_endpoints`: `id`, `tenant_id`, `url`, `description`, `event_types text[]`, `secret`, `previous_secret`, `previous_until`,
-  `state`, `state_reason`, `state_at`, `failing_since`, `last_failure_at`, `failures`, `created_at`, `version`. GIN index on `event_types`.
+  `state`, `state_reason`, `state_at`, `failing_since`, `last_failure_at`, `failures`, `last_success_at`, `created_at`, `version`. GIN index
+  on `event_types`. `failures` counts the calls in a row that found the server away, which is what a rest gets longer by.
 - `elarion_webhook_events`: `id`, `tenant_id`, `type`, `body text`, `trace_id`, `created_at`. The body is written and sent, and never read
   into a type again.
 - `elarion_webhook_deliveries`: `id`, `event_id`, `endpoint_id`, `tenant_id`, `state` (`Waiting`, `Delivered`, `Failed`, `Skipped`),
@@ -62,14 +65,16 @@ tenant's store.
 Secrets are `ProtectedValue`, with the purpose `elarion.webhooks.secret/{endpoint id}`.
 
 **Publish.** One statement reads the endpoints with the type, and with the tenant of the scope, where none is a value like another
-(`IS NOT DISTINCT FROM`). None: done. Otherwise the event, the deliveries (`Skipped` for an endpoint that is off) and the messages are
+(`coalesce(tenant_id, '')`). None: done. Otherwise the event, the deliveries (`Skipped` for an endpoint that is off) and the messages are
 written with one multi-row statement each.
 
 **`webhooks.deliver`.** A layer on `IQueueStore`: the key is the endpoint, without an order (`ExclusiveKeys`); `MaxAttempts = 10`,
 `RetryDelay` by FR-014 with up to 10 % more, `KeepDead = false`, `OwnPlaces = 16` (`MaxConcurrentDeliveries`), no `MaxPostponed`. An
 endpoint that only answers `429` is switched off after five days. A run:
 
-1. One query reads delivery, event and endpoint. No delivery or no endpoint: done. The endpoint is off: `Skipped`.
+1. One query reads delivery, event and endpoint. No delivery or no endpoint: done, and what is left of it is deleted. The endpoint is off or
+   has given up the event type: `Skipped`. The event type is not in the catalog of this node: it comes again in five minutes while the event
+   is younger than an hour, since another node may have the new version already, and is `Skipped` after that.
 2. Sign and send. The answer's headers are read, its body is not; the connection is closed when there is one.
 3. One transaction writes the delivery and the endpoint, holds the key when the endpoint has to rest, and ends the message. A failure
    answers an error that uses up the attempt; `429` answers `RetryAfter`. For both `WaitsAgainAsync` writes the endpoint and the hold.
@@ -96,17 +101,41 @@ publish wrote at the same moment is removed there, or by the upkeep.
 
 **The client.** `SocketsHttpHandler` with a `ConnectCallback`: resolve; map IPv4 in IPv6; refuse if any address is in a refused network and
 in no allowed one; connect to the checked addresses in turn. `AllowAutoRedirect` and `UseCookies` off, `ActivityHeadersPropagator = null`,
-`UseProxy` only with `Elarion:Webhooks:Proxy`, `PooledConnectionLifetime` one minute, `ConnectTimeout` five seconds,
-`MaxResponseHeadersLength` 16 KB, HTTP/1.1 and 2. With a proxy the callback would get the proxy's address, which is usually private, and the
-names are resolved by the proxy; so the handler for a proxy has no callback, and checks only the URL. `AllowedPorts` is 443 unless set. The
-networks are a table in code:
+`UseProxy` only with `Elarion:Webhooks:Proxy`, `PooledConnectionLifetime` 55 seconds, which counts from the end of the handshake,
+`ConnectTimeout` five seconds, `MaxResponseHeadersLength` 16 KB, `MaxResponseDrainSize` 0, HTTP/1.1 exactly: a connection of HTTP/3 does not
+go through the callback, and HTTP/2 brings nothing at one call at a time. The addresses have four seconds together, each its share, so one
+that is silent leaves time for the next. `User-Agent` is `Webhooks/1.0`: the bot checks of common firewalls refuse a request without one.
+With a proxy the callback would get the proxy's address, which is usually private, and the names are resolved by the proxy; so the handler
+for a proxy has no callback, and checks only the URL. `AllowedPorts` is 443 unless set. The networks are a table in code:
 
-- IPv4: `0/8`, `10/8`, `100.64/10`, `127/8`, `169.254/16`, `172.16/12`, `192.0.0/24`, `192.0.2/24`, `192.88.99/24`, `192.168/16`,
-  `198.18/15`, `198.51.100/24`, `203.0.113/24`, `224/4`, `240/4`.
+- IPv4: `0/8`, `10/8`, `100.64/10`, `127/8`, `168.63.129.16` (public by its number, and the platform of Azure from inside), `169.254/16`,
+  `172.16/12`, `192.0.0/24`, `192.0.2/24`, `192.88.99/24`, `192.168/16`, `198.18/15`, `198.51.100/24`, `203.0.113/24`, `224/4`, `240/4`.
 - IPv6: only `2000::/3` is allowed at all, without `2001::/23`, `2001:db8::/32`, `2002::/16` and `3fff::/20`. `64:ff9b::/96` lies outside
   and is refused with the rest.
 
-It stays internal and knows nothing of webhooks, so that a second user can move it to a place of its own.
+**What an independent review of the client found,** each with a test since:
+
+- .NET fetches the issuer that a certificate names, before it trusts the certificate and past the callback and the proxy. Whoever made the
+  certificate chose the URL, so it was a `GET` to any `http` address of the inner network. `SslOptions.CertificateChainPolicy` has
+  `DisableCertificateDownloads` and `NoCheck` for the revocation, whose URLs are in the certificate as well. A server that does not send its
+  intermediate certificate gets `certificate`. The test needs Linux: on macOS the system builds the chain in a process of its own and still
+  made one call.
+- The messages of .NET quote what a server wrote and the address of the proxy with its password. The log gets the messages of the guard, of
+  the socket and of TLS, and of everything else only the kind.
+- A name may answer a thousand addresses. All are checked, and four are tried.
+- `getaddrinfo` does not end with its token. The call ends in time, and the thread is busy until the resolver gives up, so the number of
+  deliveries at a time (`MaxConcurrentDeliveries`) is what limits this.
+- How long a refused address took is not shown to a user, since the resolver of the network answers faster for its own names.
+- `64:ff9b::/96` stays refused, also with a public IPv4 address inside. A host that has IPv6 only and reaches IPv4 through NAT64 names a
+  proxy.
+
+The rules are read at the start, not again while the host runs. A URL whose last label is a number is refused by its form, since resolvers
+read `127.1` and `0x7f.1` as addresses. The form is checked again before each call.
+
+It is the folder `GuardedHttp`, stays internal and knows nothing of webhooks, so that a second user can move it to a place of its own.
+
+Every transaction changes the endpoint first and its deliveries second, so that none waits for the other. A run that lost its message writes
+nothing, which the queue sees to.
 
 **Metrics:** `elarion.webhooks.deliveries` by outcome and `elarion.webhooks.endpoints.disabled` by reason. No URL and no id in a tag. The
 log says of a refused address which one it was.
