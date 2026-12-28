@@ -149,7 +149,8 @@ The step `charge` succeeded, and then a bug in the code after it failed the run.
 - **FR-001**: A module's author MUST be able to declare it opt-in with `[AppModule("Name", OptIn = true)]`, and a host MUST
   compose such a module only when it names it in `[assembly: OptInModules]`.
 - **FR-002**: An opt-in module that is not named MUST contribute no operation, client event, permission, permission set,
-  serialization metadata, schema entry or copied UI package to the host, and MUST NOT take its name from another module.
+  serialization metadata or schema entry to the host, and MUST NOT take its name from another module. A copy of its UI
+  package MUST be reported as unused and MUST NOT fail the host's build.
 - **FR-003**: A name in `OptInModules` that no referenced opt-in module has MUST fail the build with the names that exist.
 - **FR-004**: A module that depends on an opt-in module the host does not name MUST fail the build with the name to add.
 - **FR-005**: An opt-in module that declares a database schema MUST fail its own build.

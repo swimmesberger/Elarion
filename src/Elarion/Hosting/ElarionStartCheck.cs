@@ -189,7 +189,7 @@ internal sealed class ElarionStartCheck(
 
     // The job store's users without it (ADR-0221). The jobs in one sentence, as for any capability, naming the first by
     // its job name as well, which is what its store and its operators know it by. The operations of the module Jobs in
-    // a sentence of their own, which names the module and its two ways out, since switching it off is one.
+    // a sentence of their own, which names the module and its two ways out, since not naming it is one.
     private static void JobStoreGaps(IServiceCollection services, List<ElarionHostRequirement> requirements, List<string> gaps) {
         var provider = requirements[0];
         var uses = requirements
@@ -208,9 +208,8 @@ internal sealed class ElarionStartCheck(
         if (uses.Any(IsOperation))
             gaps.Add(
                 $"Module {JobsModule} operates the job store, which Elarion.Jobs registers only on a SQL database, and no "
-                + $"{provider.Service.Name} is registered: name a SQL database with UsePostgreSql or UseSqlite, or switch the "
-                + $"module off by naming it in [assembly: SwitchableModules(\"{JobsModule}\")] and setting "
-                + $"Modules:{JobsModule}:Enabled to false.");
+                + $"{provider.Service.Name} is registered: name a SQL database with UsePostgreSql or UseSqlite, or take "
+                + $"\"{JobsModule}\" out of [assembly: OptInModules].");
 
         static bool IsOperation((string Module, string Handler, string? Job) use) {
             return use.Job is null && string.Equals(use.Module, JobsModule, StringComparison.Ordinal);

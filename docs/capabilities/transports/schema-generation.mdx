@@ -354,7 +354,8 @@ the same run, and compares it with the folder's `rpc-schema.json`: the operation
 results and requirements, then the other top-level members (the vocabulary), but not `prefix`, which the client takes
 from the shell's transport. It fails the build when they differ, naming the folder, the module and the first
 difference (an operation only in one of them, an operation that differs, a member that differs), and when the folder
-has no `rpc-schema.json`. A module has one UI package, so two folders whose markers name one module, one written and
+has no `rpc-schema.json`. A copy whose module is [opt-in](/docs/concepts/modules#opt-in-modules) and not named by the host is
+reported as unused and not compared. A module has one UI package, so two folders whose markers name one module, one written and
 one checked or two of either, fail before the host is loaded.
 
 Every schema is computed and every copy checked before a file is written: a failed check writes neither the host's

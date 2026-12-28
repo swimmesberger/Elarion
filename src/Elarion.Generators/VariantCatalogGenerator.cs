@@ -72,13 +72,14 @@ public sealed class VariantCatalogGenerator : IIncrementalGenerator {
             .Collect();
 
         var combined = featureVariants.Combine(configurationVariants).Combine(modules).Combine(trigger)
-            .Combine(rootNamespace).Combine(manifests);
+            .Combine(rootNamespace).Combine(manifests).Combine(HostOptIns.Collect(context));
 
         context.RegisterSourceOutput(combined, static (spc, source) => {
-            var (((((featureGroups, configurationGroups), moduleList), hasTrigger), rootNamespace), manifests) = source;
+            var ((((((featureGroups, configurationGroups), moduleList), hasTrigger), rootNamespace), manifests), optIns) = source;
             if (!hasTrigger) return;
 
-            Emit(spc, featureGroups.AddRange(configurationGroups), moduleList, rootNamespace, manifests);
+            Emit(spc, featureGroups.AddRange(configurationGroups), moduleList, rootNamespace,
+                optIns.Compose(manifests, moduleList.Where(static m => !m.IsPart).Select(static m => m.Name)));
         });
     }
 

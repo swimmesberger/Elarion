@@ -8,6 +8,10 @@ using Elarion.AppPasswords.AspNetCore;
 using Elarion.AspNetCore.ProxyIdentity;
 using Elarion.Devices.AspNetCore;
 
+// The modules that operate the packages are the host's choice (ADR-0317). Jobs stays out: its worker sends the reminders,
+// and the script checks that nobody can look at them.
+[assembly: Elarion.Abstractions.Modules.OptInModules("Devices", "DeviceUpdates")]
+
 // The host the Native AOT check publishes and aot-smoke.sh calls: people sign in at a reverse proxy, which forwards a JWT;
 // scripts and machines sign in with an API token over Bearer, HTTP Basic or X-Api-Key, devices with the token they paired
 // with; blobs live in PostgreSQL, and so do the messages of a queue, the entries of a journal, the integration events and the key ring. The

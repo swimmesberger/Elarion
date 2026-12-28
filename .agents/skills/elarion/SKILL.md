@@ -103,7 +103,10 @@ public sealed partial record ClientNotFound(Guid ClientId);
 jobs, and event consumers, and gate all of it per module. If a handler "isn't found" at runtime, the cause is its
 namespace not being under a module, the module being switched off, or a build diagnostic you skipped — never a
 missing `AddScoped`. A module is always on unless the host names it in `[assembly: SwitchableModules("Clients")]`;
-only then does `Modules:{Name}:Enabled` switch it off.
+only then does `Modules:{Name}:Enabled` switch it off. The operations and pages with which a person operates a package
+(`Jobs`, `Devices`, `DeviceUpdates`) are opt-in modules: the host names those it wants,
+`[assembly: OptInModules("Jobs")]`, and grants `ElarionPermissionSets.Jobs.Operate`. Without the line the package works and has
+no operations.
 
 **Modules over assemblies.** A type belongs to the module whose `[AppModule]` namespace contains it, or to the module
 its assembly names: `[assembly: ModuleContracts("TimeTracking")]` on a contract assembly (every public type there is

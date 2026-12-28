@@ -129,8 +129,8 @@ public sealed class JobCompositionTests {
     // The sentence a host without the job store gets for the module Jobs (spec 0082, FR-001, FR-004).
     private const string WithoutTheStore =
         "Module Jobs operates the job store, which Elarion.Jobs registers only on a SQL database, and no IJobs is "
-        + "registered: name a SQL database with UsePostgreSql or UseSqlite, or switch the module off by naming it in "
-        + "[assembly: SwitchableModules(\"Jobs\")] and setting Modules:Jobs:Enabled to false.";
+        + "registered: name a SQL database with UsePostgreSql or UseSqlite, or take \"Jobs\" out of "
+        + "[assembly: OptInModules].";
 
     [Fact]
     public void Spec0082_FR001_AHostThatComposesTheModuleJobs_WithoutASqlDatabase_RefusesToStart_NamingTheWaysOut() {

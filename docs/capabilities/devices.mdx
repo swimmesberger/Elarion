@@ -544,8 +544,14 @@ var silent = await devices.ListAsync(new DeviceQuery { Presence = DevicePresence
 
 ## Operations for people
 
-A host that references the package has the module `Devices`, so an admin page, a script or an agent's MCP client needs no
-handlers of yours to look at devices and change them. Each operation follows the rules of `IDevices` and requires the
+The package has a module `Devices`, so an admin page, a script or an agent's MCP client needs no handlers of yours to look at
+devices and change them. The module is [opt-in](/docs/concepts/modules#opt-in-modules), so the host names it:
+
+```csharp title="ElarionAssembly.cs (host)"
+[assembly: OptInModules("Devices")]
+```
+
+Without the line there are no operations, no permissions and no client event, and everything else on this page works. Each operation follows the rules of `IDevices` and requires the
 permission of its own name. No role holds one until you grant it, alone or as a set:
 
 ```csharp
@@ -575,12 +581,7 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
 - `devices.create` cannot write your own row. An application whose devices belong to a bed or a door keeps an
   [operation of its own](#create-a-device-and-issue-a-code) and gives its operators the rest of the set.
 
-A host without a device store does not start, and says so. To use only `IDevices`, name the module switchable and switch it off
-with `Modules:Devices:Enabled`; the operations and the client event are gone, and everything else works as before:
-
-```csharp
-[assembly: SwitchableModules("Devices")]
-```
+A host that names the module and has no device store does not start, and says so.
 
 ### The page
 

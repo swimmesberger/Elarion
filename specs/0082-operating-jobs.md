@@ -129,13 +129,14 @@ The payment provider announces an hour of maintenance.
 
 ### The module
 
-- **FR-001**: A host that references `Elarion.Jobs` and names a SQL database MUST compose the module `Jobs`, whose
-  operations are the ones this spec names.
+- **FR-001**: A host that references `Elarion.Jobs`, names a SQL database and names the module `Jobs` in
+  `[assembly: OptInModules]` ([spec 0165](0165-operating-workflows.md), FR-007) MUST compose it, with the operations this spec
+  names.
 - **FR-002**: Every operation of the module MUST require a permission of its own, named as the operation, and no role
   MUST hold one until the host grants it.
 - **FR-003**: The module MUST declare the permission sets `read`, with the operations that change nothing, and
   `operate`, with all of them (`ElarionPermissionSets.Jobs.Read`, `ElarionPermissionSets.Jobs.Operate`).
-- **FR-004**: The host MUST be able to switch the module off as one unit, and jobs MUST then run as before.
+- **FR-004**: A host that does not name the module, or switches it off as one unit, MUST run jobs as before.
 - **FR-005**: The operations MUST work on PostgreSQL and on SQLite.
 - **FR-006**: An operation that changes something MUST be recorded in the audit trail of a host that has one, with
   the caller, the operation and the job, the queue, the schedule or the filter it named.

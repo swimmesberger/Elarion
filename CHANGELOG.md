@@ -2025,6 +2025,15 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **The operations of a package are a module the host names** (`Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Jobs`,
+  `Elarion.Devices`, `Elarion.Devices.Updates`, spec 0165, ADR-0317) **[BREAKING]**. A host that references one of these packages no
+  longer has its operations, permissions, client event and page by the reference alone. **What to do:** name the modules the
+  application uses on the host's assembly, `[assembly: OptInModules("Jobs", "Devices", "DeviceUpdates")]`. A host that names their
+  permission sets (`ElarionPermissionSets.Jobs`) does not compile without the line; one that only calls the operations gets
+  `404`. Jobs, devices and device updates work without the module, so a host that switched it off with `SwitchableModules` and
+  `Modules:Jobs:Enabled` removes both. `[AppModule("Name", OptIn = true)]` declares such a module of your own package. A wrong
+  name is `ELMOD036`, and `composition` lists what the host could name as `availableModules`. See
+  [Opt-in modules](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules).
 - **A tenant entered inside the system scope is that tenant's work** (`Elarion`, `Elarion.Abstractions`, ADR-0294) **[BREAKING]**.
   `ITenantContext.Scope(id)` inside `SystemScope()` used to change nothing: queries, a bulk delete of EF Core included, still
   spanned every tenant, and events and jobs belonged to none. Now the scope entered last is in force until its handle is

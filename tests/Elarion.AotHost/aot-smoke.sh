@@ -123,6 +123,8 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/other.p
 call 401 GET /whoami -H "X-Proxy-Token: $(jwt ada aot-host 3600 "$work/other.pem")"
 call 401 GET /whoami
 call 200 GET /session "${person[@]}"
+# The host references Elarion.Jobs and does not name its module (ADR-0317).
+call 404 POST /rpc/jobs.list "${person[@]}" "${as_json[@]}" --data '{}'
 equal "the session's identity" ada@example.com "$(json .sections.proxyIdentity.email)"
 
 # An API token of that person, over each way a client sends one, and refused ones.

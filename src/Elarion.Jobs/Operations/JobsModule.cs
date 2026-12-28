@@ -10,8 +10,8 @@ namespace Elarion.Jobs.Operations;
 
 /// <summary>
 /// The Jobs module (spec 0082): the operations an operator, a script, a page and an agent's MCP client call to look at
-/// and operate the application's durable jobs, queues, schedules and dead messages. A host that references <c>Elarion.Jobs</c> and names a SQL
-/// database composes it; each operation requires the permission of its own name, which no role holds until the host
+/// and operate the application's durable jobs, queues, schedules and dead messages. A host has it when it names it
+/// (<c>[assembly: OptInModules("Jobs")]</c>, ADR-0317) and a SQL database; each operation requires the permission of its own name, which no role holds until the host
 /// grants it, alone or through the sets <c>jobs:read</c> and <c>jobs:operate</c>
 /// (<c>ElarionPermissionSets.Jobs.Read</c>, <c>ElarionPermissionSets.Jobs.Operate</c>).
 /// </summary>
@@ -31,9 +31,8 @@ namespace Elarion.Jobs.Operations;
 /// <c>jobs:operate</c> hold their permissions.
 /// </para>
 /// <para>
-/// A host switches the module off as one unit by naming it switchable (<c>[assembly: SwitchableModules("Jobs")]</c>) and
-/// setting <c>Modules:Jobs:Enabled</c> to <see langword="false"/>: the operations are gone, and jobs, schedules,
-/// <see cref="IJobs"/> and <see cref="ISchedules"/> work as before. In a host with an audit trail every operation that
+/// Without the module there are no operations, no permissions and no client event, and jobs, schedules,
+/// <see cref="IJobs"/> and <see cref="ISchedules"/> work. In a host with an audit trail every operation that
 /// changes something is recorded with the caller, the operation and the job, the queue, the schedule or the filter it
 /// named; a
 /// host without one is not refused for it.
@@ -41,12 +40,14 @@ namespace Elarion.Jobs.Operations;
 /// </remarks>
 /// <example>
 /// <code>
+/// [assembly: OptInModules("Jobs")]
+///
 /// builder.AddElarion(elarion =&gt; elarion.UseAuthorization(grants =&gt; grants
 ///     .Grant("support", ElarionPermissionSets.Jobs.Read)
 ///     .Grant("operator", ElarionPermissionSets.Jobs.Operate)));
 /// </code>
 /// </example>
-[AppModule("Jobs")]
+[AppModule("Jobs", OptIn = true)]
 // The operations on workflow runs (spec 0083, FR-042) are a part of this module that Elarion.Workflows carries: a host
 // that references both packages has them, switched with the module. The module's sets hold their permissions, so one
 // grant covers jobs and runs; the part's handlers require them, and the module declares them here, where its sets are.

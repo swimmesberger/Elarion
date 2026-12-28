@@ -16,6 +16,12 @@ public sealed record ElarionCompositionDescription {
     /// <summary>The composed modules, in the order the host initializes them (their dependency order).</summary>
     public required IReadOnlyList<ElarionComposedModule> Modules { get; init; }
 
+    /// <summary>
+    /// The opt-in modules (ADR-0317) of the referenced assemblies that the host does not name in
+    /// <c>[assembly: OptInModules]</c>, by name: what it could compose and does not.
+    /// </summary>
+    public IReadOnlyList<ElarionAvailableModule> AvailableModules { get; init; } = [];
+
     /// <summary>The kind of database the host named, set by the composition; never its connection string.</summary>
     public ElarionDatabaseKind? Database { get; init; }
 }
@@ -36,6 +42,15 @@ public sealed record ElarionComposedAssembly {
     /// the part's name; otherwise <see langword="null"/>.
     /// </summary>
     public ElarionDatabaseKind? Database { get; init; }
+}
+
+/// <summary>An opt-in module a referenced assembly has and the host does not compose (ADR-0317).</summary>
+public sealed record ElarionAvailableModule {
+    /// <summary>The module's name, as <c>[assembly: OptInModules]</c> takes it.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>The assembly that declares the module.</summary>
+    public required ElarionComposedAssembly Assembly { get; init; }
 }
 
 /// <summary>A module's part for one database (<c>[ModuleDatabasePart]</c>, ADR-0209).</summary>

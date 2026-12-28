@@ -20,8 +20,7 @@ namespace Elarion.Devices;
 public sealed class DevicesPackageDefaults : IElarionPackageDefaults {
     internal const string MissingStore =
         "Module Devices operates the application's devices, and no device store is registered: call "
-        + "AddElarionPostgreSqlDevices(), or switch the module off by naming it in "
-        + "[assembly: SwitchableModules(\"Devices\")] and setting Modules:Devices:Enabled to false.";
+        + "AddElarionPostgreSqlDevices(), or take \"Devices\" out of [assembly: OptInModules].";
 
     // It stands in until a store is registered, which may be after AddElarion, so that the host is refused with the sentence
     // above and not by the container, which would name a constructor parameter.
@@ -42,7 +41,7 @@ public sealed class DevicesPackageDefaults : IElarionPackageDefaults {
         ArgumentNullException.ThrowIfNull(elarion);
         var services = elarion.Services;
         elarion.CheckAtStart(provider => ProtectorGap(services, provider));
-        // The module's own registration put its handlers there, unless it is switched off.
+        // The module's own registration put its handlers there, unless the host does not name it or switched it off.
         if (services.All(static descriptor => descriptor.IsKeyedService || descriptor.ServiceType != typeof(ListDevicesHandler)))
             return;
 

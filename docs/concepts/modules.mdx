@@ -338,9 +338,43 @@ the module's, because the names are those of its migrations; on SQLite a table i
 The context composes on either database; the module's migration scripts are still written in one dialect, and a
 stream does not yet choose between scripts per database.
 
+## Opt-in modules
+
+Referencing a package that contains a module composes the module. Some packages do their work without theirs: durable jobs
+run, whether or not anybody has operations and a page to look at them. Such a module is **opt-in**: a host has it when it
+names it, on the assembly that gets the bootstrapper:
+
+```csharp title="ElarionAssembly.cs (host)"
+// The pages and operations this application has for its operators. Without the line it has none of them.
+[assembly: OptInModules("Jobs", "Devices")]
+```
+
+| Module | Package | Without it |
+| --- | --- | --- |
+| [`Jobs`](/docs/capabilities/operating-jobs) | `Elarion.Jobs` | Jobs, queues and schedules run |
+| [`Devices`](/docs/capabilities/devices#operations-for-people) | `Elarion.Devices` | Devices pair, report and take commands |
+| [`DeviceUpdates`](/docs/capabilities/device-updates#operations) | `Elarion.Devices.Updates` | Devices ask for software and get it |
+
+An opt-in module the host does not name contributes nothing: no operation, client event, permission or permission set and
+no JSON metadata, and trimming removes its handlers. A [part](#a-module-in-several-assemblies) of it is left out with
+it, and its name stays free for a module of your own. `dotnet run -- composition` lists what the host could name as
+`availableModules` ([the composition document](/docs/capabilities/hosting#the-composition-document)).
+
+- **A mistake is a build error.** A name no referenced opt-in module has fails the build and lists those that exist
+  (`ELMOD036`). A module that injects a type of an opt-in module the host does not name fails it with the name to add
+  (`ELMOD012`).
+- **The author declares it**, `[AppModule("Jobs", OptIn = true)]`, because it is a fact about the package: it works without
+  the module. A package that exists for its module's operations leaves `OptIn` out. An opt-in module declares no `Schema`
+  (`ELMOD037`): its package's tables exist either way, in a migration stream of the package.
+- **Naming a module and switching it off are two questions.** A module can be in both attributes; configuration then
+  switches off what the host named.
+
+The reasons are in
+[ADR-0317](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0317-a-battery-s-operator-module-is-opt-in.md).
+
 ## Switching a module off
 
-A module is **always on** unless the host names it as switchable, on the host's assembly (the one that gets the
+A module the host composes is **always on** unless the host names it as switchable, on the host's assembly (the one that gets the
 bootstrapper):
 
 ```csharp title="ElarionAssembly.cs (host)"

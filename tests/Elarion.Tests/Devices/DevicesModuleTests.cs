@@ -282,7 +282,7 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
         else
             (await start.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
                 .Contain(DevicesPackageDefaults.MissingStore);
-        DevicesPackageDefaults.MissingStore.Should().Contain("AddElarionPostgreSqlDevices()").And.Contain("Modules:Devices:Enabled");
+        DevicesPackageDefaults.MissingStore.Should().Contain("AddElarionPostgreSqlDevices()").And.Contain("[assembly: OptInModules]");
     }
 
     // The operations need the configurations and commands as well.

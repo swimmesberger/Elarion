@@ -247,6 +247,10 @@ its TypeScript `references` nor generates its client.
   dependency on a module the host no longer references fails npm's install. It marks the folder as its own with a
   file, `.elarion-ui-packages`, and refuses, deleting nothing, a folder that holds files it did not copy: name a folder
   of its own.
+- **A copy without its module is unused.** The copy is made before the host's code is compiled, so the UI package of an
+  [opt-in module](/docs/concepts/modules#opt-in-modules) the host does not name is copied too. The schema export says so and
+  does not check it, nothing of it is in the web application until that depends on it, and its pages ask for permissions
+  the host does not have.
 - **A module referenced as a project is not copied.** Its UI package stays a member of the npm workspace, with its
   sources and hot reload
   ([ADR-0214](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0214-a-module-is-one-folder-with-its-backend-and-its-ui-package-at-every-stage.md)).

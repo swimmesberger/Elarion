@@ -369,6 +369,29 @@ public sealed class OperationSchemaGenerationToolTests {
         result.StandardOutput.Should().Contain($"Elarion UI package {web} matches module");
     }
 
+    // Spec 0165, FR-002: the build copies the UI package of an opt-in module before it can know that the host does not name
+    // it. The AOT host references Elarion.Jobs and does not name Jobs.
+    [Fact]
+    public async Task Tool_ReportsTheUiPackageOfAnOptInModuleTheHostDoesNotName_AsUnused() {
+        var root = FindRepositoryRoot();
+        var directory = Directory.CreateTempSubdirectory("elarion-package-schema-").FullName;
+        var web = Path.Combine(root, "src", "Elarion.Jobs", "web");
+        var schemaPath = Path.Combine(directory, "rpc-schema.json");
+
+        using var build = new DeviceBuild();
+        var result = await RunDotnetAsync(directory, ("DeviceUpdates__PublicKey", build.PublicKey), [
+            GetToolPath(root), "--assembly",
+            Path.Combine(root, "tests", "Elarion.AotHost", "bin", TestConfiguration, CurrentTargetFramework, "Elarion.AotHost.dll"),
+            "--output", schemaPath, "--check-ui-package", web
+        ]);
+
+        result.ExitCode.Should().Be(0, result.ToString());
+        result.StandardOutput.Should()
+            .Contain($"Elarion UI package {web} is unused: the host does not name the opt-in module Jobs");
+        (await File.ReadAllTextAsync(schemaPath, TestContext.Current.CancellationToken)).Should()
+            .Contain("devices.list").And.NotContain("jobs.");
+    }
+
     [Theory]
     [InlineData("\"sample.ping\"", "\"sample.pong\"", "operation 'sample.ping' is in the host's schema and not in the UI package's")]
     [InlineData("\"$schema\":", "\"extra\": 1, \"$schema\":", "'extra' is in the UI package's schema and not in the host's")]

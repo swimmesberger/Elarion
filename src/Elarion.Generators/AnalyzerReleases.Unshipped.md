@@ -86,6 +86,8 @@
  ELMOD033   | Elarion.Modules                    | Warning  | Code under no module writes an entity a module owns the writes of
  ELMOD034   | Elarion.Modules                    | Warning  | [WrittenBy] names no writer
  ELMOD035   | Elarion.Modules                    | Warning  | A module completes a relation name at run time
+ ELMOD036   | Elarion.Modules                    | Error    | [OptInModules] names no opt-in module
+ ELMOD037   | Elarion.Modules                    | Error    | A module cannot be opt-in
  ELAPI001   | Elarion.Modules                    | Error    | Module API interface must be partial
  ELAPI002   | Elarion.Modules                    | Error    | Module API interface must be top-level
  ELAPI003   | Elarion.Modules                    | Warning  | Module API interface is not in any module

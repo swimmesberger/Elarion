@@ -60,8 +60,10 @@ every application that has a module `Settings` of its own (`ELMOD006`).
    ```
 
    A referenced opt-in module that is not named is not composed: no operation, client event, permission, permission set
-   or JSON metadata of it reaches the host, the exported schema or the copied UI packages, and trimming removes its
-   handlers. The battery works as before. The composition description lists the module as available.
+   or JSON metadata of it reaches the host or the exported schema, and trimming removes its handlers. The battery works as
+   before. The composition description lists the module as available. Its UI package is still copied with the others: the
+   host's build copies them before the host is compiled, when nothing can know the names, and a pipeline that builds the web
+   application first copies without compiling at all. The export reports such a copy as unused and does not check it.
 3. **What the author declares is a fact about the package, not about the application.** ADR-0140 took the module kind
    from the author because the author cannot know which application needs the module. That still holds. `OptIn` says
    something the author does know: the package does its work without this module. A package that exists for its module's

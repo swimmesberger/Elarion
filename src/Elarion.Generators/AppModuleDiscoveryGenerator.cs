@@ -96,8 +96,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     private static readonly DiagnosticDescriptor MissingDependency = new(
         "ELMOD012",
         "A module depends on a module the application does not compose",
-        "Module '{0}' injects a type of module '{1}', which the application does not compose; reference the "
-        + "assembly that declares [AppModule(\"{1}\")], or stop injecting its types",
+        "Module '{0}' injects a type of module '{1}', which the application does not compose; {2}, or stop injecting its "
+        + "types",
         "Elarion.Modules",
         DiagnosticSeverity.Error,
         true);
@@ -118,6 +118,14 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         + "nothing",
         "Elarion.Modules",
         DiagnosticSeverity.Warning,
+        true);
+
+    private static readonly DiagnosticDescriptor UnknownOptInModule = new(
+        "ELMOD036",
+        "[OptInModules] names no opt-in module",
+        "[assembly: OptInModules] names '{0}', {1}",
+        "Elarion.Modules",
+        DiagnosticSeverity.Error,
         true);
 
     private const string TryAddExtensions =
@@ -150,7 +158,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         string? Schema,
         string? Database,
         EquatableArray<ElarionManifest.DatabasePart> DatabaseParts,
-        string? HttpApi = null
+        string? HttpApi = null,
+        bool OptIn = false
     ) {
         /// <summary>Whether the host names the module in <c>[assembly: SwitchableModules]</c>, so configuration can
         /// switch it off; set once the composition is known.</summary>
@@ -348,11 +357,14 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                 compilation.GetTypeByMetadataName(MigrationStreamMetadataName) is not null);
 
         // The module model of the current compilation (ADR-0140): its modules' derived dependencies, the part it is
-        // (when it is one), and the modules the host names as switchable.
+        // (when it is one), and the modules the host names as switchable and as opted in.
         var moduleModel = ModuleDependencyDiscovery.Collect(context, scannedModules)
             .Combine(ModuleProviders.ModulePart(context))
-            .Combine(context.CompilationProvider.Select(static (compilation, _) => ReadSwitchableModules(compilation)))
-            .Select(static (source, _) => new CurrentModuleModel(source.Left.Left, source.Left.Right, source.Right))
+            .Combine(context.CompilationProvider.Select(static (compilation, _) =>
+                HostOptIns.ReadNames(compilation, ElarionGeneratorConventions.SwitchableModulesAttribute)))
+            .Combine(HostOptIns.Collect(context))
+            .Select(static (source, _) => new CurrentModuleModel(
+                source.Left.Left.Left, source.Left.Left.Right, source.Left.Right, source.Right))
             .WithTrackingName("BootstrapperModuleModel");
 
         // The composition entry's inputs (ADR-0152, ADR-0153): what the references contribute (assembly services,
@@ -463,6 +475,16 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             if (result.Diagnostic is { } manifestDiagnostic)
                 diagnostics.Add(manifestDiagnostic);
 
+        // An opt-in module the host does not name is not composed (ADR-0317): from here on nothing sees an entry of it.
+        var available = current.OptIns.Available(manifests);
+        ReportOptIns(current.OptIns, manifests, currentModules, available, diagnostics);
+        manifests = current.OptIns.Compose(manifests, currentModules.Select(static module => module.ModuleName));
+        var optInModules = inputs.Assemblies.Available(current.OptIns);
+        inputs = inputs with {
+            References = inputs.References.Compose(current.OptIns),
+            Assemblies = inputs.Assemblies.Compose(current.OptIns)
+        };
+
         var manifest = ElarionManifest.Data.Combine(manifests.Select(static r => r.Data));
         var siblingSet = new HashSet<string>(referencedSiblings.AsImmutableArray, StringComparer.Ordinal);
         var currentEntries = currentModules
@@ -473,7 +495,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         var entries = CollectModuleEntries(currentEntries, manifest.Modules, siblingSet, diagnostics);
         var parts = CollectModuleParts(manifest.ModuleParts, current, entries, diagnostics);
         var switchable = CollectSwitchable(current.Switchable, entries, diagnostics);
-        var dependencies = CollectDependencies(entries, parts, diagnostics);
+        var dependencies = CollectDependencies(entries, parts, available, diagnostics);
         // The read dependencies (ADR-0171), derived from the SQL the modules name: they order the modules and their
         // migration streams, but never the switches, since a switched-off source keeps its tables.
         var reads = ModuleReadDiscovery.Compose(
@@ -500,7 +522,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         var composed = sorted
             .Select(entry => entry with { Switchable = switchable.Contains(entry.ModuleName) })
             .ToList();
-        var composition = new Composition(composed, switchable, dependencies, order, reads, parts, hasMigrationStreams);
+        var composition = new Composition(
+            composed, switchable, dependencies, order, reads, parts, hasMigrationStreams, optInModules);
         var target = new ClassTarget(rootNs.Length == 0 ? null : rootNs, BootstrapperTypeName);
         var code = BuildSource(target, composition, transport, contributors, hostPipeline, inputs);
         return new BootstrapperOutput(code, BuildEntry(target), diagnostics.ToEquatableArray());
@@ -510,13 +533,14 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     private sealed record CurrentModuleModel(
         EquatableArray<ModuleDependencyDiscovery.ModuleDependencies> Dependencies,
         ModuleScanner.Module? Part,
-        EquatableArray<string> Switchable);
+        EquatableArray<string> Switchable,
+        HostOptIns OptIns);
 
     /// <summary>
     /// The composed modules in initialization order, which of them the host lets configuration switch off, the
     /// modules each depends on through the types it injects, the modules each comes after (those and the sources it
-    /// reads, ADR-0171), what each reads and publishes, the parts each is extended by, and whether the host can register
-    /// migration streams.
+    /// reads, ADR-0171), what each reads and publishes, the parts each is extended by, whether the host can register
+    /// migration streams, and the opt-in modules the host references and does not name (ADR-0317).
     /// </summary>
     private sealed record Composition(
         List<ModuleEntry> Modules,
@@ -525,7 +549,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         Dictionary<string, List<string>> Order,
         ModuleReadDiscovery.ReadComposition Reads,
         Dictionary<string, List<ElarionManifest.ModulePart>> Parts,
-        bool HasMigrationStreams);
+        bool HasMigrationStreams,
+        IReadOnlyList<ComposedAssemblies.ModuleAssembly> Available);
 
     // The modules each module comes after: those it injects, the sources it reads, and the optional sources it reads
     // that the application composes.
@@ -546,25 +571,37 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         return result;
     }
 
-    private static EquatableArray<string> ReadSwitchableModules(Compilation compilation) {
-        var names = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var attribute in compilation.Assembly.GetAttributes()) {
-            if (attribute.AttributeClass?.ToDisplayString() != ElarionGeneratorConventions.SwitchableModulesAttribute)
+    // The names of [assembly: OptInModules] that opt into nothing (ELMOD036), and a module of the host's own assembly that
+    // declares itself opt-in (ELMOD037): the application is the one that would name it.
+    private static void ReportOptIns(
+        HostOptIns optIns,
+        ImmutableArray<ManifestReadResult> manifests,
+        EquatableArray<ModuleEntry> currentModules,
+        IReadOnlyList<string> available,
+        List<DiagnosticInfo> diagnostics) {
+        foreach (var module in currentModules.Where(static module => module.OptIn))
+            diagnostics.Add(DiagnosticInfo.Create(
+                ElarionManifest.InvalidOptIn, (Location?)null, module.ModuleName,
+                "is declared in the application's own assembly, which composes it; leave OptIn out"));
+
+        var modules = manifests.SelectMany(static result => result.Data.Modules).ToList();
+        var known = new HashSet<string>(
+            modules.Where(static module => module.OptIn).Select(static module => module.ModuleName), StringComparer.Ordinal);
+        foreach (var name in optIns.Named) {
+            if (known.Contains(name))
                 continue;
 
-            foreach (var argument in attribute.ConstructorArguments) {
-                if (argument.Kind == TypedConstantKind.Array) {
-                    foreach (var value in argument.Values)
-                        if (value.Value is string name && name.Length > 0)
-                            names.Add(name);
-                }
-                else if (argument.Value is string single && single.Length > 0) {
-                    names.Add(single);
-                }
-            }
+            var isComposed = modules.Any(module => module.ModuleName == name)
+                             || currentModules.Any(module => module.ModuleName == name);
+            diagnostics.Add(DiagnosticInfo.Create(
+                UnknownOptInModule, (Location?)null, name,
+                isComposed
+                    ? "which the application composes without being named; remove the name"
+                    : "but no referenced assembly has an opt-in module of that name"
+                      + (available.Count == 0
+                          ? string.Empty
+                          : "; those it does not name are " + string.Join(", ", available.Select(static n => $"'{n}'")))));
         }
-
-        return names.ToEquatableArray();
     }
 
     // The parts of every composed module: from referenced manifests, and the current compilation when it is a part.
@@ -624,6 +661,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     private static Dictionary<string, List<string>> CollectDependencies(
         List<ModuleEntry> modules,
         Dictionary<string, List<ElarionManifest.ModulePart>> parts,
+        IReadOnlyList<string> available,
         List<DiagnosticInfo> diagnostics) {
         var known = new HashSet<string>(modules.Select(static m => m.ModuleName), StringComparer.Ordinal);
         var result = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -639,7 +677,11 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                 if (known.Contains(name))
                     dependencies.Add(name);
                 else
-                    diagnostics.Add(DiagnosticInfo.Create(MissingDependency, (Location?)null, module.ModuleName, name));
+                    diagnostics.Add(DiagnosticInfo.Create(
+                        MissingDependency, (Location?)null, module.ModuleName, name,
+                        available.Contains(name)
+                            ? $"name it in [assembly: OptInModules(\"{name}\")]"
+                            : $"reference the assembly that declares [AppModule(\"{name}\")]"));
 
             result[module.ModuleName] = dependencies;
         }
@@ -1038,7 +1080,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             module.Schema,
             module.Database,
             module.DatabaseParts,
-            module.HttpApi);
+            module.HttpApi,
+            module.OptIn);
     }
 
     /// <summary>
@@ -1542,6 +1585,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     private const string DatabasePartFqn = "global::Elarion.Hosting.ElarionModuleDatabasePart";
     private const string ComposedAssemblyFqn = "global::Elarion.Hosting.ElarionComposedAssembly";
     private const string ComposedModuleFqn = "global::Elarion.Hosting.ElarionComposedModule";
+    private const string AvailableModuleFqn = "global::Elarion.Hosting.ElarionAvailableModule";
 
     /// <summary>
     /// What the build knows of the composition, for the composition document (ADR-0163): the host's assembly and every
@@ -1593,6 +1637,15 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         }
 
         sb.AppendLine("            },");
+        if (composition.Available.Count > 0) {
+            sb.AppendLine($"            AvailableModules = new {AvailableModuleFqn}[]");
+            sb.AppendLine("            {");
+            foreach (var module in composition.Available)
+                sb.AppendLine(
+                    $"                new {AvailableModuleFqn} {{ Name = {SourceString(module.Module)}, Assembly = {ComposedAssembly(module.Assembly)} }},");
+            sb.AppendLine("            },");
+        }
+
         sb.AppendLine("        });");
     }
 

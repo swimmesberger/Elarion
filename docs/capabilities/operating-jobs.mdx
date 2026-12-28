@@ -4,12 +4,19 @@ description: The Jobs module gives a host operations to list, retry and cancel d
 icon: Wrench
 ---
 
-A host that runs [durable jobs](/docs/capabilities/jobs) composes the **Jobs module**: operations for the jobs, the
+A host that runs [durable jobs](/docs/capabilities/jobs) can have the **Jobs module**: operations for the jobs, the
 [queues](/docs/capabilities/jobs#queues-and-limits) and the [schedules](/docs/capabilities/schedules-and-timers) of the
 application, and for the [dead messages](#dead-messages) of its queues and event consumers. A page, a script and an agent call the
 same operations, so an application writes no handler of its own to see what failed last night or to run it again.
 
-Nobody may call them until the host grants a permission:
+The module is [opt-in](/docs/concepts/modules#opt-in-modules). The host names it:
+
+```csharp title="ElarionAssembly.cs (host)"
+[assembly: OptInModules("Jobs")]
+```
+
+Without the line jobs, schedules, `IJobs` and `ISchedules` work, and there are no operations and no permissions for them.
+With it, nobody may call an operation until the host grants a permission:
 
 ```csharp
 builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
@@ -362,24 +369,11 @@ caller, the operation and what it named: the job's or the message's id, the queu
 and for a change to many the filter and the counts. A host without an audit trail starts and runs the operations unrecorded: the module
 does not require a trail.
 
-## Switching the module off
+## A host without a SQL database
 
-A host that does not want the operations names the module as
-[switchable](/docs/concepts/modules#switching-a-module-off) and switches it off in its configuration:
-
-```csharp title="ElarionAssembly.cs (host)"
-[assembly: SwitchableModules("Jobs")]
-```
-
-```json title="appsettings.json"
-{ "Modules": { "Jobs": { "Enabled": false } } }
-```
-
-Jobs, schedules, `IJobs` and `ISchedules` work as before; only the operations are gone.
-
-The module needs the job store, which exists on a SQL database. A host that composes the module and names no SQL
-database is refused at start with a sentence that names the two ways out: name a SQL database, or switch the module
-off.
+The module needs the job store, which exists on a SQL database. A host that names the module and no SQL database is
+refused at start with a sentence that names the two ways out: name a SQL database, or take `"Jobs"` out of
+`[assembly: OptInModules]`.
 
 ## Related
 

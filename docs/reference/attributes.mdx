@@ -17,13 +17,14 @@ behavior behind each attribute see the linked capability or concept page.
 ### `[AppModule]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** groups handlers/services/jobs/consumers under a module boundary and emits the `{ModuleType}ElarionModuleServices.ConfigureDefaultServices` sibling plus host bootstrapping. Dependencies on other modules are derived from injected types and from the [read surfaces](#readsurface) its SQL reads; only modules the host names in `[assembly: SwitchableModules]` are gated by `Modules:{Name}:Enabled`.
+- **Triggers:** groups handlers/services/jobs/consumers under a module boundary and emits the `{ModuleType}ElarionModuleServices.ConfigureDefaultServices` sibling plus host bootstrapping. Dependencies on other modules are derived from injected types and from the [read surfaces](#readsurface) its SQL reads; only modules the host names in `[assembly: SwitchableModules]` are gated by `Modules:{Name}:Enabled`, and a module declared `OptIn` is composed only when the host names it in [`[assembly: OptInModules]`](#assembly-optinmodules).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | `string` (ctor) | required | Unique module name; used for the switch key `Modules:{Name}:Enabled`, the assembly attributes below, and logging. |
 | `Schema` | `string?` (named) | `null` | The schema that holds the module's data, a plain identifier (`"time_tracking"`). It gives the module a [migration stream](/docs/capabilities/migrations#module-migration-streams) of its own: its own versions and its history in that schema. The generated `AddElarion` registers the stream with `AddElarionMigrationStream`, outside the module's switch, when the host references `Elarion.Migrations`. `null` keeps the module's steps in the application's stream. |
 | `Database` | `ElarionDatabaseKind` (named) | not set | The database the module's stores and migration stream are written for. A host on another SQL database refuses to start before it migrates; a host on `UseInMemory()` is not refused. Not set makes no claim. A module written for several databases declares a part per database with `[ModuleDatabasePart]` instead ([A module for more than one database](/docs/concepts/modules#a-module-for-more-than-one-database)). |
+| `OptIn` | `bool` (named) | `false` | Whether a host has to name the module to have it. For the module of a package that does its work without the module. Not together with `Schema`, and not in the application's own assembly (`ELMOD037`). |
 
 The class may optionally implement convention-based statics: `ConfigureServices(IServiceCollection, IConfiguration)`, `MapEndpoints(IEndpointRouteBuilder)`, and `ConfigureEndpointGroup(IEndpointRouteBuilder)`. It declares no JSON hook: the `JsonSerializerContext` classes under the module's namespace are the module's ([serialization](/docs/capabilities/serialization#a-modules-json-contexts)).
 
@@ -71,6 +72,15 @@ See [Modules](/docs/concepts/modules).
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `modules` | `params string[]` (ctor) | required | The names of the switchable modules. |
+
+### `[assembly: OptInModules]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** assembly (the host's bootstrapper assembly)
+- **Triggers:** composes the named [opt-in modules](/docs/concepts/modules#opt-in-modules) of the referenced packages, such as `Jobs`. An opt-in module that is not named contributes nothing. A name no referenced opt-in module has is `ELMOD036`.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `modules` | `params string[]` (ctor) | required | The names of the opt-in modules the application has. |
 
 ### `[RequiredPort]`
 

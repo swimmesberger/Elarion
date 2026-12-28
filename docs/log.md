@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **Update**: [Opt-in modules](concepts/modules.mdx) are described with the attribute a host names them in; [ADR-0317](decisions/0317-a-battery-s-operator-module-is-opt-in.md) and spec 0165 say that a UI package is still copied, since the build copies before it can know the names
 * **Creation**: the published page [Client commands](capabilities/connections/client-commands.mdx), with links from connections and queues, for what [spec 0144](../specs/0144-client-commands.md) added first; device commands follow in a second step
 * **Creation**: [spec 0144](../specs/0144-client-commands.md) with its plan and [ADR-0293](decisions/0293-client-commands-are-a-block-and-devices-keep-what-speaks-of-a-device.md): commands for any principal, because ADR-0291 made only the queue half of a device command general; two independent reviews of a first draft are why devices keep their checks, event, queue and page; the glossary has the client command
 * **Creation**: [ADR-0317](decisions/0317-a-battery-s-operator-module-is-opt-in.md) and [ADR-0318](decisions/0318-the-audit-trail-names-the-tenant-and-has-a-reader.md), with [spec 0163](../specs/0163-operating-settings.md), [spec 0164](../specs/0164-reading-the-audit-trail.md) and [spec 0165](../specs/0165-operating-workflows.md) and their plans: settings, the audit trail and workflow runs have no page, and a reference to jobs brings operations a host did not ask for

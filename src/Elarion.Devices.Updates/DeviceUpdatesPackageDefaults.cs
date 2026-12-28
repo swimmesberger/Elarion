@@ -18,9 +18,8 @@ namespace Elarion.Devices.Updates;
 public sealed class DeviceUpdatesPackageDefaults : IElarionPackageDefaults {
     internal const string Missing =
         "Module DeviceUpdates rolls device software out, and nothing is registered for it: call "
-        + "AddElarionDeviceUpdates(options => options.PublicKeys.Add(pem)) beside AddElarionPostgreSqlDevices(), or switch the "
-        + "module off by naming it in [assembly: SwitchableModules(\"DeviceUpdates\")] and setting "
-        + "Modules:DeviceUpdates:Enabled to false.";
+        + "AddElarionDeviceUpdates(options => options.PublicKeys.Add(pem)) beside AddElarionPostgreSqlDevices(), or take "
+        + "\"DeviceUpdates\" out of [assembly: OptInModules].";
 
     // It stands in until the host registers the real one, so that the host is refused with the sentence above.
     private static readonly Func<IServiceProvider, IDeviceReleases> Placeholder =
