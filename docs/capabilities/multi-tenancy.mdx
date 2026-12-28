@@ -295,7 +295,8 @@ An HTTP operation runs in the request scope, which the application's own middlew
 `UseElarion()` that touches tenant-scoped state, one that provisions a user for instance, reads the tenant before the principal is seeded, or before the tenant claim exists. That read finds no
 tenant, and the scope's tenant context keeps no answer from it:
 
-- **A tenant found is kept** for the scope: every later read in the request, a statement's or the handler's, gets the same value without asking the resolver again.
+- **A tenant found is kept** for the scope: every later read in the request, a statement's or the handler's, gets the
+  same value without asking the resolver again.
 - **No tenant found is not kept.** The next read asks the resolver again, so the operation that runs after
   `UseElarion()` sees the tenant of its caller. A resolver must therefore answer "none" cheaply; the claim resolver
   does, by looking at `ICurrentUser.IsAuthenticated` first.
