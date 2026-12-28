@@ -3320,6 +3320,8 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **An actor declared as a record** (`Elarion.Generators`, spec 0157): `[Actor]` on a `record` got no facade, no registration and no
+  diagnostic. It is an actor like any other class now, and `[ConsumeEvent]` in it fails the build too (`ELACT014`).
 - **Work the system scope does for a tenant stays in that tenant** (`Elarion.Jobs`, `Elarion.Workflows`, `Elarion.Queues`,
   `Elarion.Devices`, ADR-0294). A job of a tenant that was retried in the system scope ran in no tenant, a signal or a repair sent
   from there woke the workflow run in none, and the consumers of `DeviceCommandEnded` ran in none when the command was cancelled

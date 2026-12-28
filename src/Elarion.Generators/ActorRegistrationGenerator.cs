@@ -1,6 +1,5 @@
 using System.Text;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
@@ -158,7 +157,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         var results = context.SyntaxProvider
             .ForAttributeWithMetadataName(
                 ActorAttributeMetadataName,
-                static (node, _) => node is ClassDeclarationSyntax,
+                static (node, _) => node is ClassDeclarationSyntax or RecordDeclarationSyntax,
                 static (ctx, ct) => CreateActorResult(ctx, ct))
             .Where(static result => result is not null)
             .Select(static (result, _) => result!)

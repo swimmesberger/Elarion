@@ -298,6 +298,30 @@ public sealed class ActorRegistrationGeneratorTests {
     }
 
     [Theory]
+    [InlineData("", "[Elarion.Abstractions.Messaging.ConsumeEvent]", "record")]
+    [InlineData("[Elarion.Abstractions.Messaging.ConsumeEvent]", "", "class")]
+    [InlineData("[Elarion.Abstractions.Messaging.ConsumeEvent]", "", "record")]
+    public void Spec0157_FR005_AnActorThatIsARecord_OrConsumesAsAClass_FailsTheBuildToo(string onType, string onMethod, string kind) {
+        var source = CreateSource(
+            $$"""
+              namespace Sample.Orders {
+                  public sealed record OrderShipped(System.Guid OrderId) : Elarion.Abstractions.Messaging.IIntegrationEvent;
+
+                  [Elarion.Actors.Actor]
+                  {{onType}}
+                  public sealed {{kind}} OrderFulfillmentActor(Elarion.Actors.IActorContext<System.Guid> context) {
+                      {{onMethod}}
+                      public System.Threading.Tasks.Task OnShipped(OrderShipped e) => System.Threading.Tasks.Task.CompletedTask;
+                  }
+              }
+              """);
+
+        var result = Generate(source, allowedDiagnosticIds: ["ELACT014"]);
+
+        result.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("ELACT014");
+    }
+
+    [Theory]
     [InlineData("public System.Threading.Tasks.Task OnShipped(OrderShipped e) => System.Threading.Tasks.Task.CompletedTask;")]
     [InlineData("public System.Collections.Generic.IAsyncEnumerable<int> OnShipped(OrderShipped e) => null!;")]
     [InlineData("internal System.Threading.Tasks.Task OnShipped(OrderShipped e) => System.Threading.Tasks.Task.CompletedTask;")]
