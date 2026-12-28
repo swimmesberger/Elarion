@@ -9,7 +9,7 @@ using Xunit;
 namespace Elarion.Tests.Generators;
 
 /// <summary>
-/// Spec 0138 in the SQL generator: what a <c>[SqlResourceFilter]</c> class becomes, that it compiles for an internal
+/// Spec 0138 in the SQL generator: what a <c>[ResourceFilter]</c> class over a <c>[SqlRecord]</c> becomes, that it compiles for an internal
 /// record and for one whose columns come from the schema, and each reason of ELSQL080.
 /// </summary>
 public sealed class SqlResourceFilterGeneratorTests {
@@ -29,7 +29,7 @@ public sealed class SqlResourceFilterGeneratorTests {
         var (generated, diagnostics) = Run(Contact +
             """
 
-            [SqlResourceFilter<Contact>(
+            [ResourceFilter<Contact>(
                 OwnerProperty = nameof(Contact.OwnerId), TenantProperty = "TenantId", TenantClaimType = "org",
                 Shared = true, ResourceTypeName = "contact \"x\"", BypassPermission = "contacts.manage", BypassRole = "Admin",
                 Allow = [nameof(Everyone)], Require = [nameof(Everyone)])]
@@ -74,7 +74,7 @@ public sealed class SqlResourceFilterGeneratorTests {
             [SqlRecord("notes", FromSchema = true)]
             public sealed partial record Note;
 
-            [SqlResourceFilter<Note>(OwnerProperty = nameof(Note.OwnerId))]
+            [ResourceFilter<Note>(OwnerProperty = nameof(Note.OwnerId))]
             public sealed partial class NoteAccess;
             """, snapshot);
 
@@ -94,7 +94,7 @@ public sealed class SqlResourceFilterGeneratorTests {
     public void AMistake_IsElsql080(string arguments, string body, string reason) {
         var (generated, diagnostics) = Run(Contact + $$"""
 
-            [SqlResourceFilter<Contact>({{arguments}})]
+            [ResourceFilter<Contact>({{arguments}})]
             public sealed partial class ContactAccess { {{body}} }
             """, compile: false);
 
@@ -108,14 +108,15 @@ public sealed class SqlResourceFilterGeneratorTests {
     [InlineData("public sealed partial class ContactAccess<T>;", "must be partial")]
     public void AClassTheGeneratorCannotComplete_IsElsql080(string declaration, string reason) {
         var (_, diagnostics) = Run(
-            Contact + "\n[SqlResourceFilter<Contact>(OwnerProperty = \"OwnerId\")]\n" + declaration, compile: false);
+            Contact + "\n[ResourceFilter<Contact>(OwnerProperty = \"OwnerId\")]\n" + declaration, compile: false);
 
         diagnostics.Should().ContainSingle(d => d.Id == "ELSQL080").Which.GetMessage().Should().Contain(reason);
     }
 
     [Fact]
     public void ATypeWithoutATable_ACompositeKey_AndMissingShares_AreElsql080() {
-        Reason("public sealed class Plain { public Guid OwnerId { get; set; } }", "Plain", "OwnerProperty = \"OwnerId\"")
+        const string plain = "public sealed class Plain { public Guid OwnerId { get; set; } }";
+        Reason(plain, "Plain", "OwnerProperty = \"OwnerId\"", entityFramework: false)
             .Should().Contain("is not a [SqlRecord] of this project");
         const string composite =
             """
@@ -125,10 +126,10 @@ public sealed class SqlResourceFilterGeneratorTests {
         Reason(composite, "Member", "OwnerProperty = \"UserId\"").Should().Contain("IdProperty");
         Reason(Contact, "Contact", "Shared = true", shares: false).Should().Contain("Elarion.Authorization.PostgreSql");
 
-        static string Reason(string record, string name, string arguments, bool shares = true) {
+        static string Reason(string record, string name, string arguments, bool shares = true, bool entityFramework = true) {
             var (_, diagnostics) = Run(
-                record + $"\n[SqlResourceFilter<{name}>({arguments})]\npublic sealed partial class Access;",
-                compile: false, shares: shares);
+                record + $"\n[ResourceFilter<{name}>({arguments})]\npublic sealed partial class Access;",
+                compile: false, shares: shares, entityFramework: entityFramework);
             return diagnostics.Should().ContainSingle(d => d.Id == "ELSQL080").Which.GetMessage();
         }
     }
@@ -147,12 +148,12 @@ public sealed class SqlResourceFilterGeneratorTests {
             [SqlRecord("notes")]
             public sealed partial record Note([property: SqlKey] Guid Id, Guid ContactId);
 
-            [SqlResourceFilter<Contact>(
+            [ResourceFilter<Contact>(
                 OwnerProperty = nameof(Contact.OwnerId), BypassRole = "Admin",
                 Allow = [nameof(GroupMembers)], Require = [nameof(NotArchived)])]
             public sealed partial class ContactAccess {
                 private static SqlStatement GroupMembers(SqlResourceRequest<Contact> request) =>
-                    request.Operation == Elarion.Abstractions.Authorization.ResourceOperation.Read
+                    request.Operation == ResourceOperation.Read
                     && request.TryGetUserId<Guid>(out var userId)
                         ? new($"""
                                EXISTS (SELECT 1 FROM contact_groups g JOIN group_members m ON m.group_id = g.group_id
@@ -164,7 +165,7 @@ public sealed class SqlResourceFilterGeneratorTests {
                     new($"{request.Column(Contact.SqlColumns.ArchivedAt)} IS NULL");
             }
 
-            [SqlResourceFilter<Note>(Allow = [nameof(OfAVisibleContact)])]
+            [ResourceFilter<Note>(Allow = [nameof(OfAVisibleContact)])]
             public sealed partial class NoteAccess {
                 private static SqlStatement OfAVisibleContact(SqlResourceRequest<Note> request) =>
                     new($"""
@@ -179,13 +180,27 @@ public sealed class SqlResourceFilterGeneratorTests {
     }
 
     [Fact]
+    public void AFilterOverAnEntity_IsLeftToEfCore() {
+        var (generated, diagnostics) = Run(
+            """
+            public sealed class Plain { public Guid OwnerId { get; set; } }
+
+            [ResourceFilter<Plain>(OwnerProperty = "OwnerId")]
+            public sealed partial class PlainAccess;
+            """);
+
+        diagnostics.Should().BeEmpty();
+        generated.Should().NotContain("PlainAccess");
+    }
+
+    [Fact]
     public void ABuildingBlockOverACompositeKey_NeedsNoId() {
         var (generated, diagnostics) = Run(
             """
             [SqlRecord("members")]
             public sealed partial record Member([property: SqlKey] Guid GroupId, [property: SqlKey] Guid UserId);
 
-            [SqlResourceFilter<Member>(OwnerProperty = "UserId", Register = false)]
+            [ResourceFilter<Member>(OwnerProperty = "UserId", Register = false)]
             public sealed partial class Own;
             """);
 
@@ -197,13 +212,14 @@ public sealed class SqlResourceFilterGeneratorTests {
     public void AnIrrelevantEdit_ReusesTheOutputs() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(new SqlRecordMapperGenerator(),
             Usings + Contact +
-            "\n[SqlResourceFilter<Contact>(OwnerProperty = \"OwnerId\", Shared = true)]\npublic sealed partial class ContactAccess;",
+            "\n[ResourceFilter<Contact>(OwnerProperty = \"OwnerId\", Shared = true)]\npublic sealed partial class ContactAccess;",
             "SqlResourceFilters");
     }
 
     private const string Usings =
         """
         using System;
+        using Elarion.Abstractions.Authorization;
         using Elarion.Sql;
 
         namespace App;
@@ -212,10 +228,12 @@ public sealed class SqlResourceFilterGeneratorTests {
         """;
 
     private static (string Generated, IReadOnlyList<Diagnostic> Diagnostics) Run(
-        string source, SchemaSnapshot? snapshot = null, bool compile = true, bool shares = true) {
+        string source, SchemaSnapshot? snapshot = null, bool compile = true, bool shares = true,
+        bool entityFramework = true) {
         var options = new CSharpParseOptions(LanguageVersion.Preview);
         var platform = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Where(path => shares || Path.GetFileName(path) != "Elarion.Authorization.PostgreSql.dll")
+            .Where(path => entityFramework || Path.GetFileName(path) != "Elarion.EntityFrameworkCore.dll")
             .Select(path => SharedMetadataReferences.FromFile(path));
         var compilation = CSharpCompilation.Create(
             "SqlResourceFilterGeneratorTests",

@@ -1,8 +1,10 @@
+using Elarion.Abstractions.Authorization;
+
 namespace Elarion.Sql;
 
 /// <summary>
 /// The two predicates that name no column: no row, and every row. What a method of a
-/// <see cref="SqlResourceFilterAttribute{TRecord}">[SqlResourceFilter]</see> answers when it grants nothing to a caller,
+/// <see cref="ResourceFilterAttribute{TEntity}">[ResourceFilter]</see> answers when it grants nothing to a caller,
 /// or everything (ADR-0287).
 /// </summary>
 /// <remarks>

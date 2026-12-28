@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace Elarion.Generators;
 
 /// <summary>
-/// Shared discovery for <c>[ResourceFilter&lt;TEntity&gt;]</c> and <c>[SqlResourceFilter&lt;TRecord&gt;]</c> specs, consumed by
+/// Shared discovery for <c>[ResourceFilter&lt;TEntity&gt;]</c> specs, consumed by
 /// <see cref="ElarionManifestGenerator"/> (publishing into the assembly manifest) and
 /// <see cref="AppModuleDiscoveryGenerator"/> (registering specs declared in the bootstrapper compilation
 /// itself), so the two discoveries cannot drift.
@@ -14,22 +14,17 @@ internal static class ResourceFilterDiscovery {
     /// <summary>Every registered resource filter of the compilation, of the EF Core and of the SQL tier, sorted.</summary>
     public static IncrementalValueProvider<EquatableArray<ElarionManifest.ResourceFilter>> Collect(
         IncrementalGeneratorInitializationContext context) {
-        return Find(ElarionGeneratorConventions.ResourceFilterAttribute)
-            .Combine(Find(ElarionGeneratorConventions.SqlResourceFilterAttribute))
-            .Select(static (pair, _) => pair.Left.Concat(pair.Right.Select(static filter => filter with { IsSql = true }))
+        return context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                ElarionGeneratorConventions.ResourceFilterAttribute,
+                static (node, _) => node is ClassDeclarationSyntax,
+                static (ctx, _) => CreateResourceFilter(ctx))
+            .Where(static filter => filter is not null)
+            .Select(static (filter, _) => filter!)
+            .Collect()
+            .Select(static (filters, _) => filters
                 .OrderBy(static filter => filter.SpecFqn, StringComparer.Ordinal)
                 .ToEquatableArray());
-
-        IncrementalValueProvider<ImmutableArray<ElarionManifest.ResourceFilter>> Find(string attribute) {
-            return context.SyntaxProvider
-                .ForAttributeWithMetadataName(
-                    attribute,
-                    static (node, _) => node is ClassDeclarationSyntax,
-                    static (ctx, _) => CreateResourceFilter(ctx))
-                .Where(static filter => filter is not null)
-                .Select(static (filter, _) => filter!)
-                .Collect();
-        }
     }
 
     /// <summary>
@@ -86,7 +81,8 @@ internal static class ResourceFilterDiscovery {
             entity.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             specType.ContainingNamespace?.ToDisplayString() ?? string.Empty,
             shared,
-            registrar);
+            registrar,
+            ElarionGeneratorConventions.IsSqlRecord(entity));
     }
 
     /// <summary>The suffix of the public registrar class emitted next to a non-public filter.</summary>

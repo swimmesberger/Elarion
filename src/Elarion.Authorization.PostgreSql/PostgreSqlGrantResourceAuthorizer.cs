@@ -9,7 +9,7 @@ namespace Elarion.Authorization.PostgreSql;
 /// (ADR-0145): authorizes a point check when <c>elarion_resource_grants</c> records a share of that resource (the
 /// stable <see cref="ResourceAuthorizationContext.ResourceTypeName"/> and the invariant text of the id) with the
 /// caller's user id or any of their roles, for the operation. A resource type with its own registered check
-/// (a registered <c>[SqlResourceFilter]</c>, or <c>AddElarionResourceFilterCheck</c> on EF Core, which see the owner rule and
+/// (a registered <c>[ResourceFilter]</c> over a SQL record, or <c>AddElarionResourceFilterCheck</c> on EF Core, which see the owner rule and
 /// every other part of the type's filter) is answered by that check instead; the grants alone know only shares.
 /// </summary>
 /// <remarks>

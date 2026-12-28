@@ -8,29 +8,29 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Elarion.Sql.Generators;
 
-// The resource filters (ADR-0287): [SqlResourceFilter<TRecord>] on a partial class is resolved against the completed
+// The resource filters (ADR-0287): [ResourceFilter<T>] over a [SqlRecord] on a partial class is resolved against the completed
 // records of the project (a record from the schema learns its columns from the snapshot), checked (ELSQL080), and written
 // as data, a SqlResourceRule<TRecord>, with the two methods that forward to it. What the rule means is in the runtime,
 // once; the generator writes no predicate. The point check is registered by the module bootstrapper of Elarion.Generators,
 // which finds the attribute itself.
 public sealed partial class SqlRecordMapperGenerator {
-    private const string SqlResourceFilterAttributeName = ElarionGeneratorConventions.SqlResourceFilterAttribute;
     private const string ResourceGrantSqlName = "Elarion.Authorization.PostgreSql.ResourceGrantSql";
 
     private static readonly DiagnosticDescriptor InvalidResourceFilter = new(
         "ELSQL080",
-        "Invalid [SqlResourceFilter]",
-        "[SqlResourceFilter] on '{0}' is not allowed: {1}",
+        "Invalid [ResourceFilter] over a SQL record",
+        "[ResourceFilter] on '{0}' is not allowed: {1}",
         "Elarion.Sql",
         DiagnosticSeverity.Error,
         true);
 
-    /// <summary>A <c>[SqlResourceFilter]</c> as declared, before its properties are resolved to columns.</summary>
+    /// <summary>A <c>[ResourceFilter]</c> as declared, before its properties are resolved to columns.</summary>
     private sealed record ResourceFilterDeclaration(
         string Namespace,
         string TypeName,
         string TypeFqn,
         string RecordFqn,
+        bool IsSqlRecord,
         string? Owner,
         string? Tenant,
         string? TenantClaimType,
@@ -61,19 +61,25 @@ public sealed partial class SqlRecordMapperGenerator {
         IncrementalValuesProvider<SqlRecordModel?> completed) {
         var declarations = context.SyntaxProvider
             .ForAttributeWithMetadataName(
-                SqlResourceFilterAttributeName,
+                ElarionGeneratorConventions.ResourceFilterAttribute,
                 static (node, _) => node is ClassDeclarationSyntax,
                 static (ctx, ct) => ReadResourceFilter(ctx, ct))
             .Where(static declaration => declaration is not null);
 
-        // A share is read through the package that keeps the shares: whether the project references it.
-        var hasShares = context.CompilationProvider
-            .Select(static (compilation, _) => compilation.GetTypeByMetadataName(ResourceGrantSqlName) is not null);
+        // A share is read through the package that keeps the shares, and a filter over a type that is no [SqlRecord] is EF
+        // Core's: whether the project references the two.
+        var packages = context.CompilationProvider
+            .Select(static (compilation, _) => (
+                Shares: compilation.GetTypeByMetadataName(ResourceGrantSqlName) is not null,
+                EntityFramework: compilation.GetTypeByMetadataName(ElarionGeneratorConventions.GenerateDbSetsAttribute)
+                    is not null));
 
         var filters = declarations
             .Combine(completed.Collect())
-            .Combine(hasShares)
-            .Select(static (pair, _) => ResolveResourceFilter(pair.Left.Left!, pair.Left.Right, pair.Right))
+            .Combine(packages)
+            // Without EF Core nothing completes a filter over another type, so it is reported here.
+            .Where(static pair => pair.Left.Left!.IsSqlRecord || !pair.Right.EntityFramework)
+            .Select(static (pair, _) => ResolveResourceFilter(pair.Left.Left!, pair.Left.Right, pair.Right.Shares))
             .WithTrackingName("SqlResourceFilters");
         context.RegisterSourceOutput(filters, static (spc, output) => EmitResourceFilter(spc, output));
     }
@@ -136,6 +142,7 @@ public sealed partial class SqlRecordMapperGenerator {
             type.Name,
             type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             record.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+            ElarionGeneratorConventions.IsSqlRecord(record),
             Text("OwnerProperty"),
             Text("TenantProperty"),
             Text("TenantClaimType"),

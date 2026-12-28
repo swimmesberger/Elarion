@@ -66,8 +66,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
     private static readonly DiagnosticDescriptor DuplicateResourceFilter = new(
         "ELMOD007",
-        "Entity has more than one registered resource filter",
-        "Entity '{0}' has more than one registered [ResourceFilter] or [SqlResourceFilter] ({1}); an injected "
+        "Entity has more than one registered [ResourceFilter]",
+        "Entity '{0}' has more than one registered [ResourceFilter] ({1}); an injected "
         + "IQueryAuthorizer and the filter-backed [RequireResource] check resolve only one of them. Set Register = false "
         + "on the filters that are building blocks, and keep the one that is the whole rule.",
         "Elarion.Modules",
@@ -1839,7 +1839,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         StringBuilder sb, string moduleName, IReadOnlyList<ElarionManifest.ResourceFilter> filters) {
         sb.AppendLine();
         sb.AppendLine(
-            $"    /// <summary>Registers the resource filters of the '{moduleName}' module: [ResourceFilter] as IQueryAuthorizer&lt;T&gt;, [SqlResourceFilter] as its record's point check.</summary>");
+            $"    /// <summary>Registers the resource filters of the '{moduleName}' module: as IQueryAuthorizer&lt;T&gt;, or as the point check of a SQL record.</summary>");
         sb.AppendLine(
             $"    public static global::Microsoft.Extensions.DependencyInjection.IServiceCollection {ResourceFiltersMethodName(moduleName)}(");
         sb.AppendLine("        this global::Microsoft.Extensions.DependencyInjection.IServiceCollection services)");

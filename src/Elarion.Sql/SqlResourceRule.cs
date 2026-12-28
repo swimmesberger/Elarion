@@ -5,7 +5,7 @@ using Elarion.Abstractions.Identity;
 namespace Elarion.Sql;
 
 /// <summary>
-/// The rule a <see cref="SqlResourceFilterAttribute{TRecord}">[SqlResourceFilter]</see> declares, as data, and the one place
+/// The rule a <see cref="ResourceFilterAttribute{TEntity}">[ResourceFilter]</see> declares, as data, and the one place
 /// that makes a predicate of it (ADR-0287): the list query, the point check and the hidden rows all come from
 /// <see cref="Allows"/>. The generator creates it; application code calls the filter class.
 /// </summary>

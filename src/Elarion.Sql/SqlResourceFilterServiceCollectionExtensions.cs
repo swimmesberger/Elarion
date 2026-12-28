@@ -11,7 +11,7 @@ public static class SqlResourceFilterServiceCollectionExtensions {
     /// <summary>
     /// Registers <typeparamref name="TFilter"/> as the point check of <c>[RequireResource(typeof(TRecord))]</c>. The
     /// generated module registration calls it for every
-    /// <see cref="SqlResourceFilterAttribute{TRecord}">[SqlResourceFilter]</see> whose <c>Register</c> is not
+    /// <see cref="ResourceFilterAttribute{TEntity}">[ResourceFilter]</see> whose <c>Register</c> is not
     /// <see langword="false"/>; an application calls it only in a host without the generated bootstrapper.
     /// </summary>
     /// <remarks>

@@ -60,7 +60,7 @@
  ELMOD004   | Elarion.Modules                    | Warning  | [ModuleEndpoints] names an unknown module
  ELMOD005   | Elarion.Modules                    | Warning  | [ModuleEndpoints] class declares no endpoint hook
  ELMOD006   | Elarion.Modules                    | Error    | Duplicate [AppModule] name
- ELMOD007   | Elarion.Modules                    | Warning  | Entity has more than one registered resource filter
+ ELMOD007   | Elarion.Modules                    | Warning  | Entity has more than one registered [ResourceFilter]
  ELMOD009   | Elarion.Modules                    | Info     | Modules depend on each other
  ELMOD011   | Elarion.Modules                    | Warning  | A module's implementation assembly exports a type
  ELMOD012   | Elarion.Modules                    | Error    | A module depends on a module the application does not compose

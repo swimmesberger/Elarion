@@ -6,7 +6,7 @@ namespace Elarion.Authorization.PostgreSql;
 
 /// <summary>
 /// The recorded shares as a predicate for a statement on the SQL session (ADR-0287). A
-/// <see cref="SqlResourceFilterAttribute{TRecord}">[SqlResourceFilter]</see> with <c>Shared = true</c> and the grants point
+/// <see cref="ResourceFilterAttribute{TEntity}">[ResourceFilter]</see> with <c>Shared = true</c> and the grants point
 /// check both read shares through it, so a share means the same in a list and in <c>[RequireResource]</c>.
 /// </summary>
 public static class ResourceGrantSql {

@@ -910,7 +910,7 @@ builder.AddElarion(elarion => elarion
 
 The session snapshot lists the permission claims plus every catalog permission the checker grants, so the
 client's `permissions` stay what the gate answers. The permission gates of row rules (`BypassPermission` of
-`[SqlResourceFilter]` and `[ResourceFilter]`, `QueryAuthorizers.WhenPermission`) ask `ICurrentUser.HoldsPermission`, which decides by the same
+`[ResourceFilter]`, `QueryAuthorizers.WhenPermission`) ask `ICurrentUser.HoldsPermission`, which decides by the same
 grants, sets expanded, and the permission claims; their inverse lists the claim holders and the members of the roles the
 grants give the permission to. A replacement checker's own decision (the support session above) is not part of a SQL
 filter: a SQL filter cannot ask a delegate which principals it admits.
@@ -1000,7 +1000,7 @@ public sealed record Response(
     [property: VisibleWith(ElarionPermissions.Prospects.Read)] LinkedRecord? Prospect);
 
 // In the handler: a prospect the caller's row rule hides is not read, so the member is null.
-// ProspectAccess is the [SqlResourceFilter<Prospect>], LinkedRecord a [SqlRecord].
+// ProspectAccess is the [ResourceFilter<Prospect>], LinkedRecord a [SqlRecord].
 var prospect = await db.QuerySingleOrDefaultAsync<LinkedRecord>(
     $"""
      SELECT id, name FROM prospects

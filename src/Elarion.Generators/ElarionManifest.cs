@@ -102,7 +102,7 @@ internal static class ElarionManifest {
         string Namespace,
         bool IsShared,
         string? RegistrarFqn = null,
-        // A [SqlResourceFilter] of the SQL tier: registered as its record's point check, not as an IQueryAuthorizer
+        // A filter over a [SqlRecord]: registered as its record's point check, not as an IQueryAuthorizer
         // (ADR-0287).
         bool IsSql = false
     );

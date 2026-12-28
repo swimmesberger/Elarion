@@ -9,7 +9,7 @@ using Xunit;
 namespace Elarion.Tests.SqlMapping;
 
 /// <summary>
-/// Spec 0138 without a database: the predicate a <c>[SqlResourceFilter]</c> makes of each caller, its parameters, and
+/// Spec 0138 without a database: the predicate a <c>[ResourceFilter]</c> makes of each caller, its parameters, and
 /// that a caller the rule knows nothing about gets no row.
 /// </summary>
 public sealed class SqlResourceRuleTests {

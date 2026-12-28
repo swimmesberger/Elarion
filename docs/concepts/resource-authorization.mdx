@@ -15,16 +15,17 @@ breaks pagination and leaks data).
 </Callout>
 
 <Callout type="info">
-  Both data paths declare the rule once: `[SqlResourceFilter<T>]` on [Elarion.Sql](/docs/capabilities/sql-mapping),
-  `[ResourceFilter<T>]` on EF Core. `[RequireResource]` and sharing through `IResourceGrantStore` are the same on both. Only
-  [who may see a record](#who-may-see-a-record) has no counterpart on Elarion.Sql.
+  The declaration is the same on both data paths: `[ResourceFilter<T>]`. Over a `[SqlRecord]` it becomes a SQL predicate of
+  [Elarion.Sql](/docs/capabilities/sql-mapping), over any other type an `IQueryAuthorizer<T>` for EF Core. `[RequireResource]`
+  and sharing through `IResourceGrantStore` are the same on both. Only [who may see a record](#who-may-see-a-record) has no
+  counterpart on Elarion.Sql.
 </Callout>
 
 ## Two questions, two legs
 
 | Question | Leg | Mechanism |
 |---|---|---|
-| "Which resources may I read?" (lists/search) | **List filter** | `[SqlResourceFilter<T>]` or `[ResourceFilter<T>]` → a predicate pushed into SQL **before** paging |
+| "Which resources may I read?" (lists/search) | **List filter** | `[ResourceFilter<T>]` → a predicate pushed into SQL **before** paging |
 | "May I read/write *this* resource?" (get-one/write) | **Point check** | `[RequireResource(...)]` → the `IResourceAuthorizer` seam, answered from the same filter |
 
 Both legs read **one rule per type**: the filter's `Allows` on Elarion.Sql, the registered `IQueryAuthorizer<T>` on EF Core.
@@ -38,7 +39,7 @@ The list composes it into the query, the point check asks whether one row is in 
 Declare the rule for a `[SqlRecord]` on a dedicated partial class:
 
 ```csharp
-[SqlResourceFilter<Contact>(
+[ResourceFilter<Contact>(
     OwnerProperty = nameof(Contact.OwnerId),     // a grant: the row's owner
     TenantProperty = nameof(Contact.TenantId),   // a scope: must match the caller's tenant claim
     Shared = true, ResourceTypeName = "Contact")] // a grant: shared via the grants table (user or role)
@@ -158,48 +159,6 @@ nothing.
 - **`Shared` needs `Elarion.Authorization.PostgreSql`** and its table; write shares with
   [`IResourceGrantStore`](#sharing-with-users-and-roles). Everything else works on SQLite too.
 
-#### Rules the properties do not express
-
-`Allow` adds grants and `Require` adds scopes. Both name static methods of the class that answer a predicate:
-
-```csharp
-[SqlResourceFilter<Contact>(
-    OwnerProperty = nameof(Contact.OwnerId), BypassRole = "Admin",
-    Allow = [nameof(GroupMembers)], Require = [nameof(NotArchived)])]
-public sealed partial class ContactAccess {
-    // Members of a group the contact is in may read it.
-    private static SqlStatement GroupMembers(SqlResourceRequest<Contact> request) =>
-        request.Operation == ResourceOperation.Read && request.TryGetUserId<Guid>(out var userId)
-            ? new($"""
-                   EXISTS (SELECT 1 FROM contact_groups g JOIN group_members m ON m.group_id = g.group_id
-                           WHERE g.contact_id = {request.Column(Contact.SqlColumns.Id)} AND m.user_id = {userId})
-                   """)
-            : SqlRows.None;
-
-    // Nobody sees an archived contact here, an administrator included.
-    private static SqlStatement NotArchived(SqlResourceRequest<Contact> request) =>
-        new($"{request.Column(Contact.SqlColumns.ArchivedAt)} IS NULL");
-}
-```
-
-`SqlRows.None` grants nothing and `SqlRows.All` everything in scope. Name the row's columns with `request.Column(…)`: inside a
-subquery a bare name means the subquery's own column when it has one of that name. No method is asked for a caller who is not
-authenticated.
-
-**Data that belongs to a record** is visible when the record is. Splice the owner's rule into the note's:
-
-```csharp
-[SqlResourceFilter<Note>(Allow = [nameof(OfAVisibleContact)])]
-public sealed partial class NoteAccess {
-    private static SqlStatement OfAVisibleContact(SqlResourceRequest<Note> request) =>
-        new($"""
-             EXISTS (SELECT 1 FROM contacts
-                     WHERE contacts.id = {request.Column(Note.SqlColumns.ContactId)}
-                       AND {ContactAccess.Allows(request.User, request.Operation)})
-             """);
-}
-```
-
 #### The point check on Elarion.Sql
 
 `[RequireResource(typeof(Contact))]` runs one `SELECT EXISTS` for the row with the request's id and the filter's predicate, on
@@ -226,8 +185,6 @@ included. [Who may see a record](#who-may-see-a-record) is not answered on this 
 ([ADR-0287](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md) says why);
 `IResourceGrantStore.GetGrantsAsync` lists the users and roles a record is shared with.
 
-The remaining parts of this section describe EF Core. `BypassPermission` and `BypassRole` mean the same on Elarion.Sql.
-
 ### Administrators: a bypass permission
 
 "Holds `contacts.manage`, sees every contact" is one property: `BypassPermission`. For a caller with that permission
@@ -246,9 +203,93 @@ A caller holds the permission as the default permission checker decides: by the 
 (`ICurrentUser.HoldsPermission`). Where the administrators are a **role** rather than a permission,
 `BypassRole = "Admin"` does the same; with both set, either one bypasses.
 
-The bypass is part of the filter, so the point check sees it too once the entity's
-[filter check](#one-rule-for-the-list-and-the-point-check) is registered. The grants-only point check knows neither
+The bypass is part of the filter, so the point check sees it too (on EF Core once the entity's
+[filter check](#one-rule-for-the-list-and-the-point-check) is registered). The grants-only point check knows neither
 the owner column nor the bypass.
+
+### Rules the properties do not express
+
+`Allow` adds grants and `Require` adds scopes, on both data paths. Both name static members of the class. A row needs one
+grant, declared by a property or in `Allow`, and every scope. A bypass lifts the grants only: what `Require` hides, an
+administrator does not see either.
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+A member is a method that answers a predicate:
+
+```csharp
+[ResourceFilter<Contact>(
+    OwnerProperty = nameof(Contact.OwnerId), BypassRole = "Admin",
+    Allow = [nameof(GroupMembers)], Require = [nameof(NotArchived)])]
+public sealed partial class ContactAccess {
+    // Members of a group the contact is in may read it.
+    private static SqlStatement GroupMembers(SqlResourceRequest<Contact> request) =>
+        request.Operation == ResourceOperation.Read && request.TryGetUserId<Guid>(out var userId)
+            ? new($"""
+                   EXISTS (SELECT 1 FROM contact_groups g JOIN group_members m ON m.group_id = g.group_id
+                           WHERE g.contact_id = {request.Column(Contact.SqlColumns.Id)} AND m.user_id = {userId})
+                   """)
+            : SqlRows.None;
+
+    // Nobody sees an archived contact here, an administrator included.
+    private static SqlStatement NotArchived(SqlResourceRequest<Contact> request) =>
+        new($"{request.Column(Contact.SqlColumns.ArchivedAt)} IS NULL");
+}
+```
+
+`SqlRows.None` grants nothing and `SqlRows.All` everything in scope. Name the row's columns with `request.Column(…)`: inside a
+subquery a bare name means the subquery's own column when it has one of that name. No method is asked for a caller who is not
+authenticated.
+
+**Data that belongs to a record** is visible when the record is. Splice the owner's rule into the note's:
+
+```csharp
+[ResourceFilter<Note>(Allow = [nameof(OfAVisibleContact)])]
+public sealed partial class NoteAccess {
+    private static SqlStatement OfAVisibleContact(SqlResourceRequest<Note> request) =>
+        new($"""
+             EXISTS (SELECT 1 FROM contacts
+                     WHERE contacts.id = {request.Column(Note.SqlColumns.ContactId)}
+                       AND {ContactAccess.Allows(request.User, request.Operation)})
+             """);
+}
+```
+
+</Tab>
+<Tab value="EF Core">
+
+A member is a field or property typed `IQueryAuthorizer<T>`, made with the
+[building blocks](#composing-filters-membership-tables-and-computed-rules) of `QueryAuthorizers`:
+
+```csharp
+[ResourceFilter<Contact>(
+    OwnerProperty = nameof(Contact.OwnerId), BypassRole = "Admin",
+    Allow = [nameof(GroupMembers)], Require = [nameof(NotArchived)])]
+public sealed partial class ContactAccess {
+    // Members of a group the contact is in may read it.
+    private static readonly IQueryAuthorizer<Contact> GroupMembers = QueryAuthorizers.ForOperations(
+        QueryAuthorizers.ForUser<Contact, Guid>((contact, userId) =>
+            contact.Groups.Any(group => group.Members.Any(member => member.UserId == userId))),
+        ResourceOperation.Read);
+
+    // Nobody sees an archived contact here, an administrator included.
+    private static readonly IQueryAuthorizer<Contact> NotArchived =
+        QueryAuthorizers.Rows<Contact>(contact => contact.ArchivedAt == null);
+}
+```
+
+The class stays the one registered `IQueryAuthorizer<Contact>`, so the list, the point check and
+[who may see a record](#who-may-see-a-record) follow the further rules. A name that is no such member is
+[`ELRES006`](/docs/reference/diagnostics).
+
+**Data that belongs to a record** is visible when the record is: name a rule made with
+[`QueryAuthorizers.Via`](#visible-through-an-owner-as-part-of-a-rule).
+
+</Tab>
+</DataAccessTabs>
+
+The rest of this section describes EF Core.
 
 ### Data that belongs to a resource
 
@@ -330,9 +371,10 @@ public static readonly IQueryAuthorizer<Email> VisibilityByPointer = QueryAuthor
 
 ### Composing filters: membership tables and computed rules
 
-A rule the attribute cannot express — sharing through an application-owned membership table (contact groups), rows
-every holder of a permission may see — is **added to** the generated filter, not written instead of it.
-`QueryAuthorizers` has the building blocks; the result is still a single predicate the database evaluates:
+`QueryAuthorizers` has the building blocks for a rule the properties cannot express: sharing through an
+application-owned membership table (contact groups), rows every holder of a permission may see. Name such a rule in
+[`Allow` or `Require`](#rules-the-properties-do-not-express) of the filter. Where the filter is only one part of a rule with
+gates of its own, compose around it instead; the result is still a single predicate the database evaluates:
 
 ```csharp
 // The owner rule, as a building block: generated, but not registered.
@@ -401,7 +443,7 @@ check resolve. Two registered `[ResourceFilter]` classes for one entity are repo
   tenant, and an `Unrestricted()` alternative lifts the scope for its callers. Keep the scope outside the
   alternatives — `QueryAuthorizers.AllOf(scope, QueryAuthorizers.AnyOf(…))`, where an unrestricted alternative is
   neutral — or leave tenancy to [ambient tenant scoping](/docs/capabilities/multi-tenancy), which no composition can
-  lift.
+  lift. `Require` of a `[ResourceFilter]` is such a scope.
 </Callout>
 
 #### Wider for reading than for writing
@@ -561,7 +603,7 @@ the context:
 <Tab value="Elarion.Sql">
 
 ```csharp
-// No registration: the module registers the check of [SqlResourceFilter<Contact>].
+// No registration: the module registers the check of [ResourceFilter<Contact>].
 [Operation]
 [RequireResource(typeof(Contact), Operation = "update", Id = nameof(Command.Id), DenyAs = ResourceDenial.NotFound)]
 public sealed class UpdateContact : IHandler<UpdateContact.Command, Result> { /* ... */ }
@@ -628,11 +670,11 @@ that produces or compares the discriminator agrees on it via
 
 - what `IResourceGrantStore.GrantAsync` **writes** (the `ResourceGrant.ResourceType` string you pass),
 - the point check in the grants-backed `IResourceAuthorizer`, and
-- the `EXISTS` subquery of a `[ResourceFilter]` or `[SqlResourceFilter]` with `Shared = true`.
+- the `EXISTS` subquery of a `[ResourceFilter]` with `Shared = true`.
 
 When you want a **stable, namespace-independent** discriminator (e.g. the short `"Contact"`), set the same
 override on all three: `[RequireResource(typeof(Contact), ResourceTypeName = "Contact")]`,
-`[ResourceFilter<Contact>(Shared = true, ResourceTypeName = "Contact")]` (or the same on `[SqlResourceFilter]`), and the `ResourceType` string on every
+`[ResourceFilter<Contact>(Shared = true, ResourceTypeName = "Contact")]`, and the `ResourceType` string on every
 `ResourceGrant` you write. If they disagree, the grant simply never matches (fail-closed).
 
 ## The escape hatch — validate before a write
@@ -720,7 +762,7 @@ var readers = await users.ActiveStaff(now)                       // the candidat
 - **The rule is read as a relation** between a row and a principal id. `ForUser` already is one; `Rows`,
   `Unrestricted`, `WhenPermission`, `WhenRole`, `UnlessClaim`, `ForOperations`, `Via`, `AnyOf`, `AllOf` and the
   generated `[ResourceFilter]`
-  (owner, bypass permission and role, user and role grants) translate to one. Pass the operation to ask who may
+  (owner, bypass permission and role, user and role grants, `Allow` and `Require`) translate to one. Pass the operation to ask who may
   *change* the record.
 - **Complete or refused.** A rule that contains `QueryAuthorizers.From`, `QueryAuthorizers.When`, a hand-written
   authorizer or a generated filter with a `TenantProperty` throws `NotSupportedException` naming that part — it
@@ -728,7 +770,7 @@ var readers = await users.ActiveStaff(now)                       // the candidat
   `IPrincipalQueryAuthorizer<T>` on your authorizer. The build reports such a call as
   [`ELAUTH011`](/docs/reference/diagnostics) when it can follow the rule from the call to its parts through your
   source (fields, properties, locals and helper methods); a part under `ForOperations` is not reported, since it is
-  consulted only for its operations.
+  consulted only for its operations, nor is one named in `Allow` or `Require`.
 
 ### The principal directory
 

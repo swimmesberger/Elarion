@@ -2318,6 +2318,7 @@ public sealed class ModuleBootstrapperTransportTests {
     private const string SqlResourceFilterModule =
         """
         using System;
+        using Elarion.Abstractions.Authorization;
         using Elarion.Abstractions.Modules;
         using Elarion.Sql;
 
@@ -2327,6 +2328,7 @@ public sealed class ModuleBootstrapperTransportTests {
             [AppModule("Notes")]
             public static class NotesModule { }
 
+            [SqlRecord("notes")]
             ACCESS sealed class Note : ISqlRecord<Note> {
                 public static ISqlRowMapper<Note> SqlMapper => throw new NotSupportedException();
                 public static SqlStatement Table => throw new NotSupportedException();
@@ -2337,17 +2339,17 @@ public sealed class ModuleBootstrapperTransportTests {
                 public static void BindInsertParameters(System.Data.Common.DbCommand command, Note row) { }
             }
 
-            [SqlResourceFilter<Note>(TenantProperty = "TenantId", Register = false)]
+            [ResourceFilter<Note>(TenantProperty = "TenantId", Register = false)]
             ACCESS sealed class NoteTenant : ISqlResourceFilter<Note> {
                 static SqlResourceRule<Note> ISqlResourceFilter<Note>.Rule => new();
             }
 
-            [SqlResourceFilter<Note>(OwnerProperty = "OwnerId"REGISTER)]
+            [ResourceFilter<Note>(OwnerProperty = "OwnerId"REGISTER)]
             ACCESS sealed class NoteAccess : ISqlResourceFilter<Note> {
                 static SqlResourceRule<Note> ISqlResourceFilter<Note>.Rule => new();
             }
 
-            [SqlResourceFilter<Note>(OwnerProperty = "OwnerId", Register = SECOND)]
+            [ResourceFilter<Note>(OwnerProperty = "OwnerId", Register = SECOND)]
             ACCESS sealed class NoteSecond : ISqlResourceFilter<Note> {
                 static SqlResourceRule<Note> ISqlResourceFilter<Note>.Rule => new();
             }

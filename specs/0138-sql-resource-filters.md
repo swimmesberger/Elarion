@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: "Spec 0138: Resource filters on the SQL tier"
-description: "[SqlResourceFilter<TRecord>] declares which rows of a [SqlRecord] a caller may see or change; the list query splices the rule as a predicate and [RequireResource] asks the same rule about one record."
+description: "[ResourceFilter<T>] declares which rows a caller may see or change on both data paths; over a [SqlRecord] the list query splices the rule as a predicate and [RequireResource] asks the same rule about one record."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-27T21:30:00Z }
 status: draft
 ---
@@ -12,8 +12,9 @@ status: draft
 The baseline is [Resource authorization](../docs/concepts/resource-authorization.mdx): on EF Core, `[ResourceFilter<T>]`
 declares one resource rule, and the list query and the point check of `[RequireResource]` both read it. An application on
 `Elarion.Sql` has no such declaration. It writes the predicate by hand, writes an `IResourceAuthorizer` beside it, and keeps
-the two in step. After this change it declares the rule on a partial class, `[SqlResourceFilter<Contact>]`, splices the
-generated predicate into its statement, and the point check asks the same rule without a registration of its own.
+the two in step. After this change it declares the rule with the same attribute, splices the generated
+predicate into its statement, and the point check asks the same rule without a registration of its own. The attribute gains
+further grants and scopes (`Allow`, `Require`) on both data paths.
 
 ## User scenarios
 
@@ -47,15 +48,20 @@ Given `[RequireResource(typeof(Contact), …)]` on an operation:
 
 ### A rule the properties do not express (P1)
 
-Given `Allow = [nameof(GroupMembers)]`, a static method that answers a predicate:
+Given `Allow = [nameof(GroupMembers)]`, a static method that answers a predicate over a SQL record, or an
+`IQueryAuthorizer<T>` made with `QueryAuthorizers` over an EF Core entity:
 
 - When the predicate holds for a row, then the row is visible besides the owner's and the shared ones.
-- When the method answers `SqlRows.None`, then it adds nothing. When it answers `SqlRows.All`, then the caller sees every row
-  of its scope.
+- When the member grants nothing (`SqlRows.None`), then it adds nothing. When it grants everything (`SqlRows.All`,
+  `QueryAuthorizers.Unrestricted`), then the caller sees every row of its scope.
 
 Given `Require = [nameof(NotArchived)]`:
 
 - When its predicate does not hold for a row, then nobody sees the row, a holder of the bypass permission included.
+
+Given such a filter over an EF Core entity:
+
+- When the principals who may see a row are asked for, then the answer names exactly those whose list has the row.
 
 ### The hidden rows (P2)
 
@@ -66,10 +72,11 @@ Given `Require = [nameof(NotArchived)]`:
 
 - When the filter names a property the record does not map, a column of another type, a method of another shape, no rule at
   all, or sharing without the package that keeps the shares, then the build reports `ELSQL080` and says which.
+- When `Allow` or `Require` of a filter over an EF Core entity names no rule of the class, then the build reports `ELRES006`.
 
 ## Requirements
 
-- FR-001: `[SqlResourceFilter<TRecord>]` on a partial class MUST add `Allows(user, operation, alias)` and
+- FR-001: `[ResourceFilter<T>]` MUST be the declaration for both data paths. Over a `[SqlRecord]` it MUST add `Allows(user, operation, alias)` and
   `Denies(user, operation, alias)`, each answering a `SqlStatement` that is a complete predicate in every case.
 - FR-002: A row MUST be allowed when it meets every scope (`TenantProperty`, `Require`) and at least one grant
   (`OwnerProperty`, `Shared`, `Allow`); a filter without a grant MUST allow every row of its scope.
@@ -92,6 +99,9 @@ Given `Require = [nameof(NotArchived)]`:
 - FR-013: A declaration the generator cannot complete MUST be the error `ELSQL080`.
 - FR-014: No package of the SQL tier MUST reference EF Core for this.
 - FR-015: `Shared` MUST work on PostgreSQL. The other rules SHOULD work on SQLite.
+- FR-016: Over any other type `[ResourceFilter<T>]` MUST stay the `IQueryAuthorizer<T>` it was. `Allow` and `Require` MUST
+  follow FR-002, FR-003 and FR-005 there, in the filter and in its inverse, and a name that is no static `IQueryAuthorizer<T>`
+  of the class MUST be the error `ELRES006`.
 
 ## Success criteria
 
@@ -100,7 +110,7 @@ Given `Require = [nameof(NotArchived)]`:
 
 ## Out of scope
 
-- "Who may see this record": the principals of a row
+- "Who may see this record" on the SQL tier: the principals of a row
   ([ADR-0287](../docs/decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md) says why).
 - Translating `IQueryAuthorizer<T>` or its expressions to SQL.
 - Attaching the filter to a statement by itself. As on EF Core, a list applies the filter because its handler writes it.

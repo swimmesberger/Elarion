@@ -1,7 +1,9 @@
+using Elarion.Abstractions.Authorization;
+
 namespace Elarion.Sql;
 
 /// <summary>
-/// A class with <see cref="SqlResourceFilterAttribute{TRecord}">[SqlResourceFilter]</see>, as the generator completes it
+/// A class with <see cref="ResourceFilterAttribute{TEntity}">[ResourceFilter]</see>, as the generator completes it
 /// (ADR-0287): its rule, reached from the type alone. The point check reads it; application code calls the class's
 /// <c>Allows</c> and <c>Denies</c>.
 /// </summary>

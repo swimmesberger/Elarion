@@ -7,7 +7,7 @@ namespace Elarion.Sql;
 
 /// <summary>
 /// What an <c>Allow</c> or <c>Require</c> method of a
-/// <see cref="SqlResourceFilterAttribute{TRecord}">[SqlResourceFilter]</see> is asked: which rows, for which caller and
+/// <see cref="ResourceFilterAttribute{TEntity}">[ResourceFilter]</see> is asked: which rows, for which caller and
 /// operation (ADR-0287). The caller is authenticated: no method is asked for one who is not.
 /// </summary>
 /// <typeparam name="TRecord">The record whose rows are authorized.</typeparam>

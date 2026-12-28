@@ -29,7 +29,7 @@ public sealed partial record FilteredContact {
 }
 
 /// <summary>Every part of a rule at once.</summary>
-[SqlResourceFilter<FilteredContact>(
+[ResourceFilter<FilteredContact>(
     OwnerProperty = nameof(FilteredContact.OwnerId),
     TenantProperty = nameof(FilteredContact.TenantId),
     Shared = true,
@@ -65,13 +65,13 @@ public sealed partial record FilteredNote {
     public required int TenantId { get; init; }
 }
 
-[SqlResourceFilter<FilteredNote>(
+[ResourceFilter<FilteredNote>(
     OwnerProperty = nameof(FilteredNote.OwnerId), TenantProperty = nameof(FilteredNote.TenantId),
     TenantClaimType = "org", BypassRole = "Admin")]
 public sealed partial class FilteredNoteAccess;
 
 /// <summary>Scopes alone: every note of the tenant. Not the point check of the record.</summary>
-[SqlResourceFilter<FilteredNote>(TenantProperty = nameof(FilteredNote.TenantId), Register = false)]
+[ResourceFilter<FilteredNote>(TenantProperty = nameof(FilteredNote.TenantId), Register = false)]
 public sealed partial class FilteredNoteTenant;
 
 /// <summary>A tenant-scoped record, whose tenant the session knows and the filter does not name.</summary>
@@ -85,5 +85,5 @@ public sealed partial record FilteredDocument {
     public required Guid OwnerId { get; init; }
 }
 
-[SqlResourceFilter<FilteredDocument>(OwnerProperty = nameof(FilteredDocument.OwnerId), BypassRole = "Admin")]
+[ResourceFilter<FilteredDocument>(OwnerProperty = nameof(FilteredDocument.OwnerId), BypassRole = "Admin")]
 public sealed partial class FilteredDocumentAccess;

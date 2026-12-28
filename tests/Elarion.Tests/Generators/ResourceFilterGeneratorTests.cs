@@ -687,6 +687,167 @@ public sealed class ResourceFilterGeneratorTests {
             .WithInnerException<NotSupportedException>().WithMessage("*Guid principal ids*Int64 ids*");
     }
 
+    private const string ComposedContact =
+        """
+        namespace Sample.Domain {
+            public sealed class Contact {
+                public System.Guid Id { get; set; }
+                public System.Guid OwnerId { get; set; }
+                public System.Guid TenantId { get; set; }
+                public System.Guid MemberId { get; set; }
+                public bool Archived { get; set; }
+            }
+        }
+        """;
+
+    // The class as the application writes it: the members are static fields and properties beside the generated part.
+    private static string ComposedFilter(string arguments, string body = "") {
+        return $$"""
+                 using Elarion.Abstractions.Authorization;
+
+                 namespace Sample.Domain {
+                     [ResourceFilter<Contact>({{arguments}})]
+                     public sealed partial class ContactAccess {
+                         private static readonly IQueryAuthorizer<Contact> Members =
+                             QueryAuthorizers.ForUser<Contact, System.Guid>((contact, userId) => contact.MemberId == userId);
+
+                         private static IQueryAuthorizer<Contact> NotArchived { get; } =
+                             QueryAuthorizers.Rows<Contact>(contact => !contact.Archived);
+
+                         {{body}}
+                     }
+                 }
+                 """;
+    }
+
+    [Fact]
+    public void ResourceFilter_AllowAndRequire_AtRuntime_AreAGrantAndAScopeOfTheRule() {
+        var filter = ComposedFilter(
+            """
+            OwnerProperty = "OwnerId", TenantProperty = "TenantId", BypassRole = "Admin",
+            Allow = [nameof(Members)], Require = [nameof(NotArchived)]
+            """);
+        var result = Generate(ComposedContact, filter);
+        NoErrors(result);
+        var assembly = LoadCompiled(ComposedContact, filter,
+            GetGeneratedSource(result, "Sample_Domain_ContactAccess.ResourceFilter.g.cs"));
+        var tenant = Guid.CreateVersion7();
+        var owner = InTenant(tenant);
+        var member = InTenant(tenant);
+        var admin = InTenant(tenant, "Admin");
+
+        Sees(owner).Should().BeTrue();
+        Sees(member).Should().BeTrue("the further grant holds beside the owner's");
+        Sees(admin).Should().BeTrue();
+        Sees(InTenant(tenant)).Should().BeFalse();
+        Sees(new ClaimsUser(member.UserId, ("tenant", Guid.CreateVersion7().ToString())))
+            .Should().BeFalse("a further grant does not leave the tenant");
+        Sees(new ClaimsUser(member.UserId)).Should().BeFalse("no tenant claim");
+        Sees(new ClaimsUser(member.UserId, ("tenant", tenant.ToString())) { IsAuthenticated = false }).Should().BeFalse();
+        foreach (var user in new[] { owner, member, admin })
+            Sees(user, archived: true).Should().BeFalse("a further scope holds for everybody, a bypass included");
+
+        bool Sees(ClaimsUser user, bool archived = false) {
+            return Allows(assembly, user, Row(assembly, owner, member, tenant, archived));
+        }
+    }
+
+    [Theory]
+    [InlineData("Allow = [nameof(Members)]")]
+    [InlineData("Allow = [nameof(Members)], BypassRole = \"Admin\"")]
+    [InlineData("OwnerProperty = \"OwnerId\", Allow = [nameof(Members)], Require = [nameof(NotArchived)]")]
+    [InlineData("Require = [nameof(NotArchived)], BypassPermission = \"contacts.manage\"")]
+    public void ResourceFilter_AllowAndRequire_TheInverseAgreesWithTheFilter(string arguments) {
+        var filter = ComposedFilter(arguments);
+        var result = Generate(ComposedContact, filter);
+        NoErrors(result);
+        var assembly = LoadCompiled(ComposedContact, filter,
+            GetGeneratedSource(result, "Sample_Domain_ContactAccess.ResourceFilter.g.cs"));
+        var owner = InTenant(Guid.Empty);
+        var member = InTenant(Guid.Empty);
+        ClaimsUser[] users = [owner, member, InTenant(Guid.Empty, "Admin"), InTenant(Guid.Empty)];
+        var authorizer = assembly.GetType("Sample.Domain.ContactAccess")!.GetProperty("Specification")!.GetValue(null)!;
+        var admits = ((System.Linq.Expressions.LambdaExpression)authorizer.GetType().GetMethod("GetPrincipalRelation")!
+            .MakeGenericMethod(typeof(Guid))
+            .Invoke(authorizer, [
+                new ClaimsDirectory<Guid>(users, Guid.Parse), Elarion.Abstractions.Authorization.ResourceOperation.Read
+            ])!).Compile();
+
+        foreach (var archived in new[] { false, true }) {
+            var row = Row(assembly, owner, member, Guid.Empty, archived);
+            foreach (var user in users)
+                ((bool)admits.DynamicInvoke(row, Guid.Parse(user.UserId))!).Should().Be(Allows(assembly, user, row));
+        }
+    }
+
+    [Fact]
+    public void ResourceFilter_AllowBesideShared_CompilesAsAScopedAuthorizer() {
+        var filter = ComposedFilter(
+            """
+            OwnerProperty = "OwnerId", TenantProperty = "TenantId", Shared = true, ResourceTypeName = "Contact",
+            Allow = [nameof(Members)]
+            """);
+        var result = Generate(ComposedContact, filter);
+
+        NoErrors(result);
+        var source = GetGeneratedSource(result, "Sample_Domain_ContactAccess.ResourceFilter.g.cs");
+        source.Should().Contain("AnyOf<global::Sample.Domain.Contact>(new __Grants(__grants), Members)")
+            .And.NotContain("Specification");
+        CompileErrors(PlatformReferences(), ComposedContact, filter, source).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Allow = [\"Nope\"]", "", "names 'Nope' in Allow")]
+    [InlineData("Require = [nameof(Text)]", "private static string Text => null;", "names 'Text' in Require")]
+    [InlineData("Allow = [nameof(Own)]", "private IQueryAuthorizer<Contact> Own => null;", "names 'Own' in Allow")]
+    [InlineData("Allow = [nameof(Other)]", "private static IQueryAuthorizer<string> Other => null;", "names 'Other' in Allow")]
+    public void ResourceFilter_AllowOrRequireThatNamesNoRule_ReportsElres006(string arguments, string body, string reason) {
+        var result = Generate(ComposedContact, ComposedFilter(arguments, body));
+
+        result.Diagnostics.Should().ContainSingle().Which.Should().Match<Diagnostic>(d => d.Id == "ELRES006")
+            .And.Subject.As<Diagnostic>().GetMessage().Should().Contain(reason);
+        result.GeneratedTrees.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ResourceFilter_OverASqlRecord_IsLeftToTheSqlTier() {
+        var result = Generate(
+            """
+            namespace Sample.Domain {
+                [Elarion.Sql.SqlRecord("contacts")]
+                public sealed class Contact { public System.Guid OwnerId { get; set; } }
+
+                [Elarion.Abstractions.Authorization.ResourceFilter<Contact>(OwnerProperty = "OwnerId", Allow = ["Rule"])]
+                public sealed partial class ContactAccess { }
+            }
+            """);
+
+        result.Diagnostics.Should().BeEmpty();
+        result.GeneratedTrees.Should().BeEmpty();
+    }
+
+    private static ClaimsUser InTenant(Guid tenant, params string[] roles) {
+        return new ClaimsUser(Guid.CreateVersion7().ToString(), ("tenant", tenant.ToString())) { Roles = roles };
+    }
+
+    private static object Row(
+        System.Reflection.Assembly assembly, ClaimsUser owner, ClaimsUser member, Guid tenant, bool archived) {
+        var type = assembly.GetType("Sample.Domain.Contact")!;
+        var row = Activator.CreateInstance(type)!;
+        type.GetProperty("OwnerId")!.SetValue(row, Guid.Parse(owner.UserId));
+        type.GetProperty("MemberId")!.SetValue(row, Guid.Parse(member.UserId));
+        type.GetProperty("TenantId")!.SetValue(row, tenant);
+        type.GetProperty("Archived")!.SetValue(row, archived);
+        return row;
+    }
+
+    private static bool Allows(System.Reflection.Assembly assembly, ClaimsUser user, object row) {
+        var authorizer = assembly.GetType("Sample.Domain.ContactAccess")!.GetProperty("Specification")!.GetValue(null)!;
+        var filter = (System.Linq.Expressions.LambdaExpression?)authorizer.GetType().GetMethod("GetFilter")!
+            .Invoke(authorizer, [user, Elarion.Abstractions.Authorization.ResourceOperation.Read]);
+        return filter is null || (bool)filter.Compile().DynamicInvoke(row)!;
+    }
+
     [Fact]
     public void ResourceFilter_Shared_EmitsTheGrantRelationForUsersAndRoles() {
         var result = Generate(
@@ -767,6 +928,8 @@ public sealed class ResourceFilterGeneratorTests {
     public void ResourceFilter_ReusesOutputsAfterIrrelevantEdit() {
         var source =
             """
+            using Elarion.Abstractions.Authorization;
+
             namespace Sample.Domain {
                 public sealed class Contact {
                     public System.Guid Id { get; set; }
@@ -774,8 +937,11 @@ public sealed class ResourceFilterGeneratorTests {
                 }
 
                 [Elarion.Abstractions.Authorization.ResourceFilter<Contact>(
-                    OwnerProperty = "OwnerId", BypassPermission = "contacts.manage")]
-                public sealed partial class ContactAccess { }
+                    OwnerProperty = "OwnerId", BypassPermission = "contacts.manage",
+                    Allow = [nameof(Everybody)], Require = [nameof(Everybody)])]
+                public sealed partial class ContactAccess {
+                    private static readonly IQueryAuthorizer<Contact> Everybody = QueryAuthorizers.Unrestricted<Contact>();
+                }
             }
             """;
 
@@ -785,16 +951,10 @@ public sealed class ResourceFilterGeneratorTests {
             "ResourceFilterTargets");
     }
 
-    private static GeneratorDriverRunResult Generate(string testSource) {
-        var source =
-            $$"""
-              {{testSource}}
-              """;
-
-        var syntaxTree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Preview));
+    private static GeneratorDriverRunResult Generate(params string[] sources) {
         var compilation = CSharpCompilation.Create(
             "ResourceFilterGeneratorTests",
-            [syntaxTree],
+            sources.Select(s => CSharpSyntaxTree.ParseText(s, new CSharpParseOptions(LanguageVersion.Preview))),
             PlatformReferences(),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
                 nullableContextOptions: NullableContextOptions.Enable));
@@ -843,7 +1003,7 @@ public sealed class ResourceFilterGeneratorTests {
 
         public IReadOnlyList<string> Roles { get; init; } = [];
 
-        public bool IsAuthenticated => true;
+        public bool IsAuthenticated { get; init; } = true;
 
         public bool IsInRole(string role) => Roles.Contains(role);
 
