@@ -1,11 +1,11 @@
 // The entries of the audit trail that match the filter of the page's address, newest first a page at a time (spec 0164, FR-031).
 // Every read leaves an entry, so nothing is read that nobody asked for: no polling, no read when the window gets the focus.
-import {useEffect, useRef, useState} from "react"
+import {useState} from "react"
 import {skipToken, useQuery} from "@tanstack/react-query"
 import {Download} from "lucide-react"
 import {Button, DataTable, defineColumns, EmptyState, PageHeader, RefreshButton} from "@swimmesberger/elarion-ui"
 import type {Labels} from "@swimmesberger/elarion-ui-headless"
-import {ShellLink, useCanCall, useLabels, useList, useShell} from "@swimmesberger/elarion-ui-headless/react"
+import {ShellLink, useCanCall, useLabels, useList, useListFilter, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {toFilter, type TrailAddress} from "./address.js"
 import {ExportDialog} from "./ExportDialog.js"
 import {FilterForm} from "./FilterForm.js"
@@ -26,15 +26,7 @@ export function TrailPage({address, onAddress}: {
   const [exporting, setExporting] = useState(false)
   const filter = toFilter(address)
   const list = useList(client, "auditTrail.list", {paging: "keyset", requeryOnFocus: false, initial: {filters: {filter}}})
-  const setFilter = useRef(list.setFilter)
-  setFilter.current = list.setFilter
-  const asked = JSON.stringify(filter ?? null)
-  const shown = useRef(asked)
-  useEffect(() => {
-    if (shown.current === asked) return
-    shown.current = asked
-    setFilter.current("filter", (JSON.parse(asked) as typeof filter | null) ?? undefined)
-  }, [asked])
+  useListFilter(list, "filter", filter)
   // The page the list has read, for the time it looked at.
   const {data: result} = useQuery<TrailPageResult>({queryKey: [list.method, list.params], queryFn: skipToken})
   const mayGet = useCanCall(client, "auditTrail.get").allowed

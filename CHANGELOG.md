@@ -20,6 +20,8 @@ minor releases may include breaking changes.
 - **`RefreshButton` and `JsonBlock`** (`@swimmesberger/elarion-ui`), and `shorten` and `traceTime` (`@swimmesberger/elarion-ui-headless`),
   which the pages of the modules had each written for themselves. The labels `jobs.refresh`, `devices.refresh`, `deviceUpdates.refresh`
   and `auditTrail.refresh` are gone: an application that replaced one replaces `elarion.action.refresh`.
+- **A list keeps to the filter of the page's address** with `useListFilter(list, "filter", filter)`
+  (`@swimmesberger/elarion-ui-headless`), so a link to what somebody found can be sent and the browser's back button works.
 - **An operator sees why a workflow run does not go on, and lets it go on** (`Elarion.Workflows`, `Elarion.Abstractions`, spec 0165).
   The module `Workflows` has new operations. `workflows.list` answers the application's workflows with their signals and the form of the
   signals' values, their schedule, and how many runs are open, in trouble, stalled and failed. `workflows.runs.retry` lets a failed or

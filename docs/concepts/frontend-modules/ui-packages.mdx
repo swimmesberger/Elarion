@@ -291,6 +291,8 @@ function InvoicesTable() {
 - **When it reads again.** On the client events of `requeryOn`, after `refetch()`, and as TanStack Query does by default when the
   window gets the focus or the network is back. `requeryOnFocus: false` leaves the last two out, for a method whose reads leave a
   trace, such as `auditTrail.list`.
+- **A filter in the page's address.** `useListFilter(list, "filter", filter)` starts the list again at its first page when the
+  filter the page made of its address changes, by a link or the browser's back button. Give the list the same filter as `initial`.
 - **Sorting.** A column is sortable when its sort key (its id by default) is one of the method's sort keys. A
   header click goes from the key's declared direction to the other and back to the method's default; shift adds
   a level, up to the method's maximum. The header carries `aria-sort`.
