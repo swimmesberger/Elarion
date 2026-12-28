@@ -98,6 +98,8 @@ public sealed class QueueGeneratorTests {
     [InlineData("ELQUE004", "Plain", "[ConsumeQueue]", "")]
     [InlineData("ELQUE005", "Batch<Plain>", "", "")]
     [InlineData("ELQUE005", "DeadMessage<Plain>", "", "")]
+    [InlineData("ELQUE003", "Mail", "", ", Expires = \"soon\"")]
+    [InlineData("ELQUE003", "Mail", "", ", Expires = \"0s\"")]
     public void Spec0126_FR003_ADeclarationTheQueueCannotHonour_FailsTheBuild(string id, string request, string attributes, string queue) {
         Assert.Equal([id], Run(request, attributes, queue).Diagnostics.Select(static d => d.Id));
     }
@@ -115,6 +117,54 @@ public sealed class QueueGeneratorTests {
         Assert.Contains("SecondHandler, SubjectHandler", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture));
     }
 
+    [Theory]
+    [InlineData("15m", 9_000_000_000L)]
+    [InlineData("01:00:00", 36_000_000_000L)]
+    public void Spec0142_FR001_AnExpiry_IsInTheDescriptor(string expires, long ticks) {
+        Assert.Contains($"Expires = new global::System.TimeSpan({ticks}L),", Generate("Mail", "", $", Expires = \"{expires}\""));
+    }
+
+    [Fact]
+    public void Spec0142_FR008_AConsumerOutside_IsADescriptorOfItsModule_AndAUseOfTheQueues() {
+        var result = Run("DeadMessage<Label>", "", "", """
+            [Queue("app.labels", Aliases = ["app.tags"], Key = nameof(Label.Printer), InOrder = true, Expires = "1h")]
+            [ConsumedOutside(MaxAttempts = 3, RunsAgainWhenLost = false)]
+            public sealed record Label(string Printer, int Number);
+            """);
+
+        Assert.Empty(result.Diagnostics);
+        var generated = result.GeneratedTrees.Single(static tree => tree.FilePath.EndsWith("AppOutsideConsumerExtensions.g.cs", StringComparison.Ordinal))
+            .GetText(TestContext.Current.CancellationToken).ToString();
+        foreach (var part in new[] {
+                     "Name = \"app.labels\",", "Aliases = new[] { \"app.tags\" },", "Outside = true,", "MaxAttempts = 3,", "RunsAgainWhenLost = false,",
+                     "InOrder = true,", "Expires = new global::System.TimeSpan(36000000000L),", "MessageType = typeof(global::Sample.App.Label),",
+                     "string.Concat(\"app.labels:\", ", "Deserialize = static (stored, options) =>", "ElarionCapability.Queues, Module = \"App\", Handler = "
+                 })
+            Assert.Contains(part, generated);
+        Assert.DoesNotContain("OpenAsync", generated);
+    }
+
+    [Theory]
+    [InlineData("Plain", "", "[ConsumedOutside] public sealed record Label(string Printer);", "no message of a queue")]
+    [InlineData("Plain", "", "[Queue(\"app.l\"), ConsumedOutside(MaxAttempts = 0)] public sealed record Label(string Printer);", "MaxAttempts is not above zero")]
+    [InlineData("Label", "", "[Queue(\"app.l\"), ConsumedOutside] public sealed record Label(string Printer);", "SubjectHandler")]
+    [InlineData("Batch<Label>", "", "[Queue(\"app.l\"), ConsumedOutside] public sealed record Label(string Printer);", "SubjectHandler")]
+    [InlineData("Plain", "", "[Queue(\"app.l\"), ConsumedOutside] public sealed record Label<T>(T Printer);", "generic")]
+    [InlineData("Plain", "", "[Queue(\"app.l\"), ConsumedOutside] public sealed record One(string A); [Queue(\"app.l\"), ConsumedOutside] public sealed record Two(string A);", "stored under 'app.l' too")]
+    public void Spec0142_FR008_AConsumerOutsideThatCannotBe_FailsTheBuild(string request, string attributes, string more, string says) {
+        var diagnostic = Assert.Single(Run(request, attributes, "", more).Diagnostics);
+
+        Assert.Equal("ELQUE006", diagnostic.Id);
+        Assert.Contains(says, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public void Spec0142_FR008_AnIrrelevantEdit_ReusesTheOutputs() {
+        GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(new OutsideConsumerGenerator(),
+            Source("Plain", "", "", "[Queue(\"app.l\", Expires = \"1h\"), ConsumedOutside] public sealed record Label(string Printer);"), "OutsideConsumers",
+            "OutsideConsumersCombined");
+    }
+
     private static string Generate(string request, string attributes, string queue = "") {
         var result = Run(request, attributes, queue);
         Assert.Empty(result.Diagnostics);
@@ -124,7 +174,26 @@ public sealed class QueueGeneratorTests {
 
     private static GeneratorDriverRunResult Run(string request, string attributes, string queue, string more = "") {
         var ct = TestContext.Current.CancellationToken;
-        var source =
+        var source = Source(request, attributes, queue, more);
+        var parse = new CSharpParseOptions(LanguageVersion.Preview);
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Where(static path => Path.GetFileName(path) is not "Elarion.Tests.Fixtures.dll")
+            .Select(static path => MetadataReference.CreateFromFile(path));
+        var compilation = CSharpCompilation.Create("QueueSample", [CSharpSyntaxTree.ParseText(source, parse, cancellationToken: ct)], references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var driver = CSharpGeneratorDriver.Create(
+                [
+                    new HandlerRegistrationGenerator().AsSourceGenerator(), new OutsideConsumerGenerator().AsSourceGenerator(),
+                    new ModuleDefaultServicesGenerator().AsSourceGenerator()
+                ],
+                parseOptions: parse)
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, ct);
+        Assert.Empty(output.GetDiagnostics(ct).Where(static d => d.Severity == DiagnosticSeverity.Error));
+        return driver.GetRunResult();
+    }
+
+    private static string Source(string request, string attributes, string queue, string more) {
+        return
             $$"""
               using System.Threading;
               using System.Threading.Tasks;
@@ -149,17 +218,5 @@ public sealed class QueueGeneratorTests {
                   {{more}}
               }
               """;
-        var parse = new CSharpParseOptions(LanguageVersion.Preview);
-        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Where(static path => Path.GetFileName(path) is not "Elarion.Tests.Fixtures.dll")
-            .Select(static path => MetadataReference.CreateFromFile(path));
-        var compilation = CSharpCompilation.Create("QueueSample", [CSharpSyntaxTree.ParseText(source, parse, cancellationToken: ct)], references,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-        var driver = CSharpGeneratorDriver.Create(
-                [new HandlerRegistrationGenerator().AsSourceGenerator(), new ModuleDefaultServicesGenerator().AsSourceGenerator()],
-                parseOptions: parse)
-            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, ct);
-        Assert.Empty(output.GetDiagnostics(ct).Where(static d => d.Severity == DiagnosticSeverity.Error));
-        return driver.GetRunResult();
     }
 }

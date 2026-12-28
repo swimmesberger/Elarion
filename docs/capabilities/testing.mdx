@@ -373,6 +373,9 @@ calls.Should().OnlyContain(call => call.Error == null);
 - `RunDueAsync()` makes one call at a time until nothing is due by the host's `TimeProvider`, and returns every call with
   the message, the batch or the dead message its handler got. A failure is a call with an `Error`, and its messages wait
   for their retry or are dead.
+- It also ends what expired, and takes back what a
+  [consumer outside the application](/docs/capabilities/queues#a-consumer-outside-the-application) kept for too long, by the same clock.
+  It gives nothing to such a consumer: the test calls the application's operations.
 - After 1,000 calls with a message still due it throws and names the queue; `RunDueAsync(maxCalls)` sets another limit.
 
 The runs of [workflows](/docs/capabilities/workflows#testing) use both: `host.Workflows.RunDueAsync()` runs the due messages

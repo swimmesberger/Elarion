@@ -1,7 +1,7 @@
 using System.Reflection;
 using Elarion.Abstractions.Hosting;
-using Elarion.Abstractions.Queues;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 [assembly: AssemblyMetadata(IElarionPackageDefaults.ManifestKey, "global::Elarion.Queues.QueuesPackageDefaults")]
 
@@ -18,8 +18,9 @@ public sealed class QueuesPackageDefaults : IElarionPackageDefaults {
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
-        // A host that registered the queues itself, with its own options, keeps them.
-        if (elarion.Database is { IsSql: true } && elarion.Services.All(static descriptor => descriptor.ServiceType != typeof(IQueueStore)))
+        // A host that registered the queues itself, with its own options, keeps them. A package that added them has none.
+        if (elarion.Database is { IsSql: true }
+            && elarion.Services.All(static descriptor => descriptor.ServiceType != typeof(IConfigureOptions<QueuesOptions>)))
             elarion.Services.AddElarionQueues(elarion.Configuration);
     }
 }

@@ -18,6 +18,34 @@ internal static class QueuesMigrations {
             : Sqlite(messages, workers, states);
     }
 
+    /// <summary>What version 2 adds to the messages, on the database of the step.</summary>
+    public static string Expiry(MigrationStepContext context, string messages) {
+        var isPostgreSql = StoreDialect.Of(context.Connection, "The Elarion queue").IsPostgreSql;
+        // Indexes of what waits with an expiry and of what is taken: a queue without either pays for none.
+        var indexes = $"""
+                       CREATE INDEX IF NOT EXISTS ix_{messages}_expires
+                           ON {messages} (expires_on_utc) WHERE expires_on_utc IS NOT NULL AND state IN ('waiting', 'blocked');
+                       CREATE INDEX IF NOT EXISTS ix_{messages}_taken
+                           ON {messages} (taken_until) WHERE taken_by IS NOT NULL;
+                       CREATE UNIQUE INDEX IF NOT EXISTS ux_{messages}_taken_key
+                           ON {messages} (key) WHERE taken_by IS NOT NULL AND key IS NOT NULL;
+                       """;
+        return isPostgreSql
+            ? $"""
+               ALTER TABLE {messages}
+                   ADD COLUMN IF NOT EXISTS expires_on_utc timestamp with time zone,
+                   ADD COLUMN IF NOT EXISTS taken_by text,
+                   ADD COLUMN IF NOT EXISTS taken_until timestamp with time zone;
+               {indexes}
+               """
+            : $"""
+               ALTER TABLE {messages} ADD COLUMN expires_on_utc TEXT;
+               ALTER TABLE {messages} ADD COLUMN taken_by TEXT;
+               ALTER TABLE {messages} ADD COLUMN taken_until TEXT;
+               {indexes}
+               """;
+    }
+
     // The functions name the table they fire on, so they work in any schema.
     private static string PostgreSql(string messages, string workers, string states) {
         return $"""
@@ -255,5 +283,24 @@ internal sealed class QueueTablesMigration : ICodeMigration {
         ArgumentNullException.ThrowIfNull(context);
         return context.ExecuteSqlAsync(QueuesMigrations.Tables(context, QueueTables.Messages, QueueTables.Workers, QueueTables.States),
             cancellationToken);
+    }
+}
+
+/// <summary>Version 2: until when a message may begin, and who outside the application has it until when (ADR-0291).</summary>
+/// <remarks>
+/// A message a consumer outside has is <c>running</c> with <c>taken_by</c> and without a <c>worker_id</c>. The unique index is what
+/// keeps two transactions above read committed from taking two messages of one key: neither sees what the other did.
+/// </remarks>
+internal sealed class QueueExpiryMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Let messages expire and be taken from outside";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(QueuesMigrations.Expiry(context, QueueTables.Messages), cancellationToken);
     }
 }

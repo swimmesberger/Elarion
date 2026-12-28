@@ -11,7 +11,7 @@ namespace Elarion.AotHost.Notes;
 /// <summary>
 /// A queue in a native binary: sent from a command, handled in batches, and what is dead by a handler of its own. What was
 /// printed goes to a journal, which another handler reads and a stream follows, and what was refused is published as an
-/// integration event.
+/// integration event. Letters are the messages of a consumer outside the application, which takes and reports them over HTTP.
 /// </summary>
 [AppModule("Notes")]
 public static partial class NotesModule {
@@ -116,5 +116,51 @@ public sealed class RefusedNotes(PrintedNotes printed) : IHandler<NoteRefused> {
     public ValueTask<Result> HandleAsync(NoteRefused refused, CancellationToken ct) {
         printed.Add($"failed after {refused.Attempts}: {refused.Reason}");
         return ValueTask.FromResult(Result.Success());
+    }
+}
+
+/// <summary>A letter a postman outside the application delivers.</summary>
+[Queue("notes.letters", Key = nameof(Street), InOrder = true, Expires = "1h")]
+[ConsumedOutside(MaxAttempts = 3)]
+public sealed record DeliverLetter(string Street, string Text);
+
+/// <summary>Sends a letter.</summary>
+[Operation("letters.send")]
+[HttpEndpoint("letters")]
+public sealed class SendLetter(IQueue<DeliverLetter> queue) : IHandler<SendLetter.Command> {
+    public sealed record Command(string Street, string Text) : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        await queue.EnqueueAsync(new DeliverLetter(command.Street, command.Text), ct);
+        return Result.Success();
+    }
+}
+
+/// <summary>A letter the postman has.</summary>
+public sealed record TakenLetter(Guid Id, string Text, int Attempt);
+
+/// <summary>Gives the postman the next letters.</summary>
+[Operation("letters.take")]
+[HttpEndpoint("letters/take")]
+public sealed class TakeLetters(IOutsideConsumer<DeliverLetter> letters) : IHandler<TakeLetters.Command, Result<IReadOnlyList<TakenLetter>>> {
+    public sealed record Command(string Postman) : ICommand;
+
+    public async ValueTask<Result<IReadOnlyList<TakenLetter>>> HandleAsync(Command command, CancellationToken ct) {
+        var taken = await letters.TakeAsync(command.Postman, new TakeOptions { Max = 10 }, ct);
+        return Result<IReadOnlyList<TakenLetter>>.Success(
+            [.. taken.Select(static letter => new TakenLetter(letter.Id, letter.Message.Text, letter.Attempt))]);
+    }
+}
+
+/// <summary>What the postman says of a letter: delivered, or why not.</summary>
+[Operation("letters.report")]
+[HttpEndpoint("letters/report")]
+public sealed class ReportLetter(IOutsideConsumer<DeliverLetter> letters) : IHandler<ReportLetter.Command> {
+    public sealed record Command(string Postman, Guid Id, string? Problem) : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        return command.Problem is { } problem
+            ? await letters.FailAsync(command.Id, command.Postman, AppError.RetryAfter(TimeSpan.FromSeconds(1), problem), ct)
+            : await letters.CompleteAsync(command.Id, command.Postman, ct);
     }
 }

@@ -30,3 +30,18 @@ internal sealed class QueueCatalogTablesMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+/// <summary>Version 2: what <see cref="QueueExpiryMigration"/> adds in every other store.</summary>
+internal sealed class QueueCatalogExpiryMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Let messages of the application's own store expire and be taken from outside";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(QueuesMigrations.Expiry(context, QueueTables.OwnMessages), cancellationToken);
+    }
+}

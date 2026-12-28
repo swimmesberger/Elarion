@@ -13,6 +13,7 @@
 
 ## 2026-12-27
 
+* **Update**: [queues](capabilities/queues.mdx) have messages that expire and consumers outside the application, as [spec 0142](../specs/0142-queue-consumers-outside-the-application.md) says; the page names the difference to RabbitMQ, where the shorter of two expiries counts
 * **Creation**: the draft [spec 0138](../specs/0138-sql-resource-filters.md) with its plan and the proposed [ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md): a resource filter over a SQL record, because an application on the SQL session wrote the list predicate and the point check by hand. One `[ResourceFilter<T>]` serves both data paths, and its `Allow` and `Require` work on EF Core too; an attribute of the SQL tier's own was built first and rejected. [SQL tier](sql-tier.md) and the published page [Resource authorization](concepts/resource-authorization.mdx) say so
 * **Creation**: the draft [spec 0139](../specs/0139-identity-on-the-sql-session.md) with its plan and the proposed [ADR-0288](decisions/0288-identity-has-stores-on-the-sql-session.md): ASP.NET Core Identity on the SQL session, because an application had to add EF Core for the Identity tables alone
 * **Update**: approved [spec 0141](../specs/0141-open-connections-end-with-the-sign-in.md) and accepted [ADR-0290](decisions/0290-what-is-open-is-asked-again-whether-its-sign-in-holds.md)

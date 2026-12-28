@@ -47,6 +47,14 @@ internal sealed partial record MessageRow {
     public string? TenantId { get; init; }
     public string? TraceParent { get; init; }
 
+    /// <summary>Until when it may begin, or null.</summary>
+    public DateTimeOffset? ExpiresOnUtc { get; init; }
+
+    /// <summary>Who outside the application has it: a running message has either this or a worker.</summary>
+    public string? TakenBy { get; init; }
+
+    public DateTimeOffset? TakenUntil { get; init; }
+
     /// <summary>The message as its consumer opens it.</summary>
     public StoredMessage ToStored() {
         return new StoredMessage { Id = Id, Name = Name, Queue = Queue, Body = Body, DueAt = DueOnUtc, Key = Key, Role = Role };
@@ -55,7 +63,16 @@ internal sealed partial record MessageRow {
     public MessageInfo ToInfo() {
         return new MessageInfo {
             Id = Id, Name = Name, Queue = Queue, Key = Key, State = MessageStates.Parse(State), EnqueuedAt = EnqueuedOnUtc,
-            DueAt = DueOnUtc, Attempts = Attempt, StartedAt = StartedOnUtc, Error = StoredError.Read(Error), Postponement = Postponement, CancelRequested = CancelRequested
+            DueAt = DueOnUtc, Attempts = Attempt, StartedAt = StartedOnUtc, Error = StoredError.Read(Error), Postponement = Postponement, CancelRequested = CancelRequested,
+            ExpiresAt = ExpiresOnUtc, TakenBy = TakenBy, TakenUntil = TakenUntil
+        };
+    }
+
+    /// <summary>The message as the consumer that has it gets it.</summary>
+    public TakenMessage ToTaken() {
+        return new TakenMessage {
+            Id = Id, Name = Name, Key = Key, Body = Body, Attempt = Attempt, TraceParent = TraceParent, TakenUntil = TakenUntil!.Value,
+            CancelRequested = CancelRequested
         };
     }
 

@@ -119,7 +119,7 @@ internal sealed class QueueRunner(WorkerRoles roles, IOptionsMonitor<QueuesOptio
             using var tenant = TenantLabel.Enter(services, messages[0].TenantId);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(lease.Lost, stopping);
             using var cancellable = messages.Count == 1 ? store.MayCancel(messages[0].Id, stop) : default;
-            request = await queue.OpenAsync(services, [.. messages.Select(static row => row.ToStored())], stop.Token).ConfigureAwait(false);
+            request = await queue.OpenAsync!(services, [.. messages.Select(static row => row.ToStored())], stop.Token).ConfigureAwait(false);
             var opened = request;
             var count = new MessageTally(request);
             var run = services.GetRequiredService<MessageRun>();
@@ -127,7 +127,7 @@ internal sealed class QueueRunner(WorkerRoles roles, IOptionsMonitor<QueuesOptio
                 messages.Max(static row => row.Attempt), token => store.EndAsync(services, lease, queue, messages, opened, count, token),
                 token => store.HoldAsync(services, lease, messages, token));
             run.IsTestDrain = report is not null;
-            if (await queue.DispatchAsync(services, request, stop.Token).ConfigureAwait(false) is { } error) return (request, error);
+            if (await queue.DispatchAsync!(services, request, stop.Token).ConfigureAwait(false) is { } error) return (request, error);
             if (run.CompletedInTransaction || run.CompletedByHandler && !await store.HoldsAnyAsync(lease, messages).ConfigureAwait(false)) {
                 count.Record();
                 return (request, null);

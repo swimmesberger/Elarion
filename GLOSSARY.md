@@ -617,8 +617,8 @@ they are in none; the server takes the tenant from the request, and a publish th
 _Avoid_: tenant channel, tenant-scoped event
 
 **Message**:
-One piece of work in a queue: claimed by one worker, tried again when it fails, and deleted when it is done
-(ADR-0275). It is sent under a **name**, which its one handler is found by.
+One piece of work in a queue: claimed by one worker or taken by one outside consumer, tried again when it fails, and deleted
+when it is done (ADR-0275, ADR-0291). It is sent under a **name**, which its one consumer is found by.
 _Avoid_: task, item, envelope
 
 **Dead message**:

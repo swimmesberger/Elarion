@@ -920,10 +920,16 @@ the Vite dev server and proxy the operations to the host.
   transaction; nothing to register (`Elarion.Queues`, on the host's SQL database). The message ends with the handler's
   transaction and is deleted. `Key = nameof(…)` runs one message per key at a time, `InOrder = true` in the order of the
   commits, `OneWaiting = OneWaiting.Replace` keeps one waiting per key. An error that is no internal one makes the message
-  dead at once; a handler of `DeadMessage<T>` learns of it. A `[NoTransaction]` handler calls the other system with
+  dead at once; a handler of `DeadMessage<T>` learns of it, and of a message that did not begin before its `Expires = "15m"`. A `[NoTransaction]` handler calls the other system with
   `IMessageContext.Id` as idempotency key. Work with a state, progress, history or schedule somebody looks at is a job
   instead. In tests: `host.Queues.MessagesAsync<T>()` and `host.Queues.RunDueAsync()`, with `Elarion:Queues:RunWorker`
   off, which also runs the alarms of durable objects. See <https://elarion.wimmesberger.dev/docs/capabilities/queues>.
+- **Work for a program outside the application (a print server, an edge agent, a build machine) is a queue too.**
+  `[ConsumedOutside]` beside `[Queue]` replaces the handler; the operations the program calls use `IOutsideConsumer<T>`:
+  `TakeAsync(takenBy, new TakeOptions { Key = …, For = … }, ct)`, `ExtendAsync`, `CompleteAsync` and `FailAsync` in their own transaction.
+  The program may get an id twice. Do not build a table of open work with a "claimed until" column. A device of `Elarion.Devices`
+  has commands for this. See
+  <https://elarion.wimmesberger.dev/docs/capabilities/queues#a-consumer-outside-the-application>.
 - **Facts that several handlers read in order, or again, are a journal.** `[Journal("orders", Key = nameof(OrderId))]` on
   an abstract record, `[JournalEntry("paid")]` on each entry type that derives from it, then
   `await journal.AppendAsync(new OrderPaid(id), ct)` (`IJournal<OrderEntry>`) in the command's transaction. A reader is an

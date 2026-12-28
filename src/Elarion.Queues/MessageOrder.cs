@@ -11,6 +11,18 @@ internal static class MessageOrder {
     /// <summary>How often a node looks for messages that are blocked though none is before them.</summary>
     public static readonly TimeSpan RepairInterval = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// The number of the lock of a key's order on PostgreSQL, the one the triggers take. The table is named as the search path of
+    /// the session finds it.
+    /// </summary>
+    public static SqlStatement LockOf(QueueTables tables, SqlStatement key) {
+        return new SqlStatement(
+            $"""
+             (SELECT hashtextextended(n.nspname || '.' || c.relname || '.order:' || {key}, 0)
+              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = to_regclass({tables.Name}))
+             """);
+    }
+
     /// <summary>Lets the first message of every key wait that is blocked although none is before it, and counts them.</summary>
     /// <remarks>
     /// It needs no lock of a key: a number is given under it, so once a message is visible no lower number of its key

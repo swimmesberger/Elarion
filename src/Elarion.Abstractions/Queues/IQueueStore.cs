@@ -89,8 +89,57 @@ public interface IQueueStore {
     /// <returns>How many there were.</returns>
     ValueTask<int> RemoveAllAsync(string name, CancellationToken ct = default);
 
-    /// <summary>Sends a dead message again, with all its attempts.</summary>
+    /// <summary>Sends a dead message again, with all its attempts. It does not expire any more.</summary>
     ValueTask<MessageChange> RetryAsync(Guid id, CancellationToken ct = default);
+
+    /// <summary>
+    /// Gives due messages of <paramref name="name"/>, whose consumer is outside the application
+    /// (<see cref="QueueHandlerDescriptor.Outside"/>), to <paramref name="takenBy"/>, in the order in which a handler would get them.
+    /// Nobody else gets one until its time is over. It gives none while the queue is paused, and never waits for another
+    /// transaction: while one sends to a key or takes from it, the answer may leave the messages of the key out.
+    /// </summary>
+    /// <remarks>
+    /// What is over for the key, or at the head of the queue, ends first: messages that expired, and taken ones whose time is
+    /// over (<see cref="MessageOutcome.Expired"/>, <see cref="MessageOutcome.WorkerLost"/>).
+    /// </remarks>
+    /// <param name="name">The name of the messages, or a former one.</param>
+    /// <param name="takenBy">Who takes them: a name of the layer's, the same in every later call about them.</param>
+    /// <param name="options">How many, of which key as it is stored, and for how long.</param>
+    /// <param name="ct">A token to cancel the call.</param>
+    /// <exception cref="InvalidOperationException">The host composes no consumer of the name that is outside the application.</exception>
+    ValueTask<IReadOnlyList<TakenMessage>> TakeAsync(string name, string takenBy, TakeOptions options, CancellationToken ct = default);
+
+    /// <summary>
+    /// The messages of <paramref name="name"/> that <paramref name="takenBy"/> has taken and not reported, the one taken first in
+    /// front. One whose time is over is among them until the queue takes it back.
+    /// </summary>
+    /// <param name="name">The name of the messages, or a former one.</param>
+    /// <param name="takenBy">Who took them.</param>
+    /// <param name="key">Only those of this key, as it is stored.</param>
+    /// <param name="ct">A token to cancel the call.</param>
+    ValueTask<IReadOnlyList<TakenMessage>> ListTakenAsync(string name, string takenBy, string? key = null, CancellationToken ct = default);
+
+    /// <summary>Lets <paramref name="takenBy"/> keep a message it took until <paramref name="time"/> from now.</summary>
+    /// <returns>
+    /// <see cref="QueueErrors.NotTaken"/> when it does not have the message, <see cref="QueueErrors.Cancelled"/> when someone cancelled it.
+    /// </returns>
+    ValueTask<Result> ExtendAsync(Guid id, string takenBy, TimeSpan time, CancellationToken ct = default);
+
+    /// <summary>
+    /// Ends a message that <paramref name="takenBy"/> took: as done, or by <paramref name="error"/> as if a handler had answered
+    /// it, so it waits for its next attempt, is postponed or is dead.
+    /// </summary>
+    /// <returns><see cref="QueueErrors.NotTaken"/> when it does not have the message; nothing changed then.</returns>
+    ValueTask<Result> EndTakenAsync(Guid id, string takenBy, AppError? error = null, CancellationToken ct = default);
+
+    /// <summary>
+    /// The first message of each of <paramref name="keys"/>, which are in order: the one that runs, is taken or is dead before its
+    /// others, or else the one that is next. A key without a message is left out, and one that expired does not count.
+    /// </summary>
+    /// <param name="name">The name of the messages, or a former one.</param>
+    /// <param name="keys">The keys as they are stored.</param>
+    /// <param name="ct">A token to cancel the call.</param>
+    ValueTask<IReadOnlyList<MessageInfo>> PeekAsync(string name, IReadOnlyCollection<string> keys, CancellationToken ct = default);
 }
 
 /// <summary>A message as the queue stores it.</summary>
@@ -113,6 +162,12 @@ public sealed record StoredMessage {
     /// <summary>When it is due; now when it is <see langword="null"/>.</summary>
     public DateTimeOffset? DueAt { get; init; }
 
+    /// <summary>
+    /// Until when it may begin, later than <see cref="DueAt"/>; it never expires when it is <see langword="null"/>. What
+    /// <see cref="QueueHandlerDescriptor.Expires"/> says holds for the messages of <see cref="IQueue{T}"/> only.
+    /// </summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
+
     /// <summary>Its key across all queues, or <see langword="null"/>: two messages of one key never run at the same time.</summary>
     public string? Key { get; init; }
 
@@ -124,6 +179,13 @@ public sealed record StoredMessage {
 
     /// <summary>Whether it is the only one of its name and key that waits, and what the send does with another.</summary>
     public OneWaiting OneWaiting { get; init; }
+
+    /// <summary>
+    /// The tenant it belongs to, for a layer that writes it in no tenant or in the system scope; the caller's when it is
+    /// <see langword="null"/>. A caller in a tenant cannot name another one, and neither can one without a tenant where each tenant
+    /// has a store of its own.
+    /// </summary>
+    public string? TenantId { get; init; }
 
     /// <summary>
     /// The W3C trace parent its handling continues, for a layer that sends it on for someone else; the current activity when it
@@ -230,6 +292,15 @@ public sealed record MessageInfo {
 
     /// <summary>Whether it runs and was asked to stop.</summary>
     public bool CancelRequested { get; init; }
+
+    /// <summary>Until when it may begin, or <see langword="null"/> when it does not expire.</summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
+
+    /// <summary>Who outside the application has it, or <see langword="null"/>. Its <see cref="State"/> is then <see cref="MessageState.Running"/>.</summary>
+    public string? TakenBy { get; init; }
+
+    /// <summary>Until when <see cref="TakenBy"/> has it.</summary>
+    public DateTimeOffset? TakenUntil { get; init; }
 }
 
 /// <summary>That handlers of a message answered <see cref="AppError.RetryAfter(TimeSpan, string, bool)"/>.</summary>
@@ -252,7 +323,7 @@ public enum MessageState {
     /// <summary>It waits behind another message of its key in order.</summary>
     Blocked,
 
-    /// <summary>A worker handles it.</summary>
+    /// <summary>A worker handles it, or a consumer outside the application has taken it.</summary>
     Running,
 
     /// <summary>It is not tried again until someone says so.</summary>
@@ -269,7 +340,8 @@ public enum MessageChange {
 
     /// <summary>
     /// A worker handles the message, and was asked to stop: the handler's token is cancelled, unless a batch holds the
-    /// message. A success still ends it as done; after anything else it is cancelled and not tried again.
+    /// message. A consumer outside the application learns it when it asks for more time (<see cref="QueueErrors.Cancelled"/>). A
+    /// success still ends it as done; after anything else it is cancelled and not tried again.
     /// </summary>
     Requested,
 
@@ -306,7 +378,7 @@ public sealed record MessageEnd {
     /// <summary>When its last attempt began, or <see langword="null"/> when it had none.</summary>
     public DateTimeOffset? StartedAt { get; init; }
 
-    /// <summary>What it failed with when it is dead; else the last failure before its end, if it had one.</summary>
+    /// <summary>What it failed with when it is dead, lost or expired; else the last failure before its end, if it had one.</summary>
     public AppError? Error { get; init; }
 
     /// <summary>How it was postponed, or <see langword="null"/>.</summary>
@@ -359,7 +431,8 @@ public enum MessageOutcome {
 
     /// <summary>
     /// Its last attempt was cut off and it is not to run again: its worker died, or stopped with a message that does not run
-    /// again (<see cref="QueueHandlerDescriptor.RunsAgainWhenLost"/>). No handler saw the end.
+    /// again (<see cref="QueueHandlerDescriptor.RunsAgainWhenLost"/>), or a consumer outside the application did not report in
+    /// time. No handler saw the end.
     /// </summary>
     WorkerLost,
 
@@ -367,5 +440,8 @@ public enum MessageOutcome {
     Cancelled,
 
     /// <summary>It would have waited again while a newer one of its key waited, and only one may (<see cref="OneWaiting"/>).</summary>
-    Superseded
+    Superseded,
+
+    /// <summary>It did not begin in time (<see cref="StoredMessage.ExpiresAt"/>), so it is gone. It never holds its key back.</summary>
+    Expired
 }

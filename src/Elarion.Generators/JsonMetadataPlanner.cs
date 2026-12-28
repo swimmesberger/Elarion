@@ -60,6 +60,7 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _operationAttribute;
     private readonly INamedTypeSymbol? _jobAttribute;
     private readonly INamedTypeSymbol? _queueAttribute;
+    private readonly INamedTypeSymbol? _consumedOutsideAttribute;
     private readonly INamedTypeSymbol? _journalAttribute;
     private readonly INamedTypeSymbol? _journalEntryAttribute;
     private readonly INamedTypeSymbol? _journalItem1;
@@ -95,6 +96,7 @@ internal sealed class JsonMetadataPlanner {
         _settingDefinition1 = compilation.GetTypeByMetadataName("Elarion.Abstractions.Settings.SettingDefinition`1");
         _operationAttribute = compilation.GetTypeByMetadataName(OperationDefaults.OperationAttribute);
         _jobAttribute = compilation.GetTypeByMetadataName(HandlerRegistrationGenerator.JobAttributeMetadataName);
+        _consumedOutsideAttribute = compilation.GetTypeByMetadataName(OutsideConsumerGenerator.AttributeMetadataName);
         _queueAttribute = compilation.GetTypeByMetadataName(HandlerRegistrationGenerator.QueueAttributeMetadataName);
         _journalAttribute = compilation.GetTypeByMetadataName(JournalRegistrationGenerator.JournalAttributeMetadataName);
         _journalEntryAttribute = compilation.GetTypeByMetadataName(JournalRegistrationGenerator.EntryAttributeMetadataName);
@@ -270,6 +272,11 @@ internal sealed class JsonMetadataPlanner {
         if (type is { TypeKind: TypeKind.Class, IsAbstract: false } && _journalAttribute is not null && _journalEntryAttribute is not null
             && (HasAttribute(type, _journalEntryAttribute) || HasAttribute(type, _journalAttribute)))
             yield return new Root(type, "journal entry", type, true);
+
+        // The message of a consumer outside the application has no handler whose request it is (ADR-0291).
+        if (type is { TypeKind: TypeKind.Class, IsAbstract: false } && _consumedOutsideAttribute is not null
+            && HasAttribute(type, _consumedOutsideAttribute))
+            yield return new Root(type, "queue message", type, true);
 
         if (_sqlRecord is not null && _sqlJson is not null && HasAttribute(type, _sqlRecord))
             foreach (var member in type.GetMembers())

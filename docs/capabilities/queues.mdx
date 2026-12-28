@@ -1,6 +1,6 @@
 ---
 title: Queues
-description: Send a message in your transaction and have a handler take it once, one by one or in batches, with keys, order, limits and dead messages, on the PostgreSQL the application already has.
+description: Send a message in your transaction and have a handler take it once, one by one or in batches, with keys, order, expiry, limits and dead messages, or give it to a program outside the application, on the PostgreSQL the application already has.
 icon: Inbox
 ---
 
@@ -35,7 +35,8 @@ There is nothing to register: the build finds the handler and writes its registr
 | [Durable job](/docs/capabilities/jobs) | Somebody wants to follow the work: its state, its progress, its answer, its history on the operator page, a schedule. |
 | [Integration event](/docs/capabilities/events) | Something happened, and other modules may react without the sender knowing them. |
 
-A message has one handler. Two handlers of one message are a build error, because a message is handled once.
+A message has one handler, or a [consumer outside the application](#a-consumer-outside-the-application). Two handlers of one
+message are a build error, because a message is handled once.
 
 ## Setting it up
 
@@ -166,6 +167,83 @@ burst of requests starts one run. The next run commits with the work of this one
 process dies. A run that failed for good breaks it; its [dead message](#dead-messages) has a handler that marks the
 mailbox, or an operator sends it again.
 
+## Messages that expire
+
+Some work is worth nothing after a while: a code that is valid for ten minutes, a label for a parcel that has left.
+
+```csharp
+[Queue("login.send-code", Expires = "10m")]
+public sealed record SendLoginCode(Guid UserId);
+
+await codes.EnqueueAsync(new SendLoginCode(id), new EnqueueOptions { ExpiresAt = codeEndsAt }, ct);   // for this message
+```
+
+- **`Expires`** counts from the send, not from the time the message is due. No attempt of an expired message begins, also not one that
+  waits for its next attempt. An attempt that began in time is not interrupted.
+- **`ExpiresAt`** on a message replaces what the queue says, so one message may also live longer. RabbitMQ takes the shorter
+  of the two; the queue does not. An expiry before the message is due is an `ArgumentException`.
+- An expired message is taken out of the queue within 30 seconds, wherever it stands in it, and never holds back the later ones of its
+  key. It is not a dead message and cannot be sent again. A handler of [`DeadMessage<T>`](#dead-messages) gets it with the
+  error `queue.expired`.
+- With `OneWaiting.Keep` the waiting message lives until the later of the two expiries. With `Replace` the new one brings its own.
+- A dead message that is sent again does not expire any more: somebody decided that it still matters.
+
+## A consumer outside the application
+
+A print server in a shop, an agent at the edge or a build machine asks for work, is busy for minutes, may be off for a day, and reports
+at the end. `[ConsumedOutside]` says that such a program is the consumer of a message. The message then has no handler:
+
+```csharp
+[Queue("labels.print", Key = nameof(PrinterId), InOrder = true, Expires = "1d")]
+[ConsumedOutside(MaxAttempts = 3)]
+public sealed record PrintLabel(string PrinterId, Guid LabelId);
+```
+
+The application offers the operations the program calls, and checks there who asks. `IOutsideConsumer<T>` does the rest:
+
+```csharp
+[Operation("labels.next")]
+public sealed class NextLabel(IOutsideConsumer<PrintLabel> labels, ICurrentPrinter printer) : IHandler<NextLabel.Command, Result<LabelToPrint?>> {
+    public async ValueTask<Result<LabelToPrint?>> HandleAsync(Command command, CancellationToken ct) {
+        var taken = await labels.TakeAsync(printer.Id, new TakeOptions { Key = printer.Id, For = TimeSpan.FromMinutes(5) }, ct);
+        return taken is [var label] ? new LabelToPrint(label.Id, label.Message.LabelId) : Result<LabelToPrint?>.Success(null);
+    }
+}
+
+[Operation("labels.printed")]
+public sealed class LabelPrinted(ISqlSession db, IOutsideConsumer<PrintLabel> labels, ICurrentPrinter printer) : IHandler<LabelPrinted.Command> {
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        await db.ExecuteAsync($"UPDATE labels SET printed_at = now() WHERE id = {command.LabelId}", ct);
+        return await labels.CompleteAsync(command.MessageId, printer.Id, ct);      // both commit together, or neither
+    }
+}
+```
+
+| Call | What it does |
+| --- | --- |
+| `TakeAsync(takenBy, options)` | gives due messages, in the order a handler would get them. `TakeOptions` says of which `Key`, how many (`Max`, 1) and `For` how long (five minutes). Nobody else gets them until then |
+| `ListTakenAsync(takenBy, key)` | what this consumer has and did not report, for a program that started again. It counts no attempt |
+| `ExtendAsync(id, takenBy, time)` | more time, from now, while it is still at work |
+| `CompleteAsync(id, takenBy)` | the message is done |
+| `FailAsync(id, takenBy, error)` | what the [table above](#handling) says of a handler's answer: tried again, postponed by `RetryAfter`, or dead |
+
+`takenBy` is a name the application chooses for the program, the same in every call.
+
+- **Its time is over and nobody reported:** within 30 seconds, and at once when somebody asks for a message of the key, the message
+  waits again under the same id. So the program must cope with the same id twice. For work that must not be done twice,
+  `RunsAgainWhenLost = false` makes such a message dead. One that was lost three times is dead too.
+- **A report that comes late** counts as long as the queue has not taken the message back. After that, and for a message the consumer never
+  had, the answer is the error `queue.not_taken`, and nothing changes.
+- **Somebody cancelled it** while the program has it: `ExtendAsync` answers `queue.cancelled`, and the program stops. A success still
+  ends it as done.
+- **An empty answer** is no promise that nothing waits. A take never waits for another transaction, so it leaves out a key that
+  somebody sends to in this moment, and it gives nothing while the queue is paused. Ask again.
+- Keys, order, `OneWaiting`, expiry, tenants, dead messages and `IQueueControl` work as for a handler. `PerNode`, `AcrossNodes`, `Priority`
+  and `Weight` say what a node starts, so they do not apply, and a message with a `Role` is refused.
+
+A program that is connected can be told that there is work; one that is not, asks every now and then. A device of
+[`Elarion.Devices`](/docs/capabilities/devices) has all this already: use its commands.
+
 ## Limits, priority and pause
 
 ```json
@@ -212,7 +290,7 @@ public sealed class ThumbnailFailed(ISqlSession db) : IHandler<DeadMessage<MakeT
 ```
 
 It gets each death once, as a message of its own in the queue `media.make-thumbnail.dead`, also when the process died in
-the last attempt. A message that is sent again and dies again is another death.
+the last attempt, and each message that [expired](#messages-that-expire), with the error `queue.expired`. A message that is sent again and dies again is another death.
 
 ## Building a layer on the queue
 
@@ -234,6 +312,14 @@ message into the one that waits with `MergeAsync`. `FindKeysAsync` says which of
 host: the retry delay (`RetryDelay`), how long a handler may postpone a message in all (`MaxPostponed`), and that a
 message whose call was cut off does not run again (`RunsAgainWhenLost = false`). `WaitsAgainAsync` is `EndedAsync` for a
 message that waits again.
+
+A layer whose consumer is outside the application sets `Outside = true` and has neither `OpenAsync` nor `DispatchAsync`. It calls
+`IQueueStore.TakeAsync`, `ListTakenAsync`, `ExtendAsync` and `EndTakenAsync` with the name and key it stored the message under. `PeekAsync`
+says for many keys in order which message is the first of each, without taking it.
+
+A message belongs to the tenant of the caller. A layer whose record names a tenant, and which may be called in no tenant or in the
+system scope, sets `StoredMessage.TenantId`, so that the consumer of that tenant finds the message. A caller in a tenant cannot name
+another one.
 
 ## Testing
 
@@ -260,6 +346,9 @@ See [Testing](/docs/capabilities/testing#the-messages-of-a-queue).
   than five minutes.
 - **A message nobody handles:** a message of a name this application has no handler of waits untouched. Once it is ten
   minutes overdue, the worker logs a warning with the name. After a rename, list the old name in `Aliases`.
+- **Many keys in one transaction:** each key in order takes a lock until the commit. With PostgreSQL's defaults one transaction can
+  send to about 10,000 keys in order; beyond that it fails with `out of shared memory`. Send in several transactions, or raise
+  `max_locks_per_transaction`.
 - **Scale:** a queue is for one to ten nodes on one PostgreSQL. Beyond that tier use a broker beside Elarion.
 
 The design and its rejected alternatives are in

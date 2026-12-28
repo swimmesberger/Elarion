@@ -126,7 +126,8 @@ internal sealed class QueueWorker : BackgroundService {
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
-        if (_catalog.Names.Count == 0) return;
+        // Without a handler too, when a consumer outside takes messages: what is over has to end on some node.
+        if (_catalog.Names.Count == 0 && _catalog.OutsideNames.Count == 0) return;
 
         using var loop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, _crash.Token);
         _wakeUp.Worker = this;
@@ -405,7 +406,7 @@ internal sealed class QueueWorker : BackgroundService {
 
     private async Task CountWaitingAsync(CancellationToken ct) {
         var waiting = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
-        foreach (var queue in _catalog.Queues) waiting[queue.Name] = 0;
+        foreach (var queue in _catalog.Queues.Select(static queue => queue.Name).Concat(_catalog.OutsideQueues)) waiting[queue] = 0;
         await EveryStoreAsync(async (scopes, token) => {
             var store = await StoreAsync(scopes, token).ConfigureAwait(false);
             foreach (var count in await store.CountWaitingAsync(token).ConfigureAwait(false))
@@ -417,6 +418,12 @@ internal sealed class QueueWorker : BackgroundService {
     /// <summary>One look for lost workers in every store, for the tests.</summary>
     internal Task TakeOverAsync() {
         return EveryStoreAsync(async (scopes, ct) => await (await StoreAsync(scopes, ct).ConfigureAwait(false)).TakeOverAsync().ConfigureAwait(false),
+            CancellationToken.None);
+    }
+
+    /// <summary>One look for what is over in every store, for the tests.</summary>
+    internal Task EndOverAsync() {
+        return EveryStoreAsync(async (scopes, ct) => await (await StoreAsync(scopes, ct).ConfigureAwait(false)).EndOverAsync().ConfigureAwait(false),
             CancellationToken.None);
     }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the published Elarion.AotHost binary against a PostgreSQL and calls it as its clients do: people behind a proxy that
 # forwards a JWT, scripts and machines with API tokens, a device with its own, uploads and downloads of blobs, messages of a
-# queue, entries of a journal, accounts with a password. It proves that the packages the
+# queue, also for a consumer outside the application, entries of a journal, accounts with a password. It proves that the packages the
 # host combines work without a JIT compiler and without reflection:
 #
 #   dotnet publish tests/Elarion.AotHost -c Release -r linux-x64 -o artifacts/aot-host
@@ -399,6 +399,21 @@ for _ in $(seq 1 50); do
 done
 equal "the queue's messages, by way of the journal" '[true,"one x2","two x2"]' \
   "$(jq -c '[(.[0] | test("^failed after 1: .*nothing to print$")), .[1], .[2]]' "$work/body")"
+
+# Messages of a consumer outside the application: taken in order, one of a key at a time, and reported by whoever took them.
+for text in first second; do
+  call 204 POST /letters "${person[@]}" "${as_json[@]}" --data "{\"street\":\"main\",\"text\":\"$text\"}"
+done
+call 200 POST /letters/take "${person[@]}" "${as_json[@]}" --data '{"postman":"pat"}'
+equal "the letter taken" '[["first",1]]' "$(jq -c 'map([.text, .attempt])' "$work/body")"
+letter=$(json '.[0].id')
+call 200 POST /letters/take "${person[@]}" "${as_json[@]}" --data '{"postman":"sam"}'
+equal "the letters of a busy street" 0 "$(json length)"
+call 409 POST /letters/report "${person[@]}" "${as_json[@]}" --data "{\"postman\":\"sam\",\"id\":\"$letter\"}"
+equal "the report of another postman" queue.not_taken "$(json .code)"
+call 204 POST /letters/report "${person[@]}" "${as_json[@]}" --data "{\"postman\":\"pat\",\"id\":\"$letter\"}"
+call 200 POST /letters/take "${person[@]}" "${as_json[@]}" --data '{"postman":"sam"}'
+equal "the next letter" '[["second",1]]' "$(jq -c 'map([.text, .attempt])' "$work/body")"
 
 # The journal as a stream of events, for a browser that has a position and gets the entries of one key behind it.
 curl -sN --max-time 3 "${person[@]}" "$base/notes/two/stream?after=0" >"$work/events" || true

@@ -3,6 +3,7 @@ using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Serialization;
 using Elarion.AmbientTenant;
 using Elarion.Sql;
 using Elarion.WorkerStores;
@@ -28,7 +29,9 @@ internal sealed class QueueTestSupport(IServiceProvider services, QueueCatalog c
             .ConfigureAwait(false);
         var listings = new List<QueueListing>(rows.Count);
         foreach (var row in rows) {
-            var request = await consumer.OpenAsync(scope, [row.ToStored()], ct).ConfigureAwait(false);
+            var request = consumer.Outside
+                ? consumer.Deserialize!(row.Body, services.GetRequiredService<IElarionJsonSerialization>().Options)
+                : await consumer.OpenAsync!(scope, [row.ToStored()], ct).ConfigureAwait(false);
             listings.Add(new QueueListing(row.ToInfo(), request is IMessageBatch ? ((IEnumerable)request).Cast<object>().Single() : request));
         }
 
@@ -57,7 +60,8 @@ internal sealed class QueueTestSupport(IServiceProvider services, QueueCatalog c
             while (true) {
                 ct.ThrowIfCancellationRequested();
                 if (await NextAsync(store, options.CurrentValue, roles.Held(), ct).ConfigureAwait(false) is not { } messages) {
-                    if (await store.FreeBlockedAsync().ConfigureAwait(false) > 0) continue;
+                    // By the test's clock, as the worker's rounds would.
+                    if (await store.EndOverAsync().ConfigureAwait(false) > 0 || await store.FreeBlockedAsync().ConfigureAwait(false) > 0) continue;
                     return reports;
                 }
 
@@ -81,6 +85,8 @@ internal sealed class QueueTestSupport(IServiceProvider services, QueueCatalog c
 
     private async Task<IReadOnlyList<MessageRow>?> NextAsync(QueueStoreWorker store, QueuesOptions options, IReadOnlyCollection<string> roles,
         CancellationToken ct) {
+        if (catalog.Queues.Count == 0) return null;
+
         var due = await store.DueAsync([.. catalog.Queues.Select(static queue => queue.Name)], roles, ct).ConfigureAwait(false);
         foreach (var priority in due.GroupBy(queue => QueueWorker.PriorityOf(queue.Queue, options)).OrderByDescending(static group => group.Key)) {
             var names = priority.Select(static queue => queue.Queue).ToList();

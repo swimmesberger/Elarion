@@ -251,9 +251,10 @@ ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a
  ELDUR005   | Elarion.Generators                 | Error    | A durable object sets an alarm without IDurableAlarm
  ELQUE001   | Elarion.Generators                 | Error    | Queue name cannot be used
  ELQUE002   | Elarion.Generators                 | Error    | Two handlers take the messages of one queue
- ELQUE003   | Elarion.Generators                 | Error    | The key or order of a queue cannot be used
+ ELQUE003   | Elarion.Generators                 | Error    | The key, order or expiry of a queue cannot be used
  ELQUE004   | Elarion.Generators                 | Error    | [ConsumeQueue] cannot be used
  ELQUE005   | Elarion.Generators                 | Error    | A handler takes messages of no queue
+ ELQUE006   | Elarion.Generators                 | Error    | [ConsumedOutside] cannot be used
  ELJRN001   | Elarion.Generators                 | Error    | [Journal] cannot be used
  ELJRN002   | Elarion.Generators                 | Error    | A type cannot be an entry of a journal
  ELJRN003   | Elarion.Generators                 | Error    | [ConsumeJournal] cannot be used

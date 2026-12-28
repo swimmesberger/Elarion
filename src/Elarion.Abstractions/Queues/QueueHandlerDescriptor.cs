@@ -71,6 +71,20 @@ public sealed record QueueHandlerDescriptor {
     public OneWaiting OneWaiting { get; init; }
 
     /// <summary>
+    /// How long after it was sent a message of <see cref="MessageType"/> may still begin, unless its send says otherwise; it never
+    /// expires when it is <see langword="null"/>.
+    /// </summary>
+    public TimeSpan? Expires { get; init; }
+
+    /// <summary>
+    /// Whether the consumer is outside the application: a device, a print server, a build machine. No worker claims its messages;
+    /// the application gives them out and takes the reports (<see cref="IOutsideConsumer{T}"/>, or
+    /// <see cref="IQueueStore.TakeAsync"/> for a layer). It then has no <see cref="OpenAsync"/> and no <see cref="DispatchAsync"/>,
+    /// and shares no queue with a handler.
+    /// </summary>
+    public bool Outside { get; init; }
+
+    /// <summary>
     /// The name whose dead messages it handles, each as a message of its own (<see cref="DeadMessage{T}"/>), or
     /// <see langword="null"/>. A layer learns of a death by <see cref="EndedAsync"/>.
     /// </summary>
@@ -83,13 +97,22 @@ public sealed record QueueHandlerDescriptor {
     public Func<object, JsonSerializerOptions, string>? Serialize { get; init; }
 
     /// <summary>
-    /// Makes the request the handler gets from the stored messages, in the run's scope. The queue ends the messages in
-    /// the transaction of the handler that receives this very instance.
+    /// Reads a message of <see cref="MessageType"/> for a consumer <see cref="Outside"/>; <see langword="null"/> for a handler, whose
+    /// messages <see cref="OpenAsync"/> reads, and for a layer's.
     /// </summary>
-    public required Func<IServiceProvider, IReadOnlyList<StoredMessage>, CancellationToken, ValueTask<object>> OpenAsync { get; init; }
+    public Func<string, JsonSerializerOptions, object>? Deserialize { get; init; }
 
-    /// <summary>Sends the request to its handler and answers the handler's error, or <see langword="null"/>.</summary>
-    public required Func<IServiceProvider, object, CancellationToken, ValueTask<AppError?>> DispatchAsync { get; init; }
+    /// <summary>
+    /// Makes the request the handler gets from the stored messages, in the run's scope. The queue ends the messages in
+    /// the transaction of the handler that receives this very instance. Required, unless the consumer is <see cref="Outside"/>.
+    /// </summary>
+    public Func<IServiceProvider, IReadOnlyList<StoredMessage>, CancellationToken, ValueTask<object>>? OpenAsync { get; init; }
+
+    /// <summary>
+    /// Sends the request to its handler and answers the handler's error, or <see langword="null"/>. Required, unless the consumer
+    /// is <see cref="Outside"/>.
+    /// </summary>
+    public Func<IServiceProvider, object, CancellationToken, ValueTask<AppError?>>? DispatchAsync { get; init; }
 
     /// <summary>
     /// Called for every end of a message, in the transaction that ends it, also when no handler saw the end. It writes on

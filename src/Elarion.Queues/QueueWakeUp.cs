@@ -20,7 +20,7 @@ internal sealed class QueueWakeUp : StoreSignal {
 /// What the commit of a due message does (FR-021): it wakes this node's worker, and the other nodes' when this one cannot
 /// start the message, so ten nodes do not all wake for each one. A lost hint costs a poll.
 /// </summary>
-internal sealed class QueueHints(QueueWakeUp wakeUp, IOptionsMonitor<QueuesOptions> options, ISqlHints? hints = null) {
+internal sealed class QueueHints(QueueWakeUp wakeUp, IOptionsMonitor<QueuesOptions> options, QueueCatalog catalog, ISqlHints? hints = null) {
     public const string Channel = "elarion_queues";
 
     /// <summary>Names a running message that was asked to stop.</summary>
@@ -30,6 +30,9 @@ internal sealed class QueueHints(QueueWakeUp wakeUp, IOptionsMonitor<QueuesOptio
     public bool ReachesOthers => hints is not null && options.CurrentValue.WakeOtherNodes;
 
     public void Committed(string store, string queue, string? role) {
+        // No worker claims it: its layer or the application rings the consumer.
+        if (catalog.IsOutside(queue)) return;
+
         var worker = wakeUp.Worker;
         if (worker is not null) wakeUp.Signal(store);
         if (ReachesOthers && worker?.CanStart(queue, role) != true) hints!.Send(Channel, store + "/" + queue);
@@ -91,6 +94,7 @@ internal sealed class QueueCommitted(QueueHints hints, ISqlSession session, ISql
     private readonly HashSet<(string Store, string Queue, string? Role)> _sent = [];
     private readonly HashSet<string> _resumed = [];
     private readonly HashSet<(string Store, Guid Message)> _cancelRequested = [];
+    private readonly List<Action> _measures = [];
     private string? _store;
     private bool _orderMissed;
     private bool _enlisted;
@@ -127,6 +131,15 @@ internal sealed class QueueCommitted(QueueHints hints, ISqlSession session, ISql
         _orderMissed = true;
     }
 
+    /// <summary>Records metrics once the session's transaction committed, or now when there is none.</summary>
+    public void Measured(Action record) {
+        if (session.CurrentTransaction is null) record();
+        else {
+            Enlist();
+            _measures.Add(record);
+        }
+    }
+
     /// <inheritdoc />
     public void Join(DbTransaction transaction) {
         Forget();
@@ -144,6 +157,7 @@ internal sealed class QueueCommitted(QueueHints hints, ISqlSession session, ISql
             foreach (var queue in _resumed) hints.Resumed(_store!, queue);
             foreach (var (store, message) in _cancelRequested) hints.CancelRequested(store, message);
             foreach (var (store, queue, role) in _sent) hints.Committed(store, queue, role);
+            foreach (var record in _measures) record();
         }
 
         Forget();
@@ -166,6 +180,7 @@ internal sealed class QueueCommitted(QueueHints hints, ISqlSession session, ISql
         _sent.Clear();
         _resumed.Clear();
         _cancelRequested.Clear();
+        _measures.Clear();
         _orderMissed = false;
     }
 }

@@ -42,6 +42,26 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
             (await host.CountBusinessRowsAsync("single"), await host.CountBusinessRowsAsync("batch"), await host.CountBusinessRowsAsync("undone")));
     }
 
+    [Theory]
+    [InlineData(StoreHost.Sql)]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    public async Task Spec0142_FR015_FR022_AReportOfAConsumerOutside_CommitsWithWhatTheOperationWrote(StoreHost kind) {
+        await using var host = await fixture.CreateHostAsync(kind);
+        var id = (await SendAsync(host, new LabelMessage("p", 1))).Id;
+        await using (var scope = host.CreateScope())
+            Assert.Equal(id, Assert.Single(await scope.Get<IOutsideConsumer<LabelMessage>>().TakeAsync("p", ct: Ct)).Id);
+
+        foreach (var commits in new[] { false, true }) {
+            await using var scope = host.CreateScope();
+            await using var report = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+            await scope.WriteBusinessRowAsync("printed", Ct);
+            Assert.True((await scope.Get<IOutsideConsumer<LabelMessage>>().CompleteAsync(id, "p", Ct)).IsSuccess);
+            if (commits) await report.CommitAsync(Ct);
+        }
+
+        Assert.Equal((1, 0), (await host.CountBusinessRowsAsync("printed"), await CountAsync(host)));
+    }
+
     [Fact]
     public async Task Spec0126_FR018_TheMessagesOfAKey_RunInOrder_AndADeadOneHoldsThem_UntilItIsRetriedOrCancelled() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);

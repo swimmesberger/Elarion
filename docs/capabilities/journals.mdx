@@ -36,7 +36,7 @@ with the module's others.
 
 | | [Queue](/docs/capabilities/queues) | Journal |
 | --- | --- | --- |
-| Who gets a message or an entry | its one handler | every consumer |
+| Who gets a message or an entry | its one handler, or one [consumer outside the application](/docs/capabilities/queues#a-consumer-outside-the-application) | every consumer |
 | What is left when it is done | nothing | the entry, for `KeepDays` |
 | Read it again | no | yes, a consumer can go back to the beginning |
 | Work on it side by side | any number of nodes and calls | up to 16 calls per consumer, one per slice of the keys |
