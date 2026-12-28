@@ -29,6 +29,10 @@ Run from anywhere: python3 tools/check_repo.py [ROOT]
      than the values AMBIENT lists, and each of those is directly preceded by a comment that starts with
      `// Ambient state (ADR-0247):` and names its reason. The source text is read with its comments and string
      literals blanked, so prose that names AsyncLocal is not ambient state.
+ 12. No project under src/ opens its internals to another package (ADR-0305): a grant of InternalsVisibleTo, in a
+     project, a props or targets file or in C#, names Elarion.Tests or Elarion.Benchmarks, or is one of the pairs
+     INTERNALS lists. That list only becomes shorter: a pair whose grant is gone is a finding too.
+ 13. Every package of src/, NuGet and npm, has a row on the package page (docs/reference/packages.mdx).
 
 Dependency, build-output, worktree, scratch and raw folders (SKIP below) are never entered.
 
@@ -60,6 +64,33 @@ AMBIENT = {
 }
 AMBIENT_MARK = "// Ambient state (ADR-0247):"
 AMBIENT_STATE = re.compile(r"\b(?:AsyncLocal|ThreadLocal)\s*<|\[\s*(?:(?:global::)?System\.)?ThreadStatic(?:Attribute)?\s*[\](,]")
+
+# Who may use the internals of a package: its tests and its benchmarks (ADR-0305).
+INTERNALS_FRIENDS = ("Elarion.Tests", "Elarion.Benchmarks")
+# The packages that still open their internals to other packages: owner -> friends. Remove a pair with its grant; never
+# add one: what another package needs is public, moves to the package that needs it, or is shared source.
+INTERNALS: dict[str, tuple[str, ...]] = {
+    "Elarion": ("Elarion.Devices", "Elarion.DurableObjects", "Elarion.Grpc", "Elarion.Jobs", "Elarion.Messaging.InMemory", "Elarion.Testing.Sql", "Elarion.Workflows"),
+    "Elarion.Abstractions": ("Elarion", "Elarion.Connections"),
+    "Elarion.Agents": ("Elarion.Agents.Copilot", "Elarion.Agents.PostgreSql"),
+    "Elarion.AppPasswords": ("Elarion.AppPasswords.AspNetCore",),
+    "Elarion.AspNetCore": ("Elarion.AspNetCore.WebUi",),
+    "Elarion.ClientCommands": ("Elarion.Devices",),
+    "Elarion.Connections.Tcp": ("Elarion.Connections.Simulation",),
+    "Elarion.Devices": ("Elarion.Devices.AspNetCore", "Elarion.Devices.Updates"),
+    "Elarion.Migrations": ("Elarion.Sql.PostgreSql", "Elarion.Sql.Sqlite"),
+    "Elarion.Schema": ("Elarion.JsonRpc",),
+    "Elarion.Settings": ("Elarion.Settings.Configuration",),
+    "Elarion.Settings.Sql": ("Elarion.Settings.PostgreSql",),
+    "Elarion.Sql": ("Elarion.EntityFrameworkCore.UnitOfWork", "Elarion.Identity.PostgreSql", "Elarion.Sql.PostgreSql"),
+    "Elarion.Sql.Tenancy": ("Elarion.Sql.PostgreSql", "Elarion.Sql.Sqlite"),
+    "Elarion.Testing.Sql": ("Elarion.Testing.AspNetCore",),
+    "Elarion.WebDav": ("Elarion.CalDav", "Elarion.CardDav"),
+    "Elarion.WebPush": ("Elarion.WebPush.Sql",),
+}
+INTERNALS_GRANT = re.compile(r"""<InternalsVisibleTo\s[^>]*?\bInclude\s*=\s*["']([^"']*)["']""")
+INTERNALS_ATTRIBUTE = re.compile(r"\bInternalsVisibleTo(?:Attribute)?\s*\(")
+PACKAGE_PAGE = "docs/reference/packages.mdx"
 
 
 def frontmatter(path: Path) -> tuple[dict[str, object], str]:
@@ -131,6 +162,21 @@ def code_only(text: str) -> str:
         blank(min(end, n))
         i = min(end, n)
     return "".join(out)
+
+
+def project_friends(text: str) -> list[str]:
+    """The assemblies an MSBuild file opens its project's internals to."""
+    items = INTERNALS_GRANT.findall(re.sub(r"<!--.*?-->", "", text, flags=re.S))
+    return [name.strip() for item in items for name in item.split(";") if name.strip()]
+
+
+def cs_friends(text: str) -> list[str]:
+    """The assemblies a C# file opens its assembly's internals to; blanking keeps the offsets of the source."""
+    friends = []
+    for grant in INTERNALS_ATTRIBUTE.finditer(code_only(text)):
+        literal = re.match(r'\s*"([^"]*)"', text[grant.end():])
+        friends.append(literal[1] if literal else "an assembly whose name is not written out")
+    return friends
 
 
 def globs(value: object) -> set[str]:
@@ -410,6 +456,47 @@ class Checker:
                     self.fail(source, f"line {number}: the ambient state {field} is not directly preceded by a comment that "
                                       f"starts with `{AMBIENT_MARK}` and names its reason (ADR-0247)")
 
+    def internals(self) -> None:
+        granted: set[tuple[str, str]] = set()
+        for pattern in ("*.csproj", "*.props", "*.targets", "*.cs"):
+            for source in walk(self.root / "src", pattern):
+                text = source.read_text(encoding="utf-8")
+                if "InternalsVisibleTo" not in text:
+                    continue
+                folder = source.relative_to(self.root / "src").parts[0]
+                for friend in cs_friends(text) if pattern == "*.cs" else project_friends(text):
+                    # The public key of a strong-named friend is not part of its name.
+                    name = friend.partition(",")[0].strip()
+                    if name in INTERNALS_FRIENDS:
+                        continue
+                    granted.add((folder, name))
+                    if name not in INTERNALS.get(folder, ()):
+                        self.fail(source, f"opens the internals of {folder} to {name}, which ADR-0305 does not allow: make public "
+                                          "what the other package needs, move the code to the package that needs it, or compile "
+                                          "it into both from src/Shared")
+        for owner, friends in INTERNALS.items():
+            for friend in friends:
+                if (owner, friend) not in granted:
+                    self.findings.append(f"tools/check_repo.py: INTERNALS lists {owner} -> {friend}, and no project of src/ grants "
+                                         "it any more; remove the pair, so that it cannot come back (ADR-0305)")
+
+    def packages(self) -> None:
+        names = {}
+        for folder in sorted(p for p in (self.root / "src").glob("*") if p.is_dir()):
+            project = folder / f"{folder.name}.csproj"
+            if project.exists() and not re.search(r"<IsPackable>\s*false\s*</IsPackable>", project.read_text(encoding="utf-8")):
+                names[folder.name] = project
+            manifest = folder / "package.json"
+            if manifest.exists():
+                fields = json.loads(manifest.read_text(encoding="utf-8"))
+                if not fields.get("private"):
+                    names[fields["name"]] = manifest
+        page = self.root / PACKAGE_PAGE
+        rows = set(re.findall(r"^\|\s*`([^`]+)`\s*\|", page.read_text(encoding="utf-8"), re.M)) if page.exists() else set()
+        for name, source in names.items():
+            if name not in rows:
+                self.fail(source, f"{name} has no row on the package page ({PACKAGE_PAGE}), which names every package and who adds it")
+
     def inside(self, path: Path) -> bool:
         return path.resolve().is_relative_to(self.root.resolve())
 
@@ -450,7 +537,7 @@ class Checker:
 
     def run(self) -> list[str]:
         for step in (self.routers, self.mirrors, self.skills, self.mcp, self.bundle, self.site, self.decisions, self.specs,
-                     self.workspace, self.ambient):
+                     self.workspace, self.ambient, self.internals, self.packages):
             step()
         return self.findings
 
