@@ -147,7 +147,7 @@ Where a scenario has several nodes, their host is set up for them, unless it say
 - **FR-009**: A request over HTTP with `Cache-Control: no-cache` or `max-age=0` MUST get an answer that contains every change committed before the request arrived.
   Where the hint follows the commit (FR-023), it MUST contain every change of a command that was answered before the request arrived.
 - **FR-010**: Such a request MUST be answered from the cache when the cached result fulfils FR-009, so that many of them do not run the handler many times.
-- **FR-011**: The generated client MUST send `Cache-Control: no-cache` with every query for 5 seconds after a command of the page was answered, after a client event and after the
+- **FR-011**: The generated client MUST ask as FR-009 says with every query for 5 seconds after a command of the page was answered, after a client event and after the
   events client connected, whichever of the page's generated clients sent the command or received the event. It MUST NOT cause a CORS preflight that the request did not need before.
 
 ### When a node cannot hear

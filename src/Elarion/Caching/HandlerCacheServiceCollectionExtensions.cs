@@ -1,5 +1,6 @@
 using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Coordination;
+using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Serialization;
 using Elarion.Caching;
 using Microsoft.Extensions.Configuration;
@@ -34,6 +35,9 @@ public static class HandlerCacheServiceCollectionExtensions {
             sp.GetRequiredService<IOptions<HandlerCacheOptions>>().Value,
             sp.GetService<TimeProvider>() ?? TimeProvider.System,
             sp.GetService<ILogger<HandlerCacheStore>>() ?? NullLogger<HandlerCacheStore>.Instance));
+        services.TryAddScoped<ScopedCacheFreshness>();
+        services.TryAddScoped<ICacheFreshness>(static sp => sp.GetRequiredService<ScopedCacheFreshness>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IDispatchScopeInitializer, CacheFreshnessScopeInitializer>());
         services.TryAddScoped<IHandlerCache, HandlerCache>();
         return services;
     }

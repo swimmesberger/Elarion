@@ -30,7 +30,8 @@ internal sealed class HandlerCache(
     IServiceProvider services,
     IElarionJsonSerialization json,
     INodeHints nodes,
-    ICommitHints hints) : IHandlerCache {
+    ICommitHints hints,
+    ICacheFreshness freshness) : IHandlerCache {
     private const string GlobalScope = "global";
     private const string SystemTenantSegment = "tenant:system";
 
@@ -57,6 +58,11 @@ internal sealed class HandlerCache(
 
             // Reads its own changes, which nobody else may see and which may still be rolled back.
             if (IsInUnitOfWork()) return await BypassAsync("bypass-in-transaction").ConfigureAwait(false);
+
+            // Before the look at what is kept, and only then: what is computed from here on has every change anyway. A node that
+            // does not listen yet has nothing it could answer from.
+            if (freshness.MustBeCurrent && store.IsHearing && !await nodes.CatchUpAsync(ct).ConfigureAwait(false))
+                return await BypassAsync("bypass-not-hearing").ConfigureAwait(false);
 
             // A policy's own tags count as cached too, so that one that no registration names is still evicted with the commit.
             cachedTags.Saw(policy.Tags);

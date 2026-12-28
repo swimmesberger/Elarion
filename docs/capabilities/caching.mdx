@@ -252,6 +252,23 @@ from that:
   When the node stops exactly between the two, the other nodes answer the old result until `DurationSeconds` have
   passed.
 
+### Ask for a current answer
+
+Until a node hears of a commit on another one, some milliseconds pass, and in them it still answers the old result. A
+request that cannot live with that sends `Cache-Control: no-cache` or `max-age=0`. The node then finds out first
+whether it has heard of every commit so far, and answers from its cache when the result still holds. All who ask at the
+same time share one round trip to the database, so nobody gets around the cache this way. A host of one node asks the
+database nothing.
+
+Most applications do not have to think about it:
+
+- **The [generated client](/docs/capabilities/transports/typescript-client#the-wire)** asks for five seconds after a
+  command, after a client event and after its events stream has connected. A client you wrote yourself sends the header
+  in the same places.
+- **Work that is no request** always gets a current answer: a job, an event consumer, a workflow, an actor, and the
+  tool call of an [agent](/docs/capabilities/agents) in the application.
+- **A call over MCP, gRPC or a connection** cannot ask, and takes what the node has.
+
 ## Tenant isolation
 
 A cache hit never runs the handler, so it never runs the
@@ -315,6 +332,9 @@ Every host that is composed with `builder.AddElarion(…)` has the cache; a host
 - `InvalidateWithCommitAsync` is called **inside the command's transaction**, before it commits. A cache that evicts right
   there evicts too early: a query that runs before the commit stores the old state again. Hand the eviction to
   [`ICommitHints`](/docs/capabilities/node-hints) and evict when the hint arrives.
+- `ICacheFreshness.MustBeCurrent`, a scoped service, says whether the caller [asks for a current
+  answer](#ask-for-a-current-answer). Await `INodeHints.CatchUpAsync` before you look, and run the handler when it
+  answers `false`.
 
 ## How it composes
 

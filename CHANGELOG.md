@@ -2046,6 +2046,10 @@ minor releases may include breaking changes.
   What else is different: a rollback and a preview evict nothing, an `[Idempotent]` command's replayed answer neither. A handler that read before the commit and ends after it no longer puts the old
   value back. Inside a transaction a cached query runs its handler. A node takes at most 64 MB for its results (`Elarion:Caching:MemoryLimitMegabytes`), and a result above 1 MB is not kept. Results do not
   survive a restart. While nodes of the old and the new version run side by side, they do not evict each other's results. `ElarionCapability.Caching` is gone. See [Caching](https://elarion.wimmesberger.dev/docs/capabilities/caching).
+- **A request with `Cache-Control: no-cache` or `max-age=0` gets an answer that has every change so far** (`Elarion`, `Elarion.AspNetCore`, `@swimmesberger/elarion-client-generator`, spec 0150),
+  also from a node that has not heard of the last commit yet, and still from the cache when the result holds. The generated client asks for five seconds after a command, a client event and a
+  reconnect: **generate it again**, and let a `fetch` of your own pass the whole `init` on. Jobs, event consumers and an agent's tool calls always get a current answer. An `IHandlerCache` of
+  your own reads the new `ICacheFreshness`. See [Ask for a current answer](https://elarion.wimmesberger.dev/docs/capabilities/caching#ask-for-a-current-answer).
 - **Client events reach every node without a package of their own** (`Elarion.ClientEvents`, ADR-0300, spec 0150) **[BREAKING]**. With `Elarion:SeveralNodes` an
   event goes to all nodes over the channel they share, and always after the evictions of the commits before it, so the page it tells does not read an old cached
   result. On one node it is delivered in the process, of any size. Publishing no longer waits for the database. **What to do:**

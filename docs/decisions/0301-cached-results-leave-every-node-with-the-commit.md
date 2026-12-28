@@ -58,7 +58,7 @@ The last two were found by reading the code. The spec has a test for each.
 
 5. **Inside an open unit of work the cache is neither read nor filled**, nor while an EF Core context of the scope has changes it has not saved, which its queries would see.
 
-6. **A request can demand that nothing is older than itself.** That is what `Cache-Control: no-cache` says in HTTP: check before you answer from the store. The node
+6. **A request can demand that nothing is older than itself.** That is what `Cache-Control: no-cache`, or `max-age=0`, says in HTTP: check before you answer from the store. The node
    catches up (ADR-0300) and may then answer from memory. The generated client sends it for five seconds after an answered command and after a client
    event. This closes the gap that order alone leaves: the re-query can land on a node that is a few milliseconds behind the one that sent the event.
    Work that is no request, such as a job or the consumer of an event, always demands it: nobody would ask again.

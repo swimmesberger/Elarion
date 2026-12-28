@@ -2,8 +2,10 @@ using System.Diagnostics;
 using System.Text.Json.Serialization;
 using AwesomeAssertions;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Coordination;
+using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Serialization;
@@ -200,6 +202,39 @@ public abstract partial class CachedAnswersTests : IAsyncLifetime {
         }
     }
 
+    // Whoever sent the command asks another node at once: before the hint is there, when the node is slow or the network is.
+    [Fact]
+    public async Task Spec0150_FR009_ARequestForACurrentAnswer_HasTheChangeOfACommandThatWasAnsweredBefore() {
+        for (var round = 1; round <= 100; round++) {
+            var name = $"round {round}";
+            await There.QueryAsync(Id);
+            (await Here.SendAsync(new RenameCacheNote.Command(Id, name))).IsSuccess.Should().BeTrue();
+
+            (await There.QueryCurrentAsync(Id)).Should().Be(name);
+        }
+    }
+
+    [Fact]
+    public async Task Spec0150_FR010_ManyWhoAskForACurrentAnswer_AreAnsweredFromTheCache() {
+        var reads = There.Probe.Reads;
+
+        (await Task.WhenAll(Enumerable.Range(0, 200).Select(_ => Task.Run(() => There.QueryCurrentAsync(Id), Ct))))
+            .Should().OnlyContain(static name => name == "old");
+
+        There.Probe.Reads.Should().Be(reads);
+    }
+
+    [Fact]
+    public async Task Spec0150_FR032_WorkThatIsNoRequest_GetsACurrentAnswer_WithoutAskingForIt() {
+        for (var round = 1; round <= 100; round++) {
+            var name = $"round {round}";
+            await There.QueryAsync(Id);
+            (await Here.SendAsync(new RenameCacheNote.Command(Id, name))).IsSuccess.Should().BeTrue();
+
+            (await There.QueryAsWorkAsync(Id)).Should().Be(name);
+        }
+    }
+
     internal sealed record CacheNoteChanged : IClientEvent {
         public required string Id { get; init; }
     }
@@ -241,13 +276,28 @@ public abstract partial class CachedAnswersTests : IAsyncLifetime {
             return (await SendAsync<GetCacheNote.Query, string>(new GetCacheNote.Query(id))).Value;
         }
 
+        /// <summary>As a request that asks for a current answer does.</summary>
+        public async Task<string?> QueryCurrentAsync(string id) {
+            var asked = new DispatchScopeContext();
+            asked.Set(CacheFreshness.Current);
+            return (await SendAsync<GetCacheNote.Query, string>(new GetCacheNote.Query(id), asked: asked)).Value;
+        }
+
+        /// <summary>As a job, a consumer or an actor does: in a scope that no transport opened.</summary>
+        public async Task<string?> QueryAsWorkAsync(string id) {
+            await using var scope = _services.CreateAsyncScope();
+            return (await scope.ServiceProvider.GetRequiredService<IHandler<GetCacheNote.Query, Result<string>>>()
+                .HandleAsync(new GetCacheNote.Query(id), Ct)).Value;
+        }
+
         public Task<Result<string>> SendAsync<TRequest>(TRequest request) where TRequest : notnull {
             return SendAsync<TRequest, string>(request);
         }
 
-        public async Task<Result<TResponse>> SendAsync<TRequest, TResponse>(TRequest request, string? idempotencyKey = null)
+        public async Task<Result<TResponse>> SendAsync<TRequest, TResponse>(TRequest request, string? idempotencyKey = null,
+            DispatchScopeContext? asked = null)
             where TRequest : notnull {
-            await using var scope = _services.CreateAsyncScope();
+            await using var scope = _services.CreateDispatchScope(asked);
             if (idempotencyKey is not null) scope.ServiceProvider.GetRequiredService<IIdempotencyKeySeed>().Seed(idempotencyKey);
             return await scope.ServiceProvider.GetRequiredService<IHandler<TRequest, Result<TResponse>>>().HandleAsync(request, Ct);
         }

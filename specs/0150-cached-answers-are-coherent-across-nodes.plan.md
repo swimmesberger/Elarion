@@ -19,7 +19,8 @@ Spikes of 2026-12-28 against HybridCache 11.0.0, Npgsql 10.0.3 and PostgreSQL 18
 - The bug and the race are real. A computation that overlaps the eviction is stored and served, on one node, and a caller who comes after the eviction joins it.
 - A map with a slot per key, cleared by a `NOTIFY` in the transaction, answered nothing old in 1,500 rounds with an event right behind the commit.
 - `LISTEN` for a new channel on the live connection loses nothing.
-- `fetch` with `cache: 'reload'` sends `Cache-Control: no-cache` and `Pragma: no-cache` by itself, for `POST` too (measured with Node's `fetch`). To be checked in a browser in slice 4: that it causes no preflight.
+- `fetch` with `cache: 'no-cache'` sends `Cache-Control: max-age=0` by itself, for `POST` and `QUERY` too. Measured in Chromium against another origin: a `GET` gets no preflight, and the preflight of the others asks for the same headers as
+  without it. A `Cache-Control` header set by hand does cause one. `cache: 'reload'` behaves the same with `no-cache`, but the runtime of Cloudflare Workers takes only `no-store` and `no-cache`.
 
 Two mistakes cost time and are easy to make again in the listening loop, which waits for a notification and must be interrupted to run a statement:
 
@@ -144,9 +145,9 @@ It stands inside the stages that own a unit of work. When one is open, it calls 
 
 ### The generated client
 
-The time until which queries ask for a current answer is one value of the page, under `Symbol.for('elarion.currentUntil')` on `globalThis`. A page has several generated clients, one per packaged module, and the events client imports none of them, so a value in
+The time until which queries ask for a current answer is one value of the page, under `Symbol.for('elarion.currentAnswersUntil')` on `globalThis`. A page has several generated clients, one per packaged module, and the events client imports none of them, so a value in
 one generated file would miss the others. On a server that renders pages the value is shared by requests, which costs some a shared round trip and nothing else. A command's answer sets it to five seconds from now, and the events client does for each event and for
-`elarion.connected`, before it calls the handlers. While it lasts, a query's `fetch` gets `cache: 'reload'`. A `GET` of the HTTP client gets the same, which also passes the browser's own cache.
+`elarion.connected`, before it calls the handlers. While it lasts, a query's `fetch` gets `cache: 'no-cache'`. A `GET` of the HTTP client gets the same, which also passes the browser's own cache.
 
 ## What the build changed
 
@@ -163,6 +164,9 @@ one generated file would miss the others. On a server that renders pages the val
 - **`ISqlSessionParticipant.PendingChanges` is a text**, the name of the context, because a sibling plan (0152) reports it in a message. `IUnitOfWork.HasPendingChanges` and `ISqlSession` say whether there is one.
 - **A node listens for client events from its first subscriber on**, as the cache does from its first cached query. A worker reads none, and holds no connection for them. `ClientEventSubscriberRegistry` is the listener, so
   `IClientEventLocalDelivery` is gone and not internal.
+- **The generated client asks with the cache mode `no-cache`**, so with `max-age=0`, and not with `reload`: see "What was tried first". A command that failed counts as well, because one that timed out may have changed something.
+- **`CacheFreshness` is what a transport puts into its `DispatchScopeContext`**, and the scope of a dispatched call without one takes what the node has. So gRPC, MCP and connections needed no change, and a scope that no transport opened wants a current
+  answer without anybody saying so. The tool call of an agent says so itself: it is dispatched, but it is work of the host.
 - **SC-001 is measured with the third slice**, on every host the scenarios of the cache run on: 1,000 rounds between two nodes on PostgreSQL, 50 on the others.
 
 ## Slices

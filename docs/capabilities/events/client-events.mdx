@@ -327,6 +327,9 @@ events.invoicing.invoiceChanged.subscribe(
 events.$client.onConnected(() => queryClient.invalidateQueries({ queryKey: ['invoices'] }))
 ```
 
+What these handlers query is current, on whichever node it lands: the generated clients ask for a
+[current answer](/docs/capabilities/caching#ask-for-a-current-answer) for five seconds after an event.
+
 The client reads the stream with `fetch`, not the browser's `EventSource`, so it can send headers. A stream that
 ends, fails or is refused (a 401 or a login page after the session expired, a 502 while the server restarts) is
 reopened after a backoff: 1 s, doubling up to 30 s, reset by every `elarion.connected`; `reconnectDelay` changes it. A

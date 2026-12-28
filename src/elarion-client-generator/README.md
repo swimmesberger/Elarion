@@ -72,6 +72,10 @@ under, exported as `rpcPrefix`), else `/rpc`. Set `url` for a reverse proxy that
 - A command is sent with `POST`. A query (an operation the schema marks `readOnly`) is sent with `QUERY` (RFC 10008),
   at the same URL with the same body; `queryMethod: 'POST'` sends queries with `POST` instead, for a deployment where
   something between browser and host refuses the method.
+- For five seconds after a command, a client event or a (re)connect of the events client, a query asks for a
+  [current answer](https://elarion.wimmesberger.dev/docs/capabilities/caching#ask-for-a-current-answer): it is sent with `fetch`'s cache mode `no-cache`,
+  and the browser adds `Cache-Control: max-age=0` without a preflight. All generated clients of a page share the
+  moment. A `fetch` of your own passes the whole `init` on.
 - The body is the params DTO as JSON (`{}` when there are none), with `Content-Type: application/json` and
   `Accept: application/json, application/problem+json`. An idempotent operation's key travels in the
   `Idempotency-Key` header.

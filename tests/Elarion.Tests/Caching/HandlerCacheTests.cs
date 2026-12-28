@@ -3,6 +3,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Coordination;
+using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Caching;
 using Elarion.Tests.Coordination;
@@ -148,6 +149,35 @@ public sealed class HandlerCacheTests {
 
         (await caller).Should().Be("old");
         (await node.GetAsync(1, static _ => ValueTask.FromResult("new"))).Should().Be("new");
+    }
+
+    [Fact]
+    public async Task Spec0150_FR009_ARequestForACurrentAnswer_WaitsForACommitThatIsUnderWay() {
+        await using var node = new CacheNode();
+        await node.GetAsync(1, static _ => ValueTask.FromResult("old"));
+        var commit = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tags = HandlerCacheEviction.Write(["global:tag:notes"]).Single();
+        _ = node.Services.GetRequiredService<INodeHints>().SendAsync(HandlerCacheEviction.Channel, tags, commit.Task);
+
+        var current = node.GetCurrentAsync(1, static _ => ValueTask.FromResult("new"));
+        (await node.GetAsync(1, NotCalled)).Should().Be("old");
+        current.IsCompleted.Should().BeFalse();
+        commit.SetResult(true);
+
+        (await current).Should().Be("new");
+    }
+
+    [Fact]
+    public async Task Spec0150_FR009_WhenTheNodeCannotFindOut_TheHandlerRuns_AndTheKeptResultStays() {
+        await using var node = new CacheNode();
+        await node.GetAsync(1, static _ => ValueTask.FromResult("old"));
+        var never = new TaskCompletionSource<bool>();
+        _ = node.Services.GetRequiredService<INodeHints>().SendAsync(HandlerCacheEviction.Channel, "{}", never.Task);
+
+        (await node.GetCurrentAsync(1, static _ => ValueTask.FromResult("new"))).Should().Be("new");
+
+        (await node.GetAsync(1, NotCalled)).Should().Be("old");
+        never.SetResult(false);
     }
 
     [Fact]
@@ -379,9 +409,16 @@ public sealed class HandlerCacheTests {
             return GetAsync(Notes, id, handler, ct);
         }
 
+        /// <summary>As a request that asks for a current answer does.</summary>
+        public Task<string> GetCurrentAsync(int id, Func<CancellationToken, ValueTask<string>> handler) {
+            var asked = new DispatchScopeContext();
+            asked.Set(CacheFreshness.Current);
+            return GetAsync(Notes, id, handler, asked: asked);
+        }
+
         public async Task<T> GetAsync<T>(IHandlerCachePolicy<int, T> policy, int id, Func<CancellationToken, ValueTask<T>> handler,
-            CancellationToken? ct = null) {
-            await using var scope = _services.CreateAsyncScope();
+            CancellationToken? ct = null, DispatchScopeContext? asked = null) {
+            await using var scope = _services.CreateDispatchScope(asked);
             return await scope.ServiceProvider.GetRequiredService<IHandlerCache>().GetOrCreateAsync(policy, id, handler, ct ?? Ct);
         }
 

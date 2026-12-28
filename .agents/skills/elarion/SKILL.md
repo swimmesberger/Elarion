@@ -628,7 +628,8 @@ the Vite dev server and proxy the operations to the host.
   writes, on every node, exactly when its transaction commits; a rollback and a preview evict nothing. `[Writes("other")]` names what a command
   changes beyond its own resource. Inside a transaction a cached query runs its handler, so a command sees its own changes. The results are JSON in
   the node's memory (64 MB, `Elarion:Caching:MemoryLimitMegabytes`), so the response type belongs in a JSON context, and there is no second level: do
-  not add Redis or `HybridCache` for it. A row changed past the operations shows after `DurationSeconds`. See
+  not add Redis or `HybridCache` for it. A row changed past the operations shows after `DurationSeconds`. On several nodes the generated client asks for
+  a current answer after a command and an event by itself; a client written by hand sends `Cache-Control: no-cache` with those queries. See
   [Caching](https://elarion.wimmesberger.dev/docs/capabilities/caching).
 - **C# 15.** Unions (`union Pet(Cat, Dog)`), `closed` classes, `[with(...), ..]`
   collection arguments, extension indexers, and labeled `break`/`continue` are newer than most training data;
