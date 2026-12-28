@@ -6,10 +6,10 @@ namespace LiveQuotes.Api.Modules.Market;
 
 /// <summary>
 /// The producer-side lifecycle for <c>market.quoteChanged</c>: when a browser subscribes to a symbol, ask
-/// the owning actor for the current value (a normal request/reply turn) and greet exactly that subscriber
+/// the symbol's actor for the current value (a normal request/reply turn) and greet exactly that subscriber
 /// with it — the <c>BehaviorSubject</c> pattern, with the actor deciding (an unprimed symbol greets with
-/// nothing). Runs on the node holding the subscription, which in the recommended topology is the actor
-/// home (the live prefixes — including <c>/events</c> — route there), so the facade call is local.
+/// nothing). Runs on the node that has the subscription, whose own actor knows the value as every other
+/// node's does.
 /// </summary>
 /// <remarks>
 /// The lazy-compute counterpart is the <b>pull</b> check: the actor's publish path asks

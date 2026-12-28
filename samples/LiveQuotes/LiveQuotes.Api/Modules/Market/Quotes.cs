@@ -4,8 +4,10 @@ namespace LiveQuotes.Api.Modules.Market;
 
 /// <summary>One update from the (simulated) upstream feed. The feed's sequence number travels with the
 /// price: the actor's mailbox serializes <em>processing</em>, the sequence number preserves the feed's
-/// own <em>order</em> when ticks for one symbol can arrive over more than one channel.</summary>
-public sealed record QuoteTick(long Seq, decimal Price, DateTimeOffset At);
+/// own <em>order</em> when ticks for one symbol can arrive over more than one channel. So does the day's
+/// <paramref name="Open"/>ing price: a node that took the first tick it saw for it would show another change than
+/// a node that started earlier.</summary>
+public sealed record QuoteTick(long Seq, decimal Price, decimal Open, DateTimeOffset At);
 
 /// <summary>The current state of one symbol — what queries return.</summary>
 public sealed record Quote(string Symbol, decimal Price, decimal ChangePercent, long Seq, DateTimeOffset At);
@@ -21,7 +23,7 @@ public sealed record Quote(string Symbol, decimal Price, decimal ChangePercent, 
 /// actor's publish path checks <c>IClientEventInterest</c> so unwatched symbols cost nothing on the wire.
 /// This is the ephemeral client-event tier: the payload carries the value itself; a missed event is
 /// superseded by the next one (at-most-once by design), and the <c>Seq</c> the client guards on resolves
-/// any greeting-vs-live-push interleaving.
+/// any greeting-vs-live-push interleaving. Every node publishes it for its own subscribers, so it stays in the process.
 /// </summary>
 [ClientEvent(Topic)]
 [AllowAnyResource]

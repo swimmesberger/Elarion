@@ -319,8 +319,11 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   (re-activation = a new hub). A position names its hub: one of another node or from before a restart is answered as for a new
   reader. Serve it with `app.MapElarionStream<T>(route, (ctx, after) => …)` — SSE with `id:` = position,
   `Last-Event-ID`/`?after=` resume. Client events stay the default push tier;
-  a stream needs a single live producer per key (route it to the actor home). Facts that are written anyway need no actor:
-  read them from a journal.
+  a hub ends at its process, so ask whether each node can read the source of the values. Yes: each node reads it and serves its
+  own browsers. No (one licence, one serial line): the holder of a role lease reads it and appends what each key did in 250 ms as
+  one journal entry, which every node streams
+  (<https://elarion.wimmesberger.dev/docs/capabilities/events/streams#live-values-on-every-node>). Facts that are written
+  anyway need no actor: read them from a journal.
 - **Data-rate shaping (ADR-0055)** — don't hand-roll batching/throttling between "samples arrive" and
   "database/UI consume": `Elarion.Buffering` (in `Elarion` core, BCL-only, no DI) ships
   `WriteBehindBuffer<T>` (`Add(item)`; flushes batches via your async delegate — naturally

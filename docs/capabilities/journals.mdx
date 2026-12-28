@@ -201,8 +201,9 @@ function follow(id) {
   consumers serves streams too.
 
 Use it for facts a person follows: the course of an order, a log, a feed. Prices and progress that change many times a second
-do not belong in a table; they are a [`StreamHub`](/docs/capabilities/events/streams) or a
-[client event](/docs/capabilities/events/client-events).
+do not belong in a table one by one; they are a [`StreamHub`](/docs/capabilities/events/streams) or a
+[client event](/docs/capabilities/events/client-events). When one node reads them for all, it
+[appends them in batches](/docs/capabilities/events/streams#live-values-on-every-node).
 
 A stream ends with the [sign-in of its caller](/docs/capabilities/open-sign-ins).
 
