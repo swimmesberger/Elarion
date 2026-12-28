@@ -819,6 +819,10 @@ the Vite dev server and proxy the operations to the host.
   it archives the children first, itself, with `db.ArchiveWhereAsync<OrderLine>($"order_id = {id}", stamp, ct)`.
   Queries of the live table need no predicate; a list of deleted rows queries `OrderArchived.Table`. A job with a
   `[Schedule]` calls `OrderArchived.PurgeExpiredAsync(db, now)`. A migration that changes `orders` changes `orders_archive` too.
+- **Add tenancy only when one instance serves several tenants.** Most applications run an instance per tenant: each
+  deployment has its own database, the code knows no tenant, and nothing of the next rule applies. Ask before you add a
+  tenant column, `AddElarionTenantScoping()` or `UsePostgreSqlTenantStores`
+  ([both models](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy)).
 - **On the SQL tier, keep rows per tenant with `[SqlTenantScoped]`, never with a `WHERE tenant_id` copied into each
   query.** Mark the record (`tenant_id`, or `[SqlTenantScoped(Column = "workspace")]`), leave the tenant property unset
   on insert, and let the generated statements scope, stamp and refuse; a statement without a tenant throws, so work

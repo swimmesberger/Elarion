@@ -1048,9 +1048,15 @@ when a property is marked `[SqlKey]`, its key statements, at build time and with
 The SQL tier's counterpart of an EF Core entity.
 _Avoid_: row record, entity (the EF tier's term), row DTO, model
 
+**Instance per tenant**:
+The usual model of tenancy: every tenant has a deployment of its own, with its process, configuration and database, and the
+application knows no tenant. It uses no tenancy feature, and everything in it is "in no tenant". An application built for a
+**store per tenant** can run this way as well, with its one tenant configured (ADR-0160).
+_Avoid_: single-tenant mode, dedicated tenant
+
 **Store per tenant**:
-The level of tenancy the SQL tier makes easy: each tenant's data in a store of its own, a database on PostgreSQL or a
-file on SQLite, inside one instance, with one schema and no tenant column (ADR-0160). The same application runs as an
+The level of tenancy the SQL tier makes easy for one instance that serves several tenants: each tenant's data in a store
+of its own, a database on PostgreSQL or a file on SQLite, with one schema and no tenant column (ADR-0160). The same application runs as an
 **instance per tenant** (one tenant configured, the configured database its store) by configuration only; **rows per
 tenant** keeps them in shared tables.
 _Avoid_: database per tenant (for the level, which is a file on SQLite), silo, shard, tenant database

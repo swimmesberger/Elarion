@@ -3,17 +3,20 @@ title: A store per tenant
 description: On the SQL tier each tenant's data lives in a database or a file of its own, inside one instance — a tenant catalog, provisioning that resumes, the migration plan on every store, a session that has no database without a tenant, the loop across tenants, the framework's background work in every store, and suspend, export and erase.
 ---
 
-The recommended way to separate tenants on the [SQL tier](/docs/capabilities/sql-mapping): every tenant's data in a
-store of its own, a **database** on PostgreSQL and a **file** on SQLite, inside one instance of the application. The
-application keeps one schema with no tenant column and writes its handlers as for a single tenant; the framework keeps
-the list of tenants, makes their stores, migrates them, routes each request to its tenant's store and refuses a
-statement that has no tenant.
+The recommended way for **one instance to serve several tenants** on the [SQL tier](/docs/capabilities/sql-mapping):
+every tenant's data in a store of its own, a **database** on PostgreSQL and a **file** on SQLite. The application
+keeps one schema with no tenant column and writes its handlers as for a single tenant; the framework keeps the list of
+tenants, makes their stores, migrates them, routes each request to its tenant's store and refuses a statement that has
+no tenant.
 
 | Level | What is separate | What the application writes |
 |---|---|---|
-| An instance per tenant | process, configuration and database | a single-tenant application, deployed once per tenant |
+| An instance per tenant, the usual model | process, configuration and database | a single-tenant application, deployed once per tenant, without any tenancy feature |
 | **A store per tenant** | a database or a file, inside one instance | the same single-tenant application |
 | Rows per tenant | rows in shared tables | a tenant column in every table; the EF tier's [filter](/docs/capabilities/multi-tenancy) |
+
+If you deploy the application once per tenant and nothing else is planned, you do not need this page: name the database
+with `UsePostgreSql` and leave tenants out ([which model](/docs/capabilities/multi-tenancy)).
 
 The first two share the code and the schema: an application written for a store per tenant runs as an instance per
 tenant by setting one option, and back. Moving to or from shared tables is a migration of every table.
@@ -275,7 +278,9 @@ node that made it knows at once.
 
 ## An instance per tenant
 
-Set one option, and the same application runs for one tenant on one database:
+An application that is only ever deployed once per tenant uses `UsePostgreSql` and has no tenant at all. This section is
+for an application built for a store per tenant that some tenants get as an instance of their own. Set one option, and the
+same application runs for one tenant on one database:
 
 ```csharp
 builder.AddElarion(elarion => elarion.UsePostgreSqlTenantStores(connectionString, options => options.Tenant = "acme"));
