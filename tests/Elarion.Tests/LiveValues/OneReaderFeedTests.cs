@@ -55,6 +55,9 @@ public sealed class OneReaderFeedTests(FeedFixture fixture) : IClassFixture<Feed
             foreach (var page in pages.Where(page => page.Symbol == symbol && !page.StoodAt(holder))) Assert.Equal(values, page.Seen);
         }
 
+        // Another reader of the source is nothing a page notices: those that stay on a living node never connected again.
+        Assert.All(pages.Where(page => page.MovesAfter is null && !page.StoodAt(holder)), static page => Assert.Equal(1, page.Connections));
+
         Assert.NotSame(holder, next);
     }
 
@@ -89,7 +92,7 @@ public sealed class FeedFixture : PostgreSqlStoreFixture {
 /// <summary>One process of the application, which a test can kill.</summary>
 internal sealed class FeedNode(StoreTestHost host) : IAsyncDisposable {
     public const string Role = "market-feed";
-    public static readonly string[] Symbols = ["ELN", "ACME", "INIT"];
+    public static readonly string[] Symbols = ["ELN", "ACME", "INIT", "UMBR", "WAYN"];
     private static readonly TimeSpan Slot = TimeSpan.FromMilliseconds(50);
     private readonly CancellationTokenSource _alive = new();
     private readonly CancellationTokenSource _feeds = new();
@@ -182,6 +185,9 @@ internal sealed class Page(string symbol, FeedNode[] nodes) {
     /// <summary>After how many entries it goes to the next node; never when not set. A time would keep a slow machine from any entry.</summary>
     public int? MovesAfter { get; init; }
 
+    /// <summary>How often it asked a node for the values.</summary>
+    public int Connections { get; private set; }
+
     /// <summary>Whether it only knows the node.</summary>
     public bool StoodAt(FeedNode node) {
         return nodes is [var only] && only == node;
@@ -198,6 +204,7 @@ internal sealed class Page(string symbol, FeedNode[] nodes) {
 
             using var connection = CancellationTokenSource.CreateLinkedTokenSource(closed, node.Alive);
             try {
+                Connections++;
                 await using var scope = node.Host.Services.CreateAsyncScope();
                 var entries = await scope.ServiceProvider.GetRequiredService<IJournalReader<QuoteTicks>>()
                     .ReadAsync(new JournalReadOptions { Key = symbol, After = after, Start = JournalStart.Beginning }, connection.Token);
