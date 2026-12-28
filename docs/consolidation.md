@@ -29,6 +29,12 @@ All three targets are designed for PostgreSQL. What SQLite lacks is no argument 
 
 ## 1. One persistence tier, with EF Core as an adapter
 
+> Taken up since: [ADR-0303](decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) (accepted) decides the list, with
+> [spec 0152](../specs/0152-ef-core-is-an-adapter.md) and its [plan](../specs/0152-ef-core-is-an-adapter.plan.md). It goes further than 1.4 in
+> four points: Identity leaves EF Core, because the session has its stores since
+> [ADR-0288](decisions/0288-identity-has-stores-on-the-sql-session.md); change capture is removed; the slim Designer files, which
+> 1.4 does not name, are removed; and the bulk verbs are no longer extended. The text below is the proposal of 2026-12-17.
+
 ### 1.1 What is already one
 
 The hard part is done. Both tiers share the unit of work
