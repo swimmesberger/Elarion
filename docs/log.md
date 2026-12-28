@@ -4,9 +4,6 @@
 
 * **Update**: [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) says why the nodes of a journal take turns on SQLite as those of a queue do
 * **Update**: [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) says why whatever a queue's worker writes on SQLite renews its lease, and why a node starts nothing while another worker misses its renewals: the renewal alone came too late beside handlers that write one after the other
-
-## 2026-12-28
-
 * **Creation**: the published page [Open connections end with the sign-in](capabilities/open-sign-ins.mdx), with links from connections, streams, client events, devices and app passwords. [Spec 0141](../specs/0141-open-connections-end-with-the-sign-in.md), its plan and [ADR-0290](decisions/0290-what-is-open-is-asked-again-whether-its-sign-in-holds.md) say what building it showed: app passwords send their notice at once, and an entry of the list has a token instead of a callback
 
 ## 2026-12-27
