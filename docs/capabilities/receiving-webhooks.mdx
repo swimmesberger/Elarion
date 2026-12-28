@@ -54,6 +54,9 @@ wherever the host has its other secrets.
 The URLs ask for no sign-in, also in a host whose other endpoints all do: the signature says who calls. A proxy in front of the host that signs
 people in has to let `/webhooks` through.
 
+A package can bring a receiver too. `Elarion.Mail` has one for [the webhooks of Resend](/docs/capabilities/mail#resend-tells-you), named `resend`,
+when the host asks for it.
+
 The host does not start when a receiver has no secret or no handler, or when the package is missing. A URL that takes everything, or loses what it
 takes, would otherwise go unnoticed.
 

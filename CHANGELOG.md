@@ -13,7 +13,9 @@ minor releases may include breaking changes.
   transaction, and the package sends it once: over Resend, over a relay that takes Resend's request shape, or through an `IMailTransport`
   of the host's own. It tries again while the service is away, lets all mails of an account wait when its key is refused, and follows
   each mail until it is known what became of it. A mail that did not arrive publishes `MailUndelivered`; one that may have been sent is
-  `Uncertain` and is never sent again. `Confidential` stores a link or a code encrypted and deletes it once the mail was sent.
+  `Uncertain` and is never sent again. With `Elarion:Mail:Receipts` set to `Webhook` and `Elarion.WebhookReceivers.AspNetCore`, Resend tells
+  what became of a mail at `POST /webhooks/resend`, and a mail that its recipient marked as spam publishes `MailComplained`.
+  `Confidential` stores a link or a code encrypted and deletes it once the mail was sent.
   `MailSendOptions.OnceKey` makes a command repeatable. A host composed with `AddElarion` on PostgreSQL or SQLite has it by referencing the
   package and setting `Elarion:Mail:Service`, `ApiKey` and `From`; without a service it captures its mails in Development and does not
   start anywhere else. The module `Mail` has the operations `mail.list`, `mail.get`, `mail.sendAgain`, `mail.settle` and `mail.cancel`, which

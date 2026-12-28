@@ -36,9 +36,17 @@ public sealed record MailTestAnswer {
     /// <summary>The code of the failure.</summary>
     public string? Code { get; }
 
+    /// <summary>Whether the recipient marked the mail as spam.</summary>
+    public bool IsComplaint { get; private init; }
+
     /// <summary>The recipient's mail server sends the mail back.</summary>
     public static MailTestAnswer Bounced(string code = "bounced") {
         return new MailTestAnswer(MailState.Bounced, code);
+    }
+
+    /// <summary>The mail arrives, and the recipient marks it as spam.</summary>
+    public static MailTestAnswer Complained() {
+        return new MailTestAnswer(MailState.Delivered, null) { IsComplaint = true };
     }
 
     /// <summary>The service refuses the mail.</summary>

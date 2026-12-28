@@ -91,6 +91,8 @@ internal sealed partial record MailRow {
 internal sealed partial record MailStateRow {
     public required Guid Id { get; init; }
 
+    public string? TenantId { get; init; }
+
     public required MailState State { get; init; }
 
     public required DateTimeOffset CreatedAt { get; init; }

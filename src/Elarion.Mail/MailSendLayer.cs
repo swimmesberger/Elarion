@@ -92,7 +92,8 @@ internal static class MailSendLayer {
         call.Account = account;
         var started = time.GetTimestamp();
         var result = await transport.SendAsync(account!, sent, ct).ConfigureAwait(false);
-        return Answered(call, account!, transport, result, isOver, time.GetElapsedTime(started), services.GetRequiredService<MailRestLog>());
+        call.IsTold = account!.Receipts == MailReceipts.Webhook && ResendReceiver.IsIn(services);
+        return Answered(call, account, transport, result, isOver, time.GetElapsedTime(started), services.GetRequiredService<MailRestLog>());
     }
 
     // The table of plan 0158: what an answer means for the message, the account and the mail.
@@ -102,10 +103,12 @@ internal static class MailSendLayer {
         switch (result.Outcome) {
             case MailSendOutcome.Taken:
                 rests.Works(account);
+                // Of an account that is not from the configuration, or since a change without a restart.
+                if (account.Receipts == MailReceipts.Webhook && !call.IsTold) rests.HasNoReceiver(account);
                 var receipt = result.Receipt!;
                 call.End = new MailEnd(receipt.State is { } state and not MailState.Waiting ? state : MailState.Accepted, receipt.FailureCode,
                     receipt.FailureMessage, receipt,
-                    !receipt.IsFinal && receipt.ServiceMailId is not null && account.Receipts == MailReceipts.Poll);
+                    !receipt.IsFinal && receipt.ServiceMailId is not null && account.Receipts != MailReceipts.None);
                 return null;
 
             case MailSendOutcome.Refused:
@@ -191,7 +194,7 @@ internal static class MailSendLayer {
 
         await records.EndWaitAsync(end.Id, learned, ct).ConfigureAwait(false);
         if (learned.IsFollowed)
-            await services.GetRequiredService<IQueueStore>().EnqueueAsync(MailFollowLayer.MessageOf(end.Id, call!.Account!, records.Now), ct)
+            await services.GetRequiredService<IQueueStore>().EnqueueAsync(MailFollowLayer.MessageOf(end.Id, call!.Account!, call.IsTold, records.Now), ct)
                 .ConfigureAwait(false);
     }
 }

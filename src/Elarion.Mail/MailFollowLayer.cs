@@ -7,7 +7,8 @@ namespace Elarion.Mail;
 
 /// <summary>
 /// The consumer of <c>mail.follow</c>: asks the service what became of a mail it took, until that is final (FR-029, FR-030). It never
-/// fails: a receipt that cannot be read is asked for again, and after eight days the record says why nobody knows more.
+/// fails: a receipt that cannot be read is asked for again, and after eight days the record says why nobody knows more. For a mail that
+/// Resend's webhooks tell of it runs once, after the eight days, and asks nobody.
 /// </summary>
 internal static class MailFollowLayer {
     /// <summary>The name of the messages.</summary>
@@ -38,10 +39,11 @@ internal static class MailFollowLayer {
             : ValueTask.CompletedTask
     };
 
-    public static StoredMessage MessageOf(Guid mailId, MailAccount account, DateTimeOffset now) {
+    public static StoredMessage MessageOf(Guid mailId, MailAccount account, bool isTold, DateTimeOffset now) {
         // An id of its own: that of the mail belongs to mail.send.
         return new StoredMessage {
-            Id = Guid.CreateVersion7(), Name = Name, Body = mailId.ToString("D"), DueAt = now + First, Key = MailAccounts.ReceiptKey(account)
+            Id = Guid.CreateVersion7(), Name = Name, Body = mailId.ToString("D"), DueAt = now + (isTold ? Longest : First),
+            Key = MailAccounts.ReceiptKey(account)
         };
     }
 
@@ -53,9 +55,12 @@ internal static class MailFollowLayer {
         var now = records.Now;
         var until = acceptedAt + Longest;
         call.Problem = mail.FollowProblem;
-        if (now >= until) return null;
-
         var account = await services.GetRequiredService<IMailAccounts>().GetAsync(ct).ConfigureAwait(false);
+        if (now >= until) {
+            if (account?.Receipts == MailReceipts.Webhook) call.Problem ??= "No webhook of Resend said what became of the mail.";
+            return null;
+        }
+
         if (account is null || MailRules.Problem(account) is not null || !mail.IsAt(account))
             call.Problem = $"The mail account at {mail.Service} ({mail.ServiceAccount}) has the mail, and the host has no such account now.";
         else {

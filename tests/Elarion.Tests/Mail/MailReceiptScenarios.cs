@@ -151,6 +151,41 @@ public abstract class MailReceiptScenarios {
         Assert.Null(Assert.Single(await test.FilesAsync(id)).Content);
     }
 
+    [Fact]
+    public async Task Spec0158_FR031_AnAccountWithWebhooks_InAHostThatTakesNone_IsAskedInstead_AndTheLogSaysIt() {
+        await using var test = await StartAsync(new MailTestSetup { Services = static services => services.AddScoped<IMailAccounts, AccountWithWebhooks>() });
+        var id = await test.SendAsync();
+        await test.SendAsync(MailTestHost.Invoice("18"));
+        await test.RunAsync();
+        test.Service.Status[IdOf(test, "Invoice 17")] = "bounced";
+        await test.PassAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(MailState.Bounced, await test.StateAsync(id));
+        // Once, and not for each mail.
+        Assert.Contains("Receipts to Webhook", Assert.Single(test.Warnings, static line => line.Contains("takes none from Resend")));
+    }
+
+    [Fact]
+    public async Task Spec0158_FR035_APollThatSeesAComplaint_NotesIt_AndTellsNobody() {
+        await using var test = await StartAsync();
+        var id = await test.SendAsync();
+        await test.RunAsync();
+        test.Service.Status[test.Service.Taken.Keys.Single()] = "complained";
+        await test.PassAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal((MailState.Delivered, test.Now), (await test.StateAsync(id), (await test.RowAsync(id))!.ComplainedAt));
+        // An application that waited for the event would miss nearly all of them: a poll ends with the delivery.
+        Assert.Empty(test.Complaints);
+    }
+
+    private sealed class AccountWithWebhooks : IMailAccounts {
+        public ValueTask<MailAccount?> GetAsync(CancellationToken ct = default) {
+            return new ValueTask<MailAccount?>(new MailAccount {
+                Service = MailService.Resend, Name = "acme", ApiKey = MailServiceStandIn.ApiKey, From = "a@acme.example", Receipts = MailReceipts.Webhook
+            });
+        }
+    }
+
     private static string IdOf(MailTestHost test, string subject) {
         return test.Service.Taken.Single(taken => taken.Value.Text("subject") == subject).Key;
     }

@@ -88,11 +88,12 @@ which finds no `IWebhookReceivers`.
 
 ## Mail as the first user
 
-`Elarion.Mail` registers the descriptor `resend` by hand when `Receipts` is `Webhook`, since it depends on a setting. The handler reads
-`type`, `data.email_id` and the reason of a bounce, and calls the rule of plan 0158 that moves the state. An `email_id` that no mail has can
-be one whose receipt is not stored yet. A mail is in doubt from before the call until its answer is stored, so the handler asks whether any
-mail is: if so it answers `RetryAfter` one minute, otherwise a success. That ends after 23 hours at the latest, and needs no API key that
-may read receipts.
+`Elarion.Mail` registers the descriptor `resend` by hand when `Receipts` is `Webhook`, since it depends on a setting. `EnqueueAsync` reads
+`type`, `data.email_id` and the reason of a bounce, and stores these alone, since the body has the recipient. The handler calls the rule of
+plan 0158 that moves the state. An `email_id` that no mail has can be one whose receipt is not stored yet. A mail is in doubt from before
+the call until its answer is stored, so the handler asks whether any mail is since before the webhook arrived: if so it answers `RetryAfter`
+one minute, otherwise a success. That ends after 23 hours at the latest, and needs no API key that may read receipts. Plan 0158 has the
+details.
 
 ## Tests
 

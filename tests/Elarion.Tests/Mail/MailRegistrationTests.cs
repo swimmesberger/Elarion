@@ -1,10 +1,13 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Mail;
+using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Webhooks;
 using Elarion.Hosting;
 using Elarion.Mail;
 using Elarion.Mail.Operations;
 using Elarion.Queues;
+using Elarion.Webhooks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -93,9 +96,97 @@ public sealed class MailRegistrationTests {
     [InlineData("Elarion:Mail:Service' must be Resend, Relay or Capture", "Service", "Own", "ApiKey", "test_key")]
     [InlineData("Elarion:Mail:BaseAddress' must be", "Service", "Relay", "BaseAddress", "relay.example")]
     [InlineData("Elarion:Mail:KeepDays' must be", "Service", "Capture", "KeepDays", "0")]
+    [InlineData("Elarion:Mail:Receipts' must be Poll, Webhook or None", "Service", "Capture", "Receipts", "Push")]
     public async Task FR012_ToFR014_AnUnusableAccount_IsRefusedAtTheStart(string says, string first, string value, string second, string other) {
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(Environments.Production, (first, value), (second, other)));
         Assert.Contains(says, refused.Message);
+    }
+
+    [Fact]
+    public async Task FR031_AHostThatReceivesNoWebhooks_DoesNotStartWithThem() {
+        (string, string)[] resend = [("Service", "Resend"), ("ApiKey", "test_key"), ("From", "a@acme.example"), ("Receipts", "Webhook")];
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(Environments.Production, resend));
+        Assert.Contains("this host receives no webhooks", refused.Message);
+        Assert.Contains("Elarion.WebhookReceivers.AspNetCore", refused.Message);
+
+        // Also where the accounts are the host's own and not known at the start.
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddScoped<IMailAccounts>(static _ => throw new InvalidOperationException("Nobody asks before the first mail."));
+        services.AddElarionMail(configure: static options => options.Receipts = MailReceipts.Webhook);
+        await using var own = services.BuildServiceProvider();
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => StartAsync(own));
+    }
+
+    [Fact]
+    public async Task FR031_WebhooksSetWhereTheRegistrationDoesNotSeeIt_AreRefused() {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionMail(configure: static options => {
+            options.Service = MailService.Resend;
+            options.ApiKey = "test_key";
+            options.From = "a@acme.example";
+        });
+        services.Configure<MailOptions>(static options => options.Receipts = MailReceipts.Webhook);
+        await using var provider = services.BuildServiceProvider();
+        Assert.Contains("where the registration does not see it", (await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(provider))).Message);
+    }
+
+    [Theory]
+    [InlineData("Relay", "Webhook", true)]
+    [InlineData("Resend", "Webhook", true)]
+    [InlineData("Resend", "webhook", true)]
+    [InlineData("Resend", "Poll", false)]
+    [InlineData("Resend", null, false)]
+    [InlineData("Capture", "Webhook", false)]
+    [InlineData(null, "Webhook", true)]
+    public void FR031_TheReceiver_IsThereWithWebhooks_AndOnlyThen(string? service, string? receipts, bool has) {
+        var services = new ServiceCollection();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+            ["Elarion:Mail:Service"] = service, ["Elarion:Mail:Receipts"] = receipts
+        }).Build();
+        services.AddElarionMail(configuration);
+        services.AddElarionMail(configuration);
+        Assert.Equal(has ? 1 : 0, services.Count(static descriptor => descriptor.ServiceType == typeof(WebhookReceiverDescriptor)));
+        Assert.Equal(has ? 1 : 0, services.Count(static descriptor => descriptor.ImplementationInstance is QueueHandlerDescriptor { Name: "webhooks.resend" }));
+    }
+
+    [Fact]
+    public async Task FR028_OnlyResendSendsWebhooks_AndACapturingHostNeedsNoSettingChanged() {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(new ServiceCollection().AddLogging()
+            .AddSingleton<IWebhookReceivers>(new Receivers())
+            .AddElarionMail(configure: static options => {
+                options.Service = MailService.Relay;
+                options.BaseAddress = new Uri("https://relay.example");
+                options.ApiKey = "test_key";
+                options.Receipts = MailReceipts.Webhook;
+            }).BuildServiceProvider()));
+        Assert.Contains("only Resend sends such webhooks", refused.Message);
+
+        // A test or a developer sets the service alone, and the rest is that of production.
+        var provider = await StartAsync(Environments.Production, ("Service", "Capture"), ("Receipts", "Webhook"));
+        Assert.Equal(MailReceipts.None, (await AccountAsync(provider))!.Receipts);
+    }
+
+    [Theory]
+    [InlineData(ElarionDatabaseKind.PostgreSql, "no IWebhookReceivers is registered")]
+    [InlineData(ElarionDatabaseKind.Sqlite, "it does not run on SQLite")]
+    public void FR031_AComposedHost_SaysWhichPackageIsMissing(ElarionDatabaseKind kind, string says) {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Production });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Elarion:Mail:Receipts"] = "Webhook" });
+        builder.Services.AddLogging();
+        ElarionComposition.Compose(builder, elarion => elarion.UseDatabase(new ElarionDatabase { Kind = kind, ConnectionString = "Data Source=unused" }),
+            MailPackageDefaults.Register, static (services, validate) =>
+                services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = false }));
+        var refused = Assert.Throws<InvalidOperationException>(builder.Build).Message;
+        Assert.Contains(says, refused);
+        Assert.Contains("Elarion.WebhookReceivers.AspNetCore", refused);
+        Assert.Contains("resend", refused);
+    }
+
+    private sealed class Receivers : IWebhookReceivers {
+        public string Path => "/webhooks";
+        public IReadOnlyList<WebhookReceiverDescriptor> All => [];
     }
 
     [Fact]

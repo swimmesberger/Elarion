@@ -51,12 +51,13 @@ internal sealed class ReceiverTestHost(WebApplication app, HttpClient client, st
     };
 
     public static async Task<ReceiverTestHost> StartAsync(ReceiverFixture fixture, Action<IServiceCollection>? configure = null,
-        Dictionary<string, string?>? settings = null, ReceiverTestHost? peerOf = null, bool usesKestrel = false, bool runsWorker = false) {
+        Dictionary<string, string?>? settings = null, ReceiverTestHost? peerOf = null, bool usesKestrel = false, bool runsWorker = false,
+        FakeTimeProvider? clock = null, bool hasModule = true) {
         var connectionString = peerOf?.ConnectionString ?? await fixture.CreateDatabaseAsync(Ct);
         var app = Build(services => {
             services.AddElarionPostgreSql(connectionString);
             configure?.Invoke(services);
-        }, settings, usesKestrel, runsWorker, peerOf?.Clock);
+        }, settings, usesKestrel, runsWorker, peerOf?.Clock ?? clock, hasModule);
         if (peerOf is null) await app.Services.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
         return await StartAsync(app, connectionString);
     }

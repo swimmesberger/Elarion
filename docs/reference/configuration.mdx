@@ -110,7 +110,7 @@ the next mail, without a restart.
 | `Elarion:Mail:Account` | a digest of the key | The name of the account. Set it before the key is replaced while mails wait. |
 | `Elarion:Mail:From` | none | The sender, `Acme <billing@acme.example>`. Resend needs it; a relay has its own. |
 | `Elarion:Mail:ReplyTo` | none | Where an answer goes, unless the mail says it. |
-| `Elarion:Mail:Receipts` | `Poll` | How the application learns what became of a mail; `None` for a key that may only send. |
+| `Elarion:Mail:Receipts` | `Poll` | How the application learns what became of a mail: `Poll` asks for it, `Webhook` takes the [webhooks of Resend](/docs/capabilities/mail#resend-tells-you) and needs a restart, `None` is for a key that may only send. |
 | `Elarion:Mail:KeepDays` | `30` | How many days a mail is kept after it was enqueued. |
 
 The mails wait in the queues `mail.send` and `mail.follow`, whose worker is [configured above](#queues). See

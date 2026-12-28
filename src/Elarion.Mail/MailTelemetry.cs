@@ -62,7 +62,14 @@ internal sealed class MailRestLog(TimeProvider time, ILogger<MailRestLog> logger
         if (IsNew(account.ToString(), nameof(MayNotRead)))
             logger.LogWarning(
                 "The API key of the mail account {Account} may send mails and not read their receipts, so nobody learns what became of them: "
-                + "{Reason} Use a key that may read, or set Elarion:Mail:Receipts to None.", account.ToString(), said);
+                + "{Reason} Use a key that may read, or set Elarion:Mail:Receipts to Webhook or None.", account.ToString(), said);
+    }
+
+    public void HasNoReceiver(MailAccount account) {
+        if (IsNew(account.ToString(), nameof(HasNoReceiver)))
+            logger.LogWarning(
+                "The mail account {Account} learns from webhooks what became of its mails, and this host takes none from Resend, so it asks for the "
+                + "receipts instead. Set Elarion:Mail:Receipts to Webhook and start the host again.", account.ToString());
     }
 
     /// <summary>The account works again, so its next rest is news.</summary>

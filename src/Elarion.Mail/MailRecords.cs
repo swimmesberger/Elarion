@@ -127,35 +127,69 @@ internal sealed class MailRecords(
         if (end.State is MailState.Cancelled or MailState.Delivered || (end.State is MailState.Sent or MailState.Accepted && !end.IsFollowed))
             await DropFilesAsync(id, ct).ConfigureAwait(false);
         await ToldAsync(row, ct).ConfigureAwait(false);
+        if (end.Receipt is { Complained: true }) await NoteComplaintAsync(id, true, ct).ConfigureAwait(false);
     }
 
     /// <summary>What a receipt says of a mail the service has. The state only moves forward, so old news changes nothing.</summary>
     public async Task ApplyReceiptAsync(Guid id, MailReceipt receipt, CancellationToken ct) {
-        var before = await session.QueryFirstOrDefaultAsync<MailStateRow>($"{MailStateRow.Select} WHERE id = {id}", ct).ConfigureAwait(false);
-        if (before is null) return;
+        // Two webhooks of a mail can be handled at once. The one that comes second looks again: its state may still be the later one, and
+        // each round is a step forward of the other, so there are few.
+        while (receipt.State is { } state) {
+            var before = await session.QueryFirstOrDefaultAsync<MailStateRow>($"{MailStateRow.Select} WHERE id = {id}", ct).ConfigureAwait(false);
+            if (before is null) return;
+            if (!MayBecome(before.State, state)) return;
 
-        var now = Now;
-        if (receipt.State is { } state && MayBecome(before.State, state)) {
             var row = await session.QueryFirstOrDefaultAsync<MailStateRow>(
                     $"""
                      UPDATE {MailRow.Table}
-                     SET state = {state}, ended_at = {(IsEnd(state) ? now : (DateTimeOffset?)null)}, failure_code = {receipt.FailureCode},
+                     SET state = {state}, ended_at = {(IsEnd(state) ? Now : (DateTimeOffset?)null)}, failure_code = {receipt.FailureCode},
                          failure_message = {receipt.FailureMessage}
                      WHERE id = {id} AND state = {before.State}
                      RETURNING {StateColumns}
                      """, ct)
                 .ConfigureAwait(false);
-            if (row is not null) {
-                // An uncertain mail was told of already; what it becomes is for whoever asks.
-                if (before.State == MailState.Uncertain) notice.AfterCommit(session, () => MailTelemetry.RecordEnded(state));
-                else await ToldAsync(row, ct).ConfigureAwait(false);
-                if (state == MailState.Delivered || (state == MailState.Sent && receipt.IsFinal)) await DropFilesAsync(id, ct).ConfigureAwait(false);
-            }
-        }
+            if (row is null) continue;
 
-        if (receipt.Complained)
-            await session.ExecuteAsync($"UPDATE {MailRow.Table} SET complained_at = {now} WHERE id = {id} AND complained_at IS NULL", ct)
-                .ConfigureAwait(false);
+            // An uncertain mail was told of already; what it becomes is for whoever asks.
+            if (before.State == MailState.Uncertain) notice.AfterCommit(session, () => MailTelemetry.RecordEnded(state));
+            else await ToldAsync(row, ct).ConfigureAwait(false);
+            if (state == MailState.Delivered || (state == MailState.Sent && receipt.IsFinal)) await DropFilesAsync(id, ct).ConfigureAwait(false);
+            return;
+        }
+    }
+
+    /// <summary>The recipient marked the mail as spam (FR-035). The first time counts, and <paramref name="tells"/> publishes it.</summary>
+    public async Task NoteComplaintAsync(Guid id, bool tells, CancellationToken ct) {
+        var row = await session.QueryFirstOrDefaultAsync<MailStateRow>(
+                $"""
+                 UPDATE {MailRow.Table} SET complained_at = {Now} WHERE id = {id} AND complained_at IS NULL
+                 RETURNING {StateColumns}
+                 """, ct)
+            .ConfigureAwait(false);
+        if (row is null || !tells) return;
+
+        notice.AfterCommit(session, () => logger.LogWarning("The recipient of the mail {MailId} marked it as spam.", id));
+        if (services.GetService<IIntegrationEventBus>() is { } bus)
+            await bus.PublishAsync(new MailComplained { MailId = row.Id, OnceKey = row.OnceKey }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The mails that have an id at a service, of the caller's tenant only when it is in one.</summary>
+    public Task<List<MailStateRow>> FindAtServiceAsync(MailService service, string serviceMailId, CancellationToken ct) {
+        return session.QueryAsync<MailStateRow>(
+            $"""
+             {MailStateRow.Select}
+             WHERE service_mail_id = {serviceMailId} AND service = {service}{TenantLabel.Matches(TenantLabel.Read(services))} ORDER BY id
+             """, ct);
+    }
+
+    /// <summary>Whether a service may have a mail whose id there is not known, from a call that began before <paramref name="before"/>.</summary>
+    public async Task<bool> IsAnyInDoubtAsync(MailService service, DateTimeOffset before, CancellationToken ct) {
+        return await session.QueryFirstOrDefaultAsync<MailStateRow>(
+                $"""
+                 {MailStateRow.Select}
+                 WHERE in_doubt_since <= {before} AND service = {service}{TenantLabel.Matches(TenantLabel.Read(services))} LIMIT 1
+                 """, ct)
+            .ConfigureAwait(false) is not null;
     }
 
     /// <summary>Notes why the last receipt could not be read, or that it was.</summary>

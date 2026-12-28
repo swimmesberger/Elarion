@@ -56,6 +56,12 @@ public enum MailReceipts {
     /// <summary>It asks for the receipt until that is final, for eight days at most.</summary>
     Poll,
 
+    /// <summary>
+    /// Resend tells it, by webhooks to the receiver <c>resend</c>, which the host has when <c>Elarion:Mail:Receipts</c> says so while it
+    /// starts. The only way to learn of a complaint and of a bounce that comes after the delivery.
+    /// </summary>
+    Webhook,
+
     /// <summary>It does not. For a key that may only send; a mail then stays <c>Accepted</c>.</summary>
     None
 }

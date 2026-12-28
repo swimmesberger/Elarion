@@ -73,6 +73,8 @@ internal static class MailRules {
             && (!address.IsAbsoluteUri || (address.Scheme != Uri.UriSchemeHttps && address.Scheme != Uri.UriSchemeHttp)
                 || address.Query.Length > 0 || address.Fragment.Length > 0 || address.UserInfo.Length > 0))
             return $"The address of the mail account {account.Name} must be an http or https URL without a user name and a query.";
+        if (account.Receipts == MailReceipts.Webhook && account.Service != MailService.Resend)
+            return $"The mail account {account} has its receipts set to Webhook, and only Resend sends such webhooks. Set them to Poll or None.";
         if (account.Service == MailService.Resend && account.From is null) return $"The mail account {account} has no sender.";
         if (account.From is { } from && !IsSender(from))
             return $"The sender of the mail account {account} must be an address, or a name with an address: Acme <billing@acme.example>.";

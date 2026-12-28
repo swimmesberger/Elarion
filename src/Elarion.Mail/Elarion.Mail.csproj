@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Mail for Elarion (spec 0158, ADR-0311): a module enqueues a mail with IMailer in its own transaction, and the package sends it through Resend or through a relay that speaks Resend's request shape, once, with the same key and the same bytes in every attempt, follows the receipt, and says what became of it. A mail nobody can know about is Uncertain and is not sent again. A record beside a message of Elarion.Queues, on the PostgreSQL or SQLite database the application already runs, with a migration stream of its own; Development captures the mails, and a transport of the application's own, for example over SMTP, is one interface.</Description>
+    <Description>Mail for Elarion (spec 0158, ADR-0311): a module enqueues a mail with IMailer in its own transaction, and the package sends it through Resend or through a relay that speaks Resend's request shape, once, with the same key and the same bytes in every attempt, follows the receipt by asking or by the webhooks of Resend, and says what became of it. A mail nobody can know about is Uncertain and is not sent again. A record beside a message of Elarion.Queues, on the PostgreSQL or SQLite database the application already runs, with a migration stream of its own; Development captures the mails, and a transport of the application's own, for example over SMTP, is one interface.</Description>
     <PackageTags>elarion;mail;email;resend;queue;transactional;postgresql;sqlite;dotnet</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>

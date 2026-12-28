@@ -83,7 +83,8 @@ each mail into its log, so a developer can follow the link in it. **Any other ho
 does one whose account is not complete.
 
 The API key belongs into the secrets of the host. With Resend, a key that may only send cannot read what became of a
-mail: use one with full access, or set `Receipts` to `None`, and every mail stays `Accepted`.
+mail: use one with full access, let Resend [tell you](#resend-tells-you), or set `Receipts` to `None`, and every mail stays
+`Accepted`.
 
 ## What a mail is
 
@@ -151,8 +152,50 @@ The event goes to every module, so look for your own mail and answer a success w
 [bus](/docs/capabilities/events/backends) of the host delivers it.
 
 <Callout>
-  A poll ends with `Delivered`. It sees neither a bounce that comes a day later nor a person who marks the mail as spam.
+  Asking ends with `Delivered`. It sees neither a bounce that comes a day later nor a person who marks the mail as spam. If
+  you need either, let Resend tell you.
 </Callout>
+
+### Resend tells you
+
+Instead of asking, the application can take Resend's webhooks. It learns of each change within seconds, also of a late bounce
+and of a complaint, and the API key needs no right to read. Three steps:
+
+1. Reference `Elarion.WebhookReceivers.AspNetCore`. It needs PostgreSQL and a host that Resend can reach.
+2. Add a webhook at Resend with the URL `https://your.host/webhooks/resend` and all events that start with `email.`. Resend
+   shows its secret, `whsec_…`.
+3. Set both:
+
+```json
+{ "Elarion": {
+  "Mail": { "Receipts": "Webhook" },
+  "WebhookReceivers": { "resend": { "Secrets": [ "whsec_…" ] } }
+} }
+```
+
+A host that has the first setting and takes no webhooks does not start. You write no receiver and no handler: `Elarion.Mail`
+declares `resend`, and [Receiving webhooks](/docs/capabilities/receiving-webhooks) says how it is checked. The states and the
+events are the same as before, and there is one more:
+
+```csharp
+[ConsumeEvent]
+public sealed class EndNewsletter(Subscriptions subscriptions) : IHandler<MailComplained> {
+    public async ValueTask<Result> HandleAsync(MailComplained e, CancellationToken ct) {
+        await subscriptions.EndForMailAsync(e.MailId, ct);
+        return Result.Success();
+    }
+}
+```
+
+`MailComplained` is published once per mail, when the recipient marked it as spam. The mail stays `Delivered`. Send that
+person no more of the same kind: mail services close accounts with many complaints. Without webhooks the event never comes.
+
+- **The application may be away.** Resend repeats a webhook for about a day, and the package takes each once. One that was
+  missed for longer can be sent again in Resend's dashboard. After eight days without final news, the mail keeps its last
+  state, and `mail.get` says that nobody told more.
+- **Another application with the same Resend account** gets the webhooks of all mails. News of a mail that is not yours is ignored.
+- **`mail.sendAgain` still asks Resend** whether the mail went out in the meantime, so with a key that may only send it is
+  refused with `mail.receipt_unknown`.
 
 ## When the service has trouble
 
@@ -268,7 +311,7 @@ await browser.OpenAsync(mail.Links.Single());
 ```
 
 `host.Mail.AnswerNext(MailTestAnswer.Bounced())` says what the service answers next, so a test can see what the
-application does with a mail that did not arrive. `Refused(code)` and `NoAnswer()` are the others.
+application does with a mail that did not arrive. `Refused(code)`, `Complained()` and `NoAnswer()` are the others.
 
 ## One instance for several tenants
 
@@ -292,6 +335,10 @@ services.AddScoped<IMailAccounts, TenantMailAccounts>();
 It is asked at the enqueue and again before each call, and its accounts need a name that stays. A tenant without an account
 gets `mail.no_account`. An account that is away delays no other. With a
 [store per tenant](/docs/capabilities/tenant-stores) the mails are in the store of their tenant.
+
+Accounts whose `Receipts` are `Webhook` need the setting `Elarion:Mail:Receipts` as well, for it gives the host the URL. When each
+tenant has an account of its own at Resend, each has its own secret and URL, `/webhooks/resend/{account}`: an
+[`IWebhookSources`](/docs/capabilities/receiving-webhooks#several-accounts-at-one-sender) answers the secret and the tenant.
 
 ## Another way to send
 
@@ -353,10 +400,10 @@ have gone out sends it twice. A host with a transport of its own needs no `Servi
 | `ApiKey` | none | The key of the service. |
 | `Account` | a digest of the key | The name of the account; set it before you replace the key. |
 | `From`, `ReplyTo` | none | The sender, `Acme <billing@acme.example>`, and where an answer goes. |
-| `Receipts` | `Poll` | `None` when the key may only send. |
+| `Receipts` | `Poll` | `Poll` asks the service, `Webhook` lets [Resend tell](#resend-tells-you), `None` is for a key that may only send. |
 | `KeepDays` | `30` | How long a mail is kept after it was enqueued. |
 
-A changed value applies to the next mail, without a restart. The mails wait in the queue `mail.send` and their receipts in
+A changed value applies to the next mail, without a restart. Only `Webhook` needs one, for the host then has one more URL. The mails wait in the queue `mail.send` and their receipts in
 `mail.follow`; at least one node has to run [the worker of the queues](/docs/reference/configuration#queues). Why it is
 built this way is in
 [ADR-0311](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0311-a-mail-is-a-record-and-a-message-and-its-id-is-the-key.md).

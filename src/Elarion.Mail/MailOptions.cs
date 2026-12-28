@@ -49,7 +49,7 @@ public sealed class MailOptions {
 
     /// <summary>
     /// How the application learns what became of a mail; <see cref="MailReceipts.Poll"/> unless set, and <see cref="MailReceipts.None"/>
-    /// for a transport of the host's own.
+    /// for a transport of the host's own. <see cref="MailReceipts.Webhook"/> needs a restart, since the host then has one more URL.
     /// </summary>
     public MailReceipts? Receipts { get; set; }
 
@@ -62,7 +62,9 @@ public sealed class MailOptions {
             ? null
             : new MailAccount {
                 Service = known, Address = BaseAddress, ApiKey = ApiKey, From = From, ReplyTo = ReplyTo,
-                Receipts = Receipts ?? (known is MailService.Own or MailService.Capture ? MailReceipts.None : MailReceipts.Poll),
+                // A captured mail is with nobody who could tell more, whatever the settings of production say.
+                Receipts = known == MailService.Capture ? MailReceipts.None
+                    : Receipts ?? (known == MailService.Own ? MailReceipts.None : MailReceipts.Poll),
                 Name = !string.IsNullOrWhiteSpace(Account) ? Account
                     : string.IsNullOrEmpty(ApiKey) ? known.ToString().ToLowerInvariant()
                     : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(ApiKey)))[..16]
@@ -79,9 +81,21 @@ public sealed class MailOptions {
         Account = Text(section, nameof(Account)) ?? Account;
         From = Text(section, nameof(From)) ?? From;
         ReplyTo = Text(section, nameof(ReplyTo)) ?? ReplyTo;
-        Receipts = ReadEnum<MailReceipts>(section, nameof(Receipts), string.Join(" or ", Enum.GetNames<MailReceipts>()), static _ => true) ?? Receipts;
+        Receipts = ReadEnum<MailReceipts>(section, nameof(Receipts), "Poll, Webhook or None", static _ => true) ?? Receipts;
         KeepDays = ReadValue<int>(section, nameof(KeepDays), "a whole number from 1",
             static text => int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && value >= 1 ? value : null) ?? KeepDays;
+    }
+
+    /// <summary>
+    /// Whether a host with these settings takes the webhooks of Resend. A receiver is declared while the services are registered, so this
+    /// reads two values ahead; a wrong one is refused at the start, with the others.
+    /// </summary>
+    internal static bool TakesWebhooks(IConfiguration? section, Action<MailOptions>? configure) {
+        var options = new MailOptions();
+        configure?.Invoke(options);
+        var service = Enum.TryParse<MailService>(section?[nameof(Service)], true, out var otherService) ? otherService : options.Service;
+        var receipts = Enum.TryParse<MailReceipts>(section?[nameof(Receipts)], true, out var otherReceipts) ? otherReceipts : options.Receipts;
+        return receipts == MailReceipts.Webhook && service != MailService.Capture;
     }
 
     private static string? Text(IConfiguration section, string key) {

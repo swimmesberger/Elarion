@@ -514,18 +514,22 @@ public abstract class MailSendScenarios {
         var link = await test.SendAsync(MailTestHost.ResetLink());
         await test.RunAsync();
         support.AnswerNext(MailTestAnswer.Bounced("mailbox_full"));
+        support.AnswerNext(MailTestAnswer.Complained());
         support.AnswerNext(MailTestAnswer.NoAnswer());
         var bounced = await test.SendAsync();
+        await test.RunAsync();
+        var spam = await test.SendAsync();
         await test.RunAsync();
         var unanswered = await test.SendAsync();
         await test.RunAsync();
 
         Assert.Empty(test.Service.Requests);
         var mails = await test.InScopeAsync(services => support.ListAsync(services, Ct));
-        Assert.Equal([(link, MailState.Captured), (bounced, MailState.Bounced), (unanswered, MailState.Waiting)],
+        Assert.Equal([(link, MailState.Captured), (bounced, MailState.Bounced), (spam, MailState.Delivered), (unanswered, MailState.Waiting)],
             mails.Select(static mail => (mail.Info.Id, mail.Info.State)));
         Assert.Equal(MailTestHost.ResetLink(), mails[0].Mail! with { Attachments = MailTestHost.ResetLink().Attachments, InlineImages = MailTestHost.ResetLink().InlineImages });
         Assert.Equal("%PDF-1.7"u8.ToArray(), Assert.Single(mails[1].Mail!.Attachments).Bytes.ToArray());
+        Assert.Equal((bounced, spam), (Assert.Single(test.Undelivered).MailId, Assert.Single(test.Complaints).MailId));
         // Not in Development: the log has no content.
         Assert.DoesNotContain(test.Log, static line => line.Contains("s3cr3t-l1nk"));
     }

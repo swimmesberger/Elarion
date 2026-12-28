@@ -18,7 +18,7 @@ internal sealed class CaptureTransport(MailEnvironment environment, ILogger<Capt
             return new ValueTask<MailSendResult>(answer.State switch {
                 null => MailSendResult.NoAnswer("The mail service of the test did not answer."),
                 MailState.Failed => MailSendResult.Refused(answer.Code ?? "refused", "The mail service of the test refused the mail."),
-                { } state => MailSendResult.Taken(MailReceipt.Final(state) with { FailureCode = answer.Code })
+                { } state => MailSendResult.Taken(MailReceipt.Final(state) with { FailureCode = answer.Code, Complained = answer.IsComplaint })
             });
 
         // The link of a confidential mail is what a developer needs from it. Anywhere else a log is no place for a mail.

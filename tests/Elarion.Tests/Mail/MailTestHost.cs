@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.Messaging;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Protection;
 using Elarion.Mail;
 using Elarion.Queues;
@@ -42,6 +43,8 @@ internal sealed class MailTestHost(StoreHostView host, IAsyncDisposable owner, F
     public StoreHostView Host => host;
     public DateTimeOffset Now => clock.GetUtcNow();
     public IReadOnlyList<MailUndelivered> Undelivered => [.. host.Services.GetRequiredService<RecordedEvents>().All.OfType<MailUndelivered>()];
+    public IReadOnlyList<MailComplained> Complaints => [.. host.Services.GetRequiredService<RecordedEvents>().All.OfType<MailComplained>()];
+    public IReadOnlyList<string?> EventTenants => host.Services.GetRequiredService<RecordedEvents>().Tenants;
     public IEnumerable<string> Warnings => log.All.Where(static line => line.Level == LogLevel.Warning).Select(static line => line.Text);
     public IEnumerable<string> Log => log.All.Select(static line => line.Text);
 
@@ -171,20 +174,23 @@ internal sealed class LogLines : ILoggerProvider {
 
 /// <summary>The events that were published and committed.</summary>
 internal sealed class RecordedEvents {
-    private readonly ConcurrentQueue<IIntegrationEvent> _events = new();
+    private readonly ConcurrentQueue<(IIntegrationEvent Event, string? Tenant)> _events = new();
 
-    public IReadOnlyList<IIntegrationEvent> All => [.. _events];
+    public IReadOnlyList<IIntegrationEvent> All => [.. _events.Select(static item => item.Event)];
 
-    public void Add(IIntegrationEvent published) {
-        _events.Enqueue(published);
+    /// <summary>The tenant each was published in.</summary>
+    public IReadOnlyList<string?> Tenants => [.. _events.Select(static item => item.Tenant)];
+
+    public void Add(IIntegrationEvent published, string? tenant) {
+        _events.Enqueue((published, tenant));
     }
 }
 
-internal sealed class RecordingBus(RecordedEvents events, ISqlSession session) : IIntegrationEventBus {
+internal sealed class RecordingBus(RecordedEvents events, ISqlSession session, IServiceProvider services) : IIntegrationEventBus {
     public ValueTask PublishAsync<TEvent>(TEvent @event, CancellationToken ct = default) where TEvent : IIntegrationEvent {
         // In the transaction that ends the mail, or the event could be lost with a crash between the two.
         Assert.NotNull(session.CurrentTransaction);
-        events.Add(@event);
+        events.Add(@event, services.GetService<ITenantContext>()?.TenantId);
         return ValueTask.CompletedTask;
     }
 }

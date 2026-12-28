@@ -1,4 +1,5 @@
 using System.Net;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.Queues;
 using Elarion.CommitNotices;
@@ -53,6 +54,17 @@ public static class MailServiceCollectionExtensions {
         if (section is not null) {
             options.Configure(o => o.ReadFrom(section));
             services.AddSingleton<IOptionsChangeTokenSource<MailOptions>>(new MailOptionsChangeTokenSource(section));
+        }
+
+        // Each call can say it, since a repeated one adds its options.
+        if (MailOptions.TakesWebhooks(section, configure)
+            && services.All(static descriptor => descriptor.IsKeyedService || !ReferenceEquals(descriptor.ImplementationInstance, ResendReceiver.Receiver))) {
+            services.AddSingleton(ResendReceiver.Receiver);
+            services.AddSingleton(ResendReceiver.Consumer);
+            // A composed host says which package is missing, as for a receiver of a module.
+            services.AddSingleton(new ElarionCapabilityUse {
+                Capability = ElarionCapability.WebhookReceivers, Module = ResendReceiver.Receiver.Module, Handler = ResendReceiver.Name
+            });
         }
 
         if (services.Any(static descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == typeof(MailTransports))) return services;
