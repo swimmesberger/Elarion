@@ -298,6 +298,7 @@ internal sealed class SqlJobs(
         // Also a failed or interrupted job that holds its place in an ordered key: skipped, so the next one goes on.
         if (!row.IsOpen && !row.HoldsKey) return JobCancelOutcome.AlreadyEnded;
 
+        await TenantLabel.SaveCallersRowsAsync(store.Services, ct).ConfigureAwait(false);
         await using var unit = await store.BeginAsync(ct).ConfigureAwait(false);
         var change = await store.Queue.CancelAsync(id, ct).ConfigureAwait(false);
         // The queue tells the end of a message to its consumer, and a job this build does not know has none.
@@ -321,6 +322,7 @@ internal sealed class SqlJobs(
     public async ValueTask<JobRetryOutcome> RetryAsync(Guid id, CancellationToken ct = default) {
         await using var store = JobStores.OpenForCaller(services);
         var label = TenantLabel.Read(services);
+        await TenantLabel.SaveCallersRowsAsync(store.Services, ct).ConfigureAwait(false);
         await using var unit = await store.BeginAsync(ct).ConfigureAwait(false);
         if (await JobRecords.FindAsync(store, id, label, ct).ConfigureAwait(false) is not { } row) return JobRetryOutcome.NotFound;
         if (!IsRetryable(row)) return JobRetryOutcome.NotRetryable;
@@ -450,6 +452,7 @@ internal sealed class SqlJobs(
         CancellationToken ct) {
         var tenant = TenantLabel.Read(services);
         await using var store = JobStores.OpenForCaller(services);
+        await TenantLabel.SaveCallersRowsAsync(store.Services, ct).ConfigureAwait(false);
         await using var unit = await store.BeginAsync(ct).ConfigureAwait(false);
         var cancelled = false;
         foreach (var (row, _) in await JobRecords.WaitingAsync(store, waiting.Descriptor, waiting.Key, tenant, ct).ConfigureAwait(false))

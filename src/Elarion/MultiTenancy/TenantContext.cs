@@ -6,7 +6,7 @@ namespace Elarion.MultiTenancy;
 /// <summary>
 /// The scoped <see cref="ITenantContext"/>: resolves the tenant through <see cref="ITenantResolver"/> and caches it
 /// for the scope once it is found, and carries the explicit <see cref="Scope"/> and <see cref="SystemScope"/>
-/// overrides on top of it.
+/// overrides on top of it, of which the innermost one is in force (ADR-0294).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -32,15 +32,18 @@ namespace Elarion.MultiTenancy;
 /// </remarks>
 /// <param name="resolver">Produces the tenant id when no explicit scope is entered.</param>
 public sealed class TenantContext(ITenantResolver resolver) : ITenantContext {
-    private string? _override;
+    // The scope entered last and not left yet, which is the one in force.
+    private EnteredScope? _innermost;
     private string? _resolved;
     private ClaimsPrincipal? _principal;
-    private int _systemDepth;
 
     /// <inheritdoc />
     public string? TenantId {
         get {
-            if (_override is not null) return _override;
+            // A system scope keeps answering the tenant it was declared in; IsSystemScope says that it does not count.
+            for (var entered = _innermost; entered is not null; entered = entered.Enclosing)
+                if (entered is { Left: false, TenantId: { } tenantId })
+                    return tenantId;
 
             // Null is not cached: a tenant that is not there yet (the principal not seeded, no route value) may be
             // there on the next read.
@@ -49,21 +52,18 @@ public sealed class TenantContext(ITenantResolver resolver) : ITenantContext {
     }
 
     /// <inheritdoc />
-    public bool IsSystemScope => _systemDepth > 0;
+    public bool IsSystemScope => _innermost is { TenantId: null };
 
     /// <inheritdoc />
     public IDisposable SystemScope() {
-        _systemDepth++;
-        return new SystemScopeHandle(this);
+        return _innermost = new EnteredScope(this, _innermost, null);
     }
 
     /// <inheritdoc />
     public IDisposable Scope(string tenantId) {
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
 
-        var previous = _override;
-        _override = tenantId;
-        return new TenantScopeHandle(this, previous);
+        return _innermost = new EnteredScope(this, _innermost, tenantId);
     }
 
     /// <summary>
@@ -79,25 +79,21 @@ public sealed class TenantContext(ITenantResolver resolver) : ITenantContext {
         _resolved = null;
     }
 
-    private sealed class SystemScopeHandle(TenantContext owner) : IDisposable {
-        private bool _disposed;
+    /// <summary>
+    /// One entered scope: a tenant, or every tenant when <paramref name="tenantId"/> is <see langword="null"/>. Leaving it
+    /// ends this scope alone. One left before those inside it stays in the chain, passed over, until they are left too:
+    /// restoring a remembered state instead would bring back a system scope that has ended.
+    /// </summary>
+    private sealed class EnteredScope(TenantContext owner, EnteredScope? enclosing, string? tenantId) : IDisposable {
+        public EnteredScope? Enclosing => enclosing;
+
+        public string? TenantId => tenantId;
+
+        public bool Left { get; private set; }
 
         public void Dispose() {
-            if (_disposed) return;
-
-            _disposed = true;
-            owner._systemDepth--;
-        }
-    }
-
-    private sealed class TenantScopeHandle(TenantContext owner, string? previous) : IDisposable {
-        private bool _disposed;
-
-        public void Dispose() {
-            if (_disposed) return;
-
-            _disposed = true;
-            owner._override = previous;
+            Left = true;
+            while (owner._innermost is { Left: true } left) owner._innermost = left.Enclosing;
         }
     }
 }

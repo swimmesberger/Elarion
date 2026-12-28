@@ -293,6 +293,17 @@ public sealed class TenantStoreDeviceOpenWorkTests(PostgreSqlMigrationsFixture f
             .Select(static item => (item.Tenant, ((DeviceCommandEnded)item.Event).CommandId))
             .Should().BeEquivalentTo([("acme", command), ("beta", elsewhere)]);
 
+        // ADR-0294: the system scope reaches one tenant's store by a call, and refuses two before it writes to the first.
+        await using (var system = new DeviceCaller(host.Services)) {
+            using var every = system.Services.GetRequiredService<ITenantContext>().SystemScope();
+            var before = (await acme.Configurations.FindAsync(ofAcme.Id, Ct))!.Wanted;
+            var both = async () => await system.Configurations.ChangedAsync([ofAcme.Id, ofBeta.Id], Ct);
+            await both.Should().ThrowAsync<TenantScopeViolationException>().WithMessage("*several tenants*");
+            (await acme.Configurations.FindAsync(ofAcme.Id, Ct))!.Wanted.Should().Be(before);
+            (await system.Configurations.ChangedAsync(ofAcme.Id, Ct)).IsSuccess.Should().BeTrue();
+            (await acme.Configurations.FindAsync(ofAcme.Id, Ct))!.Wanted.Should().Be(before + 1);
+        }
+
         // A device in no tenant has no store for them, and works otherwise.
         (await nobody.Commands.SendAsync(ofNobody.Id, new OpenValve(), cancellationToken: Ct)).Error.Code
             .Should().Be(DeviceErrorCodes.CommandUnsupported);

@@ -1,5 +1,7 @@
 using Elarion.Abstractions;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.AmbientTenant;
+using Elarion.Sql;
 
 namespace Elarion.Devices;
 
@@ -28,7 +30,15 @@ internal sealed class DeviceConfigurationService(
         if (found.Length < ids.Count) return DeviceErrors.NotFound;
         if (found.Any(device => !IsConfigured(device))) return DeviceErrors.NotConfigured;
 
-        foreach (var group in found.GroupBy(static device => device.TenantId, StringComparer.Ordinal)) {
+        var tenants = found.GroupBy(static device => device.TenantId, StringComparer.Ordinal).ToArray();
+        // A scope works on the store of one tenant: said before the first one is written, not at the second.
+        if (tenants.Length > 1 && services.GetService(typeof(IStoreLoop)) is not null)
+            throw new TenantScopeViolationException(
+                "The devices belong to several tenants, each with a store of its own, and a scope works on the store of one. Call "
+                + "ChangedAsync once for each tenant, in a scope per tenant (ITenantLoop).");
+
+        await TenantLabel.SaveCallersRowsAsync(services, cancellationToken).ConfigureAwait(false);
+        foreach (var group in tenants) {
             using var inTenant = TenantLabel.Enter(services, group.Key);
             await store.RaiseAsync([.. group.Select(static device => device.Id).Order(StringComparer.Ordinal)],
                 cancellationToken).ConfigureAwait(false);

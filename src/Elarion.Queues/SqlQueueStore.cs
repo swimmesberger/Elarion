@@ -427,6 +427,7 @@ internal sealed partial class SqlQueueStore(
     public async ValueTask<int> RemoveAllAsync(string name, CancellationToken ct = default) {
         ArgumentException.ThrowIfNullOrEmpty(name);
         await using var store = QueueStoreCall.Open(services);
+        await TenantLabel.SaveCallersRowsAsync(store.Services, ct).ConfigureAwait(false);
         await using var unit = await store.Services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct)
             .ConfigureAwait(false);
         var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
@@ -553,7 +554,13 @@ internal sealed partial class SqlQueueStore(
     private static async ValueTask<bool> TryUniqueAsync(ISqlSession session, Func<CancellationToken, Task> write, CancellationToken ct) {
         const string savepoint = "elarion_queue_unique";
         var transaction = session.CurrentTransaction;
-        if (transaction is not null) await transaction.SaveAsync(savepoint, ct).ConfigureAwait(false);
+        if (transaction is not null) {
+            // Sets the tenant of the rows first: set after the savepoint, it would be taken back with it, and the session
+            // would go on as if it stood.
+            await session.GetConnectionAsync(ct).ConfigureAwait(false);
+            await transaction.SaveAsync(savepoint, ct).ConfigureAwait(false);
+        }
+
         try {
             await write(ct).ConfigureAwait(false);
         }
@@ -583,6 +590,7 @@ internal sealed partial class SqlQueueStore(
 
     private async ValueTask<MessageChange> CancelAsync(Guid id, bool waiting, bool running, bool dead, CancellationToken ct) {
         await using var store = QueueStoreCall.Open(services);
+        await TenantLabel.SaveCallersRowsAsync(store.Services, ct).ConfigureAwait(false);
         await using var unit = await store.Services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct)
             .ConfigureAwait(false);
         var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);

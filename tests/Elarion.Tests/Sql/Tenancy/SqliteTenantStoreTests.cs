@@ -120,6 +120,23 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
         }
     }
 
+    // ADR-0294
+    [Fact]
+    public async Task ATenantEnteredInsideTheSystemScope_WorksOnItsStore() {
+        await using var host = Host();
+        await host.MigrateAsync(Ct);
+        await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
+
+        await using var scope = host.Services.CreateAsyncScope();
+        var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        using var system = tenant.SystemScope();
+        using (tenant.Scope("acme")) (await session.ExecuteAsync($"UPDATE contacts SET name = name", Ct)).Should().Be(1);
+
+        var act = () => session.ExecuteAsync($"SELECT 1", Ct);
+        (await act.Should().ThrowAsync<TenantStoreUnavailableException>()).Which.Reason.Should().Be(TenantStoreRefusal.SystemScope);
+    }
+
     [Fact]
     public async Task AScopeStaysWithTheTenantItFirstUsed() {
         await using var host = Host();

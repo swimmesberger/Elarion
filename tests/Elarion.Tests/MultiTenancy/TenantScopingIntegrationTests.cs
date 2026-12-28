@@ -216,6 +216,29 @@ public sealed class TenantScopingIntegrationTests(TenantScopingFixture fixture)
             .Notes.AnyAsync(note => note.Name == name, ct)).Should().BeTrue();
     }
 
+    // ADR-0294: a tenant entered inside the system scope is that tenant's work, for the filter, a bulk delete and the stamp.
+    [Fact]
+    public async Task ExplicitScope_InsideASystemScope_ReadsDeletesAndWritesInThatTenantOnly() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var ct = TestContext.Current.CancellationToken;
+
+        var name = await SeedAcrossTenantsAsync(ct);
+        await using var scope = CreateScope(null);
+        var db = scope.ServiceProvider.GetRequiredService<TenantDbContext>();
+        var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
+        using var _ = tenant.SystemScope();
+
+        using (tenant.Scope(TenantA)) {
+            (await db.Notes.CountAsync(note => note.Name == name, ct)).Should().Be(1);
+            (await db.Notes.Where(note => note.Name == name).ExecuteDeleteAsync(ct)).Should().Be(1);
+            db.Notes.Add(new Note { Name = name });
+            await db.SaveChangesAsync(ct);
+        }
+
+        (await db.Notes.AsNoTracking().Where(note => note.Name == name).Select(note => note.TenantId).ToListAsync(ct))
+            .Should().BeEquivalentTo([Guid.Parse(TenantA), Guid.Parse(TenantB)]);
+    }
+
     [Fact]
     public async Task ExplicitScope_LetsABackgroundWorkerActPerTenant() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);

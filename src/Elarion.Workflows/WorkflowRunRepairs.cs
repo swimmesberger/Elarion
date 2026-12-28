@@ -53,6 +53,7 @@ internal sealed class WorkflowRunRepairs(ISqlSession session, IUnitOfWork unitOf
     }
 
     private async Task<Result<WorkflowRunRepair>> RepairAsync(Guid runId, string? step, CancellationToken ct) {
+        await TenantLabel.SaveCallersRowsAsync(services, ct).ConfigureAwait(false);
         await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         var repaired = await RepairInAsync(runId, step, ct).ConfigureAwait(false);
         // A refusal changed nothing, and leaves a caller's transaction usable.

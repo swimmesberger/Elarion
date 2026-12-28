@@ -208,6 +208,7 @@ internal sealed class SqlWorkflows(
     // or the advance after it does. The lock also gives the signals of a run their order.
     private async ValueTask<WorkflowSignalOutcome> SendAsync(Signal signal, string stored,
         Func<CancellationToken, ValueTask<WorkflowRunHead?>> find, CancellationToken ct) {
+        await TenantLabel.SaveCallersRowsAsync(services, ct).ConfigureAwait(false);
         await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         var outcome = await SendInAsync(signal, stored, find, ct).ConfigureAwait(false);
         await scope.CommitAsync(ct).ConfigureAwait(false);
@@ -250,6 +251,7 @@ internal sealed class SqlWorkflows(
 
     private async ValueTask<WorkflowCancelOutcome> CancelAsync(bool undo,
         Func<CancellationToken, ValueTask<WorkflowRunHead?>> find, CancellationToken ct) {
+        await TenantLabel.SaveCallersRowsAsync(services, ct).ConfigureAwait(false);
         await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         var outcome = await CancelInAsync(undo, find, ct).ConfigureAwait(false);
         await scope.CommitAsync(ct).ConfigureAwait(false);

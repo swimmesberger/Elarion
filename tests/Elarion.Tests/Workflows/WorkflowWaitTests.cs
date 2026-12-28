@@ -422,6 +422,34 @@ public abstract class WorkflowWaitTests(IJobStoreFixture fixture) : JobStoreTest
         (await GetAsync(host, start.RunId, tenant: "acme"))!.State.Should().Be(WorkflowRunState.Succeeded);
     }
 
+    // ADR-0294. The wait's own message would hide the tenant of the one the signal sends: without it, the signal's stays.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("acme")]
+    public async Task Spec0083_FR007_ASignalSentInTheSystemScope_WakesTheRunInItsTenant(string? around) {
+        var host = await WorkflowHostAsync(static services => {
+            services.AddSingleton<ITenantResolver, NoTenantResolver>();
+            services.AddElarionTenantScoping();
+        });
+        var tag = Tag();
+        WorkflowScripts.On(tag, ApprovedOrNot);
+        var start = await StartAsync(host, tag, "system:1", tenant: "acme");
+        await DrainAsync(host);
+        await host.ExecuteAsync($"DELETE FROM elarion_queue_messages");
+
+        await using (var scope = host.CreateScope()) {
+            var tenant = scope.Get<ITenantContext>();
+            using var entered = around is null ? null : tenant.Scope(around);
+            using var system = tenant.SystemScope();
+            (await scope.Get<IWorkflows>().SignalAsync(ScriptedWorkflow.Approval, start.RunId, new Approval(true), Ct))
+                .Should().Be(WorkflowSignalOutcome.Accepted);
+        }
+
+        (await host.ValueAsync<string>($"SELECT coalesce(tenant_id, '') FROM elarion_queue_messages")).Should().Be("acme");
+        await DrainAsync(host);
+        (await GetAsync(host, start.RunId, tenant: "acme"))!.State.Should().Be(WorkflowRunState.Succeeded);
+    }
+
     [Fact]
     public async Task Spec0083_FR014_AStepNameThatStartsWithTheMarkOfWaits_IsRefused() {
         var host = await WorkflowHostAsync();

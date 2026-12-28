@@ -152,7 +152,8 @@ public static class DbContextServiceCollectionExtensions {
             // context's command.
             if (sp.GetService<SqlTenantRowsSetting>() is not null)
                 options.AddInterceptors(
-                    new SessionStatementCommandInterceptor(enlistment), new SessionStatementConnectionInterceptor(enlistment));
+                    new SessionStatementCommandInterceptor(enlistment), new SessionStatementSavepointInterceptor(enlistment),
+                    new SessionStatementConnectionInterceptor(enlistment));
             ((IDbContextOptionsBuilderInfrastructure)options).AddOrUpdateExtension(
                 new SqlSessionOptionsExtension(sp.GetRequiredService<IUnitOfWork>()));
         });

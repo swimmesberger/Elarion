@@ -101,7 +101,8 @@ lookup per changed entry and no reflection.
 `using var _ = tenant.SystemScope();` satisfies the read filter unconditionally and turns the write leg off
 for the block. It exists so that "spans every tenant" is greppable, and so a reviewer can tell it apart from
 a missing call. `tenant.Scope(tenantId)` enters one tenant explicitly — the entry point for asynchronous
-resolution, and for a worker iterating tenants.
+resolution, and for a worker iterating tenants. *Amended 2026-12-28:* the one entered last is in force, so a tenant
+entered inside a system scope is that tenant's work ([ADR-0294](0294-the-innermost-tenant-scope-wins.md)).
 
 ### Scoped state, reached through the context's options
 

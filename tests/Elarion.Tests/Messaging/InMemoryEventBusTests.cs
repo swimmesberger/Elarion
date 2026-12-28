@@ -147,6 +147,7 @@ public sealed class InMemoryEventBusTests {
     [InlineData("acme", "acme")]
     [InlineData(null, null)]
     [InlineData("system", null)]
+    [InlineData("acme inside system", "acme")]
     public async Task IntegrationEvent_RunsItsConsumersInThePublishersTenant(string? publisherTenant, string? seen) {
         using var cts = new CancellationTokenSource(WaitTimeout);
         var consumerTenant = "unset";
@@ -175,9 +176,10 @@ public sealed class InMemoryEventBusTests {
             var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
             using var entered = publisherTenant switch {
                 null => null,
-                "system" => tenant.SystemScope(),
+                "system" or "acme inside system" => tenant.SystemScope(),
                 _ => tenant.Scope(publisherTenant)
             };
+            using var inside = publisherTenant == "acme inside system" ? tenant.Scope("acme") : null;
             await scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>()
                 .PublishAsync(new SampleIntegrationEvent("t"), cts.Token);
         }

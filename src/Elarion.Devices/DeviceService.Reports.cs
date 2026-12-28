@@ -31,6 +31,7 @@ internal sealed partial class DeviceService {
         ArgumentNullException.ThrowIfNull(report);
         if (CheckReport(report) is { } invalid) return invalid;
 
+        await TenantLabel.SaveCallersRowsAsync(services, cancellationToken).ConfigureAwait(false);
         await using var work = await store.BeginAsync(cancellationToken).ConfigureAwait(false);
         var device = await LockCallersAsync(work, deviceId, cancellationToken).ConfigureAwait(false);
         if (device is null) return DeviceErrors.NotFound;
@@ -96,6 +97,7 @@ internal sealed partial class DeviceService {
         if (device is null || !IsCallers(device)) return DeviceErrors.NotFound;
         if (device.State != DeviceState.Active) return DeviceErrors.State(device.State);
 
+        await TenantLabel.SaveCallersRowsAsync(services, cancellationToken).ConfigureAwait(false);
         using var inTenant = TenantLabel.Enter(services, device.TenantId);
         long? known = null;
         if (started && openWork.Serves(device.TenantId))

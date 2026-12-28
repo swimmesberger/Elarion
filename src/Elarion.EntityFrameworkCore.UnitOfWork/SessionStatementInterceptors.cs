@@ -52,6 +52,27 @@ internal sealed class SessionStatementCommandInterceptor(ISqlSessionEnlistment s
 }
 
 /// <summary>
+/// Sets the tenant for row-level security before EF Core takes the savepoint around <c>SaveChanges</c> in a transaction of
+/// the session (ADR-0294). Set after it, by the first command of the save, the setting would be taken back when that save
+/// fails, and the session would go on as if it stood: with the system scope around, on every tenant's rows.
+/// </summary>
+internal sealed class SessionStatementSavepointInterceptor(ISqlSessionEnlistment session) : DbTransactionInterceptor {
+    public override InterceptionResult CreatingSavepoint(
+        DbTransaction transaction, TransactionEventData eventData, InterceptionResult result) {
+        // Suppressed: the replay of a savepoint the session took itself.
+        if (!result.IsSuppressed) session.PrepareStatement();
+        return result;
+    }
+
+    public override async ValueTask<InterceptionResult> CreatingSavepointAsync(
+        DbTransaction transaction, TransactionEventData eventData, InterceptionResult result,
+        CancellationToken cancellationToken = default) {
+        if (!result.IsSuppressed) await session.PrepareStatementAsync(cancellationToken).ConfigureAwait(false);
+        return result;
+    }
+}
+
+/// <summary>
 /// Empties the tenant setting the session made on the connection before a context closes a connection it opened itself
 /// (ADR-0190), so the connection goes back to the pool with no tenant.
 /// </summary>

@@ -2017,6 +2017,14 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A tenant entered inside the system scope is that tenant's work** (`Elarion`, `Elarion.Abstractions`, ADR-0294) **[BREAKING]**.
+  `ITenantContext.Scope(id)` inside `SystemScope()` used to change nothing: queries, a bulk delete of EF Core included, still
+  spanned every tenant, and events and jobs belonged to none. Now the scope entered last is in force until its handle is
+  disposed, and `IsSystemScope` is false inside the tenant. **What to do:** search for `SystemScope()` around `Scope(…)`. Where the
+  inner code is meant to span every tenant, remove the `Scope(…)` or declare `SystemScope()` inside it. With EF Core, call
+  `SaveChangesAsync` before you enter a tenant and before you leave it, and, in the system scope without a unit of work, before a
+  call that works on a tenant's job, workflow run, message or device. An `ITenantContext` of your own follows the same rule. See
+  [Work that spans every tenant](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#work-that-spans-every-tenant).
 - **An app password store says whose app passwords it deleted, and reads many at once** (`Elarion.AppPasswords`, spec 0141) **[BREAKING]**
   for an application with an `IAppPasswordStore` of its own. `RemoveAsync` returns the `AppPasswordOwner` of the deleted app password, or
   null, in place of a `bool`; `RemoveHeldAsync` returns one owner for each deleted one, in place of their number; the new `FindManyAsync`
@@ -3261,6 +3269,14 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **Work the system scope does for a tenant stays in that tenant** (`Elarion.Jobs`, `Elarion.Workflows`, `Elarion.Queues`,
+  `Elarion.Devices`, ADR-0294). A job of a tenant that was retried in the system scope ran in no tenant, a signal or a repair sent
+  from there woke the workflow run in none, and the consumers of `DeviceCommandEnded` ran in none when the command was cancelled
+  there.
+- **The tenant of `EnforceTenantRows()` stays set after a failed save or a refused retry** (`Elarion.EntityFrameworkCore.UnitOfWork`,
+  `Elarion.Queues`). An EF Core save that failed in a unit of work, and `IQueueStore.RetryAsync` that answered `AnotherWaits`, went
+  back to a savepoint and took back the tenant set after it, unnoticed: the next hand-written statement saw the rows of the
+  tenant entered before.
 - **An event is delivered at once after `ElarionTestFixture.ResetAsync` under a running journal worker** (`Elarion.Journals`). When
   the reset met the renewal of the worker's lease, the node registered itself twice and gave half of its slices to the
   registration it did not use, so entries of those waited until that lease ended, 30 seconds by default. Only tests that reset

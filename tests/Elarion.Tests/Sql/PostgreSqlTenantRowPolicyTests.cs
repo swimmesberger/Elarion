@@ -384,6 +384,71 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
         }
     }
 
+    // ADR-0294: a tenant entered inside the system scope sees its own rows, and the system scope every row again, in one
+    // transaction, after a savepoint that rolled back, and for the generated statement that refuses the system scope.
+    [Fact]
+    public async Task TheTenantSetting_FollowsATenantEnteredInsideTheSystemScope() {
+        var services = await MigratedAsync();
+        await InsertAsync(services, TenantA, "a");
+        await InsertAsync(services, TenantB, "b");
+
+        await using var scope = services.CreateAsyncScope();
+        var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var system = tenant.SystemScope();
+        await using var transaction = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
+        (await UnscopedCountAsync(session)).Should().Be(2L);
+
+        using (tenant.Scope(TenantA)) {
+            (await UnscopedCountAsync(session)).Should().Be(1L);
+            await using (await uow.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+                await InsertAsync(services, TenantB, "b2");
+                using (tenant.Scope(TenantB)) (await UnscopedCountAsync(session)).Should().Be(2L);
+                // Not committed: the savepoint takes the setting back with it.
+            }
+
+            (await session.FindManyAsync(TenantProject.TenantRows, cancellationToken: Ct))
+                .Should().ContainSingle().Which.Name.Should().Be("a");
+        }
+
+        (await UnscopedCountAsync(session)).Should().Be(3L);
+        await transaction.CommitAsync(Ct);
+    }
+
+    // ADR-0294: EF Core saves behind a savepoint of its own. A save that fails goes back to it, and the tenant that was set
+    // for the save is not taken back to the system scope's with it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheTenantSetting_StaysAfterAnEfCoreSaveThatFailed_InATenantInsideTheSystemScope(bool async) {
+        var services = await MigratedAsync(static services =>
+            services.AddElarionDbContext<TenantRowsDbContext>(static (options, connection) => options.UseNpgsql(connection)));
+        await InsertAsync(services, TenantA, "a");
+        await InsertAsync(services, TenantB, "b");
+
+        await using var scope = services.CreateAsyncScope();
+        var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var context = scope.ServiceProvider.GetRequiredService<TenantRowsDbContext>();
+        using var system = tenant.SystemScope();
+        await using var transaction =
+            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, Ct);
+        (await UnscopedCountAsync(session)).Should().Be(2L);
+
+        using (tenant.Scope(TenantA)) {
+            // Another tenant's row, which the policy refuses.
+            context.Projects.Add(new EfTenantProject { Id = Guid.CreateVersion7(), TenantId = Guid.Parse(TenantB), Name = "x" });
+            var save = async () => async ? await context.SaveChangesAsync(Ct) : context.SaveChanges();
+            await save.Should().ThrowAsync<DbUpdateException>();
+            context.ChangeTracker.Clear();
+
+            (await UnscopedCountAsync(session)).Should().Be(1L);
+        }
+
+        (await UnscopedCountAsync(session)).Should().Be(2L);
+    }
+
     // Spec 0089, FR-020: a context opens the session's connection itself outside a transaction, and its command still
     // carries the tenant's setting, on a host without module roles.
     [Fact]
