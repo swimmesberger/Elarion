@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Optional ASP.NET Core Identity host wiring for Elarion: AddElarionIdentity (AddIdentity + EF stores), the Identity-flavored ICurrentUser claim mapping, and the transport-neutral authorizer. The web-free Identity model surface ([GenerateElarionIdentity], ApplyElarionIdentity) lives in Elarion.EntityFrameworkCore.Identity.</Description>
+    <Description>ASP.NET Core Identity on EF Core for an Elarion host: the AddElarionIdentity overload that takes the application's DbContext and adds the EF Core stores. The wiring itself, without stores, is in Elarion.AspNetCore; the stores on the SQL session are Elarion.Identity.PostgreSql. The web-free Identity model surface ([GenerateElarionIdentity], ApplyElarionIdentity) lives in Elarion.EntityFrameworkCore.Identity.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -11,10 +11,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
     <ProjectReference Include="..\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
-  </ItemGroup>
-
-  <ItemGroup>
-    <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
 
   <ItemGroup>

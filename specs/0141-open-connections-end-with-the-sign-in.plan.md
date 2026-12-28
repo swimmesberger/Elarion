@@ -36,7 +36,7 @@ devices and app passwords first, then Identity.
 | `Elarion.Grpc` | `GrpcStreamOperationInvoker`: `UNAUTHENTICATED` |
 | `Elarion.Devices` | `DeviceConnectionGuard` goes; `DeviceSignInCheck` has its statement. The change notice of a device goes to `IOpenSignIns.AskAgain` |
 | `Elarion.AppPasswords` | `AppPasswordSignInCheck`, which reads by the ids in `elarion:app_password_id`; `IAppPasswordStore` gets a read of many ids, which brings the service accounts along as the read by hash does, and its removals say whose app passwords went. `RevokeAsync`, `RotateAsync`, `DisableAsync`, `UpdateAsync` and `DeleteAsync` call `IOpenSignIns.AskAgain` |
-| `Elarion.AspNetCore.Identity` | `IdentitySignInCheck<TUser>` |
+| `Elarion.AspNetCore` | `IdentitySignInCheck<TUser>`, registered by `AddElarionIdentity`, so that it holds for the EF Core stores and for those on the SQL session |
 
 - **The id in a notice is only where to look.** The checks decide from the data, so an id two kinds of principals share costs a read
   and nothing else (FR-017).

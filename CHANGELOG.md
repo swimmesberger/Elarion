@@ -9,6 +9,16 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **ASP.NET Core Identity without EF Core** (`Elarion.Identity.PostgreSql`, new; `Elarion.Sql`, `Elarion.AspNetCore`, ADR-0288, spec
+  0139). `AddElarionIdentity<TUser, TRole>().AddElarionPostgreSqlStores<TUser, TRole, TKey>()` keeps users, roles, claims, external
+  logins, tokens, second factors, lockout and passkeys on the SQL session, so they commit with the handler's other writes. The user and
+  role are the application's own `[SqlRecord]` types, and a property more is a column more. The migration stream `Elarion.Identity`
+  creates the tables, takes over those of Elarion's EF Core model as they are, and renames a stock `IdentityDbContext`'s
+  `AspNet*` tables in place with `AspNetTables = AspNetIdentityTables.Rename`; no row is copied. The people directory over them is
+  `AddElarionPostgreSqlIdentityPeopleDirectory`, and `ISqlPrincipalDirectory<TKey>` is the principal directory of the SQL tier. The stores
+  work with Native AOT; ASP.NET Core's `AddIdentity` does not, so a native host registers its parts, as the page shows.
+  `AddElarionIdentity` with a `DbContext` is unchanged; `ElarionIdentityOptions` is now in the assembly `Elarion.AspNetCore`. A hand-written `ISqlRecord<TSelf>` has three more members to
+  implement. See [Identity on the SQL session](https://elarion.wimmesberger.dev/docs/capabilities/identity#on-the-sql-session).
 - **Open connections and streams end with their sign-in** (`Elarion.Abstractions`, `Elarion`, `Elarion.Sql`, `Elarion.Connections`,
   `Elarion.ClientEvents.AspNetCore`, `Elarion.AspNetCore`, `Elarion.Grpc`, `Elarion.AppPasswords`, `Elarion.Devices`, spec 0141, ADR-0290).
   When an app password or API token is revoked, expires or is replaced, a service account is disabled, deleted or loses a role, or a
@@ -18,7 +28,7 @@ minor releases may include breaking changes.
   `ISignInCheck`, registers it with `AddElarionSignInCheck<T>()` and calls `ISignIns.ChangedAsync(userId)` where it closes an account.
   An answer it keeps open itself enters the same list with `IOpenSignIns`. A check that fails ends nothing. The meter is `Elarion.SignIns`. See
   [Open connections end with the sign-in](https://elarion.wimmesberger.dev/docs/capabilities/open-sign-ins).
-- **A person who was locked out loses what is open, with ASP.NET Core Identity** (`Elarion.AspNetCore.Identity`, spec 0141, ADR-0290). With
+- **A person who was locked out loses what is open, with ASP.NET Core Identity** (`Elarion.AspNetCore`, spec 0141, ADR-0290). With
   `AddElarionIdentity`, connections and streams end within a minute, without code of the application, when the person is deleted, locked
   out, refused by `SignInManager.CanSignInAsync`, loses a role or gets a new security stamp, for example with a changed password; app
   passwords outlive the stamp. After a password change call `SignInManager.RefreshSignInAsync`, or the person's own page gets no stream

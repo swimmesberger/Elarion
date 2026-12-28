@@ -2,12 +2,14 @@
 
 ## 2026-12-28
 
+* **Update**: the [plan of spec 0141](../specs/0141-open-connections-end-with-the-sign-in.plan.md) has the check of ASP.NET Core Identity in `Elarion.AspNetCore`, because Identity no longer needs EF Core ([ADR-0288](decisions/0288-identity-has-stores-on-the-sql-session.md))
 * **Update**: a review of [spec 0141](../specs/0141-open-connections-end-with-the-sign-in.md): SC-003 names the 50 seconds the checks are asked at, FR-014 says that a role deleted for everybody is not noticed, and FR-018 that the call throws in a unit of work no handler owns. [ADR-0290](decisions/0290-what-is-open-is-asked-again-whether-its-sign-in-holds.md) compares the relay with the hints, and the glossary has the open sign-in
 * **Update**: [Open connections end with the sign-in](capabilities/open-sign-ins.mdx) and [ASP.NET Core Identity](capabilities/identity.mdx) describe the check of Identity. [Spec 0141](../specs/0141-open-connections-end-with-the-sign-in.md) and its plan say what Identity 11.0 showed: a removed passkey does not change the security stamp, and telling a lost role needs the role type
 * **Creation**: the published page [Open connections end with the sign-in](capabilities/open-sign-ins.mdx), with links from connections, streams, client events, devices and app passwords. [Spec 0141](../specs/0141-open-connections-end-with-the-sign-in.md), its plan and [ADR-0290](decisions/0290-what-is-open-is-asked-again-whether-its-sign-in-holds.md) say what building it showed: app passwords send their notice at once, and an entry of the list has a token instead of a callback
 
 ## 2026-12-27
 
+* **Creation**: the draft [spec 0139](../specs/0139-identity-on-the-sql-session.md) with its plan and the proposed [ADR-0288](decisions/0288-identity-has-stores-on-the-sql-session.md): ASP.NET Core Identity on the SQL session, because an application had to add EF Core for the Identity tables alone
 * **Update**: approved [spec 0141](../specs/0141-open-connections-end-with-the-sign-in.md) and accepted [ADR-0290](decisions/0290-what-is-open-is-asked-again-whether-its-sign-in-holds.md)
 * **Creation**: [spec 0142](../specs/0142-queue-consumers-outside-the-application.md) with its plan and [ADR-0291](decisions/0291-a-queue-has-consumers-outside-the-application-and-device-commands-are-one.md): messages that expire, consumers outside the application, and device commands on the queue; the glossary has the outside consumer
 * **Update**: the examples of [durable objects](capabilities/durable-objects.mdx) and [background work](concepts/background-work.mdx) no longer build what `Elarion.Devices` ships, pairing and noticing silence, and say to look for a package first
