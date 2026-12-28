@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Elarion.Abstractions.Contracts;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.AmbientTenant;
 using Elarion.ClientCommands;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,7 +19,7 @@ internal sealed class DeviceCommandStoredContracts(IEnumerable<DeviceCommandDesc
     public async IAsyncEnumerable<StoredContractRows> CheckAsync(IServiceProvider services,
         [EnumeratorCancellation] CancellationToken cancellationToken) {
         // Where each tenant has a store, a command is in the store of its principal's tenant.
-        if (TenantLabel.Read(services) is null && services.GetService(typeof(IStoreLoop)) is not null) yield break;
+        if (TenantLabel.IsOutsideTenantStores(services)) yield break;
 
         // The label of a device's command is the kind of the device.
         await foreach (var names in services.GetRequiredService<ICommandLedger<DeviceCommandLayer>>().CountAsync(cancellationToken)

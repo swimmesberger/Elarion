@@ -37,7 +37,7 @@ internal sealed class WorkflowRunStore(
 
     /// <summary>Whether the scope is on the application's own store, which has no runs (FR-007).</summary>
     public static bool IsOutsideTenant(IServiceProvider services) {
-        return services.GetService(typeof(IStoreLoop)) is not null && TenantLabel.Read(services) is null;
+        return TenantLabel.IsOutsideTenantStores(services);
     }
 
     /// <summary>

@@ -562,7 +562,7 @@ public sealed class OperationSchemaGenerationToolTests {
             types: """
                    public sealed class Notes : IBuildTimeDocument {
                        public string Path => "openapi/public.json";
-                       public bool IsReleasedContract => true;
+                       public bool IsHttpApi => true;
                        public async Task WriteAsync(IServiceProvider services, Stream destination, CancellationToken cancellationToken) =>
                            await destination.WriteAsync("{}"u8.ToArray(), cancellationToken);
                    }

@@ -16,7 +16,7 @@ internal sealed class OpenApiBuildTimeDocument(string documentName, bool isHttpA
 
     public string Path => $"openapi/{_name}.json";
 
-    public bool IsReleasedContract => isHttpApi;
+    public bool IsHttpApi => isHttpApi;
 
     public async Task WriteAsync(IServiceProvider services, Stream destination, CancellationToken cancellationToken) {
         var document = await services.GetRequiredKeyedService<IOpenApiDocumentProvider>(_name)

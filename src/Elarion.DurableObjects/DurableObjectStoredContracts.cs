@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Elarion.Abstractions.Contracts;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
 using Elarion.AmbientTenant;
 using Elarion.Sql;
@@ -22,7 +21,7 @@ internal sealed class DurableObjectStoredContracts(DurableObjectCatalog catalog)
     public async IAsyncEnumerable<StoredContractRows> CheckAsync(IServiceProvider services,
         [EnumeratorCancellation] CancellationToken cancellationToken) {
         // Where each tenant has a store, an object belongs to a tenant.
-        if (TenantLabel.Read(services) is null && services.GetService(typeof(IStoreLoop)) is not null) yield break;
+        if (TenantLabel.IsOutsideTenantStores(services)) yield break;
 
         var session = services.GetRequiredService<ISqlSession>();
         var json = services.GetRequiredService<IElarionJsonSerialization>().Options;

@@ -50,7 +50,7 @@ internal sealed class JobConsumers : IQueueHandlerSource {
     public IReadOnlyList<QueueHandlerDescriptor> Handlers { get; }
 
     /// <inheritdoc />
-    public StoredMessageNames? MessageNames { get; } = new(StoredContractKinds.Jobs, JobMessages.Prefix);
+    public StoredMessageNames? MessageNames { get; } = new() { Kind = StoredContractKinds.Jobs, Prefix = JobMessages.Prefix };
 
     private QueueHandlerDescriptor ConsumerOf(JobDescriptor job) {
         var policy = _policies.Of(job);

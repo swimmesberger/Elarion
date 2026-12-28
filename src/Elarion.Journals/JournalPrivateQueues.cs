@@ -29,7 +29,9 @@ internal sealed class JournalPrivateQueues(JournalCatalog catalog) : IQueueHandl
     ];
 
     /// <inheritdoc />
-    public StoredMessageNames? MessageNames { get; } = new(StoredContractKinds.Consumers, JournalConsumerDescriptor.PrivateQueuePrefix);
+    public StoredMessageNames? MessageNames { get; } = new() {
+        Kind = StoredContractKinds.Consumers, Prefix = JournalConsumerDescriptor.PrivateQueuePrefix
+    };
 
     public static string NameOf(string consumer) {
         return JournalConsumerDescriptor.PrivateQueuePrefix + consumer;

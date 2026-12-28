@@ -4,7 +4,7 @@ namespace Elarion.AspNetCore;
 /// A document the host describes itself with, which the build-time export writes beside the schema (ADR-0236): the
 /// export starts the host once, inert, and writes every registration it resolves from it. A package registers one per
 /// document it describes; <c>Elarion.AspNetCore.OpenApi</c> registers one per OpenAPI document, so the export itself
-/// knows no document format.
+/// refers to no package that makes one.
 /// </summary>
 public interface IBuildTimeDocument {
     /// <summary>
@@ -14,10 +14,10 @@ public interface IBuildTimeDocument {
     string Path { get; }
 
     /// <summary>
-    /// Whether others than the application's own client depend on what the document describes, as they do on an HTTP API's
-    /// (<c>[HttpApi]</c>). The build then compares it with the document of the last release (ADR-0315).
+    /// Whether it is the OpenAPI document of an HTTP API (<c>[HttpApi]</c>), at <c>openapi/{name}.json</c>. Others than the
+    /// application's own client depend on such an API, so the build compares the document with the last release's (ADR-0315).
     /// </summary>
-    bool IsReleasedContract => false;
+    bool IsHttpApi => false;
 
     /// <summary>Writes the document to <paramref name="destination"/>.</summary>
     /// <param name="services">The services of the started host.</param>

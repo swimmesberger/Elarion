@@ -5,6 +5,16 @@ namespace Elarion.Abstractions.Contracts;
 /// one for each store. The build writes them into <c>stored-schema.json</c> and compares that with the last release, and
 /// <c>contracts check</c> asks the database. An application with a store of its own takes part in the same way.
 /// </summary>
+/// <example>
+/// <code>
+/// internal sealed class DraftContracts : IStoredContracts {
+///     public IReadOnlyList&lt;StoredContract&gt; Contracts { get; } =
+///         [new() { Kind = "drafts", Name = "invoice", PayloadType = typeof(InvoiceDraft) }];
+/// }
+///
+/// services.AddSingleton&lt;IStoredContracts, DraftContracts&gt;();
+/// </code>
+/// </example>
 public interface IStoredContracts {
     /// <summary>The contracts, read once the host is built. No name may be twice in a kind.</summary>
     IReadOnlyList<StoredContract> Contracts { get; }

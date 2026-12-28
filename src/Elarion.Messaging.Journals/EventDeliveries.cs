@@ -35,7 +35,7 @@ internal sealed class EventDeliveries(EventCatalog events, IElarionJsonSerializa
     ];
 
     /// <inheritdoc />
-    public StoredMessageNames? MessageNames { get; } = new(StoredContractKinds.Consumers, Prefix);
+    public StoredMessageNames? MessageNames { get; } = new() { Kind = StoredContractKinds.Consumers, Prefix = Prefix };
 
     public static string NameOf(string consumer) {
         return Prefix + consumer;

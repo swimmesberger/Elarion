@@ -190,7 +190,7 @@ internal sealed class ReleasedContracts(string folder, IReadOnlyList<ContractFil
     }
 
     private static bool IsApi(string name) {
-        return name.StartsWith(HttpApiFolder, StringComparison.Ordinal);
+        return name is not (OperationsFile or StoredFile);
     }
 
     private static ContractIdentity Api(string name) {

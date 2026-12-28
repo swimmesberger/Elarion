@@ -91,15 +91,15 @@ internal static class Program {
             documents.Add((storedPath, Encoding.UTF8.GetBytes(StoredContractSchemaExporter.Generate(services, PackagedModules.ByAssembly(services)))));
             contracts.Add(new ContractFile(ReleasedContracts.StoredFile, storedPath));
 
-            // The documents the host registers, OpenAPI's among them, come from the same inert start (ADR-0236); the
-            // export knows no document format.
+            // The documents the host registers, OpenAPI's among them, come from the same inert start (ADR-0236). Those of
+            // the HTTP APIs are compared with the last release.
             foreach (var document in services.GetServices<IBuildTimeDocument>()) {
                 var path = DocumentPath(documentsDirectory, document.Path);
                 if (documents.Any(written => string.Equals(written.Path, path, StringComparison.Ordinal)))
                     throw new InvalidOperationException($"Two documents of the host are written to '{document.Path}'.");
 
                 documents.Add((path, await WriteDocumentAsync(services, document)));
-                if (document.IsReleasedContract) contracts.Add(new ContractFile(document.Path, path));
+                if (document.IsHttpApi) contracts.Add(new ContractFile(document.Path, path));
             }
         });
 

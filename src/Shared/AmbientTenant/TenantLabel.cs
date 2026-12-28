@@ -20,6 +20,14 @@ internal static class TenantLabel {
     }
 
     /// <summary>
+    /// Whether each tenant has a store and the scope of <paramref name="services"/> is in none, so on the application's own store,
+    /// which has no rows of a tenant.
+    /// </summary>
+    public static bool IsOutsideTenantStores(IServiceProvider services) {
+        return services.GetService(typeof(IStoreLoop)) is not null && Read(services) is null;
+    }
+
+    /// <summary>
     /// Enters the tenant of <paramref name="label"/> in the scope of <paramref name="services"/>, where the row runs; nothing
     /// for a row without a label, without tenancy, or in a scope whose rows get that label already. The system scope is not
     /// one of them, even where the caller's own tenant is the label (ADR-0294). A call that writes in its caller's scope

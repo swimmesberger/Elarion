@@ -221,7 +221,7 @@ public sealed class HttpApiTests {
         // An operation that is a route of the HTTP API as well stays an operation of the client, and says whose it is besides.
         schema["methods"]!["shipping.sendParcel"]!["httpApi"]!.GetValue<string>().Should().Be("public");
         schema["endpoints"]!.AsObject().Should().NotContainKey("shipping.sendParcel");
-        app.Services.GetServices<IBuildTimeDocument>().Where(static document => document.IsReleasedContract)
+        app.Services.GetServices<IBuildTimeDocument>().Where(static document => document.IsHttpApi)
             .Select(static document => document.Path).Should().Equal("openapi/public.json");
     }
 

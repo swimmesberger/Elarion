@@ -223,8 +223,8 @@ step of a prepared change is still reported, and is accepted then:
   present name, on every transport that routes by name, and MUST be recorded under the present name.
 - **FR-022**: Lists of operations (tools of a model, documents, the generated client) MUST show the present name only.
   The schema MUST name the former ones.
-- **FR-023**: A former name that is an operation's present name, or a former name of two, MUST be a compile error within
-  a module and fail the start across modules.
+- **FR-023**: A former name that is an operation's present name, or a former name of two, MUST be a compile error of the
+  application, within a module and across modules, and MUST fail the start where a dispatcher is filled by hand.
 - **FR-024**: The number of calls under a former name MUST be visible in the telemetry, so a developer sees when nobody
   uses it any more.
 - **FR-025**: A former name MUST NOT carry a permission of its own: the present name's permission counts, and the

@@ -132,7 +132,7 @@ internal static class JobStores {
 
     /// <summary>Whether the scope of <paramref name="services"/> works on the application's own store when it reads jobs.</summary>
     public static bool ReadsOwnStore(IServiceProvider services) {
-        return services.GetService(typeof(IStoreLoop)) is not null && TenantLabel.Read(services) is null;
+        return TenantLabel.IsOutsideTenantStores(services);
     }
 }
 

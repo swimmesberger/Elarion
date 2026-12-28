@@ -148,6 +148,10 @@ public interface IQueueHandlerSource {
 }
 
 /// <summary>How a layer names its messages: the prefix, and then the name of a contract.</summary>
-/// <param name="Kind">The kind of the contracts, one of <see cref="Contracts.StoredContractKinds"/>.</param>
-/// <param name="Prefix">What the names of the messages start with.</param>
-public sealed record StoredMessageNames(string Kind, string Prefix);
+public sealed record StoredMessageNames {
+    /// <summary>The kind of the contracts, one of <see cref="Contracts.StoredContractKinds"/>.</summary>
+    public required string Kind { get; init; }
+
+    /// <summary>What the names of the messages start with.</summary>
+    public required string Prefix { get; init; }
+}

@@ -102,7 +102,7 @@ journals or workflows may use one name.
     the name of the module.
   - What the build wrote is in a list, `obj/{Project}.ElarionContractFiles.cache`, one file per line with its name below
     `contracts/`. The verbs read it and need no other knowledge of the host. An `IBuildTimeDocument` says with
-    `IsReleasedContract` whether it belongs there; the document of an `[HttpApi]` does.
+    `IsHttpApi` whether it is that of an `[HttpApi]`, which belongs there.
   - The prefix is the contract `prefix`, and the roles, permissions, features and constants are together the contract
     `vocabulary`, whose changes are notes.
   - A host whose build writes into the released folder fails (`ELARIONRPCGEN002`): the published example of the OpenAPI export
