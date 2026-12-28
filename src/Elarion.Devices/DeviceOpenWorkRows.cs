@@ -85,8 +85,11 @@ internal sealed record DeviceCommandEntry {
 
     public bool IsOpen => State is DeviceCommandState.Waiting or DeviceCommandState.Sent or DeviceCommandState.Running;
 
-    /// <summary>When it ends as expired, unless something else ends it before.</summary>
-    public DateTimeOffset OverdueAt => State == DeviceCommandState.Waiting ? ExpiresAt : ExpiresAt + Grace;
+    /// <summary>Until when a waiting one may be sent: a device is told in whole seconds how long it may still start it.</summary>
+    public DateTimeOffset SendableUntil => ExpiresAt - TimeSpan.FromSeconds(1);
+
+    /// <summary>When it ends as expired once it was sent, unless the device ends it before.</summary>
+    public DateTimeOffset OverdueAt => ExpiresAt + Grace;
 
     public SentDeviceCommand ToCommand() {
         return new SentDeviceCommand {
@@ -104,8 +107,11 @@ internal sealed record DeviceCommandEntry {
     }
 }
 
-/// <summary>What is open for one device: its versions, and the command that was sent or runs, else the oldest that waits.</summary>
-internal sealed record DeviceOpenWorkEntry(DeviceConfigurationEntry Configuration, DeviceCommandEntry? Next);
+/// <summary>
+/// What is open for one device: its versions, and the command that was sent or runs. <paramref name="ComesSoon"/> when there is
+/// none yet, but one waits that will be the next without another change.
+/// </summary>
+internal sealed record DeviceOpenWorkEntry(DeviceConfigurationEntry Configuration, DeviceCommandEntry? Next, bool ComesSoon = false);
 
 /// <summary>
 /// The versions and commands of devices, in the caller's unit of work and in the store of the device's tenant. After the
@@ -127,8 +133,11 @@ internal interface IDeviceOpenWorkStore {
     ValueTask PutConfigurationAsync(DeviceConfigurationEntry configuration, string? tenantId,
         CancellationToken cancellationToken);
 
-    /// <summary>Reads both at once.</summary>
-    ValueTask<DeviceOpenWorkEntry> FindOpenAsync(string deviceId, CancellationToken cancellationToken);
+    /// <summary>
+    /// Reads the versions, and answers the command the device has or else sends it the next one, after it ended what is over.
+    /// Whoever asks at the same moment gets the same command.
+    /// </summary>
+    ValueTask<DeviceOpenWorkEntry> TakeOpenAsync(string deviceId, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>
     /// Adds a command, after it cancelled the waiting ones of its name if <paramref name="replace"/>; false when
@@ -142,18 +151,18 @@ internal interface IDeviceOpenWorkStore {
     ValueTask<IReadOnlyList<DeviceCommandEntry>> ListCommandsAsync(string deviceId, long? before, int limit,
         CancellationToken cancellationToken);
 
-    /// <summary>Notes that a waiting command is sent now; false when it is not waiting any more.</summary>
-    ValueTask<bool> MarkSentAsync(DeviceCommandEntry command, DateTimeOffset now, CancellationToken cancellationToken);
+    /// <summary>Cancels a command that waits; answers null, and changes nothing, when it does not.</summary>
+    ValueTask<DeviceCommandEntry?> CancelCommandAsync(Guid id, CancellationToken cancellationToken);
 
     /// <summary>Notes that a command runs, once; from now on it has the time it may run.</summary>
     ValueTask MarkRunningAsync(Guid id, string deviceId, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Ends an open command of the device and publishes <see cref="DeviceCommandEnded"/> with it; answers null, and changes
-    /// nothing, when it is not open or, with <paramref name="waitingOnly"/>, was sent.
+    /// Ends an open command of the device with the outcome it reported, and publishes <see cref="DeviceCommandEnded"/>. Of a
+    /// command that is not open, or of another device, it changes nothing.
     /// </summary>
-    ValueTask<DeviceCommandEntry?> EndCommandAsync(Guid id, string deviceId, DeviceCommandState state, string? result,
-        string? error, DateTimeOffset now, bool waitingOnly, CancellationToken cancellationToken);
+    ValueTask EndCommandAsync(Guid id, string deviceId, DeviceCommandState state, string? result, string? error,
+        DateTimeOffset now, CancellationToken cancellationToken);
 }
 
 /// <summary>A device with a link on this node, and what the node knows of it.</summary>
@@ -171,9 +180,6 @@ internal interface IDeviceLinkStore {
     /// <summary>What is open for each device, without its content.</summary>
     ValueTask<IReadOnlyCollection<DeviceLinkPeek>> PeekAsync(IReadOnlyCollection<DeviceIdentity> devices,
         CancellationToken cancellationToken);
-
-    /// <summary>Ends the commands whose time is over, with their events.</summary>
-    ValueTask EndOverdueAsync(DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>Deletes the commands that ended before a time.</summary>
     ValueTask DeleteEndedAsync(DateTimeOffset before, CancellationToken cancellationToken);

@@ -219,8 +219,10 @@ A command is a row with an id, its arguments, a time it expires, and a state:
 - **Arguments are stored in the clear**, as a job's are, so a secret belongs in the configuration.
 
 A command is no job. A job is run by a worker that claims it and holds a lease; a command waits for one particular
-device, which may not exist for hours. Putting commands into the job store was considered and rejected, because every
-rule of the claim (lease, retry, limit per node) would have to be switched off for them.
+device, which may not exist for hours. While it is open it is a message of the queue below the jobs, beside its row: the
+queue keeps the order, gives out one at a time and ends what is over, and the device is a consumer outside the application
+([ADR-0291](decisions/0291-a-queue-has-consumers-outside-the-application-and-device-commands-are-one.md)). It had a queue of its
+own in that row before.
 
 ## 7. What travels: the device protocol
 

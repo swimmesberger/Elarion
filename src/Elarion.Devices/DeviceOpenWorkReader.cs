@@ -8,8 +8,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Elarion.Devices;
 
 /// <summary>
-/// Reads what is open for a device, for a link and for a device that asks (spec 0121): it ends a command whose time is over,
-/// marks the next one as sent, and asks the application for a newer configuration.
+/// Reads what is open for a device, for a link and for a device that asks (spec 0121): the command it has or gets next, and,
+/// from the application, a newer configuration.
 /// </summary>
 internal sealed class DeviceOpenWorkReader(
     IDeviceOpenWorkStore store,
@@ -20,11 +20,7 @@ internal sealed class DeviceOpenWorkReader(
     /// <summary>When a source that failed is asked again.</summary>
     internal static readonly TimeSpan SourceRetry = TimeSpan.FromSeconds(30);
 
-    // A device is told in whole seconds how long it may still start a command; with less than one it could only drop it.
-    private static readonly TimeSpan ShortestRest = TimeSpan.FromSeconds(1);
-
-    // Another node may end or send the same command in between; then the row is read again.
-    private const int Attempts = 10;
+    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(1);
 
     private readonly ILogger _logger = logger ?? NullLogger<DeviceOpenWorkReader>.Instance;
 
@@ -39,7 +35,18 @@ internal sealed class DeviceOpenWorkReader(
         Guid? sent, CancellationToken cancellationToken) {
         if (!store.Serves(device.TenantId)) return (new DeviceOpenWork(), null);
 
-        var (entry, command, lookAgainAt) = await NextAsync(device.Id, sent, cancellationToken).ConfigureAwait(false);
+        var now = DeviceTimes.Now(time);
+        var (entry, next, comesSoon) = await store.TakeOpenAsync(device.Id, now, cancellationToken).ConfigureAwait(false);
+        var lookAgainAt = next?.OverdueAt;
+        // Whoever sends to the device in this moment keeps its overdue command from ending.
+        if (comesSoon || lookAgainAt <= now) lookAgainAt = now + Soon;
+        // In its last seconds only an outcome is waited for (FR-012).
+        var command = next is null || next.Id == sent || now >= next.ExpiresAt
+            ? null
+            : new DeviceCommandToRun {
+                Id = next.Id, Name = next.Name, Arguments = JsonElement.Parse(next.Arguments), ExpiresAt = next.ExpiresAt,
+                RunsFor = next.RunsFor
+            };
         DeviceConfigurationContent? configuration = null;
         var wanted = entry.Wanted;
         if (kinds.Find(device.Kind)?.Configuration is { } source
@@ -53,34 +60,6 @@ internal sealed class DeviceOpenWorkReader(
         }
 
         return (new DeviceOpenWork { Configuration = configuration, Command = command }, lookAgainAt);
-    }
-
-    private async ValueTask<(DeviceConfigurationEntry Configuration, DeviceCommandToRun? Command, DateTimeOffset? LookAgainAt)>
-        NextAsync(string deviceId, Guid? sent, CancellationToken cancellationToken) {
-        for (var attempt = 0;; attempt++) {
-            var (configuration, next) = await store.FindOpenAsync(deviceId, cancellationToken).ConfigureAwait(false);
-            if (next is null || attempt == Attempts) return (configuration, null, null);
-
-            var now = DeviceTimes.Now(time);
-            if (now >= next.OverdueAt
-                || (next.State == DeviceCommandState.Waiting && next.ExpiresAt - now < ShortestRest)) {
-                await store.EndCommandAsync(next.Id, deviceId, DeviceCommandState.Expired, null, null, now, false,
-                    cancellationToken).ConfigureAwait(false);
-                continue;
-            }
-
-            if (next.State == DeviceCommandState.Waiting) {
-                if (!await store.MarkSentAsync(next, now, cancellationToken).ConfigureAwait(false)) continue;
-                next = next with { State = DeviceCommandState.Sent };
-            }
-            // In its last seconds only an outcome is waited for (FR-012).
-            else if (next.Id == sent || now >= next.ExpiresAt) return (configuration, null, next.OverdueAt);
-
-            return (configuration, new DeviceCommandToRun {
-                Id = next.Id, Name = next.Name, Arguments = JsonElement.Parse(next.Arguments), ExpiresAt = next.ExpiresAt,
-                RunsFor = next.RunsFor
-            }, next.OverdueAt);
-        }
     }
 
     private async ValueTask<DeviceConfigurationContent?> ReadContentAsync(DeviceConfigurationDescriptor source,

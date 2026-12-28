@@ -11,14 +11,14 @@ namespace Elarion.Devices;
 
 /// <summary>
 /// The links of this node, each with a loop that sends its device what is open (spec 0121, ADR-0280). A hint wakes a loop when
-/// a change commits; every 30 seconds all of them are compared with the rows, because a hint can be lost. The same round ends
-/// the commands whose time is over, on hosts without a link too.
+/// a change commits; every 30 seconds all of them are compared with the rows, because a hint can be lost. Commands whose time
+/// is over are ended by the store.
 /// </summary>
 internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, ISqlHintListener {
     /// <summary>The channel of the hints: <c>w:{device}</c> wakes its link, <c>l:{number}:{device}</c> names its newest one.</summary>
     internal const string Channel = "elarion_device_links";
 
-    /// <summary>How often the links are compared with the rows, and overdue commands are looked for.</summary>
+    /// <summary>How often the links are compared with the rows.</summary>
     internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
 
     private static readonly TimeSpan PurgeInterval = TimeSpan.FromHours(1);
@@ -124,8 +124,6 @@ internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, ISqlHintLis
                 cancellationToken).ConfigureAwait(false);
         }
 
-        await TryAsync(token => Store.EndOverdueAsync(now, token), "Device commands whose time is over could not be ended",
-            cancellationToken).ConfigureAwait(false);
         if (now < _nextPurge) return;
         _nextPurge = now + PurgeInterval;
         await TryAsync(token => Store.DeleteEndedAsync(now - _options.HistoryRetention, token),

@@ -73,9 +73,9 @@ internal sealed partial record DeviceCommandRow {
     }
 }
 
-/// <summary>What is open for one device: its versions with the columns of the command that is next, if there is one.</summary>
-[SqlRecord("elarion_device_commands")]
-internal sealed partial record DeviceOpenWorkRow {
+/// <summary>What one look at a device finds: the versions of its configuration, and its open command that is sent or the oldest.</summary>
+[SqlRecord("elarion_device_configurations")]
+internal sealed partial record DeviceLookRow {
     [SqlKey]
     public required long Wanted { get; init; }
 
@@ -83,35 +83,15 @@ internal sealed partial record DeviceOpenWorkRow {
 
     public long? Failed { get; init; }
 
-    public Guid? Id { get; init; }
+    public Guid? CommandId { get; init; }
 
-    public string? Kind { get; init; }
+    public short? CommandState { get; init; }
 
-    public string? Name { get; init; }
+    public DateTimeOffset? CommandExpiresAt { get; init; }
 
-    public string? TenantId { get; init; }
-
-    public string? Arguments { get; init; }
-
-    public short? State { get; init; }
-
-    public TimeSpan? RunsFor { get; init; }
-
-    public DateTimeOffset? CreatedAt { get; init; }
-
-    public DateTimeOffset? ExpiresAt { get; init; }
-
-    /// <summary>What the row holds.</summary>
-    public DeviceOpenWorkEntry ToEntry(string deviceId) {
-        return new DeviceOpenWorkEntry(
-            new DeviceConfigurationEntry { DeviceId = deviceId, Wanted = Wanted, Applied = Applied, Failed = Failed },
-            Id is not { } id
-                ? null
-                : new DeviceCommandEntry {
-                    Id = id, DeviceId = deviceId, TenantId = TenantId, Kind = Kind!, Name = Name!, Arguments = Arguments!,
-                    State = (DeviceCommandState)State!.Value, RunsFor = RunsFor!.Value, CreatedAt = CreatedAt!.Value,
-                    ExpiresAt = ExpiresAt!.Value
-                });
+    /// <summary>The versions.</summary>
+    public DeviceConfigurationEntry ToEntry(string deviceId) {
+        return new DeviceConfigurationEntry { DeviceId = deviceId, Wanted = Wanted, Applied = Applied, Failed = Failed };
     }
 }
 
@@ -124,13 +104,11 @@ internal sealed partial record DeviceLinkRow {
     public required long Link { get; init; }
 }
 
-/// <summary>What is open for one of many devices, without its content.</summary>
-[SqlRecord("elarion_device_commands")]
-internal sealed partial record DeviceLinkPeekRow {
+/// <summary>The version one of many devices should have.</summary>
+[SqlRecord("elarion_device_configurations")]
+internal sealed partial record DeviceWantedRow {
     [SqlKey]
     public required string DeviceId { get; init; }
 
     public required long Wanted { get; init; }
-
-    public Guid? NextCommand { get; init; }
 }

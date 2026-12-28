@@ -127,8 +127,7 @@ internal sealed class DeviceCommandService(
         if (command is null) return DeviceErrors.CommandNotFound;
 
         using var inTenant = TenantLabel.Enter(services, command.TenantId);
-        var cancelled = await store.EndCommandAsync(commandId, command.DeviceId, DeviceCommandState.Cancelled, null, null,
-            DeviceTimes.Now(time), true, cancellationToken).ConfigureAwait(false);
+        var cancelled = await store.CancelCommandAsync(commandId, cancellationToken).ConfigureAwait(false);
         return cancelled is null ? DeviceErrors.CommandSent : cancelled.ToCommand();
     }
 

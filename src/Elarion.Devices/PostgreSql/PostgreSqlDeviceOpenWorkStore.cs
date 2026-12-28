@@ -1,6 +1,7 @@
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Queues;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -8,13 +9,25 @@ namespace Elarion.Devices.PostgreSql;
 
 /// <summary>
 /// The versions and commands of devices on the scope's session (spec 0121, ADR-0280): part of the caller's unit of work, or
-/// committed by each call. Only a call that needs two statements, or publishes an event, opens a unit of work of its own.
+/// committed by each call.
 /// </summary>
+/// <remarks>
+/// A command is a record here and a message of the queue with the same id (ADR-0291). Each change goes to the message first,
+/// then to the record, in one transaction: the queue ends messages in that order too, so the two never wait for each other.
+/// </remarks>
 internal sealed class PostgreSqlDeviceOpenWorkStore(
     ISqlSession session,
+    IQueueStore queue,
     DeviceOpenWorkNotice notice,
+    TimeProvider time,
     IServiceProvider services) : IDeviceOpenWorkStore {
-    // Without a consumer registered anywhere there is no bus, and an end is one statement.
+    // Another reader may send a command between two looks at it.
+    private const int Attempts = 10;
+
+    // What the device said of the command whose message this scope is ending.
+    private Reported? _reported;
+
+    // Without a consumer registered anywhere there is no bus.
     private IIntegrationEventBus? Bus => services.GetService<IIntegrationEventBus>();
 
     /// <inheritdoc />
@@ -63,54 +76,112 @@ internal sealed class PostgreSqlDeviceOpenWorkStore(
     }
 
     /// <inheritdoc />
-    public async ValueTask<DeviceOpenWorkEntry> FindOpenAsync(string deviceId, CancellationToken cancellationToken) {
-        var row = await session.QueryFirstOrDefaultAsync<DeviceOpenWorkRow>(
+    public async ValueTask<DeviceOpenWorkEntry> TakeOpenAsync(string deviceId, DateTimeOffset now,
+        CancellationToken cancellationToken) {
+        await using var own = await BeginOwnAsync(cancellationToken).ConfigureAwait(false);
+        var look = (await session.QueryFirstOrDefaultAsync<DeviceLookRow>(
                 $"""
-                 SELECT COALESCE(c.wanted, 1) AS wanted, c.applied, c.failed, n.id, n.kind, n.name, n.tenant_id, n.arguments,
-                     n.state, n.runs_for, n.created_at, n.expires_at
-                 FROM (SELECT {deviceId}::text AS device_id) d
-                 LEFT JOIN {DeviceConfigurationRow.Table} c ON c.device_id = d.device_id
-                 LEFT JOIN LATERAL (
-                     SELECT * FROM {DeviceCommandRow.Table} WHERE device_id = d.device_id AND state < 3
-                     ORDER BY (state = 0), seq LIMIT 1) n ON true
+                 WITH turn AS MATERIALIZED (SELECT {Turn(deviceId)})
+                 SELECT COALESCE(c.wanted, 1) AS wanted, c.applied, c.failed, o.id AS command_id, o.state AS command_state,
+                     o.expires_at AS command_expires_at
+                 FROM turn LEFT JOIN {DeviceConfigurationRow.Table} c ON c.device_id = {deviceId}
+                     LEFT JOIN LATERAL (
+                         SELECT id, state, expires_at FROM {DeviceCommandRow.Table} WHERE device_id = {deviceId} AND state < 3
+                         ORDER BY state = 0, seq LIMIT 1) o ON true
                  """,
                 cancellationToken)
-            .ConfigureAwait(false);
-        return row!.ToEntry(deviceId);
+            .ConfigureAwait(false))!;
+        // The read began before the turn, so it may be behind: the queue decides. Where nothing is open it is not asked, since a
+        // send that commits now wakes the device's link after this.
+        var (next, comesSoon) = look.CommandId is null
+            ? (null, false)
+            : await NextAsync(deviceId, look, now, cancellationToken).ConfigureAwait(false);
+        if (own is not null) await own.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return new DeviceOpenWorkEntry(look.ToEntry(deviceId), next, comesSoon);
+    }
+
+    private async ValueTask<(DeviceCommandEntry? Next, bool ComesSoon)> NextAsync(string deviceId, DeviceLookRow look, DateTimeOffset now,
+        CancellationToken cancellationToken) {
+        var overdueAt = look.CommandExpiresAt + DeviceCommandEntry.Grace;
+        if (look.CommandState != 0 && now < overdueAt
+                                   && await FindCommandAsync(look.CommandId!.Value, cancellationToken).ConfigureAwait(false) is { IsOpen: true } has)
+            return (has, false);
+
+        if (await TakeNextAsync(deviceId, now, (look.CommandId!.Value, overdueAt!.Value), cancellationToken).ConfigureAwait(false) is { } next)
+            return (next, false);
+
+        // A send in a transaction above read committed cannot see that nothing is before its command, which is blocked until the
+        // queue finds it. No hint tells the link of that.
+        return (null, await queue.PeekAsync(DeviceCommandMessages.Name, [DeviceCommandMessages.KeyOf(deviceId)], cancellationToken)
+            .ConfigureAwait(false) is [{ State: MessageState.Blocked }]);
+    }
+
+    // The queue gives a message to one taker and tells the others nothing; they wait here, so that all get the same command.
+    private static SqlStatement Turn(string deviceId) {
+        return new SqlStatement($"pg_advisory_xact_lock(hashtextextended('elarion.device.commands:' || {deviceId}, 0))");
+    }
+
+    // In the turn of the device. How long a command has is in its record alone, and the caller knows it of the one it expects.
+    private async ValueTask<DeviceCommandEntry?> TakeNextAsync(string deviceId, DateTimeOffset now,
+        (Guid Id, DateTimeOffset OverdueAt) expected, CancellationToken cancellationToken) {
+        var key = DeviceCommandMessages.KeyOf(deviceId);
+        var left = expected.OverdueAt - now;
+        var options = new TakeOptions { Key = key, For = left > DeviceCommandEntry.Grace ? left : DeviceCommandEntry.Grace };
+        while (await queue.TakeAsync(DeviceCommandMessages.Name, deviceId, options, cancellationToken).ConfigureAwait(false)
+               is [var message]) {
+            var sent = await session.QueryFirstOrDefaultAsync<DeviceCommandRow>(
+                    $"UPDATE {DeviceCommandRow.Table} SET state = 1, sent_at = {now} WHERE id = {message.Id} AND state = 0 RETURNING *",
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (sent is null) {
+                // Its record is gone, so there is nothing to send.
+                await queue.EndTakenAsync(message.Id, deviceId, ct: cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
+            var command = sent.ToEntry();
+            if (command.Id != expected.Id)
+                await queue.ExtendAsync(command.Id, deviceId, command.OverdueAt - now, cancellationToken).ConfigureAwait(false);
+            Announce(deviceId, command.TenantId);
+            return command;
+        }
+
+        var taken = await queue.ListTakenAsync(DeviceCommandMessages.Name, deviceId, key, cancellationToken).ConfigureAwait(false);
+        return taken is [var one, ..] ? await FindCommandAsync(one.Id, cancellationToken).ConfigureAwait(false) : null;
     }
 
     /// <inheritdoc />
     public async ValueTask<bool> AddCommandAsync(DeviceCommandEntry command, bool replace,
         CancellationToken cancellationToken) {
-        await using var own = replace ? await BeginOwnAsync(cancellationToken).ConfigureAwait(false) : null;
-        if (replace) {
-            const short cancelled = (short)DeviceCommandState.Cancelled;
-            var ended = await session.QueryAsync<DeviceCommandRow>(
-                    $"""
-                     UPDATE {DeviceCommandRow.Table} SET state = {cancelled}, ended_at = {command.CreatedAt}
-                     WHERE device_id = {command.DeviceId} AND name = {command.Name} AND state = 0
-                     RETURNING *
-                     """,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            if (Bus is { } bus)
-                foreach (var row in ended)
-                    await bus.PublishAsync(row.ToEntry().ToEvent(), cancellationToken).ConfigureAwait(false);
-        }
-
-        // Several callers at the same moment can exceed the limit by their number; it keeps a table from filling, no more.
+        await using var own = await BeginOwnAsync(cancellationToken).ConfigureAwait(false);
+        // Those it replaces make room for it. Several callers at the same moment can exceed the limit by their number; it keeps
+        // a table from filling, no more.
         var added = await session.ExecuteAsync(
                 $"""
                  INSERT INTO {DeviceCommandRow.Table}
                      (id, device_id, tenant_id, kind, name, arguments, state, runs_for, created_at, expires_at)
                  SELECT {command.Id}, {command.DeviceId}, {command.TenantId}, {command.Kind}, {command.Name},
                      {command.Arguments}::json, 0, {command.RunsFor}, {command.CreatedAt}, {command.ExpiresAt}
-                 WHERE (SELECT count(*) FROM {DeviceCommandRow.Table} WHERE device_id = {command.DeviceId} AND state < 3)
+                 WHERE (SELECT count(*) FROM {DeviceCommandRow.Table} WHERE device_id = {command.DeviceId} AND state < 3
+                         AND NOT ({replace} AND name = {command.Name} AND state = 0))
                      < {DeviceCommandLimits.MaxOpen}
                  """,
                 cancellationToken)
             .ConfigureAwait(false);
         if (added == 0) return false;
+
+        await queue.EnqueueAsync(DeviceCommandMessages.Of(command), cancellationToken).ConfigureAwait(false);
+        if (replace) {
+            // After the send, which waited for every other one to this device: what those added is among them.
+            var replaced = await session.QueryValuesAsync<Guid>(
+                    $"""
+                     SELECT id FROM {DeviceCommandRow.Table}
+                     WHERE device_id = {command.DeviceId} AND name = {command.Name} AND state = 0 AND id <> {command.Id} ORDER BY seq
+                     """,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            foreach (var id in replaced) await queue.CancelWaitingAsync(id, cancellationToken).ConfigureAwait(false);
+        }
 
         Announce(command.DeviceId, command.TenantId);
         Wake(command.DeviceId);
@@ -135,57 +206,84 @@ internal sealed class PostgreSqlDeviceOpenWorkStore(
     }
 
     /// <inheritdoc />
-    public async ValueTask<bool> MarkSentAsync(DeviceCommandEntry command, DateTimeOffset now,
-        CancellationToken cancellationToken) {
-        // Another reader may have sent a command of an earlier number that became visible in between. The unique index on what
-        // is sent refuses the second one where even this check comes too early.
-        var marked = await session.ExecuteAsync(
-                $"""
-                 UPDATE {DeviceCommandRow.Table} SET state = 1, sent_at = {now} WHERE id = {command.Id} AND state = 0
-                 AND NOT EXISTS (
-                     SELECT 1 FROM {DeviceCommandRow.Table} WHERE device_id = {command.DeviceId} AND state IN (1, 2))
-                 """,
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (marked > 0) Announce(command.DeviceId, command.TenantId);
-        return marked > 0;
+    public async ValueTask<DeviceCommandEntry?> CancelCommandAsync(Guid id, CancellationToken cancellationToken) {
+        return await queue.CancelWaitingAsync(id, cancellationToken).ConfigureAwait(false) == MessageChange.Made
+            ? await FindCommandAsync(id, cancellationToken).ConfigureAwait(false)
+            : null;
     }
 
     /// <inheritdoc />
     public async ValueTask MarkRunningAsync(Guid id, string deviceId, DateTimeOffset now,
         CancellationToken cancellationToken) {
-        var running = await session.QueryFirstOrDefaultAsync<DeviceCommandRow>(
-                $"""
-                 UPDATE {DeviceCommandRow.Table} SET state = 2, sent_at = COALESCE(sent_at, {now}), expires_at = {now} + runs_for
-                 WHERE id = {id} AND device_id = {deviceId} AND state < 2 RETURNING *
-                 """,
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (running is not null) Announce(deviceId, running.TenantId);
+        var command = await FindCommandAsync(id, cancellationToken).ConfigureAwait(false);
+        if (command is not { State: DeviceCommandState.Waiting or DeviceCommandState.Sent } || command.DeviceId != deviceId)
+            return;
+
+        await using var own = await BeginOwnAsync(cancellationToken).ConfigureAwait(false);
+        await RunAsync().ConfigureAwait(false);
+        if (own is not null) await own.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+        async ValueTask RunAsync() {
+            // What sent it was rolled back, and the device has it all the same.
+            if (command.State == DeviceCommandState.Waiting) {
+                await session.ExecuteAsync($"SELECT {Turn(deviceId)}", cancellationToken).ConfigureAwait(false);
+                if ((await TakeNextAsync(deviceId, now, (id, command.OverdueAt), cancellationToken).ConfigureAwait(false))?.Id != id) return;
+            }
+
+            var has = command.RunsFor + DeviceCommandEntry.Grace;
+            if (!(await queue.ExtendAsync(id, deviceId, has, cancellationToken).ConfigureAwait(false)).IsSuccess) return;
+
+            var running = await session.ExecuteAsync(
+                    $"""
+                     UPDATE {DeviceCommandRow.Table} SET state = 2, expires_at = {now} + runs_for WHERE id = {id} AND state = 1
+                     """,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (running > 0) Announce(deviceId, command.TenantId);
+        }
     }
 
     /// <inheritdoc />
-    public async ValueTask<DeviceCommandEntry?> EndCommandAsync(Guid id, string deviceId, DeviceCommandState state,
-        string? result, string? error, DateTimeOffset now, bool waitingOnly, CancellationToken cancellationToken) {
-        var bus = Bus;
-        await using var own = bus is not null ? await BeginOwnAsync(cancellationToken).ConfigureAwait(false) : null;
-        var below = waitingOnly ? 1 : 3;
+    public async ValueTask EndCommandAsync(Guid id, string deviceId, DeviceCommandState state, string? result, string? error,
+        DateTimeOffset now, CancellationToken cancellationToken) {
+        _reported = new Reported(id, state, result, error, now);
+        try {
+            var failure = state == DeviceCommandState.Failed ? DeviceErrors.CommandUnsuccessful(state, error) : null;
+            for (var attempt = 0; attempt < Attempts; attempt++) {
+                if ((await queue.EndTakenAsync(id, deviceId, failure, cancellationToken).ConfigureAwait(false)).IsSuccess) return;
+
+                // What sent it was rolled back, and the device did it all the same: the message goes, the outcome counts.
+                var command = await FindCommandAsync(id, cancellationToken).ConfigureAwait(false);
+                if (command is not { State: DeviceCommandState.Waiting } || command.DeviceId != deviceId) return;
+                if (await queue.CancelWaitingAsync(id, cancellationToken).ConfigureAwait(false) != MessageChange.Running) return;
+            }
+        }
+        finally {
+            _reported = null;
+        }
+    }
+
+    /// <summary>
+    /// Writes to the record how the message of a command ended, in the transaction that ends it, and tells who wants to know.
+    /// </summary>
+    public async ValueTask EndedAsync(MessageEnd end, CancellationToken cancellationToken) {
+        var outcome = _reported is { } reported && reported.Id == end.Id
+            ? reported
+            : new Reported(end.Id, DeviceCommandMessages.StateOf(end.Outcome), null, null, DeviceTimes.Now(time));
         var row = await session.QueryFirstOrDefaultAsync<DeviceCommandRow>(
                 $"""
                  UPDATE {DeviceCommandRow.Table}
-                 SET state = {(short)state}, result = {result}::json, error = {error}, ended_at = {now}
-                 WHERE id = {id} AND device_id = {deviceId} AND state < {below} RETURNING *
+                 SET state = {(short)outcome.State}, result = {outcome.Result}::json, error = {outcome.Error}, ended_at = {outcome.At}
+                 WHERE id = {end.Id} AND state < 3 RETURNING *
                  """,
                 cancellationToken)
             .ConfigureAwait(false);
-        if (row is null) return null;
+        if (row is null) return;
 
         var ended = row.ToEntry();
-        if (bus is not null) await bus.PublishAsync(ended.ToEvent(), cancellationToken).ConfigureAwait(false);
-        Announce(deviceId, ended.TenantId);
-        Wake(deviceId);
-        if (own is not null) await own.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return ended;
+        if (Bus is { } bus) await bus.PublishAsync(ended.ToEvent(), cancellationToken).ConfigureAwait(false);
+        Announce(ended.DeviceId, ended.TenantId);
+        Wake(ended.DeviceId);
     }
 
     private async ValueTask<IUnitOfWorkScope?> BeginOwnAsync(CancellationToken cancellationToken) {
@@ -205,4 +303,6 @@ internal sealed class PostgreSqlDeviceOpenWorkStore(
         if (session.CurrentTransaction is null) notice.Announce([change]);
         else notice.AnnounceAfterCommit((ISqlSessionEnlistment)session, change);
     }
+
+    private sealed record Reported(Guid Id, DeviceCommandState State, string? Result, string? Error, DateTimeOffset At);
 }

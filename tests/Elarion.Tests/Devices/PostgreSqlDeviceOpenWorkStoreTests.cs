@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Devices;
+using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Infrastructure;
@@ -133,10 +134,10 @@ public sealed class PostgreSqlDeviceOpenWorkStoreTests(PostgreSqlDevicesFixture 
             for (var command = 0; command < 60; command++) expected.Add(await caller.SendAsync(device.Id, new OpenValve()));
         }
 
-        var store = host.Services.GetRequiredService<IDeviceLinkStore>();
-        var now = caller.Now + TimeSpan.FromHours(1);
-        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => store.EndOverdueAsync(now, Ct).AsTask(), Ct)));
-        await store.EndOverdueAsync(now, Ct);
+        var queue = host.Services.GetRequiredService<QueueWorker>();
+        caller.Time.Advance(TimeSpan.FromHours(1));
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(queue.EndOverAsync, Ct)));
+        await queue.EndOverAsync();
 
         Ended(host).Where(ended => expected.Contains(ended.CommandId)).Should().HaveCount(expected.Count)
             .And.OnlyHaveUniqueItems(static ended => ended.CommandId)
@@ -283,9 +284,10 @@ public sealed class TenantStoreDeviceOpenWorkTests(PostgreSqlMigrationsFixture f
         await node.RoundAsync();
         await Eventually(() => target.Commands.SequenceEqual([command]));
 
-        host.Services.GetRequiredService<IDeviceLinkStore>().Should().NotBeNull();
-        await host.Services.GetRequiredService<IDeviceLinkStore>().EndOverdueAsync(acme.Now + TimeSpan.FromHours(1), Ct);
-        (await acme.StateAsync(command)).Should().Be(DeviceCommandState.Expired);
+        acme.Time.Advance(TimeSpan.FromHours(1));
+        await host.Services.GetRequiredService<QueueWorker>().EndOverAsync();
+        // The link looks at the same moment, and whichever of the two comes first ends it.
+        await Eventually(async () => await acme.StateAsync(command) == DeviceCommandState.Expired);
         (await beta.StateAsync(elsewhere)).Should().Be(DeviceCommandState.Expired);
         host.Services.GetRequiredService<PublishedEvents>().All.Where(static item => item.Event is DeviceCommandEnded)
             .Select(static item => (item.Tenant, ((DeviceCommandEnded)item.Event).CommandId))

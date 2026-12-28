@@ -53,6 +53,11 @@
           "kind": "code",
           "version": "1",
           "name": "DeviceWorkTablesMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "DeviceCommandsOnTheQueueMigration"
         }
       ]
     },
@@ -320,13 +325,6 @@
             "id"
           ],
           "primary": true
-        },
-        {
-          "name": "UX_elarion_device_commands_sent",
-          "columns": [
-            "device_id"
-          ],
-          "partial": true
         }
       ]
     },

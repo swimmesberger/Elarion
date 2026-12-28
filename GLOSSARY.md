@@ -963,8 +963,8 @@ _Avoid_: settings (which belong to people and the application), desired properti
 
 **Device command**:
 Something a device is to do once: a row with a name, arguments and an expiry that ends as `Succeeded`, `Failed`, `Expired` or
-`Cancelled` (ADR-0280).
-_Avoid_: job (which any worker may run), message, downlink
+`Cancelled` (ADR-0280). While it is open, a message with the same id carries it, whose outside consumer is the device (ADR-0291).
+_Avoid_: job (which any worker may run), message (which only carries it), downlink
 
 **Device protocol**:
 What a device and an application say to each other: JSON-RPC 2.0 at one address, over a device link or by `POST` (ADR-0280).
