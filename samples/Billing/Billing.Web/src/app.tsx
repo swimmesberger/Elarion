@@ -13,6 +13,7 @@ import {routes as timeTracking} from "@acme/time-tracking"
 // The operator modules ship with Elarion's packages: their pages, mounted like those of any packaged module.
 import {routes as auditTrail} from "@swimmesberger/elarion-audit-trail"
 import {routes as jobs} from "@swimmesberger/elarion-jobs"
+import {routes as settings} from "@swimmesberger/elarion-settings"
 import {routes as clients} from "@billing/clients"
 import {routes as invoicing} from "@billing/invoicing"
 import type {ModuleManifest} from "@swimmesberger/elarion-contributions"
@@ -32,7 +33,7 @@ const indexRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   indexRoute, ...clients(rootRoute), ...invoicing(rootRoute), ...help(rootRoute), ...timeTracking(rootRoute), ...jobs(rootRoute),
-  ...auditTrail(rootRoute),
+  ...auditTrail(rootRoute), ...settings(rootRoute),
 ])
 
 export const router = createRouter({

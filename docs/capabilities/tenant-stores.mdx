@@ -293,6 +293,10 @@ another tenant or erasing this one is refused.
 
 ## Settings changes across nodes
 
+An operator works on the settings [of one tenant](/docs/capabilities/operating-settings#in-a-tenant) at a time. `ISettingsManager`
+reads the tenant's store, so a change is in force on every node once it is committed. A watch or an `IOptionsMonitor` hears of it
+through the change source below.
+
 The [PostgreSQL change source](/docs/concepts/settings#multi-node-change-notification-postgresql-listennotify) listens on one database,
 so under a store per tenant give it the catalog's connection string:
 

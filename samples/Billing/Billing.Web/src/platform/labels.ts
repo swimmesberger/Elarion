@@ -8,6 +8,7 @@ import {labels as clientsLabels} from "@billing/clients"
 import {labels as invoicingLabels} from "@billing/invoicing"
 import {labels as auditTrailLabels} from "@swimmesberger/elarion-audit-trail"
 import {labels as jobsLabels} from "@swimmesberger/elarion-jobs"
+import {labels as settingsLabels} from "@swimmesberger/elarion-settings"
 
 export const labels = createLabels({
   locale: "en-GB",
@@ -19,6 +20,7 @@ export const labels = createLabels({
     ...invoicingLabels,
     ...jobsLabels,
     ...auditTrailLabels,
+    ...settingsLabels,
     // ...and the app may say any of them its own way: here time is booked on clients.
     "timeTracking.column.target": "Client",
     "timeTracking.field.target": "Client",
@@ -27,5 +29,11 @@ export const labels = createLabels({
     "audit.resource.invoices": "Invoice",
     "audit.action.clients.create": "Created a client",
     "audit.action.invoices.create": "Created an invoice",
+    // What the settings page calls the app's settings and their members; without these it shows their keys and names.
+    "settings.dunning:collections-after.label": "Hand a client to collections",
+    "settings.dunning:reminder.label": "Payment reminder",
+    "settings.dunning:reminder.senderName.label": "Sender",
+    "settings.dunning:reminder.replyTo.label": "Reply to",
+    "settings.dunning:reminder.closing.label": "Closing lines",
   },
 })

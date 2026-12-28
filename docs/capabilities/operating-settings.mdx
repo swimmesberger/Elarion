@@ -1,11 +1,11 @@
 ---
 title: Operating settings
-description: The Settings module gives a host operations to see the settings its modules declare, where each value comes from, and to set or reset one, with the limits of the declaration, an audit record per change and no secret in any answer.
+description: The Settings module gives a host operations and a page to see the settings its modules declare, where each value comes from, and to set or reset one, with the limits of the declaration, an audit record per change and no secret in any answer.
 icon: SlidersHorizontal
 ---
 
 A module declares its [settings](/docs/concepts/settings) with a type, a default, limits and a description. A host can have the
-**Settings module**: operations with which a person sees all of them and changes one while the application runs. No setting needs an
+**Settings module**: operations and a [page](#the-page) with which a person sees all of them and changes one while the application runs. No setting needs an
 operation, a permission or a form of its own.
 
 The module is [opt-in](/docs/concepts/modules#opt-in-modules) and comes with `Elarion.Settings`. The host names it, and keeps the
@@ -70,6 +70,56 @@ A setting in an answer has:
 - **Every node reads the new value** through `ISettingsManager` once the call is committed. Code that takes settings from
   `IConfiguration` or `IOptionsMonitor`, or watches them, hears of a change on another node with
   [the change source of PostgreSQL](/docs/concepts/settings#multi-node-change-notification-postgresql-listennotify).
+
+## The page
+
+`Elarion.Settings` carries a page for the people who change the settings, as the module's
+[UI package](/docs/concepts/frontend-modules/packaged-ui-modules) inside the NuGet package. It calls the operations above and nothing
+else. The application mounts it in its own shell:
+
+```tsx title="app.tsx"
+import {routes as settings} from "@swimmesberger/elarion-settings"
+
+const routeTree = rootRoute.addChildren([
+  // … the application's routes
+  ...settings(rootRoute),      // below /settings; a second argument names another path
+])
+```
+
+```ts title="labels.ts"
+import {labels as settingsLabels} from "@swimmesberger/elarion-settings"
+
+export const labels = createLabels({
+  locale: "en-GB",
+  messages: {
+    ...settingsLabels,
+    // What the page calls the application's settings.
+    "settings.mail:retries.label": "Attempts to send a mail",
+    "settings.mail:smtp.label": "Mail server",
+    "settings.mail:smtp.host.label": "Host name",
+  },
+})
+```
+
+| Route | Shows | Needs |
+| --- | --- | --- |
+| `/settings` | Every setting with its value and where it comes from, grouped by module, those of the application first, and a search | `settings.list` |
+| `/settings/$settingKey` | One setting with its limits and its source, and the form that changes or resets it | `settings.list`; `settings.set` and `settings.reset` for the two buttons |
+
+- **The form follows the declaration.** A number, a choice, a date, a length of time or the members of a record get the control for it,
+  with the declared limits beside it. It checks them before it sends; a message of the server stands at its member. A value with a
+  deeper structure is edited as JSON.
+- **Two people at once.** When somebody changed the setting meanwhile, nothing is stored. The page shows the value now in force beside
+  what was typed, and the person decides.
+- **What nobody can change here says why.** A pinned setting shows the configuration key and the environment variable of the
+  deployment, a setting its module keeps says so.
+- **Names of the application's own.** `settings.<key>.label` and `.description` replace the key and the declared description, in any
+  language; `settings.<key>.<member>.label` and `.description` do so for a member of a record, `settings.<key>.choice.<name>` or
+  `settings.<key>.<member>.choice.<name>` for a choice, and `settings.module.<name>` for a module. Without one the page shows what
+  the module declares. The search finds these names too.
+- **The application's search** finds a setting by its name, key or description.
+- **The way to the changes.** With the [page of the audit trail](/docs/capabilities/reading-the-audit-trail#the-page), a setting's page
+  links to who changed it.
 
 ## What the operations leave alone
 

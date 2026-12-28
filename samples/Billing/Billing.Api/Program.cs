@@ -53,9 +53,14 @@ builder.AddElarion(elarion => elarion
         .Grant("employee", ElarionPermissionSets.TimeTracking.BookTime)
         .Grant("lead", ElarionPermissionSets.TimeTracking.BookTime, ElarionPermissionSets.TimeTracking.PlanTasks)
         .Grant("support", ElarionPermissionSets.Jobs.Read, ElarionPermissionSets.Workflows.Read)
-        .Grant("operator", ElarionPermissionSets.Jobs.Operate, ElarionPermissionSets.Workflows.Operate)
+        .Grant("operator", ElarionPermissionSets.Jobs.Operate, ElarionPermissionSets.Workflows.Operate,
+            ElarionPermissionSets.Settings.Operate)
         // Who may read what everybody did is no matter of operating: a role of its own.
         .Grant("auditor", ElarionPermissionSets.AuditTrail.Operate)));
+
+// Where the values of the settings live that the modules declare (DunningSettings): in the database, so every node reads the
+// same and a change commits with its audit entry.
+builder.Services.AddElarionSqlSettings();
 
 // Infrastructure capabilities behind the Invoicing module's ports: the email sender, the collections agency and the OCR
 // engine. (The account-standing credit policy is a Core [ModuleContract] with a Core-internal [Service] impl — so it

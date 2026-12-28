@@ -388,7 +388,7 @@ Each entry has `Key`, `Module` (the module that declares it), `ValueType`, `Fiel
 deployment's value comes from), `IsOperatorEditable`, `IsOutOfLimits`, `IsUnreadable` / `UnreadableReason` (a stored or
 deployed value that cannot be decrypted or is not a valid value of its type) and `Description`.
 
-An application rarely calls this itself: the opt-in [Settings module](/docs/capabilities/operating-settings) has operations that
+An application rarely calls this itself: the opt-in [Settings module](/docs/capabilities/operating-settings) has operations and a page that
 list, set and reset the settings of all modules. Call it for a page of your own, such as a person's preferences
 (`SettingsScope.CurrentUser`).
 
@@ -396,7 +396,8 @@ list, set and reset the settings of all modules. Call it for a page of your own,
 `Boolean`, `Choice`, `Date`, `Time`, `DateTime`, `Duration`, `Record` or `Json`), whether a value is required, the limits
 of the declaration, the choices of an enum or an `[AllowedValues]`, and the members of a record one level deep, each with
 its JSON name and its `[Description]`. It is made from the type's JSON metadata, so it works in an application published
-with native AOT. `ValueFields.Describe(type, serialization, limits)` makes one for a value of your own.
+with native AOT. `ValueFields.Describe(type, serialization, limits)` makes one for a value of your own, and the UI packages have
+[a form control](/docs/concepts/frontend-modules/ui-packages#a-value-described-by-the-server) for it.
 
 ## Watching for changes
 

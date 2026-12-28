@@ -74,6 +74,17 @@
       ]
     },
     {
+      "name": "Elarion.Settings",
+      "history": "elarion_settings_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "SettingsTableMigration"
+        }
+      ]
+    },
+    {
       "name": "Elarion.Workflows",
       "history": "elarion_workflows_schema_history",
       "steps": [
@@ -1343,6 +1354,64 @@
           "name": "pk_elarion_queue_workers",
           "columns": [
             "id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_settings",
+      "stream": "Elarion.Settings",
+      "columns": [
+        {
+          "name": "kind",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "owner",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "key",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "value",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "protection",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "updated_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "version",
+          "type": "int4",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "kind",
+        "owner",
+        "key"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "PK_elarion_settings",
+          "columns": [
+            "kind",
+            "owner",
+            "key"
           ],
           "primary": true
         }

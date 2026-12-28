@@ -7,6 +7,6 @@ using Elarion.Abstractions.Modules;
 [assembly: SwitchableModules("Clients", "Invoicing", "TimeTracking")]
 
 // The packages' own modules an operator of this application gets: the page on jobs and queues, the operations on workflow
-// runs, and the page of the audit trail. Without the line jobs and workflows run, the trail is kept, and nobody can look at
-// them (ADR-0317).
-[assembly: OptInModules("Jobs", "Workflows", "AuditTrail")]
+// runs, the page of the audit trail and the page of the settings. Without the line jobs and workflows run, the trail is kept,
+// the settings have their values, and nobody can look at them (ADR-0317).
+[assembly: OptInModules("Jobs", "Workflows", "AuditTrail", "Settings")]

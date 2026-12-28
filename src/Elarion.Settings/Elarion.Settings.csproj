@@ -1,7 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- The static web assets SDK packs the module's UI package into this NuGet package, as a Razor class library packs
+       its wwwroot (ADR-0215). -->
+  <Sdk Name="Microsoft.NET.Sdk.StaticWebAssets"/>
+
+  <!-- The module's UI package lives in web/ (ADR-0214): npm builds it, so the project leaves its files out. -->
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);web/**</DefaultItemExcludes>
+  </PropertyGroup>
 
   <PropertyGroup>
-    <Description>Runtime-changeable settings for Elarion: declared setting definitions resolved through one layered resolver, a swappable key/value store with in-process change notification (the sink side) and an AOT-clean typed accessor (the consuming side), supporting global and per-user scopes, secrets protected at rest, and deployment-configuration pinning. Has the opt-in module Settings, whose operations list, change and reset the settings the modules declare.</Description>
+    <Description>Runtime-changeable settings for Elarion: declared setting definitions resolved through one layered resolver, a swappable key/value store with in-process change notification (the sink side) and an AOT-clean typed accessor (the consuming side), supporting global and per-user scopes, secrets protected at rest, and deployment-configuration pinning. Has the opt-in module Settings, with operations and a page that list, change and reset the settings the modules declare.</Description>
     <IsAotCompatible>true</IsAotCompatible>
     <!-- Where the generator writes its catalogs (ElarionSettingDefinitions and the like): in Elarion.Settings they would make
          the application's own of the same name ambiguous in every file that has "using Elarion.Settings". -->
@@ -24,6 +32,12 @@
                       PrivateAssets="all"/>
   </ItemGroup>
   <Import Project="..\Elarion\buildTransitive\Elarion.targets"/>
+
+  <!-- The operator's page (spec 0163, FR-030): the module's UI package, built (web/dist), travels in this NuGet package
+       (ADR-0215). Build it before packing: npm run build at the repository root, or in web/. -->
+  <ItemGroup>
+    <ElarionUiPackage Include="web/package.json"/>
+  </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Settings.Configuration"/>

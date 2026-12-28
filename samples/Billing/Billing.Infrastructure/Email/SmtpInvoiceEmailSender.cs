@@ -14,8 +14,8 @@ public sealed class SmtpInvoiceEmailSender(ILogger<SmtpInvoiceEmailSender> logge
     }
 
     public async Task SendReminderAsync(PaymentReminderEmail email, CancellationToken ct) {
-        logger.LogInformation("Sending reminder {Reminder} of invoice {Number} to {To}", email.Reminder, email.InvoiceNumber,
-            email.To);
+        logger.LogInformation("Sending reminder {Reminder} of invoice {Number} from {Sender} to {To}", email.Reminder, email.InvoiceNumber,
+            email.Words.SenderName, email.To);
         await Task.Delay(TimeSpan.FromMilliseconds(200), ct);
     }
 }

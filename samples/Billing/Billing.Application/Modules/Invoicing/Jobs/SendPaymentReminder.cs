@@ -3,6 +3,7 @@ using Billing.Application.Modules.Invoicing.Services;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Settings;
 using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Jobs;
@@ -15,7 +16,7 @@ namespace Billing.Application.Modules.Invoicing.Jobs;
 // The mail leaves the database, where no rollback reaches it: the job runs at least once. The reminder's row, written
 // after the mail went out, makes a second run of the same reminder send nothing.
 [NoTransaction]
-public sealed class SendPaymentReminder(ISqlSession db, IInvoiceEmailSender email, TimeProvider clock)
+public sealed class SendPaymentReminder(ISqlSession db, IInvoiceEmailSender email, ISettingsManager settings, TimeProvider clock)
     : IHandler<SendPaymentReminder.Command> {
     /// <param name="InvoiceId">The overdue invoice.</param>
     /// <param name="Reminder">Which reminder: 1 for the first.</param>
@@ -34,7 +35,8 @@ public sealed class SendPaymentReminder(ISqlSession db, IInvoiceEmailSender emai
             InvoiceNumber = invoice.Number,
             AmountCents = invoice.AmountCents,
             Currency = invoice.Currency,
-            Reminder = command.Reminder
+            Reminder = command.Reminder,
+            Words = await settings.GetAsync(DunningSettings.Reminder, cancellationToken: ct)
         }, ct);
 
         await db.InsertAsync(new InvoiceReminder {

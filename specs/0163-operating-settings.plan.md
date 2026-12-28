@@ -93,10 +93,10 @@ Needs the opt-in module of [plan 0165](0165-operating-workflows.plan.md), slice 
 ### `src/Elarion.Settings/web`
 
 `@swimmesberger/elarion-settings`: manifest (navigation item in `elarion.operations`, `order: 95`; record page for
-`settings`; search provider over key and description), routes, labels, generated client. A form renderer maps a
-`ValueField` to the inputs of `@swimmesberger/elarion-ui` (`Field`, `SecretInput`, the number, choice and switch inputs).
-It moves there when the workflows page uses it for a signal, as its second consumer (ADR-0271). Labels of an
-application's settings use the label keys `settings.<key>.label` and `.description`.
+`settings`; search provider over key and description), routes, labels, generated client. The form of a
+`ValueField` is `ValueFormField` of `@swimmesberger/elarion-ui`, with its schema, limits and text in the headless package: it
+binds a framework contract, one of the two reasons to be there (ADR-0271), and the workflows page uses it for a signal.
+Labels of an application's settings use the label keys `settings.<key>.label` and `.description`.
 
 ## Test seams
 
@@ -119,8 +119,9 @@ application's settings use the label keys `settings.<key>.label` and `.descripti
 
 - **`node-signals`**: a settings change reaches every node after its commit, on by default where the host is on
   PostgreSQL, also from a tenant's store. Today it is in process unless the host calls
-  `AddElarionPostgreSqlSettingsChanges`. FR-023 and SC-003 cannot hold without it. If that design lands later, slice 2
-  registers the existing source in `SettingsPackageDefaults` when the module is composed.
+  `AddElarionPostgreSqlSettingsChanges`. FR-023 and SC-003 cannot hold without it. Until that
+  design lands, `ISettingsManager` reads the store at each call, so a change is in force on every node after its commit;
+  watches and options hear of it on another node only with that call, and the published pages say so.
 - **`package-map`**: a core package such as `Elarion.Settings` may carry an opt-in module and a UI package, and reference
   `Elarion`.
 

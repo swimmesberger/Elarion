@@ -15,7 +15,8 @@ minor releases may include breaking changes.
   and where it comes from, and changes one. A change names the version it saw, keeps the limits and leaves an audit record. A secret can be
   replaced and is in no answer, a pinned setting is shown and refused, and so is one with `OperatorEditable = false`. Name the module with
   `[assembly: OptInModules("Settings")]`, keep the settings in the database with `AddElarionSqlSettings()`, and grant
-  `ElarionPermissionSets.Settings.Read` or `Operate`. Operations of your own that only list or store settings can go. `SettingSource` is
+  `ElarionPermissionSets.Settings.Read` or `Operate`. Its page is the UI package `@swimmesberger/elarion-settings` inside the NuGet
+  package: mount it with `...settings(rootRoute)`. Operations and forms of your own that only list or store settings can go. `SettingSource` is
   written by its name in JSON; a contract of your own that holds one had its number. See
   [Operating settings](https://elarion.wimmesberger.dev/docs/capabilities/operating-settings).
 - **A form for a value the server describes** (`@swimmesberger/elarion-ui-headless`, `@swimmesberger/elarion-ui`, spec 0163).

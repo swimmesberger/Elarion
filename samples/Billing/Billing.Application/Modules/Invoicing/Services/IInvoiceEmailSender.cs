@@ -24,4 +24,7 @@ public sealed record PaymentReminderEmail {
     public required long AmountCents { get; init; }
     public required string Currency { get; init; }
     public required int Reminder { get; init; }
+
+    /// <summary>Who sends it and how it ends, as the setting <c>dunning:reminder</c> says when the mail goes out.</summary>
+    public required ReminderMail Words { get; init; }
 }

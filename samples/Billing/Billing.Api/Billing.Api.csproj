@@ -21,6 +21,8 @@
     <ProjectReference Include="..\..\..\src\Elarion.DurableObjects\Elarion.DurableObjects.csproj"/>
     <!-- Workflows (ADR-0241): the store of the Invoicing module's InvoiceDunning runs, on the job store. -->
     <ProjectReference Include="..\..\..\src\Elarion.Workflows\Elarion.Workflows.csproj"/>
+    <!-- The store of the settings on the SQL session, with its migration stream (spec 0163). -->
+    <ProjectReference Include="..\..\..\src\Elarion.Settings.Sql\Elarion.Settings.Sql.csproj"/>
     <!-- Client events: the stream the Jobs page follows (jobs.changed), and their fan-out across nodes over the database. -->
     <ProjectReference Include="..\..\..\src\Elarion.ClientEvents.AspNetCore\Elarion.ClientEvents.AspNetCore.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.ClientEvents.PostgreSql\Elarion.ClientEvents.PostgreSql.csproj"/>
