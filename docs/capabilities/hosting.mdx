@@ -275,7 +275,8 @@ only over TLS, so a page's parallel calls share one connection. Trust the develo
 
 ## The identity of a build
 
-While a deployment rolls, nodes of two builds share a database. `BuildIdentity` (`Elarion.Hosting`) tells them apart: a
+While a deployment rolls, nodes of two builds share a database, and what one writes the other reads
+([what a change may do to it](/docs/concepts/changing-contracts)). `BuildIdentity` (`Elarion.Hosting`) tells them apart: a
 hash of the assemblies the application's handlers, workflows and jobs and their types live in. Every node of one build computes the same
 value, and a change to any of these assemblies gives another one. It is no version number, and it does not say which build is newer.
 

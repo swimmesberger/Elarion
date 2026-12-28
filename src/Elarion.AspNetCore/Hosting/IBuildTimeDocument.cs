@@ -13,6 +13,12 @@ public interface IBuildTimeDocument {
     /// </summary>
     string Path { get; }
 
+    /// <summary>
+    /// Whether others than the application's own client depend on what the document describes, as they do on an HTTP API's
+    /// (<c>[HttpApi]</c>). The build then compares it with the document of the last release (ADR-0315).
+    /// </summary>
+    bool IsReleasedContract => false;
+
     /// <summary>Writes the document to <paramref name="destination"/>.</summary>
     /// <param name="services">The services of the started host.</param>
     /// <param name="destination">The stream the export writes to the document's file once every document succeeded.</param>

@@ -468,10 +468,12 @@
               "integer",
               "null"
             ],
+            "format": "int64",
             "description": "The next of the page before, to read older commands."
           },
           "limit": {
             "type": "integer",
+            "format": "int32",
             "description": "How many commands a page has: 20 unless set, at most 100."
           }
         },
@@ -554,7 +556,8 @@
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "format": "int64"
           }
         },
         "required": [
@@ -905,13 +908,15 @@
             ],
             "properties": {
               "wanted": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int64"
               },
               "applied": {
                 "type": [
                   "integer",
                   "null"
-                ]
+                ],
+                "format": "int64"
               },
               "appliedAt": {
                 "type": [
@@ -924,7 +929,8 @@
                 "type": [
                   "integer",
                   "null"
-                ]
+                ],
+                "format": "int64"
               },
               "failedAt": {
                 "type": [
@@ -983,10 +989,12 @@
               "integer",
               "null"
             ],
+            "format": "int64",
             "description": "The next of the page before, to read older entries."
           },
           "limit": {
             "type": "integer",
+            "format": "int32",
             "description": "How many entries a page has: 50 unless set, at most 100."
           }
         },
@@ -1003,7 +1011,8 @@
               "type": "object",
               "properties": {
                 "id": {
-                  "type": "integer"
+                  "type": "integer",
+                  "format": "int64"
                 },
                 "source": {
                   "enum": [
@@ -1045,7 +1054,8 @@
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "format": "int64"
           }
         },
         "required": [
@@ -1258,6 +1268,7 @@
           },
           "limit": {
             "type": "integer",
+            "format": "int32",
             "description": "How many devices a page has: 20 unless set, at most 100."
           }
         }
@@ -2125,6 +2136,14 @@
         "required": [
           "readAgain"
         ]
+      },
+      "module": "Devices",
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "devices.get"
+        ],
+        "serverChecks": true
       }
     }
   }

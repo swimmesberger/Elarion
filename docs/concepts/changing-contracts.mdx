@@ -1,0 +1,228 @@
+---
+title: Changing contracts
+description: What of an application outlives a build, which change of it breaks an open page, a stored row or an outsider, how the build warns of one, and how to get where you want without breaking anything.
+icon: GitCompare
+---
+
+You release your application, and something keeps using the previous release: a page that stays open, a job that was
+enqueued yesterday, a partner who calls your HTTP API, and, while a deployment rolls, a node that still runs the old build.
+What they hold is a **released contract**: an operation, a client event, an HTTP API, the command of a job.
+
+You need no versions, dates or notices for this. You need to know which change breaks one, and that is a table. The build
+knows the table too: it compares your contracts with those of the last release and warns of each break where you make it.
+
+```text
+Billing.Api.csproj : warning ELCON001: Operation 'invoices.list': 'items[].dueDate' of the answer is gone.
+A page of the last release reads it as it was. Keep the member until nobody reads it, or keep its name on the
+wire with [JsonPropertyName] when it was renamed.
+To accept: dotnet build -t:AcceptElarionContracts -p:Contracts="invoices.list"
+```
+
+## Turning it on
+
+The check runs in the build that [writes the schema](/docs/capabilities/transports/schema-generation#build-time-export). Tell it
+once what you have released:
+
+```bash
+dotnet build -t:AcceptElarionContracts
+```
+
+This copies the current contracts into the folder `contracts` beside the host's project. Commit it. From then on, every build
+compares:
+
+| File in `contracts/` | What it holds |
+| --- | --- |
+| `rpc-schema.json` | The operations, the HTTP endpoints of your own client, the client events and the sections of the session |
+| `openapi/{name}.json` | One [HTTP API](/docs/capabilities/transports/http-endpoints) each. Your default OpenAPI document is not among them |
+
+- A **break** is a warning, `ELCON001`, one for each contract. The build goes on.
+- A **note** is a line of the build's output, for a change that an old page notices and gets over.
+- What hurts nobody is not mentioned: a new optional member, a new operation, another description.
+
+A break stays a warning in every build until you repair or accept it. Without the folder, nothing is compared.
+
+## The rules
+
+Find the row of your change and the column of what you change. † is explained [below the table](#a-new-page-on-an-old-node).
+
+| You change … | what your page sends | what a row holds: a job, message, entry, event, input, signal, state or setting | what your page gets: a result, event, error data, session | an HTTP API, a webhook or a client command |
+| --- | --- | --- | --- | --- |
+| Add a member that may be missing: nullable, or with a default | fine; note with a default other than null in an idempotent command: a retry over the deployment is refused | fine; note inside an object of a durable object's state: an old node that writes the state loses it | fine | fine |
+| Add a member that must be there: `required`, or a parameter without a default | **break** | **break** | fine † | **break** in a request, fine in an answer |
+| Add a member the reader fills in: `int Count { get; init; }` | note: an old page's is read as 0 | note: an old row's is read as 0 | fine † | note in a request, fine in an answer |
+| Remove a member | **break** | **break** | **break**; note when it could be missing before | **break** |
+| Rename a member | **break** | **break** | **break** | **break** |
+| Make an optional member required | **break** | **break** | fine † | **break** in a request, fine in an answer |
+| Make a required member optional | fine | fine | **break** | fine in a request, **break** in an answer |
+| Change the type of a member | **break**; a whole number to a number is fine | **break**; a whole number to a number is fine | **break**; between whole number and number is fine | **break**; whole number to number is fine in a request, the reverse in an answer |
+| Make a whole number smaller: `long` to `int` | note | **break** | fine | **break** in a request, fine in an answer |
+| Add an enum value, or a kind to a union with a discriminator | fine † | fine; note for the state of a durable object and for a setting | note: an old page passes it through | fine in a request, **break** in an answer |
+| Add a case to a union without a discriminator, or make a member of a case optional | **break** | **break** | **break** | **break** |
+| Remove an enum value, a kind or a sort key | **break** | **break** | fine | **break** in a request, fine in an answer |
+| Validate more strictly | note: the old page shows the message | **break** where the payload is validated when it is handled | fine | **break** in a request, fine in an answer |
+| Validate less strictly | fine † | fine | fine; note for another format of a text | fine in a request, **break** in an answer |
+| Change a default | note | note | – | note |
+| Remove or rename the contract | **break** | **break** | **break** | **break** |
+| Ask for a sign-in, a role, or another or one more permission | note: the old page shows the refusal | – | **break** for a client event: an old page loses its whole event stream | **break** |
+| Declare a new error code | – | – | note | fine |
+| Require an idempotency key, or stop being idempotent | **break** | – | – | **break** |
+| Make a query a command | **break**; the reverse is fine | – | – | **break** |
+| Change the prefix of the operations, or the route or verb of an endpoint | **break** | – | – | **break** |
+
+A change the table does not name is a note, so nothing the released files hold changes in silence.
+
+### A new page on an old node
+
+The cells with † are fine for what is old and fail the other way round. While a deployment rolls, a page of the new release may
+call a node of the old one. That node does not send the new member, or refuses the new value, until the last old node is
+gone. The same goes for every new page after a rollback. Three ways to deal with it:
+
+- **Live with it.** It lasts as long as the deployment rolls.
+- **Release in two steps.** First the build that sends or accepts the new form, with the member nullable; one release later the
+  page that relies on it.
+- **Let a page stay with one build** while a deployment rolls, with a sticky session at the load balancer.
+
+## The ways out
+
+The build says which one fits. It cannot know that no page uses a member any more, so the last step of a prepared change is
+still reported. Accept it then.
+
+### A member has to be required
+
+Give it a default, or make it nullable and handle its absence. Make it required one release later.
+
+```csharp
+public sealed record CreateInvoice(int ClientId, string Currency);          // break: an old page does not send it
+public sealed record CreateInvoice(int ClientId, string Currency = "EUR");  // fine
+public sealed record CreateInvoice(int ClientId, string? Currency);         // fine; the handler decides what null means
+```
+
+### A member needs another name
+
+Rename the property and keep its name on the wire.
+
+```csharp
+public sealed record InvoiceRow(int Id, [property: JsonPropertyName("dueDate")] DateOnly PayableUntil);
+```
+
+### A member has to go
+
+From an answer: stop using it in the page, and remove it one release later. From a request: the old page still sends it, and the
+new server would drop it without a word. Remove it one release after the page stopped sending it.
+
+### A member needs another type
+
+Add a second member beside the first, fill both, and remove the first one release later.
+
+```csharp
+public sealed record InvoiceRow(int Id, string Total, decimal TotalAmount);
+```
+
+### An enum value or a kind has to go
+
+Stop writing it, and remove it one release later. In a stored payload, remove it once no row holds it.
+
+### Enum values and unions in an HTTP API
+
+Your own page passes a value it does not know through
+([what the generated client accepts](/docs/capabilities/transports/typescript-client)). Of a client that somebody else wrote you know nothing, so a new value in an answer is a break.
+Publish it in a new version of the API, or agree with those who use it and accept the break.
+
+A union without a discriminator tells its cases apart by their members, so a new case can make an old payload fit two of them.
+Give a union a [discriminator](/docs/capabilities/serialization#a-value-whose-type-is-chosen-at-run-time) before you release it.
+
+### The shape has to be another one
+
+Add a second operation, job, entry type or API version beside the first. Remove the first one release later, or once no row
+holds it.
+
+### A client event asks for a permission
+
+A page subscribes to its topics in one request, and a topic it may not see fails the request. Add a second topic that asks for
+the permission, and move the page there.
+
+### It has to break now
+
+Accept it, and say in the commit what the old page or row will do. An open page notices: it sees an error, and a reload
+fixes it.
+
+## Accepting a break
+
+```bash
+dotnet build -t:AcceptElarionContracts -p:Contracts="invoices.list"
+```
+
+This takes the current form of the contracts you name, separated by spaces, into the folder, and leaves the promise of every
+other one as it was. `git diff contracts` shows what you no longer keep, and so does the pull request. `*` takes all of them.
+
+| `Contracts` | What happens |
+| --- | --- |
+| not set | All contracts are taken when none is broken. When one is, the command lists the breaks, fails and changes nothing. |
+| names | Those contracts are taken, broken or not. A name no contract has fails the command, with the names that are close. |
+| `*` | All contracts are taken, broken or not. |
+
+The names are those of the warnings: an operation, an endpoint, a client event, a section, an HTTP API (`public`), `prefix`, and
+`vocabulary` for the rest of the schema, such as roles and constants.
+
+### Contracts of a package
+
+When you update a package such as `Elarion.Jobs`, its module's operations may change, and pages of your last release still call
+them. You get one warning, which names the package and the number of contracts; the changelog of the package says what to
+do. Accept them together under the name of the module: `-p:Contracts="Jobs"`.
+
+## The release step
+
+What you released has to be in the folder, so take the contracts over with each release:
+
+```bash
+dotnet build -t:AcceptElarionContracts   # fails when a break is open
+git add contracts && git commit -m "chore: release 1.8"
+```
+
+It changes nothing when nothing is new, so a pipeline can run it and check with `git diff --exit-code contracts` that the folder
+is up to date.
+
+**You release now and then.** Run it when you release. Between two releases every break against what is in production is
+reported, however many pull requests it took. In the pipeline of a pull request, make the warning an error, so that nobody
+merges a break without saying so:
+
+```bash
+dotnet build -warnaserror:ELCON001
+```
+
+**You deploy every merge.** Each merge is a release, so let each pull request accept what it changes, and have the pipeline check
+that the folder is up to date, as above. What was released is then what `main` holds, and a change in two steps needs two
+pull requests. When you would rather not commit the folder, let the pipeline fetch it from what is in production and name it:
+`-p:ElarionContractsDirectory=/tmp/production/contracts`.
+
+## Payloads an old node cannot read
+
+A page or a partner has to live with your answer. A row can wait. While nodes of two builds run, an old one meets messages, jobs,
+events and journal entries of the new one, and those it cannot read it leaves to a node that can. They use up no attempt. A
+payload that no node could read for **one hour** is dead, with the error `queue.unreadable` or `job.unreadable`, and an operator
+can send it again after a fix. That is why adding an enum value or a kind to a job is fine.
+
+The state of a [durable object](/docs/capabilities/durable-objects) and the value of a [setting](/docs/concepts/settings)
+cannot wait like that: somebody calls and wants an answer now. A call on an old node that cannot read the state fails while the
+deployment rolls. So release the build that reads the new value first, and the one that writes it next.
+
+## What the check does not see
+
+- **A new meaning.** A member that keeps its shape and is now in cents. Give it another name.
+- **A rule in a handler.** The check reads the validation attributes, not your code.
+- **A member an old node drops.** An old node that reads a payload with a new member and writes it back writes it without the
+  member.
+- **A member that comes back.** Removed in one release and added with another type in a later one: each step is reported, but
+  a row from before the first one still has the old type.
+- **What a job saves for its next attempt,** and the answers the steps of a [workflow](/docs/capabilities/workflows) recorded.
+- **Results in a cache.** They live in the memory of each node, so no build reads those of another.
+
+## Properties
+
+| MSBuild property | Default | Description |
+| --- | --- | --- |
+| `ElarionContractsDirectory` | `contracts` | The folder with the released contracts, relative to the host's project or absolute. |
+| `Contracts` | – | On the command line of `AcceptElarionContracts`: the names to accept, separated by spaces, or `*`. |
+
+The rules, the reasons and what was turned down are in
+[ADR-0315](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0315-a-released-contract-is-kept-until-somebody-takes-it-back.md).

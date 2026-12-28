@@ -10,9 +10,12 @@
     <ElarionGenerateSchemaOnBuild Condition="'$(ElarionGenerateSchemaOnBuild)' == ''">$(ElarionGenerateSchema)</ElarionGenerateSchemaOnBuild>
     <ElarionSchemaOutputPath Condition="'$(ElarionSchemaOutputPath)' == ''">$(ElarionSchemaOutputDirectory)$(ElarionSchemaFileName)</ElarionSchemaOutputPath>
     <_ElarionSchemaOutputPath>$([System.IO.Path]::GetFullPath('$(ElarionSchemaOutputPath)'))</_ElarionSchemaOutputPath>
+    <_ElarionSchemaOutputDirectory>$([System.IO.Path]::GetDirectoryName('$(_ElarionSchemaOutputPath)'))</_ElarionSchemaOutputDirectory>
     <!-- Without its trailing separator: on Windows "obj\" would escape the closing quote of the argument. -->
     <_ElarionDocumentsOutputDirectory>$([System.IO.Path]::TrimEndingDirectorySeparator($([System.IO.Path]::GetFullPath('$(ElarionDocumentsOutputDirectory)'))))</_ElarionDocumentsOutputDirectory>
     <_ElarionSchemaCache>$(BaseIntermediateOutputPath)$(MSBuildProjectName).ElarionSchemaFiles.cache</_ElarionSchemaCache>
+    <_ElarionContractList>$(BaseIntermediateOutputPath)$(MSBuildProjectName).ElarionContractFiles.cache</_ElarionContractList>
+    <_ElarionContractsDirectory>$([System.IO.Path]::TrimEndingDirectorySeparator($([System.IO.Path]::GetFullPath('$(ElarionContractsDirectory)'))))</_ElarionContractsDirectory>
     <_ElarionSchemaToolPath>$([System.IO.Path]::GetFullPath('$(ElarionSchemaToolPath)'))</_ElarionSchemaToolPath>
     <_ElarionSchemaApplicationArguments Condition="'$(ElarionSchemaApplicationArguments)' != ''">-- $(ElarionSchemaApplicationArguments)</_ElarionSchemaApplicationArguments>
   </PropertyGroup>
@@ -67,7 +70,7 @@
   <Target Name="GenerateElarionSchema"
           DependsOnTargets="_ElarionWarnTwoExporters;_ElarionResolveUiPackages"
           Inputs="$(TargetPath);@(_ElarionUiPackageFolder->'%(Manifest)');@(_ElarionCheckedUiPackageFolder->'%(Schema)');$(_ElarionUiPackagesCopiedStamp)"
-          Outputs="$(_ElarionSchemaOutputPath);@(_ElarionUiPackageFolder->'%(Schema)')">
+          Outputs="$(_ElarionSchemaOutputPath);$(_ElarionContractList);@(_ElarionUiPackageFolder->'%(Schema)')">
     <Error Condition="'$(ElarionGenerateSchema)' != 'true'"
            Text="Elarion schema generation is disabled. Add '&lt;ElarionGenerateSchema&gt;true&lt;/ElarionGenerateSchema&gt;' to the project."/>
     <Error Condition="'$(TargetFrameworkIdentifier)' != '.NETCoreApp'"
@@ -80,12 +83,44 @@
     <PropertyGroup>
       <_ElarionSchemaUiPackageArguments Condition="'@(_ElarionUiPackageFolder)' != ''">@(_ElarionUiPackageFolder->'--ui-package &quot;%(Identity)&quot;', ' ')</_ElarionSchemaUiPackageArguments>
       <_ElarionSchemaUiPackageArguments Condition="'@(_ElarionCheckedUiPackageFolder)' != ''">$(_ElarionSchemaUiPackageArguments) @(_ElarionCheckedUiPackageFolder->'--check-ui-package &quot;%(Identity)&quot;', ' ')</_ElarionSchemaUiPackageArguments>
-      <_ElarionSchemaCommand>dotnet "$(_ElarionSchemaToolPath)" --assembly "$(TargetPath)" --output "$(_ElarionSchemaOutputPath)" --documents "$(_ElarionDocumentsOutputDirectory)" --file-list "$(_ElarionSchemaCache)" --project "$(MSBuildProjectName)" --framework "$(TargetFrameworkMoniker)" --environment "$(ElarionSchemaEnvironment)" $(_ElarionSchemaUiPackageArguments) $(ElarionSchemaGenerationOptions)$(_ElarionSchemaApplicationArguments)</_ElarionSchemaCommand>
+      <_ElarionSchemaCommand>dotnet "$(_ElarionSchemaToolPath)" --assembly "$(TargetPath)" --output "$(_ElarionSchemaOutputPath)" --documents "$(_ElarionDocumentsOutputDirectory)" --file-list "$(_ElarionSchemaCache)" --contract-list "$(_ElarionContractList)" --project "$(MSBuildProjectName)" --framework "$(TargetFrameworkMoniker)" --environment "$(ElarionSchemaEnvironment)" $(_ElarionSchemaUiPackageArguments) $(ElarionSchemaGenerationOptions)$(_ElarionSchemaApplicationArguments)</_ElarionSchemaCommand>
     </PropertyGroup>
 
     <Message Importance="high" Text="%0AGenerateElarionSchema:"/>
     <Message Importance="high" Text="  $(_ElarionSchemaCommand)"/>
     <Exec Command="$(_ElarionSchemaCommand)" LogStandardErrorAsError="true"/>
+  </Target>
+
+  <!-- A build that writes its documents over the released contracts would compare each with itself and never report
+       anything, so it says so instead. -->
+  <Target Name="_ElarionRefuseOneContractsFolder">
+    <Error Condition="'$(_ElarionDocumentsOutputDirectory)' == '$(_ElarionContractsDirectory)' OR '$(_ElarionSchemaOutputDirectory)' == '$(_ElarionContractsDirectory)'"
+           Code="ELARIONRPCGEN002"
+           Text="The build writes its current contracts into $(_ElarionContractsDirectory), the folder of the released ones, so there is nothing to compare them with. Point ElarionDocumentsOutputDirectory and ElarionSchemaOutputPath to another folder, or ElarionContractsDirectory to the folder of the released contracts."/>
+  </Target>
+
+  <!-- Compares what the build wrote with the contracts of the last release (ADR-0315). It has no Inputs and Outputs: a
+       break nobody repaired or accepted is reported by every build, also by one that wrote nothing. The tool prints a
+       warning in MSBuild's own form, so that -warnaserror:ELCON001 and NoWarn work, and ends with 0. -->
+  <Target Name="_ElarionCompareContracts"
+          AfterTargets="GenerateElarionSchema"
+          DependsOnTargets="_ElarionRefuseOneContractsFolder"
+          Condition="'$(ElarionGenerateSchema)' == 'true' AND '$(_ElarionAcceptingContracts)' != 'true' AND Exists('$(_ElarionContractsDirectory)')">
+    <Exec Command="dotnet &quot;$(_ElarionSchemaToolPath)&quot; compare --contracts &quot;$(_ElarionContractsDirectory)&quot; --contract-list &quot;$(_ElarionContractList)&quot; --project &quot;$(MSBuildProjectFile)&quot;"
+          LogStandardErrorAsError="true" StandardOutputImportance="high"/>
+  </Target>
+
+  <!-- Makes the contracts of this build the released ones: dotnet build -t:AcceptElarionContracts
+       [-p:Contracts="<name> <name>"]. It builds without the comparison, so that it also works where ELCON001 is an error. -->
+  <Target Name="AcceptElarionContracts" DependsOnTargets="_ElarionRefuseOneContractsFolder">
+    <MSBuild Projects="$(MSBuildProjectFullPath)"
+             Targets="Build;GenerateElarionSchema"
+             Properties="_ElarionAcceptingContracts=true"/>
+    <PropertyGroup>
+      <_ElarionAcceptedContracts Condition="'$(Contracts)' != ''"> --only "$(Contracts)"</_ElarionAcceptedContracts>
+    </PropertyGroup>
+    <Exec Command="dotnet &quot;$(_ElarionSchemaToolPath)&quot; accept --contracts &quot;$(_ElarionContractsDirectory)&quot; --contract-list &quot;$(_ElarionContractList)&quot; --project &quot;$(MSBuildProjectFile)&quot;$(_ElarionAcceptedContracts)"
+          LogStandardErrorAsError="true" StandardOutputImportance="high"/>
   </Target>
 
   <Target Name="_GenerateElarionSchema"

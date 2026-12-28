@@ -271,7 +271,8 @@ handler pipeline's authorization runs behind the group's policy as on any route,
 configuration contributes no route.
 
 - A handler belongs to at most one HTTP API. Versions are separate HTTP APIs (`public-v1`, `public-v2`), which may
-  repeat a route template: two HTTP APIs are mapped apart.
+  repeat a route template: two HTTP APIs are mapped apart. [Which change needs a new version](/docs/concepts/changing-contracts)
+  is a table, and the build checks it.
 - A name is letters, digits, `-`, `_` and `.` (`ELHTTP012`); `[HttpApi]` on a class that is neither a module nor an
   `[HttpEndpoint]` operation is `ELHTTP013`.
 - The host maps each declared HTTP API once. One it leaves out fails the start, naming it and `MapElarionHttpApi`; a

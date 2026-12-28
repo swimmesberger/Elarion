@@ -27,6 +27,12 @@ public sealed record HttpEndpointContract {
     /// </summary>
     public required string Route { get; init; }
 
+    /// <summary>
+    /// The HTTP API the route belongs to (<c>[HttpApi]</c>, ADR-0233), or <see langword="null"/> for a route of the
+    /// application's own client. A reader of mapped endpoints fills it in.
+    /// </summary>
+    public string? HttpApi { get; init; }
+
     /// <summary>The request type.</summary>
     public required Type RequestType { get; init; }
 

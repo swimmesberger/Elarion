@@ -5102,6 +5102,8 @@ describe('answers of a newer server (spec 0162)', () => {
     ['a member of a method', 'methods.invoices.list.streams', (s) => { s.methods['invoices.list'].streams = true }],
     ['a member of a requirement', 'methods.invoices.list.requires.scopes', (s) => { s.methods['invoices.list'].requires = {scopes: ['a']} }],
     ['a member of an event', 'events.invoices.changed.durable', (s) => { s.events['invoices.changed'].durable = true }],
+    ['a member of what an event requires', 'events.invoices.changed.requires.scopes',
+      (s) => { s.events['invoices.changed'].requires = {scopes: ['a']} }],
     ['a keyword of a member in a list', 'methods.invoices.list.result.properties.items.items.properties.title.x-elarion-markdown',
       (s) => { s.methods['invoices.list'].result.properties.items.items.properties.title['x-elarion-markdown'] = true }],
     ['a keyword in a case of a union', 'methods.invoices.issue.result.properties.payment.anyOf[1].x-elarion-later',
@@ -5117,6 +5119,17 @@ describe('answers of a newer server (spec 0162)', () => {
       expect(() => generateRpcClientFiles(newer)).toThrow('update @swimmesberger/elarion-client-generator')
     })
   }
+
+  it('generates the same client from what the schema says for the comparison with the last release only', () => {
+    const compared = JSON.parse(JSON.stringify(schema)) as RpcSchema
+    compared.packages = {Invoicing: 'Acme.Invoicing'}
+    compared.methods['invoices.issue'].keyRequired = true
+    compared.methods['invoices.list'].params['x-elarion-reader-fills'] = ['page']
+    compared.events!['invoices.changed'].module = 'Invoicing'
+    compared.events!['invoices.changed'].requires = {authenticated: true, permissions: ['invoices.read']}
+
+    expect(generateRpcClientFiles(compared)).toEqual(generateRpcClientFiles(schema))
+  })
 
   it('FR-018: takes a member of the application for a name, whatever it is called', () => {
     const named = JSON.parse(JSON.stringify(schema)) as RpcSchema

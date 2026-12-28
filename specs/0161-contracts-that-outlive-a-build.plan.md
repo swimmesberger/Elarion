@@ -26,7 +26,7 @@ A project file with the three targets, on SDK 11.0.101:
 
 | File below `contracts/` | Written today as | Holds |
 | --- | --- | --- |
-| `rpc-schema.json` | `$(ElarionSchemaOutputPath)` | Operations, endpoints of the generated client, events, session sections, permissions, prefix. New: `keyRequired` of an idempotent operation and `requires` of a topic |
+| `rpc-schema.json` | `$(ElarionSchemaOutputPath)` | Operations, endpoints of the generated client, events, session sections, permissions, prefix. New: `keyRequired` of an idempotent operation, `httpApi` of an endpoint, `module` and `requires` of a topic, `packages` |
 | `stored-schema.json` | new, `$(ElarionDocumentsOutputDirectory)stored-schema.json` | Every stored contract |
 | `openapi/{name}.json` | `$(ElarionDocumentsOutputDirectory)openapi/{name}.json` | Each `[HttpApi]`; other OpenAPI documents are not copied |
 
@@ -48,11 +48,11 @@ Two facts the operation schema does not hold today, found by running the export:
 
 - **The size of a whole number.** `long` and `int` are both `"type": "integer"`, and a row with 5000000000 does not read as
   `int`. Both files get `"format": "int32"` or `"int64"`, which JSON Schema and OpenAPI know and the client generator
-  accepts as a note.
+  accepts as a note. The exporter writes the smaller and the unsigned ones as well (`uint8` to `uint64`).
 - **Whether a member may be missing.** `public int Count { get; init; }` is `required` in the schema, and the reader fills
-  in 0. In `stored-schema.json` and for params the exporter marks such a member `"x-elarion-reader-fills": true`, from
-  `JsonPropertyInfo.IsRequired` and the constructor's parameters. Without it the check would warn of an ordinary way to add a
-  member.
+  in 0. In `stored-schema.json` and for params the exporter names such members beside `required`, as
+  `"x-elarion-reader-fills": ["count"]`, from `JsonPropertyInfo.IsRequired`. It is a list on the object and not a mark on the member,
+  because a member that is a `$ref` has no place for one. Without it the check would warn of an ordinary way to add a member.
 
 An object's state is a payload under the name of the object. An event of `webhooks` is written and never read back, so
 its body is judged by the last column of the table. So is a client command, whose result comes back and is judged as a
@@ -86,7 +86,15 @@ holds; the same goes for `consumers` and `idempotencyKeys`, which have a name an
     application: `compare` and `accept --only`. `accept` without names compares first; when it finds a break it lists all,
     writes nothing and ends with 1.
   - A contract of a module that comes in a package is known by its module and the package of the module's assembly, which the
-    tool writes beside it. The comparison groups by it (FR-015), and `accept --only` takes the name of the module.
+    tool writes into the schema as `packages`, from `{Host}.deps.json`. The comparison groups by it (FR-015), and `accept --only` takes
+    the name of the module.
+  - What the build wrote is in a list, `obj/{Project}.ElarionContractFiles.cache`, one file per line with its name below
+    `contracts/`. The verbs read it and need no other knowledge of the host. An `IBuildTimeDocument` says with
+    `IsReleasedContract` whether it belongs there; the document of an `[HttpApi]` does.
+  - The prefix is the contract `prefix`, and the roles, permissions, features and constants are together the contract
+    `vocabulary`, whose changes are notes.
+  - A host whose build writes into the released folder fails (`ELARIONRPCGEN002`): the published example of the OpenAPI export
+    used `contracts/` for the current documents.
   - Targets `_ElarionCompareContracts` (after `GenerateElarionSchema`) and `AcceptElarionContracts`. One line of output
     for each contract, with its first three changes; all changes are messages. `ElarionContractsDirectory` may name a folder
     outside the repository, so a pipeline can compare with the copy of another branch.
@@ -150,7 +158,7 @@ adds the block `webhooks`.
 | # | Slice | Covers | Needs |
 | --- | --- | --- | --- |
 | 1, built | Payloads a node cannot read wait; idempotency; `BuildIdentity` | FR-016 to FR-018, FR-020, FR-032 | – |
-| 2 | `ContractComparer` for `rpc-schema.json` and OpenAPI, compare and accept in the build, the published page | FR-001 to FR-005, FR-008 to FR-015, FR-030, FR-031 | slice 1 of plan 0162 |
+| 2, built | `ContractComparer` for `rpc-schema.json` and OpenAPI, compare and accept in the build, the published page | FR-001 to FR-005, FR-008 to FR-015, FR-030, FR-031 | slice 1 of plan 0162 |
 | 3 | `Aliases` on `[Operation]` | FR-021 to FR-025 | – ; with 2 the check knows them |
 | 4 | `IStoredContracts` and `stored-schema.json` | FR-006, FR-007 | 2 |
 | 5 | `contracts check`, in place of `workflows check` | FR-026 to FR-029 | 4 |

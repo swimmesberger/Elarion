@@ -9,6 +9,18 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **The build warns of a change that an open page or an outsider does not survive** (`Elarion.AspNetCore.SchemaGeneration`,
+  `Elarion.Schema`, spec 0161, ADR-0315). `dotnet build -t:AcceptElarionContracts` copies the operation schema and the document of each HTTP
+  API into `contracts/` beside the host's project. From then on each build compares with them and warns with `ELCON001` for each contract
+  that is broken: which member, who is hurt, and what to do instead. `-warnaserror:ELCON001` makes it an error,
+  `-p:Contracts="invoices.list"` accepts a break that is meant, and the diff of the folder shows it in the pull request. Without the folder
+  nothing changes. See [Changing contracts](https://elarion.wimmesberger.dev/docs/concepts/changing-contracts), which has the rules for
+  every contract that outlives a build.
+- **The operation schema says more** (`Elarion.Schema`, `Elarion.AspNetCore`, ADR-0315): `keyRequired`, the `httpApi` of an endpoint, the
+  `module` and `requires` of a client event, the `packages` the composed modules come in, the size of a whole number as `format`, and
+  `x-elarion-reader-fills` for the members of a request the server fills in. The generated client is the same, but its generator refuses a
+  schema it does not know: update `@swimmesberger/elarion-client-generator` with the server packages. Export the schemas of your UI
+  packages again.
 - **What a node of the build before cannot read waits for one that can** (`Elarion.Abstractions`, `Elarion`, `Elarion.Queues`,
   `Elarion.Jobs`, `Elarion.Journals`, `Elarion.Messaging.Journals`, spec 0161, ADR-0315). While a deployment rolls, an old node may take a
   message, a job, an integration event or a journal entry with a value or a type only the new build knows. It used to fail there: a job at
@@ -2042,6 +2054,9 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **Breaking: the build fails when it writes its documents into `contracts/`** (`Elarion.AspNetCore.SchemaGeneration`, ADR-0315). That
+  folder holds the released contracts now. If you followed the earlier example, set `ElarionDocumentsOutputDirectory` to another folder, or
+  `ElarionContractsDirectory` to another one than `contracts`.
 - **A generated client passes what only a newer server sends** (`@swimmesberger/elarion-client-generator`, spec 0162, ADR-0316). A page that
   stays open through a deployment used to lose a whole list over one enum value it did not know. In a result, an event and the data of a
   declared error, an unknown enum value, an unknown kind of a union with a discriminator, an unknown member and a value outside a declared

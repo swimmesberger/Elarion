@@ -142,6 +142,9 @@ the build error [`ELMOD019`](/docs/reference/diagnostics#elmod--module-boundarie
 `ELRPC003`
 ([ADR-0162](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0162-an-operation-belongs-to-one-module.md)).
 
+An open page calls the operations of the release it came with. Which change of one it survives, and how the build warns of one it
+does not, is in [Changing contracts](/docs/concepts/changing-contracts).
+
 The generated map registers each operation on the shared `OperationDispatcher` registry with its transport flags:
 
 ```csharp

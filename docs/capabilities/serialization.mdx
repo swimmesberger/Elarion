@@ -316,7 +316,7 @@ internal static class FieldFormats {
 **A discriminated union.** An abstract record with `[JsonPolymorphic]` and one `[JsonDerivedType]` per kind, each case
 carrying its value in its natural JSON type. The schema exports the cases with the discriminator as a constant, and the
 generated client renders a TypeScript union the discriminator narrows and a Zod union that refuses a value of no kind
-(see [a polymorphic record maps to a discriminated union](/docs/capabilities/transports/typescript-client#a-polymorphic-record-maps-to-a-discriminated-union)).
+in a call and passes one of a newer server in an answer (see [a polymorphic record maps to a discriminated union](/docs/capabilities/transports/typescript-client#a-polymorphic-record-maps-to-a-discriminated-union)).
 
 ```csharp
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]

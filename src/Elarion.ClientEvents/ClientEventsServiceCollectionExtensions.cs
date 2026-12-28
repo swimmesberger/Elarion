@@ -43,7 +43,7 @@ public static class ClientEventsServiceCollectionExtensions {
                 .. sp.GetRequiredService<ClientEventTopicCatalog>().Topics
                     .OrderBy(static t => t.Name, StringComparer.Ordinal)
                     .Select(static t => new ClientEventTopicManifestEntry {
-                        Name = t.Name, EventType = t.EventType, Module = t.Module
+                        Name = t.Name, EventType = t.EventType, Module = t.Module, Requirements = t.Requirements
                     })
             ]
         });

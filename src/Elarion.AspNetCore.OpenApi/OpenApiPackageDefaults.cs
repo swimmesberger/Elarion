@@ -50,6 +50,7 @@ public sealed class OpenApiPackageDefaults : IElarionPackageDefaults {
                 options.ShouldInclude = description => string.Equals(description.GroupName, name, StringComparison.Ordinal);
                 settings.Configure?.Invoke(options);
             });
+            OpenApiBuildTimeDocument.Register(services, name, isHttpApi: true);
         }
     }
 

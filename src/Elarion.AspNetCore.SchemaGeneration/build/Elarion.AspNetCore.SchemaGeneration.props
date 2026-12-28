@@ -10,6 +10,8 @@
     <!-- The host's other documents, each at its own path below it: an OpenAPI document at openapi/{name}.json (ADR-0236). -->
     <ElarionDocumentsOutputDirectory Condition="'$(ElarionDocumentsOutputDirectory)' == ''">$(BaseIntermediateOutputPath)</ElarionDocumentsOutputDirectory>
     <ElarionSchemaOutputPath Condition="'$(ElarionSchemaOutputPath)' == ''"/>
+    <!-- The contracts of the last release (ADR-0315). The build compares with them as soon as the folder exists. -->
+    <ElarionContractsDirectory Condition="'$(ElarionContractsDirectory)' == ''">contracts</ElarionContractsDirectory>
     <!-- The default tool path depends on the application's TargetFramework, which is not known yet while package
          props are imported; build/*.targets resolves it from this directory. -->
     <_ElarionSchemaToolDirectory>$(MSBuildThisFileDirectory)..\tools\</_ElarionSchemaToolDirectory>

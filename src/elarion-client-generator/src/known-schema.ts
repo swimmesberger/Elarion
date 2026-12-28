@@ -3,14 +3,16 @@ import type {JsonSchema, RpcSchema} from './schema.js'
 
 // The members this generator knows of each object in rpc-schema.json, besides the JSON Schemas in it. A member the export
 // gains is added here with the code that reads it, or with a word on why the client has no use for it.
-const ROOT = ['$schema', 'title', 'prefix', 'module', 'methods', 'endpoints', 'capabilities', 'events', 'constants']
+// `packages`, `httpApi`, `keyRequired`, what an event requires and `x-elarion-reader-fills` are for the build that compares
+// the schema with the last release (ADR-0315): a call is the same with or without them.
+const ROOT = ['$schema', 'title', 'prefix', 'module', 'packages', 'methods', 'endpoints', 'capabilities', 'events', 'constants']
 const METHOD = [
-  'params', 'result', 'errors', 'idempotent', 'maxRequestBytes', 'module', 'requires', 'readOnly', 'tags', 'resources',
-  'presets', 'sortKeys', 'maxSortLevels', 'sortKeyFamilies',
+  'params', 'result', 'errors', 'idempotent', 'keyRequired', 'maxRequestBytes', 'module', 'requires', 'readOnly', 'tags',
+  'resources', 'presets', 'sortKeys', 'maxSortLevels', 'sortKeyFamilies',
 ]
 const ENDPOINT = [
-  'verb', 'route', 'params', 'bindings', 'result', 'file', 'module', 'idempotent', 'maxRequestBytes', 'errors', 'requires',
-  'readOnly', 'tags',
+  'verb', 'route', 'httpApi', 'params', 'bindings', 'result', 'file', 'module', 'idempotent', 'keyRequired',
+  'maxRequestBytes', 'errors', 'requires', 'readOnly', 'tags',
 ]
 const BINDING = ['in', 'name']
 const ERROR = ['kind', 'data', 'decision']
@@ -25,12 +27,12 @@ const CAPABILITIES = ['modules', 'permissions', 'roles', 'permissionSets', 'sect
 const CAPABILITY_MODULE = ['features']
 const CAPABILITY_PERMISSION = ['permission', 'resource', 'verb']
 const PERMISSION_SET = ['id', 'module', 'name', 'label', 'description', 'permissions']
-const EVENT = ['payload']
+const EVENT = ['payload', 'module', 'requires']
 
 const KEYWORD_PREFIX = 'x-elarion-'
 const KEYWORDS: ReadonlySet<string> = new Set([
   'x-elarion-file', 'x-elarion-upload', 'x-elarion-max-bytes', 'x-elarion-content-types', 'x-elarion-file-extensions',
-  'x-elarion-error-messages', 'x-elarion-visible-with',
+  'x-elarion-error-messages', 'x-elarion-visible-with', 'x-elarion-reader-fills',
 ])
 
 /**
@@ -58,6 +60,7 @@ export function assertKnownSchema(schema: RpcSchema): void {
   for (const [topic, event] of entries(schema.events)) {
     known(event, EVENT, `events.${topic}`)
     keywords(event['payload'], `events.${topic}.payload`)
+    requirements(event['requires'], `events.${topic}.requires`)
   }
 
   const capabilities = schema.capabilities as Node | undefined
@@ -80,10 +83,13 @@ function call(definition: Node, path: string): void {
     keywords(error['data'], `${path}.errors.${code}.data`)
     if (isNode(error['decision'])) known(error['decision'], DECISION, `${path}.errors.${code}.decision`)
   }
-  if (!isNode(definition['requires'])) return
-  known(definition['requires'], REQUIREMENTS, `${path}.requires`)
-  each(definition['requires']['memberPermissions'], (entry, index) =>
-    known(entry, MEMBER_PERMISSION, `${path}.requires.memberPermissions[${index}]`))
+  requirements(definition['requires'], `${path}.requires`)
+}
+
+function requirements(requires: unknown, path: string): void {
+  if (!isNode(requires)) return
+  known(requires, REQUIREMENTS, path)
+  each(requires['memberPermissions'], (entry, index) => known(entry, MEMBER_PERMISSION, `${path}.memberPermissions[${index}]`))
 }
 
 function known(node: object, members: readonly string[], path: string): void {

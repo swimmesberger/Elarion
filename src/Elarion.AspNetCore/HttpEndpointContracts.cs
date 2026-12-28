@@ -39,10 +39,16 @@ public static class HttpEndpointContracts {
         var contracts = new List<HttpEndpointContract>();
         foreach (var endpoint in endpoints.OfType<RouteEndpoint>())
             if (endpoint.Metadata.GetMetadata<HttpEndpointContract>() is { } contract)
-                contracts.Add(contract with { Route = ClientRoute(endpoint.RoutePattern) });
+                contracts.Add(contract with {
+                    Route = ClientRoute(endpoint.RoutePattern),
+                    HttpApi = endpoint.Metadata.GetMetadata<HttpApiRouteMetadata>()?.Name
+                });
 
         return contracts;
     }
+
+    /// <summary>On every route of an HTTP API (ADR-0233): the name of the API.</summary>
+    internal sealed record HttpApiRouteMetadata(string Name);
 
     // The mapped pattern as a client fills it in: constraints and defaults are the server's business, so a parameter is
     // only its name, whether it may be left out, and whether it takes the rest of the path.

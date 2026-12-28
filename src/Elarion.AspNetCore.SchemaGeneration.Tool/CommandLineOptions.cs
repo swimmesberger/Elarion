@@ -12,7 +12,8 @@ internal sealed record CommandLineOptions(
     string? Module = null,
     IReadOnlyList<string>? UiPackages = null,
     IReadOnlyList<string>? CheckedUiPackages = null,
-    string? DocumentsPath = null) {
+    string? DocumentsPath = null,
+    string? ContractListPath = null) {
     /// <summary>The UI package folders whose module schemas are written in the same run (ADR-0214).</summary>
     public IReadOnlyList<string> UiPackages { get; } = UiPackages ?? [];
 
@@ -46,9 +47,20 @@ internal sealed record CommandLineOptions(
                                      --documents <folder>    The folder the host's documents are written below, each
                                                              at its own path (an OpenAPI document at
                                                              openapi/<name>.json). Defaults to the folder of --output.
+                                     --contract-list <path>  Path to write the list of the generated files a release
+                                                             promises, for compare and accept.
                                      --help                  Show help.
 
                                    Any arguments after -- are passed to the application entry point.
+
+                                   dotnet-elarion-getrpcschema compare --contracts <folder> --contract-list <path>
+                                                             Compares the generated files with the released ones in
+                                                             <folder> and prints a warning per broken contract.
+                                   dotnet-elarion-getrpcschema accept --contracts <folder> --contract-list <path>
+                                                             Makes the generated files the released ones. Fails when a
+                                                             contract is broken, unless --only names it.
+                                     --only "<name> <name>"  Accept these contracts and leave the others; * is all.
+                                     --project <name>        Project name for diagnostics.
                                    """;
 
     public static CommandLineOptions Parse(string[] args) {
@@ -62,6 +74,7 @@ internal sealed record CommandLineOptions(
         var uiPackages = new List<string>();
         var checkedUiPackages = new List<string>();
         string? documentsPath = null;
+        string? contractListPath = null;
         var applicationArguments = Array.Empty<string>();
 
         for (var i = 0; i < args.Length; i++) {
@@ -114,6 +127,9 @@ internal sealed record CommandLineOptions(
                 case "--documents":
                     documentsPath = value;
                     break;
+                case "--contract-list":
+                    contractListPath = value;
+                    break;
                 default:
                     throw new CommandLineException($"Unknown option '{arg}'.");
             }
@@ -137,10 +153,11 @@ internal sealed record CommandLineOptions(
             module,
             uiPackages,
             checkedUiPackages,
-            documentsPath);
+            documentsPath,
+            contractListPath);
     }
 
-    private static string ReadValue(string[] args, ref int index, string option) {
+    internal static string ReadValue(string[] args, ref int index, string option) {
         if (index + 1 >= args.Length || args[index + 1].StartsWith("--", StringComparison.Ordinal))
             throw new CommandLineException($"Missing value for option '{option}'.");
 

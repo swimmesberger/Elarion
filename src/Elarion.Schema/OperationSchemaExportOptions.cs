@@ -77,6 +77,12 @@ public sealed record OperationSchemaExportOptions {
     public string? Prefix { get; init; }
 
     /// <summary>
+    /// The composed modules that come in a package, each with the package's id, written as the schema's <c>packages</c>
+    /// (ADR-0315). Absent or empty, or in the schema of one module, the member is omitted.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? ModulePackages { get; init; }
+
+    /// <summary>
     /// The module to export alone (ADR-0162): its operations and HTTP endpoints, its feature flags, its permissions and roles and its
     /// constants, and the schema's <c>module</c> naming it. <see langword="null"/> exports every module. The client-event
     /// topics carry no module and are exported whole.

@@ -95,7 +95,7 @@ public static class ElarionWebApplicationExtensions {
         var map = services.GetService<ElarionHttpApiMap>()
                   ?? throw new InvalidOperationException(ElarionHttpApiMap.Undeclared(name, []));
         var group = endpoints.MapGroup(prefix);
-        group.WithGroupName(name);
+        group.WithGroupName(name).WithMetadata(new HttpEndpointContracts.HttpApiRouteMetadata(name));
         map.Map(group, services.GetRequiredService<IConfiguration>(), name);
         return group;
     }

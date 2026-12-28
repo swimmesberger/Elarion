@@ -21,6 +21,13 @@
           Condition="'$(ElarionGenerateSchemaOnBuild)' == 'true'"
           DependsOnTargets="GenerateElarionSchema"/>
 
+  <Target Name="AcceptElarionContracts">
+    <MSBuild Projects="$(MSBuildProjectFile)"
+             Targets="AcceptElarionContracts"
+             Properties="TargetFramework=$(_ElarionSchemaTargetFramework)"
+             RemoveProperties="RuntimeIdentifier"/>
+  </Target>
+
   <Target Name="ElarionGetSchemaDocuments" Returns="@(_ElarionSchemaDocuments)">
     <MSBuild Projects="$(MSBuildProjectFile)"
              Targets="ElarionGetSchemaDocuments"

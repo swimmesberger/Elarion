@@ -70,6 +70,11 @@ export interface JsonSchema {
    * generated property.
    */
   'x-elarion-visible-with'?: string | string[]
+  /**
+   * The `required` members of a request the server also reads without, each as its type's default (ADR-0315). For the
+   * build that compares the schema with the last release; the generated types ask for them all the same.
+   */
+  'x-elarion-reader-fills'?: string[]
 }
 
 /**
@@ -100,6 +105,8 @@ export interface RpcMethodSchema {
   // Set by the server exporter for [Idempotent] handlers; the generated client sends an idempotency key (the
   // Idempotency-Key header) with these operations by default.
   idempotent?: boolean
+  /** Set when a call without an idempotency key is refused (`[Idempotent(KeyRequired = true)]`). */
+  keyRequired?: boolean
   /** The largest request body in bytes (`[RequestLimits]`, ADR-0220); omitted when the handler declares none. */
   maxRequestBytes?: number
   /** The module the operation belongs to; read only to document it, a module schema holds its module's operations. */
@@ -148,7 +155,10 @@ export interface HttpEndpointSchema {
   /** Set when a success is a file: its bytes as the body. */
   file?: boolean
   module?: string
+  /** The HTTP API the route belongs to (`[HttpApi]`, ADR-0233); absent for a route of the application's own client. */
+  httpApi?: string
   idempotent?: boolean
+  keyRequired?: boolean
   maxRequestBytes?: number
   errors?: Record<string, RpcErrorSchema>
   requires?: RpcMethodRequirementsSchema
@@ -252,6 +262,10 @@ export interface RpcCapabilityPermissionSet {
  */
 export interface RpcEventSchema {
   payload: JsonSchema
+  /** The module that owns the topic; absent for one registered by hand. */
+  module?: string
+  /** What a subscriber must hold. */
+  requires?: RpcMethodRequirementsSchema
 }
 
 export interface RpcSchema {
@@ -266,6 +280,8 @@ export interface RpcSchema {
    * generated client exports the name as `rpcModule`. Absent for the schema of a whole host.
    */
   module?: string
+  /** The composed modules that come in a NuGet package, each with the package's id. */
+  packages?: Record<string, string>
   methods: Record<string, RpcMethodSchema>
   /** The `[HttpEndpoint]` handlers that are not operations, by client name (ADR-0219); omitted when there is none. */
   endpoints?: Record<string, HttpEndpointSchema>

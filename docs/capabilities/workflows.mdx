@@ -155,6 +155,9 @@ reason names the steps or what does not read, it holds nothing, counts no failur
 | Change a step's answer or the input so the stored one does not read | stall |
 | Rewrite the flow | new workflow name; keep the old class until its runs have ended |
 
+Which change of an input, an answer or a signal still reads the stored one is in
+[Changing contracts](/docs/concepts/changing-contracts).
+
 - **A stalled run goes on by itself.** A node whose [build](/docs/capabilities/hosting#the-identity-of-a-build) has not replayed the
   run yet tries it within a minute, so a run that a node of the old build stalled in a rolling deployment waits minutes. A
   build is told apart by the assemblies its steps can touch: the entry assembly, the workflows, every handler and its request

@@ -795,7 +795,8 @@ During a rolling deployment the old nodes therefore do not touch the jobs of a h
 A job whose stored command the application cannot read, such as one with an enum value that only the new nodes know, waits for a node
 that can. It uses up no attempt. When no node could read it for an hour, it ends as failed with the error `job.unreadable`, and
 `IJobs.RetryAsync` runs it again once a build is there that reads it. The one exception is a job that is merged with a newer one of
-its key: the two cannot both wait, so the one that cannot be read fails at once.
+its key: the two cannot both wait, so the one that cannot be read fails at once. Which change of a command a stored job survives is in
+[Changing contracts](/docs/concepts/changing-contracts).
 
 ## Long jobs: progress and saved state
 

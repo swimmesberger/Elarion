@@ -253,7 +253,8 @@
             "format": "uuid"
           },
           "tier": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           }
         },
         "required": [
@@ -269,7 +270,8 @@
             "format": "uuid"
           },
           "tier": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           }
         },
         "required": [

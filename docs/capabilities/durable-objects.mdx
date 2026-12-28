@@ -176,7 +176,8 @@ it. `self.Clear()` empties the state and the alarm, and then nothing of the obje
 - **Size:** a state of more than 1 MB as stored is refused. Data of that size belongs in a table.
 - **Two versions at once:** while a deployment rolls, an old node may save a state that a new node has added a member
   to. A top-level member the running code does not know keeps its value. A member nested deeper is not covered: add
-  new members at the top level, or give the nested type `[JsonExtensionData]`.
+  new members at the top level, or give the nested type `[JsonExtensionData]`. Which change an old state survives is in
+  [Changing contracts](/docs/concepts/changing-contracts).
 - **A state that cannot be read** fails the call, names the object and the key, and stays as it is.
 - **The name is the identity.** The state is stored under the object's name and key, so a new name is a new, empty
   object. To rename one, copy its rows in a migration:

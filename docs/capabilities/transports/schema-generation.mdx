@@ -108,6 +108,10 @@ when nothing declares it, so a schema without declarations is byte-identical:
 | `methods.{m}.maxSortLevels` | How many keys one sort may combine (the map's `MaxLevels`, 3 unless the builder sets another). Exported with `sortKeys`. | The same sort map |
 | `methods.{m}.sortKeyFamilies` | The map's [sort key families](/docs/capabilities/pagination#sort-keys-known-only-at-run-time) in declaration order: `prefix` and `direction` (what a bare key of the family applies). A key of a family is the prefix and a name known only at run time (`field:built`). Exported with `sortKeys`, and only when the map declares a family. | `AddFamily` on the same sort map |
 | `methods.{m}.maxRequestBytes`, `endpoints.{e}.maxRequestBytes` | The largest request body in bytes. The `errors` then list `request.too_large`. | [`[RequestLimits]`](/docs/reference/attributes#requestlimits) on the handler |
+| `methods.{m}.keyRequired`, `endpoints.{e}.keyRequired` | `true` when a call without an idempotency key is refused. | [`[Idempotent(KeyRequired = true)]`](/docs/concepts/idempotency) on the handler |
+| `endpoints.{e}.httpApi` | The [HTTP API](/docs/capabilities/transports/http-endpoints) the route belongs to. | `[HttpApi]` on the module or the handler |
+| `events.{topic}.module`, `events.{topic}.requires` | The module that owns the topic, and what a subscriber must hold, in the form of a method's `requires`. | The attributes of the client event |
+| `packages.{module}` | The NuGet package a composed module comes in. Whole-host schemas only. | The host's package references |
 | `constants.{module}.{name}` | A module's exported constants, module and member camel-cased (`Billing.MaxAmount` → `constants.billing.maxAmount`). | [`[ClientConstants]`](/docs/reference/attributes#clientconstants) on a static class of the module |
 | `capabilities.sections.{name}` | The JSON schema of a section's payload in the capability snapshot, from the registration alone. Whole-host schemas only. | [`IClientSnapshotContributor<TSection>`](/docs/concepts/client-capabilities#contributing-session-sections) |
 | an upload member's `x-elarion-max-bytes`, `x-elarion-content-types`, `x-elarion-file-extensions` | Its declared limits, next to `x-elarion-upload` (on the items of a collection). The method's `errors` then list `upload.not_found` and, per declared limit, `upload.too_large`, `upload.content_type` or `upload.file_extension` with the limit as typed `data`. | [`[UploadLimits]`](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) |
@@ -207,7 +211,9 @@ probed on one constructed instance, where an initializer equal to the CLR defaul
 such a member a constructor default or make it nullable.
 
 A settable, non-nullable value-type member without an initializer (`bool StartRaising { get; set; }`) is required in
-the schema, but the serializer binds `false` when a caller leaves it out. The build warns about it with
+the schema, but the serializer binds `false` when a caller leaves it out. The request object names such members under
+`x-elarion-reader-fills`, so that the [comparison with the last release](/docs/concepts/changing-contracts) can tell them from
+those a call is refused without. The build warns about it with
 [`ELRPC023`](/docs/reference/diagnostics#elrpc--operation-generation): give it an initializer or make it nullable to
 make it optional, or mark it `required` so a call without it is refused. A constructor parameter is not reported, since
 the serializer requires it itself unless it has a default.
@@ -282,6 +288,18 @@ document.
 that decide the prefix live there. Work that needs infrastructure (a database, a broker, a remote API) belongs in a
 hosted service, which the export does not start, or behind
 [`BuildTimeExport.IsRunning`](#guarding-startup-work).
+
+### Comparing with the last release
+
+A page that stays open calls the new server with the client of the last release. Take the contracts of a release over with
+
+```bash
+dotnet build -t:AcceptElarionContracts
+```
+
+and every build from then on compares the operations, the client events and the documents of your HTTP APIs with them, and
+warns with `ELCON001` of each change an old page or an outsider does not survive. [Changing contracts](/docs/concepts/changing-contracts)
+has the rules, the ways out and how to accept a break.
 
 ## One module's schema
 
@@ -396,6 +414,7 @@ The `elarion-module` template's schema test does this and writes the result to `
 | `ElarionDocumentsOutputDirectory` | `$(BaseIntermediateOutputPath)` | The folder the host's other documents are written below, each at its own path: an OpenAPI document at `openapi/{name}.json`. |
 | `ElarionSchemaEnvironment` | `Development` | Value for `DOTNET_ENVIRONMENT` / `ASPNETCORE_ENVIRONMENT` while loading the app. |
 | `ElarionSchemaApplicationArguments` | empty | Arguments passed to the app entry point after `--`. |
+| `ElarionContractsDirectory` | `contracts` | The folder with the [released contracts](/docs/concepts/changing-contracts), beside the host's project. The build compares with them when it exists. It must not be a folder this build writes to (`ELARIONRPCGEN002`). |
 | `ElarionSchemaGenerationOptions` | empty | Extra tool arguments, for example `--module Invoicing` ([one module's schema](#one-modules-schema)). |
 
 | Item | Purpose |

@@ -200,7 +200,7 @@ to run a flow adds it with a document transformer of its own.
 
 ## Export the document at build time
 
-For a committed contract, or for a client generator in the build, Elarion's
+For a client generator in the build, or to look at a document without starting the host, Elarion's
 [build-time export](/docs/capabilities/transports/schema-generation#build-time-export) writes every OpenAPI document of
 the host: the default document and the document of each [HTTP API](#a-document-per-http-api). It writes them in the
 same start of the host as `rpc-schema.json`, in which no hosted service runs
@@ -214,7 +214,7 @@ same start of the host as `rpc-schema.json`, in which no hosted service runs
 <PropertyGroup>
   <ElarionGenerateSchema>true</ElarionGenerateSchema>
   <!-- Optional: where the documents go; the default is obj/ -->
-  <ElarionDocumentsOutputDirectory>$(MSBuildProjectDirectory)/contracts/</ElarionDocumentsOutputDirectory>
+  <ElarionDocumentsOutputDirectory>$(MSBuildProjectDirectory)/documents/</ElarionDocumentsOutputDirectory>
 </PropertyGroup>
 ```
 
@@ -222,6 +222,10 @@ same start of the host as `rpc-schema.json`, in which no hosted service runs
 `openapi/public-v1.json` for an HTTP API named `public-v1`. A document is the one `/openapi/{name}.json` serves, without
 the `servers` a request adds. The OpenAPI package hands its documents to the export, so the export references no OpenAPI
 package itself.
+
+The document of an HTTP API is a promise to whoever calls it. The build
+[compares it with the one you released](/docs/concepts/changing-contracts) and warns when a caller of the last release would
+break. The folder `contracts` holds the released documents, so write the current ones somewhere else.
 
 <Callout type="warn">
 Microsoft's exporter (`Microsoft.Extensions.ApiDescription.Server` with `OpenApiGenerateDocuments`) starts the host a

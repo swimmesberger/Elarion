@@ -112,7 +112,8 @@ The name in `[ConsumeJournal]` is what the position is stored under. The class m
 new consumer, unless `Aliases` lists the former one. Then the first node with the new name takes the position over, and
 nodes that know only the former name stop reading, so a rolling deployment repeats nothing. A new consumer begins with what
 is appended from its first start on, or with the oldest entry that is kept when it says `Start = JournalStart.Beginning`.
-During a rolling deployment only nodes that know a consumer run it.
+During a rolling deployment only nodes that know a consumer run it. An entry stays in the journal in the shape it was written:
+which change of its type an old entry survives is in [Changing contracts](/docs/concepts/changing-contracts).
 
 **What a handler writes in its transaction exists once**, also when its process dies at any moment, because the position
 moves in the same transaction. A handler with `[NoTransaction]`, whose effect lies in another system, may see an entry

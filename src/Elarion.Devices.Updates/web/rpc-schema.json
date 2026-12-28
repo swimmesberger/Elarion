@@ -59,7 +59,8 @@
             "type": "string"
           },
           "number": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int64"
           },
           "models": {
             "type": "array",
@@ -68,7 +69,8 @@
             }
           },
           "size": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "sha256": {
             "type": "string"
@@ -224,7 +226,8 @@
                   "type": "string"
                 },
                 "number": {
-                  "type": "integer"
+                  "type": "integer",
+                  "format": "int64"
                 },
                 "models": {
                   "type": "array",
@@ -233,7 +236,8 @@
                   }
                 },
                 "size": {
-                  "type": "integer"
+                  "type": "integer",
+                  "format": "int32"
                 },
                 "sha256": {
                   "type": "string"
@@ -393,7 +397,8 @@
                       "type": "string"
                     },
                     "number": {
-                      "type": "integer"
+                      "type": "integer",
+                      "format": "int64"
                     },
                     "models": {
                       "type": "array",
@@ -402,7 +407,8 @@
                       }
                     },
                     "size": {
-                      "type": "integer"
+                      "type": "integer",
+                      "format": "int32"
                     },
                     "sha256": {
                       "type": "string"
@@ -434,7 +440,8 @@
                   "type": "object",
                   "properties": {
                     "first": {
-                      "type": "integer"
+                      "type": "integer",
+                      "format": "int32"
                     },
                     "firstDevices": {
                       "type": "array",
@@ -443,10 +450,12 @@
                       }
                     },
                     "atOnce": {
-                      "type": "integer"
+                      "type": "integer",
+                      "format": "int32"
                     },
                     "stopAfter": {
-                      "type": "integer"
+                      "type": "integer",
+                      "format": "int32"
                     },
                     "window": {
                       "type": [
@@ -484,16 +493,20 @@
                   "type": "object",
                   "properties": {
                     "updating": {
-                      "type": "integer"
+                      "type": "integer",
+                      "format": "int32"
                     },
                     "updated": {
-                      "type": "integer"
+                      "type": "integer",
+                      "format": "int32"
                     },
                     "failed": {
-                      "type": "integer"
+                      "type": "integer",
+                      "format": "int32"
                     },
                     "others": {
-                      "type": "integer"
+                      "type": "integer",
+                      "format": "int32"
                     }
                   },
                   "required": [
@@ -584,7 +597,8 @@
                 "type": "string"
               },
               "number": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int64"
               },
               "models": {
                 "type": "array",
@@ -593,7 +607,8 @@
                 }
               },
               "size": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "sha256": {
                 "type": "string"
@@ -625,7 +640,8 @@
             "type": "object",
             "properties": {
               "first": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "firstDevices": {
                 "type": "array",
@@ -634,10 +650,12 @@
                 }
               },
               "atOnce": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "stopAfter": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "window": {
                 "type": [
@@ -675,16 +693,20 @@
             "type": "object",
             "properties": {
               "updating": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "updated": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "failed": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "others": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               }
             },
             "required": [
@@ -764,7 +786,8 @@
             ],
             "properties": {
               "first": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "firstDevices": {
                 "type": "array",
@@ -773,10 +796,12 @@
                 }
               },
               "atOnce": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "stopAfter": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "window": {
                 "type": [
@@ -831,7 +856,8 @@
                 "type": "string"
               },
               "number": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int64"
               },
               "models": {
                 "type": "array",
@@ -840,7 +866,8 @@
                 }
               },
               "size": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "sha256": {
                 "type": "string"
@@ -872,7 +899,8 @@
             "type": "object",
             "properties": {
               "first": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "firstDevices": {
                 "type": "array",
@@ -881,10 +909,12 @@
                 }
               },
               "atOnce": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "stopAfter": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "window": {
                 "type": [
@@ -922,16 +952,20 @@
             "type": "object",
             "properties": {
               "updating": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "updated": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "failed": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "others": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               }
             },
             "required": [
@@ -1033,7 +1067,8 @@
                 "type": "string"
               },
               "number": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int64"
               },
               "models": {
                 "type": "array",
@@ -1042,7 +1077,8 @@
                 }
               },
               "size": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "sha256": {
                 "type": "string"
@@ -1074,7 +1110,8 @@
             "type": "object",
             "properties": {
               "first": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "firstDevices": {
                 "type": "array",
@@ -1083,10 +1120,12 @@
                 }
               },
               "atOnce": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "stopAfter": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "window": {
                 "type": [
@@ -1124,16 +1163,20 @@
             "type": "object",
             "properties": {
               "updating": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "updated": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "failed": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "others": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               }
             },
             "required": [

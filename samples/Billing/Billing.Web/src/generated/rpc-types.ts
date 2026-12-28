@@ -312,7 +312,7 @@ export interface RpcMethods {
       enqueuedAt: string
       startedAt?: string | null | undefined
       error?: {
-        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
         message: string
         code: string
         data?: unknown
@@ -346,7 +346,7 @@ export interface RpcMethods {
       enqueuedAt: string
       startedAt?: string | null | undefined
       error?: {
-        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
         message: string
         code: string
         data?: unknown
@@ -438,7 +438,7 @@ export interface RpcMethods {
       endedAt?: string | null | undefined
       plannedFor?: string | null | undefined
       lastError?: {
-        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
         message: string
         code: string
         data?: unknown
@@ -499,7 +499,7 @@ export interface RpcMethods {
       endedAt?: string | null | undefined
       plannedFor?: string | null | undefined
       lastError?: {
-        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
         message: string
         code: string
         data?: unknown
@@ -992,7 +992,7 @@ export interface RpcMethods {
     dueAt?: string | null | undefined
     input: unknown
     error?: {
-      kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+      kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
       message: string
       code: string
       data?: unknown
@@ -1010,7 +1010,7 @@ export interface RpcMethods {
       until?: string | null | undefined
       answer?: unknown
       error?: {
-        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
         message: string
         code: string
         data?: unknown

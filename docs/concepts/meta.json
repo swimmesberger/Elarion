@@ -24,6 +24,7 @@
     "variable-substitution",
     "cross-module-communication",
     "background-work",
+    "changing-contracts",
     "actors",
     "solution-structure",
     "!transports"

@@ -447,7 +447,7 @@ public sealed class OperationSchemaGenerationToolTests {
         var package = await PackSchemaGenerationPackageAsync(root);
         var projectDirectory = await CreateFixtureApplicationAsync(root, package, items: OpenApiReference(root),
             properties: """
-                        <ElarionDocumentsOutputDirectory>$(MSBuildProjectDirectory)/contracts/</ElarionDocumentsOutputDirectory>
+                        <ElarionDocumentsOutputDirectory>$(MSBuildProjectDirectory)/documents/</ElarionDocumentsOutputDirectory>
                         <OpenApiGenerateDocuments>true</OpenApiGenerateDocuments>
                         """,
             services: OpenApiServices, routes: OpenApiRoutes);
@@ -455,12 +455,106 @@ public sealed class OperationSchemaGenerationToolTests {
         var result = await RunDotnetAsync(projectDirectory, "build", "--configuration", TestConfiguration, "--nologo");
 
         result.ExitCode.Should().Be(0, result.ToString());
-        PathsOf(Path.Combine(projectDirectory, "contracts", "openapi", "v1.json")).Should().Contain("/status");
-        File.Exists(Path.Combine(projectDirectory, "contracts", "openapi", "public-v1.json")).Should().BeTrue();
+        PathsOf(Path.Combine(projectDirectory, "documents", "openapi", "v1.json")).Should().Contain("/status");
+        File.Exists(Path.Combine(projectDirectory, "documents", "openapi", "public-v1.json")).Should().BeTrue();
         result.StandardOutput.Should().Contain("warning ELARIONRPCGEN001").And.Contain("Remove OpenApiGenerateDocuments");
     }
 
     // FR-003: an item names a UI package by its package.json or by its folder.
+    // Spec 0161, "A break is reported where it is made" and "A break is accepted on purpose", through the targets of the
+    // package: one application, built again after each step.
+    [Fact]
+    public async Task Spec0161_BuildTarget_ComparesWithTheReleasedContracts_AndAcceptsThem() {
+        var root = FindRepositoryRoot();
+        var package = await PackSchemaGenerationPackageAsync(root);
+        var projectDirectory = await CreateFixtureApplicationAsync(root, package);
+        var program = Path.Combine(projectDirectory, "Program.cs");
+        var released = Path.Combine(projectDirectory, "contracts", "rpc-schema.json");
+
+        // Without released contracts nothing is compared; accepting them turns the check on.
+        var first = await Build();
+        first.ExitCode.Should().Be(0, first.ToString());
+        first.StandardOutput.Should().NotContain("ELCON001");
+        File.Exists(released).Should().BeFalse();
+        var start = await Build("-t:AcceptElarionContracts");
+        start.ExitCode.Should().Be(0, start.ToString());
+        File.ReadAllText(released).Should().Be(File.ReadAllText(Path.Combine(projectDirectory, "rpc-schema.json")));
+
+        // Two operations need a member an old page does not send: one warning each, and the build goes on.
+        await File.WriteAllTextAsync(program, (await File.ReadAllTextAsync(program, TestContext.Current.CancellationToken))
+            .Replace("record PingRequest(string Message)", "record PingRequest(string Message, string Reason)", StringComparison.Ordinal),
+            TestContext.Current.CancellationToken);
+        var broken = await Build();
+        broken.ExitCode.Should().Be(0, broken.ToString());
+        broken.StandardOutput.Should().Contain("FixtureApp.csproj : warning ELCON001: Operation 'sample.ping': 'reason' of the request is new and required.")
+            .And.Contain("warning ELCON001: Operation 'other.ping'")
+            .And.Contain("dotnet build -t:AcceptElarionContracts -p:Contracts=\"sample.ping\"");
+        File.ReadAllText(Path.Combine(projectDirectory, "rpc-schema.json")).Should().Contain("reason");
+
+        // FR-010: a build with nothing to do says so again. FR-011: the standard switch makes it an error.
+        (await Build()).StandardOutput.Should().Contain("warning ELCON001: Operation 'sample.ping'");
+        var strict = await Build("-warnaserror:ELCON001");
+        strict.ExitCode.Should().NotBe(0, strict.ToString());
+        strict.StandardOutput.Should().Contain("error ELCON001: Operation 'sample.ping'");
+
+        // FR-012: without a name it fails and changes nothing; with one it takes that one, also where the warning is an error.
+        var before = File.ReadAllText(released);
+        var refused = await Build("-t:AcceptElarionContracts");
+        refused.ExitCode.Should().NotBe(0, refused.ToString());
+        refused.StandardOutput.Should().Contain("Nothing was accepted, because a released contract is broken.");
+        File.ReadAllText(released).Should().Be(before);
+        var one = await Build("-t:AcceptElarionContracts", "-p:Contracts=sample.ping", "-warnaserror:ELCON001");
+        one.ExitCode.Should().Be(0, one.ToString());
+        var left = await Build();
+        left.StandardOutput.Should().Contain("Operation 'other.ping'").And.NotContain("Operation 'sample.ping'");
+        var unknown = await Build("-t:AcceptElarionContracts", "-p:Contracts=other.pin");
+        unknown.ExitCode.Should().NotBe(0);
+        unknown.StandardOutput.Should().Contain("No contract is named 'other.pin'. Did you mean 'other.ping'?");
+
+        var both = await Build("-t:AcceptElarionContracts", "-p:Contracts=other.ping sample.ping");
+        both.ExitCode.Should().Be(0, both.ToString());
+        (await Build("-warnaserror:ELCON001")).ExitCode.Should().Be(0);
+
+        // Written over the released ones, the current contracts would be compared with themselves.
+        var same = await Build("-p:ElarionDocumentsOutputDirectory=contracts/");
+        same.ExitCode.Should().NotBe(0, same.ToString());
+        same.StandardOutput.Should().Contain("error ELARIONRPCGEN002: The build writes its current contracts into");
+
+        Task<CommandResult> Build(params string[] arguments) {
+            return RunDotnetAsync(projectDirectory, ["build", "--configuration", TestConfiguration, "--nologo", .. arguments]);
+        }
+    }
+
+    // Spec 0161 FR-005: of the OpenAPI documents only those of an HTTP API are contracts.
+    [Fact]
+    public async Task Spec0161_Tool_ListsTheDocumentsOfHttpApisAsContracts() {
+        var root = FindRepositoryRoot();
+        var projectDirectory = await CreateFixtureApplicationAsync(root, null, items: OpenApiReference(root),
+            services: "builder.Services.AddElarionOpenApi(); builder.Services.AddSingleton<IBuildTimeDocument>(new Notes());",
+            routes: "app.MapGet(\"/status\", () => Results.NoContent());",
+            types: """
+                   public sealed class Notes : IBuildTimeDocument {
+                       public string Path => "openapi/public.json";
+                       public bool IsReleasedContract => true;
+                       public async Task WriteAsync(IServiceProvider services, Stream destination, CancellationToken cancellationToken) =>
+                           await destination.WriteAsync("{}"u8.ToArray(), cancellationToken);
+                   }
+                   """);
+        var build = await RunDotnetAsync(projectDirectory, "build", "--configuration", TestConfiguration, "--nologo");
+        build.ExitCode.Should().Be(0, build.ToString());
+        var list = Path.Combine(projectDirectory, "contracts.txt");
+        var schema = Path.Combine(projectDirectory, "rpc-schema.json");
+
+        var result = await RunDotnetAsync(projectDirectory, GetToolPath(root),
+            "--assembly", Path.Combine(projectDirectory, "bin", TestConfiguration, CurrentTargetFramework, "FixtureApp.dll"),
+            "--output", schema, "--contract-list", list);
+
+        result.ExitCode.Should().Be(0, result.ToString());
+        File.Exists(Path.Combine(projectDirectory, "openapi", "v1.json")).Should().BeTrue();
+        File.ReadAllLines(list).Should().Equal(
+            $"rpc-schema.json\t{schema}", $"openapi/public.json\t{Path.Combine(projectDirectory, "openapi", "public.json")}");
+    }
+
     [Fact]
     public async Task BuildTarget_WritesUiPackageSchemasDuringBuild() {
         var root = FindRepositoryRoot();
@@ -714,7 +808,8 @@ public sealed class OperationSchemaGenerationToolTests {
         string? properties = null,
         string? imports = null,
         string? services = null,
-        string? routes = null) {
+        string? routes = null,
+        string? types = null) {
         var projectDirectory = Path.Combine(Path.GetTempPath(), $"elarion-schema-fixture-{Guid.NewGuid():N}");
         Directory.CreateDirectory(projectDirectory);
 
@@ -798,7 +893,7 @@ public sealed class OperationSchemaGenerationToolTests {
                       """;
 
         program = program.Replace("// SERVICES", services ?? "", StringComparison.Ordinal)
-            .Replace("// ROUTES", routes ?? "", StringComparison.Ordinal);
+            .Replace("// ROUTES", routes ?? "", StringComparison.Ordinal) + Environment.NewLine + types;
         await File.WriteAllTextAsync(Path.Combine(projectDirectory, "FixtureApp.csproj"), project, Encoding.UTF8);
         await File.WriteAllTextAsync(Path.Combine(projectDirectory, "Program.cs"), program, Encoding.UTF8);
 

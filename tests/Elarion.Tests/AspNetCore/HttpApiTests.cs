@@ -193,6 +193,23 @@ public sealed class HttpApiTests {
             .Should().Contain("/api/v1/invoices/{id}").And.Contain("/api/v1/shipping/parcels").And.Contain("/products");
     }
 
+    // What others than the application's own client depend on: the routes of an HTTP API and its document. The build compares
+    // them with the last release as an outsider sees them.
+    [Fact]
+    public async Task Spec0161_TheExportedSchemaAndTheDocuments_SayWhatBelongsToAnHttpApi() {
+        await using var app = await StartAsync();
+
+        var schema = JsonNode.Parse(OperationSchemaExporter.Generate(app.Services, new OperationSchemaExportOptions {
+            HttpEndpoints = HttpEndpointContracts.Read(app)
+        }))!;
+
+        schema["endpoints"]!.AsObject().Where(static endpoint => endpoint.Value!["httpApi"]?.GetValue<string>() == "public")
+            .Select(static endpoint => endpoint.Value!["route"]!.GetValue<string>()).Should().BeEquivalentTo(
+                "/api/v1/invoices/{id}", "/api/v1/invoices", "/api/v1/shipping/parcels", "/api/v1/products/featured");
+        app.Services.GetServices<IBuildTimeDocument>().Where(static document => document.IsReleasedContract)
+            .Select(static document => document.Path).Should().Equal("openapi/public.json");
+    }
+
     [Fact]
     public async Task Spec0076_ADeclaredHttpApiTheHostForgets_FailsTheStart() {
         await using var app = Unmapped.Value(Configure);

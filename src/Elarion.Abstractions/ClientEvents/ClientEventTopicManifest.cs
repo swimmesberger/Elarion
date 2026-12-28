@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Authorization;
+
 namespace Elarion.Abstractions.ClientEvents;
 
 /// <summary>
@@ -30,4 +32,10 @@ public sealed record ClientEventTopicManifestEntry {
     /// <c>[ClientEvent]</c> may pin any name.
     /// </summary>
     public string? Module { get; init; }
+
+    /// <summary>
+    /// What a client must hold to subscribe, or <see langword="null"/> where the registration does not say. The export
+    /// writes it, so a build can tell when a page of the last release would be refused.
+    /// </summary>
+    public AuthorizationRequirements? Requirements { get; init; }
 }

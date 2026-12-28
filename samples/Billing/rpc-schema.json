@@ -252,7 +252,8 @@
             "format": "uuid"
           },
           "tier": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           }
         },
         "required": [
@@ -268,7 +269,8 @@
             "format": "uuid"
           },
           "tier": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           }
         },
         "required": [
@@ -408,7 +410,8 @@
         "type": "object",
         "properties": {
           "overdueCount": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "escalated": {
             "type": "boolean"
@@ -450,6 +453,7 @@
           },
           "amountCents": {
             "type": "integer",
+            "format": "int64",
             "description": "Invoice total in minor units, e.g. 1999 = \u20AC19.99.",
             "minimum": 1
           },
@@ -494,13 +498,16 @@
             "type": "object",
             "properties": {
               "outstandingCents": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int64"
               },
               "amountCents": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int64"
               },
               "limitCents": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int64"
               }
             },
             "required": [
@@ -587,6 +594,7 @@
           },
           "year": {
             "type": "integer",
+            "format": "int32",
             "minimum": 2000,
             "maximum": 2100
           }
@@ -703,7 +711,8 @@
             "format": "uuid"
           },
           "year": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "completedAt": {
             "type": [
@@ -780,7 +789,8 @@
                   "type": "string"
                 },
                 "amountCents": {
-                  "type": "integer"
+                  "type": "integer",
+                  "format": "int64"
                 },
                 "currency": {
                   "type": "string"
@@ -970,7 +980,8 @@
         "type": "object",
         "properties": {
           "minutes": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           }
         },
         "required": [
@@ -1160,19 +1171,24 @@
         "type": "object",
         "properties": {
           "cancelled": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "stopRequested": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "alreadyEnded": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "notFound": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "matched": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "more": {
             "type": "boolean"
@@ -1252,7 +1268,8 @@
                 ]
               },
               "attempts": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "enqueuedAt": {
                 "type": "string",
@@ -1280,7 +1297,8 @@
                       "BusinessRule",
                       "Internal",
                       "Unauthorized",
-                      "DecisionRequired"
+                      "DecisionRequired",
+                      "RateLimited"
                     ]
                   },
                   "message": {
@@ -1376,6 +1394,7 @@
           },
           "size": {
             "type": "integer",
+            "format": "int32",
             "description": "How many messages a page holds: 20 unless set, at most 100."
           }
         }
@@ -1405,7 +1424,8 @@
                   ]
                 },
                 "attempts": {
-                  "type": "integer"
+                  "type": "integer",
+                  "format": "int32"
                 },
                 "enqueuedAt": {
                   "type": "string",
@@ -1433,7 +1453,8 @@
                         "BusinessRule",
                         "Internal",
                         "Unauthorized",
-                        "DecisionRequired"
+                        "DecisionRequired",
+                        "RateLimited"
                       ]
                     },
                     "message": {
@@ -1656,16 +1677,20 @@
         "type": "object",
         "properties": {
           "retried": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "anotherWaits": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "notDead": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "matched": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "more": {
             "type": "boolean"
@@ -1761,7 +1786,8 @@
                 ]
               },
               "attempts": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "enqueuedAt": {
                 "type": "string",
@@ -1813,7 +1839,8 @@
                       "BusinessRule",
                       "Internal",
                       "Unauthorized",
-                      "DecisionRequired"
+                      "DecisionRequired",
+                      "RateLimited"
                     ]
                   },
                   "message": {
@@ -1840,7 +1867,8 @@
                     "type": "boolean"
                   },
                   "count": {
-                    "type": "integer"
+                    "type": "integer",
+                    "format": "int32"
                   },
                   "total": {
                     "$comment": "Represents a System.TimeSpan value.",
@@ -1878,7 +1906,8 @@
                     "type": [
                       "integer",
                       "null"
-                    ]
+                    ],
+                    "format": "int32"
                   },
                   "text": {
                     "type": [
@@ -2038,6 +2067,7 @@
           },
           "size": {
             "type": "integer",
+            "format": "int32",
             "description": "How many jobs a page holds: 20 unless set, at most 100."
           }
         }
@@ -2084,7 +2114,8 @@
                   ]
                 },
                 "attempts": {
-                  "type": "integer"
+                  "type": "integer",
+                  "format": "int32"
                 },
                 "enqueuedAt": {
                   "type": "string",
@@ -2136,7 +2167,8 @@
                         "BusinessRule",
                         "Internal",
                         "Unauthorized",
-                        "DecisionRequired"
+                        "DecisionRequired",
+                        "RateLimited"
                       ]
                     },
                     "message": {
@@ -2163,7 +2195,8 @@
                       "type": "boolean"
                     },
                     "count": {
-                      "type": "integer"
+                      "type": "integer",
+                      "format": "int32"
                     },
                     "total": {
                       "$comment": "Represents a System.TimeSpan value.",
@@ -2201,7 +2234,8 @@
                       "type": [
                         "integer",
                         "null"
-                      ]
+                      ],
+                      "format": "int32"
                     },
                     "text": {
                       "type": [
@@ -2300,10 +2334,12 @@
                   "type": "string"
                 },
                 "waiting": {
-                  "type": "integer"
+                  "type": "integer",
+                  "format": "int32"
                 },
                 "running": {
-                  "type": "integer"
+                  "type": "integer",
+                  "format": "int32"
                 },
                 "oldestOverdueAt": {
                   "type": [
@@ -2316,19 +2352,23 @@
                   "type": [
                     "integer",
                     "null"
-                  ]
+                  ],
+                  "format": "int32"
                 },
                 "acrossNodes": {
                   "type": [
                     "integer",
                     "null"
-                  ]
+                  ],
+                  "format": "int32"
                 },
                 "priority": {
-                  "type": "integer"
+                  "type": "integer",
+                  "format": "int32"
                 },
                 "weight": {
-                  "type": "integer"
+                  "type": "integer",
+                  "format": "int32"
                 },
                 "pausedAt": {
                   "type": [
@@ -2415,10 +2455,12 @@
             "type": "string"
           },
           "waiting": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "running": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "oldestOverdueAt": {
             "type": [
@@ -2431,19 +2473,23 @@
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "format": "int32"
           },
           "acrossNodes": {
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "format": "int32"
           },
           "priority": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "weight": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "pausedAt": {
             "type": [
@@ -2522,10 +2568,12 @@
             "type": "string"
           },
           "waiting": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "running": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "oldestOverdueAt": {
             "type": [
@@ -2538,19 +2586,23 @@
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "format": "int32"
           },
           "acrossNodes": {
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "format": "int32"
           },
           "priority": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "weight": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "pausedAt": {
             "type": [
@@ -2760,19 +2812,24 @@
         "type": "object",
         "properties": {
           "retried": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "notRetryable": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "newerWaits": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "notFound": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "matched": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "more": {
             "type": "boolean"
@@ -3278,7 +3335,8 @@
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "format": "int64"
           }
         },
         "required": [
@@ -3456,7 +3514,8 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int64"
           },
           "targetId": {
             "type": "string"
@@ -3567,6 +3626,7 @@
           },
           "minutes": {
             "type": "integer",
+            "format": "int32",
             "minimum": 1,
             "maximum": 1440
           },
@@ -3574,7 +3634,8 @@
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "format": "int64"
           },
           "note": {
             "type": [
@@ -3594,7 +3655,8 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int64"
           },
           "targetId": {
             "type": "string"
@@ -3606,7 +3668,8 @@
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "format": "int64"
           },
           "taskName": {
             "type": [
@@ -3619,7 +3682,8 @@
             "format": "date"
           },
           "minutes": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "note": {
             "type": [
@@ -3670,7 +3734,8 @@
             "type": "object",
             "properties": {
               "taskId": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int64"
               }
             },
             "required": [
@@ -3729,10 +3794,12 @@
             ]
           },
           "page": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "size": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "sort": {
             "type": [
@@ -3751,7 +3818,8 @@
               "type": "object",
               "properties": {
                 "id": {
-                  "type": "integer"
+                  "type": "integer",
+                  "format": "int64"
                 },
                 "targetId": {
                   "type": "string"
@@ -3763,7 +3831,8 @@
                   "type": [
                     "integer",
                     "null"
-                  ]
+                  ],
+                  "format": "int64"
                 },
                 "taskName": {
                   "type": [
@@ -3776,7 +3845,8 @@
                   "format": "date"
                 },
                 "minutes": {
-                  "type": "integer"
+                  "type": "integer",
+                  "format": "int32"
                 },
                 "note": {
                   "type": [
@@ -3795,13 +3865,16 @@
             }
           },
           "page": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "size": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "total": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "hasNext": {
             "type": "boolean"
@@ -3877,7 +3950,8 @@
               "type": "object",
               "properties": {
                 "id": {
-                  "type": "integer"
+                  "type": "integer",
+                  "format": "int64"
                 },
                 "targetId": {
                   "type": "string"
@@ -4213,7 +4287,8 @@
                 ]
               },
               "advances": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int32"
               },
               "startedAt": {
                 "type": "string",
@@ -4312,7 +4387,8 @@
                   "BusinessRule",
                   "Internal",
                   "Unauthorized",
-                  "DecisionRequired"
+                  "DecisionRequired",
+                  "RateLimited"
                 ]
               },
               "message": {
@@ -4350,7 +4426,8 @@
                   "type": "string"
                 },
                 "position": {
-                  "type": "integer"
+                  "type": "integer",
+                  "format": "int32"
                 },
                 "kind": {
                   "enum": [
@@ -4399,7 +4476,8 @@
                         "BusinessRule",
                         "Internal",
                         "Unauthorized",
-                        "DecisionRequired"
+                        "DecisionRequired",
+                        "RateLimited"
                       ]
                     },
                     "message": {
@@ -4513,6 +4591,7 @@
           },
           "size": {
             "type": "integer",
+            "format": "int32",
             "description": "How many runs a page holds: 20 unless set, at most 100."
           }
         }
@@ -4545,7 +4624,8 @@
                   ]
                 },
                 "advances": {
-                  "type": "integer"
+                  "type": "integer",
+                  "format": "int32"
                 },
                 "startedAt": {
                   "type": "string",
@@ -5208,7 +5288,8 @@
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "format": "int32"
           },
           "progress": {
             "type": [
@@ -5220,7 +5301,8 @@
                 "type": [
                   "integer",
                   "null"
-                ]
+                ],
+                "format": "int32"
               },
               "text": {
                 "type": [
@@ -5257,6 +5339,13 @@
         "required": [
           "readAgain"
         ]
+      },
+      "module": "Jobs",
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.get"
+        ]
       }
     },
     "workflows.changed": {
@@ -5286,7 +5375,8 @@
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "format": "int32"
           },
           "state": {
             "enum": [
@@ -5303,6 +5393,13 @@
         },
         "required": [
           "readAgain"
+        ]
+      },
+      "module": "Jobs",
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.get"
         ]
       }
     }

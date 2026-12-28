@@ -9,6 +9,7 @@ using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Features;
+using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
@@ -155,6 +156,7 @@ public static class OperationSchemaExporter {
             if (route.Client?.Module is { } owner) method["module"] = owner;
             // Only emit the flag when set, so the schema stays byte-identical for non-idempotent methods.
             if (route.Idempotent) method["idempotent"] = true;
+            if (IsKeyRequired(route.Idempotent, route.RequestType, exportOptions)) method["keyRequired"] = true;
             if (route.MaxRequestBytes is { } maxBytes) method["maxRequestBytes"] = maxBytes;
 
             // The declared error contract (ADR-0080): code -> kind + optional payload schema, in ordinal code
@@ -198,8 +200,17 @@ public static class OperationSchemaExporter {
         if (exportOptions?.Prefix is { } prefix) schema["prefix"] = prefix;
         // An export of one module's operations names the module (ADR-0162).
         if (module is not null) schema["module"] = module;
+        // The composed modules that come in a package, with the package (ADR-0315): what they change between two releases
+        // is not the application's doing, and the comparison of released contracts reports it by package.
+        if (module is null && exportOptions?.ModulePackages is { Count: > 0 } packages) {
+            var packagesNode = new JsonObject();
+            foreach (var (name, package) in packages.OrderBy(static entry => entry.Key, StringComparer.Ordinal))
+                packagesNode[name] = package;
+            schema["packages"] = packagesNode;
+        }
+
         schema["methods"] = methodsObj;
-        if (BuildEndpointsNode(endpoints, options, valueOptions) is { } endpointsNode)
+        if (BuildEndpointsNode(endpoints, options, valueOptions, exportOptions) is { } endpointsNode)
             schema["endpoints"] = endpointsNode;
 
         var capabilities = BuildCapabilitiesNode(exportOptions, options);
@@ -214,6 +225,14 @@ public static class OperationSchemaExporter {
         return schema.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
+    // Whether a call without an idempotency key is refused ([Idempotent(KeyRequired)]), read from the handler where the host
+    // names it: a client of the last release that sends none has to be told from one that may.
+    private static bool IsKeyRequired(bool idempotent, Type requestType, OperationSchemaExportOptions? exportOptions) {
+        return idempotent
+               && exportOptions?.HandlerTypes?.TryGetValue(requestType, out var handlerType) == true
+               && handlerType.GetCustomAttribute<IdempotentAttribute>(inherit: false) is { KeyRequired: true };
+    }
+
     /// <summary>
     /// Builds the <c>endpoints</c> block (ADR-0219): per <c>[HttpEndpoint]</c> operation carried by its route alone, by
     /// its client name, the verb and route it is served at, its params with where each member travels, its answer, and the
@@ -223,7 +242,8 @@ public static class OperationSchemaExporter {
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
     [RequiresDynamicCode(SchemaReflectionMessage)]
     private static JsonObject? BuildEndpointsNode(
-        IReadOnlyList<HttpEndpointContract> endpoints, JsonSerializerOptions options, JsonSerializerOptions valueOptions) {
+        IReadOnlyList<HttpEndpointContract> endpoints, JsonSerializerOptions options, JsonSerializerOptions valueOptions,
+        OperationSchemaExportOptions? exportOptions) {
         if (endpoints.Count == 0) return null;
 
         var requestOptions = HttpEndpointSchemas.CreateOptions(options);
@@ -256,7 +276,10 @@ public static class OperationSchemaExporter {
                     responseType, requestOptions, SchemaDirection.Response, InjectReflectedResponseAnnotations);
 
             if (endpoint.Client?.Module is { } owner) entry["module"] = owner;
+            // The HTTP API the route belongs to (ADR-0233): others than the application's own client call it.
+            if (endpoint.HttpApi is { } httpApi) entry["httpApi"] = httpApi;
             if (endpoint.Idempotent) entry["idempotent"] = true;
+            if (IsKeyRequired(endpoint.Idempotent, endpoint.RequestType, exportOptions)) entry["keyRequired"] = true;
             if (endpoint.MaxRequestBytes is { } maxBytes) entry["maxRequestBytes"] = maxBytes;
             if (BuildErrorsNode(endpoint.Errors, requestOptions) is { } errorsNode) entry["errors"] = errorsNode;
             if (BuildRequiresNode(endpoint.Client, endpoint.RequestType, valueOptions) is { } requiresNode)
@@ -732,13 +755,40 @@ public static class OperationSchemaExporter {
         if (topics.Count == 0) return null;
 
         var events = new JsonObject();
-        foreach (var topic in topics)
-            events[topic.Name] = new JsonObject {
+        foreach (var topic in topics) {
+            var entry = new JsonObject {
                 ["payload"] = BuildSchemaNode(
                     topic.EventType, options, SchemaDirection.Response, InjectReflectedResponseAnnotations)
             };
+            if (topic.Module is { } owner) entry["module"] = owner;
+            // What a subscriber must hold: a page that no longer may subscribe loses its whole stream (ADR-0315).
+            if (BuildTopicRequiresNode(topic.Requirements) is { } requiresNode) entry["requires"] = requiresNode;
+            events[topic.Name] = entry;
+        }
 
         return events;
+    }
+
+    private static JsonObject? BuildTopicRequiresNode(AuthorizationRequirements? declared) {
+        if (declared is not { } requirements) return null;
+        if (requirements.AllowAnonymous) return new JsonObject { ["anonymous"] = true };
+
+        var node = new JsonObject();
+        if (requirements.RequireAuthenticated) node["authenticated"] = true;
+        var single = requirements.Permissions.Where(static p => p.AnyOf.Count == 0).Select(static p => p.Permission).ToList();
+        if (single.Count > 0) node["permissions"] = StringArray(single);
+        var alternatives = requirements.Permissions.Where(static p => p.AnyOf.Count > 0).ToList();
+        if (alternatives.Count > 0)
+            node["anyOfPermissions"] = new JsonArray([
+                .. alternatives.Select(static requirement => new JsonArray([
+                    .. requirement.AnyOf.Prepend(requirement.Permission).Distinct(StringComparer.Ordinal)
+                        .Select(static p => (JsonNode?)JsonValue.Create(p))
+                ]))
+            ]);
+        if (requirements.Roles.Count > 0) node["roles"] = StringArray(requirements.Roles);
+        if (requirements.Policies.Count > 0 || requirements.Claims.Count > 0) node["serverChecks"] = true;
+
+        return node.Count > 0 ? node : null;
     }
 
     /// <summary>
@@ -923,10 +973,18 @@ public static class OperationSchemaExporter {
 
             if (Owner["required"] is not JsonArray required) return;
 
-            foreach (var name in required.ToList())
-                if (name is JsonValue value && value.TryGetValue<string>(out var text) && text == Property.Name)
-                    required.Remove(name);
+            Drop(required);
             if (required.Count == 0) Owner.Remove("required");
+            if (Owner[ReaderFillsKeyword] is not JsonArray filled) return;
+
+            Drop(filled);
+            if (filled.Count == 0) Owner.Remove(ReaderFillsKeyword);
+        }
+
+        private void Drop(JsonArray names) {
+            foreach (var name in names.ToList())
+                if (name is JsonValue value && value.TryGetValue<string>(out var text) && text == Property.Name)
+                    names.Remove(name);
         }
 
         // A local JSON Pointer ("#/properties/a/items") into the exported document, following references it reaches.
@@ -1300,17 +1358,84 @@ public static class OperationSchemaExporter {
     }
 
     /// <summary>
+    /// The schema of one payload as the export writes it into <c>params</c> (what the application reads) or <c>result</c>
+    /// (what it writes), with descriptions, constraints, the size of whole numbers and what a reader fills in.
+    /// </summary>
+    [RequiresUnreferencedCode(SchemaReflectionMessage)]
+    [RequiresDynamicCode(SchemaReflectionMessage)]
+    internal static JsonNode BuildPayloadSchema(Type type, JsonSerializerOptions options, SchemaDirection direction) {
+        return BuildSchemaNode(type, options, direction,
+            direction == SchemaDirection.Request ? InjectReflectedRequestAnnotations : InjectReflectedResponseAnnotations);
+    }
+
+    /// <summary>
     /// Composes the reflective per-property transforms applied to the full schema export: the
     /// <see cref="DescriptionAttribute"/> description plus the DataAnnotations constraint keywords, per direction.
     /// </summary>
     private static JsonNode InjectReflectedRequestAnnotations(JsonSchemaExporterContext ctx, JsonNode schema) {
-        return InjectReflectedConstraints(ctx, InjectReflectedDescription(ctx, schema), SchemaDirection.Request);
+        return InjectReflectedConstraints(ctx, InjectReflectedDescription(ctx,
+            InjectReaderFills(ctx, InjectIntegerFormat(ctx, schema))), SchemaDirection.Request);
     }
 
     /// <inheritdoc cref="InjectReflectedRequestAnnotations"/>
     private static JsonNode InjectReflectedResponseAnnotations(JsonSchemaExporterContext ctx, JsonNode schema) {
         return InjectVisibleWith(ctx,
-            InjectReflectedConstraints(ctx, InjectReflectedDescription(ctx, schema), SchemaDirection.Response));
+            InjectReflectedConstraints(ctx, InjectReflectedDescription(ctx, InjectIntegerFormat(ctx, schema)),
+                SchemaDirection.Response));
+    }
+
+    /// <summary>
+    /// The vendor keyword beside <c>required</c> naming the members of a request object that the schema asks for and that
+    /// the reader does without: one that is not nullable and that System.Text.Json does not require, such as
+    /// <c>public int Count { get; init; }</c>, is read as its type's default when it is missing (ADR-0315).
+    /// </summary>
+    internal const string ReaderFillsKeyword = "x-elarion-reader-fills";
+
+    // Runs after ApplyRequiredness, on the same node, so the list is a part of `required`.
+    private static JsonNode InjectReaderFills(JsonSchemaExporterContext ctx, JsonNode schema) {
+        if (ctx.TypeInfo.Kind != JsonTypeInfoKind.Object
+            || schema is not JsonObject obj
+            || obj["required"] is not JsonArray required)
+            return schema;
+
+        var filled = new JsonArray();
+        foreach (var property in ctx.TypeInfo.Properties)
+            if (!property.IsRequired && required.Any(name => name?.GetValue<string>() == property.Name))
+                filled.Add((JsonNode?)JsonValue.Create(property.Name));
+        if (filled.Count > 0) obj[ReaderFillsKeyword] = filled;
+
+        return schema;
+    }
+
+    // The size of a whole number, which JSON Schema leaves open: a value of the last release that is a long does not read
+    // as an int.
+    private static JsonNode InjectIntegerFormat(JsonSchemaExporterContext ctx, JsonNode schema) {
+        if (schema is not JsonObject obj || obj.ContainsKey("format") || !IsIntegerSchema(obj)) return schema;
+
+        var type = Nullable.GetUnderlyingType(ctx.TypeInfo.Type) ?? ctx.TypeInfo.Type;
+        var format = Type.GetTypeCode(type) switch {
+            TypeCode.Byte => "uint8",
+            TypeCode.SByte => "int8",
+            TypeCode.Int16 => "int16",
+            TypeCode.UInt16 => "uint16",
+            TypeCode.Int32 => "int32",
+            TypeCode.UInt32 => "uint32",
+            TypeCode.Int64 => "int64",
+            TypeCode.UInt64 => "uint64",
+            _ => null
+        };
+        if (format is not null) obj["format"] = format;
+
+        return schema;
+    }
+
+    private static bool IsIntegerSchema(JsonObject schema) {
+        return schema["type"] switch {
+            JsonValue single => single.TryGetValue<string>(out var type) && type == "integer",
+            JsonArray union => union.Any(static node =>
+                node is JsonValue value && value.TryGetValue<string>(out var type) && type == "integer"),
+            _ => false
+        };
     }
 
     /// <summary>

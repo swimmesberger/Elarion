@@ -118,7 +118,8 @@
         ]
       },
       "result": {
-        "type": "integer"
+        "type": "integer",
+        "format": "int32"
       }
     }
   }

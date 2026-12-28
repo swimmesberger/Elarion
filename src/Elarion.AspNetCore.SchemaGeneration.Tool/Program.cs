@@ -5,12 +5,15 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Elarion.Schema;
+using Elarion.Schema.Contracts;
 
 namespace Elarion.AspNetCore.SchemaGeneration.Tool;
 
 internal static class Program {
     public static async Task<int> Main(string[] args) {
         try {
+            if (args is [ContractCommand.Compare or ContractCommand.Accept, ..]) return ContractCommand.Run(args);
+
             var options = CommandLineOptions.Parse(args);
             if (options.ShowHelp) {
                 Console.WriteLine(CommandLineOptions.HelpText);
@@ -55,6 +58,7 @@ internal static class Program {
         using var loader = new ApplicationHostLoader(assemblyPath);
         var written = new List<(string Path, string Json, int Count, int EndpointCount)>(1 + uiPackages.Count);
         var documents = new List<(string Path, byte[] Content)>();
+        var contracts = new List<ContractFile> { new(ReleasedContracts.OperationsFile, outputPath) };
         await loader.RunAsync(options.ApplicationArguments, async host => {
             var services = host.Services;
             var httpEndpoints = services.GetService<EndpointDataSource>() is { } mapped ? HttpEndpointContracts.Read(mapped) : [];
@@ -65,7 +69,8 @@ internal static class Program {
             var schemaJson = OperationSchemaExporter.Generate(services, new OperationSchemaExportOptions {
                 Prefix = prefix,
                 HttpEndpoints = httpEndpoints,
-                Module = options.Module
+                Module = options.Module,
+                ModulePackages = PackagedModules.Read(services, assemblyPath)
             });
             written.Add((outputPath, schemaJson, CountOperations(services, options.Module),
                 CountEndpoints(httpEndpoints, options.Module)));
@@ -89,6 +94,7 @@ internal static class Program {
                     throw new InvalidOperationException($"Two documents of the host are written to '{document.Path}'.");
 
                 documents.Add((path, await WriteDocumentAsync(services, document)));
+                if (document.IsReleasedContract) contracts.Add(new ContractFile(document.Path, path));
             }
         });
 
@@ -106,6 +112,8 @@ internal static class Program {
             await File.WriteAllLinesAsync(fileListPath,
                 written.Select(static file => file.Path).Concat(documents.Select(static document => document.Path)), Encoding.UTF8);
         }
+
+        if (options.ContractListPath is not null) ContractCommand.WriteList(Path.GetFullPath(options.ContractListPath), contracts);
 
         foreach (var (path, _, count, endpointCount) in written)
             Console.WriteLine($"Elarion operation schema written to {path} ({count} operations"

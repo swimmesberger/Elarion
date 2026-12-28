@@ -21,7 +21,8 @@
         "type": "object",
         "properties": {
           "overdueCount": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "escalated": {
             "type": "boolean"
@@ -63,6 +64,7 @@
           },
           "amountCents": {
             "type": "integer",
+            "format": "int64",
             "description": "Invoice total in minor units, e.g. 1999 = \u20AC19.99.",
             "minimum": 1
           },
@@ -107,13 +109,16 @@
             "type": "object",
             "properties": {
               "outstandingCents": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int64"
               },
               "amountCents": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int64"
               },
               "limitCents": {
-                "type": "integer"
+                "type": "integer",
+                "format": "int64"
               }
             },
             "required": [
@@ -200,6 +205,7 @@
           },
           "year": {
             "type": "integer",
+            "format": "int32",
             "minimum": 2000,
             "maximum": 2100
           }
@@ -316,7 +322,8 @@
             "format": "uuid"
           },
           "year": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           },
           "completedAt": {
             "type": [
@@ -393,7 +400,8 @@
                   "type": "string"
                 },
                 "amountCents": {
-                  "type": "integer"
+                  "type": "integer",
+                  "format": "int64"
                 },
                 "currency": {
                   "type": "string"
@@ -583,7 +591,8 @@
         "type": "object",
         "properties": {
           "minutes": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32"
           }
         },
         "required": [
@@ -670,7 +679,8 @@
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "format": "int64"
           }
         },
         "required": [

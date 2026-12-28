@@ -307,7 +307,7 @@ export const rpcResultSchemas = {
       enqueuedAt: z.string(),
       startedAt: z.string().nullish().optional(),
       error: z.object({
-        kind: z.custom<"Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired">((value) => typeof value === 'string'),
+        kind: z.custom<"Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited">((value) => typeof value === 'string'),
         message: z.string(),
         code: z.string(),
         data: z.unknown().optional(),
@@ -325,7 +325,7 @@ export const rpcResultSchemas = {
       enqueuedAt: z.string(),
       startedAt: z.string().nullish().optional(),
       error: z.object({
-        kind: z.custom<"Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired">((value) => typeof value === 'string'),
+        kind: z.custom<"Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited">((value) => typeof value === 'string'),
         message: z.string(),
         code: z.string(),
         data: z.unknown().optional(),
@@ -367,7 +367,7 @@ export const rpcResultSchemas = {
       endedAt: z.string().nullish().optional(),
       plannedFor: z.string().nullish().optional(),
       lastError: z.object({
-        kind: z.custom<"Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired">((value) => typeof value === 'string'),
+        kind: z.custom<"Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited">((value) => typeof value === 'string'),
         message: z.string(),
         code: z.string(),
         data: z.unknown().optional(),
@@ -406,7 +406,7 @@ export const rpcResultSchemas = {
       endedAt: z.string().nullish().optional(),
       plannedFor: z.string().nullish().optional(),
       lastError: z.object({
-        kind: z.custom<"Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired">((value) => typeof value === 'string'),
+        kind: z.custom<"Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited">((value) => typeof value === 'string'),
         message: z.string(),
         code: z.string(),
         data: z.unknown().optional(),
@@ -619,7 +619,7 @@ export const rpcResultSchemas = {
     dueAt: z.string().nullish().optional(),
     input: z.unknown(),
     error: z.object({
-      kind: z.custom<"Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired">((value) => typeof value === 'string'),
+      kind: z.custom<"Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited">((value) => typeof value === 'string'),
       message: z.string(),
       code: z.string(),
       data: z.unknown().optional(),
@@ -637,7 +637,7 @@ export const rpcResultSchemas = {
       until: z.string().nullish().optional(),
       answer: z.unknown().optional(),
       error: z.object({
-        kind: z.custom<"Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired">((value) => typeof value === 'string'),
+        kind: z.custom<"Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited">((value) => typeof value === 'string'),
         message: z.string(),
         code: z.string(),
         data: z.unknown().optional(),
