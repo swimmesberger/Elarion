@@ -984,7 +984,7 @@ the Vite dev server and proxy the operations to the host.
   An answer may come from a server that is newer than the page (ADR-0316): an enum value or a kind the types do not name passes, so
   write `labels[status] ?? status` and give a `switch` over a kind a `default`. An answer with a known member missing or of another type
   throws `RpcResultValidationError`. `isContractMismatch(error)` is true for it and for `operation.not_found`: ask
-  `updates.check({ force: true })` then, never repeat the call by itself. Across UI packages the test is
+  `updates.check()` then, never repeat the call by itself. Across UI packages the test is
   `classifyError(error).kind === "contract_mismatch"`.
 - **A released contract outlives the build** (ADR-0315): an open page, a stored job or an outsider still uses what the last release
   promised. Before you change an operation, a client event, an `[HttpApi]` or the payload of a job, message, event or workflow, look the

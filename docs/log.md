@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **Update**: a review of [spec 0162](../specs/0162-an-old-client-and-a-new-server.md) corrected how a generated client tells the cases of a union without a discriminator apart, that [an open page asks for its update](capabilities/pwa.mdx#an-answer-that-does-not-fit) no more than once a minute, and what [the identity of a build](capabilities/hosting.mdx#the-identity-of-a-build) covers
 * **Update**: [spec 0162](../specs/0162-an-old-client-and-a-new-server.md) is built: the third part names the error of a page and a server that do not fit together, and [the page of the installed app](capabilities/pwa.mdx#an-answer-that-does-not-fit) shows how to ask for the update then
 * **Update**: the second part of [spec 0162](../specs/0162-an-old-client-and-a-new-server.md) is built: each answer names the build of the server, and [an open page asks for its update](capabilities/pwa.mdx#hearing-of-a-new-server) when a new one answers
 * **Update**: [Changing contracts](concepts/changing-contracts.mdx) and [Commands](reference/commands.mdx) describe `contracts check`, which asks the database what a build cannot read and replaces `workflows check` ([ADR-0315](decisions/0315-a-released-contract-is-kept-until-somebody-takes-it-back.md)).

@@ -145,6 +145,17 @@ describe("command", () => {
     expect(command.getSnapshot().preview).toEqual({outcome: {lines: 4, previewFingerprint: "f2"}, changed: true})
   })
 
+  it("does not say that a preview was carried out when the page cannot read its answer (spec 0162)", async () => {
+    const refused = Object.assign(new Error("m"), {name: "RpcResultValidationError", readOnly: false})
+    const send = vi.fn(async (_params: { preview?: boolean }) => {
+      throw refused
+    })
+    const previewed = createCommand({send, preview: true})
+    expect(await previewed.submit({})).toMatchObject({status: "failed", error: {kind: "contract_mismatch", retryable: true}})
+    const sent = createCommand({send})
+    expect(await sent.submit({})).toMatchObject({status: "failed", error: {kind: "contract_mismatch", retryable: false}})
+  })
+
   it("drops a preview without applying it", async () => {
     const send = vi.fn(async () => ({previewFingerprint: "f"}))
     const command = createCommand({send, preview: true})

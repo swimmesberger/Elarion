@@ -16,7 +16,7 @@ import "./index.css"
 // An operation the server does not know, or an answer this page cannot read: ask whether a newer web app is there. classifyError
 // knows the errors of every module's client.
 const askForUpdate = (error: unknown) => {
-  if (classifyError(error).kind === "contract_mismatch") void updates.check({force: true})
+  if (classifyError(error).kind === "contract_mismatch") void updates.check()
 }
 const queryClient = new QueryClient({
   queryCache: new QueryCache({onError: askForUpdate}),

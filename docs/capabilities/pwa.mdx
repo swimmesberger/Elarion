@@ -342,14 +342,15 @@ policy](/docs/capabilities/transports/operations#the-build-of-the-server). Witho
 
 ### An answer that does not fit
 
-An operation the server does not know, and an answer the page cannot read, say that page and server run different builds. Force a check
-there, in an installed app and in a browser tab alike. It still reloads only on the next safe page change:
+An operation the server does not know, and an answer the page cannot read, say that page and server run different builds. Ask for the update
+there, in an installed app and in a browser tab alike. `check()` keeps the limit of one question per `checkIntervalMs`, also when a
+query fails every few seconds, and the page reloads only on the next safe page change:
 
 ```ts
 import { isContractMismatch } from './generated/rpc-client'
 
 const askForUpdate = (error: unknown) => {
-  if (isContractMismatch(error)) void updates.check({ force: true })
+  if (isContractMismatch(error)) void updates.check()
 }
 
 const queryClient = new QueryClient({

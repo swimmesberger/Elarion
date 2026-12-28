@@ -115,7 +115,7 @@ build. A page that stays in view, such as a dashboard, never asks.
   deployment of the API alone it asks every minute for the rest of the page's life.
 - **Say "This page is out of date".** It would be wrong for a new page on an old node and for a fault of the server, and the
   user would reload and read it again.
-- **The closest existing block** is `check({ force: true })` of the watcher, which an application calls today when an answer
+- **The closest existing block** is `check()` of the watcher, which an application calls today when an answer
   fails its check. It stays, and `isContractMismatch` replaces the look for a `ZodError`. It works only after something has
   failed, and point 1 makes such failures rare.
 

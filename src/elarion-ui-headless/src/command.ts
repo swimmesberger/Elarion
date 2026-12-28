@@ -167,7 +167,9 @@ export function createCommand<P, R>(options: CommandOptions<P, R>): Command<P, R
       set({status: "previewed", decision: undefined, preview: {outcome: changed, changed: true}})
       return {status: "previewed", outcome: changed}
     }
-    const error = classifyError(outcome.error)
+    const thrown = classifyError(outcome.error)
+    // A preview applies nothing, so one whose answer the page cannot read may be asked for again.
+    const error = previewing && thrown.kind === "contract_mismatch" ? {...thrown, retryable: true} : thrown
     if (error.kind === "cancelled") {
       set({status: "idle", decision: undefined})
       return {status: "cancelled"}
