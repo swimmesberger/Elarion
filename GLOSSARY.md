@@ -273,11 +273,25 @@ _Avoid_: driver, backend (except in "feature-flag backend"), adapter (which name
 A package next to core that an application adds only when it uses it; core never depends on it.
 _Avoid_: plugin, extension package, add-on
 
+**Battery**:
+A capability an application picks by name and can do without: jobs, web push, agents. It is the unit of a package: one battery
+is one package, split only for a dependency its other users should not get or for a referencer that must not get the rest. What every
+application is built from (modules, handlers and their pipeline, events, the SQL session, role leases) is core and no battery
+(ADR-0305).
+_Avoid_: feature package, plugin, integration
+
 **Package default**:
 The registration a package publishes for the composition entry to call (`IElarionPackageDefaults`): what a host
 gets because it references the package, where it matters only when a composed module uses the capability or the host
-names a database (ADR-0152).
+names a database (ADR-0152). The reference makes it available, and a **capability use** registers it
+(ADR-0306, not built yet: today many register by the reference alone).
 _Avoid_: auto-registration, convention (which names a generator convention), package module
+
+**Capability use**:
+The recorded fact that something needs a capability (`ElarionCapabilityUse`): a composed module, a kernel service or a class of the host,
+by a declaration such as `[Auditable]` or by a constructor that takes the capability's contract, or the host itself, by saying so.
+The package defaults read it, and so does the refusal of a host with a gap.
+_Avoid_: capability requirement, dependency (which is a package or module reference)
 
 **Protocol package**:
 A package that defines a wire format and its dispatcher without binding a wire (`Elarion.JsonRpc`,

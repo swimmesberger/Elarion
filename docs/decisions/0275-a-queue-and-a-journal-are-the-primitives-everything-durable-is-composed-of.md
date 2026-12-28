@@ -17,7 +17,8 @@ status: stable
   points 1, 2, 5, 9 and 10, which no longer hold; its claim, lease, fence and order per key (points 3, 4 and 6 to 8)
   move into the queue. And [ADR-0195](0195-an-integration-event-without-a-consumer-is-published-to-no-one.md): a publish
   without a consumer writes an entry
-- Amended by: [ADR-0291](0291-a-queue-has-consumers-outside-the-application-and-device-commands-are-one.md) (a message can
+- Amended by: [ADR-0305](0305-a-package-is-a-battery-and-keeps-its-internals.md) (the rule of point 2 about internals holds for
+  every package), and [ADR-0291](0291-a-queue-has-consumers-outside-the-application-and-device-commands-are-one.md) (a message can
   expire, and its consumer can be outside the application)
 - Supersedes: [ADR-0232](0232-an-integration-event-is-delivered-as-one-job-per-consumer.md)
 
