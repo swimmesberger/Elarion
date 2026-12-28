@@ -190,10 +190,10 @@ consumer's message is delivered again.
 What classifies a failure depends on the provider, and the registration that brings the provider brings its
 classifier:
 
-- **PostgreSQL**, on EF Core or on the SQL tier: the SQLSTATE of the `DbException` anywhere in the exception's chain,
+- **PostgreSQL**: the SQLSTATE of the `DbException` anywhere in the exception's chain,
   read by core. Nothing to register.
 - **EF Core**: a context registered with `UseDbContext<TContext>()` classifies `DbUpdateConcurrencyException` as a stale row.
-- **SQLite**, on EF Core or on the SQL tier: `AddElarionSqlite` classifies a busy or locked database.
+- **SQLite**: `AddElarionSqlite` classifies a busy or locked database.
   Microsoft.Data.Sqlite waits up to its command timeout (`Default Timeout`, thirty seconds; EF Core's
   `CommandTimeout` for a context's commands) before it reports one.
 - **Another database**: register an `IConcurrencyFailureClassifier` that maps its codes to a

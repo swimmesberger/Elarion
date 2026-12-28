@@ -159,7 +159,7 @@ var flagged = await db.Invoices.Where(invoice => HasPaymentAbove.Invoke(invoice,
 EF Core puts the context's set in the placeholder's place when the context options call `UseElarionQuerySets()`
 (`Elarion.EntityFrameworkCore`), once per query shape. A context without that call fails the query and names the
 fix. Such a rule translates only: run in memory, the placeholder throws, because a loaded object has no store to
-ask. The same placeholders serve [row rules](/docs/concepts/resource-authorization#visible-through-an-owner-as-part-of-a-rule),
+ask. The same placeholders serve [row rules](/docs/capabilities/row-rules-on-ef-core#visible-through-an-owner-as-part-of-a-rule),
 where they were introduced.
 
 ## Expressions without a rule

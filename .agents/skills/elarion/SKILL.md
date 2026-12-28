@@ -558,8 +558,8 @@ who sees which address book, and the handler that changes the data calls
 Apple clients use one address book per account: publish one per user for them, with groups (`ContactKind.Group`, `Members = [ContactMember.FromUid(uid)]`) for subsets. No feeds or client.
 When which contacts a person sees depends on row rules that change without the contacts changing, don't publish one
 book per viewer: register a live source, `AddElarionCardDavLiveSource<TQuery, TBooks>()`, whose scoped
-`ICardDavLiveAddressBooks` lists (name, ETag) and returns `Contact`s (or the card's own property list) per request with
-`WhereAuthorized` (CTag only, no sync token); an application with only live books registers no DAV store. Keep URLs of a replaced server with `PublishedAddressBookInfo.Segment` / `PublishedCalendarInfo.Segment`.
+`ICardDavLiveAddressBooks` lists (name, ETag) and returns `Contact`s (or the card's own property list) per request, with
+the filter's `Allows` in the statement (CTag only, no sync token); an application with only live books registers no DAV store. Keep URLs of a replaced server with `PublishedAddressBookInfo.Segment` / `PublishedCalendarInfo.Segment`.
 
 Don't hand-roll Web Push either — `Elarion.WebPush` owns notifying users whose app is **closed** (ADR-0076):
 `AddElarionSqlWebPush(o => o.Subject = "mailto:…")` (`Elarion.WebPush.Sql`, on the SQL session; its tables come
@@ -664,7 +664,7 @@ the Vite dev server and proxy the operations to the host.
   assemblies too. A decorator of a referenced library is not picked up; compose it inside one of yours.
 - **Row visibility is declared once.** `[ResourceFilter<T>]` (with `BypassPermission` for admins — it lifts owner and
   sharing rules, never the tenant scope) filters lists;
-  data that belongs to a record (notes, files) uses `WhereAuthorizedVia(...)` on its owner's filter; extra rules are
+  data that belongs to a record (notes, files) splices its owner's `Allows` in an `Allow` method; extra rules are
   static members of the filter class named in `Allow` (grants) and `Require` (scopes, which a bypass does not lift):
   `static SqlStatement Name(SqlResourceRequest<T> request)`; a hidden record's point check is
   `[RequireResource(..., DenyAs = ResourceDenial.NotFound)]` — never a hand-copied visibility predicate per table.
@@ -1030,10 +1030,10 @@ High-value pages (`<path>` in the URLs above):
 | Modules, hooks, gating | `concepts/modules`, `capabilities/hosting` |
 | REST / operations / MCP / OpenAPI | `capabilities/transports/` (the operation wire: `capabilities/transports/operations`) |
 | Validation / authorization | `concepts/validation`, `concepts/authorization`, `concepts/resource-authorization` |
-| EF, transactions, pagination, rules in queries | `capabilities/entity-framework`, `concepts/persistence-and-transactions`, `capabilities/pagination`, `concepts/rules` |
-| SQL tier (AOT row mapping, rows by key, the drift check, records from the schema) | `capabilities/sql-mapping` |
+| Data: records, statements, rows by key, inserting and upserting many rows, the drift check, records from the schema | `capabilities/sql-mapping` |
+| Transactions, pagination | `concepts/persistence-and-transactions`, `capabilities/pagination` |
+| An application on EF Core: the adapter, the way off it, row rules, business rules in queries, bulk verbs | `capabilities/entity-framework`, `capabilities/moving-from-ef-core`, `capabilities/row-rules-on-ef-core`, `concepts/rules`, `capabilities/bulk-operations` |
 | Migrations, the schema snapshot, `db` commands | `capabilities/migrations`, `reference/commands` |
-| Bulk insert, upsert, read-back of generated keys (imports, backfills) | `capabilities/bulk-operations` |
 | Preview before commit (imports, bulk changes) | `concepts/previewable-commands` |
 | Events and their delivery, idempotency | `capabilities/events/`, `concepts/idempotency` |
 | Durable jobs (work that runs later and must not get lost) | `capabilities/jobs` |

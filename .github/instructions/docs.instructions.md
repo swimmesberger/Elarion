@@ -30,11 +30,10 @@ only `website/public/CNAME` is committed. New pages need a relevant `meta.json` 
 beyond the existing standard set need registration in `website/components/mdx.tsx`. `icon:` frontmatter must
 name a valid Lucide icon.
 
-**Elarion.Sql comes first.** Where a page shows data access, it shows both paths in `<DataAccessTabs>`
-(`website/components/data-access-tabs.tsx`): a `<Tab value="Elarion.Sql">` first, which is the default, then a
-`<Tab value="EF Core">`. The reader's choice holds for every page. Prose outside the tabs names no `DbContext` unless it
-is about EF Core. When something exists on one path only, say so in a callout instead of leaving the tab out silently.
-Pages about one of the two (`sql-mapping`, `entity-framework`) need no tabs.
+**Pages show the session.** Where a page shows data access, it shows the SQL session (`Elarion.Sql`) and nothing beside it. EF Core
+has pages of its own: `entity-framework` (the adapter's closed list, ADR-0303), `moving-from-ef-core`, and the features only the
+adapter has (`row-rules-on-ef-core`, `bulk-operations`, `rules`). Other pages may name EF Core in prose and link one of them; a
+`DbContext` in a C# block of another page fails `make check`, which keeps the list of exceptions (`EF_PAGES`).
 
 ```bash
 cd website && npm install && npm run build && npm run check:links

@@ -33,6 +33,8 @@ Run from anywhere: python3 tools/check_repo.py [ROOT]
      package or a project whose name contains EntityFrameworkCore, other than the projects EF_CORE lists with a reason,
      and every entry of that list names a project that has such a reference. No other C# file under src/ uses
      IQueryable, Expression<…> or System.Linq.Expressions, source generators aside; comments and strings do not count.
+     No C# block of a published page (docs/**/*.mdx) names a DbContext, other than on the pages EF_PAGES lists with a
+     reason, and no more of them than a page's number there. Prose may name EF Core and link the adapter's page.
 
 Dependency, build-output, worktree, scratch and raw folders (SKIP below) are never entered.
 
@@ -76,6 +78,19 @@ EF_CORE = {
 EF_REFERENCE = re.compile(r"<(?:Package|Project)Reference\b[^>]*?\bInclude\s*=\s*\"([^\"]*EntityFrameworkCore[^\"]*)\"", re.I)
 # LINQ over a data source, which only the adapter offers. Generators may name it: they read what applications write.
 LINQ = re.compile(r"\bIQueryable\b|\bExpression\s*<|\bSystem\s*\.\s*Linq\s*\.\s*Expressions\b")
+# The published pages whose C# blocks may show a DbContext: page under docs/ -> how many blocks (None: any number), and why.
+# Every other page shows the SQL session only.
+EF_PAGES = {
+    "capabilities/entity-framework.mdx": (None, "the adapter's page"),
+    "capabilities/moving-from-ef-core.mdx": (None, "the way off EF Core"),
+    "capabilities/row-rules-on-ef-core.mdx": (None, "a feature only the adapter has"),
+    "capabilities/bulk-operations.mdx": (None, "a feature only the adapter has"),
+    "concepts/rules.mdx": (None, "a feature only the adapter has"),
+    "capabilities/migrations.mdx": (None, "EF Core migrations as steps, and the test that compares a model with the schema"),
+    "capabilities/protected-columns.mdx": (1, "a key ring in Microsoft's own context"),
+    "capabilities/sql-mapping.mdx": (1, "the benchmark against EF Core"),
+}
+CSHARP_BLOCK = re.compile(r"^[ \t]*```(?:csharp|cs|c#)\b[^\n]*\n(.*?)^[ \t]*```", re.S | re.M | re.I)
 EF_RECORD = "EF Core is an adapter with a closed list of features (ADR-0303), and an extension needs a decision record"
 
 
@@ -457,6 +472,13 @@ class Checker:
                                       f"the adapter (Elarion.EntityFrameworkCore). {EF_RECORD}; work on the SQL session "
                                       "(Elarion.Sql) instead")
                     break
+        for page in walk(self.root / "docs", "*.mdx"):
+            text = page.read_text(encoding="utf-8")
+            lines = [text.count("\n", 0, block.start()) + 1 for block in CSHARP_BLOCK.finditer(text) if "DbContext" in block[1]]
+            allowed, _ = EF_PAGES.get(page.relative_to(self.root / "docs").as_posix(), (0, ""))
+            if allowed is not None and len(lines) > allowed:
+                self.fail(page, f"line {lines[allowed]} shows a DbContext: a page shows the SQL session (Elarion.Sql), and prose links "
+                                "/docs/capabilities/entity-framework; EF_PAGES of tools/check_repo.py lists the exceptions (ADR-0303)")
 
     def inside(self, path: Path) -> bool:
         return path.resolve().is_relative_to(self.root.resolve())

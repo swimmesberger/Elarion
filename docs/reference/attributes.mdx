@@ -1227,7 +1227,7 @@ Operation requirements are class attributes the handler-registration generator r
 | `Register` | `bool` (init) | `true` | Whether the module registers the filter: as the record's point check, or as `IQueryAuthorizer<TEntity>`. Set `false` on a **building block** of another rule; two registered filters for one type are `ELMOD007`. |
 
 <Callout type="info">
-  On EF Core, consume the filter by injecting `IQueryAuthorizer<TEntity>` (the form that works for `Shared`). A field-only
+  On EF Core ([Row rules on EF Core](/docs/capabilities/row-rules-on-ef-core)), consume the filter by injecting `IQueryAuthorizer<TEntity>` (the form that works for `Shared`). A field-only
   filter (no `Shared`) is stateless, so the generator *also* exposes a static
   `Specification` singleton. Both are auto-registered as `IQueryAuthorizer<TEntity>`, module-feature-gated — with
   `TryAdd`, so an `IQueryAuthorizer<TEntity>` the application registers itself (a composed rule) is the one that
@@ -1287,9 +1287,9 @@ See [Multi-tenancy](/docs/capabilities/multi-tenancy).
 | `TEntity` | type parameter (`where TEntity : class`) | required | The entity type being paginated. |
 | `columns` | `params string[]` (ctor) → `Columns` (`IReadOnlyList<string>`) | empty | Ordered keyset column names in precedence order; each names a property on `TEntity`. Ascending by default; a leading `-` marks the column descending (e.g. `"-CreatedAt"`). The final column should be unique (typically the primary key) for determinism. |
 
-See [Entity Framework](/docs/capabilities/entity-framework) and [Pagination](/docs/capabilities/pagination).
+See [Pages of a query](/docs/capabilities/entity-framework#pages-of-a-query).
 
-## SQL row mapping (EF-free tier)
+## SQL row mapping
 
 ### `[SqlRecord]`
 

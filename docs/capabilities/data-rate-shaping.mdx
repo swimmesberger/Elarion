@@ -13,7 +13,7 @@ Which one do I want?
 
 | Primitive | Workload shape | Contract |
 | --- | --- | --- |
-| `WriteBehindBuffer<T>` | Append-all samples — every reading is a new fact | Accumulate, flush in batches by count or interval; natural flush body: [`ExecuteInsertAsync`](/docs/capabilities/bulk-operations) |
+| `WriteBehindBuffer<T>` | Append-all samples — every reading is a new fact | Accumulate, flush in batches by count or interval; natural flush body: [`CopyInAsync`](/docs/capabilities/sql-mapping#copy-many-rows) |
 | `KeyedConflater<TKey, TValue>` | Latest-per-key emits — hot values headed for the UI | At most one emit per key per interval, never ending stale; natural publish body: [`IClientEventPublisher.PublishAsync`](/docs/capabilities/events/client-events) |
 | `StagedBatchFlusher<TBatch>` | Producer-owned state snapshots — dirty-flag state where only the latest matters | Single-flight ownership handoff of one preallocated batch to a background writer |
 | `BoundedMpscQueue<T>` | Commands into a single-writer loop — many producers, one consumer | Fixed-capacity lock-free struct queue; full returns `false`, the caller picks the backpressure policy |
@@ -35,7 +35,7 @@ call. The helpers' timers and loops do not take on the execution context of the 
 
 ```csharp
 var buffer = new WriteBehindBuffer<Measurement>(
-    async (batch, ct) => await WriteBatchAsync(batch, ct), // e.g. ExecuteInsertAsync on a fresh scope
+    async (batch, ct) => await WriteBatchAsync(batch, ct), // e.g. CopyInAsync on a session of its own
     new WriteBehindBufferOptions {
         MaxItems = 500,                          // flush when the batch is full…
         FlushInterval = TimeSpan.FromSeconds(5), // …or when the oldest item is this old
@@ -251,12 +251,12 @@ public sealed class ZoneActor : IActorLifecycle {
 }
 ```
 
-The framework's contribution beyond the handoff is the flush target, per host tier:
+The framework's contribution beyond the handoff is the flush target, one statement per flush:
 
-| Tier | Batched upsert path |
-| --- | --- |
-| Elarion.Sql | [`UpsertManyAsync`](/docs/capabilities/sql-mapping#upsert-many-rows): one `INSERT … SELECT … FROM unnest(…) ON CONFLICT` per flush, by key or with a conflict clause of your own; [`InsertManyAsync`](/docs/capabilities/sql-mapping#insert-many-rows) with a `DO NOTHING` suffix to keep the stored rows; [`CopyInAsync`](/docs/capabilities/sql-mapping#copy-many-rows) when no conflict can occur |
-| EF Core | [`ExecuteUpsertAsync`](/docs/capabilities/bulk-operations): one `INSERT … SELECT … FROM unnest(…) ON CONFLICT` for a flush of a few thousand rows, binary COPY staged through a temporary table beyond |
+- [`UpsertManyAsync`](/docs/capabilities/sql-mapping#upsert-many-rows): `INSERT … SELECT … FROM unnest(…) ON CONFLICT`, by key or
+  with a conflict clause of your own.
+- [`InsertManyAsync`](/docs/capabilities/sql-mapping#insert-many-rows) with a `DO NOTHING` suffix, to keep the stored rows.
+- [`CopyInAsync`](/docs/capabilities/sql-mapping#copy-many-rows), when no conflict can occur.
 
 There is still deliberately no `DirtySweep<T>` helper. The dirty bit and the iteration structure
 belong to the application's entity representation, and any framework intermediary between the update

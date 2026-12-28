@@ -21,7 +21,7 @@ What is on it is supported, tested and fixed. New features come on the session o
 | Protected columns | [a `ProtectedValue` property](#protected-columns) | [the same property](/docs/capabilities/protected-columns) |
 | Pages | [`ToKeysetPageAsync`, `ToOffsetPageAsync`](#pages-of-a-query) | [`QueryKeysetPageAsync`, `QueryOffsetPageAsync`](/docs/capabilities/pagination) |
 | Rows per tenant | [`ITenantScoped<T>`](#tenant-scoping) | [`[SqlTenantScoped]`](/docs/capabilities/multi-tenancy) |
-| Row rules | [`[ResourceFilter]` and `WhereAuthorized`](/docs/concepts/resource-authorization) | [`[ResourceFilter]` and `Allows`](/docs/concepts/resource-authorization) |
+| Row rules | [`[ResourceFilter]` and `WhereAuthorized`](/docs/capabilities/row-rules-on-ef-core) | [`[ResourceFilter]` and `Allows`](/docs/concepts/resource-authorization) |
 | Conditions used in several places | [rules as expressions](/docs/concepts/rules) | [a fragment or a view](/docs/concepts/rules#a-rule-on-elarionsql) |
 | A member of a `jsonb` column | [`JsonMember`](#reading-a-member-of-a-json-column) | PostgreSQL's own operators in the statement |
 | Row locks | [`LockRowAsync`](#row-locks) | [a find by key with a `RowLockMode`](/docs/capabilities/coordination#row-and-advisory-locks) |

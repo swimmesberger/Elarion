@@ -154,8 +154,8 @@ What a feature is called on each side:
 | --- | --- |
 | `SaveChangesAsync` on tracked entities | [`InsertAsync`, `UpdateAsync`, `DeleteAsync`](/docs/capabilities/sql-mapping#rows-by-key), each at once |
 | a concurrency token, `xmin` | [`[SqlVersion]`](/docs/capabilities/sql-mapping#rows-by-key) |
-| `ITenantScoped<T>` | [`[SqlTenantScoped]`](/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-tier) |
-| `[ResourceFilter]` with `WhereAuthorized` | [`[ResourceFilter]` with `Allows` in the statement](/docs/concepts/resource-authorization#on-elarionsql) |
+| `ITenantScoped<T>` | [`[SqlTenantScoped]`](/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-session) |
+| [`[ResourceFilter]` with `WhereAuthorized`](/docs/capabilities/row-rules-on-ef-core) | [`[ResourceFilter]` with `Allows` in the statement](/docs/concepts/resource-authorization#on-elarionsql) |
 | `UseElarionEnumStringConversions()` | nothing: [an enum is text](/docs/capabilities/sql-mapping#enums), except a `[Flags]` enum |
 | an enum without a conversion, which EF Core stores as a number | `[SqlEnum(SqlEnumStorage.Number)]` on the property |
 | a `ProtectedValue` property | [the same property](/docs/capabilities/protected-columns) |

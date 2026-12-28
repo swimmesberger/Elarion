@@ -3,6 +3,7 @@
 Each test builds a minimal conforming repository in a temporary folder, breaks one thing, and runs the
 check. The fixture does not depend on this repository's own pages, so they can be replaced freely.
 """
+import json
 import os
 import sys
 import tempfile
@@ -11,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from check_repo import EF_CORE, check  # noqa: E402
+from check_repo import EF_CORE, EF_PAGES, check  # noqa: E402
 
 PAGE = "---\ntype: {type}\ntitle: \"{title}\"\ndescription: \"{title}.\"\nstatus: stable\n---\n# {title}\n"
 ADR = "---\ntype: Architecture Decision Record\ntitle: \"ADR-{number}: One\"\nstatus: {status}\n---\n# ADR-{number}: One\n\n- Status: {word}\n- Date: 2026-01-01\n\n## Context\n"
@@ -390,6 +391,27 @@ class RepositoryCheck(unittest.TestCase):
         self.write("src/Elarion/Rows.cs", "/// <summary>Not an IQueryable.</summary>\n"
                                           "class Rows { const string Name = \"System.Linq.Expressions\"; Regex Expression; }\n")
         self.assertEqual(check(self.root), [])
+
+    def test_spec_0152_fr_016_a_context_in_the_code_of_a_page_is_reported(self):
+        for fence in ("```csharp", "```csharp title=\"Program.cs\"", "  ```cs"):
+            with self.subTest(fence):
+                self.write("docs/concepts/handlers.mdx", MDX.format(title="Handlers")
+                           + f"\n{fence}\npublic sealed class Get(AppDbContext db);\n```\n")
+                self.assertFinding("docs/concepts/handlers.mdx", "line", "DbContext", "EF_PAGES", "ADR-0303")
+
+    def test_spec_0152_fr_016_prose_other_code_and_the_listed_pages_pass(self):
+        block = "\n```csharp\npublic sealed class Get(AppDbContext db);\n```\n"
+        self.write("docs/concepts/handlers.mdx", MDX.format(title="Handlers")
+                   + "\nAn `AppDbContext` joins the session.\n\n```bash\ndb status AppDbContext\n```\n\n```csharp\nGet(ISqlSession db);\n```\n")
+        names = sorted(Path(page).stem for page in EF_PAGES if page.startswith("capabilities/"))
+        self.write("docs/meta.json", '{"title": "Docs", "root": true, "pages": ["index", "concepts", "capabilities"]}\n')
+        self.write("docs/capabilities/meta.json", json.dumps({"title": "Capabilities", "pages": names}) + "\n")
+        for page, (blocks, _) in EF_PAGES.items():
+            if page.startswith("capabilities/"):
+                self.write(f"docs/{page}", MDX.format(title="Page") + block * (blocks or 3))
+        self.assertEqual(check(self.root), [])
+        self.write("docs/capabilities/protected-columns.mdx", MDX.format(title="Page") + block * 2)
+        self.assertFinding("docs/capabilities/protected-columns.mdx", "DbContext", "ADR-0303")
 
     def test_the_check_reports_every_finding_of_a_run(self):
         self.write("CLAUDE.md", "content\n")

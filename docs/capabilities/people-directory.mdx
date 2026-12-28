@@ -28,9 +28,6 @@ public interface IPeopleDirectory {
 
 - **Many ids in one call.** A page asks once, however many rows it shows. Collect the ids first:
 
-  <DataAccessTabs>
-  <Tab value="Elarion.Sql">
-
   ```csharp
   internal sealed class ListBudgets(ISqlSession db, IPeopleDirectory people) {
       public async Task<IReadOnlyList<BudgetRow>> HandleAsync(CancellationToken ct) {
@@ -41,23 +38,6 @@ public interface IPeopleDirectory {
       }
   }
   ```
-
-  </Tab>
-  <Tab value="EF Core">
-
-  ```csharp
-  internal sealed class ListBudgets(BudgetsDbContext db, IPeopleDirectory people) {
-      public async Task<IReadOnlyList<BudgetRow>> HandleAsync(CancellationToken ct) {
-          var budgets = await db.Budgets.AsNoTracking().ToListAsync(ct);
-          var groups = await people.FindGroupsAsync([.. budgets.Select(b => b.GroupId).Distinct()], ct);
-          return [.. budgets.Select(b => new BudgetRow(
-              b.Id, groups.TryGetValue(b.GroupId, out var group) ? group.Name : b.GroupId, b.MonthlyLimit))];
-      }
-  }
-  ```
-
-  </Tab>
-  </DataAccessTabs>
 
   `FindPersonAsync(id)`, `FindGroupAsync(id)` and `GroupsOfAsync(personId)` are extension methods for a page that
   shows one; inside a loop, ask the batch member once instead.
@@ -113,9 +93,6 @@ of all: the registration refuses them. Such a host implements the directory over
 A host whose groups are not its roles, or whose people come from another store, implements the interface
 over its own tables, once for every module:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 [Service]
 internal sealed partial class StaffDirectory(ISqlSession db) : IPeopleDirectory {
@@ -129,24 +106,6 @@ internal sealed partial class StaffDirectory(ISqlSession db) : IPeopleDirectory 
     // FindGroupsAsync and GroupsOfAsync over the host's teams and team members, one query each.
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-[Service]
-internal sealed class StaffDirectory(AppDbContext db) : IPeopleDirectory {
-    public async ValueTask<IReadOnlyDictionary<string, DirectoryPerson>> FindPeopleAsync(
-        IReadOnlyCollection<string> ids, CancellationToken ct) =>
-        await db.Staff.Where(s => ids.Contains(s.AccountId))
-            .ToDictionaryAsync(s => s.AccountId, s => new DirectoryPerson { Id = s.AccountId, Name = s.FullName }, ct);
-
-    // FindGroupsAsync and GroupsOfAsync over the host's teams and team members, one query each.
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 ## In a module's tests
 

@@ -1,10 +1,10 @@
 ---
 title: Protected columns
-description: Keep a secret per row, an API key or a refresh token, encrypted at rest on both persistence tiers, with the Data Protection key ring secret settings use, and a host that refuses to start without it or with a key ring that rests in the clear beside the data.
+description: Keep a secret per row, an API key or a refresh token, encrypted at rest, with the Data Protection key ring secret settings use, and a host that refuses to start without it or with a key ring that rests in the clear beside the data.
 ---
 
 A module that keeps a credential per row (an upstream service's API key, an OAuth refresh token, a webhook signing
-secret) declares the property as a `ProtectedValue`. The column, on the SQL tier and on the EF Core tier alike, then
+secret) declares the property as a `ProtectedValue`. The column then
 only ever holds a payload encrypted with the application's ASP.NET Core Data Protection key ring, the one
 [secret settings](/docs/concepts/settings#secrets) use. The application turns a plaintext into a `ProtectedValue` and
 back through `IColumnProtector`, where it needs the plaintext
@@ -12,9 +12,6 @@ back through `IColumnProtector`, where it needs the plaintext
 [ADR-0206](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0206-a-protected-column-holds-a-protected-value-the-application-protects.md)).
 
 ## The property and the two calls
-
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
 
 ```csharp
 using Elarion.Abstractions.Protection;
@@ -38,34 +35,6 @@ internal sealed class SetUpstreamKey(ISqlSession db, IColumnProtector protector)
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-using Elarion.Abstractions.Protection;
-
-public sealed class Upstream {
-    public required Guid Id { get; init; }
-    public required string Name { get; set; }
-    public ProtectedValue? ApiKey { get; set; }
-}
-
-[Operation]
-internal sealed class SetUpstreamKey(GatewayDbContext db, IColumnProtector protector)
-    : IHandler<SetUpstreamKeyCommand, Result<Unit>> {
-    public async ValueTask<Result<Unit>> HandleAsync(SetUpstreamKeyCommand command, CancellationToken ct) {
-        var upstream = await db.Upstreams.FindAsync([command.Id], ct);
-        if (upstream is null) return AppError.NotFound("upstream.not_found", "No such upstream.");
-
-        upstream.ApiKey = protector.Protect(UpstreamKey.Purpose(upstream.Id), command.ApiKey);
-        return Unit.Value;
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 Where the key is used, and the one place its purpose is named:
 
@@ -94,21 +63,7 @@ payload copied onto another row, or into another column, then does not decrypt. 
 entity, so the write and the read cannot drift apart. The protector nests every purpose under a root of its own, so a
 column payload never unprotects as a secret setting, nor a setting's as a column.
 
-## On the EF Core tier
-
-Nothing to configure. The generated `ConfigureElarion` of a [`[GenerateDbSets]`](/docs/capabilities/entity-framework)
-context maps every public `ProtectedValue` property, declared or inherited, of the entities its
-`[EntityConfiguration]` classes configure, to a text column through `ProtectedValueConverter`. A conversion the
-entity's configuration declares wins. For an entity no `[EntityConfiguration]` discovers, configure it yourself:
-
-```csharp
-builder.Property(x => x.ApiKey).HasConversion(ProtectedValueConverter.Instance);   // Elarion.EntityFrameworkCore
-```
-
-The converter only moves the payload. It needs no service, so it is safe in the model EF Core caches for the process,
-and two hosts in one process (a test fixture) never share a key ring through it.
-
-## On the SQL tier
+## On a record
 
 A `ProtectedValue` property of a [SQL record](/docs/capabilities/sql-mapping) maps to a text column, in the mapper, the
 key statements, `Set`, `InsertManyAsync`, `UpsertManyAsync` and `CopyInAsync`; an interpolated statement binds it as its stored text:
@@ -125,6 +80,8 @@ await session.UpdateAsync(Upstream.ByKey(id), Upstream.Set.ApiKey(protector.Prot
 ```
 
 A `ProtectedValue` cannot be a key (`ELSQL013`): it identifies no row.
+
+An entity of an EF Core context has the same property ([Protected columns on EF Core](/docs/capabilities/entity-framework#protected-columns)).
 
 ## The host
 
@@ -202,26 +159,11 @@ Data Protection rotates its default key and keeps the retired ones, so a payload
 `Unprotect` then answers `RequiresReprotection = true`, as it does for a revoked key, which stays readable until the
 value is written again. Write it back where you read it:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 var result = protector.Unprotect(purpose, upstream.ApiKey!);
 if (result.RequiresReprotection)
     await db.UpdateAsync(Upstream.ByKey(upstream.Id), [Upstream.Set.ApiKey(protector.Protect(purpose, result.Plaintext))], ct);
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-var result = protector.Unprotect(purpose, upstream.ApiKey!);
-if (result.RequiresReprotection)
-    upstream.ApiKey = protector.Protect(purpose, result.Plaintext);
-```
-
-</Tab>
-</DataAccessTabs>
 
 There is no framework job that re-protects every column: only the application knows each payload's purpose.
 

@@ -16,7 +16,7 @@ using Npgsql;
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
-/// The single PostgreSQL provider registration for the EF-free tier:
+/// The single PostgreSQL provider registration:
 /// <see cref="AddElarionPostgreSql(IServiceCollection, string, System.Action{NpgsqlSlimDataSourceBuilder}, string, long)"/> picks
 /// PostgreSQL for <b>every</b> subsystem at once. It registers one central <see cref="NpgsqlDataSource"/> — the
 /// shared core, analogous to how a <c>DbContext</c> is central in EF Core — plus the

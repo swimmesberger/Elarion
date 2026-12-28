@@ -950,7 +950,7 @@ conflict handling: a row that violates a constraint fails the whole copy, and a 
 error here. A command listener does not see the copy, which is not a `DbCommand`.
 
 PostgreSQL refuses `COPY … FROM` on a table whose row-level security applies to the login, as the forced policy of
-[tenant rows](/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-tier) does under `EnforceTenantRows()`.
+[tenant rows](/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-session) does under `EnforceTenantRows()`.
 `CopyInAsync` asks the database first (`row_security_active`) and, when it applies, copies the rows into a temporary
 table and moves them into the table with one `INSERT … SELECT`, which the policy checks row by row: a row it refuses
 fails the copy with SQLSTATE `42501` and no row is stored. The answer is the rows the move stored. The staged copy runs
@@ -1379,7 +1379,7 @@ Such a record also gets `TenantRows`, every row of the current tenant, with the 
 The system scope has no current tenant, so these refuse it with `TenantScopeViolationException` rather than reading or
 deleting every tenant's rows. Replacing the tenant's rows is `DeleteManyAsync(Project.TenantRows, ct)` and
 `InsertManyAsync(rows, ct)` in one unit of work. See
-[Multi-tenancy → Rows per tenant on the SQL tier](/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-tier).
+[Multi-tenancy → Rows per tenant on the SQL session](/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-session).
 
 ### Rows a caller may see
 
@@ -1526,7 +1526,7 @@ column that an index serves poorly and a null marker in the cursor. Select `coal
 a paged list needs it; a list that is not paged sorts by a nullable column with
 [`SqlOrderBy` and an explicit null order](#sorting-by-a-column-a-request-names).
 
-**The sort.** `SqlSortMap<T>` and the EF tier's `SortMap<T>` share their grammar (`key`, `+key`, `-key`, up to three
+**The sort.** `SqlSortMap<T>` and the `SortMap<T>` of [EF Core queries](/docs/capabilities/entity-framework#pages-of-a-query) share their grammar (`key`, `+key`, `-key`, up to three
 comma-separated keys by default), their fallback to the default key, `Validate` with `paging.sort_key_unknown`, and
 their export in the schema (`sortKeys`, `maxSortLevels`), so the generated client and `useList` work with either. Both
 also declare [sort key families](/docs/capabilities/pagination#sort-keys-known-only-at-run-time) for keys known only at
@@ -1575,7 +1575,7 @@ application that reads another module's read surface runs it as `dotnet run -p:E
 ### The drift check
 
 Every `[SqlRecord]` whose table is in the snapshot is compared with it when the project builds. A table that an EF Core
-context still maps while its records move to the SQL tier is compared on the other side too: `db status` checks the
+context still maps while its records move to the session is compared on the other side too: `db status` checks the
 context's model against the same snapshot
 ([An EF Core model and the snapshot](/docs/capabilities/migrations#an-ef-core-model-and-the-snapshot)). Each mismatch
 of a record is a compile error at the property, or for an archive table at `[SqlArchive]`:
@@ -1861,7 +1861,7 @@ snapshot, a table name, a key, or a result column the generator cannot map or na
 
 Because a handler injects `ISqlSession` — one connection pinned for the request scope — several
 statements can run in one transaction. That is what makes a command that writes more than once atomic.
-The session **is** the scope's `IUnitOfWork`, on this tier and on the EF tier alike, so the pipeline's
+The session **is** the scope's `IUnitOfWork`, so the pipeline's
 [transaction stage](/docs/concepts/persistence-and-transactions#let-the-framework-own-the-boundary) wraps a
 command handler in one commit/rollback with no per-handler transaction code, and an EF Core context registered with
 `UseDbContext` joins the same transaction. On PostgreSQL, `Elarion.Sql.PostgreSql` registers
@@ -2081,7 +2081,7 @@ await context.SaveChangesAsync();
 
 EF Core is the baseline of every group: a ratio below 1 means Elarion took less time or allocated less. The extra EF
 columns are EF's documented faster idioms where it has one: a compiled query (`EF.CompileAsyncQuery`) for the small
-reads, and the EF tier's binary COPY ([`ExecuteInsertAsync`](/docs/capabilities/bulk-operations)) for the batch.
+reads, and the binary COPY of Elarion's bulk verbs ([`ExecuteInsertAsync`](/docs/capabilities/bulk-operations)) for the batch.
 Op/s is BenchmarkDotNet's, from the mean; rows/s is the rows of one operation times Op/s.
 
 **Setup and caveat.** Apple M4 Pro (14 cores, 48 GB), macOS 26.5, .NET 11.0.0 with runtime async (the repository's
@@ -2137,11 +2137,11 @@ both reset before each measured load):
 | Write | Call | Mean ± error | Median | Rows/s | Ratio | Allocated | Alloc ratio |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Insert 1,000 rows | EF Core `AddRange` + `SaveChangesAsync` | 48.6 ± 30.0 ms | 47.8 ms | 20,600 | 1.00 | 13,115 KB | 1.00 |
-| | EF Core `ExecuteInsertAsync` (Elarion EF tier, binary COPY) | 9.7 ± 1.7 ms | 9.9 ms | 102,700 | 0.24 | 75.4 KB | 0.006 |
+| | EF Core `ExecuteInsertAsync` (Elarion's bulk verb, binary COPY) | 9.7 ± 1.7 ms | 9.9 ms | 102,700 | 0.24 | 75.4 KB | 0.006 |
 | | Elarion `InsertManyAsync` | 8.7 ± 3.8 ms | 7.1 ms | 114,600 | 0.21 | 139.8 KB | 0.011 |
 | | Elarion `CopyInAsync` | 7.6 ± 2.9 ms | 6.9 ms | 130,900 | 0.18 | 51.8 KB | 0.004 |
 | Insert 100,000 rows | EF Core `AddRange` + `SaveChangesAsync` | 2,824 ± 347 ms | 2,727 ms | 35,400 | 1.00 | 1,306,739 KB | 1.00 |
-| | EF Core `ExecuteInsertAsync` (Elarion EF tier, binary COPY) | 621 ± 59 ms | 621 ms | 161,100 | 0.22 | 7,057 KB | 0.005 |
+| | EF Core `ExecuteInsertAsync` (Elarion's bulk verb, binary COPY) | 621 ± 59 ms | 621 ms | 161,100 | 0.22 | 7,057 KB | 0.005 |
 | | Elarion `InsertManyAsync` | 706 ± 82 ms | 692 ms | 141,700 | 0.25 | 13,377 KB | 0.010 |
 | | Elarion `CopyInAsync` | 611 ± 74 ms | 595 ms | 163,500 | 0.22 | 4,733 KB | 0.004 |
 | Same change to 1,000 rows by key | EF Core `Where(ids.Contains).ExecuteUpdateAsync` | 4.95 ± 0.56 ms | 4.80 ms | 202,200 | 1.00 | 15.78 KB | 1.00 |
@@ -2163,7 +2163,7 @@ Core's documented change, load tracked, change, save, which sends one `UPDATE` p
   loaded rows, and a third or less for the set-based update and delete by key, where `Order.ByKeys(ids)` binds the list
   of ids it is given as the statement's array parameter
   ([ADR-0179](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0179-many-rows-are-inserted-in-one-statement-per-chunk.md)).
-  The exception is `InsertManyAsync`, which allocates twice what the EF tier's binary COPY does, and a hundredth of
+  The exception is `InsertManyAsync`, which allocates twice what `ExecuteInsertAsync`'s binary COPY does, and a hundredth of
   `SaveChangesAsync`.
 - **Time** is close where both sides send the same statement for a few rows, as for the set-based update and delete
   and the single update: the database's work dominates, and the tier adds tens of microseconds at most. Elarion is
@@ -2182,7 +2182,7 @@ Core's documented change, load tracked, change, save, which sends one `UPDATE` p
 - **`InsertManyAsync` sends one statement per 5,000 rows** ([Insert many rows](#insert-many-rows)): it is four to
   seven times faster than EF Core's batched `SaveChangesAsync` (0.21× at 1,000 rows, 0.25× at 100,000), and within
   20 % of binary COPY. Before ADR-0179 it sent one command per row and was 1.8× to 2.3× slower than `SaveChangesAsync`.
-  For a bulk load, [`CopyInAsync`](#copy-many-rows) is still the fastest call and allocates a third of it; the EF tier's
+  For a bulk load, [`CopyInAsync`](#copy-many-rows) is still the fastest call and allocates a third of it; on EF Core the
   `ExecuteInsertAsync` and `CopyInAsync` are both binary COPY and at parity.
 
 An earlier run against PostgreSQL 17 in a container runtime, where a round trip costs about 200 μs, found the same
