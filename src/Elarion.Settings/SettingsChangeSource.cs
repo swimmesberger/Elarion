@@ -33,8 +33,7 @@ internal sealed class SettingsChangeSource(INodeHints hints, ILogger<SettingsCha
     /// <inheritdoc />
     public void Received(string text) {
         if (!SettingsChangeHint.TryRead(text, out var scope, out var key)) {
-            logger.LogWarning("A hint about a changed setting cannot be read: it is malformed, or a newer build sent it. Every watcher reads again.");
-            Listening();
+            logger.LogWarning("A hint about a changed setting cannot be read and is ignored: it is malformed, or a newer build sent it.");
             return;
         }
 

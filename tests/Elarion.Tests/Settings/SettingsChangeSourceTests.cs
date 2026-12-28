@@ -115,15 +115,15 @@ public sealed class SettingsChangeSourceTests {
     [InlineData("not json")]
     [InlineData("{}")]
     [InlineData("""{"Kind":"global","Owner":null}""")]
-    public void Spec0150_FR030_AHintThatCannotBeRead_FiresEveryWatch(string text) {
+    public void Spec0150_FR030_AHintThatCannotBeRead_IsIgnored(string text) {
         var (source, hints) = OneNode();
         var global = source.Watch(SettingsScope.Global, "app");
         var alice = source.Watch(SettingsScope.User("alice"));
 
         hints.Send(SettingsChangeHint.Channel, text);
 
-        global.HasChanged.Should().BeTrue();
-        alice.HasChanged.Should().BeTrue();
+        global.HasChanged.Should().BeFalse();
+        alice.HasChanged.Should().BeFalse();
     }
 
     // A node of the build before reads and writes exactly this, on this channel.
