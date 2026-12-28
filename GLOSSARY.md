@@ -1311,8 +1311,8 @@ _Avoid_: pessimistic lock, select for update, row latch
 
 **Advisory lock**:
 A transaction-scoped lock on a `(scope, key)` pair rather than a row, for what no row holds yet; one key scheme
-(`AdvisoryLockKey`) for the framework and applications, on the session and on an EF Core context alike. On SQLite it
-is the transaction's write lock (ADR-0087, ADR-0151).
+(`AdvisoryLockKey`) for the framework and applications, taken on the SQL session. On SQLite it is the transaction's
+write lock (ADR-0087, ADR-0151).
 _Avoid_: named lock, mutex, distributed lock (it ends with the transaction and spans one database)
 
 **Exclusive command**:

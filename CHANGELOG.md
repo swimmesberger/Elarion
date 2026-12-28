@@ -102,7 +102,7 @@ minor releases may include breaking changes.
   [Key Ring](https://elarion.wimmesberger.dev/docs/capabilities/key-ring).
 - **One transaction per item on the SQL session** (`Elarion.Sql`, spec 0015, ADR-0142).
   `unitOfWork.RunEachInTransactionAsync(ids, work, logger, ct)` on the injected `IUnitOfWork` runs the work once per item,
-  each in its own transaction, as the method on a `DbContext` does: `true` commits, `false` skips, an exception rolls back
+  each in its own transaction: `true` commits, `false` skips, an exception rolls back
   that item only and is logged with it, a cancellation ends the run, and the result has the counts. Use it in place of a
   hand-written loop over `BeginAsync` and `CommitAsync` in a `[NoTransaction]` job. See
   [One transaction per item](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#one-transaction-per-item).
@@ -1894,7 +1894,6 @@ minor releases may include breaking changes.
   framework stores commit and roll back together, several contexts share one database and one transaction, the
   session saves every enlisted context before it commits, and the contexts' transaction interceptors (in-memory
   integration events, settings notifications, the audit trail) observe the session's commit, rollback and savepoints.
-  `RunEachInTransactionAsync` on an enlisted context runs each item in a unit of work on the session.
   `ISqlSessionParticipant` is the seam for anything else that buffers writes. See
   [Persistence and transactions](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#registering-the-session).
 - **`ConfigureElarion` applies the framework's tables** (`Elarion.EntityFrameworkCore`): the method `[GenerateDbSets]`
@@ -2031,6 +2030,17 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **An EF Core context on the SQL session begins no transaction of its own** (`Elarion.EntityFrameworkCore.UnitOfWork`, spec 0152,
+  ADR-0303) **[BREAKING]** for a context registered with `UseDbContext` or `AddElarionDbContext`. `db.Database.BeginTransactionAsync()`
+  throws and names `IUnitOfWork.BeginAsync`: the session, the framework's stores and the other contexts were never in such a transaction.
+  Begin the unit of work, or let the command's own transaction do it. `Database.EnsureCreated()` and `Database.Migrate()` throw as well;
+  the [migration plan](https://elarion.wimmesberger.dev/docs/capabilities/migrations) makes the schema, and a test that wants
+  `EnsureCreated` calls it in a unit of work or on a context built by hand. `SaveChanges`, `ExecuteUpdate`, `ExecuteDelete` and the bulk
+  verbs work as before, and a context registered with `AddDbContext` is not touched.
+- **`RunEachInTransactionAsync` on the unit of work refuses a context with unsaved changes, and the first item reads afresh**
+  (`Elarion.Sql`, spec 0152). The first item would have committed what the job changed before the list. What the contexts on the session
+  track is also forgotten before the first item, not only after each one, so an entity loaded before the list is detached. A participant of
+  your own (`ISqlSessionParticipant`) can name what it holds in the new `PendingChanges`.
 - **`db dump` and `db snapshot` refuse a `--database` that has a migration history** (`Elarion.Migrations`, spec 0152) **[BREAKING]**.
   The option asks for an empty database. On one where the plan had run, nothing ran again: `db dump` wrote a script of what was there,
   and `db snapshot` recorded tables without their stream. Both now end with exit code 1. A pipeline that passes the same database each
@@ -2050,8 +2060,7 @@ minor releases may include breaking changes.
   `Elarion.AppPasswords` now depends on `Elarion`.
 - **Breaking: `EachInTransactionResult` is in the namespace `Elarion.Sql`** (package `Elarion.Sql`; before
   `Elarion.EntityFrameworkCore.UnitOfWork`), because the unit of work's `RunEachInTransactionAsync` answers with it too.
-  Code that names the type adds `using Elarion.Sql;`; code that writes `var` changes nothing. The method on a `DbContext`
-  stays where it was.
+  Code that names the type adds `using Elarion.Sql;`; code that writes `var` changes nothing.
 - **Jobs run on the queues** (`Elarion.Jobs`, `Elarion.Queues`, `Elarion.Abstractions`, ADR-0275) **[BREAKING]** for an
   application that runs a build of `main` from before this change; no release had jobs. Handlers, `[Job]`, `IJobs`,
   `ISchedules`, the operations and the page stay as they are.
@@ -3183,6 +3192,17 @@ minor releases may include breaking changes.
   [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
 
 ### Removed
+- **`RunEachInTransactionAsync` and the advisory locks of a `DbContext`** (`Elarion.EntityFrameworkCore.UnitOfWork`, spec 0152, ADR-0303)
+  **[BREAKING]**. Put the context on the session first, with `UseDbContext<T>` in place of `AddDbContext<T>`. Without that the replacement
+  below reports its items as committed and the rows of the context are not written. Then:
+
+  | Before | Now |
+  | --- | --- |
+  | `db.RunEachInTransactionAsync(ids, work, logger, ct)` | `unitOfWork.RunEachInTransactionAsync(ids, work, logger, ct)` on the injected `IUnitOfWork` |
+  | `db.AdvisoryLockAsync(scope, key, ct)`, `TryAdvisoryLockAsync`, `AdvisoryLockAllAsync` | the same methods on the injected `ISqlSession`, whose transaction is the context's; the keys are the same |
+  | `UseUnenforcedElarionLocks()` on a test's options | nothing: test a handler that locks on PostgreSQL or on a SQLite file |
+
+  `LockRowAsync` and `LockRowsAsync` stay: they lock a row through the entity's query filters.
 - **BREAKING: leased work rows** (`Elarion.EntityFrameworkCore.LeasedWork`, ADR-0275). A queue of `Elarion.Queues` claims,
   leases, retries and gives up, on every database and without EF Core. Write instead:
   - The table's row to work on: a `[Queue("…")]` record with its id, sent in the transaction that stores the row; the worker's
@@ -3304,10 +3324,6 @@ minor releases may include breaking changes.
   when another node may start the same work, so a handler without a transaction could still run for a moment beside its
   second run. It now cancels them when nine tenths of the lease are over: after 27 of the 30 seconds of
   `Elarion:Queues:LeaseDuration` and `Elarion:Journals:LeaseDuration`. Nothing changes in application code.
-- **`RunEachInTransactionAsync` no longer commits what a failed item left in another context**
-  (`Elarion.EntityFrameworkCore.UnitOfWork`). It cleared only the change tracker of the context it was called on, while the
-  commit saves every context on the session, so an unsaved change of a failed item in a second context was stored with the
-  next item. It now clears every context on the session after each item.
 - **On SQLite, a busy node no longer takes a living one for dead** (`Elarion.Queues`, `Elarion.Jobs`). The renewal of a
   worker's lease waits for the file's one writer in no order, so beside handlers that wrote one after the other it could
   come later than the lease lasts. Other nodes, and even the node itself, then took its running messages over: they ran

@@ -237,14 +237,11 @@ The full rationale and proxy design are recorded in
 
 Most concurrency is the database's job — constraints, a [row version](/docs/capabilities/sql-mapping#rows-by-key),
 `ON CONFLICT`. Some rules are not expressible as a constraint: "periods of one unit never overlap" across a whole set,
-a read-then-write that must not interleave with another writer of the same aggregate. For those, both persistence
-tiers take **transaction-scoped** row and advisory locks under the same names, held until the current transaction (a
-command's pipeline transaction, or one you opened) commits or rolls back. They work on PostgreSQL and on SQLite.
+a read-then-write that must not interleave with another writer of the same aggregate. For those, the SQL session takes
+**transaction-scoped** row and advisory locks, held until the current transaction (a command's pipeline transaction, or
+a unit of work you began) commits or rolls back. They work on PostgreSQL and on SQLite.
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
-On the SQL session, a row lock is a mode of the [find by key](/docs/capabilities/sql-mapping#rows-by-key), and the
+A row lock is a mode of the [find by key](/docs/capabilities/sql-mapping#rows-by-key), and the
 advisory locks are extension methods of `ISqlSession` (`Elarion.Sql`):
 
 ```csharp
@@ -264,42 +261,8 @@ if (!await sql.TryAdvisoryLockAsync("statement-run", period, ct))
     return AppError.Conflict("A statement run for this period is already in progress.");
 ```
 
-</Tab>
-<Tab value="EF Core">
-
-On an EF Core context, `Elarion.EntityFrameworkCore.UnitOfWork` adds the same locks to `DbContext`:
-
-```csharp
-using Elarion.Abstractions.Coordination;
-using Elarion.EntityFrameworkCore.UnitOfWork;
-
-// Lock one row; table and key column come from the EF model. False when no visible row has that key.
-if (!await db.LockRowAsync<LeaseUnit>(command.UnitId, RowLockMode.NoKeyUpdate, ct))
-    return AppError.NotFound("No such unit.");
-
-await db.AdvisoryLockAsync("billing-account", command.AccountNumber, ct);
-var period = command.Period.ToString("yyyy-MM", CultureInfo.InvariantCulture);
-if (!await db.TryAdvisoryLockAsync("statement-run", period, ct))
-    return AppError.Conflict("A statement run for this period is already in progress.");
-```
-
-</Tab>
-</DataAccessTabs>
-
-On an EF Core context, `LockRowAsync` looks the row up through the entity's own set first, so its query filters (tenant scoping, soft
-delete) and a hierarchy's discriminator apply: a row the context cannot see answers `false` and is never locked, so an
-id from a request cannot probe or stall another tenant's row. A strongly typed key with a value converter is converted
-the way EF converts it; an id of another type throws `ArgumentException`.
-
-A writer that deliberately changes rows its filters hide, such as an archived tenant, locks past them with the options
-overload. Every filter is skipped, tenant scoping included, so use it only for an id the handler has already
-authorized:
-
-```csharp
-if (!await db.LockRowAsync<Tenant>(command.TenantId,
-        new RowLockOptions { Mode = RowLockMode.NoKeyUpdate, IgnoreQueryFilters = true }, ct))
-    return AppError.NotFound("No such tenant.");
-```
+A row of an entity that is still on EF Core is locked [through its context](/docs/capabilities/entity-framework#row-locks),
+which applies the entity's query filters.
 
 The mode is always written; there is no default. Choose it by what the transaction does next:
 
@@ -320,15 +283,13 @@ answered `concurrency.locked`.
 SQLite has one writer per database and no row or advisory locks. A command's unit of work begins as a write
 transaction there (Microsoft.Data.Sqlite issues `BEGIN IMMEDIATE`), so two commands never interleave, and the lock is
 held by the transaction itself: every lock call checks that there is a transaction and runs nothing more. A row is held
-at least as strongly as the mode asks, `TryAdvisoryLockAsync` answers `true`, and `LockRowAsync` still answers whether
-a visible row has the key. Another writer waits for the driver's busy timeout (`Default Timeout`, thirty seconds by
+at least as strongly as the mode asks, and `TryAdvisoryLockAsync` answers `true`. Another writer waits for the driver's busy timeout (`Default Timeout`, thirty seconds by
 default) and is then answered `concurrency.locked`. The same handler runs on both databases; SQLite has less
 throughput, which is the nature of that database.
 
 A transaction begun at `ReadUncommitted` is the exception: Microsoft.Data.Sqlite begins it deferred, without the write
 lock. The SQL session refuses a lock in one it began. A deferred transaction you begin yourself (`BeginTransaction(deferred:
-true)`) and bridge with `AsSqlSession`, or one an EF Core context begins at `ReadUncommitted`, cannot be told apart;
-do not lock in one.
+true)`) and bridge with `AsSqlSession` cannot be told apart; do not lock in one.
 
 ### Several rows or keys
 
@@ -336,12 +297,8 @@ A command that changes several records — a bulk edit, a merge — locks all of
 overlapping locks in different orders can each wait for the other, a deadlock PostgreSQL breaks by failing one of them
 (the framework runs the failed command again, and answers `concurrency.contended` when every run lost, see
 [concurrency failures](/docs/concepts/persistence-and-transactions#concurrency-failures)).
-`AdvisoryLockAllAsync` (on the session and on a context), `FindManyAsync` with a mode (on the session) and
-`LockRowsAsync` (on a context) take a set and lock each member once, in one stable order, so every command that locks
-several members of the same set waits instead of deadlocking:
-
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
+`AdvisoryLockAllAsync` and `FindManyAsync` with a mode take a set and lock each member once, in one stable order, so
+every command that locks several members of the same set waits instead of deadlocking:
 
 ```csharp
 // One statement, ascending key order, the rows found and held.
@@ -353,30 +310,13 @@ if (invoices.Count != command.Ids.Distinct().Count())
 await sql.AdvisoryLockAllAsync("invoice-family", familyIds.Select(id => id.ToString()), ct);
 ```
 
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-// Ascending key order (strings ordinally). The result holds the keys found and locked.
-var locked = await db.LockRowsAsync<Invoice, Guid>(command.Ids, RowLockMode.NoKeyUpdate, ct);
-
-// Advisory keys of one scope: ordinal order of the key.
-await db.AdvisoryLockAllAsync("invoice-family", familyIds.Select(id => id.ToString()), ct);
-```
-
-</Tab>
-</DataAccessTabs>
-
-The order only protects callers that use it: lock every set of several rows of an entity, or several keys of a scope,
+The order only protects callers that use it: lock every set of several rows of a table, or several keys of a scope,
 through these methods rather than one at a time in the order a request lists them. A command that needs locks of
-several entities or scopes takes them in one fixed order of entities and scopes, the same in every command.
+several tables or scopes takes them in one fixed order of tables and scopes, the same in every command.
 
-On the SQL session the rows are [rows by keys](/docs/capabilities/sql-mapping#rows-by-keys): one statement with
+The rows are [rows by keys](/docs/capabilities/sql-mapping#rows-by-keys): one statement with
 `ORDER BY` the key and the mode's clause, which PostgreSQL locks in the order it returns the rows; on SQLite the
 transaction's write lock holds them all. The order is the database's order of the key type (for `uuid`, its bytes).
-On a context each row costs two statements (the lookup through the entity's set, then the lock); `LockRowsAsync`
-applies `RowLockOptions` to every row, and orders keys with `Comparer<TKey>.Default`, so a strongly typed key
-implements `IComparable<TKey>`. The two orders can differ, so lock one set through one tier.
 
 ### A command that names what excludes it
 
@@ -433,27 +373,10 @@ Every lock refuses to run **outside a transaction** (PostgreSQL would release it
 `InvalidOperationException`, and on a database other than PostgreSQL and SQLite with `NotSupportedException`, before
 any statement is sent. The build warns as well: a lock call in the class of a query handler or of a `[NoTransaction]`
 command handler that opens no transaction of its own is `ELTX009`. The check sees the handler's own class only, not the
-services it calls. On an EF Core context on PostgreSQL an ambient `TransactionScope` counts as a transaction
-because the connection enlists in it; a connection string with `Enlist=false` opts out of that, so lock inside an EF or
-pipeline transaction on such a connection. On SQLite only an EF Core transaction counts. Test locking against the
+services it calls. Test locking against the
 database it runs on: PostgreSQL through [Testcontainers](/docs/concepts/persistence-and-transactions#testing-persistence),
 SQLite through a database file, and what concurrent commands get with the
 [concurrent test call](/docs/concepts/persistence-and-transactions#concurrent-commands).
-
-A unit test on another provider, or on SQLite outside a transaction, that only passes through a lock opts its own
-context out explicitly:
-
-```csharp
-var options = new DbContextOptionsBuilder<AppDbContext>()
-    .UseSqlite(connection)
-    .UseUnenforcedElarionLocks()   // locks lock nothing; the provider and transaction checks are skipped
-    .Options;
-```
-
-On that context the helpers still validate keys and scopes, and `LockRowAsync` still answers whether a visible row has
-the key, so the handler's not-found path runs as in production. A context without the opt-in still fails closed. A
-PostgreSQL context that carries it throws at its first lock, so a shared test options helper can't leave a real
-database unlocked.
 
 ### One advisory key scheme
 
@@ -471,7 +394,7 @@ framework uses — so two `(scope, key)` pairs only meet when their hashes colli
 | `elarion.auditing.seal` | `chain` | sealing and purging a [sealed audit trail](/docs/concepts/auditing#sealing-the-trail) |
 
 The migration runner's session-level lock uses its own fixed key (`PostgreSqlMigrationRunner.DefaultAdvisoryLockKey`),
-not a hashed text. The session's `AdvisoryLockAsync` locks the same key as the context's.
+not a hashed text.
 
 <Callout type="info">
 A lock is per transaction, not per node or per process: it serializes the transactions that ask for it on the one

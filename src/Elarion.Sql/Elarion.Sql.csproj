@@ -54,8 +54,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The loop with one transaction per item, which the method on a context shares with the one on the unit of work. -->
-    <InternalsVisibleTo Include="Elarion.EntityFrameworkCore.UnitOfWork"/>
     <InternalsVisibleTo Include="Elarion.Sql.PostgreSql"/>
     <InternalsVisibleTo Include="Elarion.Sql.Tenancy"/>
     <!-- The job worker's claim sends its statements in one round trip (ADR-0260), in the form the tier runs them. -->

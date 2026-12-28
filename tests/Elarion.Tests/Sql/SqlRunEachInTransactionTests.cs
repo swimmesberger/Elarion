@@ -1,3 +1,4 @@
+using System.Data.Common;
 using AwesomeAssertions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
@@ -153,7 +154,69 @@ public abstract class SqlRunEachInTransactionTests {
 
         result.Should().Be(new EachInTransactionResult { Committed = 2, Skipped = 0, Failed = 1 });
         logger.Errors.Should().ContainSingle().Which.Message.Should().Contain("item 1");
-        unitOfWork.Resets.Should().Be(3, "what an item left in the scope is discarded after every item");
+        unitOfWork.Resets.Should().Be(4, "what the scope holds is discarded before the first item and after every one");
+    }
+
+    [Fact]
+    public async Task Spec0152_FR005_AParticipantWithUnwrittenWork_IsRefusedByName_BeforeAnyItemRuns() {
+        SkipIfUnavailable();
+        var participant = new HoldingParticipant { PendingChanges = "ShopContext" };
+
+        await using var session = NewSession();
+        session.Enlist(participant);
+        var reached = 0;
+        var run = () => ((IUnitOfWork)session).RunEachInTransactionAsync(NewIds(1), (_, _) => {
+            reached++;
+            return ValueTask.FromResult(true);
+        }, new ErrorRecordingLogger(), Ct);
+
+        (await run.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*ShopContext has unsaved changes*");
+        reached.Should().Be(0);
+        participant.Log.Should().BeEmpty("nothing was written and nothing was discarded");
+    }
+
+    [Fact]
+    public async Task Spec0152_FR005_AParticipant_IsResetBeforeTheFirstItemBegins() {
+        SkipIfUnavailable();
+        var participant = new HoldingParticipant();
+
+        await using var session = NewSession();
+        session.Enlist(participant);
+        await ((IUnitOfWork)session).RunEachInTransactionAsync(
+            NewIds(2), (_, _) => ValueTask.FromResult(true), new ErrorRecordingLogger(), Ct);
+
+        participant.Log.Should().Equal("reset", "join", "flush", "leave", "reset", "join", "flush", "leave", "reset");
+    }
+
+    /// <summary>A participant that records what the session asks of it.</summary>
+    private sealed class HoldingParticipant : ISqlSessionParticipant {
+        public List<string> Log { get; } = [];
+
+        public string? PendingChanges { get; init; }
+
+        public void Join(DbTransaction transaction) {
+            Log.Add("join");
+        }
+
+        public ValueTask FlushAsync(CancellationToken cancellationToken) {
+            Log.Add("flush");
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask LeaveAsync(bool committed, CancellationToken cancellationToken) {
+            Log.Add("leave");
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask SavepointAsync(SqlSavepointAction action, string name, CancellationToken cancellationToken) {
+            Log.Add("savepoint");
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask ResetAsync(CancellationToken cancellationToken) {
+            Log.Add("reset");
+            return ValueTask.CompletedTask;
+        }
     }
 
     /// <summary>A unit of work whose first commit fails, as a deferred constraint does at <c>COMMIT</c>.</summary>

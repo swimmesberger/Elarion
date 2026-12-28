@@ -76,6 +76,11 @@ FR-008 and FR-010 are held by the tests of the kept features in every slice, and
   not saving. When an application's own interceptor throws before the save begins, EF Core reports no end and the count stays:
   the guard then refuses too little for the rest of the scope, never too much. `Database.UseTransaction` is not refused, since
   the session joins with it.
+- The interceptor is not enough in two places, which showed when slice 2 was built, so `SessionOptionsExtension` replaces two
+  services of EF Core on such a context. `SessionTransactionManager` is what `context.Database` begins with: inside a unit of
+  work EF Core stops a begin before any interceptor, with a message that knows nothing of `IUnitOfWork`. `SessionMigrator`
+  refuses `Migrate` before EF Core has written anything: on SQLite EF Core commits its migration lock before it begins, and
+  keeps it when the begin fails, so every later migration of that database would wait without end.
 - `Elarion.EntityFrameworkCore.BulkOperations/BulkWriteExecutor.cs`, `BeginOwnTransactionAsync`: begin on `DbConnection` and
   hand it over with `UseTransactionAsync`; commit through the returned `IDbContextTransaction`; afterwards the context has no
   transaction and the connection is as open as before.

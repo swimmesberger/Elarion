@@ -285,6 +285,40 @@ convention on the context: a module's names are those of its migrations, so the 
   without `UseDbContextProvider` refuses to start with a sentence that names the context; outside the composition
   entry, resolving the context throws.
 
+## Row locks
+
+Before a handler changes an entity by a rule that no constraint can express, it locks the entity's row. `LockRowAsync`
+(`Elarion.EntityFrameworkCore.UnitOfWork`) does that on a context, for the current transaction:
+
+```csharp
+using Elarion.Abstractions.Coordination;
+using Elarion.EntityFrameworkCore.UnitOfWork;
+
+// Table and key column come from the EF model. False when no visible row has that key.
+if (!await db.LockRowAsync<LeaseUnit>(command.UnitId, RowLockMode.NoKeyUpdate, ct))
+    return AppError.NotFound("No such unit.");
+```
+
+The modes, what a lock means on SQLite, and why a lock outside a transaction is refused are the same as
+[on the session](/docs/capabilities/coordination#row-and-advisory-locks). What is particular to an entity:
+
+- **The row is looked up through the entity's own set first**, so its query filters (tenant scoping, soft delete) and a
+  hierarchy's discriminator apply. A row the context cannot see answers `false` and is never locked, so an id from a
+  request cannot probe or stall another tenant's row.
+- **A writer that deliberately changes rows its filters hide**, such as an archived tenant, passes
+  `new RowLockOptions { Mode = RowLockMode.NoKeyUpdate, IgnoreQueryFilters = true }`. Every filter is skipped, tenant
+  scoping included, so use it only for an id the handler has already authorized.
+- **`LockRowsAsync<TEntity, TKey>(ids, mode, ct)`** locks several rows, each once and in ascending key order (strings
+  ordinally), and answers the keys it found and locked. Each row costs two statements. The order can differ from the one
+  `FindManyAsync` takes on the session, so lock one set of rows through one of the two.
+- A strongly typed key with a value converter is converted the way EF Core converts it; an id of another type throws
+  `ArgumentException`.
+- On PostgreSQL an ambient `TransactionScope` counts as a transaction, because the connection enlists in it. A connection
+  string with `Enlist=false` opts out of that, so lock in a unit of work on such a connection.
+
+An advisory key is not about an entity: lock it on the session (`sql.AdvisoryLockAsync(scope, key, ct)`), whose
+transaction is the context's.
+
 ## Multiple contexts with scopes
 
 For multiple contexts, use string-constant scopes — on each `[EntityConfiguration]` and on each

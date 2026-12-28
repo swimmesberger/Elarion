@@ -123,16 +123,11 @@ Elarion.EntityFrameworkCore.QuerySetsDbContextOptionsExtensions.UseElarionQueryS
 Elarion.EntityFrameworkCore.RuleCheckDbContextOptionsExtensions : static class
 Elarion.EntityFrameworkCore.RuleCheckDbContextOptionsExtensions.UseElarionRuleCheck(Microsoft.EntityFrameworkCore.DbContextOptionsBuilder optionsBuilder) : Microsoft.EntityFrameworkCore.DbContextOptionsBuilder
 Elarion.EntityFrameworkCore.RuleCheckDbContextOptionsExtensions.UseElarionRuleCheck<TContext>(Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<TContext> optionsBuilder) : Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<TContext>
-Elarion.EntityFrameworkCore.UnitOfWork.DbContextEachInTransactionExtensions : static class
-Elarion.EntityFrameworkCore.UnitOfWork.DbContextEachInTransactionExtensions.RunEachInTransactionAsync<TItem>(Microsoft.EntityFrameworkCore.DbContext db, System.Collections.Generic.IEnumerable<TItem> items, System.Func<TItem, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<System.Boolean>> work, Microsoft.Extensions.Logging.ILogger logger, System.Threading.CancellationToken ct) : System.Threading.Tasks.Task<Elarion.Sql.EachInTransactionResult>
 Elarion.EntityFrameworkCore.UnitOfWork.DbContextLockExtensions : static class
-Elarion.EntityFrameworkCore.UnitOfWork.DbContextLockExtensions.AdvisoryLockAllAsync(Microsoft.EntityFrameworkCore.DbContext db, System.String scope, System.Collections.Generic.IEnumerable<System.String> keys, System.Threading.CancellationToken ct) : System.Threading.Tasks.Task
-Elarion.EntityFrameworkCore.UnitOfWork.DbContextLockExtensions.AdvisoryLockAsync(Microsoft.EntityFrameworkCore.DbContext db, System.String scope, System.String key, System.Threading.CancellationToken ct) : System.Threading.Tasks.Task
 Elarion.EntityFrameworkCore.UnitOfWork.DbContextLockExtensions.LockRowAsync<TEntity>(Microsoft.EntityFrameworkCore.DbContext db, System.Object id, Elarion.Abstractions.Coordination.RowLockMode mode, System.Threading.CancellationToken ct) : System.Threading.Tasks.Task<System.Boolean>
 Elarion.EntityFrameworkCore.UnitOfWork.DbContextLockExtensions.LockRowAsync<TEntity>(Microsoft.EntityFrameworkCore.DbContext db, System.Object id, Elarion.EntityFrameworkCore.UnitOfWork.RowLockOptions options, System.Threading.CancellationToken ct) : System.Threading.Tasks.Task<System.Boolean>
 Elarion.EntityFrameworkCore.UnitOfWork.DbContextLockExtensions.LockRowsAsync<TEntity, TKey>(Microsoft.EntityFrameworkCore.DbContext db, System.Collections.Generic.IEnumerable<TKey> ids, Elarion.Abstractions.Coordination.RowLockMode mode, System.Threading.CancellationToken ct) : System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<TKey>>
 Elarion.EntityFrameworkCore.UnitOfWork.DbContextLockExtensions.LockRowsAsync<TEntity, TKey>(Microsoft.EntityFrameworkCore.DbContext db, System.Collections.Generic.IEnumerable<TKey> ids, Elarion.EntityFrameworkCore.UnitOfWork.RowLockOptions options, System.Threading.CancellationToken ct) : System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<TKey>>
-Elarion.EntityFrameworkCore.UnitOfWork.DbContextLockExtensions.TryAdvisoryLockAsync(Microsoft.EntityFrameworkCore.DbContext db, System.String scope, System.String key, System.Threading.CancellationToken ct) : System.Threading.Tasks.Task<System.Boolean>
 Elarion.EntityFrameworkCore.UnitOfWork.EntityFrameworkUnitOfWorkPackageDefaults : class
 Elarion.EntityFrameworkCore.UnitOfWork.EntityFrameworkUnitOfWorkPackageDefaults.Register(Elarion.Abstractions.Hosting.IElarionBuilder elarion) : void
 Elarion.EntityFrameworkCore.UnitOfWork.EntityFrameworkUnitOfWorkPackageDefaults.ctor()
@@ -140,9 +135,6 @@ Elarion.EntityFrameworkCore.UnitOfWork.RowLockOptions : class
 Elarion.EntityFrameworkCore.UnitOfWork.RowLockOptions.IgnoreQueryFilters { get; set; } : System.Boolean
 Elarion.EntityFrameworkCore.UnitOfWork.RowLockOptions.Mode { get; set; } : Elarion.Abstractions.Coordination.RowLockMode
 Elarion.EntityFrameworkCore.UnitOfWork.RowLockOptions.ctor()
-Elarion.EntityFrameworkCore.UnitOfWork.UnenforcedLocksDbContextOptionsExtensions : static class
-Elarion.EntityFrameworkCore.UnitOfWork.UnenforcedLocksDbContextOptionsExtensions.UseUnenforcedElarionLocks(Microsoft.EntityFrameworkCore.DbContextOptionsBuilder optionsBuilder) : Microsoft.EntityFrameworkCore.DbContextOptionsBuilder
-Elarion.EntityFrameworkCore.UnitOfWork.UnenforcedLocksDbContextOptionsExtensions.UseUnenforcedElarionLocks<TContext>(Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<TContext> optionsBuilder) : Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<TContext>
 Elarion.EntityFrameworkCore.UseElarionEntityFrameworkCoreAttribute : class
 Elarion.EntityFrameworkCore.UseElarionEntityFrameworkCoreAttribute.Provider { get; set; } : Elarion.EntityFrameworkCore.EfCoreProvider
 Elarion.EntityFrameworkCore.UseElarionEntityFrameworkCoreAttribute.ctor()

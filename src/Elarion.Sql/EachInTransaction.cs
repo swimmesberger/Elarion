@@ -4,8 +4,8 @@ using Microsoft.Extensions.Logging;
 namespace Elarion.Sql;
 
 /// <summary>
-/// The loop behind every <c>RunEachInTransactionAsync</c>, on the unit of work and on an EF Core context: what counts as
-/// committed, skipped and failed, what is logged and what ends the run is decided here once, so the two cannot drift.
+/// The loop behind <c>RunEachInTransactionAsync</c>: what counts as committed, skipped and failed, what is logged and what
+/// ends the run.
 /// </summary>
 internal static class EachInTransaction {
     private static readonly Action<ILogger, object?, Exception?> ItemFailed = LoggerMessage.Define<object?>(
@@ -15,8 +15,8 @@ internal static class EachInTransaction {
 
     /// <summary>
     /// Calls <paramref name="runItem"/> for each item in order, which runs the item in its own transaction and answers
-    /// whether it committed, and <paramref name="discard"/> after each one, also a failed one, to drop what the item left
-    /// in the scope.
+    /// whether it committed, and <paramref name="discard"/> before the first one, to drop what was read before its
+    /// transaction, and after each one, also a failed one, to drop what the item left in the scope.
     /// </summary>
     public static async Task<EachInTransactionResult> RunAsync<TItem>(
         IEnumerable<TItem> items,
@@ -27,6 +27,7 @@ internal static class EachInTransaction {
         // Snapshot: the work may change the rows a deferred query would still be reading.
         var snapshot = items as IReadOnlyCollection<TItem> ?? [.. items];
         int committed = 0, skipped = 0, failed = 0;
+        await discard().ConfigureAwait(false);
 
         foreach (var item in snapshot) {
             ct.ThrowIfCancellationRequested();
