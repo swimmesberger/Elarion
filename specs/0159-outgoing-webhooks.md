@@ -151,7 +151,8 @@ webhook-signature: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
   and never longer than two days passed between two failures.
 - **FR-020**: Switching off by FR-019 MUST publish `WebhookEndpointDisabled` with the reason, once.
 - **FR-021**: The deliveries of an endpoint that is off MUST be recorded as `Skipped` and not sent: a new one at once, one that waits when
-  it is due.
+  it is due. So MUST one that waits be when the endpoint has given up its event type: who changes the URL afterwards was not asked for the
+  requirements of that type (FR-009).
 - **FR-022**: A replay MUST send the same id and body. Replaying an endpoint since a time MUST send what is `Failed` or `Skipped` since
   then, and nothing that ever arrived or waits.
 - **FR-023**: A delivery that arrived once MUST stay recorded as such, whatever became of a replay. Two replays of it at the same time MUST

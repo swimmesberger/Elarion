@@ -12,7 +12,7 @@ namespace Elarion.Generators;
 /// <para>
 /// The roots of a module are the types the framework serializes for it: the request and response of each handler
 /// (<c>Result&lt;T&gt;</c> unwrapped), the request and item of each stream handler, every
-/// <c>IIntegrationEvent</c> and <c>IClientEvent</c> it declares, each entry type of its journals, the state behind each <c>IActorState&lt;T&gt;</c> an
+/// <c>IIntegrationEvent</c>, <c>IClientEvent</c> and <c>IWebhookEvent</c> it declares, each entry type of its journals, the state behind each <c>IActorState&lt;T&gt;</c> an
 /// actor of it takes, the state behind the <c>IDurableObjectContext&lt;TKey, TState&gt;</c> of each durable object of
 /// it, the status and the configuration behind each <c>[DeviceKind]</c>, each
 /// <c>[ClientCall]</c> and <c>[ClientCommand]</c> with its result, each <c>[SqlJson]</c> property of its <c>[SqlRecord]</c> types, and the value type of each
@@ -52,6 +52,7 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _unit;
     private readonly INamedTypeSymbol? _integrationEvent;
     private readonly INamedTypeSymbol? _clientEvent;
+    private readonly INamedTypeSymbol? _webhookEvent;
     private readonly INamedTypeSymbol? _actorState1;
     private readonly INamedTypeSymbol? _sqlRecord;
     private readonly INamedTypeSymbol? _sqlJson;
@@ -88,6 +89,7 @@ internal sealed class JsonMetadataPlanner {
         _unit = compilation.GetTypeByMetadataName("Elarion.Abstractions.Unit");
         _integrationEvent = compilation.GetTypeByMetadataName("Elarion.Abstractions.Messaging.IIntegrationEvent");
         _clientEvent = compilation.GetTypeByMetadataName("Elarion.Abstractions.ClientEvents.IClientEvent");
+        _webhookEvent = compilation.GetTypeByMetadataName(WebhookEventRegistrationGenerator.WebhookEventInterfaceMetadataName);
         _actorState1 = compilation.GetTypeByMetadataName("Elarion.Actors.IActorState`1");
         _sqlRecord = compilation.GetTypeByMetadataName("Elarion.Sql.SqlRecordAttribute");
         _sqlJson = compilation.GetTypeByMetadataName("Elarion.Sql.SqlJsonAttribute");
@@ -262,7 +264,7 @@ internal sealed class JsonMetadataPlanner {
 
         if (type.TypeKind is TypeKind.Class or TypeKind.Struct && !type.IsAbstract) {
             foreach (var contract in type.AllInterfaces)
-                if (Is(contract, _integrationEvent) || Is(contract, _clientEvent)) {
+                if (Is(contract, _integrationEvent) || Is(contract, _clientEvent) || Is(contract, _webhookEvent)) {
                     yield return new Root(type, "event", type, true);
                     break;
                 }

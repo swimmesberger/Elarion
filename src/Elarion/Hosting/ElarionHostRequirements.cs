@@ -402,6 +402,7 @@ public static class ElarionHostRequirements {
             ElarionCapability.RateLimiting => "[RateLimit] operations",
             ElarionCapability.ClientCommands => "client commands",
             ElarionCapability.Mail => "types that send mails",
+            ElarionCapability.Webhooks => "types that send webhooks",
             _ => $"handlers that use {capability}"
         };
     }

@@ -17,6 +17,7 @@ using Elarion.Abstractions.Protection;
 using Elarion.Abstractions.Resilience;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Abstractions.Validation;
+using Elarion.Abstractions.Webhooks;
 using Elarion.Authorization;
 using Elarion.Diagnostics;
 using Elarion.Identity;
@@ -232,6 +233,9 @@ public static class ElarionComposition {
             // Elarion.Mail registers IMailer on a SQL database (spec 0158, FR-056).
             ElarionCapability.Mail => (typeof(IMailer),
                 "reference Elarion.Mail, and run the host on PostgreSQL or SQLite (UsePostgreSql, UseSqlite)"),
+            // Elarion.Webhooks registers IWebhookPublisher on PostgreSQL only (spec 0159, FR-038).
+            ElarionCapability.Webhooks => (typeof(IWebhookPublisher),
+                "reference Elarion.Webhooks, and run the host on PostgreSQL (UsePostgreSql); it does not run on SQLite"),
             _ => null
         };
     }
@@ -255,6 +259,7 @@ public static class ElarionComposition {
             ElarionCapability.RateLimiting => "names a rate limit policy ([RateLimit])",
             ElarionCapability.ClientCommands => "is a client command",
             ElarionCapability.Mail => "sends mails",
+            ElarionCapability.Webhooks => "sends webhooks",
             _ => "uses " + capability
         };
     }

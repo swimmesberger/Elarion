@@ -50,6 +50,7 @@ public sealed class CompositionEntryTests {
     [InlineData(ElarionCapability.RateLimiting, "names a rate limit policy ([RateLimit])", "IOperationRateLimiter", "reference Elarion.RateLimiting")]
     [InlineData(ElarionCapability.ClientCommands, "is a client command", "IClientCommands", "reference Elarion.ClientCommands")]
     [InlineData(ElarionCapability.Mail, "sends mails", "IMailer", "reference Elarion.Mail")]
+    [InlineData(ElarionCapability.Webhooks, "sends webhooks", "IWebhookPublisher", "reference Elarion.Webhooks")]
     [InlineData(ElarionCapability.FeatureFlags, "is behind a feature gate", "IFeatureFlagService", "declare the flag")]
     public void ACapabilityWithoutItsProvider_RefusesToBuild_NamingTheHandler(
         ElarionCapability capability, string description, string service, string remedy) {

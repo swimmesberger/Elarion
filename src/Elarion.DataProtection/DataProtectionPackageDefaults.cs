@@ -35,7 +35,8 @@ public sealed class DataProtectionPackageDefaults : IElarionPackageDefaults {
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
-        if (elarion.Uses(ElarionCapability.ProtectedColumns) || elarion.Uses(ElarionCapability.Mail))
+        if (elarion.Uses(ElarionCapability.ProtectedColumns) || elarion.Uses(ElarionCapability.Mail)
+            || elarion.Uses(ElarionCapability.Webhooks))
             elarion.Services.AddElarionColumnProtection();
 
         // Also for a protector the host registered itself with AddElarionColumnProtection: the check reads what was built.

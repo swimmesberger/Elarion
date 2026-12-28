@@ -99,7 +99,13 @@ public enum ElarionCapability {
     /// A type of a module injects <c>IMailer</c> to send mails (spec 0158): <c>Elarion.Mail</c>, which registers it on a SQL
     /// database. The use names the type in <see cref="ElarionCapabilityUse.Handler"/>.
     /// </summary>
-    Mail = 26
+    Mail = 26,
+
+    /// <summary>
+    /// A type of a module injects <c>IWebhookPublisher</c> to send events to the servers of customers (spec 0159):
+    /// <c>Elarion.Webhooks</c>, which registers it on PostgreSQL. The use names the type in <see cref="ElarionCapabilityUse.Handler"/>.
+    /// </summary>
+    Webhooks = 27
 }
 
 /// <summary>
