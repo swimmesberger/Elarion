@@ -2,9 +2,7 @@ using System.Data.Common;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
-using Elarion.Jobs;
 using Elarion.Migrations;
-using Elarion.MultiTenancy;
 using Elarion.Sql.Stores;
 using Elarion.Sql.Tenancy.Migrations;
 using Microsoft.Extensions.DependencyInjection;
@@ -24,9 +22,9 @@ public static class TenantStoreServiceCollectionExtensions {
     /// </summary>
     /// <remarks>
     /// Called by the provider's registration (<c>AddElarionPostgreSqlTenantStores</c>, <c>AddElarionSqliteTenantStores</c>)
-    /// after it registered the catalog's database; an application calls those. It registers
-    /// <see cref="ITenantCatalog"/>, <see cref="ITenantStores"/>, <see cref="ITenantLoop"/>, <see cref="ITenantJobs"/> and
-    /// the tenant context (<c>AddElarionTenantScoping</c>), whose resolver decides each request's tenant, and, for a store
+    /// after it registered the catalog's database and the tenant context (<c>AddElarionTenantScoping</c>), whose resolver
+    /// decides each request's tenant; an application calls those. It registers <see cref="ITenantCatalog"/>,
+    /// <see cref="ITenantStores"/>, <see cref="ITenantLoop"/> and <see cref="ITenantJobs"/>, and, for a store
     /// per tenant, the loop across stores (<see cref="IStoreLoop"/>) through which the framework's background workers reach
     /// every tenant store (ADR-0164).
     /// </remarks>
@@ -55,7 +53,6 @@ public static class TenantStoreServiceCollectionExtensions {
             nameof(options.PoolIdleTimeout));
 
         services.AddSingleton(options);
-        services.AddElarionTenantScoping();
         services.TryAddSingleton(TimeProvider.System);
         StoreDatabase.AddStream(services, TenantCatalogMigrations.Stream);
         services.AddCodeMigration<TenantCatalogTablesMigration>();
@@ -78,11 +75,13 @@ public static class TenantStoreServiceCollectionExtensions {
         // Scoped: the loop asks the scope whether a schedule's job runs in a tenant's store (spec 0069, FR-023).
         services.AddScoped<ITenantLoop>(sp => new TenantLoop(
             sp, sp.GetRequiredService<ITenantCatalog>(),
-            sp.GetService<global::Elarion.Jobs.JobRun>(), sp.GetService<ILogger<TenantLoop>>()));
-        // Scoped: the hand-out asks the scope which job runs (spec 0070, FR-013). The job context, the job catalog and the
-        // JSON options come with the jobs; a host without them is refused when it calls.
+            sp.GetService<IJobContext>(), sp.GetService<ILogger<TenantLoop>>()));
+        // Scoped: the hand-out asks the scope which job runs (spec 0070, FR-013). The job context and the JSON options come
+        // with the jobs; a host without them is refused when it calls.
+        services.TryAddSingleton(static sp => new TenantJobDescriptors(
+            sp.GetServices<JobDescriptor>(), sp.GetServices<IJobDescriptorSource>()));
         services.AddScoped<ITenantJobs>(sp => new TenantJobs(
-            sp, sp.GetRequiredService<ITenantCatalog>(), sp.GetService<IJobContext>(), sp.GetService<JobCatalog>(),
+            sp, sp.GetRequiredService<ITenantCatalog>(), sp.GetService<IJobContext>(), sp.GetRequiredService<TenantJobDescriptors>(),
             sp.GetService<IElarionJsonSerialization>(), sp.GetService<ILogger<TenantJobs>>()));
 
         if (options.Tenant is { } tenant) {

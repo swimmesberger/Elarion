@@ -10,7 +10,6 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
-using Elarion.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -23,16 +22,15 @@ namespace Elarion.Sql.Tenancy;
 /// </summary>
 /// <remarks>
 /// The call knows that it runs in a job across tenants from the job the scope runs: the scope's job context names the
-/// command, and the job catalog that command's job, which the build marked as one of the application's own store
+/// command, and the descriptor of that command's job says whether the build marked it as one of the application's own store
 /// (<see cref="JobDescriptor.OwnStore"/>). That holds under a store per tenant, where such a job runs on the catalog, and
-/// on an instance per tenant, where it runs inside the instance's one tenant; nothing of it is a member of the job
-/// contracts.
+/// on an instance per tenant, where it runs inside the instance's one tenant.
 /// </remarks>
 internal sealed class TenantJobs(
     IServiceProvider services,
     ITenantCatalog catalog,
     IJobContext? context,
-    JobCatalog? jobs,
+    TenantJobDescriptors jobs,
     IElarionJsonSerialization? json,
     ILogger<TenantJobs>? logger) : ITenantJobs {
     /// <inheritdoc />
@@ -48,7 +46,7 @@ internal sealed class TenantJobs(
                 + "TenantJobsOptions.Delay.", nameof(options));
 
         var parent = RunningJobAcrossTenants();
-        var descriptor = jobs!.For(typeof(TCommand));
+        var descriptor = jobs.For(typeof(TCommand));
         if (descriptor.OwnStore)
             throw new InvalidOperationException(
                 $"The command '{typeof(TCommand).FullName}' cannot be handed out to the tenants: its job "
@@ -94,8 +92,7 @@ internal sealed class TenantJobs(
 
     // The id of the job across tenants this scope runs (FR-013), or a refusal that says why there is none.
     private Guid RunningJobAcrossTenants() {
-        if (context is not JobRun { IsJob: true, JobId: { } id, CommandType: { } commandType } || jobs is null
-            || json is null)
+        if (context is not { JobId: { } id, CommandType: { } commandType } || json is null)
             throw new InvalidOperationException(
                 "ITenantJobs.EnqueueInEachAsync runs only in a job across tenants ([Job] with [AcrossTenants]), and this "
                 + "scope runs no job. The hand-out is made once because such a job starts again after a crash and then "
@@ -110,6 +107,30 @@ internal sealed class TenantJobs(
                 + "the job [AcrossTenants] and [NoTransaction], or do only the work of the tenant the job runs in.");
 
         return id;
+    }
+}
+
+/// <summary>The jobs of the host by the command they run: those of its modules and those a package makes (<see cref="IJobDescriptorSource"/>).</summary>
+/// <remarks>Two jobs that run one command stop the host at its start, so the last one is as good as the first here.</remarks>
+internal sealed class TenantJobDescriptors(IEnumerable<JobDescriptor> descriptors, IEnumerable<IJobDescriptorSource> sources) {
+    private readonly FrozenDictionary<Type, JobDescriptor> _byCommand = descriptors
+        .Concat(sources.SelectMany(static source => source.Descriptors))
+        .GroupBy(static descriptor => descriptor.CommandType)
+        .ToFrozenDictionary(static jobs => jobs.Key, static jobs => jobs.Last());
+
+    /// <summary>The job whose handler takes <paramref name="commandType"/>, if a composed handler with <c>[Job]</c> does.</summary>
+    public bool TryFor(Type commandType, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JobDescriptor? descriptor) {
+        return _byCommand.TryGetValue(commandType, out descriptor);
+    }
+
+    /// <summary>The job that runs <paramref name="commandType"/>.</summary>
+    /// <exception cref="InvalidOperationException">No composed handler with <c>[Job]</c> takes the command.</exception>
+    public JobDescriptor For(Type commandType) {
+        return TryFor(commandType, out var descriptor)
+            ? descriptor
+            : throw new InvalidOperationException(
+                $"The command '{commandType.FullName}' cannot be handed out to the tenants: no composed handler with [Job] takes it. "
+                + "Add [Job(\"name\")] to its handler, and compose the handler's module and switch it on.");
     }
 }
 

@@ -1,5 +1,5 @@
+using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
-using Elarion.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -16,7 +16,7 @@ namespace Elarion.Sql.Tenancy;
 internal sealed class TenantLoop(
     IServiceProvider services,
     ITenantCatalog catalog,
-    JobRun? job,
+    IJobContext? job,
     ILogger<TenantLoop>? logger) : ITenantLoop {
     /// <inheritdoc />
     public async Task<IReadOnlyList<TenantRunResult>> ForEachTenantAsync(

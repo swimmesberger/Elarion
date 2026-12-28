@@ -28,11 +28,8 @@ internal sealed class JobRun : IJobContext, IResponseSink {
     /// <inheritdoc />
     public DateTimeOffset? PlannedFor { get; private set; }
 
-    /// <summary>
-    /// The schedule whose job this scope runs in a tenant's store, or <see langword="null"/> (spec 0069, FR-023). Such a
-    /// job runs once per tenant already, so the loop across tenants, which is resolved from this scope, refuses to start
-    /// in it. A job in the application's own store is not marked.
-    /// </summary>
+    /// <inheritdoc />
+    /// <remarks>A job in the application's own store is not marked.</remarks>
     public string? ScheduleInTenant { get; set; }
 
     /// <summary>Whether someone may wait for the handler's answer (<see cref="IJobStore"/>).</summary>
@@ -41,11 +38,7 @@ internal sealed class JobRun : IJobContext, IResponseSink {
     /// <summary>The response of the dispatched command, once its handler succeeded and somebody may wait for it.</summary>
     public object? Answer { get; private set; }
 
-    /// <summary>
-    /// The type of the command the scope's job runs, by which the <see cref="JobCatalog"/> names its job;
-    /// <see langword="null"/> outside a job. For the framework's own code that must know which job runs, such as the
-    /// hand-out of tenancy, which runs only in a job of the application's own store (spec 0070, FR-013).
-    /// </summary>
+    /// <inheritdoc />
     public Type? CommandType => _command?.GetType();
 
     /// <summary>Starts the run of a job in the scope of its message.</summary>

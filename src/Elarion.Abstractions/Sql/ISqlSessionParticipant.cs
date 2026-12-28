@@ -1,5 +1,7 @@
 using System.Data.Common;
 
+// The contract between the SQL session and a data-access library, in the assembly both sides have (ADR-0305).
+// ReSharper disable once CheckNamespace
 namespace Elarion.Sql;
 
 /// <summary>
@@ -68,7 +70,7 @@ public enum SqlSavepointAction {
 /// <summary>
 /// The scoped SQL session as another data-access library sees it: the connection to create its own handle on, and
 /// the enlistment that keeps that handle in the session's transaction. Resolved from the request scope; it is the
-/// same instance as the scope's <see cref="ISqlSession"/> and its <c>IUnitOfWork</c>.
+/// same instance as the scope's <c>ISqlSession</c> and its <c>IUnitOfWork</c>.
 /// </summary>
 public interface ISqlSessionEnlistment {
     /// <summary>
@@ -97,7 +99,7 @@ public interface ISqlSessionEnlistment {
     /// statements: it sets <c>elarion.tenant</c> to the scope's tenant (ADR-0190) when the value differs from the one it
     /// set last. A library that runs a statement on the connection itself (an EF Core context, through its command
     /// interceptor) calls it first, with the connection open. Changes nothing unless the host enforces tenant rows
-    /// (<see cref="SqlTenantRowsSetting"/>).
+    /// (<c>SqlTenantRowsSetting</c>).
     /// </summary>
     ValueTask PrepareStatementAsync(CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
 

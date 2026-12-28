@@ -2,6 +2,8 @@ using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Sql;
 
+// A generated [ResourceFilter] calls it in the module's assembly, which references Elarion.Sql and no provider (ADR-0305).
+// ReSharper disable once CheckNamespace
 namespace Elarion.Authorization.PostgreSql;
 
 /// <summary>
@@ -10,6 +12,8 @@ namespace Elarion.Authorization.PostgreSql;
 /// check both read shares through it, so a share means the same in a list and in <c>[RequireResource]</c>.
 /// </summary>
 public static class ResourceGrantSql {
+    // The table the store's migration stream creates.
+    private static readonly SqlStatement Grants = SqlStatement.Verbatim("elarion_resource_grants");
     private static readonly SqlStatement UserKind = SqlStatement.Verbatim($"'{ResourcePrincipal.UserKind}'");
     private static readonly SqlStatement RoleKind = SqlStatement.Verbatim($"'{ResourcePrincipal.RoleKind}'");
 
@@ -75,7 +79,7 @@ public static class ResourceGrantSql {
         return new SqlStatement(
             $"""
              EXISTS (
-                 SELECT 1 FROM {ResourceGrantRow.Table} AS elarion_share
+                 SELECT 1 FROM {Grants} AS elarion_share
                  WHERE elarion_share.resource_type = {resourceType}
                    AND elarion_share.resource_id = CAST({resourceId} AS text)
                    AND elarion_share.operation = {operation.Name}

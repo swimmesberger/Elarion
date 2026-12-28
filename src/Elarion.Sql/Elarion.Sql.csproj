@@ -57,9 +57,6 @@
     <!-- The loop with one transaction per item, which the method on a context shares with the one on the unit of work. -->
     <InternalsVisibleTo Include="Elarion.EntityFrameworkCore.UnitOfWork"/>
     <InternalsVisibleTo Include="Elarion.Sql.PostgreSql"/>
-    <InternalsVisibleTo Include="Elarion.Sql.Tenancy"/>
-    <!-- The job worker's claim sends its statements in one round trip (ADR-0260), in the form the tier runs them. -->
-    <InternalsVisibleTo Include="Elarion.Jobs"/>
     <!-- The Identity stores compose their writes over the application's own user and role records (ADR-0288). -->
     <InternalsVisibleTo Include="Elarion.Identity.PostgreSql"/>
     <InternalsVisibleTo Include="Elarion.Tests"/>
