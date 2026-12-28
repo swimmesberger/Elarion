@@ -101,15 +101,15 @@ internal static class SqlWriteExtensions {
     /// stream.
     /// </summary>
     public static async Task<long> InsertStreamAsync<T>(
-        this DbConnection connection, IAsyncEnumerator<T> stream, DbTransaction? transaction, SqlTenantStamp? tenant,
-        CancellationToken cancellationToken)
+        this DbConnection connection, IAsyncEnumerator<T> stream, string? sqlSuffix, DbTransaction? transaction,
+        SqlTenantStamp? tenant, CancellationToken cancellationToken)
         where T : ISqlRecord<T> {
         var wasClosed = connection.State == ConnectionState.Closed;
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         try {
             using var chunks = new RowChunks<T>(stream);
-            return await InsertAllAsync(connection, chunks, null, transaction, cancellationToken, tenant)
+            return await InsertAllAsync(connection, chunks, sqlSuffix, transaction, cancellationToken, tenant)
                 .ConfigureAwait(false);
         }
         finally {

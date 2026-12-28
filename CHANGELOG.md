@@ -9,12 +9,14 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
-- **One transaction per item on the SQL session** (`Elarion.Sql`, spec 0015, ADR-0142).
-  `unitOfWork.RunEachInTransactionAsync(ids, work, logger, ct)` on the injected `IUnitOfWork` runs the work once per item,
-  each in its own transaction, as the method on a `DbContext` does: `true` commits, `false` skips, an exception rolls back
-  that item only and is logged with it, a cancellation ends the run, and the result has the counts. Use it in place of a
-  hand-written loop over `BeginAsync` and `CommitAsync` in a `[NoTransaction]` job. See
-  [One transaction per item](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#one-transaction-per-item).
+- **Many rows are upserted in one write on the SQL session** (`Elarion.Sql`, spec 0140, ADR-0289). A `[SqlRecord]` that has
+  `UpsertAsync` gets `UpsertManyAsync(rows)`: it inserts the rows whose key is new and updates the stored ones, all or none,
+  in one statement on PostgreSQL and row by row in one transaction on SQLite. The rows are a list or an
+  `IAsyncEnumerable<T>`, which is written as it arrives. A key given twice throws `ArgumentException`
+  and stores nothing. `UpsertManyAsync(rows, $"ON CONFLICT (…) DO UPDATE SET …")` takes your own conflict clause, to match on
+  other columns, update chosen ones, compute a value or add a condition (PostgreSQL). `InsertManyAsync` with a suffix behaves
+  as before: a `DO UPDATE` suffix still runs one insert per row, so replace it for many rows. See
+  [Upsert many rows](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#upsert-many-rows).
 - **A rate limit on an operation** (new package `Elarion.RateLimiting`, spec 0137, ADR-0286). `[RateLimit("pairing")]` on an
   operation names a policy, and `AddElarionRateLimit("pairing", permits: 10, window: TimeSpan.FromMinutes(1))` says in the host what
   it allows. The operation wire, routes, connections, MCP, agents and gRPC share one count per user, device or network address, and
@@ -37,6 +39,12 @@ minor releases may include breaking changes.
   leak. **A key ring you configured with `PersistKeysTo…` is taken over**: keep that call for one release, and
   `SetApplicationName` for good. A host without `AddElarion` calls `AddElarionPostgreSqlKeyRing(configuration)`. See
   [Key Ring](https://elarion.wimmesberger.dev/docs/capabilities/key-ring).
+- **One transaction per item on the SQL session** (`Elarion.Sql`, spec 0015, ADR-0142).
+  `unitOfWork.RunEachInTransactionAsync(ids, work, logger, ct)` on the injected `IUnitOfWork` runs the work once per item,
+  each in its own transaction, as the method on a `DbContext` does: `true` commits, `false` skips, an exception rolls back
+  that item only and is logged with it, a cancellation ends the run, and the result has the counts. Use it in place of a
+  hand-written loop over `BeginAsync` and `CommitAsync` in a `[NoTransaction]` job. See
+  [One transaction per item](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#one-transaction-per-item).
 - **Queues** (`Elarion.Queues`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0275, spec
   0126). `[Queue("media.make-thumbnail")]` on a record makes it a message: `IQueue<T>.EnqueueAsync` sends it in the
   caller's transaction, and its one handler, an `IHandler<T>` or an `IHandler<Batch<T>>`, takes it in a transaction that
