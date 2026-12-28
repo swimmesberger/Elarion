@@ -40,8 +40,15 @@ applications gate a worker of their own. The worker of the journals asks too, bu
 
 ## Decision
 
-1. **A role lease answers whether this process holds the role now.** `IRoleLease` has `Role`, `IsHeld` and `CurrentHolder`, a
-   name for logs and an operator. It has no address.
+1. **A role lease answers whether this process holds the role now, and says when that ends.** `IRoleLease` has `Role`, `IsHeld`,
+   `HoldEnded` and `CurrentHolder`, a name for logs and an operator. It has no address.
+
+   `HoldEnded` is a `CancellationToken` of the current hold (added on 2026-12-28, after the review of this design). A worker that asks
+   `IsHeld` between two steps does not notice the end while it waits in one, so a call that hangs kept the one connection open beside
+   the successor's. The token fires when `IsHeld` turns false, so `HeldSafetyMargin` before another process can take the role: when no
+   renewal came in time, also while one hangs; when another process has the role; at the release, before the row is free. A
+   renewal keeps it. A hold that ended does not come back: the next one has a token of its own. While the role is not held, the token is
+   cancelled already, so work that is started by mistake ends at once.
 
 2. **Work goes to the holder, requests do not.** `JobOptions.Role` and `EnqueueOptions.Role` stay: the message waits in the
    database until the process that holds the role takes it. That is the one way Elarion routes to a role.
@@ -85,6 +92,12 @@ applications gate a worker of their own. The worker of the journals asks too, bu
   (Going back to the former version is refused after every new step of a stream, so it is no case of its own.)
 - **A role moves when somebody tries, not at once.** The holder frees it at an ordinary stop, and the others try every `RenewInterval`.
   A hint at the release would wake them; it can come with the hints of spec 0150.
+- **The queue worker does not use `HoldEnded`.** A message whose role moves while it runs goes on, as before, and the page on jobs says
+  so. The lease of the worker and the lease of the role are in the same database, so an outage stops both. To cancel the message as
+  well would need a way of its own to give it back without an attempt, for the rare case that only the role moved. A handler that has
+  to stop with the role asks the lease itself, and that attempt counts.
+- **A worker has to pass the token on.** The lease cannot stop code that ignores it, and a process that stands still as a whole learns of
+  the end only when it goes on. Two holders for a moment stay possible, as ADR-0049 says.
 - **An owner per key is written by the application**: a loop that registers a handful of roles, and a hash that is the same in every
   process, so not `string.GetHashCode`. The page has it.
 - Nothing in the framework knows the address of a node afterwards. A design that needs one brings it with its reason.
@@ -109,5 +122,12 @@ applications gate a worker of their own. The worker of the journals asks too, bu
   a role does it already, with attempts and an operator's view of its own, so it would be a second way to one thing.
 - **Drop the lease too, and use an advisory lock of a session.** ADR-0049 names the reason against it: the lock goes with
   a connection, and the process that lost it does not learn it in time. `IsHeld` turns false before another process can hold the role.
+- **An event for getting and losing the role, or a method that runs a loop while the role is held.** Both turn the lease into the owner of
+  the application's loop: it would start it, wait for it, restart it after a failure and decide what an exception means. A worker is a
+  hosted service already, and one token gives it the half that it cannot find out by asking.
+- **`HoldEnded` as a method that answers `false` while the role is not held**, or a token that is never cancelled then. The first is a second
+  `IsHeld`. The second lets work run on that began a moment after the role was lost.
+- **A limit of the application on each cycle**, as the published example had it after the review. It has to be shorter than the margin
+  whatever the work needs, it cancels work that is only slow, and it protects nobody who does not know why it is there.
 - **Closest existing blocks**: worker leases of the queues and journals say which process a message belongs to, not which process a
   role; `[Exclusive]` lasts for one transaction; a schedule runs a job once and holds nothing. None of them replaces the lease.

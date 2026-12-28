@@ -69,7 +69,7 @@ the old holder stops acting before a successor may legitimately take over:
 | --- | --- | --- |
 | `LeaseDuration` | 30 s | How long one successful acquisition remains valid. After a crash the role moves when it has ended and another instance tries: at most this and one `RenewInterval`. |
 | `RenewInterval` | 10 s | How often holders renew and non-holders try to acquire. |
-| `HeldSafetyMargin` | 5 s | How early local `IsHeld` becomes false before database expiry. |
+| `HeldSafetyMargin` | 5 s | How long before database expiry `IsHeld` becomes false and `HoldEnded` fires: the time the holder's work has to stop. |
 | `InstanceId` | Machine name + random suffix | Process identity written to the lease row. |
 
 `LeaseDuration` must be greater than `RenewInterval + HeldSafetyMargin`.
@@ -78,8 +78,8 @@ Role names are validated against the lease table's 128-character limit during re
 
 ## Gate every cycle
 
-Resolve the lease by its role name and check `IsHeld` at the start of every unit of work. `IsHeld` is
-local, lock-free state; it does not query PostgreSQL on the hot path.
+Resolve the lease by its role name, check `IsHeld` at the start of every unit of work, and give that unit the token
+`HoldEnded`. Both are local, lock-free state; they do not query PostgreSQL on the hot path.
 
 ```csharp
 using Elarion.Abstractions.Coordination;
@@ -93,7 +93,13 @@ public sealed class MaintenanceWorker(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         while (!stoppingToken.IsCancellationRequested) {
             if (lease.IsHeld) {
-                await RunOneCycleAsync(stoppingToken);
+                using var cycle = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, lease.HoldEnded);
+                try {
+                    await RunOneCycleAsync(cycle.Token);
+                }
+                catch (OperationCanceledException) when (cycle.IsCancellationRequested && !stoppingToken.IsCancellationRequested) {
+                    // The role ended in the middle of the cycle. The next cycle asks again.
+                }
             }
 
             await Task.Delay(TimeSpan.FromSeconds(10), timeProvider, stoppingToken);
@@ -102,9 +108,17 @@ public sealed class MaintenanceWorker(
 }
 ```
 
-Do not start a permanent leader-only loop in response to a lease-change event. There is deliberately
-no such event: database outages fail closed, and a holder can lose the role between any two cycles.
-Gate each call or polling cycle instead.
+`HoldEnded` fires when the hold of this process ends: no renewal came in time, another instance has the role, or the host stops.
+It fires on time also while the database does not answer, and by default 5 seconds before another instance can take the role. So a
+cycle that waits for a slow call lets go before its successor begins. A renewal does not fire it.
+
+- **Ask for it in every cycle.** The next hold has a token of its own. While the role is not held, the token is cancelled
+  already.
+- **Pass it on.** Work that ignores its token goes on after the role has moved. What takes longer than `HeldSafetyMargin` to stop
+  needs a larger margin.
+- **Keep a callback short.** At an ordinary stop the lease waits for what is registered on the token before it frees the role.
+
+There is no event for getting the role: ask in the next cycle.
 
 `CurrentHolder` is a name for logs and operators, refreshed at heartbeat cadence. It may lag a failover by one renewal
 interval; correctness comes from `IsHeld`, not from comparing names. The table shows an operator the same:
@@ -149,8 +163,9 @@ foreach (var number in Enumerable.Range(0, MachineRoles.Count))
     builder.Services.AddElarionPostgreSqlRoleLease(options => options.RoleName = MachineRoles.Name(number));
 ```
 
-The worker asks `IRoleLease` of `MachineRoles.Of(machineId)` in every cycle and closes what it no longer owns, and a command for a
-machine is a message with `Role = MachineRoles.Of(machineId)`. The roles do not balance: the node that starts first holds them all
+The worker asks `IRoleLease` of `MachineRoles.Of(machineId)` in every cycle, opens what it owns now and gives each connection the
+token `HoldEnded` of its role, which closes it with the role. A command for a machine is a message with
+`Role = MachineRoles.Of(machineId)`. The roles do not balance: the node that starts first holds them all
 until it stops. To change `Count`, stop all nodes first, because two nodes that count differently both own a key.
 
 ## A request only the holder can answer
@@ -190,7 +205,7 @@ While nobody holds the role, these paths are answered `503` and all others work.
   unhealthy, and the platform would restart it.
 - **It lags.** After the role moves, the ingress sends requests to the old node until it asks again. A request that must not run
   there checks `IsHeld` itself.
-- **Open connections stay.** A stream or a socket does not follow the role. Close them when `IsHeld` turns false, and the client
+- **Open connections stay.** A stream or a socket does not follow the role. End them with the token `HoldEnded`, and the client
   connects again.
 - **It needs a check per path.** A load balancer that only spreads requests cannot do this, and neither can a readiness probe of
   Kubernetes: a node that fails it gets no requests at all. Nothing in Elarion knows the address of a node.
@@ -202,10 +217,12 @@ While nobody holds the role, these paths are answered `503` and all others work.
 - **Process or node loss:** another instance acquires when `LeaseDuration` has ended and it tries next.
 - **A role nobody registers:** its messages and jobs wait. During a deployment that is the time until the first node that
   registers the role runs.
-- **Database outage:** no instance considers itself holder after its safety window; coordination
+- **Database outage:** no instance considers itself holder after its safety window, and `HoldEnded` has fired; coordination
   fails closed.
 - **Clock skew:** leases use application clocks. Clocks that differ by more than `HeldSafetyMargin` can make two holders for a
   moment. Keep node clocks synchronized; this is not a consensus protocol.
+- **A process that stands still** (a paused virtual machine) for longer than the margin learns only when it goes on that its hold
+  ended.
 - **Two processes on one machine:** the random `InstanceId` suffix keeps their identities distinct.
 
 The reasons are recorded in

@@ -7,7 +7,7 @@ namespace Elarion.Coordination.PostgreSql;
 /// Renews (or keeps attempting to acquire) one role lease on
 /// <see cref="RoleLeaseOptions.RenewInterval"/>. A failed renewal round is logged and retried on the
 /// next tick — <see cref="PostgreSqlRoleLease.IsHeld"/> decays on its own through the
-/// safety margin, so a database outage degrades to "nobody holds the role" (fail-closed), never to
+/// safety margin, and <see cref="PostgreSqlRoleLease.HoldEnded"/> fires with it, so a database outage degrades to "nobody holds the role" (fail-closed), never to
 /// two holders. On shutdown the lease is released, so another instance has the role when it tries next.
 /// </summary>
 internal sealed class RoleLeaseHeartbeatService(

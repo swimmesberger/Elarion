@@ -277,7 +277,8 @@ var reply = await device.Send(command, ct);                 // mailbox-serialize
 - **An actor lives in one process** (ADR-0309). `Get` answers the actor of the process that asks, on three nodes there are
   three for a key, and no setting changes that. Nothing warns where that is wrong: an actor that watches a mailbox or refreshes a
   token does it once per node. A resource that allows one owner in the whole
-  application belongs to a worker that asks a role lease (`IRoleLease.IsHeld`) in every cycle; a command for that node is a
+  application belongs to a worker that asks a role lease (`IRoleLease.IsHeld`) in every cycle and links `lease.HoldEnded` into that
+  cycle's token, so a call that hangs stops with the role; a command for that node is a
   message or a job with `Role`. Calls to another system in order per tenant are a `[Queue(…, Key = …, InOrder = true)]`. State every node reads is a table or a durable object. One actor per key for the callers of all
   nodes, or more memory than one node has: Orleans, Akka.NET or Proto.Actor.
 - **An actor keeps nothing.** To begin warm, load a row of your own in `IActorLifecycle.OnActivateAsync` and upsert it as

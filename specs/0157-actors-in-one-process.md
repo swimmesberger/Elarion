@@ -65,6 +65,8 @@ removed, without a stub.
 - **Given** an endpoint of the application that answers for a role, **when** the ingress asks each node, **then** only the holder passes, and
   `/healthz` answers for all nodes as before.
 - **Given** the holder of a role stops, **when** another process tries next, **then** that one holds the role, and until then nobody does.
+- **Given** a worker of the holder that waits for a call which never answers, **when** its hold ends, **then** the worker is told while it
+  waits, and before another process can hold the role.
 - **Given** a job or a message with a role, **when** a process holds the role, **then** only that one runs it, as today.
 - **Given** an event that must be handled where a resource is, **when** its consumer enqueues a message with the role, **then** the
   message commits with the end of the delivery, and waits while nobody holds the role.
@@ -98,6 +100,8 @@ removed, without a stub.
 - **FR-011**: A role lease, a job's `Role` and a message's `Role` MUST behave as before.
 - **FR-012**: The migration plan MUST remove the holder's address from the table of the role leases, and MUST keep its rows.
 - **FR-013**: A delivery of an event and an entry of a journal MUST be handled by any node that runs the consumer.
+- **FR-014**: A role lease MUST give a token that fires when the hold of the process ends, before another process can take the role, also
+  while the database does not answer. A renewal MUST NOT fire it, and a later hold MUST have a token of its own.
 
 ### Streams
 

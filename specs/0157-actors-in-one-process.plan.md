@@ -23,6 +23,9 @@ Each is green alone and carries its pages, its changelog entry and its tests. 1 
 | 4 | Placement and snapshots go, and `Elarion.Actors.PostgreSql` with them | FR-001 to FR-004, FR-007 (`ELACT013`), FR-008, FR-033, SC-003, SC-004 | 2, 3 |
 | 5 | Proxies, addresses and partitions go | rest of FR-010, FR-011, FR-012, FR-032 | 4 |
 
+FR-014, the token `IRoleLease.HoldEnded`, came after the slices, from the review of the design. It is in `PostgreSqlRoleLease`, with its
+tests in `PostgreSqlRoleLeaseIntegrationTests`.
+
 Slice 2 comes before 4 because the sample is the last user of the home and the proxy. Slice 4 comes before 5 because the shards are
 the last user of the partitions.
 
@@ -76,7 +79,7 @@ What the page has to say about it:
   tick whose number of the source is not above its last one, and the upsert keeps the higher number.
 - After a crash the role is free when the lease ends, 30 s by default; after an ordinary stop at once. The others try every 10 s, so it
   has a holder again up to 40 s and up to 10 s later.
-- A save that hangs keeps the connection open past the role, so each round has a limit well below the safety margin, and the
+- A save that hangs would keep the connection open past the role, so each round is linked to `HoldEnded`, and the
   connection is closed in a `finally` when the host stops. The lease is registered before the feed: the host stops in reverse order.
 - `IClientEventInterest` knows the subscribers of its node only, so a reader that publishes for all nodes must not ask it.
 - `AppendManyAsync` over many keys holds back other appends to the journal until its transaction ends, so it gets a transaction

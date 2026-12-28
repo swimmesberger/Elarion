@@ -215,16 +215,15 @@ public sealed class MarketFeed(
                     continue;
                 }
 
-                // Well below the lease's safety margin of 5 s: a database that hangs must not keep the connection past the role.
-                using var round = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-                round.CancelAfter(TimeSpan.FromSeconds(2));
+                // Fires 5 s before another node can have the role: a database that hangs must not keep the connection past it.
+                using var round = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, lease.HoldEnded);
                 try {
                     var entries = vendor.Pending();          // connects if need be; an entry per symbol that has new ticks
                     await SaveAsync(entries, round.Token);
                     vendor.Done(entries);                    // what was not saved is pending again next time
                 }
                 catch (Exception ex) when (!stoppingToken.IsCancellationRequested) {
-                    logger.LogError(ex, "The quotes could not be saved; the next round tries again.");
+                    logger.LogError(ex, "The quotes could not be saved.");      // the next round tries again, if the role is still here
                 }
             }
         }
@@ -263,7 +262,7 @@ What to know before you take it:
 - **Nobody reads while the role moves.** The other nodes try every 10 seconds, so after an ordinary stop, such as each deployment,
   it takes up to 10 seconds, and up to 40 when the reader dies, because its lease of 30 seconds has to end first. `RenewInterval`
   and `LeaseDuration` make it shorter. What the source said in between is in the journal only if the source can repeat it.
-- **Two readers for a moment.** A process that hangs for longer than its lease's safety margin and wakes up, or a node
+- **Two readers for a moment.** A process that stands still for longer than its lease's safety margin and goes on, or a node
   whose clock is wrong by more than the margin, has its connection beside its successor's. A source with one licence
   refuses one of the two, so be ready for a refusal and try again. It may also append once beside its successor. The
   numbers of the source sort it out: a page drops a tick whose number is not above its last one, and the `WHERE` above

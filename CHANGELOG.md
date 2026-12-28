@@ -9,6 +9,12 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **`IRoleLease.HoldEnded`: a worker learns that its role ended while it waits** (`Elarion.Abstractions`,
+  `Elarion.Coordination.PostgreSql`, spec 0157, ADR-0310). A `CancellationToken` of the current hold. It fires when `IsHeld` turns
+  false, by default 5 seconds before another node can take the role, also while the database does not answer; a renewal does not fire
+  it. Link it with the stopping token of each cycle, so a call that hangs does not keep the one connection to a vendor open past the
+  role. See [Gate every cycle](https://elarion.wimmesberger.dev/docs/capabilities/coordination#gate-every-cycle). An `IRoleLease` of your
+  own, such as a fake in a test, has to add the member.
 - **Client commands** (new package `Elarion.ClientCommands`, spec 0144, ADR-0293). Tell one client, such as a kiosk or an edge agent, to
   do something once, also when it is away now. `[ClientCommand("kiosk.update", Expires = "12h")]` on a record declares it, and
   `IClientCommands.SendAsync(principalId, command)` stores it in the caller's transaction. The client gets its commands one at a time in the
@@ -3188,7 +3194,7 @@ minor releases may include breaking changes.
   | Removed | Write |
   | --- | --- |
   | `ActorPlacementMode.SingleHome` for an actor that decides something once | a [durable object](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects), with its alarm for a deadline |
-  | `SingleHome` for the one connection to another system | a hosted service that asks a role lease (`IRoleLease.IsHeld`) in every cycle; what it shall do is a message or a job with `Role` |
+  | `SingleHome` for the one connection to another system | a hosted service that asks a role lease (`IRoleLease.IsHeld`) in every cycle and stops with `HoldEnded`; what it shall do is a message or a job with `Role` |
   | `SingleHome` for calls to another system one after the other per tenant or account | a [queue with that key](https://elarion.wimmesberger.dev/docs/capabilities/queues#one-at-a-time-per-key-and-order), in order |
   | `SingleHome` for one memory that people on every node change together, such as an auction | [one replica](https://elarion.wimmesberger.dev/docs/concepts/actors#one-memory-for-everybody) that the ingress sends these paths to |
   | `SingleHome` where a device or a browser finds its state | a row, and a [client call](https://elarion.wimmesberger.dev/docs/capabilities/connections#on-several-nodes) for what only the open connection can answer |

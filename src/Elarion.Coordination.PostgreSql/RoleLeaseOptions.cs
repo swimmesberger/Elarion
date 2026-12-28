@@ -22,8 +22,8 @@ public sealed class RoleLeaseOptions {
 
     /// <summary>
     /// How long before actual lease expiry <c>IRoleLease.IsHeld</c> turns <see langword="false"/>
-    /// locally, so this instance stops acting as the holder before another can legitimately take
-    /// over. Defaults to 5 seconds.
+    /// locally and <c>IRoleLease.HoldEnded</c> fires, so this instance stops acting as the holder before another can
+    /// legitimately take over: the time the holder's work has to stop. Defaults to 5 seconds.
     /// </summary>
     public TimeSpan HeldSafetyMargin { get; set; } = TimeSpan.FromSeconds(5);
 

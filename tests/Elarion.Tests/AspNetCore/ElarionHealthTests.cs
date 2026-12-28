@@ -243,6 +243,8 @@ public sealed class ElarionHealthTests {
 
         public bool IsHeld { get; set; }
 
+        public CancellationToken HoldEnded => new(!IsHeld);
+
         public string? CurrentHolder => null;
     }
 
