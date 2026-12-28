@@ -2012,7 +2012,7 @@ minor releases may include breaking changes.
   `Elarion.Journals`, spec 0157, ADR-0309) **[BREAKING]**. A delivery reaches one node, and each node has an actor of its own for a
   key, so the event changed the memory of whichever node ran it. `[ConsumeEvent]` in an `[Actor]` fails the build with `ELACT014`,
   `[ConsumeJournal]` is an attribute of classes only, and `[ActorKey]`, `JournalConsumerDescriptor.RoleOf`,
-  `EventSubscriptionDescriptor.ResolveDeliveryRole` and the diagnostics `ELACT008` to `ELACT010` are gone. **What to do:** move the
+  `EventSubscriptionDescriptor.ResolveDeliveryRole` with `EventDeliveryRoleResolver` and the diagnostics `ELACT008` to `ELACT010` are gone. **What to do:** move the
   method into a handler with `[ConsumeEvent]` or `[ConsumeJournal]` that writes a row or calls a
   [durable object](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects); a `[ConsumeJournal]` handler keeps the name
   and goes on at its position. Work for the one node that owns something live is a message or a job the handler sends with
@@ -2072,7 +2072,7 @@ minor releases may include breaking changes.
   - **Each consumer fails, waits and is retried alone.** An error that a retry cannot heal fails the delivery at once, where
     the outbox tried every error ten times.
   - **A consumer in the handler form takes effect once** in its own transaction and needs no idempotency store. The method
-    form, `[NoTransaction]` and an actor's method run at least once.
+    form and `[NoTransaction]` run at least once.
   - **An event starts milliseconds after its commit** (5 to 6 ms in the median on one node) instead of at the next poll of
     the outbox (about 530 ms).
   - **An event without a consumer is kept too,** for seven days, so an event published while an old build runs reaches a
@@ -2205,7 +2205,7 @@ minor releases may include breaking changes.
   connection, an agent's tool call), the operation gates, `OperationInvoker`, `StreamOperationInvoker`,
   `ConnectionOperationInvoker`, the gRPC invokers, the generated HTTP routes, `ElarionHttpResults.ToStreamResult`, the
   session endpoint, the Web Push endpoints and the CalDAV and CardDAV sources resolve the way in, wherever they are
-  called from; the delivery of an event, an actor's turn and relay, a job's run and the framework's own runs (timers,
+  called from; the delivery of an event, an actor's turn, a job's run and the framework's own runs (timers,
   buffers, observers, contributors, seeds, migrations, a streamed file's writer) send the handler and mark nothing.
   `OperationRoute.ServiceType` names the way in a route resolves, and `HandlerMetadata.Pipeline` lists the stages of
   the way in. Four values that travelled on the execution flow are fields of scoped services (ADR-0247); a scope serves
@@ -3177,11 +3177,11 @@ minor releases may include breaking changes.
   | `ActorPlacementMode.SingleHome` for an actor that decides something once | a [durable object](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects), with its alarm for a deadline |
   | `SingleHome` for the one connection to another system | a hosted service that asks a role lease (`IRoleLease.IsHeld`) in every cycle; what it shall do is a message or a job with `Role` |
   | `SingleHome` for live values | [live values on every node](https://elarion.wimmesberger.dev/docs/capabilities/events/streams#live-values-on-every-node) |
-  | `ActorPlacementMode.VirtualShards`, `ActorVirtualShard`, `IActorPlacementResolver`, `AddElarionPostgreSqlActorSharding` with `PostgreSqlActorShardingOptions`, `ELACT013` | work per key in a [queue](https://elarion.wimmesberger.dev/docs/capabilities/queues) or a journal, which spreads over the nodes by itself; for live memory larger than one node, Orleans, Akka.NET or Proto.Actor |
+  | `ActorPlacementMode.VirtualShards`, `ActorVirtualShard`, `IActorPlacementResolver` with `ActorPlacementResolution`, `AddElarionPostgreSqlActorSharding` with `PostgreSqlActorShardingOptions`, `ELACT013` | work per key in a [queue](https://elarion.wimmesberger.dev/docs/capabilities/queues) or a journal, which spreads over the nodes by itself; for live memory larger than one node, Orleans, Akka.NET or Proto.Actor |
   | `IActorHomeLease`, `AddElarionActorHome`, `AddElarionPostgreSqlActorHome` | `AddElarionPostgreSqlRoleLease` with a role of your own |
   | `ActorNotHomedException` | nothing: a call never fails because of the node it is made on |
   | `IActorState<TState>`, `AddElarionPostgreSqlActorSnapshots`, `IActorSnapshotStore` with `ActorSnapshot`, `ActorSnapshotKey`, `ActorSnapshotConcurrencyException` and `ActorStateFactory` | state that must not be lost: a durable object or a row in a handler; a warm start: a row the actor [loads in `OnActivateAsync`](https://elarion.wimmesberger.dev/docs/concepts/actors/runtime#begin-warm-from-a-row) |
-  | `IActorStateReader` | a query of that table, or a `[ReadsOnly]` method of the durable object |
+  | `IActorStateReader`, `ActorStateReader` | a query of that table, or a `[ReadsOnly]` method of the durable object |
   | the metric `actor.snapshot.conflicts` | nothing: there are no snapshots to conflict |
 
   Gone with them, from 0.5: `[GenerateElarionActorSnapshots]`, `UseElarionActorSnapshots()`, `ActorSnapshotEntity` and `ELASN001`.

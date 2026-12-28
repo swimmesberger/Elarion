@@ -4,7 +4,6 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.AmbientTenant;
 using Elarion.Queues;
 using Elarion.Sql;
-using Elarion.WorkerStores;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;

@@ -180,7 +180,8 @@ Also `GLOSSARY.md` ("Actor" says one process; "Placement" goes; "Ordered stream"
 All five slices are built. `OneReaderFeedTests` kills the holder while pages follow the journal, with three hosts in one test process.
 
 - The same with three processes on three machines, and with real network latency.
-- The times of the spike on an idle machine.
+- SC-002, the 500 ms, holds in the spike and has no test: a limit on time fails on a loaded machine. The spike did not run on an idle
+  one.
 - An ingress that asks the endpoint of a role. The endpoint has a test, the configuration of an ingress has none.
 - A rolling update across version 2 of `Elarion.Coordination` with a node of the former version running.
 - The branches in flight as they are when this one is merged. `feat/client-commands` is in; the designs of the contracts between releases

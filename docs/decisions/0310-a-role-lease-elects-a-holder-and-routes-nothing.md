@@ -7,7 +7,7 @@ status: stable
 ---
 # ADR-0310: A role lease elects a holder and routes nothing
 
-- Status: Accepted (2026-12-28; not built yet, see the plan of spec 0157)
+- Status: Accepted (2026-12-28)
 - Date: 2026-12-28
 - Supersedes: [ADR-0050](0050-role-holder-proxy.md) (the proxy and the holder's address) and
   [ADR-0062](0062-role-affine-routing-and-outbox-delivery.md) (partitions, roles of deliveries, the partition proxy)

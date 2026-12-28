@@ -7,7 +7,7 @@ status: stable
 ---
 # ADR-0309: An actor is live memory of one process
 
-- Status: Accepted (2026-12-28; not built yet, see the plan of spec 0157)
+- Status: Accepted (2026-12-28)
 - Date: 2026-12-28
 - Supersedes: [ADR-0046](0046-actor-event-consumers.md) (events into actors),
   [ADR-0047](0047-actor-state-snapshotting.md) (snapshots), [ADR-0048](0048-single-homed-actors.md) (the home) and

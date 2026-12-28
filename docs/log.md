@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **Update**: [ADR-0309](decisions/0309-an-actor-is-live-memory-of-one-process.md) and [ADR-0310](decisions/0310-a-role-lease-elects-a-holder-and-routes-nothing.md) are built, so their status loses "not built yet", and the [plan of spec 0157](../specs/0157-actors-in-one-process.plan.md) says what is still not verified
 * **Update**: [spec 0109](../specs/0109-websockets-through-the-role-holder-proxy.md) is deprecated, because the proxy to the holder of a role is gone; [Coordination & role leases](capabilities/coordination.mdx) shows work for the holder and an endpoint for the ingress instead ([spec 0157](../specs/0157-actors-in-one-process.md), slice 5)
 * **Update**: an actor lives in one process and keeps nothing, so its guide has two pages, [Actors](concepts/actors/index.mdx) and [Actor runtime and facades](concepts/actors/runtime.mdx), and placement and snapshots are gone from the published pages, the glossary, [architecture](architecture.md) and [consolidation](consolidation.md) ([spec 0157](../specs/0157-actors-in-one-process.md), slice 4)
 * **Update**: [spec 0125](../specs/0125-actors-in-order.md) is deprecated and the requirements on delivery roles in [spec 0104](../specs/0104-events-roles-and-order-in-the-job-store.md) and [spec 0127](../specs/0127-integration-events-on-the-journal.md) are gone, because an actor consumes no event any more (the third slice of [spec 0157](../specs/0157-actors-in-one-process.md))

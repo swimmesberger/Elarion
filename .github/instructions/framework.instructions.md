@@ -131,7 +131,7 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   only for lightweight side effects that do not require it.
 - Durable integration delivery is the job store's: one job per consumer, written in the publisher's transaction
   (ADR-0232). A handler-form consumer's job ends in the consumer's own transaction, so its database work takes effect
-  once and no inbox runs; `[NoTransaction]`, method-form and actor consumers run at least once. The inbox and
+  once and no inbox runs; `[NoTransaction]` and method-form consumers run at least once. The inbox and
   `[AllowDuplicates]` matter only on another bus (in-memory, a broker). External side effects still need explicit
   idempotency reasoning, around the job's id or the message id. A delivery is stored under its consumer's name:
   renaming a consumer without `Name` or `Aliases` strands the deliveries that wait.
