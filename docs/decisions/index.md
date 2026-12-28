@@ -20,11 +20,11 @@
 * [ADR-0017](0017-dependency-light-core.md) - Elarion core is dependency-light; provider defaults are opt-in packages
 * [ADR-0018](0018-generated-infrastructure-is-framework-named.md) - Generated infrastructure is framework-named, not user-declared
 * [ADR-0019](0019-variant-service-injection.md) - Variant service injection (transparent, via an opt-in async-resolving handler proxy)
-* [ADR-0020](0020-postgres-unlogged-l2-cache.md) - PostgreSQL `UNLOGGED` table is the recommended L2 distributed cache
+* [ADR-0020](0020-postgres-unlogged-l2-cache.md) - PostgreSQL `UNLOGGED` table is the recommended L2 distributed cache (superseded by ADR-0301)
 * [ADR-0021](0021-idempotency.md) - Idempotency (`[Idempotent]` over a single-transaction, unique-constrained key store)
 * [ADR-0022](0022-inbox-idempotent-event-consumers.md) - Inbox pattern for integration-event consumers (idempotent consumers)
 * [ADR-0023](0023-canonical-json-serialization.md) - Canonical JSON serialization configuration
-* [ADR-0024](0024-postgres-listen-notify-settings-changes.md) - Cross-instance settings change notification over PostgreSQL LISTEN/NOTIFY
+* [ADR-0024](0024-postgres-listen-notify-settings-changes.md) - Cross-instance settings change notification over PostgreSQL LISTEN/NOTIFY (superseded by ADR-0300)
 * [ADR-0025](0025-distributed-scheduler-coordination.md) - Cross-instance scheduler coordination (per-occurrence claims over EF Core/PostgreSQL) (superseded by ADR-0221)
 * [ADR-0026](0026-openapi-http-transport.md) - OpenAPI for the HTTP transport
 * [ADR-0027](0027-declarative-request-validation.md) - Declarative request validation
@@ -283,3 +283,5 @@
 * [ADR-0292](0292-a-sql-resource-rule-is-also-read-for-a-principal.md) - A SQL resource rule is also read for a principal: a `[ResourceFilter<T>]` over a `[SqlRecord]` gives `AllowsPrincipal`, a predicate over a row and a candidate's id that a statement splices to list who may access the row, over `ISqlPrincipalDirectory`; a filter with a tenant claim or members in `Allow` or `Require` has no such method
 * [ADR-0293](0293-client-commands-are-a-block-and-devices-keep-what-speaks-of-a-device.md) - Client commands are a block, and devices keep what speaks of a device: the record of a command, its order, expiries and end move into `Elarion.ClientCommands` for any principal in a tenant; devices use it and keep their checks, link, event, queue and page; the block delivers nothing by itself
 * [ADR-0294](0294-the-innermost-tenant-scope-wins.md) - The innermost tenant scope wins: `Scope(id)` inside `SystemScope()` is work of that one tenant until it is left, for reads, writes, events, messages and cached results; a handle ends its own scope only, whatever the order
+* [ADR-0300](0300-the-nodes-of-a-host-share-one-channel.md) - The nodes of a host tell each other what changed over one channel: a hint is a short text over one listening connection per node, heard in commit order; what a poll would find goes after the commit, what nothing else finds goes with it; a node knows when it may have missed one and can catch up; a host is one node, whose hints stay in the process, until one setting says that it is several; the listeners of settings and client events go
+* [ADR-0301](0301-cached-results-leave-every-node-with-the-commit.md) - Cached results live in each node's memory and leave every node with the commit: Elarion's own cache instead of HybridCache and without a second level, an eviction that also ends running computations, no answers from memory while a node does not hear, and `Cache-Control: no-cache` for a request that must not be old

@@ -14,6 +14,7 @@ status: stable
   [ADR-0244](0244-the-events-client-reads-its-stream-with-fetch.md) (a stream ends when its credential expires),
   [ADR-0269](0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md) (the guard of devices),
   [spec 0141](../../specs/0141-open-connections-end-with-the-sign-in.md)
+- Amended by: [ADR-0300](0300-the-nodes-of-a-host-share-one-channel.md) (the notice is a hint of the core, `ISignInRelay` goes)
 
 ## Context
 

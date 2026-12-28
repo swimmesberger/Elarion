@@ -343,8 +343,8 @@ two are not mixed.
 _Avoid_: mode, flavor, profile
 
 **Scale tier**:
-The size Elarion's shipped defaults are built for: one to ten nodes, vertical first, on the one PostgreSQL the
-application already runs. Beyond it a seam is replaced; a default does not grow.
+The size Elarion is built for: one to ten nodes, vertical first, on the one PostgreSQL the application already runs. One
+node is the default, and what only several need is opt-in. Beyond it a seam is replaced; a default does not grow.
 _Avoid_: small scale, enterprise scale, supported scale
 
 ### Source generation
@@ -756,7 +756,8 @@ _Avoid_: idempotency key (which belongs to a command), deduplication id
 **Hint**:
 A message without a guarantee that one node sends the others through the database (`ISqlHints`; `NOTIFY` on PostgreSQL),
 so they look now and not at their next poll. It carries a name and no data, and one that is lost costs a polling
-interval and nothing else (ADR-0225).
+interval and nothing else (ADR-0225). Decided in ADR-0300 and not built yet: a short text that says what changed, sent after the commit
+when a poll would find the change and with the commit when nothing else would; a node knows when it may have missed one. It leaves the process only on a host that is set up for several nodes.
 _Avoid_: signal (a workflow's), notification, event, message
 
 **Durable object**:

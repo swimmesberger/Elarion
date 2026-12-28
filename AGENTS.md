@@ -107,12 +107,15 @@ Other commands:
 - Never commit secrets. `.env` files are ignored; do not paste their contents into prompts.
 - Do not use harness memory; it is off in the committed settings. See [Repository memory](#repository-memory).
 
-**Scale positioning.** Elarion targets small-to-mid apps: roughly **1–10 nodes, vertical-first, on the
-one PostgreSQL the application already runs**. Shipped defaults must work at that tier, but need not scale
-past it. If a concern appears only beyond that tier, replace the relevant seam with a dedicated job engine,
-broker, cache, or actor system; do not grow a default's complexity or configuration surface. Test every new
-default with: “does it cover ten nodes on one Postgres?” (ADR-0025). PostgreSQL extensions are composition,
-not scale-out (ADR-0056): document extension recipes, but keep packages usable without extensions.
+**Scale positioning.** Elarion targets small-to-mid apps: roughly **1–10 nodes, vertical-first, on the one PostgreSQL
+the application already runs**. A default is built for the host of one node, and what only other nodes need (a
+connection, a statement, a lock, a wait) is opt-in, with the one setting that says a host has several (ADR-0300, not
+built yet). What protects stored data (claims, leases, version checks) is always on: a deployment that overlaps runs
+two nodes for a moment. Shipped features must work at that tier, but need not scale past it. If a concern appears only
+beyond that tier, replace the relevant seam with a dedicated job engine, broker, cache, or actor system; do not grow a
+default's complexity or configuration surface. Test every new feature with: “what does one node pay for the others?”
+and “does it cover ten nodes on one Postgres, once the setting is on?” (ADR-0025). PostgreSQL extensions are
+composition, not scale-out (ADR-0056): document extension recipes, but keep packages usable without extensions.
 
 **PostgreSQL first.** Design for PostgreSQL and use what it offers; never build for the lowest common denominator.
 SQLite is a second-class database: it must not shape, weaken or delay a feature, nor add a setting, an abstraction or a
