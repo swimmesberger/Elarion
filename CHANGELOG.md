@@ -133,12 +133,6 @@ minor releases may include breaking changes.
   dropped by partition on PostgreSQL. Settings are in `Elarion:Journals`; `host.Journals` lists entries and runs consumers
   in tests; the build reports `ELJRN001` to `ELJRN005`. On PostgreSQL and SQLite, with and without EF Core, with a store
   per tenant and with Native AOT. See [Journals](https://elarion.wimmesberger.dev/docs/capabilities/journals).
-- **Actors get their events in order** (`Elarion.Actors`, `Elarion.Generators`, `Elarion.Journals`, spec 0125, ADR-0046).
-  `[ConsumeJournal("name")]` on a public method of an `[Actor]` that takes an entry sends the entries of a key to the actor
-  of that key, one after another in the order of their commits, on the node that holds the actor's home or shard. A package
-  names the role of an entry with `JournalConsumerDescriptor.RoleOf`. **An error that an actor's `[ConsumeEvent]` method returns
-  as a `Result` is now the answer for the event**, which is then tried again or dead; before, it was dropped. See
-  [Events in order](https://elarion.wimmesberger.dev/docs/concepts/actors/integrations#events-in-order).
 - **Streams from a journal** (`Elarion.Abstractions`, `Elarion.Journals`, `Elarion.AspNetCore`, spec 0124, ADR-0052).
   `IJournalReader<T>.ReadAsync` answers the entries of a journal, or of one key of it, after a position and goes on with what is
   appended. A stream handler returns them as `JournalItem<T>`, and `ElarionHttpResults.ToJournalStreamResult` serves them as
@@ -1527,12 +1521,6 @@ minor releases may include breaking changes.
   which is the request's on a host with one database, keeps its `NOTIFY` inside the transaction. The store's change
   notifier is now scoped. See
   [Settings changes across nodes](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#settings-changes-across-nodes).
-- **Actor snapshots under a store per tenant** (`Elarion.Actors.PostgreSql`, ADR-0166, spec 0037). The
-  `Elarion.Actors` stream belongs to the catalog's set of steps and the snapshot store opens its sessions on the
-  catalog, so an actor with `IActorState` activates and writes its state under a store per tenant; before, it failed
-  with `TenantStoreUnavailableException` (`NoTenant`). An actor has no tenant, so its snapshot is the application's; a
-  tenant's export and erasure do not include it. On a host with one database nothing moves. See
-  [Snapshots under a store per tenant](https://elarion.wimmesberger.dev/docs/concepts/actors/state-and-placement#snapshots-under-a-store-per-tenant).
 - **Declared errors as the cases of the result** (`Elarion.Abstractions`, `Elarion`, ADR-0170, spec 0038). A handler
   names its own errors in its return type: `Result<T, TError1>` up to `Result<T, TError1, …, TError6>` is a C# union of
   the value, each declared error and `AppError`, and each declared error is a type marked
@@ -1653,7 +1641,7 @@ minor releases may include breaking changes.
   `e.UseSqliteTenantStores(catalogConnectionString, directory)` name the tenant catalog as the host's database, so a
   host with a store per tenant composes with `AddElarion` instead of being refused as naming no database.
   `ElarionDatabase.IsTenantCatalog` tells a package default that the database is the catalog. The package defaults put
-  the outbox, idempotency keys and the audit trail on the tenant's store, and actor snapshots in the catalog; the handler cache's
+  the outbox, idempotency keys and the audit trail on the tenant's store; the handler cache's
   PostgreSQL second level is not registered under a store per tenant, so no tenant's cached results land in the
   catalog. A `null` connection string still builds the host for the schema export; the start refuses a missing
   catalog connection string, a missing SQLite directory and a missing migration plan (`AddElarionMigrations`). See
@@ -2016,7 +2004,7 @@ minor releases may include breaking changes.
 - **Generated JSON metadata for a module's contract types** (ADR-0149, spec 0022). The module defaults generator
   writes `{ModuleClass}ElarionJsonMetadata`, a public `JsonSerializerContext` in the module's namespace, holding the
   `JsonTypeInfo` metadata of the types the framework serializes for the module (handler and stream handler contracts,
-  `IIntegrationEvent` and `IClientEvent` types, actor state, `[SqlJson]` properties) and every type they reach,
+  `IIntegrationEvent` and `IClientEvent` types, `[SqlJson]` properties) and every type they reach,
   through the same `JsonMetadataServices` calls System.Text.Json's generator writes: no reflection, NativeAOT-safe.
   The module's registration contributes it after the module's contexts. Records and classes over primitives, enums,
   collections and nested records, with the common System.Text.Json attributes, need no hand-written context any
@@ -2036,7 +2024,7 @@ minor releases may include breaking changes.
   `EnqueueOptions.Role`. **Before you deploy it,** let the nodes of the former version handle what they have, because no node takes a
   delivery that is bound to a role of actors any more. This has to answer 0, in each tenant's store too:
   `SELECT count(*) FROM elarion_queue_messages WHERE role IS NOT NULL AND (queue = 'events' OR queue LIKE 'journal:%')`. See
-  [Events and actors](https://elarion.wimmesberger.dev/docs/concepts/actors/integrations#events).
+  [Events and actors](https://elarion.wimmesberger.dev/docs/concepts/actors/runtime#events).
 - **A position in a `StreamHub` names its hub** (`Elarion`, `Elarion.AspNetCore`, spec 0157, ADR-0309) **[BREAKING]**. Every hub
   counts from 1, so a browser that reconnected at another node or after a restart asked for what follows number 5000 and got no
   greeting and no sign that the stream was another one. The position is a `StreamPosition` now, the hub and the number, and a hub
@@ -2910,7 +2898,7 @@ minor releases may include breaking changes.
   referenced Elarion assembly, and calls the default of every package the host references: a package that registers
   something publishes an `IElarionPackageDefaults`, so referencing `Elarion.Validation`, `Elarion.Caching`
   (`.PostgreSql`), `Elarion.Resilience`, `Elarion.Messaging.Outbox`, `Elarion.Idempotency.PostgreSql`,
-  `Elarion.Auditing.PostgreSql`, `Elarion.Actors.PostgreSql`, `Elarion.AspNetCore`, `Elarion.AspNetCore.Mcp` or
+  `Elarion.Auditing.PostgreSql`, `Elarion.AspNetCore`, `Elarion.AspNetCore.Mcp` or
   `Elarion.AspNetCore.OpenApi` is the registration, where it matters only when a composed module uses the capability
   or the host names PostgreSQL. The host names its database (`UsePostgreSql`, `UseSqlite`, or `UseInMemory()` for the
   in-memory stand-ins, which nothing registers as a side effect any more) and, where it wants, the claims of the
@@ -2950,7 +2938,7 @@ minor releases may include breaking changes.
   runs its portable records on SQLite too.
 - **BREAKING: `ELRPC016` checks every type the framework serializes for a module, and only what the generated
   metadata does not describe** (ADR-0149, spec 0022). Besides a handler's request and response it now checks a
-  stream handler's request and item, the module's events, its actors' state and its `[SqlJson]` properties, and it
+  stream handler's request and item, the module's events and its `[SqlJson]` properties, and it
   no longer asks for a context line for a type the generated metadata describes. Its message says why the generator
   refused the type.
 - **BREAKING: a module's JSON contexts are found by namespace, and every handler contract type must be in one**
@@ -2983,18 +2971,8 @@ minor releases may include breaking changes.
   `Elarion.Coordination` (`elarion_coordination_schema_history`), whose first step creates it only where it is
   missing and refuses a database other than PostgreSQL. Removed, without an alias: the bundled generator
   `Elarion.Coordination.PostgreSql.Generators`, `[GenerateElarionRoleLeases]`, `UseElarionRoleLeases()`,
-  `RoleLeaseEntity` and `ELROLE001`; `PostgreSqlRoleLease` is internal. `AddElarionPostgreSqlRoleLease`,
-  `AddElarionPostgreSqlRolePartition`, `AddElarionPostgreSqlActorHome` and `AddElarionPostgreSqlActorSharding` lose
-  their `<TDbContext>` type argument.
-- **BREAKING: the actor snapshots are written once against the SQL session** (`Elarion.Actors.PostgreSql`, ADR-0145,
-  spec 0018). The snapshot store reads, creates, replaces and clears on a session of its own instead of the
-  application's `DbContext`, with the same version-guarded statements and lineage-unique versions, so an EF-free host
-  persists actor state too, and `elarion_actor_snapshots` comes from the migration stream `Elarion.Actors`
-  (`elarion_actor_schema_history`), whose first step creates it only where it is missing and refuses a database other
-  than PostgreSQL. Removed, without an alias: the bundled generator `Elarion.Actors.PostgreSql.Generators`,
-  `[GenerateElarionActorSnapshots]`, `UseElarionActorSnapshots()`, `ActorSnapshotEntity` and `ELASN001`;
-  `PostgreSqlActorSnapshotStore` is internal. `AddElarionPostgreSqlActorSnapshots` loses its `<TDbContext>` type
-  argument, and the package no longer depends on EF Core.
+  `RoleLeaseEntity` and `ELROLE001`; `PostgreSqlRoleLease` is internal. `AddElarionPostgreSqlRoleLease`
+  and `AddElarionPostgreSqlRolePartition` lose their `<TDbContext>` type argument.
 - **BREAKING: the app-password store is written once against the SQL session; `Elarion.AppPasswords.EntityFrameworkCore`
   is gone** (ADR-0145, spec 0018). Removed, without an alias: the package and its bundled generator
   `Elarion.AppPasswords.EntityFrameworkCore.Generators`, `[GenerateElarionAppPasswords]`, `UseElarionAppPasswords()`,
@@ -3194,6 +3172,40 @@ minor releases may include breaking changes.
   [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
 
 ### Removed
+- **BREAKING: the placement and the snapshots of actors, and the package `Elarion.Actors.PostgreSql`** (`Elarion.Actors`,
+  `Elarion.Generators`, spec 0157, ADR-0309). An actor is live memory of one process: `Get` answers the one of the process that asks,
+  it keeps nothing, and it needs no database. The home, the shards and the snapshots did what a durable object, a role lease and a
+  table do better, on any node. `Actor(Placement = …)` has nothing in its place: delete it. Write instead:
+
+  | Removed | Write |
+  | --- | --- |
+  | `ActorPlacementMode.SingleHome` for an actor that decides something once | a [durable object](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects), with its alarm for a deadline |
+  | `SingleHome` for the one connection to another system | a hosted service that asks a role lease (`IRoleLease.IsHeld`) in every cycle; what it shall do is a message or a job with `Role` |
+  | `SingleHome` for live values | [live values on every node](https://elarion.wimmesberger.dev/docs/capabilities/events/streams#live-values-on-every-node) |
+  | `ActorPlacementMode.VirtualShards`, `ActorVirtualShard`, `IActorPlacementResolver`, `AddElarionPostgreSqlActorSharding` with `PostgreSqlActorShardingOptions`, `ELACT013` | work per key in a [queue](https://elarion.wimmesberger.dev/docs/capabilities/queues) or a journal, which spreads over the nodes by itself; for live memory larger than one node, Orleans, Akka.NET or Proto.Actor |
+  | `IActorHomeLease`, `AddElarionActorHome`, `AddElarionPostgreSqlActorHome` | `AddElarionPostgreSqlRoleLease` with a role of your own |
+  | `ActorNotHomedException` | nothing: a call never fails because of the node it is made on |
+  | `IActorState<TState>`, `AddElarionPostgreSqlActorSnapshots`, `IActorSnapshotStore` with `ActorSnapshot`, `ActorSnapshotKey`, `ActorSnapshotConcurrencyException` and `ActorStateFactory` | state that must not be lost: a durable object or a row in a handler; a warm start: a row the actor [loads in `OnActivateAsync`](https://elarion.wimmesberger.dev/docs/concepts/actors/runtime#begin-warm-from-a-row) |
+  | `IActorStateReader` | a query of that table, or a `[ReadsOnly]` method of the durable object |
+  | the metric `actor.snapshot.conflicts` | nothing: there are no snapshots to conflict |
+
+  Gone with them, from 0.5: `[GenerateElarionActorSnapshots]`, `UseElarionActorSnapshots()`, `ActorSnapshotEntity` and `ELASN001`.
+
+  **What to do with the snapshots you have:** create a table of your own in a migration and copy them, once per actor. A `state` you
+  map with `[SqlJson]` reads what the snapshot held. Under a store per tenant the snapshots are in the catalog.
+
+  ```sql
+  INSERT INTO escalations (order_id, state)
+  SELECT actor_key::uuid, state FROM elarion_actor_snapshots WHERE actor_name = 'OrderEscalation';
+  ```
+
+  An older version that still runs goes on writing the old table, so stop it first. When none runs any more, drop the two tables;
+  until then they are in nobody's way, and a migration run ignores the history of a package that is gone:
+
+  ```sql
+  DROP TABLE IF EXISTS elarion_actor_snapshots;
+  DROP TABLE IF EXISTS elarion_actor_schema_history;
+  ```
 - **BREAKING: leased work rows** (`Elarion.EntityFrameworkCore.LeasedWork`, ADR-0275). A queue of `Elarion.Queues` claims,
   leases, retries and gives up, on every database and without EF Core. Write instead:
   - The table's row to work on: a `[Queue("…")]` record with its id, sent in the transaction that stores the row; the worker's
@@ -4536,7 +4548,7 @@ minor releases may include breaking changes.
   caller's own next call, from memory that held the failed write: they read state that was never committed, and a
   store that reported a conflict without moving its version let the next write commit it. Those calls now run on the
   fresh activation, which reloads the snapshot. See
-  [Conflict recovery](https://elarion.wimmesberger.dev/docs/concepts/actors/state-and-placement#conflict-recovery).
+  [Conflict recovery](https://github.com/swimmesberger/Elarion/blob/v0.4.3/docs/concepts/actors/state-and-placement.mdx#conflict-recovery).
 - **Schemas of uploaded files and file lists.** The OpenAPI document described an `UploadedFile` member as an opaque
   schema; it is now a string marked `x-elarion-upload: true`, as in `rpc-schema.json`. A list of `ElarionFile` exported
   to `rpc-schema.json` without `items`; it now carries the file envelope, so the generated client converts each item. A

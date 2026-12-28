@@ -9,7 +9,7 @@ and are intentionally absent from this list.
 
 Referencing a package is how a host uses it. A package that registers something publishes a default the host's
 `builder.AddElarion(…)` calls: the validator, the handler cache, the resilience runtime, the job store, the PostgreSQL
-idempotency store, audit trail and actor snapshots, the ASP.NET JSON options and the operation wire, MCP and OpenAPI are
+idempotency store and audit trail, the ASP.NET JSON options and the operation wire, MCP and OpenAPI are
 registered because the package is referenced and, where it matters, because a composed module uses it or the host
 names PostgreSQL. A module that uses a capability whose package is missing refuses the host at start; see
 [Hosting](/docs/capabilities/hosting#what-the-host-refuses-to-start-without).
@@ -114,13 +114,12 @@ whose app is closed.
 
 ## Actors, connections, and devices
 
-Default to request/reply plus client events. Add these packages only when a live state machine,
+Default to request/reply plus client events. Add these packages only when live memory, a
 bidirectional connection, or device identity chain is actually the consistency boundary.
 
 | Package | Add it when |
 | --- | --- |
-| `Elarion.Actors` | A live in-memory resource, hot ephemeral state, or decide-once coordinator needs a keyed mailbox and generated typed facade. Placement is explicit through `ActorPlacementMode.Local`, `SingleHome`, or fixed `VirtualShards` (ADR-0061). |
-| `Elarion.Actors.PostgreSql` | Actor snapshots need PostgreSQL durability/query access, with or without EF Core (registered by `builder.AddElarion(…)` when the host names PostgreSQL, the store writes on a session of its own, and its table is the migration stream `Elarion.Actors`), single-homed actors need the `"actors"` role binding, or virtual-sharded actors need fixed `actors:partition-N` role leases via `AddElarionPostgreSqlActorSharding()`. |
+| `Elarion.Actors` | A live resource or hot values that may be lost need one object per key in the process, whose calls run one after the other, behind a generated typed facade. It needs no database (ADR-0309). |
 | `Elarion.Connections` | A bidirectional client/device link needs the node-local registry, protocol codec seam, client calls, and client-event bridge. |
 | `Elarion.Connections.AspNetCore` | A device/client gateway needs the WebSocket lifecycle adapter with app-owned authentication and codec. |
 | `Elarion.Connections.PostgreSql` | A [client call](/docs/capabilities/connections#on-several-nodes) must reach a client that is connected to another of roughly 1–10 nodes. A host that names PostgreSQL has it by referencing it, and `Elarion.Devices` brings it along. |
@@ -133,7 +132,7 @@ bidirectional connection, or device identity chain is actually the consistency b
 | `Elarion.Devices.Client` | A device runs .NET, or a simulator or a test plays one: it pairs, holds a link or polls, applies configurations, runs commands, answers calls and returns after a lost link, by the [device protocol](/docs/reference/device-protocol). It needs no host and no database, and works under Native AOT. |
 | `Elarion.Devices.Updates` | Devices get [new software](/docs/capabilities/device-updates): releases your build signs, and rollouts that go to a few devices first and stop by themselves. The module `DeviceUpdates` has the operations and carries [the page](/docs/capabilities/device-updates#the-page) for operators as its UI package. Needs `Elarion.Devices` on PostgreSQL. |
 
-Read the [actor decision guide](/docs/concepts/actors) before adding the actor packages.
+Read the [actor decision guide](/docs/concepts/actors) before you add `Elarion.Actors`.
 
 ## Testing
 

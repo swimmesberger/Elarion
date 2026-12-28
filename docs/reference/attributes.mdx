@@ -714,9 +714,8 @@ The class can also implement `IConfiguredBy<TSource>`: its devices then have a [
 | `MailboxFullMode` | `ActorMailboxFullMode` (init) | `Wait` | Full-mailbox behaviour: `Wait` (async backpressure) or `Fail` (`ActorMailboxFullException`). No drop modes — facade calls are request/reply. |
 | `IdleTimeoutSeconds` | `double` (init) | `0` (5 min) | Inactivity window before passivation; `-1` disables passivation. |
 | `CallTimeoutSeconds` | `double` (init) | `0` (30 s) | End-to-end facade call timeout (queue wait + execution) failing with `TimeoutException` — the deadlock backstop for actor→actor call cycles; `-1` disables it. |
-| `Placement` | `ActorPlacementMode` (init) | `Local` | `SingleHome` runs only on the actor-home holder; `VirtualShards` assigns a keyed actor to a fixed virtual-shard role lease. Register the corresponding PostgreSQL placement recipe; calls elsewhere fail with `ActorNotHomedException` and are never forwarded. |
 
-**`ActorPlacementMode`:** `Local` (default), `SingleHome`, `VirtualShards`. **`ActorMailboxFullMode`:** `Wait` (default), `Fail`.
+**`ActorMailboxFullMode`:** `Wait` (default), `Fail`.
 
 ### `[Reentrant]`
 

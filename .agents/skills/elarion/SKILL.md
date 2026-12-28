@@ -115,7 +115,7 @@ module that injects another module's contract depends on it; there is no `Depend
 by what they inject, and the host refuses to start when an enabled module depends on one that is switched off.
 
 **JSON metadata is generated per module.** Do not write a `JsonSerializerContext` for a module's contract types: the
-generators write the metadata of its handlers' requests and responses, stream items, events, actor state and
+generators write the metadata of its handlers' requests and responses, stream items, events, durable object states and
 `[SqlJson]` properties into `{ModuleClass}ElarionJsonMetadata`, and the module's registration contributes it. Records
 and classes over primitives, enums, collections and nested records are covered, closed generic ones such as
 `OffsetPage<Item>` included. Only a shape the generator does not describe (a struct, a field, extension data) needs a context under the module's namespace;
@@ -173,7 +173,7 @@ waits at its start up to a minute by itself (`elarion.WaitForDatabase(limit)`, `
 without its database).
 
 Do not add `AddElarionValidation`, `AddElarionHandlerCaching`, `AddElarionResilience`, `AddElarionJobs`, the
-PostgreSQL idempotency/auditing/actor-snapshot stores, operation-wire or MCP registrations: referencing the package is
+PostgreSQL idempotency/auditing stores, operation-wire or MCP registrations: referencing the package is
 the registration, and a composed module that uses a capability whose package is missing refuses the host at start
 with one line per gap (`The host cannot start:` …). The one choice MCP needs is which operations are tools:
 `UseMcp(mcp => mcp.Module("Clients").Except("clients.purge"))`, without which a host that references the MCP package
@@ -254,67 +254,51 @@ user-defined conversion from an interface type. See
 Handlers are stateless. **Default to the database for concurrency** — optimistic concurrency (version
 column), constraints, `[Idempotent]`/inbox, and jobs solve classical web-app races; most apps
 need zero actors, and an actor is never the fix for "two requests raced on a row". An actor is justified
-only when the unit of consistency is a **live in-memory thing**, in exactly three shapes: (1) it owns a
-stateful external resource that must be accessed single-flight/ordered (a TCP device session, a
-per-tenant API client, an OAuth token refresh); (2) hot, ephemeral, loss-tolerant state where DB
-round-trips are pure overhead (live telemetry/device data, presence, live progress, write-behind
-buffers — no snapshot needed); (3) a long-lived event-driven coordinator that must act exactly once
-(the snapshot + single-homing shape). Rule of thumb: if the solution sketches as a table with a version
-column, use the table. When one of those shapes fits, don't hand-roll a `Channel` + loop or a
+only when what it guards is **alive in memory**, and two uses remain: (1) it owns a live resource whose calls must run in
+order (a TCP session with a device, a per-tenant API client, an OAuth token refresh); (2) it holds hot values that may be
+lost, where a database round trip per value is pure overhead (live telemetry, presence, progress, write-behind buffers).
+State, rules and a deadline per key that must not be lost are a **durable object**; a decision after a series of events is a
+durable object the events' consumer calls. When one of the two uses fits, don't hand-roll a `Channel` + loop or a
 lock-guarded singleton — that's `Elarion.Actors`:
 
 ```csharp
 [Actor]                              // generated in every assembly that references Elarion
-public sealed class OrderFulfillmentActor(IActorContext<Guid> context, IEmailSender email) {
-    private FulfillmentState _state;                        // plain fields, never locked
+public sealed class DeviceSessionActor(IActorContext<Guid> context, IDeviceConnection connection) {
+    private DeviceReading? _last;                           // plain fields, never locked
 
-    public async Task<Result<Unit>> Ship(ShipmentInfo info, CancellationToken ct) { ... }
+    public async Task<Result<DeviceReply>> Send(DeviceCommand command, CancellationToken ct) { ... }
 }
 
 // callers — usually an operation, which stays the way in and the authorization gate (a turn is the application's code):
-var order = actors.Get<IOrderFulfillment>(orderId);         // IActorSystem; facade is generated
-var result = await order.Ship(info, ct);                    // mailbox-serialized, no locks
+var device = actors.Get<IDeviceSession>(deviceId);          // IActorSystem; facade is generated
+var reply = await device.Send(command, ct);                 // mailbox-serialized, no locks
 ```
 
+- **An actor lives in one process** (ADR-0309). `Get` answers the actor of the process that asks, on three nodes there are
+  three for a key, and no setting changes that. For the two uses that is right. A resource that allows one owner in the whole
+  application belongs to a worker that asks a role lease (`IRoleLease.IsHeld`) in every cycle; a command for that node is a
+  message or a job with `Role`. State every node reads is a table or a durable object. One actor per key for the callers of all
+  nodes, or more memory than one node has: Orleans, Akka.NET or Proto.Actor.
+- **An actor keeps nothing.** To begin warm, load a row of your own in `IActorLifecycle.OnActivateAsync` and upsert it as
+  often as you can afford to lose, each in a scope of its own (`IServiceScopeFactory`), or through one
+  `WriteBehindBuffer<T>` for many actors.
 - The `IActorContext<TKey>` constructor parameter makes the actor **keyed** (one activation per key,
   activated on first message, passivated after ~5 min idle — in-memory state drops). No context
   parameter → process singleton.
-- **Durable state**: declare an `IActorState<TState>` constructor parameter — the snapshot loads before
-  `OnActivateAsync`, `state.State` is the in-memory copy (`null` until assigned when no snapshot exists),
-  and only explicit `state.WriteStateAsync(ct)` persists (passivation never flushes; `ClearStateAsync`
-  deletes, `RecordExists` reports — the members mirror Orleans' `IPersistentState<T>`).
-  **Design `TState` as the query contract (mandatory)**: constants, derived flags, and pure transition
-  methods live ON the record (it's shared — the actor, `IActorStateReader` queries on other instances,
-  and SQL all deserialize the same type); actor methods only apply a transition, `WriteStateAsync`, then
-  side effects (after the write — the write is the commit point). Evolve the shape with
-  optional/defaulted properties on the record, never by migrating in `OnActivateAsync`.
-  **Write cadence decides query meaning**: write-through → the reader is DB-fresh (the only cadence where
-  it's a first-class query path); periodic checkpointing → the reader is bounded-stale (warm-restart
-  mechanism, never a "live" view). Real-time views of hot in-memory state are **push** — the actor
-  publishes client events from its home and the Postgres fan-out reaches every instance's browsers —
-  never `IActorStateReader` polling. On a concurrent
-  snapshot change the stale activation passivates and the turn transparently re-runs once on the
-  reloaded snapshot (so write turns as reapplyable mutations; side effects before the write are
-  at-least-once); only sustained conflicts surface as `ActorSnapshotConcurrencyException`. Backend: reference
-  `Elarion.Actors.PostgreSql` (the host's `builder.AddElarion(…)` registers the store when it names PostgreSQL) and
-  register `AddElarionMigrations()` (written on the SQL session, its table in the migration stream `Elarion.Actors`, with or
-  without EF Core); `TState`'s JSON metadata is generated with the module's, like every contract type. Manual load/flush via `IActorLifecycle.OnActivateAsync/OnDeactivateAsync`
-  remains the escape hatch for storage the seam doesn't fit.
 - The generated facade is `I{ClassName-minus-Actor}`; methods must return
   `Task`/`Task<T>`/`ValueTask`/`ValueTask<T>`/`IAsyncEnumerable<T>` (ELACT002 otherwise). Actors are
   module-scoped like handlers — outside a module they warn (ELACT003) and are not registered.
 - **An actor consumes no event** (ELACT014): a delivery reaches one node, and each node has an actor of its own for the key.
   Consume the event in a handler that writes a row or calls a durable object; work for the one node that owns something live is a
   message the handler sends with `EnqueueOptions { Role = "…" }`. See
-  <https://elarion.wimmesberger.dev/docs/concepts/actors/integrations#events>.
+  <https://elarion.wimmesberger.dev/docs/concepts/actors/runtime#events>.
 - **Ordered streams (ADR-0052)** — when a consumer needs *every element in order with completion/resume*
   (not latest-wins): the actor owns an `Elarion.Streams.StreamHub<T>` field, publishes inside turns, and
   exposes `IAsyncEnumerable<StreamItem<T>> Watch(StreamPosition? resumeAfter) => _hub.SubscribeSequenced(new() {
   ResumeAfter = resumeAfter })` — a facade stream (attach = mailbox turn, enumeration
   off-mailbox). No `CancellationToken` param on stream methods (ELACT012). A live
-  enumeration retains the activation against idle passivation (refCount lifetime); snapshot-conflict
-  and shutdown passivations ignore retention — so still complete the hub in `OnDeactivateAsync`
-  (re-activation = a new hub). A position names its hub: one of another node or from before a restart is answered as for a new
+  enumeration retains the activation against idle passivation (refCount lifetime); shutdown does not wait for
+  it — so still complete the hub in `OnDeactivateAsync` (re-activation = a new hub). A position names its hub: one of another node or from before a restart is answered as for a new
   reader. Serve it with `app.MapElarionStream<T>(route, (ctx, after) => …)` — SSE with `id:` = position,
   `Last-Event-ID`/`?after=` resume. Client events stay the default push tier;
   a hub ends at its process, so ask whether each node can read the source of the values. Yes: each node reads it and serves its
@@ -338,20 +322,7 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   `ConfigureAwait(false)` inside a reentrant actor. Interleaved turns share the activation's one scope, so its unit of
   work, after-commit work and durable-object call chain: a turn that needs its own creates a scope with
   `IServiceScopeFactory`.
-- **Single-node by design**: in-memory activations on N nodes are N independent states (with
-  `IActorState` they share one ETag-guarded snapshot row — safe, but optimistic). For one
-  authoritative activation app-wide, mark it `[Actor(Placement = ActorPlacementMode.SingleHome)]` and register the home
-  lease (`AddElarionPostgreSqlActorHome()` after `AddElarionMigrations()` — the home is the `"actors"` role of the
-  generic `IRoleLease` leader-election primitive in `Elarion.Coordination.PostgreSql`, written on the SQL session
-  with its table in the migration stream `Elarion.Coordination`, with or without EF Core): one instance is elected home, calls elsewhere fail with
-  `ActorNotHomedException` (for HTTP endpoints, SSE and WebSockets, bridge with the role-holder proxy —
-  `app.UseElarionRoleHolderProxy("actors", "/live-prefixes…")` before routing + `AddElarionInstanceAddress()`
-  on every instance; installs nothing without a lease, and the prefix list is the future ingress rule).
-  Keyed actors that need spread instead use `Placement = ActorPlacementMode.VirtualShards` +
-  `AddElarionPostgreSqlActorSharding()` (fixed `actors:partition-N` role leases, ADR-0061).
-  Reads from any instance use `IActorStateReader.ReadAsync<TState>(key)` (snapshot, no activation).
-  For true placement/forwarding move to Orleans/Akka.NET/Proto.Actor instead of bending this.
-  Stateless parallelism never belongs in actors — that's handlers + `Task.WhenAll`, each send in a scope of its own
+- Stateless parallelism never belongs in actors — that's handlers + `Task.WhenAll`, each send in a scope of its own
   (`IServiceScopeFactory`): a scope serves one flow at a time.
 
 ## Long-lived connections — device gateways and interactive clients
@@ -731,11 +702,11 @@ the Vite dev server and proxy the operations to the host.
   `UserManager.Users` is not supported: query the record. A handler that signs in answers a wrong password with a successful
   `Result`, because a failed one rolls the lockout count back.
 - **The framework's stores are written on the SQL session and are not in your model.** The idempotency
-  keys, the audit trail and the actor snapshots (registered by the composition entry when their package is
+  keys and the audit trail (registered by the composition entry when their package is
   referenced), the job store, the resource grants
   (`AddElarionPostgreSqlResourceGrants()`), settings (`AddElarionSqlSettings()`), Web Push (`AddElarionSqlWebPush(…)`),
   WebDAV (`AddElarionPostgreSqlWebDav()`), the PostgreSQL blob stores (`AddElarionPostgreSqlBlobLifecycle()`,
-  `AddElarionPostgreSqlStagedUploads()`), the role leases, the actor snapshots, app passwords and devices name
+  `AddElarionPostgreSqlStagedUploads()`), the role leases, app passwords and devices name
   no context, work with or without EF Core, and bring their tables as migration streams of their own (ADR-0145):
   register `AddElarionMigrations()` before them, and map nothing of theirs on the context. Settings and Web Push run on
   PostgreSQL or SQLite, the others on PostgreSQL. `[Audited]` entities add their changes to the audit record with

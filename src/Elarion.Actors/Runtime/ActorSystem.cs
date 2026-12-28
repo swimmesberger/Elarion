@@ -15,32 +15,9 @@ internal sealed class ActorSystem : IActorSystem {
         IEnumerable<ActorRegistration> registrations,
         IServiceScopeFactory scopeFactory,
         TimeProvider timeProvider,
-        ILoggerFactory loggerFactory,
-        IActorHomeLease? homeLease = null,
-        IActorPlacementResolver? placementResolver = null) {
-        var runtime = new ActorRuntime(
-            scopeFactory,
-            timeProvider,
-            loggerFactory,
-            new ActorCancellationPool(timeProvider),
-            homeLease,
-            placementResolver);
+        ILoggerFactory loggerFactory) {
+        var runtime = new ActorRuntime(scopeFactory, timeProvider, loggerFactory, new ActorCancellationPool(timeProvider));
         foreach (var registration in registrations) {
-            if (registration.Options.Placement == ActorPlacementMode.SingleHome && homeLease is null)
-                // Declared intent without enforcement (single-instance / local dev) is legal but
-                // worth one loud line: on a multi-instance deployment this is the misconfiguration.
-                loggerFactory.CreateLogger("Elarion.Actors." + registration.Name).LogWarning(
-                    "Actor {Actor} is configured for SingleHome placement but no IActorHomeLease is registered; "
-                    + "single-homing is not enforced on this instance.",
-                    registration.Name);
-
-            if (registration.Options.Placement == ActorPlacementMode.VirtualShards &&
-                placementResolver is null)
-                loggerFactory.CreateLogger("Elarion.Actors." + registration.Name).LogWarning(
-                    "Actor {Actor} is configured for virtual-shard placement but no "
-                    + "IActorPlacementResolver is registered; placement is not enforced on this instance.",
-                    registration.Name);
-
             var host = registration.CreateHost(runtime);
             if (!_hostsByFacade.TryAdd(host.FacadeType, host))
                 throw new InvalidOperationException(

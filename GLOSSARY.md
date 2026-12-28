@@ -386,7 +386,7 @@ _Avoid_: module resolver, JSON hook, `GetJsonTypeInfoResolver`
 
 **Generated JSON metadata**:
 `{ModuleClass}ElarionJsonMetadata`, the `JsonTypeInfo` metadata Elarion's generator writes for the types the
-framework serializes for a module (handler contracts, events, actor state, `[SqlJson]` properties) and every type
+framework serializes for a module (handler contracts, events, durable object states, `[SqlJson]` properties) and every type
 they reach. Contributed after the module's JSON contexts.
 _Avoid_: generated context (System.Text.Json's generator writes contexts), module serializer, reflection metadata
 
@@ -660,15 +660,11 @@ _Avoid_: event stream, feed, client event (a different guarantee)
 ### Actors and connections
 
 **Actor**:
-A mailbox-protected, in-memory state machine with a generated typed facade. It is justified only when the
-consistency unit is a live in-memory thing, never as a substitute for a table with a version column.
+A class with a key per instance whose calls run one after the other in the memory of one process, behind a generated typed
+facade. Each process has its own for a key, and it keeps nothing that outlives the process. It is justified only when what it
+guards is alive in memory (a live resource, or hot values that may be lost), never as a substitute for a table with a
+version column (ADR-0309).
 _Avoid_: grain, agent, worker, service
-
-**Placement**:
-Where an actor is activated: `Local` (on whichever node asks, the default, so several nodes may host one
-key), `SingleHome` (one leased node is authoritative) or `VirtualShards` (each keyed actor belongs to one of a
-fixed set of role-lease partitions).
-_Avoid_: single-homed flag, clustering, distribution mode
 
 **Job**:
 A command whose handler declares `[Job("name")]`, stored in the caller's unit of work and run later by a worker of any
@@ -1096,7 +1092,7 @@ _Avoid_: audit hash chain, tamper-proof log, audit block, checkpoint
 
 **Framework store**:
 A table-backed store a framework package ships (the idempotency keys, the jobs with the events they deliver, the audit
-trail, the role leases, the actor snapshots, app passwords, the Identity accounts, device identity, the resource grants,
+trail, the role leases, app passwords, the Identity accounts, device identity, the resource grants,
 settings, the key ring, Web Push, WebDAV, the PostgreSQL blob and staged-upload stores), written once against the SQL session so it works with or without EF Core,
 its tables a migration stream of its own and nothing of it in the application's `DbContext` (ADR-0145).
 _Avoid_: EF store, framework table, built-in repository

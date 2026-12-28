@@ -29,7 +29,6 @@
  ELACT005   | Elarion.Generators                 | Error    | Invalid actor constructor
  ELACT006   | Elarion.Generators                 | Warning  | ConfigureAwait(false) inside a [Reentrant] actor
  ELACT012   | Elarion.Generators                 | Error    | Invalid actor stream method
- ELACT013   | Elarion.Generators                 | Error    | Virtual-sharded actor must be keyed
  ELACT014   | Elarion.Generators                 | Error    | An actor cannot consume an event
  ELEVT001   | Elarion.Generators                 | Error    | Event consumer must be declared on a [Service] class
  ELEVT002   | Elarion.Generators                 | Error    | Invalid event consumer signature

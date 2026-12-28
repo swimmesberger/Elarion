@@ -33,9 +33,6 @@ public sealed class ActorOptions {
     /// </summary>
     public TimeSpan? CallTimeout { get; init; } = DefaultCallTimeout;
 
-    /// <summary>Placement mode for this actor; local process placement is the default.</summary>
-    public ActorPlacementMode Placement { get; init; }
-
     /// <summary>
     /// How long a replacement activation waits for the previous activation of the same key to
     /// finish deactivating (<c>OnDeactivateAsync</c> + DI-scope disposal) before proceeding

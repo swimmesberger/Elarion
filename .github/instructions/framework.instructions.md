@@ -147,18 +147,14 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   the module's responsibility.
 
 ### Actors, connections, and live updates
-- **Actor placement API.** Actor placement is `ActorPlacementMode.Local` (default), `SingleHome`, or
-  `VirtualShards` on `[Actor]`/`ActorOptions` (ADR-0061). Do not reintroduce the legacy `SingleHomed` boolean;
-  use `Placement = ActorPlacementMode.SingleHome`.
+- **An actor lives in one process and keeps nothing** (ADR-0309). `Get` answers the actor of the process that asks. Do not add
+  a home, a shard, a snapshot, a proxy or any other setting for where an actor lives: one owner in the whole application is a
+  worker with a role lease, state every node reads is a table or a durable object, and one actor per key for the callers of
+  all nodes is another actor system.
 - **Default to the database.** Optimistic concurrency, constraints, `[Idempotent]`, jobs, and normal
   request/reply solve classical web-app concurrency. An actor is justified only when the consistency unit is
-  a live in-memory thing: a stateful external resource/connection, hot loss-tolerant ephemeral state, or an
-  event-driven decide-once coordinator. If it sketches as a table with a version column, use the table.
-- Actor methods apply a pure state transition, write durable state explicitly when required, then perform a
-  side effect. State records are query contracts: keep interpretation and pure transitions on the state type,
-  not in an activation-only migration. Snapshot conflicts can replay a turn, so side effects before a write
-  must be idempotent or moved after the write. Read the actor state/placement concept before changing actor
-  lifecycle, snapshots, routing, or streaming.
+  alive in memory: a live resource such as a connection, or hot values that may be lost. A decision after a series of events
+  is a durable object. If it sketches as a table with a version column, use the table.
 - An actor consumes neither events nor a journal: a delivery reaches one node, and each node has an actor of its own for the key
   (ADR-0309, `ELACT014`). What follows from an event is kept in a row or in a durable object, and what must run on one node is a
   message or a job for a role; it never assumes the node that reads a journal.

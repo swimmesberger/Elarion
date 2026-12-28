@@ -19,7 +19,6 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
     private const string ConsumeEventAttributeDisplayName = "Elarion.Abstractions.Messaging.ConsumeEventAttribute";
     private const string ActorContextMetadataName = "Elarion.Actors.IActorContext";
     private const string ActorContextGenericMetadataName = "Elarion.Actors.IActorContext`1";
-    private const string ActorStateGenericMetadataName = "Elarion.Actors.IActorState`1";
     private const string CancellationTokenMetadataName = "System.Threading.CancellationToken";
     private const string TaskMetadataName = "System.Threading.Tasks.Task";
     private const string TaskGenericMetadataName = "System.Threading.Tasks.Task`1";
@@ -30,7 +29,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
     // Facade signatures must preserve nullable reference annotations (a method returning
     // Task<Quote?> gets a work item and facade of Quote?, not Quote — the bare format drops the
     // annotation and the emitted `return await actor.Method(...)` then fails CS8603 under
-    // warnings-as-errors). Applied to method results and parameters only; ctor/key/state types are
+    // warnings-as-errors). Applied to method results and parameters only; ctor/key types are
     // used in positions where the annotation is meaningless.
     private static readonly SymbolDisplayFormat NullableAwareFullyQualifiedFormat =
         SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(
@@ -100,15 +99,6 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Error,
         true);
 
-    private static readonly DiagnosticDescriptor VirtualShardedActorMustBeKeyed = new(
-        "ELACT013",
-        "Virtual-sharded actor must be keyed",
-        "Actor '{0}' uses Placement = VirtualShards but has no actor key; virtual-shard placement "
-        + "requires an IActorContext<TKey> constructor parameter or Actor(KeyType = ...)",
-        "Elarion.Generators",
-        DiagnosticSeverity.Error,
-        true);
-
     private static readonly DiagnosticDescriptor ActorConsumesEvent = new(
         "ELACT014",
         "An actor cannot consume an event",
@@ -127,14 +117,8 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         AsyncEnumerable
     }
 
-    private enum CtorParameterKind {
-        Context,
-        State,
-        Service
-    }
-
-    // For State the TypeFqn is the persisted state type (IActorState<T>'s argument), not the parameter type.
-    private sealed record CtorParameterInfo(CtorParameterKind Kind, string TypeFqn);
+    // A service the activation's scope resolves, or the actor's context when the type is null.
+    private sealed record CtorParameterInfo(string? ServiceTypeFqn);
 
     private sealed record MethodParameterInfo(string Name, string TypeFqn, bool IsCancellationToken);
 
@@ -157,7 +141,6 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         bool MailboxFailFast,
         double IdleTimeoutSeconds,
         double CallTimeoutSeconds,
-        string Placement,
         EquatableArray<CtorParameterInfo> CtorParameters,
         EquatableArray<ActorMethodInfo> Methods,
         string HintName);
@@ -233,7 +216,6 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         var cancellationTokenSymbol = compilation.GetTypeByMetadataName(CancellationTokenMetadataName);
         var contextSymbol = compilation.GetTypeByMetadataName(ActorContextMetadataName);
         var contextGenericSymbol = compilation.GetTypeByMetadataName(ActorContextGenericMetadataName);
-        var stateGenericSymbol = compilation.GetTypeByMetadataName(ActorStateGenericMetadataName);
 
         var diagnostics = new List<DiagnosticInfo>();
 
@@ -244,7 +226,6 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         var mailboxFailFast = false;
         double idleTimeoutSeconds = 0;
         double callTimeoutSeconds = 0;
-        var placement = "Local";
         foreach (var named in ctx.Attributes[0].NamedArguments)
             switch (named.Key) {
                 case "Name":
@@ -264,15 +245,6 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
                     break;
                 case "CallTimeoutSeconds":
                     callTimeoutSeconds = named.Value.Value is double call ? call : 0;
-                    break;
-                case "Placement":
-                    placement = named.Value.Value is int placementValue
-                        ? placementValue switch {
-                            1 => "SingleHome",
-                            2 => "VirtualShards",
-                            _ => "Local"
-                        }
-                        : "Local";
                     break;
             }
 
@@ -302,24 +274,14 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
                     ambiguousKey = true;
 
                 contextKeyType = parameterKeyType;
-                ctorParameters.Add(new CtorParameterInfo(CtorParameterKind.Context, string.Empty));
+                ctorParameters.Add(new CtorParameterInfo(null));
             }
             else if (contextSymbol is not null &&
                      SymbolEqualityComparer.Default.Equals(parameter.Type, contextSymbol)) {
-                ctorParameters.Add(new CtorParameterInfo(CtorParameterKind.Context, string.Empty));
-            }
-            else if (parameter.Type is INamedTypeSymbol namedState && stateGenericSymbol is not null &&
-                     SymbolEqualityComparer.Default.Equals(namedState.OriginalDefinition, stateGenericSymbol)) {
-                // Snapshot-backed state (ADR-0047): the activator creates it via ActorStateFactory,
-                // bound to this activation's identity, instead of resolving it from DI.
-                ctorParameters.Add(new CtorParameterInfo(
-                    CtorParameterKind.State,
-                    namedState.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
+                ctorParameters.Add(new CtorParameterInfo(null));
             }
             else {
-                ctorParameters.Add(new CtorParameterInfo(
-                    CtorParameterKind.Service,
-                    parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
+                ctorParameters.Add(new CtorParameterInfo(parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
             }
 
         if (ambiguousKey ||
@@ -331,9 +293,6 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
 
         var keyType = attributeKeyType ?? contextKeyType;
         var actorName = explicitName ?? DeriveActorName(type.Name);
-
-        if (placement == "VirtualShards" && keyType is null)
-            diagnostics.Add(DiagnosticInfo.Create(VirtualShardedActorMustBeKeyed, location, typeDisplay));
 
         // The generator of event consumers steps aside for an actor, so this one refuses it (ADR-0309).
         foreach (var candidate in type.GetMembers().OfType<IMethodSymbol>().Prepend<ISymbol>(type))
@@ -451,7 +410,6 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             mailboxFailFast,
             idleTimeoutSeconds,
             callTimeoutSeconds,
-            placement,
             ctorParameters.ToEquatableArray(),
             methods.ToEquatableArray(),
             GetHintName(type));
@@ -723,12 +681,8 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             ? $"global::{actor.ActorNamespace}.{actor.FacadeImplName}"
             : $"global::{actor.FacadeImplName}";
 
-        var activatorArguments = string.Join(", ", actor.CtorParameters.Select(parameter => parameter.Kind switch {
-            CtorParameterKind.Context => "context",
-            CtorParameterKind.State =>
-                $"global::Elarion.Actors.ActorStateFactory.Create<{parameter.TypeFqn}, {keyFqn}>(serviceProvider, context)",
-            _ => $"serviceProvider.GetRequiredService<{parameter.TypeFqn}>()"
-        }));
+        var activatorArguments = string.Join(", ", actor.CtorParameters.Select(static parameter =>
+            parameter.ServiceTypeFqn is { } service ? $"serviceProvider.GetRequiredService<{service}>()" : "context"));
 
         sb.AppendLine();
         sb.AppendLine(
@@ -745,8 +699,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             $"                IdleTimeout = {TimeoutExpression(actor.IdleTimeoutSeconds, "DefaultIdleTimeout")},");
         sb.AppendLine(
             $"                CallTimeout = {TimeoutExpression(actor.CallTimeoutSeconds, "DefaultCallTimeout")},");
-        sb.AppendLine($"                Reentrant = {(actor.Reentrant ? "true" : "false")},");
-        sb.AppendLine($"                Placement = global::Elarion.Actors.ActorPlacementMode.{actor.Placement}");
+        sb.AppendLine($"                Reentrant = {(actor.Reentrant ? "true" : "false")}");
         sb.AppendLine("            },");
         sb.AppendLine(
             $"            Activator = static (serviceProvider, context) => new {actor.ActorTypeFqn}({activatorArguments}),");

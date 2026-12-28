@@ -16,8 +16,7 @@ namespace Elarion.Coordination.PostgreSql;
 /// <see cref="IsHeld"/> answers from a locally cached, monotonically-clocked hold-until instant that
 /// undershoots the database expiry by <see cref="RoleLeaseOptions.HeldSafetyMargin"/> — this instance
 /// stops acting as the holder <em>before</em> another can legitimately take over, so the only
-/// double-holding window is a clock-skew/GC-pause pathology, which lease consumers must tolerate
-/// (e.g. actors absorb it through snapshot ETags + the transparent conflict retry, ADR-0047). All
+/// double-holding window is a clock-skew/GC-pause pathology, which lease consumers must tolerate. All
 /// comparisons use the passed-in application clock, never the database clock. Each attempt runs on a session of
 /// its own (<see cref="SqlDatabaseExtensions.OpenSessionAsync"/>), one autocommitted statement at a time, outside any
 /// request's unit of work.

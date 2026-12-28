@@ -135,9 +135,8 @@ stream.
 
 **A live enumeration retains the activation** (refCount lifetime): idle passivation never ends a stream
 mid-flight, so a streaming-only actor — consumers attached, no turns arriving — stays alive, and the
-idle window restarts when the last consumer leaves. Correctness passivations are deliberately exempt
-(snapshot conflict, shutdown): those complete the hub via `OnDeactivateAsync`, consumers observe the end
-and re-subscribe, and the new activation has a new hub, which greets them as new subscribers.
+idle window restarts when the last consumer leaves. A shutdown does not wait for them: it completes the hub via
+`OnDeactivateAsync`, consumers observe the end and re-subscribe, and the hub they meet greets them as new subscribers.
 
 ## The SSE endpoint: `MapElarionStream`
 

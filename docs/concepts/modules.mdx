@@ -41,7 +41,7 @@ public static partial class ClientsModule {
 ```
 
 The module needs no JSON code for its contract types: the generators write the metadata of its handlers' requests
-and responses, its events, its actors' state and its `[SqlJson]` properties into `ClientsModuleElarionJsonMetadata`.
+and responses, its events and its `[SqlJson]` properties into `ClientsModuleElarionJsonMetadata`.
 A `JsonSerializerContext` under the module's namespace, for a shape the generator does not describe, is the module's
 too. The generated registration contributes both to the canonical JSON options, so the module class names neither.
 See [serialization](/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
