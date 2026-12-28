@@ -400,6 +400,7 @@ public static class ElarionHostRequirements {
             ElarionCapability.Workflows => "workflows",
             ElarionCapability.DurableObjects => "durable objects",
             ElarionCapability.RateLimiting => "[RateLimit] operations",
+            ElarionCapability.ClientCommands => "client commands",
             _ => $"handlers that use {capability}"
         };
     }

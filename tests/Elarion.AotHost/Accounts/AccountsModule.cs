@@ -214,6 +214,52 @@ public sealed class ReadWatering(IDeviceCommands commands) : IHandler<ReadWateri
     }
 }
 
+/// <summary>Lets a till, which is no device but an account of its own, open its drawer.</summary>
+[ClientCommand("till.open", Expires = "10m")]
+public sealed record OpenTill(string Reason) : IClientCommand<TillOpened>;
+
+/// <summary>What was in the drawer.</summary>
+public sealed record TillOpened(decimal Cash);
+
+/// <summary>Sends a till the command to open.</summary>
+[Operation("accounts.openTill")]
+[HttpEndpoint("tills/open")]
+public sealed class SendOpenTill(IClientCommands commands) : IHandler<SendOpenTill.Command, Result<Guid>> {
+    public sealed record Command(string Till, string Reason) : ICommand;
+
+    public ValueTask<Result<Guid>> HandleAsync(Command command, CancellationToken ct) {
+        return commands.SendAsync(command.Till, new OpenTill(command.Reason), cancellationToken: ct);
+    }
+}
+
+/// <summary>The caller is a till: it says what became of its last command, and takes the next one.</summary>
+[Operation("accounts.askTill")]
+[HttpEndpoint("tills/ask")]
+public sealed class AskTill(IClientCommandInbox inbox, ICurrentUser user)
+    : IHandler<AskTill.Command, Result<IReadOnlyList<ClientCommandToRun>>> {
+    public sealed record Command(ClientCommandReport? Outcome) : ICommand;
+
+    public async ValueTask<Result<IReadOnlyList<ClientCommandToRun>>> HandleAsync(Command command, CancellationToken ct) {
+        if (command.Outcome is { } outcome) {
+            var reported = await inbox.ReportAsync(user.UserId, outcome, ct);
+            if (!reported.IsSuccess) return reported.Error;
+        }
+
+        return await inbox.TakeAsync(user.UserId, ct) is { } next ? new[] { next } : Array.Empty<ClientCommandToRun>();
+    }
+}
+
+/// <summary>What a till had in its drawer, in the type its command declares.</summary>
+[Operation("accounts.tillOpened")]
+[HttpEndpoint("tills/opened")]
+public sealed class ReadTill(IClientCommands commands) : IHandler<ReadTill.Query, Result<TillOpened>> {
+    public sealed record Query(Guid Command) : IQuery;
+
+    public ValueTask<Result<TillOpened>> HandleAsync(Query query, CancellationToken ct) {
+        return commands.GetResultAsync<TillOpened>(query.Command, ct);
+    }
+}
+
 /// <summary>How a valve is.</summary>
 public sealed record ValveStatus(bool Open, double Battery);
 

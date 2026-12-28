@@ -15,7 +15,7 @@ namespace Elarion.Generators;
 /// <c>IIntegrationEvent</c> and <c>IClientEvent</c> it declares, each entry type of its journals, the state behind each <c>IActorState&lt;T&gt;</c> an
 /// actor of it takes, the state behind the <c>IDurableObjectContext&lt;TKey, TState&gt;</c> of each durable object of
 /// it, the status and the configuration behind each <c>[DeviceKind]</c>, each <c>[DeviceCommand]</c> and
-/// <c>[ClientCall]</c> with its result, each <c>[SqlJson]</c> property of its <c>[SqlRecord]</c> types, and the value type of each
+/// <c>[ClientCall]</c> and <c>[ClientCommand]</c> with its result, each <c>[SqlJson]</c> property of its <c>[SqlRecord]</c> types, and the value type of each
 /// <c>SettingDefinition&lt;T&gt;</c> its <c>[SettingDefinitions]</c> containers declare, which the settings manager
 /// stores as JSON. The module's contract assembly counts as its own (<see cref="ModuleMembership.ContractTypesOf"/>). A job's saved state is a root too: the <c>T</c> of each <c>IJobContext.SaveAsync&lt;T&gt;</c> and
 /// <c>LoadAsync&lt;T&gt;</c> call written in the module (spec 0082). A call is in a method body, not a declaration, so
@@ -72,6 +72,7 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _deviceKindAttribute;
     private readonly INamedTypeSymbol? _deviceCommandAttribute;
     private readonly INamedTypeSymbol? _clientCallAttribute;
+    private readonly INamedTypeSymbol? _clientCommandAttribute;
     private readonly INamedTypeSymbol? _converter;
     private readonly bool _hasUnsafeAccessor;
     private readonly Dictionary<ITypeSymbol, TypeShape> _shapes = new(SymbolEqualityComparer.Default);
@@ -111,6 +112,8 @@ internal sealed class JsonMetadataPlanner {
         _deviceCommandAttribute =
             compilation.GetTypeByMetadataName(DeviceCommandGenerator.DeviceCommandAttributeMetadataName);
         _clientCallAttribute = compilation.GetTypeByMetadataName(ClientCallGenerator.ClientCallAttributeMetadataName);
+        _clientCommandAttribute =
+            compilation.GetTypeByMetadataName(ClientCommandGenerator.ClientCommandAttributeMetadataName);
         _converter = compilation.GetTypeByMetadataName("System.Text.Json.Serialization.JsonConverter");
         _hasUnsafeAccessor =
             compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.UnsafeAccessorAttribute") is not null;
@@ -243,6 +246,14 @@ internal sealed class JsonMetadataPlanner {
                 foreach (var contract in type.AllInterfaces)
                     if (ClientCallGenerator.IsCallInterface(contract) && !ClientCallGenerator.IsUnit(contract.TypeArguments[0]))
                         yield return new Root(contract.TypeArguments[0], "client call result", type, true);
+            }
+
+            // Its arguments are stored and sent as JSON, and its result is read from it (spec 0144).
+            if (_clientCommandAttribute is not null && HasAttribute(type, _clientCommandAttribute)) {
+                yield return new Root(type, "client command", type, true);
+                foreach (var contract in type.AllInterfaces)
+                    if (contract.Arity == 1 && ClientCommandGenerator.IsCommandInterface(contract))
+                        yield return new Root(contract.TypeArguments[0], "client command result", type, true);
             }
 
             foreach (var constructor in type.InstanceConstructors)

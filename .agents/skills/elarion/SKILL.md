@@ -393,10 +393,21 @@ To ask one connected client and wait for its answer, declare a **client call**,
 `IClientCalls` and `await calls.CallAsync(ClientCallTarget.Principal(id), new ScanForMowers(10), cancellationToken: ct)` (or
 `ClientCallTarget.Connection(connectionId)` when the principal can have several). The answer is a `Result<FoundMowers>`;
 the codes in `ClientCallErrorCodes` say whether the client can have acted (`client.call_failed`, `client.no_answer`) or did
-nothing (the others). It is sent at most once and never kept; for something to do later use a device command. A command
+nothing (the others). It is sent at most once and never kept; for something to do later use a client command. A command
 handler that calls needs `[NoTransaction]`, or the call throws. Check the answer like a request, and put the permission on
 the handler. In tests, `SimulatedClientConnection.InvokeResponder` answers. On several nodes reference
 `Elarion.Connections.PostgreSql` (`Elarion.Devices` brings it along), or a client of another node is `client.not_connected`.
+
+To tell one client to do something once, also when it is away now, declare a **client command**,
+`[ClientCommand("kiosk.update", Expires = "12h")] record UpdateKiosk(string Version) : IClientCommand<KioskUpdated>;`, reference
+`Elarion.ClientCommands` (PostgreSQL) and `await commands.SendAsync(principalId, new UpdateKiosk("4.2"), cancellationToken: ct)` with
+`IClientCommands`. It is stored in the caller's transaction and always expires (two minutes unless set). Read the end with
+`[ConsumeEvent] ClientCommandEnded` or `GetResultAsync<KioskUpdated>(id)`. The client's side is `IClientCommandInbox`: a codec runs
+`await foreach (var command in inbox.WatchAsync(principalId, ct))` beside its reading loop, an operation calls `TakeAsync`, and both
+report with `ReportAsync`; pass the id of the signed-in principal, never one from the message. It arrives at least once, so the client
+remembers the last id with its outcome. One principal must be one program. In tests: `AddElarionInMemoryClientCommands()`. For
+paired hardware use a device command. See
+[Client commands](https://elarion.wimmesberger.dev/docs/capabilities/connections/client-commands).
 
 Connections and streams end by themselves, on every node, when their sign-in no longer holds: a revoked app password, a
 disabled service account, a blocked device, and with `AddElarionIdentity` a person who was locked out, deleted, lost a role or changed

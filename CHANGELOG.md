@@ -9,6 +9,14 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Client commands** (new package `Elarion.ClientCommands`, spec 0144, ADR-0293). Tell one client, such as a kiosk or an edge agent, to
+  do something once, also when it is away now. `[ClientCommand("kiosk.update", Expires = "12h")]` on a record declares it, and
+  `IClientCommands.SendAsync(principalId, command)` stores it in the caller's transaction. The client gets its commands one at a time in the
+  order of the commits: over its connection with `IClientCommandInbox.WatchAsync`, on whichever node it is connected, or when it calls an
+  operation that uses `TakeAsync`. It reports with `ReportAsync`, `ClientCommandEnded` is published once, and the outcome can be read for 90
+  days. A command nobody did in time expires. A host composed with `AddElarion` on PostgreSQL has it by referencing the package;
+  `AddElarionInMemoryClientCommands()` is for tests. The build reports `ELCMD001`, and a host that declares one and cannot keep it does not
+  start. See [Client commands](https://elarion.wimmesberger.dev/docs/capabilities/connections/client-commands).
 - **Resource filters on the SQL tier** (`Elarion.Sql`, `Elarion.Authorization.PostgreSql`, `Elarion.Generators`, ADR-0287,
   spec 0138). `[ResourceFilter<Contact>]`, until now for EF Core entities, declares which rows of a `[SqlRecord]` a caller may
   access: owner, tenant claim, shares, a bypass permission or role, and further grants (`Allow`) and scopes (`Require`) as

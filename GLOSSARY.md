@@ -828,7 +828,13 @@ _Avoid_: socket, session (a per-connection state object), channel
 **Client call**:
 Something the application asks one connected client and waits for: sent once, answered within seconds or not at all, and never kept
 for a client that is away (ADR-0282).
-_Avoid_: device command (which is stored and waits), client event (which nobody answers), push, reverse RPC
+_Avoid_: client command (which is stored and waits), client event (which nobody answers), push, reverse RPC
+
+**Client command**:
+Something a principal's client is to do once, stored until the client gets it or it expires, and ended with an outcome that can be read
+(ADR-0293). It belongs to a principal in a tenant. A device command follows the same rules and is sent through `IDeviceCommands`,
+which checks the device first.
+_Avoid_: client call (which is never kept), job (which any worker may run), message (which only carries it), downlink
 
 **Close reason**:
 Why the server ended a connection: `Requested`, `Replaced`, `Revoked` or `ServerStopping`. A connection the client left or
