@@ -2,11 +2,11 @@
 type: Architecture Decision Record
 title: "ADR-0289: Many rows of a SQL record are upserted in one set-based write"
 description: "A SQL record that has UpsertAsync gets UpsertManyAsync(rows), which inserts or updates by key in one set-based write and refuses a key given twice; UpsertManyAsync(rows, clause) takes the caller's ON CONFLICT clause; a list is one statement over arrays whatever its length, a stream is staged through COPY; InsertManyAsync with a suffix keeps its behavior; reading the stored rows back is left out."
-status: draft
+status: stable
 ---
 # ADR-0289: Many rows of a SQL record are upserted in one set-based write
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-27
 - Related: [ADR-0174](0174-binary-copy-on-the-sql-session.md) (the copy and its staging),
   [ADR-0175](0175-many-rows-by-key-are-one-statement.md) (many rows by key),

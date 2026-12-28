@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0140: upsert many rows on the SQL session"
 description: "A SQL record that has UpsertAsync gets UpsertManyAsync(rows): many rows inserted or updated by key in one set-based write, all or none, a key given twice refused; UpsertManyAsync(rows, clause) takes the caller's ON CONFLICT clause for another match, chosen columns, computed values and conditions; both take a list or a stream."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-27T21:30:00Z }
-status: draft
+status: stable
 ---
 # Spec 0140: upsert many rows on the SQL session
 
