@@ -11,6 +11,7 @@ export {
   type UseCommandFormOptions,
   type UseCommandOptions,
 } from "./command.js"
+export {FOLLOW_DELAY_MS, useFollow, type FollowOptions} from "./follow.js"
 export {useCanCall} from "./gating.js"
 export {useNow} from "./now.js"
 export {

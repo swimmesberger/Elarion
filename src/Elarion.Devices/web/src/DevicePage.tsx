@@ -8,7 +8,7 @@ import {useDevicesClient} from "./generated/module-client.js"
 import type {DeviceConfiguration, DeviceDetails} from "./types.js"
 import {CommandList} from "./CommandList.js"
 import {DeviceActions} from "./DeviceActions.js"
-import {READ_EVERY_MS, useDeviceEvents, useFollowDevice, useReadDevice} from "./follow.js"
+import {READ_EVERY_MS, useFollowDevice, useIsFollowing, useReadDevice} from "./follow.js"
 import {Modules} from "./generated/vocabulary.js"
 import {HistoryList} from "./HistoryList.js"
 import {useKindContributions, useKindName} from "./kinds.js"
@@ -24,13 +24,13 @@ export function DevicePage({deviceId}: { readonly deviceId: string }) {
   const labels = useLabels()
   const [pairing, setPairing] = useState(false)
   const [issued, setIssued] = useState<OpenCode | undefined>(undefined)
-  const events = useDeviceEvents()
+  const isFollowing = useIsFollowing()
   const params = {id: deviceId}
   const query = useQuery({
     queryKey: ["devices.get", params],
     queryFn: ({signal}) => client.call("devices.get", params, {signal}),
     // Only while the code can still be used.
-    refetchInterval: ({state}) => pairing && events === undefined && issued !== undefined && isMissing(state.error) === false
+    refetchInterval: ({state}) => pairing && !isFollowing && issued !== undefined && isMissing(state.error) === false
       && !hasPaired(issued, state.data?.device) && Date.parse(issued.code.expiresAt) > Date.now() ? PAIRING_READ_MS : READ_EVERY_MS,
   })
   useFollowDevice(deviceId, pairing && issued !== undefined && !hasPaired(issued, query.data?.device))

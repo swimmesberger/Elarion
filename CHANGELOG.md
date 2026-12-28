@@ -9,6 +9,10 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A page follows a client event with one hook** (`@swimmesberger/elarion-ui-headless`, spec 0165). `useFollow(topic, …)` reads again
+  what a page shows when an event says that it changed, once for the events of half a second, and at once after a reconnect. The pages of
+  the Jobs and Devices modules use it; an open job is read up to half a second later than before. See
+  [Following a client event](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages#following-a-client-event).
 - **An operator sees why a workflow run does not go on, and lets it go on** (`Elarion.Workflows`, `Elarion.Abstractions`, spec 0165).
   The module `Workflows` has new operations. `workflows.list` answers the application's workflows with their signals and the form of the
   signals' values, their schedule, and how many runs are open, in trouble, stalled and failed. `workflows.runs.retry` lets a failed or

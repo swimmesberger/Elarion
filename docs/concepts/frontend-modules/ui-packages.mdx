@@ -321,6 +321,30 @@ const query = useQuery({ queryKey: ["invoices.get", { id }], queryFn: () => api.
 `<PresetChips>` and `<Pager>` render parts of the same handle on their own, and the handle's state (`list.page`,
 `list.selection`, `list.toggleSort`, `list.setFilter`) is there for controls of the page's own.
 
+### Following a client event
+
+`requeryOn` reads a list again after each event. `useFollow` is for a page whose module has a
+[client event](/docs/capabilities/events/client-events) that says what changed: it reads again only for what the page shows.
+
+```tsx
+import { useCanCall, useFollow } from "@swimmesberger/elarion-ui-headless/react"
+
+const queryClient = useQueryClient()
+useFollow("invoices.changed", {
+  schema: rpcEventPayloadSchemas["invoices.changed"],
+  allowed: useCanCall(client, "invoices.get").allowed,
+  concerns: (change) => change.id === id,
+  read: () => queryClient.invalidateQueries({ queryKey: ["invoices.get", { id }] }),
+})
+```
+
+- **It reads once for a burst.** The events of half a second are one read, and a read ends before the next one starts.
+- **It reads at once after a reconnect,** since an event may have been lost.
+- **An event with `readAgain: true`** names nothing and always leads to a read. `jobs.changed` and `workflows.changed` send one when
+  more changed than they tell one by one.
+- **`allowed`** is the permission of the topic. Without it, or in a host without client events, the page subscribes to nothing, so give
+  it a button that reads again.
+
 ## Commands and forms
 
 `useCommand(client, method, options)` holds one call: pending, a decision the server asks, a preview, the error.
