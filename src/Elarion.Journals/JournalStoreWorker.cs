@@ -693,7 +693,7 @@ internal sealed class JournalStoreWorker {
                          {_sql.LeaseClock(RenewalInterval)}, {_sql.LeaseClock(SilentAfter)}, {_sql.LeaseClock(Options.LeaseDuration)})
                  """), ct)
             .ConfigureAwait(false);
-        lease.Renewed(Options.LeaseDuration - Stopwatch.GetElapsedTime(asked));
+        lease.Renewed(Options.LeaseDuration, Stopwatch.GetElapsedTime(asked));
         return lease;
     }
 
@@ -718,7 +718,7 @@ internal sealed class JournalStoreWorker {
                         .ConfigureAwait(false) > 0;
                 }
 
-                if (renewed) lease.Renewed(Options.LeaseDuration - Stopwatch.GetElapsedTime(asked));
+                if (renewed) lease.Renewed(Options.LeaseDuration, Stopwatch.GetElapsedTime(asked));
                 else await StartAnewAsync(lease).ConfigureAwait(false);
             }
             catch (Exception ex) when (StoreDialect.IsBusy(ex, _classifiers)) {

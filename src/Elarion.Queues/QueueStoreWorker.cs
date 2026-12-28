@@ -638,7 +638,7 @@ internal sealed class QueueStoreWorker(
                  VALUES ({lease.Id}, {Environment.MachineName}, {sql.LeaseClock(Options.LeaseDuration)})
                  """), ct)
             .ConfigureAwait(false);
-        lease.Renewed(Options.LeaseDuration - Stopwatch.GetElapsedTime(asked));
+        lease.Renewed(Options.LeaseDuration, Stopwatch.GetElapsedTime(asked));
         return lease;
     }
 
@@ -660,7 +660,7 @@ internal sealed class QueueStoreWorker(
                         .ConfigureAwait(false) > 0;
                 }
 
-                if (renewed) lease.Renewed(Options.LeaseDuration - Stopwatch.GetElapsedTime(asked));
+                if (renewed) lease.Renewed(Options.LeaseDuration, Stopwatch.GetElapsedTime(asked));
                 else await StartAnewAsync(lease).ConfigureAwait(false);
 
                 if (renewed) await CancelMissedAsync(lease).ConfigureAwait(false);

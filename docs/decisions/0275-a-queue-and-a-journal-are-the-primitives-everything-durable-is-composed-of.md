@@ -376,6 +376,10 @@ The job store was moved onto the queue's public API on 2026-12-26, and its own c
 - **SQLite cannot renew a lease while a handler's transaction holds the file.** So a worker does not stop its runs by the
   clock there; it asks the store whether it was taken over, and a takeover looks twice before it believes that a node is
   gone.
+- **On PostgreSQL a worker stops its runs at nine tenths of its lease** (2026-12-28). It did at the end of the lease, which is
+  when another node may take them over. Of ten measured runs five were asked to stop up to 0.8 ms after that, and more than
+  2 ms in a busy CI run. Four renewals can still fail before a run is stopped. A takeover that waits longer instead was
+  rejected: every lost message would run again later, not only those of a node that cannot reach the database.
 - **A former name ends at the next chance.** A message stored under one takes the present name when it is enqueued into or
   waits again, so at most one waits per key without a second index.
 - **A postponed start is no attempt,** in what a handler reads as well. The number of postponements says how often.

@@ -123,7 +123,7 @@ write lock; on PostgreSQL the lock has two modes (below, ADR-0260). Sweep, then 
 when 10 seconds later the mark still stands, moves its jobs by their rules. A renewal clears the mark. The renewal and
 the poll also bring back `cancel_requested` for the worker's own jobs.
 
-- A worker whose renewal fails cancels its jobs at 30 seconds (FR-035). A busy SQLite database does not count as a
+- A worker whose renewal fails cancels its jobs at 27 seconds, nine tenths of the lease (FR-035). A busy SQLite database does not count as a
   failure: nobody else can write either.
 - The sweep changes only jobs whose names it knows, because the rule and the merge are code.
 - **A move never waits long for the application** (FR-033). Moving a lost job can meet a lock of a transaction that is

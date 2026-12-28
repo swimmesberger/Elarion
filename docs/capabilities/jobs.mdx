@@ -774,6 +774,10 @@ any other process that knows the job, or the same application after its restart,
 minute**. A run that was taken over
 cannot change the job afterwards.
 
+On PostgreSQL, a worker that cannot renew its lease, because the database is away or hangs, cancels the tokens of its
+running jobs when nine tenths of the lease are over, after 27 seconds. So a run that passes its token on stops before
+another process may start the job again.
+
 `OnInterrupted` says what happens to the run that was cut off:
 
 | `OnInterrupted` | What happens |

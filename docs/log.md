@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-28
+
+* **Update**: a worker on PostgreSQL stops its runs at nine tenths of its lease, before another node may take them over, in [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) and the [plan of spec 0068](../specs/0068-durable-jobs.plan.md)
+
 ## 2026-12-27
 
 * **Creation**: the draft [spec 0139](../specs/0139-identity-on-the-sql-session.md) with its plan and the proposed [ADR-0288](decisions/0288-identity-has-stores-on-the-sql-session.md): ASP.NET Core Identity on the SQL session, because an application had to add EF Core for the Identity tables alone
