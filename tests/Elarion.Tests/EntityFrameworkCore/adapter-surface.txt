@@ -1,20 +1,3 @@
-Elarion.Auditing.EntityFrameworkCore.AuditCaptureContext : class
-Elarion.Auditing.EntityFrameworkCore.AuditCaptureContext.DbContext { get; set; } : Microsoft.EntityFrameworkCore.DbContext
-Elarion.Auditing.EntityFrameworkCore.AuditCaptureContext.Scope { get; set; } : Elarion.Abstractions.Auditing.IAuditScope
-Elarion.Auditing.EntityFrameworkCore.AuditCaptureContext.ctor()
-Elarion.Auditing.EntityFrameworkCore.AuditSaveChangesInterceptor : class
-Elarion.Auditing.EntityFrameworkCore.AuditSaveChangesInterceptor.SavedChanges(Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesCompletedEventData eventData, System.Int32 result) : System.Int32
-Elarion.Auditing.EntityFrameworkCore.AuditSaveChangesInterceptor.SavedChangesAsync(Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesCompletedEventData eventData, System.Int32 result, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.ValueTask<System.Int32>
-Elarion.Auditing.EntityFrameworkCore.AuditSaveChangesInterceptor.SavingChanges(Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Int32> result) : Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Int32>
-Elarion.Auditing.EntityFrameworkCore.AuditSaveChangesInterceptor.SavingChangesAsync(Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Int32> result, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Int32>>
-Elarion.Auditing.EntityFrameworkCore.AuditSaveChangesInterceptor.ctor(Elarion.Auditing.AuditScope scope, System.Collections.Generic.IEnumerable<Elarion.Auditing.EntityFrameworkCore.IAuditChangeContributor> contributors)
-Elarion.Auditing.EntityFrameworkCore.ChangeTrackerAuditChangeContributor : class
-Elarion.Auditing.EntityFrameworkCore.ChangeTrackerAuditChangeContributor.OnSavedChanges(Elarion.Auditing.EntityFrameworkCore.AuditCaptureContext context) : void
-Elarion.Auditing.EntityFrameworkCore.ChangeTrackerAuditChangeContributor.OnSavingChanges(Elarion.Auditing.EntityFrameworkCore.AuditCaptureContext context) : void
-Elarion.Auditing.EntityFrameworkCore.ChangeTrackerAuditChangeContributor.ctor()
-Elarion.Auditing.EntityFrameworkCore.IAuditChangeContributor : interface
-Elarion.Auditing.EntityFrameworkCore.IAuditChangeContributor.OnSavedChanges(Elarion.Auditing.EntityFrameworkCore.AuditCaptureContext context) : void
-Elarion.Auditing.EntityFrameworkCore.IAuditChangeContributor.OnSavingChanges(Elarion.Auditing.EntityFrameworkCore.AuditCaptureContext context) : void
 Elarion.Authorization.EntityFrameworkCore.IResourceGrantSource : interface
 Elarion.Authorization.EntityFrameworkCore.IResourceGrantSource.Grants { get; } : System.Linq.IQueryable<Elarion.Authorization.EntityFrameworkCore.ResourceGrantEntity>
 Elarion.Authorization.EntityFrameworkCore.ResourceGrantEntity : class
@@ -44,23 +27,11 @@ Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>.SetProperties<
 Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>.SetProperty<TProperty>(System.Linq.Expressions.Expression<System.Func<TEntity, TProperty>> property, System.Linq.Expressions.Expression<System.Func<TEntity, TEntity, TProperty>> value) : Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>
 Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>.SetProperty<TProperty>(System.Linq.Expressions.Expression<System.Func<TEntity, TProperty>> property, TProperty value) : Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>
 Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>.Where(System.Linq.Expressions.Expression<System.Func<TEntity, TEntity, System.Boolean>> condition) : Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>
-Elarion.EntityFrameworkCore.Design.ElarionDesignTimeServices : class
-Elarion.EntityFrameworkCore.Design.ElarionDesignTimeServices.ConfigureDesignTimeServices(Microsoft.Extensions.DependencyInjection.IServiceCollection serviceCollection) : void
-Elarion.EntityFrameworkCore.Design.ElarionDesignTimeServices.ctor()
-Elarion.EntityFrameworkCore.Design.SlimmingMigrationsScaffolder : class
-Elarion.EntityFrameworkCore.Design.SlimmingMigrationsScaffolder.RemoveMigration(System.String projectDir, System.String rootNamespace, System.Boolean force, System.String language, System.Boolean dryRun) : Microsoft.EntityFrameworkCore.Migrations.Design.MigrationFiles
-Elarion.EntityFrameworkCore.Design.SlimmingMigrationsScaffolder.Save(System.String projectDir, Microsoft.EntityFrameworkCore.Migrations.Design.ScaffoldedMigration migration, System.String outputDir, System.Boolean dryRun) : Microsoft.EntityFrameworkCore.Migrations.Design.MigrationFiles
-Elarion.EntityFrameworkCore.Design.SlimmingMigrationsScaffolder.ctor(Microsoft.EntityFrameworkCore.Migrations.Design.MigrationsScaffolderDependencies dependencies)
 Elarion.EntityFrameworkCore.EfCoreProvider : enum
 Elarion.EntityFrameworkCore.EfCoreProvider.Npgsql : Elarion.EntityFrameworkCore.EfCoreProvider
 Elarion.EntityFrameworkCore.EfCoreProvider.Portable : Elarion.EntityFrameworkCore.EfCoreProvider
 Elarion.EntityFrameworkCore.ElarionModelBuilderExtensions : static class
 Elarion.EntityFrameworkCore.ElarionModelBuilderExtensions.UseElarionEnumStringConversions(Microsoft.EntityFrameworkCore.ModelBuilder modelBuilder, System.Reflection.Assembly[] entityAssemblies) : Microsoft.EntityFrameworkCore.ModelBuilder
-Elarion.EntityFrameworkCore.ElarionPropertyBuilderExtensions : static class
-Elarion.EntityFrameworkCore.ElarionPropertyBuilderExtensions.HasElarionJsonStringArray(Microsoft.EntityFrameworkCore.Metadata.Builders.PropertyBuilder<System.String[]> propertyBuilder) : Microsoft.EntityFrameworkCore.Metadata.Builders.PropertyBuilder<System.String[]>
-Elarion.EntityFrameworkCore.ElarionValueComparers : static class
-Elarion.EntityFrameworkCore.ElarionValueComparers.Sequence<T>() : Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<T[]>
-Elarion.EntityFrameworkCore.ElarionValueComparers.SequenceList<T>() : Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<System.Collections.Generic.List<T>>
 Elarion.EntityFrameworkCore.EntityConfigurationAttribute : class
 Elarion.EntityFrameworkCore.EntityConfigurationAttribute.Scopes { get; } : System.Collections.Generic.IReadOnlyList<System.String>
 Elarion.EntityFrameworkCore.EntityConfigurationAttribute.ctor(System.String[] scopes)
@@ -132,9 +103,6 @@ Elarion.Paging.QueryablePagingExtensions : static class
 Elarion.Paging.QueryablePagingExtensions.DefaultMaxSize : System.Int32
 Elarion.Paging.QueryablePagingExtensions.ToKeysetPageAsync<TEntity, TDto>(System.Linq.IQueryable<TEntity> source, Elarion.Abstractions.Paging.IKeysetPageRequest request, Elarion.Paging.IKeysetDefinition<TEntity> keyset, System.Linq.Expressions.Expression<System.Func<TEntity, TDto>> selector, System.Int32 maxSize, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.Task<Elarion.Abstractions.Paging.Page<TDto>>
 Elarion.Paging.QueryablePagingExtensions.ToOffsetPageAsync<TEntity, TDto>(System.Linq.IQueryable<TEntity> source, Elarion.Abstractions.Paging.IOffsetPageRequest request, System.Linq.Expressions.Expression<System.Func<TEntity, TDto>> selector, Elarion.Paging.SortMap<TEntity> sort, System.Int32 maxSize, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.Task<Elarion.Abstractions.Paging.OffsetPage<TDto>>
-Microsoft.Extensions.DependencyInjection.AuditingEntityFrameworkCoreServiceCollectionExtensions : static class
-Microsoft.Extensions.DependencyInjection.AuditingEntityFrameworkCoreServiceCollectionExtensions.AddElarionAuditChangeCapture<TDbContext>(Microsoft.Extensions.DependencyInjection.IServiceCollection services) : Microsoft.Extensions.DependencyInjection.IServiceCollection
-Microsoft.Extensions.DependencyInjection.AuditingEntityFrameworkCoreServiceCollectionExtensions.AddElarionAuditChangeContributor<TContributor>(Microsoft.Extensions.DependencyInjection.IServiceCollection services) : Microsoft.Extensions.DependencyInjection.IServiceCollection
 Microsoft.Extensions.DependencyInjection.DbContextServiceCollectionExtensions : static class
 Microsoft.Extensions.DependencyInjection.DbContextServiceCollectionExtensions.AddElarionDbContext<TContext>(Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<Microsoft.EntityFrameworkCore.DbContextOptionsBuilder, System.Data.Common.DbConnection> configure) : Microsoft.Extensions.DependencyInjection.IServiceCollection
 Microsoft.Extensions.DependencyInjection.DbContextServiceCollectionExtensions.AddElarionDbContext<TContext>(Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<Microsoft.EntityFrameworkCore.DbContextOptionsBuilder> configure) : Microsoft.Extensions.DependencyInjection.IServiceCollection
@@ -152,9 +120,6 @@ Microsoft.Extensions.Hosting.DbContextElarionBuilderExtensions.UseDbContext<TCon
 Microsoft.Extensions.Hosting.DbContextElarionBuilderExtensions.UseDbContextProvider(Elarion.Abstractions.Hosting.IElarionBuilder elarion, System.Action<Microsoft.EntityFrameworkCore.DbContextOptionsBuilder, System.Data.Common.DbConnection> configure) : Elarion.Abstractions.Hosting.IElarionBuilder
 diagnostic ELEFC001
 diagnostic ELEFC002
-diagnostic ELEFC003
-diagnostic ELEFC004
-diagnostic ELEFC005
 diagnostic ELKEY001
 diagnostic ELKEY002
 diagnostic ELKEY003

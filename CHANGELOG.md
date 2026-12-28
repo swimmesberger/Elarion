@@ -943,10 +943,6 @@ minor releases may include breaking changes.
   `QueryAuthorizers.When` or an authorizer type without `IPrincipalQueryAuthorizer<T>` is a warning on the call,
   naming the part, wherever in the application's source the rule is composed; before, the call only threw
   `NotSupportedException` the first time it ran. A test that asserts that refusal suppresses the warning.
-- **`ELEFC005`: a merge of two migration branches is reported at build time** (`Elarion.EntityFrameworkCore`, spec
-  0009 FR-020). With `Elarion.EntityFrameworkCore.Design`, the older of two Designer files that take their model from
-  the snapshot is a warning naming the newer migration, which is added again; before, it threw only when its model was
-  read.
 - **An agent session's access mode** (`Elarion.Abstractions`, `Elarion.Agents`, `Elarion.Agents.Copilot`,
   `Elarion.Agents.PostgreSql`, ADR-0212, spec 0058). A session is read-only or read/write, and its owner chooses with
   `agents.sessions.setAccessMode` under the most its agent allows: `AccessMode(highest, initial)` on the agent's
@@ -3050,13 +3046,11 @@ minor releases may include breaking changes.
   no longer go through the application's EF Core model, so a model-wide value converter no longer applies to them: they
   write the provider's default forms (on SQLite, the id as upper-case text and timestamps as text, as EF Core's SQLite
   provider does without a converter).
-- **BREAKING: the audit trail is written once against the SQL session; `Elarion.Auditing.EntityFrameworkCore` keeps
-  only change capture** (ADR-0045, ADR-0145, spec 0018). The trail writes `elarion_audit_log` on the request's SQL
+- **BREAKING: the audit trail is written once against the SQL session** (ADR-0045, ADR-0145, spec 0018). The trail writes `elarion_audit_log` on the request's SQL
   session (package `Elarion.Auditing.PostgreSql`), and its table comes from the migration stream `Elarion.Auditing`
   instead of the application's EF Core model. The trail learns that its transaction committed from the session, not
   from an EF Core transaction interceptor. Removed, without an alias: `AddElarionAuditingEntityFrameworkCore<TDbContext>()`
-  (now `AddElarionAuditChangeCapture<TDbContext>()`, which registers change capture only and takes no retention
-  options), `EfCoreAuditTrail<TDbContext>`, `AuditLogEntry`, `[GenerateElarionAuditing]` with its bundled generator
+  (now `AddElarionPostgreSqlAuditing()`; change capture is removed too, see Removed), `EfCoreAuditTrail<TDbContext>`, `AuditLogEntry`, `[GenerateElarionAuditing]` with its bundled generator
   `Elarion.Auditing.EntityFrameworkCore.Generators`, `UseElarionAuditing()`, `ELAUD001`; `AuditRetentionOptions`
   moved to `Elarion.Auditing.PostgreSql`. The framework no longer maps the table into your model, so an audit screen
   reads it with a statement or an entity of its own.
@@ -3214,6 +3208,22 @@ minor releases may include breaking changes.
 
   The tables of the old model are taken over in every shape it had: `Guid`, `string` and numbered keys, a schema, a prefix, and the
   `AspNet*` names of `SnakeCase = false`. The diagnostic `ELIDN001` is gone.
+- **Change capture of EF Core entities** (`Elarion.Auditing.EntityFrameworkCore`, the package, with `[Audited]`, `[AuditIgnore]`,
+  `AddElarionAuditChangeCapture<TDbContext>()` and `IAuditChangeContributor`; spec 0152, ADR-0303) **[BREAKING]**. **Nothing fails when
+  you only delete the attributes: the audit records then lose their changed fields.** In each handler that needs them, load the row,
+  and add what changed with `audit.AddChange(new AuditChange { … })`
+  ([example](https://elarion.wimmesberger.dev/docs/concepts/auditing#usage)). The trail itself, `[Auditable]` and the table are unchanged.
+- **Slim migration Designer files** (`Elarion.EntityFrameworkCore.Design`, the package, with `ELEFC003`, `ELEFC004`, `ELEFC005` and the
+  properties `ElarionSlimMigrationDesigners`, `ElarionNewestMigrationDesignerFromSnapshot`, `ElarionWholeMigrationDesigners`; spec 0152,
+  ADR-0303) **[BREAKING]**. Write schema changes as SQL scripts, for which there is no such file. An application that will still add EF
+  Core migrations does this **before** the upgrade, on the version that has the package: set
+  `ElarionNewestMigrationDesignerFromSnapshot` to `false` and add one more migration, so that the newest Designer file is whole again.
+  Without the package nothing stops `dotnet ef migrations remove` from rebuilding the snapshot from a file without entities.
+- **`HasElarionJsonStringArray()` and `ElarionValueComparers`** (`Elarion.EntityFrameworkCore`, spec 0152, ADR-0303) **[BREAKING]**. On
+  SQLite, delete the call: EF Core maps a `string[]` to the same column with the same JSON. It refuses an empty string, which the
+  method read as an empty array, so run `UPDATE … SET tags = '[]' WHERE tags = ''` once. On PostgreSQL EF Core's own mapping is
+  `text[]`, another column type: keep the column with a value converter and comparer of your own, or change its type in a script. On the
+  SQL session a `[SqlJson] string[]` property reads the old column.
 - **The in-memory integration bus no longer follows a transaction outside the SQL session** (`Elarion.Messaging.InMemory`, spec 0152,
   ADR-0303) **[BREAKING]** for a host that named a context. Put that context on the session first, with `UseDbContext<T>` in place of
   `AddDbContext<T>`: an event published in a transaction of a context off the session is now delivered at once, also when that transaction

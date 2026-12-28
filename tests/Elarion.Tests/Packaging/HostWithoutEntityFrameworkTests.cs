@@ -19,9 +19,6 @@ public sealed class HostWithoutEntityFrameworkTests {
         "Elarion.EntityFrameworkCore.Generators",
         "Elarion.Authorization.EntityFrameworkCore",
         "Elarion.Migrations.EntityFrameworkCore",
-        // Until they are removed.
-        "Elarion.Auditing.EntityFrameworkCore",
-        "Elarion.EntityFrameworkCore.Design",
     };
 
     [Fact]

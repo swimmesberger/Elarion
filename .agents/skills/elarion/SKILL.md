@@ -740,8 +740,8 @@ the Vite dev server and proxy the operations to the host.
   `AddElarionPostgreSqlStagedUploads()`), the role leases, the actor snapshots, app passwords and devices name
   no context, work with or without EF Core, and bring their tables as migration streams of their own (ADR-0145):
   register `AddElarionMigrations()` before them, and map nothing of theirs on the context. Settings and Web Push run on
-  PostgreSQL or SQLite, the others on PostgreSQL. `[Audited]` entities add their changes to the audit record with
-  `AddElarionAuditChangeCapture<AppDbContext>()`.
+  PostgreSQL or SQLite, the others on PostgreSQL. A handler adds the changed fields to the audit record with
+  `IAuditScope.AddChange`.
 - **On the SQL tier (`Elarion.Sql`), load and save a row by its key, not by hand-written SQL.** Mark the key
   `[SqlKey]` and give a row that is loaded, changed and saved whole a `[SqlVersion]`; then
   `db.FindAsync(Order.ByKey(id), ct)`, `db.UpdateAsync(order with { … }, ct)` (a `Result<T>` — return a

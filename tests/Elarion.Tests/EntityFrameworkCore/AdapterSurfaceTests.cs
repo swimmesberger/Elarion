@@ -16,11 +16,9 @@ public sealed class AdapterSurfaceTests {
 
     /// <summary>The assemblies of the adapter and the bulk verbs, which follow the same rule.</summary>
     private static readonly string[] Assemblies = [
-        "Elarion.Auditing.EntityFrameworkCore",
         "Elarion.Authorization.EntityFrameworkCore",
         "Elarion.EntityFrameworkCore",
         "Elarion.EntityFrameworkCore.BulkOperations",
-        "Elarion.EntityFrameworkCore.Design",
         "Elarion.EntityFrameworkCore.UnitOfWork",
         "Elarion.Migrations.EntityFrameworkCore",
     ];

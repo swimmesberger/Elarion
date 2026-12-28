@@ -140,7 +140,7 @@ tables.
 
 A handler opts in with `[Auditable]` (you'll see it on `CreateClient` next). Nothing on the SQL records is needed for
 the record *itself*. When a record should also say which fields changed, `old → new`, the handler adds them with
-`IAuditScope.AddChange(…)`; the automatic change capture of `[Audited]` entities belongs to EF Core's change tracker.
+`IAuditScope.AddChange(…)`.
 
 See [Audit trail](/docs/concepts/auditing) for the full model — including the distinction from an
 app-owned *activity log*, when history is a queryable feature rather than a compliance record.

@@ -71,8 +71,6 @@ EF_CORE = {
     "Elarion.Authorization.EntityFrameworkCore": "the adapter: row rules over entities",
     "Elarion.Migrations.EntityFrameworkCore": "the adapter: EF Core migrations as steps of the plan, the way off them",
     "Elarion.EntityFrameworkCore.BulkOperations": "the bulk verbs, which need nothing of Elarion",
-    "Elarion.Auditing.EntityFrameworkCore": "change capture, until it is removed",
-    "Elarion.EntityFrameworkCore.Design": "slim Designer files, until they are removed",
 }
 EF_REFERENCE = re.compile(r"<(?:Package|Project)Reference\b[^>]*?\bInclude\s*=\s*\"([^\"]*EntityFrameworkCore[^\"]*)\"", re.I)
 EF_RECORD = "EF Core is an adapter with a closed list of features (ADR-0303), and an extension needs a decision record"

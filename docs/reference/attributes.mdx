@@ -1003,20 +1003,6 @@ See [Audit trail](/docs/concepts/auditing).
 
 See [Audit trail](/docs/concepts/auditing).
 
-### `[Audited]`
-
-- **Package:** `Elarion.Abstractions` (Auditing) · **Applies to:** entity class (single, not inherited)
-- **Triggers:** opts an entity into automatic change capture: while an audited handler runs, the EF change-capture interceptor records field-level `{property, oldValue, newValue}` diffs for this entity on every flush, attached to the invocation's record. Opt-in on purpose (fail-closed PII stance; keeps framework tables out of capture). `ExecuteUpdate`/raw-SQL writes bypass the change tracker — the handler records those via `IAuditScope.AddChange`.
-
-See [Audit trail](/docs/concepts/auditing).
-
-### `[AuditIgnore]`
-
-- **Package:** `Elarion.Abstractions` (Auditing) · **Applies to:** property (single, not inherited)
-- **Triggers:** excludes a property of an `[Audited]` entity from automatic change capture — its values never appear in a record. For sensitive columns (password hashes, tokens, personal data) and noisy technical columns.
-
-See [Audit trail](/docs/concepts/auditing).
-
 ## Validation
 
 Request validation is declared with the standard

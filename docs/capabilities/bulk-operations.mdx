@@ -406,7 +406,7 @@ records which parts are taken from it and why the shape differs.
 | Thousands to millions, import-shaped | `ExecuteInsertAsync`, `ExecuteUpsertAsync` |
 | Parents and children, keys from the database | `ExecuteInsertReadBackAsync` for the parents, then `ExecuteInsertAsync` for the children |
 
-Bulk rows bypass everything that hangs off the change tracker: audit change capture (a `SaveChangesInterceptor`),
+Bulk rows bypass everything that hangs off the change tracker: your own `SaveChangesInterceptor`s,
 [tenant stamping](/docs/capabilities/multi-tenancy) (set the tenant on each entity yourself), domain events raised
 from tracked entities, and the concurrency token check. That is the point, and it means the bulk verbs are for
 ingestion, not for domain changes that other code must observe.
