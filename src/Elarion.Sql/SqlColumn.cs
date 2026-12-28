@@ -52,6 +52,11 @@ public sealed class SqlColumn<TRecord> : ISqlColumnText {
     /// </summary>
     public SqlColumn<TRecord> Qualified => new(Table, Name, Table + "." + Name);
 
+    /// <summary>The same column named with <paramref name="alias"/>, or with its table for <see langword="null"/>.</summary>
+    internal SqlColumn<TRecord> In(string? alias) {
+        return alias is null ? Qualified : new SqlColumn<TRecord>(Table, Name, alias + "." + Name);
+    }
+
     /// <summary>The text the token splices: the column's name, or <c>table.column</c> for <see cref="Qualified"/>.</summary>
     public string Text { get; }
 

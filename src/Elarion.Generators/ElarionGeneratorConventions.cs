@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using Microsoft.CodeAnalysis;
 
 namespace Elarion.Generators;
 
@@ -47,11 +49,23 @@ internal static class ElarionGeneratorConventions {
     public const string GenerateDbSetsAttribute = "Elarion.EntityFrameworkCore.GenerateDbSetsAttribute";
 
     /// <summary>
-    /// <c>[ResourceFilter&lt;TEntity&gt;]</c> — discovered by the EF resource-filter generator (which emits the spec)
-    /// <b>and</b> the manifest generator (which publishes the descriptor the host bootstrapper registers).
+    /// <c>[ResourceFilter&lt;TEntity&gt;]</c> — discovered by the EF resource-filter generator or, over a SQL record, the
+    /// SQL generator (which emit the spec) <b>and</b> the manifest generator (which publishes the descriptor the host bootstrapper registers).
     /// </summary>
     public const string ResourceFilterAttribute =
         "Elarion.Abstractions.Authorization.ResourceFilterAttribute`1";
+
+    /// <summary><c>[SqlRecord]</c>: a row type of the SQL tier.</summary>
+    public const string SqlRecordAttribute = "Elarion.Sql.SqlRecordAttribute";
+
+    /// <summary>
+    /// Whether <paramref name="type"/> is a <c>[SqlRecord]</c>, which decides whose a <c>[ResourceFilter]</c> over it is
+    /// (ADR-0287): the SQL generator completes it and the bootstrapper registers it as the record's point check; over any
+    /// other type both are EF Core's.
+    /// </summary>
+    public static bool IsSqlRecord(ITypeSymbol type) {
+        return type.GetAttributes().Any(static a => a.AttributeClass?.ToDisplayString() == SqlRecordAttribute);
+    }
 
     // --- Transport response types -------------------------------------------------------------------------
 
@@ -122,4 +136,8 @@ internal static class ElarionGeneratorConventions {
     /// generator emits this member; the host bootstrapper registers against it.
     /// </summary>
     public const string ResourceFilterSpecificationMember = "Specification";
+
+    /// <summary>The registration of the point check of a filter over a SQL record, a <c>TryAdd</c>.</summary>
+    public const string AddSqlResourceFilterFqn =
+        "global::Microsoft.Extensions.DependencyInjection.SqlResourceFilterServiceCollectionExtensions.AddElarionSqlResourceFilter";
 }

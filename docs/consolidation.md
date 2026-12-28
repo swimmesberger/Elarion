@@ -16,7 +16,7 @@ an ADR and a spec when it is taken up.
 
 | | Today | Target | Size |
 |---|---|---|---|
-| 1. Persistence | the SQL tier is the main path, but two things an application needs still work only on EF Core | every feature works on the SQL session first; EF Core is an adapter with a fixed list of features | medium: two features and a rule |
+| 1. Persistence | the SQL tier is the main path, and the two things an application needed that worked only on EF Core are built (1.2) | every feature works on the SQL session first; EF Core is an adapter with a fixed list of features | the two features are done; the rule is open |
 | 2. Data ownership | three forms: shared, `[WrittenBy]`, a schema per module | every table has one writing module; a schema is for what must also be private | medium: the existing check learns to read SQL text, then the database holds it |
 | 3. Packages | 87 NuGet packages, 13 more than in 0.5.2 | a package exists for a dependency or a different referencer; about 71 | small in code, but it has to happen before the next release |
 
@@ -45,7 +45,7 @@ for the SQL tier. That is not a burden in itself. The cost is the question every
 | Feature | On EF Core | On the SQL tier |
 |---|---|---|
 | In-process integration events | delivered after the commit | the same since 2026-12-17; dropped before (below) |
-| Rules on rows: `[ResourceFilter]`, `WhereAuthorized`, the point check from the same rule | built, with composition, an inverse and analyzers | nothing but the grants table, or an `IResourceAuthorizer` written by hand per type |
+| Rules on rows: `[ResourceFilter]`, `WhereAuthorized`, the point check from the same rule | built, with composition, an inverse and analyzers | built since ([ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md)): the same `[ResourceFilter]`, without the inverse (**done**) |
 | One transaction per item in a background job | `RunEachInTransactionAsync` on the context | the same on the `IUnitOfWork` (**done**, [ADR-0142](decisions/0142-the-sql-session-is-the-unit-of-work.md), point 5) |
 | Queue and log tables of the application | nothing any more | `Elarion.Queues` and `Elarion.Journals`, on both (**done**, [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)) |
 | Field-level change capture | from the change tracker | `IAuditScope.AddChange` by hand; decided, stays ([The SQL tier as the main path](sql-tier.md), 5.2) |
@@ -59,12 +59,12 @@ delivered.
 The row stays because it shows the cost of two tiers: a feature was built on one of them, nothing failed to compile on
 the other, and no test covered it.
 
-**The second row is the largest gap.** [The SQL tier as the main path](sql-tier.md) (2.2) proposes a rule that
-returns a `SqlStatement`, and leaves it until an application needs it, because the survey of 5 December counted no
+**The second row was the largest gap, and is closed.** [The SQL tier as the main path](sql-tier.md) (2.2) proposed a rule
+that returns a `SqlStatement`, and left it until an application needs it, because the survey of 5 December counted no
 use. [ADR-0107](decisions/0107-a-shared-entity-names-the-module-that-writes-it.md), accepted since, gives authorization
-through an owner as a reason why modules join each other's tables, so the need is there. An application with such rules
-cannot move to the tier the framework recommends without writing each rule by hand in every list and every point check,
-and a forgotten one shows rows to the wrong caller.
+through an owner as a reason why modules join each other's tables, so the need was there: an application with such rules
+could not move to the tier the framework recommends without writing each rule by hand in every list and every point
+check.
 
 ### 1.3 Places that still say otherwise
 
@@ -101,15 +101,16 @@ go, and with them the EF Core assemblies in hosts that do not use EF Core. Such 
 events until it commits; that host is already outside the one unit of work. Removing them is a breaking change
 (section 5).
 
-**Row rules.** The same attribute on a SQL record generates a predicate in SQL instead of an expression tree:
+**Row rules.** Built since
+([ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md)): the same attribute on a SQL record generates a predicate in SQL instead of an expression tree:
 
 ```csharp
-// Proposed, not built. Contact is a [SqlRecord].
+// Contact is a [SqlRecord].
 [ResourceFilter<Contact>(OwnerProperty = nameof(Contact.OwnerId), BypassPermission = "contacts.manage")]
 public sealed partial class ContactAccess;
 
 // The list splices the rule; the point check runs the same rule for one key.
-await db.QueryAsync<Contact>($"{Contact.Select} WHERE {access.Read(user)} ORDER BY {Contact.SqlColumns.Name}", ct);
+await db.QueryAsync<Contact>($"{Contact.Select} WHERE {ContactAccess.Allows(user, ResourceOperation.Read)} ORDER BY {Contact.SqlColumns.Name}", ct);
 ```
 
 - A rule the attribute cannot express is SQL the application writes, as a method that returns a `SqlStatement`.
@@ -322,7 +323,7 @@ after it, it happens twice.
 | 2 | Stores register by use | 3.3 | yes: step 3 needs it |
 | 3 | Merge the packages | 3.4 | yes, or not for a long time |
 | 4 | The writer check reads SQL text | 2.4, A | no: additive |
-| 5 | Row rules on the SQL tier | 1.4 | no: additive, the largest piece |
+| 5 | Row rules on the SQL tier | 1.4 | done |
 | 6 | Write grants per table | 2.4, B | no: needs step 4 |
 | 7 | One transaction per item on the session | 1.4 | done |
 | 8 | Report a table without a writer | 2.4, C | no: last, after step 4 has been used |

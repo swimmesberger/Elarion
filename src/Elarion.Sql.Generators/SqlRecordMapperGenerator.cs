@@ -298,6 +298,9 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         // The tenant-scoped tables, for the row-level security policies db migrate keeps (ADR-0190).
         InitializeTenancy(context, completed);
 
+        // The resource filters: which rows of a record a caller may access (ADR-0287).
+        InitializeResourceFilters(context, completed);
+
         var registration = completed.Collect().WithTrackingName("SqlMapperRegistration");
         var assemblyName =
             context.CompilationProvider.Select(static (compilation, _) => compilation.AssemblyName ?? "");

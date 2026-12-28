@@ -5,8 +5,11 @@ using Elarion.Abstractions.Identity;
 using Elarion.Authorization;
 using Elarion.Authorization.EntityFrameworkCore;
 using Elarion.Authorization.PostgreSql;
+using Elarion.EntityFrameworkCore.Generators;
 using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Infrastructure;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -124,6 +127,76 @@ public sealed class ResourceFilterCheckIntegrationTests(ResourceFilterCheckFixtu
         (await CheckAsync(scope.ServiceProvider, callers[1], seeded[4])).Should().BeTrue("dossiers.read sees unrestricted");
         (await CheckAsync(scope.ServiceProvider, callers[3], seeded[3])).Should().BeTrue("administrators see everything");
         (await CheckAsync(scope.ServiceProvider, callers[4], seeded[4])).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AGeneratedFilterWithFurtherRules_AnswersTheListAndThePointCheckAlike() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var ct = TestContext.Current.CancellationToken;
+        var access = GeneratedFilter(
+            """
+            using Elarion.Abstractions.Authorization;
+            using Elarion.Tests.Authorization;
+
+            namespace Generated;
+
+            [ResourceFilter<Dossier>(OwnerProperty = "OwnerId", BypassRole = "Admin",
+                Allow = [nameof(Reviewer)], Require = [nameof(Unrestricted)])]
+            public sealed partial class DossierAccess {
+                private static readonly IQueryAuthorizer<Dossier> Reviewer =
+                    QueryAuthorizers.ForUser<Dossier, System.Guid>((dossier, userId) => dossier.ReviewerId == userId);
+
+                private static readonly IQueryAuthorizer<Dossier> Unrestricted =
+                    QueryAuthorizers.Rows<Dossier>(dossier => !dossier.IsRestricted);
+            }
+            """);
+        await using var provider = BuildProvider(configure: services => services.AddSingleton(access));
+        await using var scope = provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<DossierDbContext>();
+        var owned = await SeedAsync(scope.ServiceProvider, Alice);
+        var reviewed = await SeedAsync(scope.ServiceProvider, Bob, reviewer: Alice);
+        var others = await SeedAsync(scope.ServiceProvider, Bob);
+        var restricted = await SeedAsync(scope.ServiceProvider, Alice, restricted: true);
+        Guid[] seeded = [owned, reviewed, others, restricted];
+
+        await Expect(User(Alice), owned, reviewed);
+        await Expect(User(Bob), reviewed, others);
+        await Expect(User(Guid.CreateVersion7(), ["Admin"]), owned, reviewed, others);
+        await Expect(User(Guid.CreateVersion7()));
+        await Expect(new FakeCurrentUser { IsAuthenticated = false, UserId = Alice.ToString() });
+
+        async Task Expect(ICurrentUser caller, params Guid[] visible) {
+            var listed = await db.Dossiers
+                .Where(dossier => seeded.Contains(dossier.Id))
+                .WhereAuthorized(access, caller)
+                .Select(dossier => dossier.Id)
+                .ToListAsync(ct);
+
+            listed.Should().BeEquivalentTo(visible);
+            foreach (var id in seeded)
+                (await CheckAsync(scope.ServiceProvider, caller, id)).Should().Be(visible.Contains(id));
+        }
+    }
+
+    // The generator is no analyzer of this project, so the filter is completed and compiled here.
+    private static IQueryAuthorizer<Dossier> GeneratedFilter(string source) {
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+            .Split(Path.PathSeparator)
+            .Select(path => MetadataReference.CreateFromFile(path));
+        var parse = new CSharpParseOptions(LanguageVersion.Preview);
+        var compilation = CSharpCompilation.Create(
+            $"GeneratedFilter{Guid.CreateVersion7():N}",
+            [CSharpSyntaxTree.ParseText(source, parse)],
+            references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        CSharpGeneratorDriver.Create([new ResourceFilterGenerator().AsSourceGenerator()], parseOptions: parse)
+            .RunGeneratorsAndUpdateCompilation(compilation, out var completed, out _);
+
+        using var stream = new MemoryStream();
+        var emitted = completed.Emit(stream);
+        emitted.Success.Should().BeTrue(string.Join('\n', emitted.Diagnostics));
+        return (IQueryAuthorizer<Dossier>)System.Reflection.Assembly.Load(stream.ToArray())
+            .GetType("Generated.DossierAccess")!.GetProperty("Specification")!.GetValue(null)!;
     }
 
     [Fact]

@@ -15,7 +15,6 @@ namespace Elarion.Generators;
 public sealed class ElarionManifestGenerator : IIncrementalGenerator {
     private const string AppModuleAttributeMetadataName = ElarionGeneratorConventions.AppModuleAttribute;
     private const string ModuleEndpointsAttributeMetadataName = ElarionGeneratorConventions.ModuleEndpointsAttribute;
-    private const string ResourceFilterAttributeMetadataName = ElarionGeneratorConventions.ResourceFilterAttribute;
 
     /// <summary>
     /// A <c>[ModuleEndpoints]</c> class with no recognized hook contributes nothing — the attribute is dead
@@ -148,15 +147,7 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
             })
             .WithTrackingName("ManifestHttpContractScopes");
 
-        var resourceFilters = context.SyntaxProvider
-            .ForAttributeWithMetadataName(
-                ResourceFilterAttributeMetadataName,
-                static (node, _) => node is ClassDeclarationSyntax,
-                static (ctx, _) => ResourceFilterDiscovery.CreateResourceFilter(ctx))
-            .Where(static filter => filter is not null)
-            .Select(static (filter, _) => filter!)
-            .Collect()
-            .Select(static (filters, _) => filters.ToEquatableArray())
+        var resourceFilters = ResourceFilterDiscovery.Collect(context)
             .WithTrackingName("ManifestResourceFilters");
 
         var requiredPermissions = context.SyntaxProvider
@@ -574,15 +565,13 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         return new ManifestOutput(sb.ToString(), diagnostics.ToEquatableArray());
     }
 
-    // The public registrar of a non-public [ResourceFilter]: the host bootstrapper of another assembly calls it, because
+    // The public registrar of a non-public resource filter: the host bootstrapper of another assembly calls it, because
     // it cannot name the filter itself. It registers exactly what the bootstrapper would (a TryAdd, so a composed rule
     // the application registered wins).
     private static void AppendResourceFilterRegistrar(StringBuilder sb, ElarionManifest.ResourceFilter filter) {
-        const string tryAdd = "global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions";
         var registrar = filter.RegistrarFqn!.Substring("global::".Length);
         var lastDot = registrar.LastIndexOf('.');
         var className = lastDot < 0 ? registrar : registrar.Substring(lastDot + 1);
-        var serviceType = $"{ElarionGeneratorConventions.QueryAuthorizerTypeFqn}<{filter.EntityFqn}>";
 
         sb.AppendLine();
         // A block-scoped namespace: the file also holds the assembly attributes, which a file-scoped one would not allow.
@@ -591,15 +580,13 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
             sb.AppendLine("{");
         }
 
-        sb.AppendLine($"/// <summary>Registers the non-public <c>[ResourceFilter]</c> <c>{filter.SpecFqn.Replace("global::", string.Empty)}</c> for the host bootstrapper.</summary>");
+        sb.AppendLine($"/// <summary>Registers the non-public resource filter <c>{filter.SpecFqn.Replace("global::", string.Empty)}</c> for the host bootstrapper.</summary>");
         sb.AppendLine("[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
         sb.AppendLine($"public static class {className}");
         sb.AppendLine("{");
         sb.AppendLine("    public static void Register(global::Microsoft.Extensions.DependencyInjection.IServiceCollection services)");
         sb.AppendLine("    {");
-        sb.AppendLine(filter.IsShared
-            ? $"        {tryAdd}.TryAddScoped<{serviceType}, {filter.SpecFqn}>(services);"
-            : $"        {tryAdd}.TryAddSingleton<{serviceType}>(services, {filter.SpecFqn}.{ElarionGeneratorConventions.ResourceFilterSpecificationMember});");
+        sb.AppendLine($"        {ResourceFilterDiscovery.Registration(filter)}");
         sb.AppendLine("    }");
         sb.AppendLine("}");
         if (lastDot >= 0) sb.AppendLine("}");
