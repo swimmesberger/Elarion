@@ -97,7 +97,7 @@ Core. An application that leaves EF therefore loses, beyond the stores that deci
 | Feature | On EF Core today | Proposal for the SQL tier |
 |---|---|---|
 | Pagination (keyset and offset, validated sort) | over `IQueryable` | the session pages the handler's statement, read as a derived table, by a sort map over a generated list of the record's sortable columns (built, [spec 0031](../specs/0031-sql-pagination.md); not as fragments, see below) |
-| Resource filters and rules | expressions over `IQueryable` | a resource filter returns a `SqlStatement` predicate for the caller; the list query splices it, the point check runs it for one key |
+| Resource filters and rules | expressions over `IQueryable` | built ([ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md)): `[ResourceFilter<T>]` over a `[SqlRecord]` gives `Allows(user, operation)`, a `SqlStatement` predicate for the caller; the list query splices it, the point check runs it for one key |
 | Tenant scoping | a query filter and a `SaveChanges` interceptor | a store per tenant, which no statement can leave: 2.8 |
 | Field-level auditing | a `SaveChanges` interceptor | `IAuditScope.AddChange`, as today for every write that goes past the change tracker. Nothing generated until an application needs it |
 | Soft delete | an application interceptor | an archive table per record, not a flag: 2.9 |
@@ -139,7 +139,9 @@ and `Elarion.Paging` no longer depends on EF Core. The statement a paging call t
 snapshot as the derived-table read the call runs, and a page is checked against its record
 ([ADR-0168](decisions/0168-described-pages-and-null-orders-on-the-sql-tier.md)); a nullable column stays no sort key.
 Step 8 built pagination only: the unit of work's time and the
-updated-time trigger, resource filters as predicates and tenant scoping (2.8, step 7) are other rows of this table.
+updated-time trigger, resource filters as predicates (built since,
+[ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md)) and tenant scoping (2.8, step 7) are other
+rows of this table.
 
 Locks are the one row of this table that is about more than the tier. How a write behaves when another runs at
 the same time, and who answers a conflict, a deadlock or a serialization failure, is a concern of the pipeline

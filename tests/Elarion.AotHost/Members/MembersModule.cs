@@ -25,6 +25,7 @@ public static partial class MembersModule {
         services.AddElarionPostgreSqlIdentityPeopleDirectory(new SqlStatement($"display_name"));
         services.AddElarionPostgreSqlIdentityPrincipalDirectory<Guid>();
         services.AddCodeMigration<AddMemberDisplayName>();
+        services.AddElarionIdentitySignInCheck<Member, MemberRole>();
     }
 }
 

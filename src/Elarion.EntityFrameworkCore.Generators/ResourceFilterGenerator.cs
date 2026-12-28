@@ -14,6 +14,7 @@ namespace Elarion.EntityFrameworkCore.Generators;
 /// The predicate composes the declared rules as <c>AND(scope rules) AND OR(grant rules)</c> — a row is visible
 /// when it satisfies every scope (tenant) and at least one grant (owner, or a share recorded in the grants
 /// table for the caller's user/roles) — as a plain typed expression the query provider translates to SQL.
+/// A filter over a <c>[SqlRecord]</c> belongs to the SQL tier, whose generator completes it (ADR-0287).
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ResourceFilterGenerator : IIncrementalGenerator {
@@ -60,7 +61,7 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
     private static readonly DiagnosticDescriptor NoRules = new(
         "ELRES004",
         "ResourceFilter declares no rules",
-        "ResourceFilter class '{0}' declares no rules; set OwnerProperty, TenantProperty, and/or Shared so a predicate can be generated",
+        "ResourceFilter class '{0}' declares no rules; set OwnerProperty, TenantProperty, Shared, Allow, and/or Require so a predicate can be generated",
         "Elarion.EntityFrameworkCore",
         DiagnosticSeverity.Error,
         true);
@@ -69,6 +70,14 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
         "ELRES005",
         "ResourceFilter Shared rule requires ResourceTypeName",
         "ResourceFilter class '{0}' sets Shared = true but no ResourceTypeName; set ResourceTypeName so the grant lookup can match the resource type",
+        "Elarion.EntityFrameworkCore",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor InvalidRuleMember = new(
+        "ELRES006",
+        "ResourceFilter Allow or Require names no rule",
+        "ResourceFilter class '{0}' names '{1}' in {2}, which is not a static property or field of the class typed IQueryAuthorizer<{3}>; state the rule with QueryAuthorizers",
         "Elarion.EntityFrameworkCore",
         DiagnosticSeverity.Error,
         true);
@@ -101,7 +110,8 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
         // The filter class carries the definition; the entity comes from the generic type argument.
         if (ctx.Attributes.Length == 0 ||
             ctx.Attributes[0].AttributeClass is not { TypeArguments.Length: 1 } attributeClass ||
-            attributeClass.TypeArguments[0] is not INamedTypeSymbol entity)
+            attributeClass.TypeArguments[0] is not INamedTypeSymbol entity ||
+            ElarionGeneratorConventions.IsSqlRecord(entity))
             return null;
 
         var location = LocationModel.From(filterClass);
@@ -121,6 +131,8 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
         var idProperty = "Id";
         string? bypassPermission = null;
         string? bypassRole = null;
+        var allow = EquatableArray<string>.Empty;
+        var require = EquatableArray<string>.Empty;
         foreach (var argument in ctx.Attributes[0].NamedArguments)
             switch (argument.Key) {
                 case "OwnerProperty":
@@ -150,6 +162,12 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
                 case "BypassRole":
                     if (argument.Value.Value is string role && role.Length > 0) bypassRole = role;
 
+                    break;
+                case "Allow":
+                    allow = RuleMembers(argument.Key, argument.Value);
+                    break;
+                case "Require":
+                    require = RuleMembers(argument.Key, argument.Value);
                     break;
             }
 
@@ -181,7 +199,9 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
             }
         }
 
-        if (string.IsNullOrEmpty(ownerProperty) && string.IsNullOrEmpty(tenantProperty) && !shared)
+        // A member that was refused above is not "no rule".
+        if (string.IsNullOrEmpty(ownerProperty) && string.IsNullOrEmpty(tenantProperty) && !shared
+            && allow.Count == 0 && require.Count == 0 && diagnostics.All(static d => d.Descriptor != InvalidRuleMember))
             diagnostics.Add(DiagnosticModel.Create(NoRules, location, filterClass.Name));
 
         return new ResourceFilterTarget(
@@ -198,7 +218,38 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
             idParseKind ?? string.Empty,
             diagnostics.ToImmutable(),
             bypassPermission,
-            bypassRole);
+            bypassRole,
+            allow,
+            require);
+
+        // The further rules of the class, composed with QueryAuthorizers (ADR-0287).
+        EquatableArray<string> RuleMembers(string list, TypedConstant value) {
+            if (value.Kind != TypedConstantKind.Array || value.IsNull) return EquatableArray<string>.Empty;
+
+            var names = ImmutableArray.CreateBuilder<string>();
+            foreach (var item in value.Values) {
+                var name = item.Value as string ?? string.Empty;
+                if (filterClass.GetMembers(name).Any(IsRule))
+                    names.Add(name);
+                else
+                    diagnostics.Add(DiagnosticModel.Create(
+                        InvalidRuleMember, location, filterClass.Name, name, list, entity.Name));
+            }
+
+            return names.ToImmutable();
+        }
+
+        bool IsRule(ISymbol member) {
+            var type = member switch {
+                IPropertySymbol { IsStatic: true, IsIndexer: false, GetMethod: not null } property => property.Type,
+                IFieldSymbol { IsStatic: true } field => field.Type,
+                _ => null
+            };
+            return type is INamedTypeSymbol named && named.AllInterfaces.Add(named).Any(candidate =>
+                candidate is { TypeArguments.Length: 1 }
+                && "global::" + candidate.ContainingNamespace.ToDisplayString() + "." + candidate.Name == QueryAuthorizerType
+                && SymbolEqualityComparer.Default.Equals(candidate.TypeArguments[0], entity));
+        }
     }
 
     private static void AddPropertyRule(
@@ -259,7 +310,8 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
     }
 
     private static void Emit(SourceProductionContext context, ResourceFilterTarget target) {
-        if (target.Rules.IsEmpty && !target.Shared) return;
+        var composed = target.Allow.Count > 0 || target.Require.Count > 0;
+        if (target.Rules.IsEmpty && !target.Shared && !composed) return;
 
         var entity = target.EntityGlobalFqn;
         var className = target.ClassName;
@@ -291,19 +343,18 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
             sb.AppendLine($"    public static void Register({ServiceCollectionType} services)");
             sb.AppendLine(
                 $"        => {ServiceCollectionExtensions}.AddScoped<{QueryAuthorizerType}<{entity}>, {className}>(services);");
-            sb.AppendLine();
-            EmitSharedGetFilter(sb, target, entity);
         }
         else {
             sb.AppendLine($"    public static {className} Specification {{ get; }} = new();");
             sb.AppendLine();
             sb.AppendLine($"    private {className}() {{ }}");
-            sb.AppendLine();
-            EmitGetFilter(sb, target, entity);
         }
 
         sb.AppendLine();
-        EmitPrincipalRelation(sb, target, entity);
+        if (composed)
+            EmitComposition(sb, target, entity);
+        else
+            EmitRule(sb, target, entity);
         sb.AppendLine("}");
 
         // Hint name keys on the filter class (not the entity), mirroring the keyset generator.
@@ -312,6 +363,79 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
             .Replace('.', '_')
             .Replace('+', '_');
         context.AddSource($"{hint}.ResourceFilter.g.cs", SourceText.From(sb.ToString(), Encoding.UTF8));
+    }
+
+    // The rule in both directions: which rows a caller may access, and which principals may access a row.
+    private static void EmitRule(StringBuilder sb, ResourceFilterTarget target, string entity) {
+        if (target.Shared) EmitSharedGetFilter(sb, target, entity);
+        else EmitGetFilter(sb, target, entity);
+
+        sb.AppendLine();
+        EmitPrincipalRelation(sb, target, entity);
+    }
+
+    // With Allow or Require the class is AllOf(tenant, Require..., AnyOf(own grants, Allow...)). The scope and the grants of
+    // the properties become two parts, so that a further grant cannot leave the scope and the bypass cannot lift a further
+    // scope; QueryAuthorizers composes them in both directions.
+    private static void EmitComposition(StringBuilder sb, ResourceFilterTarget target, string entity) {
+        const string authorizers = "global::Elarion.Abstractions.Authorization.QueryAuthorizers";
+        const string filterType = "global::System.Linq.Expressions.Expression<global::System.Func<";
+        var scopeRules = target.Rules.Where(static rule => rule.Kind == RuleKindScope).ToImmutableArray();
+        var grantRules = target.Rules.Where(static rule => rule.Kind != RuleKindScope).ToImmutableArray();
+        // Without any grant every row of the scope is allowed, and there is nothing for a bypass to lift.
+        var hasGrants = !grantRules.IsEmpty || target.Shared || target.Allow.Count > 0;
+        var ownGrants = hasGrants && (!grantRules.IsEmpty || target.Shared
+                                      || target.BypassPermission is not null || target.BypassRole is not null);
+
+        var scopes = new List<string>();
+        if (!scopeRules.IsEmpty) scopes.Add("new __Scope()");
+        scopes.AddRange(target.Require);
+        if (hasGrants) {
+            var grants = new List<string>();
+            if (ownGrants) grants.Add(target.Shared ? "new __Grants(__grants)" : "new __Grants()");
+            grants.AddRange(target.Allow);
+            scopes.Add($"{authorizers}.AnyOf<{entity}>({string.Join(", ", grants)})");
+        }
+
+        sb.AppendLine($"    private {QueryAuthorizerType}<{entity}>? __rule;");
+        sb.AppendLine();
+        sb.AppendLine("    // Composed at the first question: a static field another part of the class declares is set by then.");
+        sb.AppendLine($"    private {QueryAuthorizerType}<{entity}> __Rule => __rule ??= {authorizers}.AllOf<{entity}>(");
+        sb.AppendLine($"        {string.Join(",\n        ", scopes)});");
+        sb.AppendLine();
+        sb.AppendLine($"    public {filterType}{entity}, bool>>? GetFilter({CurrentUserType} user, {OperationType} operation)");
+        sb.AppendLine("        => user.IsAuthenticated ? __Rule.GetFilter(user, operation) : __e => false;");
+        sb.AppendLine();
+        sb.AppendLine($"    public {filterType}{entity}, TKey, bool>> GetPrincipalRelation<TKey>(");
+        sb.AppendLine($"        {PrincipalDirectoryType}<TKey> directory,");
+        sb.AppendLine($"        {OperationType} operation)");
+        sb.AppendLine("        where TKey : notnull");
+        sb.AppendLine($"        => (({PrincipalQueryAuthorizerType}<{entity}>)__Rule).GetPrincipalRelation(directory, operation);");
+
+        if (!scopeRules.IsEmpty)
+            EmitPart("__Scope", target with {
+                Rules = scopeRules, Shared = false, BypassPermission = null, BypassRole = null
+            });
+        if (ownGrants) EmitPart("__Grants", target with { Rules = grantRules });
+
+        void EmitPart(string name, ResourceFilterTarget part) {
+            var body = new StringBuilder();
+            if (part.Shared) {
+                body.AppendLine($"    private readonly {GrantSourceType} __grants;");
+                body.AppendLine();
+                body.AppendLine($"    public {name}({GrantSourceType} grants) => __grants = grants;");
+                body.AppendLine();
+            }
+
+            EmitRule(body, part, entity);
+            sb.AppendLine();
+            sb.AppendLine(
+                $"    private sealed class {name} : {QueryAuthorizerType}<{entity}>, {PrincipalQueryAuthorizerType}<{entity}>");
+            sb.AppendLine("    {");
+            foreach (var line in body.ToString().TrimEnd().Split('\n'))
+                sb.AppendLine(line.TrimEnd('\r') is { Length: > 0 } text ? "    " + text : string.Empty);
+            sb.AppendLine("    }");
+        }
     }
 
     private static void EmitGetFilter(StringBuilder sb, ResourceFilterTarget target, string entity) {
@@ -570,9 +694,10 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
         if (scopeTerms.Count > 0 && grantTerms.Count > 0)
             return string.Join(" && ", scopeTerms) + " && (" + string.Join(" || ", grantTerms) + ")";
 
-        return grantTerms.Count > 0
-            ? string.Join(" || ", grantTerms)
-            : string.Join(" && ", scopeTerms);
+        if (grantTerms.Count > 0) return string.Join(" || ", grantTerms);
+
+        // Only the part of a composed rule that holds nothing but a bypass has neither: it grants its holders alone.
+        return scopeTerms.Count > 0 ? string.Join(" && ", scopeTerms) : "false";
     }
 
     private static void EmitKeyResolution(StringBuilder sb, RuleModel rule, string keyVar) {
@@ -631,7 +756,9 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
         string IdParseKind,
         EquatableArray<DiagnosticModel> Diagnostics,
         string? BypassPermission,
-        string? BypassRole);
+        string? BypassRole,
+        EquatableArray<string> Allow,
+        EquatableArray<string> Require);
 
     private sealed record DiagnosticModel(
         DiagnosticDescriptor Descriptor,

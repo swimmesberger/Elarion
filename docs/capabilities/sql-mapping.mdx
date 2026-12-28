@@ -1381,6 +1381,13 @@ deleting every tenant's rows. Replacing the tenant's rows is `DeleteManyAsync(Pr
 `InsertManyAsync(rows, ct)` in one unit of work. See
 [Multi-tenancy → Rows per tenant on the SQL tier](/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-tier).
 
+### Rows a caller may see
+
+`[ResourceFilter<Contact>]` on a partial class declares which rows a caller may access: the owner's, the shared ones,
+those of its tenant. `ContactAccess.Allows(user, ResourceOperation.Read)` is that rule as a predicate for a hand-written
+statement, and `[RequireResource]` asks the same rule about one row. See
+[Resource authorization → On Elarion.Sql](/docs/concepts/resource-authorization#on-elarionsql).
+
 ## Archive tables
 
 A row deleted softly moves to an **archive table** with the same columns, and the live table keeps live rows only

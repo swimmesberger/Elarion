@@ -399,10 +399,12 @@ the handler. In tests, `SimulatedClientConnection.InvokeResponder` answers. On s
 `Elarion.Connections.PostgreSql` (`Elarion.Devices` brings it along), or a client of another node is `client.not_connected`.
 
 Connections and streams end by themselves, on every node, when their sign-in no longer holds: a revoked app password, a
-disabled service account, a blocked device. Never write a loop, a hub message or a poll for that. For accounts of the
+disabled service account, a blocked device, and with `AddElarionIdentity` a person who was locked out, deleted, lost a role or changed
+the password. Never write a loop, a hub message or a poll for that. A flag of your own on the Identity user is a rule:
+`AddElarionIdentitySignInCheck<TUser, TRole>((user, _) => …)`. For accounts of the
 application's own, implement `ISignInCheck` (gets the principals of what is open, returns those that may sign in no longer, one
 statement for all), register it with `AddElarionSignInCheck<T>()`, and call `ISignIns.ChangedAsync(userId, ct)` in the command
-that closes an account. An endpoint of yours that keeps an answer open enters it with `IOpenSignIns.OpenAsync`. See
+that closes an account or locks somebody out: a second instead of a minute. An endpoint of yours that keeps an answer open enters it with `IOpenSignIns.OpenAsync`. See
 <https://elarion.wimmesberger.dev/docs/capabilities/open-sign-ins>.
 
 End a connection with
@@ -653,8 +655,13 @@ the Vite dev server and proxy the operations to the host.
 - **Row visibility is declared once.** `[ResourceFilter<T>]` (with `BypassPermission` for admins — it lifts owner and
   sharing rules, never the tenant scope) filters lists;
   data that belongs to a record (notes, files) uses `WhereAuthorizedVia(...)` on its owner's filter; extra rules are
-  composed with `QueryAuthorizers.AnyOf/AllOf`; a hidden record's point check is
+  static members of the filter class named in `Allow` (grants) and `Require` (scopes, which a bypass does not lift):
+  an `IQueryAuthorizer<T>` made with `QueryAuthorizers` on EF Core; a hidden record's point check is
   `[RequireResource(..., DenyAs = ResourceDenial.NotFound)]` — never a hand-copied visibility predicate per table.
+  Over a `[SqlRecord]` the same attribute gives a predicate: splice
+  `ContactAccess.Allows(user, ResourceOperation.Read)` into every list statement (nothing adds it for you); the point
+  check of `[RequireResource]` is registered with the module. `Allow` and `Require` name methods there,
+  `static SqlStatement Name(SqlResourceRequest<T> request)`.
 - **The UI reads requirements from the contract.** The schema exports each method's `requires`, `readOnly` and
   `[ClientTag]` hints; gate actions with `canCall(rpcMethodInfo[method], capabilities)` instead of repeating
   permission names at call sites (pass `{ params }` for a member-scoped permission).
