@@ -419,10 +419,18 @@ public sealed class NotifyLockTests : IAsyncLifetime {
         await using var node = services.BuildServiceProvider();
         await RunAsync(admin, "ALTER SYSTEM SET synchronous_standby_names = 'nobody'");
         await RunAsync(admin, "SELECT pg_reload_conf()");
-        await RunAsync(holder, "BEGIN; INSERT INTO parents VALUES ('holder'); NOTIFY other");
-        var holding = RunAsync(holder, "COMMIT");
-        await Wait.UntilAsync(async () => await CountAsync(admin,
-            "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'SyncRep'") == 1);
+        // The server's processes read the new setting one after the other: until all have, a commit still goes through.
+        var holding = Task.CompletedTask;
+        var held = 0;
+        await Wait.UntilAsync(async () => {
+            if (holding.IsCompleted) {
+                await holding;
+                await RunAsync(holder, $"BEGIN; INSERT INTO parents VALUES ('holder {++held}'); NOTIFY other");
+                holding = RunAsync(holder, "COMMIT");
+            }
+
+            return await CountAsync(admin, "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'SyncRep'") == 1;
+        });
 
         await using var scope = node.CreateAsyncScope();
         await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
@@ -438,7 +446,7 @@ public sealed class NotifyLockTests : IAsyncLifetime {
         await RunAsync(admin, "SELECT pg_reload_conf()");
         await committing;
         await holding;
-        (await CountAsync(admin, "SELECT count(*) FROM parents")).Should().Be(2);
+        (await CountAsync(admin, "SELECT count(*) FROM parents")).Should().Be(held + 1);
     }
 
     private static async Task RunAsync(NpgsqlConnection connection, string sql) {
