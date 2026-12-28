@@ -10,7 +10,8 @@ status: draft
 - Status: Proposed
 - Date: 2026-12-28
 - Amends: [ADR-0236](0236-one-build-time-export-writes-the-schema-and-the-openapi-documents.md) (the export writes one
-  more document and compares), [ADR-0252](0252-a-postponed-job-uses-up-no-attempt-and-may-hold-its-queue.md) (a second
+  more document and compares; the comparison reads the JSON of an OpenAPI document, still without a reference to an OpenAPI
+  package), [ADR-0252](0252-a-postponed-job-uses-up-no-attempt-and-may-hold-its-queue.md) (a second
   reason to wait without using up an attempt)
 - Related: [ADR-0316](0316-a-generated-client-passes-what-it-does-not-know-and-hears-of-a-new-server.md) (the client's
   side), [ADR-0082](0082-requiredness-comes-from-nullability-in-both-directions.md) (requiredness),
@@ -122,12 +123,12 @@ does, and here Elarion writes both sides.
    modules. It hears of that in one warning for the module, which points to the changelog and is accepted as a whole, because
    the developer cannot keep a member they did not write.
 
-### Why an application keeps an old name when the framework does not
+### Why an application keeps a former name when the framework does not
 
 `AGENTS.md` says "Remove, do not deprecate", and it stays true for Elarion's own API. The two cases differ in who meets
 the change. An application that updates a package compiles against it: the compiler finds every use, at a time the
 developer chose, with the changelog at hand. A browser tab compiles nothing, did not choose the time and reads no
-changelog. A row does so even less. So the old name is kept, but only as long as such a reader exists: one release for a
+changelog. A row does so even less. So the former name is kept, but only as long as such a reader exists: one release for a
 tab, until the last row is gone for a row. A stub in the framework would have no such end.
 
 ## Consequences

@@ -92,7 +92,8 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   row in `ContractRules`, in its test and in the table of `docs/concepts/changing-contracts.mdx`, all in the same change.
 - A store that keeps a payload or a name an application chose registers `IStoredContracts` beside its other services (ADR-0315),
   with `TryAddEnumerable`. It only lists kind, name, former names and types; `StoredContractSchemaExporter` describes them, and a new kind
-  gets its block in `StoredContractBlocks`, with the way out its rows have. Its `CheckAsync` reads the rows for `contracts check` with
+  gets its constant in `StoredContractKinds`, its place in that exporter, its block in `StoredContractBlocks`, with the way out its rows have,
+  and its word in `ContractCheckText`. Its `CheckAsync` reads the rows for `contracts check` with
   columns the first version of the table has, writes nothing, and hands over the exception of a row instead of a text of its own.
 
 ### Serialization and AOT

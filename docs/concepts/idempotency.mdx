@@ -77,7 +77,7 @@ public sealed class ApproveInvoice(…) : IHandler<ApproveInvoice.Command, Resul
 ### Renaming a command
 
 A key without an `Operation` is kept under the full name of the request type. When you rename the command or move it to another
-namespace, a retry over the deployment is a new command and runs again. Keep the old name:
+namespace, a retry over the deployment is a new command and runs again. Keep the former name:
 
 ```csharp
 [Idempotent(Operation = "Billing.Invoices.FinaliseInvoice+Command")]

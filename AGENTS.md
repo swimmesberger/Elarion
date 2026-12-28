@@ -149,7 +149,8 @@ instead of weakening a guarantee silently. What SQLite does support must be corr
 - `Elarion.AspNetCore.OpenApi` is the only package that references `Microsoft.AspNetCore.OpenApi`; do not
   leak OpenAPI into the base HTTP transport or the build-time export, and do not introduce an OpenAPI-specific
   MSBuild package or an OpenAPI client generator. The build-time export writes the OpenAPI documents through
-  `IBuildTimeDocument`, which the OpenAPI package fills (ADR-0236).
+  `IBuildTimeDocument`, which the OpenAPI package fills (ADR-0236), and compares those of the HTTP APIs with the last
+  release by their JSON alone (ADR-0315).
   Identity's web-free model stays in `Elarion.EntityFrameworkCore.Identity`; the ASP.NET package owns only
   host wiring.
 - EF packages own EF mapping, EF generation, and EF-specific runtime behavior. Provider-neutral contracts
