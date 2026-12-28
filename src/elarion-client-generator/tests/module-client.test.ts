@@ -60,7 +60,7 @@ describe('--framework elarion-ui', () => {
     expect(generated.frameworkAdapterSource).toContain("from './rpc-client.ts'")
   })
 
-  it('answers the same client while the transport is the same, and calls over it', async () => {
+  it('answers the same client while the transport is the same, calls over it, and tells it the build of the server', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'elarion-module-client-'))
     const all = {...packageStubs(), ...files(generateRpcClientFiles(plainSchema('Notes'), {framework: 'elarion-ui'}))}
     // The schemas need zod, which this test does not.
@@ -80,18 +80,21 @@ describe('--framework elarion-ui', () => {
     const shell = await import(pathToFileURL(join(dir, 'node_modules/@swimmesberger/elarion-ui-headless/react.js')).href) as
       {setTransport(transport: unknown): void}
     const urls: string[] = []
+    const builds: string[] = []
     const transport = (rpcUrl: string) => ({
       rpcUrl,
       fetch: async (input: RequestInfo | URL) => {
         urls.push(String(input instanceof Request ? input.url : input))
-        return new Response('{}', {headers: {'content-type': 'application/json'}})
+        return new Response('{}', {headers: {'content-type': 'application/json', 'Elarion-Build': 'b1'}})
       },
+      onServerBuild: (build: string) => builds.push(build),
     })
 
     shell.setTransport(transport('https://one.test/rpc'))
     const first = useNotesClient()
     expect(useNotesClient()).toBe(first)
     await first.call('notes.list', {})
+    expect(builds).toEqual(['b1'])
     shell.setTransport(transport('https://two.test/rpc'))
     expect(useNotesClient()).not.toBe(first)
     expect(urls).toHaveLength(1)
@@ -145,6 +148,7 @@ function packageStubs(): Record<string, string> {
     [`${headless}/react.d.ts`]: [
       'export declare function useShell(): { transport: {',
       '  rpcUrl: string; headers?: HeadersInit; fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>',
+      '  onServerBuild?: (build: string) => void',
       '} }',
       '',
     ].join('\n'),

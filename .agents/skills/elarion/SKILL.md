@@ -580,7 +580,9 @@ The installable-app shell is `@swimmesberger/elarion-pwa` (ADR-0083), not a hand
 export in the same worker as `registerWebPushHandlers` (`network-only` navigations for server-rendered pages with
 personal data, `network-first` for an SPA shell), `registerServiceWorker('/sw.js')`, `createInstallPrompt()` at module
 load, and `createUpdateWatcher({ currentVersion })` wired to the router's resolved navigations — it reloads into a new
-deploy only on a path change with no dialog open or field focused, never on a foreground return. Behind an
+deploy only on a path change with no dialog open or field focused, never on a foreground return. Pass `updates.serverBuild` as
+`onServerBuild` to `createRpcApi`, `createElarionEvents` and the shell's `transport`, in a browser tab application as well: an open
+page then asks for its update when a new server answers. On another origin, expose `Elarion-Build` in the CORS policy. Behind an
 authenticating proxy (Cloudflare Access, IAP, oauth2-proxy) pass `createSessionRenewal()`'s `fetch` to the generated
 operation client and as `fetch` to the generated events client: an expired proxy session then renews with one
 reload instead of failing as a CORS error — don't hand-roll an `X-Requested-With`/reload-on-401 wrapper.

@@ -1,14 +1,19 @@
 import path from "node:path"
 import {elarionUiModules} from "@swimmesberger/elarion-contributions/vite"
+import {appVersionFile} from "@swimmesberger/elarion-pwa/vite"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import {defineConfig} from "vite"
+
+// The pipeline passes the stamp of the build; a build by hand is "dev". It is in the bundle and in /app-version.json, so that an
+// open page can ask whether a newer one is deployed (src/lib/updates.ts).
+const version = process.env.APP_VERSION?.trim() || "dev"
 
 export default defineConfig({
   // elarionUiModules finds the packaged UI modules among the dependencies (here @billing-sample/help and
   // @acme/time-tracking, by the "elarion" marker in their package.json), serves them as virtual:elarion-ui-modules, and adds them to Tailwind's
   // sources in src/index.css.
-  plugins: [elarionUiModules(), react(), tailwindcss()],
+  plugins: [elarionUiModules(), appVersionFile({version, define: "__APP_VERSION__"}), react(), tailwindcss()],
   resolve: {
     alias: {"@": path.resolve(import.meta.dirname, "./src")},
     // Hook-using libraries must resolve to this app's single React instance, and the UI packages to its one

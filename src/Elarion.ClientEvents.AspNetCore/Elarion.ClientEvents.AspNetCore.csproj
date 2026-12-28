@@ -10,6 +10,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <!-- The identity of the build, which every answer names. -->
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
     <ProjectReference Include="..\Elarion.ClientEvents\Elarion.ClientEvents.csproj"/>
   </ItemGroup>
 

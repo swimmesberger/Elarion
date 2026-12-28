@@ -28,6 +28,13 @@ minor releases may include breaking changes.
   `workflows check`: write `contracts check` in your pipeline. **[BREAKING]** for an `ISettingsStore` of your own: implement
   `ReadAllAsync`, which reads every entry of every scope. See [Asking the
   database](https://elarion.wimmesberger.dev/docs/concepts/changing-contracts#asking-the-database).
+- **An open page hears of a new server** (`Elarion`, `Elarion.AspNetCore`, `Elarion.ClientEvents.AspNetCore`,
+  `@swimmesberger/elarion-client-generator`, `@swimmesberger/elarion-ui-headless`, `@swimmesberger/elarion-pwa`, spec 0162, ADR-0316). Every
+  answer of the operation wire and the event stream names the build of the server in the header `Elarion-Build`. The generated clients
+  hand it to `onServerBuild`, and `updates.serverBuild` of the update watcher asks for a new web application then, also in a tab nobody
+  leaves: `createRpcApi({ onServerBuild: updates.serverBuild })`, the same for `createElarionEvents` and the shell's `transport`. When a page
+  reloads has not changed. For a page on another origin, expose the header in the CORS policy. `Elarion.ClientEvents.AspNetCore` references
+  `Elarion` now. See [Hearing of a new server](https://elarion.wimmesberger.dev/docs/capabilities/pwa#hearing-of-a-new-server).
 - **An operation keeps its former names** (`Elarion.Abstractions`, `Elarion.AspNetCore`, `Elarion.AspNetCore.Mcp`, `Elarion.Agents`, spec 0161,
   ADR-0315): `[Operation("invoices.issue", Aliases = ["invoices.create"])]` still answers a page of the last release, on every transport
   that routes by name, with the permission of the present name. Documents, tools and the generated client show the present name only. A

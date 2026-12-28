@@ -91,6 +91,8 @@ export interface ShellTransport {
   /** Headers for every call: credentials, trace propagation. */
   readonly headers?: () => HeadersInit | Promise<HeadersInit>
   readonly fetch?: typeof fetch
+  /** Hears the build of the server with every answer; what the application's own client has (`updates.serverBuild`). */
+  readonly onServerBuild?: (build: string) => void
 }
 
 /** The props of the shell's error boundary. */

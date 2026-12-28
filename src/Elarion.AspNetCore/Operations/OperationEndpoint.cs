@@ -42,6 +42,7 @@ internal sealed class OperationEndpoint {
     }
 
     internal async Task InvokeAsync(HttpContext context) {
+        BuildHeader.Write(context);
         // Refused before the body is read: a body that is not JSON is the shape of a cross-site form or a no-cors fetch,
         // which a browser sends without a CORS preflight and with the site's cookies.
         if (!context.Request.HasJsonContentType()) {
@@ -167,6 +168,7 @@ internal sealed class OperationEndpoint {
     /// that is not JSON answers <c>415</c> (routing set the operation's endpoint aside for its content type).
     /// </summary>
     internal static Task RefuseUnmatchedAsync(HttpContext context) {
+        BuildHeader.Write(context);
         var name = context.Request.RouteValues["operation"] as string ?? string.Empty;
         var dispatcher = context.RequestServices.GetRequiredService<OperationDispatcher>();
         if (!dispatcher.TryGetRoute(name, OperationTransports.Rpc, out var route))

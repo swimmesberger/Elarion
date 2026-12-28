@@ -22,6 +22,12 @@ export const DEFAULT_CHECK_INTERVAL_MS = 60_000
 /** No second update reload within this window — a proxy serving a stale version file must not cause a loop. */
 export const DEFAULT_RELOAD_GUARD_MS = 60_000
 
+/**
+ * How long after a question about a server's build the next one waits: a server is often replaced minutes before the web
+ * application is, and a deployment of the server alone brings no new one. After the last wait the build counts as known.
+ */
+const SERVER_BUILD_WAITS_MS = [60_000, 120_000, 240_000, 480_000]
+
 /** The sessionStorage key of the last update reload (per tab; it survives the reload itself). */
 export const DEFAULT_RELOAD_STORAGE_KEY = 'elarion.pwa.reloadedAt'
 
@@ -244,6 +250,14 @@ export interface UpdateWatcher {
    * next safe page change.
    */
   check(options?: { force?: boolean }): Promise<UpdateDecision>
+  /**
+   * Hears the build of the server that answered: give it to the generated clients as it is,
+   * `createRpcApi({ onServerBuild: updates.serverBuild })`, and the same for the event stream. A build it does not know
+   * is a reason to ask the server, not to reload: a `pending` result waits for the next safe page change as ever. It asks
+   * once for the first build, since the page may be older than its first call, and up to five times within a quarter of
+   * an hour for another one, always within the check interval and only when an answer arrives, never on a timer.
+   */
+  readonly serverBuild: (build: string) => void
   /** Whether a newer build is live and waiting for the next safe page change. */
   isPending(): boolean
   /** Calls `listener` when {@link isPending} changes — e.g. to show an "Update available" hint. */
@@ -265,11 +279,13 @@ export interface UpdateWatcher {
  * Watches for a new deploy of the web build and reloads into it at a safe moment: checks when the app returns to the
  * foreground (at most once per `checkIntervalMs`), marks a different served version as pending, and reloads on the
  * next navigation that changed the path while no dialog is open and no field is focused — never more than once per
- * `reloadGuardMs`.
+ * `reloadGuardMs`. Connected to the generated client ({@link UpdateWatcher.serverBuild}), it checks when a new server
+ * answers too, which a page that stays in view needs.
  *
  * @example
  * ```ts
  * const updates = createUpdateWatcher({ currentVersion: __APP_VERSION__, enabled: import.meta.env.PROD })
+ * const rpc = createRpcApi({ onServerBuild: updates.serverBuild })
  * router.subscribe('onResolved', (event) => updates.navigationResolved({ pathChanged: event.pathChanged }))
  * ```
  */
@@ -292,6 +308,8 @@ export function createUpdateWatcher(options: UpdateWatcherOptions): UpdateWatche
   let inFlight: Promise<UpdateDecision> | null = null
   let lastPath = options.initialPath ?? globalThis.location?.pathname ?? ''
   let memoryReloadAt = Number.NEGATIVE_INFINITY
+  // The builds of the server heard of so far: how long to wait after each question still to ask, and when the next may be.
+  const serverBuilds = new Map<string, { waits: number[]; askAt: number }>()
 
   const setPending = (value: boolean) => {
     if (pending === value) return
@@ -340,6 +358,22 @@ export function createUpdateWatcher(options: UpdateWatcherOptions): UpdateWatche
     }
   }
 
+  const serverBuild = (build: string): void => {
+    if (!enabled) return
+    let known = serverBuilds.get(build)
+    if (known === undefined) {
+      // The first one is as likely the page's own server as a newer one, so it is worth one question.
+      known = { waits: serverBuilds.size === 0 ? [0] : [...SERVER_BUILD_WAITS_MS, 0], askAt: Number.NEGATIVE_INFINITY }
+      serverBuilds.set(build, known)
+    }
+    const at = now()
+    // A question the interval forbids is not lost: the next answer of this server asks it.
+    if (pending || known.waits.length === 0 || at < known.askAt) return
+    if (!shouldCheckForUpdate({ now: at, lastCheckAt, intervalMs: checkIntervalMs })) return
+    known.askAt = at + (known.waits.shift() ?? 0)
+    void check()
+  }
+
   const onVisibilityChange = () => {
     if (doc?.visibilityState === 'visible') void check()
   }
@@ -362,6 +396,7 @@ export function createUpdateWatcher(options: UpdateWatcherOptions): UpdateWatche
 
   return {
     check,
+    serverBuild,
     isPending: () => pending,
     subscribe(listener) {
       listeners.add(listener)

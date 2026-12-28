@@ -6,6 +6,7 @@ using Billing.Infrastructure.Collections;
 using Billing.Infrastructure.Email;
 using Billing.Infrastructure.Ocr;
 using Elarion.AspNetCore.ProxyIdentity;
+using Elarion.Hosting;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
@@ -76,7 +77,9 @@ builder.Services.AddAuthorization();
 // query is sent with the QUERY method, which the browser preflights.
 const string DevCorsPolicy = "dev-frontend";
 builder.Services.AddCors(o => o.AddPolicy(DevCorsPolicy, p =>
-    p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
+    // The web app reads the build of the API in the answers, to ask for its own update; a browser hides the header from a page
+    // of another origin unless the policy names it.
+    p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod().WithExposedHeaders(BuildIdentity.HttpHeader)));
 
 // Telemetry: every Elarion source and meter ("Elarion.*") plus the database signals (Npgsql command spans,
 // Npgsql meters) and structured logs, so the Aspire dashboard shows the whole story over OTLP:

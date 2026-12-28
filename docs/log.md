@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **Update**: the second part of [spec 0162](../specs/0162-an-old-client-and-a-new-server.md) is built: each answer names the build of the server, and [an open page asks for its update](capabilities/pwa.mdx#hearing-of-a-new-server) when a new one answers
 * **Update**: [Changing contracts](concepts/changing-contracts.mdx) and [Commands](reference/commands.mdx) describe `contracts check`, which asks the database what a build cannot read and replaces `workflows check` ([ADR-0315](decisions/0315-a-released-contract-is-kept-until-somebody-takes-it-back.md)).
 * **Update**: the fourth part of [spec 0161](../specs/0161-contracts-that-outlive-a-build.md) is built: the build compares what is stored with the last release, and [Changing contracts](concepts/changing-contracts.mdx) says how a stored name is changed and how a store of an application joins
 * **Update**: the first part of [spec 0162](../specs/0162-an-old-client-and-a-new-server.md) is built: a generated client passes what only a newer server sends, and [the page of the client](capabilities/transports/typescript-client.mdx#result-validation) says what passes, what fails and how to write a label for a value the types do not name

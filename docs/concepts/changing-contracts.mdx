@@ -84,6 +84,12 @@ gone. The same goes for every new page after a rollback. Three ways to deal with
   page that relies on it.
 - **Let a page stay with one build** while a deployment rolls, with a sticky session at the load balancer.
 
+### An old page on a new server
+
+An open page hears of the deployment with its next call and [reloads when the user goes to another
+page](/docs/capabilities/pwa#hearing-of-a-new-server), once its clients are connected to the update watcher. Until then it runs the old
+code, for minutes or for an evening. That is what the first and the third column of the table are about.
+
 ## The ways out
 
 The build says which one fits. It cannot know that no page uses a member any more, so the last step of a prepared change is
@@ -329,7 +335,8 @@ once outside of any, where a table that only the tenants have must answer nothin
 - **A member that comes back.** Removed in one release and added with another type in a later one: each step is reported, but
   a row from before the first one still has the old type.
 - **The snapshot of an [actor](/docs/concepts/actors).** Change its state as you would change the state of a durable object.
-- **What a job saves for its next attempt,** and the answers the steps of a [workflow](/docs/capabilities/workflows) recorded.
+- **What a job saves for its next attempt,** and the answers the steps of a [workflow](/docs/capabilities/workflows) recorded. Of open
+  runs, [`contracts check`](#asking-the-database) reads the latter.
 - **Results in a cache.** They live in the memory of each node, so no build reads those of another.
 
 ## Properties

@@ -7,6 +7,7 @@ using Elarion;
 using Elarion.Abstractions.Identity;
 using Elarion.ClientEvents;
 using Elarion.ClientEvents.AspNetCore;
+using Elarion.Hosting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -75,10 +76,16 @@ public static class ClientEventEndpointsExtensions {
         // call sites (ADR-0071). The shape MethodInfo keeps ApiExplorer describing the endpoint (the
         // `subscriptions` query parameter) exactly as the typed signature did.
         return endpoints.MapGet(pattern, (RequestDelegate)HandleRequestAsync)
-            .WithMetadata(((Func<HttpContext, string?, CancellationToken, Task<IResult>>)ApiShape).Method);
+            .WithMetadata(((Func<HttpContext, string?, CancellationToken, Task<IResult>>)ApiShape).Method,
+                endpoints.ServiceProvider.GetService<BuildIdentity>() ?? BuildIdentity.Of(endpoints.ServiceProvider));
     }
 
     private static async Task HandleRequestAsync(HttpContext context) {
+        // A page that only listens hears of a deployment when its stream connects again (spec 0162). UseElarion() writes it
+        // too, for the refusals of the middleware before this endpoint.
+        if (context.GetEndpoint()?.Metadata.GetMetadata<BuildIdentity>() is { } build)
+            context.Response.Headers[BuildIdentity.HttpHeader] = build.Value;
+
         // Replicates the optional [FromQuery]-style binding the typed signature had: absent → null,
         // repeated values → comma-joined.
         var subscriptions = context.Request.Query["subscriptions"] is { Count: > 0 } values

@@ -9,7 +9,8 @@ loads its assets from the cache, and moves to a new deploy without throwing away
   `isAppleTouchDevice()` and the pure `installOption()` are exported too.
 - **Updates** — `createUpdateWatcher({ currentVersion })` asks the server which web build is live when the app returns
   to the foreground and reloads into a new one **on the next navigation that changed the path**, never on the
-  foreground return itself, never while a dialog is open or a field is focused, at most once a minute.
+  foreground return itself, never while a dialog is open or a field is focused, at most once a minute. Its `serverBuild`,
+  given to the generated clients as `onServerBuild`, asks when a new server answers as well.
 - **Session renewal** — `createSessionRenewal()` for an app behind an authenticating proxy (Cloudflare Access, IAP,
   oauth2-proxy): its `fetch` (for the generated RPC client and the client-events client) marks calls so the proxy
   answers an expired session with `401` instead of a login redirect, and an expired session reloads the page once so
@@ -37,7 +38,7 @@ router.subscribe('onResolved', (event) => updates.navigationResolved({ pathChang
 
 // Behind an authenticating proxy:
 const session = createSessionRenewal({ onSignedOut: () => showSignedOut() })
-export const rpc = createRpcApi({ fetch: session.fetch })
+export const rpc = createRpcApi({ fetch: session.fetch, onServerBuild: updates.serverBuild })
 export const events = createElarionEvents({ url: '/events', fetch: session.fetch })
 ```
 

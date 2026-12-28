@@ -26,7 +26,8 @@ offline page, and every UI string stay in the application.
 2. The **head tags**: the manifest link, the iOS tags, `viewport-fit=cover`.
 3. A **service worker** composed from `registerShellRouter` (and `registerWebPushHandlers` if the app sends pushes),
    bundled into one script at `/sw.js`.
-4. **Registration** and the **update watcher** in the client entry, the watcher wired to the router.
+4. **Registration** and the **update watcher** in the client entry, the watcher wired to the router and to the generated
+   clients.
 5. **Caching headers** on the host: hashed assets immutable, everything else revalidated.
 6. The **iOS details**: 16 px inputs, safe-area insets, no rubber-band in standalone mode.
 7. Behind an **authenticating proxy** (Cloudflare Access, IAP, oauth2-proxy): **session renewal** on the operation and
@@ -239,9 +240,11 @@ prompt after `appinstalled` or once it was shown — a prompt can be used once. 
 
 ## Reloading into a new deploy
 
-An installed app is resumed, not reopened: after a deploy that adds an enum value, the old client in memory fails
-validation on the new answer and shows an empty list — for days. So the app compares its own build with the one
-the server ships when it returns to the foreground, and reloads into the new one.
+An installed app is resumed, not reopened, and a browser tab stays open for days. Its client
+[passes what only a newer server sends](/docs/capabilities/transports/typescript-client#result-validation), but shows a new enum value
+without a label, and a change that [breaks the contract](/docs/concepts/changing-contracts) breaks the page. So the page compares its
+own build with the one the server ships, when it returns to the foreground and when
+[a new server answers](#hearing-of-a-new-server), and reloads into the new one. None of this needs an installed app or a service worker.
 
 **Never on the foreground return itself.** Coming back from the camera (a `capture` file input), a share sheet or a
 password manager is a foreground return too, and the page may hold a whole form in local state — with nothing on
@@ -308,6 +311,34 @@ function ApplyUpdates() {
   return null
 }
 ```
+
+### Hearing of a new server
+
+A page that nobody leaves never returns to the foreground. But every answer of the operation wire and each connect of the
+event stream [names the server's build](/docs/capabilities/transports/operations#the-build-of-the-server). Connect the generated clients
+to the watcher:
+
+```ts title="src/lib/rpc.ts"
+import { updates } from './updates'
+
+export const rpc = createRpcApi({ onServerBuild: updates.serverBuild })
+export const events = createElarionEvents({ url: '/events', onServerBuild: updates.serverBuild })
+```
+
+The clients of the [UI packages](/docs/concepts/frontend-modules/ui-packages) hear of it through the shell:
+`transport: { rpcUrl: '/rpc', onServerBuild: updates.serverBuild }`.
+
+A build the watcher does not know is a reason to **ask**, not to reload. The version file decides whether the web application is new,
+and the rules above decide when the page reloads:
+
+- For the first build it asks once: the page may have been loaded before a deployment and make its first call after it.
+- For another one it asks at once and, as long as that server answers and the web application is the same, after 1, 2, 4 and 8
+  minutes more. Then it knows the build. So an API that was deployed alone reloads nothing, and a web application that
+  comes some minutes after its API is found.
+- All reasons together ask at most once per `checkIntervalMs`. There is no timer: a page that hears nothing asks nothing.
+
+A page on another origin than its API needs the header [exposed by the CORS
+policy](/docs/capabilities/transports/operations#the-build-of-the-server). Without it only the return to the foreground asks.
 
 A response that fails the running build's validation is the surest sign a newer contract is live. Force a check
 there (it still reloads only on the next safe page change):
@@ -442,5 +473,6 @@ header @pwaNoCache {
 - The router precaches a fixed list; it does not read a build manifest. Assets are cached on first use, which covers
   the routes a user actually visited. An app that must work fully offline from the first visit needs a generated
   precache list (for example Workbox's `injectManifest`) — and then likely Workbox altogether.
-- The update watcher reloads the page; it does not swap modules in place. A page holding unsaved state is protected
+- The update watcher reloads the page; it does not swap modules in place. A page that nobody leaves, a dashboard on a wall for
+  example, shows the update as pending until somebody navigates or the application calls `reloadNow()`. A page holding unsaved state is protected
   by the navigation rule, not by the reload.

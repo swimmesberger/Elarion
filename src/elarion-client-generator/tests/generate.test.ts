@@ -1737,6 +1737,7 @@ describe('RPC client generator', () => {
       '  timeoutMs: 30_000,',
       "  timeoutFor: (method) => method === 'user.get' ? 180_000 : undefined,",
       "  mapError: (error, context) => new Error(context.methods.join(','), { cause: error }),",
+      '  onServerBuild: (build: string): void => console.log(build),',
       '})',
       "export const once = client.call('math.add', { left: 1, right: 2 }, { timeoutMs: false })",
       'export const retry = (count: number, error: unknown): boolean =>',
@@ -3749,6 +3750,32 @@ describe('client events (ADR-0043)', () => {
     expect(server.connections[1].headers.get('Last-Event-ID')).toBe('event-7')
   })
 
+  it('spec 0162, FR-010: hands the build of the server to onServerBuild whenever the stream connects', async () => {
+    const generated = generateRpcClientFiles(eventsTestSchema())
+    const eventsModule = await loadGeneratedEventsClient(generated.eventsClientSource as string)
+    const server = new FakeEventServer()
+    const builds: string[] = []
+    const events = eventsModule.createElarionEvents({
+      url: '/events', fetch: server.fetch, reconnectDelay: () => 0, onServerBuild: (build) => builds.push(build),
+    })
+    server.build = 'b1'
+    events['invoicing']['invoiceChanged'].subscribe(() => {
+    })
+    await settle()
+    expect(builds).toEqual(['b1'])
+
+    // The server is replaced: the stream ends and connects again, and no event has to come for the page to know.
+    server.build = 'b2'
+    server.connections[0].end()
+    await settle()
+    server.build = undefined
+    server.connections[1].end()
+    await settle()
+
+    expect(server.connections).toHaveLength(3)
+    expect(builds).toEqual(['b1', 'b2'])
+  })
+
   it('cancels a pending reconnect when the client is closed', async () => {
     const generated = generateRpcClientFiles(eventsTestSchema())
     const eventsModule = await loadGeneratedEventsClient(generated.eventsClientSource as string)
@@ -3771,11 +3798,13 @@ describe('client events (ADR-0043)', () => {
 class FakeEventServer {
   readonly connections: FakeEventConnection[] = []
   readonly refusals: Array<() => Response> = []
+  /** What the server names its build, in the Elarion-Build header. */
+  build: string | undefined
 
   readonly fetch = async (url: string, init: RequestInit): Promise<Response> => {
     const refusal = this.refusals.shift()
     if (refusal !== undefined) return refusal()
-    const connection = new FakeEventConnection(url, init)
+    const connection = new FakeEventConnection(url, init, this.build)
     this.connections.push(connection)
     return connection.response
   }
@@ -3786,13 +3815,16 @@ class FakeEventConnection {
   aborted = false
   private stream!: ReadableStreamDefaultController<Uint8Array>
 
-  constructor(readonly url: string, readonly init: RequestInit) {
+  constructor(readonly url: string, readonly init: RequestInit, build?: string) {
     const body = new ReadableStream<Uint8Array>({
       start: (controller) => {
         this.stream = controller
       },
     })
-    this.response = new Response(body, {status: 200, headers: {'Content-Type': 'text/event-stream; charset=utf-8'}})
+    this.response = new Response(body, {
+      status: 200,
+      headers: {'Content-Type': 'text/event-stream; charset=utf-8', ...(build === undefined ? {} : {'Elarion-Build': build})},
+    })
     init.signal?.addEventListener('abort', () => {
       this.aborted = true
       this.fail()
@@ -3851,6 +3883,7 @@ interface EventsClientModule {
     credentials?: RequestCredentials
     validateEvents?: boolean
     onEventError?: (topic: string, error: unknown) => void
+    onServerBuild?: (build: string) => void
     reconnectDelay?: (attempt: number) => number
   }): { $client: EventsClientForTests } & Record<string, Record<string, EventsTopicApiForTests>>
 }
@@ -5095,6 +5128,54 @@ describe('answers of a newer server (spec 0162)', () => {
     expect(command).toMatchObject({name: 'RpcResultValidationError', method: 'invoices.issue', readOnly: false})
     await expect(answering({items: [{...valid, status: 'Overdue'}]}).call('invoices.list', {status: 'Draft'}))
       .resolves.toMatchObject({items: [{status: 'Overdue'}]})
+  })
+
+  it('FR-010, FR-011: hands the build of every answer to onServerBuild, sends nothing, and works without the header', async () => {
+    const client = await importGeneratedClient(generateRpcClientFiles(schema))
+    const builds: string[] = []
+    const requests: Headers[] = []
+    const answers: Response[] = [
+      new Response(JSON.stringify(valid), {headers: {'Elarion-Build': 'b1'}}),
+      new Response(JSON.stringify({code: 'forbidden', detail: 'Not you.'}), {status: 403, headers: {'Elarion-Build': 'b2'}}),
+      new Response('<html>', {status: 200, headers: {'Elarion-Build': 'b3'}}),
+      new Response(JSON.stringify(valid)),
+    ]
+    const rpc = client.createRpcClient({
+      fetch: async (_: unknown, init?: RequestInit) => {
+        requests.push(new Headers(init?.headers))
+        return answers.shift() as Response
+      },
+      onServerBuild: (build: string) => builds.push(build),
+    })
+
+    await rpc.call('invoices.issue', {})
+    await expect(rpc.call('invoices.issue', {})).rejects.toMatchObject({status: 403})
+    await expect(rpc.call('invoices.issue', {})).rejects.toBeInstanceOf(client.RpcProtocolError)
+    await rpc.call('invoices.issue', {})
+
+    expect(builds).toEqual(['b1', 'b2', 'b3'])
+    expect(requests.some((headers) => headers.has('Elarion-Build'))).toBe(false)
+  })
+
+  it('FR-010: answers the call although the listener of the build throws', async () => {
+    const client = await importGeneratedClient(generateRpcClientFiles(schema))
+    // What is thrown in a microtask of its own is an uncaught error, which the test keeps for itself.
+    const reported: unknown[] = []
+    const later = vi.spyOn(globalThis, 'queueMicrotask')
+      .mockImplementation((callback) => void Promise.resolve().then(callback).catch((error: unknown) => reported.push(error)))
+    try {
+      const rpc = client.createRpcClient({
+        fetch: async () => new Response(JSON.stringify(valid), {headers: {'Elarion-Build': 'b1'}}),
+        onServerBuild: () => {
+          throw new Error('listener')
+        },
+      })
+
+      await expect(rpc.call('invoices.issue', {})).resolves.toMatchObject({id: 7})
+    } finally {
+      later.mockRestore()
+    }
+    expect(reported).toEqual([new Error('listener')])
   })
 
   const unknownParts: [string, string, (schema: Record<string, any>) => void][] = [

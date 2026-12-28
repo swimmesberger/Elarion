@@ -78,6 +78,11 @@ export interface RpcClientOptions {
   // the original as `cause`, so isRetryable and the decision helpers still recognise it. Returning undefined
   // rethrows the original.
   readonly mapError?: (error: unknown, context: RpcRequestContext) => unknown
+  // Called with the build of the server that answered (the Elarion-Build header), for every answer that names one, a
+  // refusal included. The value is the same on every node of one build and says nothing else, not even which build
+  // is newer. Give it to the update watcher of @swimmesberger/elarion-pwa (`updates.serverBuild`), which asks for the
+  // application's update when it is new. On another origin the host's CORS policy has to expose the header.
+  readonly onServerBuild?: (build: string) => void
 }
 
 export interface RpcRequestOptions {
@@ -604,6 +609,7 @@ export function createRpcClient(options: RpcClientOptions = {}): RpcClient {
         body: JSON.stringify(params ?? {}),
         signal: anySignal(requestOptions?.signal, timer?.signal) ?? null,
       })
+      reportServerBuild(response)
       const body = await response.text()
 
       if (!response.ok) {
@@ -628,6 +634,20 @@ export function createRpcClient(options: RpcClientOptions = {}): RpcClient {
       throw error
     } finally {
       if (handle !== undefined) clearTimeout(handle)
+    }
+  }
+
+  // Before the body is read: a page hears of a new server also from an answer it cannot read. What a listener throws is
+  // reported on its own, since the call it heard of was answered.
+  function reportServerBuild(response: Response): void {
+    const build = options.onServerBuild && response.headers.get('Elarion-Build')
+    if (!build) return
+    try {
+      options.onServerBuild?.(build)
+    } catch (error) {
+      queueMicrotask(() => {
+        throw error
+      })
     }
   }
 

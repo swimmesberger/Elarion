@@ -333,6 +333,12 @@ ends, fails or is refused (a 401 or a login page after the session expired, a 50
 reopened after a backoff: 1 s, doubling up to 30 s, reset by every `elarion.connected`; `reconnectDelay` changes it. A
 reopened stream sends `Last-Event-ID` and fires `onConnected` like any other.
 
+**A new server.** The answer that opens the stream names the
+[build of the server](/docs/capabilities/transports/operations#the-build-of-the-server), and `onServerBuild` hears it on every
+connect. A page that makes no calls, a dashboard for example, asks for its update that way:
+`createElarionEvents({ url: '/events', onServerBuild: updates.serverBuild })`
+([hearing of a new server](/docs/capabilities/pwa#hearing-of-a-new-server)).
+
 **Signing in.** An application that signs in with a bearer token passes the same `headers` it gives the operation
 client. A function is read again on every connect, so a refreshed token goes along, and the token never lands in the
 URL, where logs and proxies would keep it:

@@ -30,6 +30,12 @@ namespace Elarion.Hosting;
 /// </para>
 /// </remarks>
 public sealed class BuildIdentity {
+    /// <summary>
+    /// The HTTP header that names the build in the answers of an endpoint which has its <see cref="BuildIdentity"/> as metadata:
+    /// every operation of the operation wire, and the stream of client events (ADR-0316).
+    /// </summary>
+    public const string HttpHeader = "Elarion-Build";
+
     /// <summary>Creates the identity of a build that is known by <paramref name="value"/>.</summary>
     /// <param name="value">The identity, at most 64 characters.</param>
     public BuildIdentity(string value) {
@@ -41,7 +47,9 @@ public sealed class BuildIdentity {
     /// <summary>The identity; opaque, and safe in a key, a header and a log.</summary>
     public string Value { get; }
 
-    /// <summary>The identity of the code composed in <paramref name="services"/>.</summary>
+    /// <summary>
+    /// The identity of the code composed in <paramref name="services"/>. It reads every handler, so a caller keeps it.
+    /// </summary>
     /// <param name="services">The application's services.</param>
     public static BuildIdentity Of(IServiceProvider services) {
         ArgumentNullException.ThrowIfNull(services);

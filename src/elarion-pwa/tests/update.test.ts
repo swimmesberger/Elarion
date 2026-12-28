@@ -294,3 +294,106 @@ describe('registerServiceWorker', () => {
     expect(await registerServiceWorker()).toBeNull()
   })
 })
+
+// Spec 0162, "An old page learns that it is old": an answer of a server the page does not know is a reason to ask which web
+// build is live, and never one to reload by itself.
+describe('serverBuild (spec 0162)', () => {
+  const MINUTE = 60_000
+
+  /** Lets answers of `builds` arrive every ten seconds for `minutes`, and says after how many minutes the page asked. */
+  async function answers(page: ReturnType<typeof setup>, minutes: number, ...builds: string[]) {
+    const start = page.clock.now
+    const asked: number[] = []
+    for (let i = 0; page.clock.now <= start + minutes * MINUTE; i++, page.clock.now += 10_000) {
+      const before = page.servedVersion.mock.calls.length
+      page.watcher.serverBuild(builds[i % builds.length])
+      await page.settle()
+      if (page.servedVersion.mock.calls.length > before) asked.push((page.clock.now - start) / MINUTE)
+    }
+    return asked
+  }
+
+  it('asks once for the first build, since the page may be older than its first call', async () => {
+    const page = setup()
+    page.watcher.serverBuild('b1')
+    await page.settle()
+
+    expect(page.servedVersion).toHaveBeenCalledTimes(1)
+    expect(page.watcher.isPending()).toBe(true)
+    expect(page.reload).not.toHaveBeenCalled()
+  })
+
+  it('asks when a new server answers a page that nobody leaves, and reloads on the next page change', async () => {
+    const page = setup()
+    page.served.version = 'v1'
+    await answers(page, 5, 'b1')
+    expect(page.servedVersion).toHaveBeenCalledTimes(1)
+
+    page.served.version = 'v2'
+    page.watcher.serverBuild('b2')
+    await page.settle()
+
+    expect(page.servedVersion).toHaveBeenCalledTimes(2)
+    expect(page.reload).not.toHaveBeenCalled()
+    page.busy.value = true
+    expect(page.watcher.navigatedTo('/inspections/8')).toBe(false)
+    page.busy.value = false
+    expect(page.watcher.navigatedTo('/inspections')).toBe(true)
+  })
+
+  it('asks about a server that was deployed alone at once and after 1, 2, 4 and 8 minutes more, then knows it', async () => {
+    const page = setup()
+    page.served.version = 'v1'
+    await answers(page, 2, 'b1')
+
+    expect(await answers(page, 60, 'b2')).toEqual([0, 1, 3, 7, 15])
+    expect(page.watcher.isPending()).toBe(false)
+    expect(page.reload).not.toHaveBeenCalled()
+  })
+
+  it('finds a web application that is deployed some minutes after the server, and asks no more', async () => {
+    const page = setup()
+    page.served.version = 'v1'
+    await answers(page, 2, 'b1', 'b2')
+    page.served.version = 'v2'
+
+    await answers(page, 2, 'b2')
+
+    expect(page.watcher.isPending()).toBe(true)
+    expect(await answers(page, 30, 'b2')).toEqual([])
+  })
+
+  it('asks at most once a minute while the answers of two servers alternate, whatever else asks', async () => {
+    const page = setup()
+    page.served.version = 'v1'
+    const asked = await answers(page, 30, 'b1', 'b2', 'b3')
+
+    expect(asked).toHaveLength(1 + 5 + 5)
+    for (let i = 1; i < asked.length; i++) expect(Math.round((asked[i] - asked[i - 1]) * 60)).toBeGreaterThanOrEqual(60)
+
+    page.document.resume()
+    await page.settle()
+    const calls = page.servedVersion.mock.calls.length
+    page.watcher.serverBuild('b4')
+    await page.settle()
+    expect(page.servedVersion).toHaveBeenCalledTimes(calls)
+    page.clock.now += MINUTE
+    page.watcher.serverBuild('b4')
+    await page.settle()
+    expect(page.servedVersion).toHaveBeenCalledTimes(calls + 1)
+  })
+
+  it('asks nothing when the watcher is off, and can be passed on without the watcher', async () => {
+    const off = setup({ enabled: false })
+    const { serverBuild } = off.watcher
+    serverBuild('b1')
+    await off.settle()
+    expect(off.servedVersion).not.toHaveBeenCalled()
+
+    const on = setup()
+    const passedOn = on.watcher.serverBuild
+    passedOn('b1')
+    await on.settle()
+    expect(on.servedVersion).toHaveBeenCalledTimes(1)
+  })
+})

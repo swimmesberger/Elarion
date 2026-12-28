@@ -394,7 +394,8 @@ _Avoid_: baseline (that is the database's, see baselining), public API, schema v
 
 **Build identity**:
 The value that is the same on every node of one build of an application and differs for a build with other code: a hash
-over its assemblies, not a version anybody chose. A stalled workflow run is tried again by another one (ADR-0315).
+over its assemblies, not a version anybody chose. A stalled workflow run is tried again by another one (ADR-0315), and the header
+`Elarion-Build` of each answer lets an open page ask for its update (ADR-0316).
 _Avoid_: version, release number, schema hash
 
 **Module JSON context**:

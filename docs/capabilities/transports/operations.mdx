@@ -267,6 +267,24 @@ it: `requires` (`anonymous`, or `authenticated` with its `permissions` and `role
 `[ClientTag]` hints under `tags`, which the generated client exposes as
 [`rpcMethodInfo`](/docs/capabilities/transports/typescript-client#method-requirements-and-ui-gating).
 
+### The build of the server
+
+Every answer, a refusal included, carries the header `Elarion-Build`. Its value is the same on every node of one build and
+another one for a build whose handlers or contracts were compiled from other code. It is no version, says nothing about the
+build, and does not tell which of two is newer. The generated client hands it to
+[`onServerBuild`](/docs/capabilities/transports/typescript-client#the-build-of-the-server), so that an open page hears of a
+deployment with its next call and [asks for its update](/docs/capabilities/pwa#hearing-of-a-new-server).
+
+The endpoint has the header's value as metadata. `UseElarion()` writes it before authorization and rate limiting, so a `401` or `429`
+of the host's own conditions carries it too. A browser hides it from a page on **another origin** until the CORS policy exposes
+it; the page works without it and hears of a deployment later:
+
+```csharp
+builder.Services.AddCors(cors => cors.AddDefaultPolicy(policy => policy
+    .WithOrigins("https://app.example.com").AllowAnyHeader().AllowAnyMethod()
+    .WithExposedHeaders(BuildIdentity.HttpHeader)));   // Elarion.Hosting
+```
+
 ## Idempotency
 
 The `Idempotency-Key` header keys the call of an [`[Idempotent]`](/docs/concepts/idempotency) operation. One request

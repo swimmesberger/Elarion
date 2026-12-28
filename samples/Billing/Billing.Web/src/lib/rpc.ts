@@ -1,5 +1,6 @@
 import {createElarionEvents} from "@/generated/events-client"
 import {createRpcApi, rpcPrefix} from "@/generated/rpc-client"
+import {updates} from "@/lib/updates"
 
 // The API base URL is injected by the Aspire app host (VITE_API_URL); falls back to the API's https launch
 // profile for a standalone `npm run dev`. No token resolver here: in Development the host stamps a dev principal,
@@ -15,10 +16,13 @@ export const rpcUrl = `${baseUrl.replace(/\/$/, "")}${rpcPrefix}`
 // The host's client-event stream (`app.MapElarionClientEvents("/events")`). Handed to the shell as it is, it lets the
 // Jobs page follow `jobs.changed`: a job's state and progress show without a refresh. The application's own pages
 // subscribe through it too (`events.jobs.changed.subscribe(...)`). One connection serves every subscription.
-export const events = createElarionEvents({url: `${baseUrl.replace(/\/$/, "")}/events`})
+export const events = createElarionEvents({
+  url: `${baseUrl.replace(/\/$/, "")}/events`,
+  onServerBuild: updates.serverBuild,
+})
 
 /**
  * The application's own client, for the shell: the capability snapshot (`rpc.elarion.session(...)`). No module calls
  * it: each module's UI package calls its own operations through its own client, over the shell's transport (ADR-0214).
  */
-export const rpc = createRpcApi({url: rpcUrl})
+export const rpc = createRpcApi({url: rpcUrl, onServerBuild: updates.serverBuild})

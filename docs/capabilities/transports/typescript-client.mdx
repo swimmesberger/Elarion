@@ -390,7 +390,8 @@ When the schema declares an `events` block (the host registers
 `events-client.ts`: a topic-typed subscription client that multiplexes every subscription over one event stream,
 read with `fetch` so it can send `headers` (a bearer token) and `credentials`, validates payloads with the same
 generated Zod schemas, and exposes `$client.onConnected` as the "re-query now" signal. A stream that ends, fails or is
-refused (a 401, a login page, a 502 mid-deploy) is reopened with a backoff (`reconnectDelay`). A schema without events produces
+refused (a 401, a login page, a 502 mid-deploy) is reopened with a backoff (`reconnectDelay`). `onServerBuild` hears the
+[build of the server](#the-build-of-the-server) whenever the stream connects. A schema without events produces
 byte-identical output — the file simply doesn't exist.
 
 ```ts
@@ -682,6 +683,21 @@ to the message instead of matching the message text; it is `undefined` for every
 if (error instanceof RpcError && error.code === 'internal')
   return showError(`${error.message} (reference ${error.reference ?? 'unavailable'})`)
 ```
+
+### The build of the server
+
+A page can stay open for days while the server is deployed under it. Each answer names the
+[build of the server](/docs/capabilities/transports/operations#the-build-of-the-server) that gave it, and `onServerBuild` hands the
+value to the application, for a refusal as well and before the answer is read. Give it to the update watcher of
+[`@swimmesberger/elarion-pwa`](/docs/capabilities/pwa#hearing-of-a-new-server), which works for a page in a browser tab as for
+an installed app:
+
+```ts
+export const rpc = createRpcApi({ onServerBuild: updates.serverBuild })
+export const events = createElarionEvents({ url: '/events', onServerBuild: updates.serverBuild })
+```
+
+The client keeps no value and sends none. For a page on another origin, the host has to expose the header.
 
 ### Answering decisions
 

@@ -19,13 +19,18 @@ public static class ElarionWebApplicationExtensions {
 
     /// <summary>
     /// Adds Elarion's middleware: it copies the authenticated principal into the scoped current user every handler
-    /// reads. Call it after <c>UseAuthentication()</c> and before <c>UseAuthorization()</c>.
+    /// reads, and names the server's build in the answers of the operation wire and of the client events, so that the
+    /// refusals of the middleware after it carry the header too. Call it after <c>UseAuthentication()</c> and before <c>UseAuthorization()</c>.
     /// </summary>
     /// <param name="app">The application builder.</param>
     /// <returns>The application builder, for chaining.</returns>
     public static IApplicationBuilder UseElarion(this IApplicationBuilder app) {
         ArgumentNullException.ThrowIfNull(app);
         app.Properties[UseElarionKey] = true;
+        app.Use(static (context, next) => {
+            BuildHeader.Write(context);
+            return next(context);
+        });
         return app.UseMiddleware<CurrentUserMiddleware>();
     }
 

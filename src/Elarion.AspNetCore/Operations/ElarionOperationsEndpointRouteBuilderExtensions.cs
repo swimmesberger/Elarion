@@ -39,6 +39,8 @@ public static class ElarionOperationsEndpointRouteBuilderExtensions {
     /// </returns>
     /// <remarks>
     /// A former name of an operation (<see cref="OperationAttribute.Aliases"/>) has a URL as well, which no document shows.
+    /// Every answer names the server's build in the header <c>Elarion-Build</c>, which the generated client hands to
+    /// <c>onServerBuild</c>.
     /// The operations are mapped once per host: a second call fails. <c>app.MapElarion()</c> maps them at
     /// <see cref="DefaultPrefix"/> unless this was called before it.
     /// </remarks>
@@ -59,6 +61,7 @@ public static class ElarionOperationsEndpointRouteBuilderExtensions {
         map.MarkMapped(prefix);
 
         var group = endpoints.MapGroup(prefix);
+        group.WithMetadata(BuildHeader.Of(services));
         foreach (var route in dispatcher.RoutesFor(OperationTransports.Rpc).OrderBy(static r => r.Name, StringComparer.Ordinal)) {
             MapOperation(group, route, new OperationEndpoint(route, options));
             foreach (var formerName in route.Aliases)

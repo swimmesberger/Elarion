@@ -56,7 +56,8 @@ z.union([z.strictObject({ … }), z.strictObject({ … }), z.object({ … }).pas
   - `schema.ts`: the list of known members and keywords, and the refusal of FR-018. It runs before anything is written.
 - `src/Elarion`: `BuildIdentity`, from slice 1 of [plan 0161](0161-contracts-that-outlive-a-build.plan.md).
 - `src/Elarion.AspNetCore`: `OperationEndpoint` sets the header before it admits the call, so that refusals carry it.
-  The value is computed once at the start. There is no option: a host that wants no header removes it in a middleware of
+  The value is computed once at the start and is metadata of the endpoint, so `UseElarion()` can write it before the host's own
+  authorization and rate limiting refuse a call that never gets to the endpoint. There is no option: a host that wants no header removes it in a middleware of
   its own.
 - `src/Elarion.ClientEvents.AspNetCore`: the same on the response of the stream.
 - `src/elarion-pwa`: `UpdateWatcher.serverBuild(build)`, an arrow function so it can be passed on as it is. A small table
@@ -83,7 +84,7 @@ z.union([z.strictObject({ … }), z.strictObject({ … }), z.object({ … }).pas
 | # | Slice | Covers | Needs |
 | --- | --- | --- | --- |
 | 1 | Open answers, `RpcResultValidationError`, the strict generator | FR-001 to FR-007, FR-018, FR-019 | – |
-| 2 | The header, `onServerBuild`, `serverBuild` | FR-008 to FR-014, FR-020 | `BuildIdentity` |
+| 2, built | The header, `onServerBuild`, `serverBuild` | FR-008 to FR-014, FR-020 | `BuildIdentity` |
 | 3 | `isContractMismatch`, the UI packages | FR-015 to FR-017 | 1 |
 
 ## Published pages and other files to change with the code

@@ -6,6 +6,7 @@ import {createContributionRegistry, place} from "@swimmesberger/elarion-contribu
 import {ContributionProvider} from "@swimmesberger/elarion-contributions/react"
 import {moduleMounts} from "@swimmesberger/elarion-contributions/tanstack-router"
 import {shellNavigation} from "@swimmesberger/elarion-ui-headless/react"
+import {updates} from "@/lib/updates"
 import {loadCapabilities} from "@/platform/session"
 import {ShellRoot} from "@/platform/ShellRoot"
 import {manifests, router} from "./app"
@@ -18,6 +19,9 @@ const prefersDark = window.matchMedia("(prefers-color-scheme: dark)")
 const applyColorScheme = () => document.documentElement.classList.toggle("dark", prefersDark.matches)
 applyColorScheme()
 prefersDark.addEventListener("change", applyColorScheme)
+
+// A new deployment is reloaded into when the user goes to another page.
+router.subscribe("onResolved", (event) => updates.navigationResolved({pathChanged: event.pathChanged}))
 
 // One snapshot per boot gates contributions (the registry), routes (the router context) and the bound
 // components (the shell) alike. Refreshing after login or a context change means fetching again and rebuilding all three.

@@ -8,6 +8,7 @@ import {createRouterNavigation} from "@swimmesberger/elarion-ui-headless/tanstac
 import {useConfirmDialog, useToaster} from "@swimmesberger/elarion-ui"
 import type {SessionCapabilities} from "@/generated/session-client"
 import {events, rpcUrl} from "@/lib/rpc"
+import {updates} from "@/lib/updates"
 import {labels} from "@/platform/labels"
 
 export function ShellRoot({router, caps, children}: {
@@ -26,7 +27,7 @@ export function ShellRoot({router, caps, children}: {
         notify,
         confirm,
         labels,
-        transport: {rpcUrl},
+        transport: {rpcUrl, onServerBuild: updates.serverBuild},
         events,
       }),
     [router, caps, notify, confirm]
