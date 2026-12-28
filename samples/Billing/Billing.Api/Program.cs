@@ -26,6 +26,7 @@ builder.Services.AddElarionMigrations(
 // builds the host without it and never connects. Handlers inject the session (ISqlSession), so their statements and the
 // framework stores commit together. Because the database is PostgreSQL and the packages are referenced, the entry also registers
 // what the composed modules use: the durable bus of the integration events, the mailer of the invoices and the reminders,
+// the webhooks that tell the servers of other companies of a payment, with the key ring their secrets are encrypted with,
 // the job store with its worker for the morning's overdue run, the receipt scans and the exports, the workflow store of
 // the invoices' dunning runs, the durable objects of the clients' dunning, the audit trail of the [Auditable] handlers
 // (CreateClient, CreateInvoice), the client events the Jobs page follows, across the nodes through PostgreSQL LISTEN/NOTIFY on the
@@ -46,14 +47,15 @@ builder.AddElarion(elarion => elarion
     // MCP and HTTP. Every permission is granted to the admin role; the people who only book time get the TimeTracking
     // module's permission sets (ADR-0217), so a module version that changes what booking needs keeps them working. The
     // Jobs module's operator page shows to the roles that hold its sets: support looks, the operator also changes. The same
-    // two look at the mails, and send one again that did not arrive.
+    // two look at the mails, and send one again that did not arrive. Support also sees which webhooks arrived; to say where
+    // events go is the admin's.
     // elarion-grants.json, beside this file, lists what each role may do; a test rewrites it when that changes.
     .UseCurrentUser(user => user.UserIdClaimType = "sub")
     .UseAuthorization(grants => grants
         .GrantAll("admin")
         .Grant("employee", ElarionPermissionSets.TimeTracking.BookTime)
         .Grant("lead", ElarionPermissionSets.TimeTracking.BookTime, ElarionPermissionSets.TimeTracking.PlanTasks)
-        .Grant("support", ElarionPermissionSets.Jobs.Read, ElarionPermissionSets.Mail.Read)
+        .Grant("support", ElarionPermissionSets.Jobs.Read, ElarionPermissionSets.Mail.Read, ElarionPermissionSets.Webhooks.Read)
         .Grant("operator", ElarionPermissionSets.Jobs.Operate, ElarionPermissionSets.Mail.Operate)));
 
 // Infrastructure capabilities behind the Invoicing module's ports: the collections agency and the OCR engine.

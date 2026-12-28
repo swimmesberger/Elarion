@@ -15,6 +15,17 @@
       ]
     },
     {
+      "name": "Elarion.DataProtection",
+      "history": "elarion_data_protection_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "KeyRingTableMigration"
+        }
+      ]
+    },
+    {
       "name": "Elarion.DurableObjects",
       "history": "elarion_durable_objects_schema_history",
       "steps": [
@@ -76,6 +87,17 @@
           "kind": "code",
           "version": "4",
           "name": "QueueKeysMigration"
+        }
+      ]
+    },
+    {
+      "name": "Elarion.Webhooks",
+      "history": "elarion_webhooks_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "WebhookTablesMigration"
         }
       ]
     },
@@ -1105,6 +1127,52 @@
     },
     {
       "schema": "public",
+      "name": "elarion_key_ring",
+      "stream": "Elarion.DataProtection",
+      "columns": [
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "master_key_id",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "application_name",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "payload",
+          "type": "bytea",
+          "nullable": false
+        },
+        {
+          "name": "stored_at",
+          "type": "timestamptz",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "name",
+        "master_key_id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "PK_elarion_key_ring",
+          "columns": [
+            "name",
+            "master_key_id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
       "name": "elarion_mail_attachments",
       "stream": "Elarion.Mail",
       "columns": [
@@ -1625,6 +1693,261 @@
       "uniqueConstraints": [
         {
           "name": "pk_elarion_queue_workers",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_webhook_deliveries",
+      "stream": "Elarion.Webhooks",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "event_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "endpoint_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "state",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "attempts",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "last_attempt_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "last_status",
+          "type": "int4",
+          "nullable": true
+        },
+        {
+          "name": "last_problem",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "last_duration_ms",
+          "type": "int4",
+          "nullable": true
+        },
+        {
+          "name": "delivered_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "replays",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "ended_at",
+          "type": "timestamptz",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueKeys": [
+        [
+          "event_id",
+          "endpoint_id"
+        ]
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_webhook_deliveries",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        },
+        {
+          "name": "ux_elarion_webhook_deliveries_event",
+          "columns": [
+            "event_id",
+            "endpoint_id"
+          ]
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_webhook_endpoints",
+      "stream": "Elarion.Webhooks",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "url",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "description",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "event_types",
+          "type": "_text",
+          "nullable": false
+        },
+        {
+          "name": "secret",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "previous_secret",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "previous_until",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "state",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "state_reason",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "state_at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "failing_since",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "last_failure_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "failures",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "last_success_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "version",
+          "type": "int4",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_webhook_endpoints",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_webhook_events",
+      "stream": "Elarion.Webhooks",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "type",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "body",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "trace_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_webhook_events",
           "columns": [
             "id"
           ],

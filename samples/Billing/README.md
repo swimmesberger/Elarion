@@ -19,7 +19,7 @@ and how to regenerate.
 | --- | --- |
 | `Billing.Application` | The shared-kernel `Billing.Application.Domain` namespace (the `Client`/`Invoice` SQL records + enums, under no `[AppModule]`), whose mappers and key statements the SQL generator writes; the application's migration stream in `Billing.Application/Migrations` — the database is application logic, so its schema lives here as scripts (the first, `V…__create_schema.sql`, was written from the EF Core model the sample used before; later changes are scripts of their own), and the build checks the records and statements against the schema snapshot `Billing.Api/elarion-sql-schema.json`; the `Core`, `Clients`, and `Invoicing` modules with their handlers, services, jobs, events, and resilience policy — including the Core module's `IAccountStanding` `[ModuleContract]` (a cross-module credit policy `Invoicing` consults before raising an invoice) and the framework **audit trail** (`[Auditable]` handlers, `Elarion.Auditing.PostgreSql`); and the application's logging decorator. Handlers inject the SQL session (`ISqlSession`) directly — no repository. |
 | `Billing.Infrastructure` | Intent-only mechanism adapters only: the collections agency and the OCR engine behind the module's ports. The database is **not** here — it is application logic and lives in `Billing.Application`. |
-| `Billing.Api` | The ASP.NET Core host: one `builder.AddElarion(…)` that names PostgreSQL and registers what the modules use (the operation wire + MCP, the mailer, the resilience and cache runtimes, the durable job store, the audit trail), the migration plan over the application's scripts, `app.UseElarion()` and `app.MapElarion()`, and OpenTelemetry. |
+| `Billing.Api` | The ASP.NET Core host: one `builder.AddElarion(…)` that names PostgreSQL and registers what the modules use (the operation wire + MCP, the mailer, the webhooks, the resilience and cache runtimes, the durable job store, the audit trail), the migration plan over the application's scripts, `app.UseElarion()` and `app.MapElarion()`, and OpenTelemetry. |
 | `Billing.AppHost` | The .NET Aspire app host: provisions PostgreSQL, runs the API and the web frontend, and wires them together. |
 | `Billing.Tests` | Tests against a real PostgreSQL (Testcontainers): the host itself, composed through `WebApplicationFactory<Program>`, including the adoption of the packaged module (`TimeTrackingAdoptionTests`). |
 | `suite/time-tracking` | The packaged module **TimeTracking**, standing in for a module suite's repository: the contract and implementation projects, their install tests, the module-only `rpc-schema.json`, and the UI package `@acme/time-tracking`. It names no application. See [its README](suite/time-tracking/README.md). |
@@ -49,7 +49,7 @@ for when each would graduate to its own assembly.
   transaction stage around every command (ADR-0146), with declarative request validation auto-attached from the DataAnnotations
   on request DTOs (ADR-0027 — the same constraints flow into `rpc-schema.json`, OpenAPI, and the Zod
   client), per-user caching with tag invalidation, durable integration events, mails (`IMailer`, stored in the
-  transaction that stores the invoice), durable jobs that call another system (retried by a resilience policy), and a job on a schedule that flags overdue invoices every morning, once across all nodes; see
+  transaction that stores the invoice), signed webhooks (`IWebhookPublisher`), durable jobs that call another system (retried by a resilience policy), and a job on a schedule that flags overdue invoices every morning, once across all nodes; see
   [Durable work, one example per layer](#durable-work-one-example-per-layer).
 - **Defaults from the operation's name** (ADR-0141) — `invoices.create` requires the permission
   `invoices.create`, invalidates the cache of `invoices` and names `invoices` in its audit record without an
@@ -84,6 +84,7 @@ The guide [Work that runs later](../../docs/concepts/background-work.mdx) says h
 | Layer | Example | Where | Why this one and not the next |
 | --- | --- | --- | --- |
 | Mail | Send the invoice to the client | `Billing.Application/Modules/Invoicing/Handlers/CreateInvoice.cs`, `InvoiceMails.cs` | One call of `IMailer` in the command: the mail commits with the invoice, is sent once and tried again while the mail service is away. A job would be a second copy of that. `invoices.sendStatus` answers what became of it. |
+| Webhook | Tell the servers of other companies that an invoice was paid | `Billing.Application/Modules/Invoicing/Events/InvoicePaidWebhook.cs`, `Handlers/RecordPayment.cs` | One call of `IWebhookPublisher` in the command: the event commits with the payment, and each endpoint gets it on its own, signed, tried again for three days. An integration event stays inside the application. An admin says where events go, with the operations `webhooks.endpoints.*`. |
 | Job | Hand an unpaid invoice over to the collections agency; tell it about a client with too many | `Billing.Application/Modules/Invoicing/Jobs/HandOverInvoice.cs`, `EscalateClient.cs` | One instruction that must not get lost, retried by its own policy. `[NoTransaction]`, because the call leaves the database: it runs at least once, and the job's id lets the agency recognise a repeat. |
 | Schedule | Flag overdue invoices every morning at eight, Vienna time | `Billing.Application/Modules/Invoicing/Jobs/OverdueReminderJob.cs` | Work of the application, once whatever the number of nodes; a node timer would run on every node. |
 | Queues and priority | Read a receipt with OCR; premium clients' receipts go first | `Billing.Application/Modules/Invoicing/Receipts/UploadReceipt.cs`, `ScanReceipt.cs`, `Billing.Api/appsettings.json` | The same job for everybody; only who goes first and how many run per node differ, which is configuration. The queue is chosen at enqueue by the client's tier: `ocr-premium` (priority 10, 3 per node) or `ocr` (2 per node). A tier change moves no waiting scan. A node that should scan nothing sets `PerNode` to `0` for both queues. |
@@ -94,11 +95,13 @@ The guide [Work that runs later](../../docs/concepts/background-work.mdx) says h
 
 The object and the workflow work together without overlapping: the workflow is the process of one invoice, the object
 the rule of one client. The tests run each example against PostgreSQL on a test clock:
-`InvoiceMailTests`, `DunningObjectTests`, `DunningWorkflowTests`, `ReceiptScanTests`, `InvoiceExportTests` and `JobsChangedEventTests`.
+`InvoiceMailTests`, `InvoiceWebhookTests`, `DunningObjectTests`, `DunningWorkflowTests`, `ReceiptScanTests`, `InvoiceExportTests` and `JobsChangedEventTests`.
 
 No mail leaves a development machine: the host keeps them, and its log has their text. A host outside Development names its
 mail service, `Elarion:Mail:Service` with `ApiKey` and `From`, or it does not start
-([Mail](../../docs/capabilities/mail.mdx#setting-it-up)).
+([Mail](../../docs/capabilities/mail.mdx#setting-it-up)). It names the master key of its key ring as well,
+`Elarion:KeyRing:MasterKey` ([Key ring](../../docs/capabilities/key-ring.mdx#set-it-up)): the secrets of the webhook endpoints are
+encrypted with it.
 
 The new operations are `clients.setTier`, `receipts.upload`, `receipts.get`, `invoices.recordPayment`, `invoices.export`
 and `invoices.getExport`.

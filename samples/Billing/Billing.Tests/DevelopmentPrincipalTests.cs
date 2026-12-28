@@ -1,4 +1,6 @@
+using System.Buffers.Text;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AwesomeAssertions;
@@ -46,8 +48,10 @@ public sealed class DevelopmentPrincipalTests(BillingHost host) : IClassFixture<
     public async Task OutsideDevelopment_TheHeaderSignsNobodyIn() {
         host.SkipWhenUnavailable();
         await using var node = host.CreateHost(runWorker: false,
-            // Outside Development a host names its mail service, or it does not start.
-            settings: new Dictionary<string, string> { ["environment"] = "Production", ["Elarion:Mail:Service"] = "Capture" });
+            // Outside Development a host names its mail service and the master key of its key ring, or it does not start.
+            settings: new Dictionary<string, string> {
+                ["environment"] = "Production", ["Elarion:Mail:Service"] = "Capture", ["Elarion:KeyRing:MasterKey"] = NewMasterKey()
+            });
         using var client = node.CreateClient();
         client.DefaultRequestHeaders.Add(ProxyIdentityDefaults.DevelopmentRolesHeader, "admin");
 
@@ -64,6 +68,12 @@ public sealed class DevelopmentPrincipalTests(BillingHost host) : IClassFixture<
         response.EnsureSuccessStatusCode();
         using var session = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
         return session.RootElement.GetProperty("user").Clone();
+    }
+
+    // As the host's command 'key-ring new-master-key' makes one: 32 random bytes and four of their checksum.
+    private static string NewMasterKey() {
+        var secret = RandomNumberGenerator.GetBytes(32);
+        return "elmk1_" + Base64Url.EncodeToString([.. secret, .. SHA256.HashData(secret).AsSpan(0, 4)]);
     }
 
     private static StringContent EmptyBody() {

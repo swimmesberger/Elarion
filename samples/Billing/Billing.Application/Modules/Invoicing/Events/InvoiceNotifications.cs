@@ -19,7 +19,7 @@ public sealed class InvoiceNotifications(
         if (invoice is null) return Result.Success();
 
         var client = await db.FindAsync(Client.ByKey(invoice.ClientId), ct);
-        // A real consumer would push to a webhook, search index, or notification service.
+        // A real consumer would write to a search index or tell a colleague.
         logger.LogInformation("Invoice {Number} created for {Email}", invoice.Number, client?.Email);
         return Result.Success();
     }

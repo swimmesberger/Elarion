@@ -16,6 +16,11 @@
     <!-- Mails (ADR-0311): IMailer, which the invoices and the reminders go out with. In Development it keeps them and sends none;
          elsewhere the section Elarion:Mail names the mail service. -->
     <ProjectReference Include="..\..\..\src\Elarion.Mail\Elarion.Mail.csproj"/>
+    <!-- Webhooks (ADR-0312): what the servers of other companies get of a payment. The secret of an endpoint is encrypted with the
+         key ring, which rests in the database; outside Development the host names its master key (Elarion:KeyRing:MasterKey). -->
+    <ProjectReference Include="..\..\..\src\Elarion.Webhooks\Elarion.Webhooks.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.DataProtection\Elarion.DataProtection.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.DataProtection.PostgreSql\Elarion.DataProtection.PostgreSql.csproj"/>
     <!-- The durable bus of the integration events (ADR-0275): a publish appends to a journal in the command's transaction,
          and each consumer gets the event on its own. -->
     <ProjectReference Include="..\..\..\src\Elarion.Messaging.Journals\Elarion.Messaging.Journals.csproj"/>
