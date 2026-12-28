@@ -73,7 +73,8 @@ methods should await the call under test the way application code does: returnin
 BenchmarkDotNet's harness measures the harness's own continuation. A change on the request path of a web application
 (transport, pipeline, SQL tier) also runs the end-to-end web benchmark, which compares the idiomatic application with
 ASP.NET Core alone and with the same operations written by hand: `--filter "*WebEndToEnd*"` for one request at a time,
-`-- web-load` for throughput under concurrency (`tests/Elarion.Benchmarks/Web/`).
+`-- web-load` for throughput under concurrency, there with `--postgres` for one node beside one of several
+(`tests/Elarion.Benchmarks/Web/`).
 When changing the TypeScript generator, generate from a representative `rpc-schema.json` and type-check
 `rpc-types.ts`, `rpc-schemas.ts`, and `rpc-client.ts` under `moduleResolution: NodeNext`.
 
