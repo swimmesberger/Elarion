@@ -26,6 +26,9 @@ internal sealed record GuardedAnswer {
     /// <summary>The status, or <see langword="null"/> when there was no answer.</summary>
     public int? Status { get; init; }
 
+    /// <summary>Whether the server took it.</summary>
+    public bool IsTaken => Status is >= 200 and < 300;
+
     public GuardedCallProblem? Problem { get; init; }
 
     /// <summary>How long the server asks to be left alone.</summary>

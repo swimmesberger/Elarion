@@ -3,6 +3,7 @@ using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Migrations;
+using Elarion.Webhooks;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Testing.Sql;
@@ -62,6 +63,7 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     private SqlStatementLog? _statements;
     private ElarionTestJobs? _jobs;
     private ElarionTestMail? _mail;
+    private ElarionTestWebhooks? _webhooks;
     private ElarionTestQueues? _queues;
     private ElarionTestJournals? _journals;
     private ElarionTestEvents? _events;
@@ -126,6 +128,12 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     public ElarionTestMail Mail => _mail ??= new ElarionTestMail(this, null);
 
     /// <summary>
+    /// The webhook events the host published (spec 0159), as a receiver gets them, whether an endpoint chose them or not. Under a store per
+    /// tenant, <see cref="TenantStoreTestFixture.WebhooksIn"/> gives them for one tenant.
+    /// </summary>
+    public ElarionTestWebhooks Webhooks => _webhooks ??= new ElarionTestWebhooks(this, null);
+
+    /// <summary>
     /// The journals of the host (spec 0113, FR-030): the committed entries of one, and a run of its consumers on the test,
     /// without a worker. Running them commits, so the next test scope starts from a reset. Under a store per tenant,
     /// <see cref="TenantStoreTestFixture.JournalsIn"/> gives them for one tenant.
@@ -164,6 +172,7 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
         try {
             _services = await StartHostAsync(_lease.Database, CancellationToken.None);
             _hostStarted = true;
+            _services.GetService<IWebhookTestSupport>()?.KeepEveryEvent();
             await _lease.Database.MigrateAsync(_services);
             await PrepareDatabaseAsync(_lease.Reused, CancellationToken.None);
             _statements = SqlStatementLog.Start(_lease.Database);

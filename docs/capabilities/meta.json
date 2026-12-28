@@ -29,6 +29,7 @@
     "devices",
     "device-updates",
     "mail",
+    "webhooks",
     "web-push",
     "embedded-web-ui",
     "pwa",

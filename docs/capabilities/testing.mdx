@@ -401,6 +401,20 @@ var link = mail.Links.Should().ContainSingle().Which;
   `NoAnswer()`.
 - Under a [store per tenant](#a-store-per-tenant), `MailIn(tenant)` gives the same for one tenant's store.
 
+## The webhook events
+
+`host.Webhooks` has the [webhook events](/docs/capabilities/webhooks) the application published, as a receiver gets them. No endpoint is
+needed: under the fixture each event is written, also one that no endpoint chose, and without an endpoint nothing leaves the machine.
+
+```csharp
+var paid = (await host.Webhooks.ListAsync("invoice.paid")).Should().ContainSingle().Which;
+paid.Data.GetProperty("number").GetString().Should().Be("2026-0117");
+```
+
+- `ListAsync(eventType)` answers the committed events, oldest first, and those of all types without a name. `Data` is the published record
+  under the names a receiver reads, and `Body` the whole JSON. `scope.Webhooks.ListAsync(eventType)` answers what an open test scope published.
+- Under a [store per tenant](#a-store-per-tenant), `WebhooksIn(tenant)` gives the same for one tenant's store.
+
 ## The entries of a journal
 
 `host.Journals` lists the entries of a [journal](/docs/capabilities/journals) and lets its consumers read them. Turn the

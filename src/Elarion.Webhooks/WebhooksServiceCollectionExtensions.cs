@@ -5,6 +5,7 @@ using Elarion.Sql.Stores;
 using Elarion.Webhooks;
 using Elarion.Webhooks.GuardedHttp;
 using Elarion.Webhooks.Migrations;
+using Elarion.Webhooks.Operations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -69,9 +70,14 @@ public static class WebhooksServiceCollectionExtensions {
         });
 
         services.AddSingleton<WebhookCatalog>();
+        services.AddSingleton<WebhookTestSupport>();
+        services.AddSingleton<IWebhookTestSupport>(static provider => provider.GetRequiredService<WebhookTestSupport>());
         services.AddScoped<CommitNotice>();
         services.AddScoped<WebhookRecords>();
         services.AddScoped<WebhookEndpoints>();
+        services.AddElarionAuditing();
+        services.AddScoped<EndpointAccess>();
+        services.AddScoped<WebhookBrowser>();
         services.TryAddScoped<IWebhookPublisher, WebhookPublisher>();
         services.AddSingleton(static provider => WebhookDeliverLayer.Consumer(provider.GetRequiredService<WebhooksOptions>()));
         services.AddHostedService<WebhookStart>();

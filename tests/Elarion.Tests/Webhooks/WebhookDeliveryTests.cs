@@ -221,7 +221,8 @@ public sealed class WebhookDeliveryTests(WebhookFixture fixture) : IClassFixture
         Assert.Single(test.Servers.At("acme.example"));
         Assert.Equal(2, test.Servers.At("globex.example").Count);
 
-        await test.PassAsync(TimeSpan.FromSeconds(28));
+        // The two calls to the other server took two seconds, before or after the slow one.
+        await test.PassAsync(TimeSpan.FromSeconds(27));
         Assert.Single(test.Servers.At("acme.example"));
         await test.PassAsync(TimeSpan.FromSeconds(4));
         Assert.Equal(2, test.Servers.At("acme.example").Count);

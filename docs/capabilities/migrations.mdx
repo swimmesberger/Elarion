@@ -524,6 +524,7 @@ their packages are referenced and the host names its database; the others are ho
 | `AddElarionQueues()`, `AddElarionJournals()`, under a store per tenant | `Elarion.Queues.Catalog`, `Elarion.Journals.Catalog` (catalog) | `elarion_catalog_queues_schema_history`, `elarion_catalog_journals_schema_history` | the same tables with the prefix `elarion_catalog_` |
 | `AddElarionJobs()`, under a store per tenant | `Elarion.Jobs.Catalog` (catalog) | `elarion_catalog_jobs_schema_history` | `elarion_catalog_jobs`, `elarion_catalog_job_schedules`, `elarion_catalog_job_once` |
 | `AddElarionMail()` | `Elarion.Mail` | `elarion_mail_schema_history` | `elarion_mails`, `elarion_mail_attachments` |
+| `AddElarionWebhooks()` | `Elarion.Webhooks` | `elarion_webhooks_schema_history` | `elarion_webhook_endpoints`, `elarion_webhook_events`, `elarion_webhook_deliveries` |
 | `AddElarionPostgreSqlRoleLease(…)`, `AddElarionPostgreSqlRolePartition(…)` | `Elarion.Coordination` | `elarion_coordination_schema_history` | `elarion_role_leases` |
 | `AddElarionPostgreSqlActorSnapshots()` | `Elarion.Actors` | `elarion_actor_schema_history` | `elarion_actor_snapshots` |
 | `AddElarionPostgreSqlAppPasswords()` | `Elarion.AppPasswords` | `elarion_app_passwords_schema_history` | `elarion_app_passwords`, `elarion_service_accounts` |

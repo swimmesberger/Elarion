@@ -23,6 +23,16 @@ minor releases may include breaking changes.
   `AddElarionIdentity` sends the links that confirm an address and reset a password as confidential mails, also those of `MapIdentityApi`. An
   `IEmailSender` of the application stays. A host that sets up Identity itself calls `AddElarionIdentityMails()`. See
   [The mails of Identity](https://elarion.wimmesberger.dev/docs/capabilities/identity#the-mails-of-identity).
+- **Outgoing webhooks** (new package `Elarion.Webhooks`, spec 0159, ADR-0312). `[WebhookEvent("invoice.paid")]` on a record that implements
+  `IWebhookEvent` declares an event for the servers of other companies, and `IWebhookPublisher.PublishAsync` sends it from the caller's
+  transaction to every endpoint that chose it: signed after Standard Webhooks, ten attempts within about three days, one request at a time for
+  each endpoint. A server that is away rests, one that is gone is switched off and publishes `WebhookEndpointDisabled`. The package calls public
+  addresses only, unless `Elarion:Webhooks:AllowedNetworks` names a network. The module `Webhooks` has the operations
+  `webhooks.eventTypes.list`, `webhooks.endpoints.*` and `webhooks.deliveries.*`, which nobody may call before the host grants
+  `ElarionPermissionSets.Webhooks.Read` or `.Operate`; an endpoint gets only events whose own requirements the caller meets.
+  `ElarionTestFixture.Webhooks` lists the published events of a test host. A host composed with `AddElarion` on PostgreSQL has it by referencing
+  the package and `Elarion.DataProtection`; SQLite is refused at the start. The migration creates `elarion_webhook_endpoints`,
+  `elarion_webhook_events` and `elarion_webhook_deliveries`. See [Webhooks](https://elarion.wimmesberger.dev/docs/capabilities/webhooks).
 - **Hold one key of a queue** (`Elarion.Queues`, ADR-0314). `IQueueControl.HoldKeyAsync(queue, key, until, reason)` lets the messages of one
   key wait until a time, because the system that key stands for is away, while all others go on. The messages that wait use up no attempt.
   `ResumeKeyAsync` ends the hold, `FindHeldKeysAsync` answers which keys are held, and `QueueInfo.HeldKeys` counts them. The migration adds

@@ -128,6 +128,16 @@ public abstract class TenantStoreTestFixture : ElarionTestFixture {
     }
 
     /// <summary>
+    /// The webhook events published in <paramref name="tenantId"/>'s store, as <see cref="ElarionTestFixture.Webhooks"/> gives them on a host
+    /// with one store.
+    /// </summary>
+    /// <param name="tenantId">The tenant whose events they are.</param>
+    public ElarionTestWebhooks WebhooksIn(string tenantId) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        return new ElarionTestWebhooks(this, tenantId);
+    }
+
+    /// <summary>
     /// The queues in <paramref name="tenantId"/>'s store, as <see cref="ElarionTestFixture.Queues"/> gives them on a host with
     /// one database.
     /// </summary>

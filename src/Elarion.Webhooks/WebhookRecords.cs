@@ -1,6 +1,8 @@
 using Elarion.Abstractions.Messaging;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Webhooks;
+using Elarion.AmbientTenant;
 using Elarion.CommitNotices;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
@@ -137,16 +139,66 @@ internal sealed class WebhookRecords(
         return session.ExecuteAsync($"DELETE FROM {WebhookDeliveryRow.Table} WHERE id = {deliveryId}", ct);
     }
 
+    // ---- Replay -----------------------------------------------------------------------------------
+
+    /// <summary>Sends one delivery again, whether it arrived or not; false when it waits already.</summary>
+    public async Task<bool> ReplayAsync(WebhookEndpointRow endpoint, Guid deliveryId, CancellationToken ct) {
+        return await ReplayAsync(endpoint, new SqlStatement($"d.id = {deliveryId}"), 1, ct).ConfigureAwait(false) > 0;
+    }
+
+    /// <summary>Sends the oldest that never arrived since a time, and answers how many are left.</summary>
+    public async Task<(int Count, long Remaining)> ReplayMissedAsync(WebhookEndpointRow endpoint, DateTimeOffset since, int limit, CancellationToken ct) {
+        var missed = new SqlStatement($"d.created_at >= {since} AND d.state IN ('Failed', 'Skipped') AND d.delivered_at IS NULL");
+        var count = await ReplayAsync(endpoint, missed, limit, ct).ConfigureAwait(false);
+        var remaining = count < limit
+            ? 0
+            : await session.QueryValueAsync<long>($"SELECT count(*) FROM {OfEndpoint(endpoint)} AND {missed}", ct).ConfigureAwait(false);
+        return (count, remaining);
+    }
+
+    // The message has the id of the delivery again: the one before ended in the transaction that ended the delivery. Somebody who replays the
+    // same at the same moment waits for the rows and finds them waiting (FR-023).
+    private async Task<int> ReplayAsync(WebhookEndpointRow endpoint, SqlStatement which, int limit, CancellationToken ct) {
+        // An operator in no tenant sends the events of a tenant in that one.
+        await TenantLabel.SaveCallersRowsAsync(services, ct).ConfigureAwait(false);
+        using var tenant = TenantLabel.Enter(services, endpoint.TenantId);
+        await using var own = session.CurrentTransaction is null
+            ? await services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false)
+            : null;
+        var ids = await session.QueryValuesAsync<Guid>(
+                $"""
+                 UPDATE {WebhookDeliveryRow.Table} SET state = 'Waiting', attempts = 0, replays = replays + 1, ended_at = NULL
+                 WHERE id IN (SELECT d.id FROM {OfEndpoint(endpoint)} AND d.state <> 'Waiting' AND {which} ORDER BY d.id LIMIT {limit} FOR UPDATE OF d)
+                 RETURNING id
+                 """, ct)
+            .ConfigureAwait(false);
+        var now = Now;
+        if (ids.Count > 0)
+            await queue.EnqueueManyAsync([.. ids.Order().Select(id => WebhookDeliverLayer.MessageOf(id, endpoint.Id, now))], ct).ConfigureAwait(false);
+        if (own is not null) await own.CommitAsync(ct).ConfigureAwait(false);
+        return ids.Count;
+    }
+
+    // Only the types the caller was asked about: the endpoint as it was read.
+    private static SqlStatement OfEndpoint(WebhookEndpointRow endpoint) {
+        return new SqlStatement(
+            $"""
+             {WebhookDeliveryRow.Table} d JOIN {WebhookEventRow.Table} e ON e.id = d.event_id
+             WHERE d.endpoint_id = {endpoint.Id} AND e.type = ANY({SqlArray.Of(endpoint.EventTypes.ToArray())})
+             """);
+    }
+
+    // -----------------------------------------------------------------------------------------------
+
     private async Task WriteAsync(WebhookCall call, int attempts, WebhookDeliveryState? end, CancellationToken ct) {
         var answer = call.Answer!;
-        var problem = answer.Problem is { } why ? Enum.Parse<WebhookProblem>(why.ToString()) : (WebhookProblem?)null;
         var now = Now;
         var isDelivered = end == WebhookDeliveryState.Delivered;
         var changed = await session.ExecuteAsync(
                 $"""
                  UPDATE {WebhookDeliveryRow.Table}
                  SET state = CASE WHEN {end is null} THEN state WHEN {isDelivered} OR delivered_at IS NOT NULL THEN 'Delivered' ELSE 'Failed' END,
-                     attempts = {attempts}, last_attempt_at = {call.At}, last_status = {answer.Status}, last_problem = {problem},
+                     attempts = {attempts}, last_attempt_at = {call.At}, last_status = {answer.Status}, last_problem = {WebhookProblems.Of(answer)},
                      last_duration_ms = {(int?)answer.TookForUser?.TotalMilliseconds},
                      delivered_at = CASE WHEN {isDelivered} THEN coalesce(delivered_at, {now}) ELSE delivered_at END,
                      ended_at = {(end is null ? (DateTimeOffset?)null : now)}

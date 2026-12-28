@@ -14,6 +14,7 @@ internal sealed class WebhookPublisher(
     WebhookRecords records,
     IElarionJsonSerialization json,
     ISqlSession session,
+    WebhookTestSupport tests,
     IServiceProvider services) : IWebhookPublisher {
     /// <inheritdoc />
     public async ValueTask PublishAsync<TEvent>(TEvent webhookEvent, CancellationToken ct = default) where TEvent : class, IWebhookEvent {
@@ -29,7 +30,7 @@ internal sealed class WebhookPublisher(
         var body = WebhookBody.Write(type.Name, now, webhookEvent, json.GetTypeInfo(clr));
         var tenant = TenantLabel.Read(services);
         var receivers = await records.FindReceiversAsync(type.Name, tenant, ct).ConfigureAwait(false);
-        if (receivers.Count == 0) return;
+        if (receivers.Count == 0 && !tests.KeepsEveryEvent) return;
 
         await using var own = session.CurrentTransaction is null
             ? await services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false)

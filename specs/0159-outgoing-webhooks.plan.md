@@ -178,7 +178,9 @@ page and links by its trace id.
 - **The generator:** the output of a module with two events, each diagnostic, the incremental cache test.
 - **The Native AOT host** publishes one event to a receiver of its own.
 
-Test support: `ElarionTestFixture.Webhooks` answers the events that were published, by type. Endpoints and calls are not needed for that.
+Test support: `ElarionTestFixture.Webhooks` answers the events that were published, by type. Endpoints and calls are not needed for that:
+the fixture lets the publisher write each event, also one that no endpoint chose (`IWebhookTestSupport.KeepEveryEvent`), in the transaction
+of the caller, so one that is rolled back is not listed.
 
 ## Published pages and other files
 

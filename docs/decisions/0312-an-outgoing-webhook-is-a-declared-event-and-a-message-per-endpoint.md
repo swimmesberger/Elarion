@@ -7,7 +7,7 @@ status: stable
 ---
 # ADR-0312: An outgoing webhook is a declared event and a message per endpoint
 
-- Status: Accepted (2026-12-28), not built yet
+- Status: Accepted (2026-12-28)
 - Date: 2026-12-28
 - Related: [ADR-0043](0043-client-events.md) (client events),
   [ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) (the queue),

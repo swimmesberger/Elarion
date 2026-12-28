@@ -948,6 +948,12 @@ the Vite dev server and proxy the operations to the host.
   answers the state. `AddElarionIdentity` sends the mails of ASP.NET Core Identity this way, so write no `IEmailSender` for them. Operators
   get `mail.list`, `mail.sendAgain` and `mail.settle` with `ElarionPermissionSets.Mail`. In Development nothing is sent and the text is in the log. In tests set `Elarion:Mail:Service` to `Capture`, then
   `host.Queues.RunDueAsync()` and `host.Mail.ListAsync()`. See <https://elarion.wimmesberger.dev/docs/capabilities/mail>.
+- **The servers of other companies get webhooks from `Elarion.Webhooks`, never from an `HttpClient` in a job or a consumer.** Declare
+  `[WebhookEvent("invoice.paid", Description = …)]` with `[RequirePermission(…)]` on a record of its own that implements `IWebhookEvent`, never
+  on an integration event, and call `await webhooks.PublishAsync(new InvoicePaidWebhook { … }, ct)` (`IWebhookPublisher`) in the command or in
+  a consumer. Users enter the endpoints with `webhooks.endpoints.create` (`ElarionPermissionSets.Webhooks`). Signature, retries, replay and the
+  check of the address are the package's. It needs PostgreSQL and `Elarion.DataProtection`. In tests `host.Webhooks.ListAsync("invoice.paid")`
+  lists what was published, without an endpoint. See <https://elarion.wimmesberger.dev/docs/capabilities/webhooks>.
 - **Work for a program outside the application (a print server, an edge agent, a build machine) is a queue too.**
   `[ConsumedOutside]` beside `[Queue]` replaces the handler; the operations the program calls use `IOutsideConsumer<T>`:
   `TakeAsync(takenBy, new TakeOptions { Key = …, For = … }, ct)`, `ExtendAsync`, `CompleteAsync` and `FailAsync` in their own transaction.

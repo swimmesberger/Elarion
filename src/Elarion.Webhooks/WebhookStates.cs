@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Elarion.Webhooks.GuardedHttp;
 
 namespace Elarion.Webhooks;
 
@@ -42,4 +43,17 @@ public enum WebhookProblem {
 
     /// <summary>There was no answer within 15 seconds.</summary>
     Time
+}
+
+internal static class WebhookProblems {
+    /// <summary>What a user learns of a call without an answer.</summary>
+    public static WebhookProblem? Of(GuardedAnswer answer) {
+        return answer.Problem switch {
+            null => null,
+            GuardedCallProblem.Address => WebhookProblem.Address,
+            GuardedCallProblem.Certificate => WebhookProblem.Certificate,
+            GuardedCallProblem.Time => WebhookProblem.Time,
+            _ => WebhookProblem.Connection
+        };
+    }
 }

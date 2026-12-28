@@ -1,4 +1,7 @@
+using Elarion.Abstractions;
+using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Webhooks;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
@@ -9,6 +12,7 @@ using Elarion.Tests.Mail;
 using Elarion.Tests.Migrations;
 using Elarion.Tests.SqlTenancy;
 using Elarion.Webhooks;
+using Elarion.Webhooks.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -134,6 +138,80 @@ public sealed class WebhookTenantStoreTests {
         await host.RunInScopeAsync("acme", static async (services, ct) =>
             Assert.Equal(0, await services.GetRequiredService<ISqlSession>().QueryValueAsync<long>($"SELECT count(*) FROM elarion_webhook_deliveries", ct)),
             cancellationToken: Ct);
+    }
+
+    [Fact]
+    public async Task TheFixtureOfATest_ListsWhatWasPublished_WithoutAnEndpoint_AndNotWhatWasRolledBack() {
+        await using var host = new TenantWebhookHost();
+        await host.InitializeAsync();
+        Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
+        await host.RunInScopeAsync("acme", static async (services, ct) => {
+            var publisher = services.GetRequiredService<IWebhookPublisher>();
+            await publisher.PublishAsync(WebhookTestHost.Paid("1"), ct);
+            await publisher.PublishAsync(new ClientRenamedWebhook("Grace"), ct);
+        }, cancellationToken: Ct);
+        await host.RunInScopeAsync("acme", static async (services, ct) => {
+            await using var work = await services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct);
+            await services.GetRequiredService<IWebhookPublisher>().PublishAsync(WebhookTestHost.Paid("2"), ct);
+        }, cancellationToken: Ct);
+        await host.QueuesIn("acme").RunDueAsync(cancellationToken: Ct);
+
+        var paid = Assert.Single(await host.WebhooksIn("acme").ListAsync("invoice.paid", Ct));
+        Assert.Equal(("invoice.paid", "1"), (paid.Type, paid.Data.GetProperty("number").GetString()));
+        Assert.Equal(2, (await host.WebhooksIn("acme").ListAsync(cancellationToken: Ct)).Count);
+        Assert.Empty(await host.WebhooksIn("globex").ListAsync(cancellationToken: Ct));
+        Assert.Empty(host.Servers.All);
+    }
+
+    [Fact]
+    public async Task Spec0159_FR035_WithAStorePerTenant_ACallInNoTenant_IsToldToNameOne() {
+        await using var host = new TenantWebhookHost();
+        await host.InitializeAsync();
+        Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
+        var id = Guid.CreateVersion7();
+        await using var scope = host.Services.CreateAsyncScope();
+        T New<T>() {
+            return ActivatorUtilities.CreateInstance<T>(scope.ServiceProvider, new NoAudit());
+        }
+
+        T Query<T>() {
+            return ActivatorUtilities.CreateInstance<T>(scope.ServiceProvider);
+        }
+
+        AppError?[] refused = [
+            (await Query<ListWebhookEndpointsHandler>().HandleAsync(new ListWebhookEndpoints(), Ct)).Error,
+            (await Query<GetWebhookEndpointHandler>().HandleAsync(new GetWebhookEndpoint { Id = id }, Ct)).Error,
+            (await New<CreateWebhookEndpointHandler>().HandleAsync(
+                new CreateWebhookEndpoint { Url = "https://acme.example/", Description = "", EventTypes = ["client.renamed"] }, Ct)).Error,
+            (await New<UpdateWebhookEndpointHandler>().HandleAsync(
+                new UpdateWebhookEndpoint { Id = id, Url = "https://acme.example/", Description = "", EventTypes = ["client.renamed"] }, Ct)).Error,
+            (await New<EnableWebhookEndpointHandler>().HandleAsync(new EnableWebhookEndpoint { Id = id }, Ct)).Error,
+            (await New<DisableWebhookEndpointHandler>().HandleAsync(new DisableWebhookEndpoint { Id = id }, Ct)).Error,
+            (await New<DeleteWebhookEndpointHandler>().HandleAsync(new DeleteWebhookEndpoint { Id = id }, Ct)).Error,
+            (await New<RotateWebhookSecretHandler>().HandleAsync(new RotateWebhookSecret { Id = id }, Ct)).Error,
+            (await New<TestWebhookEndpointHandler>().HandleAsync(new TestWebhookEndpoint { Id = id }, Ct)).Error,
+            (await New<ReplayWebhookEndpointHandler>().HandleAsync(new ReplayWebhookEndpoint { Id = id, Since = DateTimeOffset.UnixEpoch }, Ct)).Error,
+            (await Query<ListWebhookDeliveriesHandler>().HandleAsync(new ListWebhookDeliveries(), Ct)).Error,
+            (await Query<GetWebhookDeliveryHandler>().HandleAsync(new GetWebhookDelivery { Id = id }, Ct)).Error,
+            (await New<ReplayWebhookDeliveryHandler>().HandleAsync(new ReplayWebhookDelivery { Id = id }, Ct)).Error
+        ];
+        Assert.All(refused, static error => Assert.Equal((ErrorKind.BusinessRule, WebhookErrorCodes.TenantRequired), (error!.Kind, error.Code)));
+    }
+
+    private sealed class NoAudit : IAuditScope {
+        public bool IsActive => false;
+
+        public void SetResource(string type, string id, string? parentType = null, string? parentId = null) {
+        }
+
+        public void SetResourceId(string id) {
+        }
+
+        public void AddChange(AuditChange change) {
+        }
+
+        public void AddDetail(string name, string value) {
+        }
     }
 
     private sealed class TenantWebhookHost() : TenantStoreTestFixture(PostgreSqlTestServer.Default, "acme", "globex") {

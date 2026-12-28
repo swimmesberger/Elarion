@@ -127,7 +127,8 @@ webhook-signature: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
 - **FR-008**: There MUST be at most 20 endpoints unless the host sets another number, counted for each tenant where one instance serves
   several.
 - **FR-009**: Who creates an endpoint, changes it, switches it on, changes its secret or replays MUST meet the requirements on the
-  declarations of all its event types. Who switches it off, deletes it or tests it need not.
+  declarations of all its event types. Who switches it off, deletes it or tests it need not. While one of them is not in the catalog any
+  more, only a change that takes it off MUST be possible.
 - **FR-010**: The secret MUST be made by the server from 32 random bytes, written as `whsec_` and base64, stored encrypted, and answered
   only by the call that made it.
 - **FR-011**: After `rotateSecret` each request MUST have a signature with both secrets for 24 hours, the new one first. A second rotation
@@ -154,7 +155,7 @@ webhook-signature: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
   it is due. So MUST one that waits be when the endpoint has given up its event type: who changes the URL afterwards was not asked for the
   requirements of that type (FR-009).
 - **FR-022**: A replay MUST send the same id and body. Replaying an endpoint since a time MUST send what is `Failed` or `Skipped` since
-  then, and nothing that ever arrived or waits.
+  then, and nothing that ever arrived or waits. A replay to an endpoint that is off, and of an event type it gave up, MUST be refused.
 - **FR-023**: A delivery that arrived once MUST stay recorded as such, whatever became of a replay. Two replays of it at the same time MUST
   send it once.
 - **FR-024**: Deleting an endpoint MUST delete its deliveries and send nothing more. A publish at the same moment MUST NOT fail because of
@@ -183,7 +184,7 @@ webhook-signature: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
 - **FR-033**: The module `Webhooks` MUST offer `webhooks.eventTypes.list`; `webhooks.endpoints.list`, `.get`, `.create`, `.update`,
   `.enable`, `.disable`, `.delete`, `.rotateSecret`, `.test` and `.replay`; `webhooks.deliveries.list`, `.get` and `.replay`.
 - **FR-034**: Each MUST require the permission of its name, with the sets `Webhooks.Read` and `Webhooks.Operate`. Those that change
-  something MUST be audited, without the secret.
+  something MUST be audited, without the secret, and with the server of the URL and not the rest of it, where many receivers have a secret.
 - **FR-035**: A caller in a tenant MUST reach that tenant's endpoints and deliveries only.
 - **FR-036**: `webhooks.deliveries.get` MUST answer the body only to a caller who meets the requirements of the event type.
 - **FR-037**: `webhooks.endpoints.test` MUST send the event `webhook.test` to that endpoint at once and answer its status and the time it

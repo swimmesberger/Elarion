@@ -8,6 +8,7 @@ using Elarion.Queues;
 using Elarion.Tests.Protection;
 using Elarion.Webhooks;
 using Elarion.Webhooks.GuardedHttp;
+using Elarion.Webhooks.Operations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -34,6 +35,15 @@ public sealed class WebhookRegistrationTests {
     public void Spec0159_FR006_FR038_AHostOnAnotherDatabase_DoesNotStart_WhenAModulePublishes(ElarionDatabaseKind kind, string says) {
         Assert.Contains(says, Assert.Throws<InvalidOperationException>(() => Compose(kind, uses: true).Build()).Message);
         using var unused = Compose(kind, uses: false).Build();
+    }
+
+    [Theory]
+    [InlineData(ElarionDatabaseKind.Sqlite)]
+    [InlineData(ElarionDatabaseKind.InMemory)]
+    public void Spec0159_FR033_FR038_AHostOnAnotherDatabase_DoesNotStart_WithTheOperationsOfTheModule(ElarionDatabaseKind kind) {
+        var refused = Assert.Throws<InvalidOperationException>(() => Compose(kind, uses: false, hasOperations: true).Build()).Message;
+        Assert.Contains("DeleteWebhookEndpointHandler", refused);
+        Assert.Contains("UsePostgreSql", refused);
     }
 
     [Theory]
@@ -97,7 +107,7 @@ public sealed class WebhookRegistrationTests {
         Assert.Single(provider.GetServices<IHostedService>().OfType<WebhookUpkeep>());
     }
 
-    private static HostApplicationBuilder Compose(ElarionDatabaseKind kind, bool uses) {
+    private static HostApplicationBuilder Compose(ElarionDatabaseKind kind, bool uses, bool hasOperations = false) {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
         builder.Services.AddLogging();
         ElarionComposition.Compose(builder, elarion => elarion.UseDatabase(new ElarionDatabase {
@@ -105,6 +115,7 @@ public sealed class WebhookRegistrationTests {
         }), elarion => {
             if (uses)
                 elarion.Services.AddSingleton(new ElarionCapabilityUse { Capability = ElarionCapability.Webhooks, Module = "Billing", Handler = "PublishInvoicePaid" });
+            if (hasOperations) WebhooksModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services);
             WebhooksPackageDefaults.Register(elarion);
             DataProtectionPackageDefaults.Register(elarion);
         }, static (services, _) => services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = false }));

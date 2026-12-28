@@ -17,7 +17,7 @@ overdue invoices every morning, and one that hands an invoice nobody pays over t
 ### React after commit with an integration event
 
 The mail is one consequence of a new invoice; there will be others — a search-index update, an
-activity feed, an outbound webhook — and none of them should be wired into the create handler or block
+activity feed, a [webhook](/docs/capabilities/webhooks) — and none of them should be wired into the create handler or block
 it. That is what [integration events](/docs/capabilities/events) are for: published inside the command, delivered
 **after it commits**, on their own scope, retried independently.
 
@@ -59,7 +59,7 @@ public sealed class InvoiceNotifications(
         }
 
         var client = await db.FindAsync(Client.ByKey(invoice.ClientId), ct);
-        // A real consumer would push to a webhook, search index, or notification service.
+        // A real consumer would write to a search index or tell a colleague.
         logger.LogInformation("Invoice {Number} created for {Email}", invoice.Number, client?.Email);
         return Result.Success();
     }

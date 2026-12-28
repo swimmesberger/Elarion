@@ -659,16 +659,16 @@ _Avoid_: event stream, feed, client event (a different guarantee)
 
 **Webhook event**:
 An event a module declares for systems outside the application, with a name and a body written for them. It is never an
-integration event sent as it is (ADR-0312, not built yet).
+integration event sent as it is (ADR-0312).
 _Avoid_: external event, public event, webhook (alone, which leaves the direction open)
 
 **Webhook endpoint**:
 A URL a user registered to receive webhook events, with the event types it chose and a secret. It belongs to the application, or to
-a tenant where one instance serves several (ADR-0312, not built yet).
+a tenant where one instance serves several (ADR-0312).
 _Avoid_: webhook subscription, target, callback URL, hook
 
 **Webhook delivery**:
-One webhook event on its way to one webhook endpoint: a record that stays, and a message with the same id (ADR-0312, not built yet).
+One webhook event on its way to one webhook endpoint: a record that stays, and a message with the same id (ADR-0312).
 _Avoid_: webhook call, notification, attempt (which is one request of it)
 
 **Webhook receiver**:

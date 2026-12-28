@@ -157,7 +157,7 @@ internal sealed class WebhookCall(Guid deliveryId) {
     /// <summary>The endpoint does not want it any more.</summary>
     public bool IsSkipped { get; set; }
 
-    public bool IsDelivered => Answer?.Status is >= 200 and < 300;
+    public bool IsDelivered => Answer is { IsTaken: true };
 
     public bool IsGone => Answer?.Status == 410;
 

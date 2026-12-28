@@ -1,3 +1,4 @@
+using System.Text;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Protection;
@@ -29,9 +30,13 @@ internal sealed class WebhookEndpoints(
     WebhooksOptions options,
     GuardedHttpRules rules,
     GuardedConnector connector,
+    GuardedHttpClient client,
     IQueueControl control,
     IServiceProvider services,
     ILogger<WebhookEndpoints> logger) {
+    /// <summary>The event of a test. No module can declare its name (ELWHK001).</summary>
+    public const string TestEvent = "webhook.test";
+
     private const int MaxDescriptionLength = 200;
 
     public Task<WebhookEndpointRow?> FindAsync(Guid id, CancellationToken ct) {
@@ -127,6 +132,22 @@ internal sealed class WebhookEndpoints(
         await control.ResumeKeyAsync(WebhookDeliverLayer.Name, id, ct).ConfigureAwait(false);
         if (own is not null) await own.CommitAsync(ct).ConfigureAwait(false);
         return true;
+    }
+
+    /// <summary>
+    /// Sends <c>webhook.test</c> in this call and records nothing (FR-037): a test that waited behind a thousand deliveries, or for a server to
+    /// rest, would say nothing to the person who waits for it.
+    /// </summary>
+    public async Task<GuardedAnswer> TestAsync(WebhookEndpointRow endpoint, CancellationToken ct) {
+        var now = records.Now;
+        var body = Encoding.UTF8.GetBytes(WebhookBody.Write(TestEvent, now, null, null));
+        var secrets = WebhookSecrets.Open(services.GetRequiredService<IColumnProtector>(), endpoint.Id, endpoint.Secret, endpoint.PreviousSecret,
+            endpoint.PreviousUntil, now);
+        var answer = await client.PostAsync(new Uri(endpoint.Url), body, WebhookSecrets.Headers(Guid.CreateVersion7(), now, body, secrets), ct)
+            .ConfigureAwait(false);
+        if (answer.Problem is not null)
+            logger.LogInformation("The webhook endpoint {EndpointId} gave no answer to a test ({Problem}): {Detail}", endpoint.Id, answer.Problem, answer.Detail);
+        return answer;
     }
 
     // The version is what the caller was allowed to change.

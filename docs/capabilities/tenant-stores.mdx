@@ -117,7 +117,7 @@ The framework's own stores say where they live:
 
 | In the catalog | In each tenant's store |
 |---|---|
-| role leases, app passwords, devices with their codes and keys, the Web Push VAPID key pair, the [key ring](/docs/capabilities/key-ring), actor snapshots, jobs across tenants and their schedules, the tenant catalog | jobs and their schedules, queues, mails, journals with the integration events, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads |
+| role leases, app passwords, devices with their codes and keys, the Web Push VAPID key pair, the [key ring](/docs/capabilities/key-ring), actor snapshots, jobs across tenants and their schedules, the tenant catalog | jobs and their schedules, queues, mails, webhook endpoints with their events, journals with the integration events, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads |
 
 Actor snapshots are the catalog's because an actor has no tenant: one activation per key serves the callers of every
 tenant. A tenant's export and erasure leave them; an actor whose state is one tenant's carries the tenant in its key, and
@@ -235,6 +235,7 @@ its work through the **loop across stores** (`IStoreLoop`): once in every tenant
 | Queues | claims and runs the tenant's messages, jobs and deliveries of integration events among them, each in a scope inside the tenant, so a consumer writes to the store the event was published in |
 | Journals | numbers the entries that committed, lets the consumers read them in scopes inside the tenant, and drops the entries past their days |
 | Mail | ends the mails whose time is over, and deletes the old ones; the mails are messages of the tenant's queues |
+| Webhooks | deletes old events and deliveries, and the secrets that sign no more; the deliveries are messages of the tenant's queues |
 | Idempotency keys | purges the expired keys |
 | Audit trail | deletes the records past `AuditRetentionOptions.RetainFor`; with [sealing](/docs/concepts/auditing#sealing-the-trail), seals each tenant's records in a chain of that store |
 | Blobs and staged uploads | deletes the expired pending blobs and upload sessions |

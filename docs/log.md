@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-29
+
+* **Update**: outgoing webhooks are built: the page [Webhooks](capabilities/webhooks.mdx) describes them, and [ADR-0312](decisions/0312-an-outgoing-webhook-is-a-declared-event-and-a-message-per-endpoint.md) is no longer marked as not built
+
 ## 2026-12-28
 
 * **Update**: the tutorial, the job, resilience and event pages no longer send mails from a job of their own: the [mailer](capabilities/mail.mdx) does, and their example is now a call to another system. [Identity](capabilities/identity.mdx) says how its mails are sent
