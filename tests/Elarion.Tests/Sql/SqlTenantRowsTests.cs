@@ -149,6 +149,54 @@ public abstract class SqlTenantRowsTests {
         (await check.FindAsync(TenantLabel.ByKey(code), Ct))!.Text.Should().Be("a2");
     }
 
+    // Spec 0140, FR-012: as the upsert of one row, and nothing of the call is stored.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task UpsertMany_StampsTheTenant_AndAKeyAnotherTenantHolds_Throws_AndStoresNoRow(bool stream, bool inUnitOfWork) {
+        SkipUnlessAvailable();
+        var prefix = "u" + Guid.CreateVersion7().ToString("N")[^10..];
+        TenantLabel Label(string code, string text) => new() { Code = prefix + code, Text = text };
+        ValueTask<int> UpsertAsync(SqlSession session, params TenantLabel[] rows) =>
+            stream ? session.UpsertManyAsync(rows.ToAsyncEnumerable(), Ct) : session.UpsertManyAsync(rows, Ct);
+        await using (var a = As(TenantA)) {
+            (await UpsertAsync(a, Label("1", "a"), Label("2", "a"))).Should().Be(2);
+            (await UpsertAsync(a, Label("2", "a2"))).Should().Be(1);
+        }
+
+        await using (var b = As(TenantB)) {
+            IUnitOfWork unitOfWork = b;
+            await using var scope = inUnitOfWork ? await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct) : null;
+            var upsert = async () => await UpsertAsync(b, Label("0", "b"), Label("2", "b"), Label("3", "b"));
+            await upsert.Should().ThrowAsync<TenantScopeViolationException>();
+            var foreign = async () => await UpsertAsync(b, Label("3", "b"), Label("4", "b") with { Workspace = TenantA });
+            await foreign.Should().ThrowAsync<TenantScopeViolationException>();
+            if (stream || scope is null) return;
+
+            // The refused writes left nothing in the caller's transaction either, which goes on.
+            (await b.FindManyAsync(TenantLabel.TenantRows, Ct)).Should().NotContain(row => row.Code.StartsWith(prefix));
+            await scope.CommitAsync(Ct);
+        }
+
+        await using var check = As(TenantA);
+        (await check.FindManyAsync(TenantLabel.ByKeys([prefix + "0", prefix + "1", prefix + "2", prefix + "3"]), Ct))
+            .Select(row => row.Text).Should().Equal("a", "a2");
+    }
+
+    // Spec 0140, FR-013.
+    [Fact]
+    public async Task UpsertMany_AClauseThatUpdatesWithoutTheTenantColumn_IsRefused() {
+        SkipUnlessAvailable();
+        await using var a = As(TenantA);
+
+        var upsert = async () => await a.UpsertManyAsync([new TenantLabel { Code = "x", Text = "x" }],
+            $"ON CONFLICT (code) DO UPDATE SET text = EXCLUDED.text", Ct);
+
+        (await upsert.Should().ThrowAsync<TenantScopeViolationException>()).WithMessage("*'workspace'*");
+    }
+
     [Fact]
     public async Task ManyRowsAndChildren_AreTheTenantsOwn() {
         SkipUnlessAvailable();

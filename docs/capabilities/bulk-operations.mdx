@@ -12,8 +12,7 @@ of rows. The bulk calls are for that case:
 
 ```csharp
 await db.CopyInAsync(orders, ct);
-await db.InsertManyAsync(counters,
-    " ON CONFLICT (key) DO UPDATE SET hits = EXCLUDED.hits, last_seen = EXCLUDED.last_seen", ct);
+await db.UpsertManyAsync(counters, ct);
 ```
 
 </Tab>
@@ -29,8 +28,11 @@ await db.Counters.ExecuteUpsertAsync(counters, ct);
 
 | | Elarion.Sql | EF Core |
 | --- | --- | --- |
-| Insert many rows | `CopyInAsync(rows)`, or `InsertManyAsync(rows)` up to a few thousand | `ExecuteInsertAsync` |
-| Upsert | `InsertManyAsync(rows, " ON CONFLICT …")` | `ExecuteUpsertAsync` |
+| Insert many rows, a list or a stream | `CopyInAsync(rows)`, or `InsertManyAsync(rows)` for a list of up to a few thousand | `ExecuteInsertAsync` |
+| Upsert by primary key, a list or a stream | `UpsertManyAsync(rows)` | `ExecuteUpsertAsync` |
+| Another match, chosen columns, computed values, a condition | `UpsertManyAsync(rows, $"ON CONFLICT (…) DO UPDATE SET … WHERE …")` | `Match`, `SetProperties`, `SetAllExcept`, `SetProperty`, `Where` |
+| Leave the stored rows | `InsertManyAsync(rows, " ON CONFLICT … DO NOTHING")` | `DoNothing()` |
+| Read back many stored rows | none; `FindManyAsync` by key after the write | `ExecuteInsertReadBackAsync`, `ExecuteUpsertReadBackAsync` |
 
 The Elarion.Sql calls are part of the [SQL session](/docs/capabilities/sql-mapping#copy-many-rows) and run under
 NativeAOT too. The rest of this page, from the setup on, is about the EF Core verbs and their package; the tabs under
@@ -64,13 +66,9 @@ another provider (SQLite, SQL Server) it fails before anything is sent, with a m
 // A list or any other sequence, enumerated as it is written
 long written = await db.CopyInAsync(orders, ct);
 
-// An asynchronous stream: collect chunks, in the handler's transaction all of them or none
-await foreach (var chunk in ReadRowsAsync(file, ct).Chunk(10_000).WithCancellation(ct)) {
-    await db.CopyInAsync(chunk, ct);
-}
+// An asynchronous stream: rows are written as they are produced, the stream is never held
+await db.CopyInAsync(ReadRowsAsync(file, ct), ct);
 ```
-
-`CopyInAsync` takes an `IEnumerable<T>`, so an asynchronous source is written chunk by chunk, one `COPY` each.
 
 </Tab>
 <Tab value="EF Core">
@@ -159,26 +157,25 @@ through the execution strategy, so a stream they write is neither buffered nor r
 <Tab value="Elarion.Sql">
 
 ```csharp
-// Match on the primary key; a stored row takes the incoming values, the others are inserted
-await db.InsertManyAsync(counters, """
-     ON CONFLICT (key) DO UPDATE
-    SET hits = EXCLUDED.hits, last_seen = EXCLUDED.last_seen, source = EXCLUDED.source
-    """, ct);
+// Match on the record's key; a stored row takes every incoming value, the others are inserted
+await db.UpsertManyAsync(counters, ct);
 
 // Insert the new tags, leave the stored ones, matched by the unique name
 await db.InsertManyAsync(tags, " ON CONFLICT (name) DO NOTHING", ct);
 
-// Match on a unique index over two columns; a stored reading keeps its primary key
-await db.InsertManyAsync(readings, """
-     ON CONFLICT (device_id, at) DO UPDATE
+// Match on a unique index over two columns, take these columns only; a stored reading keeps its primary key
+await db.UpsertManyAsync(readings, $"""
+    ORDER BY device_id, at
+    ON CONFLICT (device_id, at) DO UPDATE
     SET value = EXCLUDED.value, received_at = EXCLUDED.received_at
     """, ct);
 ```
 
-The suffix is the statement's own `ON CONFLICT`, so it names the columns that take the incoming values, a computed
-value (`hits = counters.hits + EXCLUDED.hits`) and a condition (`WHERE EXCLUDED.last_seen > counters.last_seen`). It is
-constant text, never text of a request. With `DO NOTHING` the rows go as one statement per 5,000; an updating suffix
-sends one insert per row, in batches of 1,000, so a key twice in the source updates the row twice instead of failing.
+`UpsertManyAsync(rows)` is generated for a record with a `[SqlKey]` and without a version. It is one set-based write, all
+or none, takes a list or a stream, and refuses a key given twice with `ArgumentException`. The clause of the second form
+is the statement's own `ON CONFLICT`, so it also takes a computed value (`hits = counters.hits + EXCLUDED.hits`) and a
+condition (`WHERE EXCLUDED.last_seen > counters.last_seen`); interpolated values are parameters. It runs on PostgreSQL.
+See [Upsert many rows](/docs/capabilities/sql-mapping#upsert-many-rows).
 
 </Tab>
 <Tab value="EF Core">
