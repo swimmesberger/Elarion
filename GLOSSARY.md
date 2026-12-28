@@ -680,31 +680,31 @@ _Avoid_: webhook handler (the handler is what works on it), incoming endpoint, l
 
 **Mail**:
 An e-mail the application sends to one person: a record of what is sent and of what became of it, and a message of the queue
-with the same id (ADR-0311, not built yet).
+with the same id (ADR-0311).
 _Avoid_: message (which names a queue's), e-mail message, notification
 
 **Mail service**:
 The system outside the application that takes a mail over HTTP and passes it on, such as Resend or a relay that speaks its
-request shape (ADR-0311, not built yet).
+request shape (ADR-0311).
 _Avoid_: mail provider (a provider is a package), mail gateway, SMTP server
 
 **Mail account**:
 What the application sends with: the mail service, its address, a name for the account and its API key, the sender and the
-reply address. Where one instance serves several tenants, each can have its own (ADR-0311, not built yet).
+reply address. Where one instance serves several tenants, each can have its own (ADR-0311).
 _Avoid_: mailbox, mail settings, sender identity
 
 **Mail receipt**:
 What the mail service knows about a mail it took. "Taken" is not "sent", so the receipt is followed until it is final
-(ADR-0311, not built yet).
+(ADR-0311).
 _Avoid_: delivery status, read receipt, acknowledgment
 
 **Uncertain mail**:
 A mail for which nobody can know whether it was sent: a call had no answer, and the mail service no longer remembers its key
-or says so itself. Nothing sends it again; a person who learned what happened settles it (ADR-0311, not built yet).
+or says so itself. Nothing sends it again; a person who learned what happened settles it (ADR-0311).
 _Avoid_: failed mail (which is certain), unknown, lost mail
 
 **Captured mail**:
-A mail that a host without a mail service, in Development or in a test, kept and did not send (ADR-0311, not built yet).
+A mail that a host without a mail service, in Development or in a test, kept and did not send (ADR-0311).
 _Avoid_: fake mail, sandbox mail, preview
 
 ### Actors and connections
@@ -802,7 +802,7 @@ _Avoid_: partition key, concurrency key, lock
 **Once-key**:
 A text a caller gives an enqueue so that the same enqueue again adds no second job, for as long as the first one is kept.
 It says nothing about two jobs running at a time; that is the job key. The once-key of a mail is free again when that mail
-certainly did not arrive (ADR-0311, not built yet).
+certainly did not arrive (ADR-0311).
 _Avoid_: idempotency key (which belongs to a command), deduplication id
 
 **Hint**:

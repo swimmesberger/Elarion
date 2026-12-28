@@ -940,6 +940,13 @@ the Vite dev server and proxy the operations to the host.
   `IMessageContext.Id` as idempotency key. Work with a state, progress, history or schedule somebody looks at is a job
   instead. In tests: `host.Queues.MessagesAsync<T>()` and `host.Queues.RunDueAsync()`, with `Elarion:Queues:RunWorker`
   off, which also runs the alarms of durable objects. See <https://elarion.wimmesberger.dev/docs/capabilities/queues>.
+- **Mail is `Elarion.Mail`, never an email sender, an SMTP client or a mail job of your own.**
+  `await mailer.EnqueueAsync(new OutgoingMail { To = …, Subject = …, Text = … }, new MailSendOptions { OnceKey = $"invoice/{id}" }, ct)`
+  (`IMailer`) in the command's transaction, and return its error when it is not a success. It is sent once, over Resend or a relay
+  (`Elarion:Mail:Service`, `ApiKey`, `From`), and tried again while that is away. One mail has one recipient. A link or code others must not
+  read is `Confidential = true` with an `ExpiresAt`. A mail that did not arrive is the event `MailUndelivered`; `mailer.FindAsync([id])`
+  answers the state. In Development nothing is sent and the text is in the log. In tests set `Elarion:Mail:Service` to `Capture`, then
+  `host.Queues.RunDueAsync()` and `host.Mail.ListAsync()`. See <https://elarion.wimmesberger.dev/docs/capabilities/mail>.
 - **Work for a program outside the application (a print server, an edge agent, a build machine) is a queue too.**
   `[ConsumedOutside]` beside `[Queue]` replaces the handler; the operations the program calls use `IOutsideConsumer<T>`:
   `TakeAsync(takenBy, new TakeOptions { Key = …, For = … }, ct)`, `ExtendAsync`, `CompleteAsync` and `FailAsync` in their own transaction.

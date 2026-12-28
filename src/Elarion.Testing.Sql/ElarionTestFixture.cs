@@ -61,6 +61,7 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     private IServiceProvider? _services;
     private SqlStatementLog? _statements;
     private ElarionTestJobs? _jobs;
+    private ElarionTestMail? _mail;
     private ElarionTestQueues? _queues;
     private ElarionTestJournals? _journals;
     private ElarionTestEvents? _events;
@@ -117,6 +118,12 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     /// <see cref="TenantStoreTestFixture.QueuesIn"/> gives them for one tenant.
     /// </summary>
     public ElarionTestQueues Queues => _queues ??= new ElarionTestQueues(this, null);
+
+    /// <summary>
+    /// The mails of the host (spec 0158, FR-044): which ones were enqueued, with their text, links and files, and what the mail
+    /// service answers next. Under a store per tenant, <see cref="TenantStoreTestFixture.MailIn"/> gives them for one tenant.
+    /// </summary>
+    public ElarionTestMail Mail => _mail ??= new ElarionTestMail(this, null);
 
     /// <summary>
     /// The journals of the host (spec 0113, FR-030): the committed entries of one, and a run of its consumers on the test,

@@ -118,6 +118,16 @@ public abstract class TenantStoreTestFixture : ElarionTestFixture {
     }
 
     /// <summary>
+    /// The mails in <paramref name="tenantId"/>'s store, as <see cref="ElarionTestFixture.Mail"/> gives them on a host with one
+    /// store.
+    /// </summary>
+    /// <param name="tenantId">The tenant whose mails they are.</param>
+    public ElarionTestMail MailIn(string tenantId) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        return new ElarionTestMail(this, tenantId);
+    }
+
+    /// <summary>
     /// The queues in <paramref name="tenantId"/>'s store, as <see cref="ElarionTestFixture.Queues"/> gives them on a host with
     /// one database.
     /// </summary>

@@ -91,7 +91,13 @@ public enum ElarionCapability {
     /// <c>Elarion.ClientCommands</c> registers on PostgreSQL. The use names the record in
     /// <see cref="ElarionCapabilityUse.Handler"/>.
     /// </summary>
-    ClientCommands = 17
+    ClientCommands = 17,
+
+    /// <summary>
+    /// A type of a module injects <c>IMailer</c> to send mails (spec 0158): <c>Elarion.Mail</c>, which registers it on a SQL
+    /// database. The use names the type in <see cref="ElarionCapabilityUse.Handler"/>.
+    /// </summary>
+    Mail = 18
 }
 
 /// <summary>

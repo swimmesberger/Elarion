@@ -7,7 +7,7 @@ status: stable
 ---
 # ADR-0311: A mail is a record and a message, and its id is the key
 
-- Status: Accepted (2026-12-28), not built yet
+- Status: Accepted (2026-12-28)
 - Date: 2026-12-28
 - Related: [ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) (the queue),
   [ADR-0206](0206-a-protected-column-holds-a-protected-value-the-application-protects.md) (protected columns),

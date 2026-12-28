@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **Update**: built the first part of [spec 0158](../specs/0158-mail.md): new page [Mail](capabilities/mail.mdx) for sending mails and following their receipts, and the package in the lists of tables, meters, settings and tests. The queue page's example of a call to another system registers a parcel, because a mail has a package now.
 * **Update**: a queue holds one key, as [ADR-0314](decisions/0314-a-queue-can-hold-one-key.md) says: [queues](capabilities/queues.mdx) show it for a customer's system that is away
 * **Decision**: accepted [ADR-0311](decisions/0311-a-mail-is-a-record-and-a-message-and-its-id-is-the-key.md), [ADR-0312](decisions/0312-an-outgoing-webhook-is-a-declared-event-and-a-message-per-endpoint.md) and [ADR-0313](decisions/0313-a-received-webhook-is-verified-kept-once-and-handled-from-a-queue.md) and approved [spec 0158](../specs/0158-mail.md), [spec 0159](../specs/0159-outgoing-webhooks.md) and [spec 0160](../specs/0160-incoming-webhooks.md): mail, and webhooks in both directions. The maintainer admitted `Elarion.Webhooks` as a package for the one need that is known. Nothing of the three is built yet
 * **Decision**: accepted [ADR-0314](decisions/0314-a-queue-can-hold-one-key.md): a queue can hold one key. It is not built yet; the drafts of mail and outgoing webhooks need it first

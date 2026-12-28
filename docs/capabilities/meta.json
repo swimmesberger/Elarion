@@ -28,6 +28,7 @@
     "agents",
     "devices",
     "device-updates",
+    "mail",
     "web-push",
     "embedded-web-ui",
     "pwa",

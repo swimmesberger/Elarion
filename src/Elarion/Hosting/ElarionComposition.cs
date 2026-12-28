@@ -9,6 +9,7 @@ using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.DurableObjects;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Journals;
+using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Workflows;
 using Elarion.Abstractions.Pipeline;
@@ -228,6 +229,9 @@ public static class ElarionComposition {
             ElarionCapability.ClientCommands => (typeof(IClientCommands),
                 "reference Elarion.ClientCommands, and run the host on PostgreSQL (UsePostgreSql); a test host calls "
                 + "AddElarionInMemoryClientCommands()"),
+            // Elarion.Mail registers IMailer on a SQL database (spec 0158, FR-056).
+            ElarionCapability.Mail => (typeof(IMailer),
+                "reference Elarion.Mail, and run the host on PostgreSQL or SQLite (UsePostgreSql, UseSqlite)"),
             _ => null
         };
     }
@@ -250,6 +254,7 @@ public static class ElarionComposition {
             ElarionCapability.DurableObjects => "is a durable object",
             ElarionCapability.RateLimiting => "names a rate limit policy ([RateLimit])",
             ElarionCapability.ClientCommands => "is a client command",
+            ElarionCapability.Mail => "sends mails",
             _ => "uses " + capability
         };
     }

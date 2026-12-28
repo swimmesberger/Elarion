@@ -47,6 +47,12 @@ public sealed class ElarionTestScope : IAsyncDisposable {
     public ElarionTestScopeQueues Queues => new(Services);
 
     /// <summary>
+    /// The mails that wait and ended, as this scope's session sees them: also those the test enqueued and has not committed
+    /// (spec 0158, FR-044). Sending them is <see cref="ElarionTestQueues.RunDueAsync"/>'s, after the test committed.
+    /// </summary>
+    public ElarionTestScopeMail Mail => new(Services);
+
+    /// <summary>
     /// The entries of journals the scope's session sees: those its transaction appended, which roll back with it, and those
     /// that committed (spec 0113, FR-030). Running their consumers is <see cref="ElarionTestFixture.Journals"/>'s, after the
     /// test committed.

@@ -1,0 +1,145 @@
+using Elarion.Abstractions;
+using Elarion.Abstractions.Hosting;
+using Elarion.Abstractions.Mail;
+using Elarion.Hosting;
+using Elarion.Mail;
+using Elarion.Queues;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Xunit;
+
+namespace Elarion.Tests.Mail;
+
+/// <summary>Who has a mailer, and which host does not start (spec 0158, FR-012 to FR-014, FR-042, FR-056).</summary>
+public sealed class MailRegistrationTests {
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Theory]
+    [InlineData(ElarionDatabaseKind.PostgreSql, true)]
+    [InlineData(ElarionDatabaseKind.Sqlite, true)]
+    [InlineData(ElarionDatabaseKind.InMemory, false)]
+    public void FR056_AHostOnASqlDatabase_HasTheMailer_ByReferencingThePackage(ElarionDatabaseKind kind, bool has) {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Production });
+        builder.Services.AddLogging();
+        ElarionComposition.Compose(builder, elarion => elarion.UseDatabase(new ElarionDatabase {
+            Kind = kind, ConnectionString = kind == ElarionDatabaseKind.InMemory ? null : "Data Source=unused"
+        }), MailPackageDefaults.Register, static (services, validate) =>
+            services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = false }));
+
+        Assert.Equal(has, builder.Services.Any(static service => service.ServiceType == typeof(IMailer)));
+        Assert.Equal(has, builder.Services.Any(static service => service.ServiceType == typeof(QueueWorker)));
+    }
+
+    [Fact]
+    public async Task FR042_AHostWithoutAMailService_DoesNotStart_AndLearnsTheSetting() {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(Environments.Production));
+        Assert.Contains("Elarion:Mail:Service", refused.Message);
+        Assert.Contains("Capture", refused.Message);
+    }
+
+    [Fact]
+    public async Task FR042_InDevelopment_ItCaptures_AndASettingWins() {
+        var provider = await StartAsync(Environments.Development);
+        Assert.Equal(MailService.Capture, (await AccountAsync(provider))!.Service);
+        provider = await StartAsync(Environments.Development, ("Service", "Resend"), ("ApiKey", "test_key"), ("From", "a@acme.example"));
+        Assert.Equal((MailService.Resend, MailReceipts.Poll), ((await AccountAsync(provider))!.Service, (await AccountAsync(provider))!.Receipts));
+    }
+
+    [Fact]
+    public async Task FR043_InDevelopment_TheLogHasTheTextOfAMail_AndNowhereElse() {
+        foreach (var (environment, isThere) in new[] { (Environments.Development, true), (Environments.Production, false) }) {
+            var log = new LogLines();
+            var provider = Services(environment, log, ("Service", "Capture"));
+            await provider.GetRequiredService<CaptureTransport>().SendAsync(new MailAccount { Service = MailService.Capture, Name = "capture" },
+                new MailToSend { Id = Guid.CreateVersion7(), To = "ada@example.com", Subject = "New password", Text = "code=s3cr3t", ExpiresAt = default, Confidential = true }, Ct);
+            Assert.Equal(isThere, log.All.Any(static line => line.Text.Contains("code=s3cr3t") && line.Text.Contains("ada@example.com")));
+        }
+    }
+
+    [Theory]
+    [InlineData("no sender", "Service", "Resend", "ApiKey", "test_key")]
+    [InlineData("no address", "Service", "Relay", "ApiKey", "test_key")]
+    [InlineData("no API key", "Service", "Relay", "BaseAddress", "https://relay.example")]
+    [InlineData("Elarion:Mail:Service' must be Resend, Relay or Capture", "Service", "Smtp", "ApiKey", "test_key")]
+    [InlineData("Elarion:Mail:Service' must be Resend, Relay or Capture", "Service", "Own", "ApiKey", "test_key")]
+    [InlineData("Elarion:Mail:BaseAddress' must be", "Service", "Relay", "BaseAddress", "relay.example")]
+    [InlineData("Elarion:Mail:KeepDays' must be", "Service", "Capture", "KeepDays", "0")]
+    public async Task FR012_ToFR014_AnUnusableAccount_IsRefusedAtTheStart(string says, string first, string value, string second, string other) {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(Environments.Production, (first, value), (second, other)));
+        Assert.Contains(says, refused.Message);
+    }
+
+    [Fact]
+    public async Task FR040_AHostWithATransportOfItsOwn_NeedsNoSetting() {
+        var provider = Services(Environments.Production, new LogLines(), []);
+        Assert.Null(await AccountAsync(provider));
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionMail();
+        services.AddScoped<IMailTransport>(static _ => throw new InvalidOperationException("It is not made to find out whether it is there."));
+        await using var own = services.BuildServiceProvider();
+        await StartAsync(own);
+        Assert.Equal((MailService.Own, MailReceipts.None), ((await AccountAsync(own))!.Service, (await AccountAsync(own))!.Receipts));
+    }
+
+    [Fact]
+    public async Task AChangedSetting_AppliesToTheNextMail_AndTheKeyNamesAnAccountWithoutAName() {
+        var source = new Dictionary<string, string?> {
+            ["Elarion:Mail:Service"] = "Resend", ["Elarion:Mail:ApiKey"] = "test_key", ["Elarion:Mail:From"] = "a@acme.example"
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(source).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionMail(configuration, static options => options.KeepDays = 90);
+        // A second call, as when the package registered it and the host sets an option.
+        services.AddElarionMail(configure: static options => options.ReplyTo = "office@acme.example");
+        await using var provider = services.BuildServiceProvider();
+        var before = (await AccountAsync(provider))!;
+        Assert.Equal(("office@acme.example", 90), (before.ReplyTo, provider.GetRequiredService<IOptionsMonitor<MailOptions>>().CurrentValue.KeepDays));
+        Assert.DoesNotContain("test_key", before.Name);
+        Assert.Single(provider.GetServices<IHostedService>().OfType<MailUpkeep>());
+
+        configuration["Elarion:Mail:ApiKey"] = "another_key";
+        configuration.Reload();
+        var after = (await AccountAsync(provider))!;
+        Assert.Equal("another_key", after.ApiKey);
+        Assert.NotEqual(before.Name, after.Name);
+        configuration["Elarion:Mail:Account"] = "acme";
+        configuration.Reload();
+        Assert.Equal("acme", (await AccountAsync(provider))!.Name);
+    }
+
+    private static async Task<ServiceProvider> StartAsync(string environment, params (string Key, string Value)[] settings) {
+        var provider = Services(environment, new LogLines(), settings);
+        await StartAsync(provider);
+        return provider;
+    }
+
+    private static Task StartAsync(ServiceProvider provider) {
+        return provider.GetServices<IHostedService>().OfType<MailStart>().Single().StartAsync(Ct);
+    }
+
+    private static ServiceProvider Services(string environment, LogLines log, params (string Key, string Value)[] settings) {
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.AddProvider(log));
+        services.AddSingleton<IHostEnvironment>(new HostingEnvironment(environment));
+        services.AddElarionMail(new ConfigurationBuilder()
+            .AddInMemoryCollection(settings.ToDictionary(static s => "Elarion:Mail:" + s.Key, static s => (string?)s.Value)).Build());
+        return services.BuildServiceProvider();
+    }
+
+    private static async Task<MailAccount?> AccountAsync(ServiceProvider provider) {
+        await using var scope = provider.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<IMailAccounts>().GetAsync(Ct);
+    }
+
+    private sealed class HostingEnvironment(string name) : IHostEnvironment {
+        public string EnvironmentName { get; set; } = name;
+        public string ApplicationName { get; set; } = "Elarion.Tests";
+        public string ContentRootPath { get; set; } = "/";
+        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = null!;
+    }
+}

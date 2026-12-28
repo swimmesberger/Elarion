@@ -97,6 +97,25 @@ host starts.
 What a consumer failed for is in its private queue, `journal:{consumer}`, which has the limits and the priority of any
 queue under `Elarion:Queues:ByName`.
 
+## Mail
+
+Read by the mailer (`Elarion.Mail`), which `builder.AddElarion(…)` registers for a host with a SQL database. A changed value applies to
+the next mail, without a restart.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Elarion:Mail:Service` | `Capture` in Development, none elsewhere | The mail service: `Resend`, `Relay`, or `Capture`, which keeps the mails and sends none. A host without one does not start, unless it registers an `IMailTransport` or `IMailAccounts`. |
+| `Elarion:Mail:BaseAddress` | Resend's own | The address of a relay, which may have a path. |
+| `Elarion:Mail:ApiKey` | none | The key of the service. A secret. |
+| `Elarion:Mail:Account` | a digest of the key | The name of the account. Set it before the key is replaced while mails wait. |
+| `Elarion:Mail:From` | none | The sender, `Acme <billing@acme.example>`. Resend needs it; a relay has its own. |
+| `Elarion:Mail:ReplyTo` | none | Where an answer goes, unless the mail says it. |
+| `Elarion:Mail:Receipts` | `Poll` | How the application learns what became of a mail; `None` for a key that may only send. |
+| `Elarion:Mail:KeepDays` | `30` | How many days a mail is kept after it was enqueued. |
+
+The mails wait in the queues `mail.send` and `mail.follow`, whose worker is [configured above](#queues). See
+[Mail](/docs/capabilities/mail).
+
 ## Durable jobs
 
 Read by the job store (`Elarion.Jobs`), once an hour. How jobs run is configured on the [queues](#queues) they wait in,

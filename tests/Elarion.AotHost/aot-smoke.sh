@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the published Elarion.AotHost binary against a PostgreSQL and calls it as its clients do: people behind a proxy that
 # forwards a JWT, scripts and machines with API tokens, a device with its own, uploads and downloads of blobs, messages of a
-# queue, also for a consumer outside the application, commands for a client, entries of a journal, accounts with a password. It proves that the packages the
+# queue, also for a consumer outside the application, commands for a client, entries of a journal, accounts with a
+# password, and a mail to a relay the script plays. It proves that the packages the
 # host combines work without a JIT compiler and without reflection:
 #
 #   dotnet publish tests/Elarion.AotHost -c Release -r linux-x64 -o artifacts/aot-host
@@ -17,6 +18,7 @@ binary=${1:?usage: aot-smoke.sh <path to the published Elarion.AotHost>}
 : "${ConnectionStrings__Default:?set ConnectionStrings__Default to an empty PostgreSQL database}"
 port=${PORT:-5241}
 keys_port=${KEYS_PORT:-5242}
+mail_port=${MAIL_PORT:-5243}
 base="http://127.0.0.1:$port"
 issuer="https://proxy.test"
 work=$(mktemp -d)
@@ -51,6 +53,30 @@ jq -n --arg n "$modulus" '{keys: [{kty: "RSA", use: "sig", alg: "RS256", kid: "t
   >"$work/keys/jwks.json"
 python3 -m http.server "$keys_port" --bind 127.0.0.1 --directory "$work/keys" >/dev/null 2>&1 &
 pids+=($!)
+
+# A mail relay on a port of its own: it stores the last mail it took, and says of each one that its mail server took it.
+python3 -c '
+import http.server, json, sys
+class Relay(http.server.BaseHTTPRequestHandler):
+    def answer(self, status, receipt):
+        body = json.dumps(receipt).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_POST(self):
+        mail = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        with open(sys.argv[2], "w") as taken:
+            json.dump({"path": self.path, "key": self.headers["Idempotency-Key"], "authorization": self.headers["Authorization"], "mail": mail}, taken)
+        self.answer(202, {"id": "relay-1", "status": "queued"})
+    def do_GET(self):
+        self.answer(200, {"id": self.path.rsplit("/", 1)[1], "status": "providerAccepted"})
+    def log_message(self, *args):
+        pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Relay).serve_forever()' "$mail_port" "$work/taken-mail" &
+pids+=($!)
+export Elarion__Mail__Service=Relay Elarion__Mail__BaseAddress="http://127.0.0.1:$mail_port/relay" Elarion__Mail__ApiKey=smoke
 
 jwt() { # jwt SUBJECT AUDIENCE SECONDS-UNTIL-EXPIRY [KEY]
   local now header payload signed
@@ -451,6 +477,22 @@ for outcome in Failed LockedOut; do
 done
 call 200 POST /members/sign-in "${person[@]}" "${as_json[@]}" --data "$account"
 equal "the right password of a locked account" LockedOut "$(json .outcome)"
+
+# A mail: stored protected with the command, sent once whatever was asked twice, and its receipt read until it is final.
+invitation='{"to":"grace@example.com","link":"https://aot.test/join?code=4711"}'
+call 200 POST /invitations "${person[@]}" "${as_json[@]}" --data "$invitation"
+mail=$(json .)
+call 200 POST /invitations "${person[@]}" "${as_json[@]}" --data "$invitation"
+equal "the same invitation again" "$mail" "$(json .)"
+for _ in $(seq 1 150); do
+  call 200 GET "/invitations/$mail" "${person[@]}"
+  [[ $(json .) == Sent ]] && break
+  sleep 0.2
+done
+equal "the state of the mail" Sent "$(json .)"
+equal "the mail at the relay" \
+  "$(jq -cn --arg key "$mail" '["/relay/emails", $key, "Bearer smoke", "grace@example.com", "Open https://aot.test/join?code=4711"]')" \
+  "$(jq -c '[.path, .key, .authorization, .mail.to, .mail.text]' "$work/taken-mail")"
 
 # A generic contract type: the generated metadata sets the init-only members of a page and writes them again.
 page='{"items":[{"id":"0199a1c4-0000-7000-8000-000000000001","name":"North"}],"page":2,"size":1,"total":3,"hasNext":true,"hasPrevious":true}'

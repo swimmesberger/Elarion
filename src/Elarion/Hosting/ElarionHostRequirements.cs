@@ -401,6 +401,7 @@ public static class ElarionHostRequirements {
             ElarionCapability.DurableObjects => "durable objects",
             ElarionCapability.RateLimiting => "[RateLimit] operations",
             ElarionCapability.ClientCommands => "client commands",
+            ElarionCapability.Mail => "types that send mails",
             _ => $"handlers that use {capability}"
         };
     }
