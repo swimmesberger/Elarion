@@ -7,11 +7,11 @@ using Xunit;
 namespace Elarion.Tests.Generators;
 
 /// <summary>
-/// Spec 0056, FR-014: every type of a module that injects <c>IColumnProtector</c> is recorded as a use of
-/// <c>ElarionCapability.ProtectedColumns</c> in the module's default registration, so the composition can refuse a
-/// host without a protector, naming the type.
+/// Spec 0056, FR-014: every type of a module that injects an interface with <c>[UsesCapability]</c>, such as
+/// <c>IColumnProtector</c>, is recorded as a use of its capability in the module's default registration, so the composition can
+/// refuse a host without a provider, naming the type.
 /// </summary>
-public sealed class ProtectedColumnUseGeneratorTests {
+public sealed class InjectedCapabilityGeneratorTests {
     private const string Source =
         """
         using Elarion.Abstractions.Modules;
@@ -27,6 +27,13 @@ public sealed class ProtectedColumnUseGeneratorTests {
 
             public sealed class RotateKey {
                 public RotateKey(string name, IColumnProtector protector) { }
+            }
+
+            [Elarion.Abstractions.Hosting.UsesCapability(Elarion.Abstractions.Hosting.ElarionCapability.Jobs)]
+            public interface IOwn<T>;
+
+            public sealed class TwoOfThem(IOwn<string> own, IColumnProtector protector, IOwn<int> other) {
+                public object[] All { get; } = [own, protector, other];
             }
 
             public sealed class Unrelated(string name) {
@@ -46,12 +53,14 @@ public sealed class ProtectedColumnUseGeneratorTests {
         var (result, errors) = Run(Source);
 
         errors.Should().BeEmpty();
-        var filler = Generated(result, "Sample_Gateway_GatewayModuleElarionModuleServices.ProtectedColumns.g.cs");
-        filler.Should().Contain("static partial void AddProtectedColumns(");
+        var filler = Generated(result, "Sample_Gateway_GatewayModuleElarionModuleServices.InjectedCapabilities.g.cs");
+        filler.Should().Contain("static partial void AddInjectedCapabilities(");
         filler.Should().Contain(
             "Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.ProtectedColumns, Module = \"Gateway\", "
             + "Handler = \"RotateKey\" }");
         filler.Should().Contain("Handler = \"UpstreamSecrets\" }");
+        filler.Should().Contain("ElarionCapability.Jobs, Module = \"Gateway\", Handler = \"TwoOfThem\" }", Exactly.Once());
+        filler.Should().Contain("ElarionCapability.ProtectedColumns, Module = \"Gateway\", Handler = \"TwoOfThem\" }", Exactly.Once());
         filler.Should().NotContain("Unrelated").And.NotContain("NotInAModule");
         filler.IndexOf("RotateKey", StringComparison.Ordinal).Should()
             .BeLessThan(filler.IndexOf("UpstreamSecrets", StringComparison.Ordinal), "the uses are sorted");
@@ -71,26 +80,26 @@ public sealed class ProtectedColumnUseGeneratorTests {
             }
             """);
 
-        result.GeneratedTrees.Should().NotContain(tree => tree.FilePath.EndsWith(".ProtectedColumns.g.cs", StringComparison.Ordinal));
+        result.GeneratedTrees.Should().NotContain(tree => tree.FilePath.EndsWith(".InjectedCapabilities.g.cs", StringComparison.Ordinal));
     }
 
     [Fact]
     public void IrrelevantEditReusesPipeline() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
-            new ProtectedColumnUseGenerator(), Source, "ProtectedColumnUses", "ProtectedColumnModules");
+            new InjectedCapabilityGenerator(), Source, "InjectedCapabilityUses", "InjectedCapabilityModules");
     }
 
     [Fact]
     public void UnrelatedFileEditDoesNotRerunDiscovery() {
         GeneratorCacheAssert.ReusesDiscoveryAfterUnrelatedFileEdit(
-            new ProtectedColumnUseGenerator(), Source, "ProtectedColumnUses");
+            new InjectedCapabilityGenerator(), Source, "InjectedCapabilityUses");
     }
 
     private static (GeneratorDriverRunResult Result, IReadOnlyList<Diagnostic> Errors) Run(string source) {
         var ct = TestContext.Current.CancellationToken;
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         Compilation compilation = CSharpCompilation.Create(
-            "ProtectedColumnUseGeneratorTests",
+            "InjectedCapabilityGeneratorTests",
             [CSharpSyntaxTree.ParseText(source, parseOptions, cancellationToken: ct)],
             ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
                 .Split(Path.PathSeparator)
@@ -99,7 +108,7 @@ public sealed class ProtectedColumnUseGeneratorTests {
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            [new ModuleDefaultServicesGenerator().AsSourceGenerator(), new ProtectedColumnUseGenerator().AsSourceGenerator()],
+            [new ModuleDefaultServicesGenerator().AsSourceGenerator(), new InjectedCapabilityGenerator().AsSourceGenerator()],
             parseOptions: parseOptions);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, ct);
         var errors = output.GetDiagnostics(ct).Where(d => d.Severity == DiagnosticSeverity.Error).ToList();

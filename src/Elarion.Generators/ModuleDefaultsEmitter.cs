@@ -37,7 +37,7 @@ internal static class ModuleDefaultsEmitter {
     public const string AddFeatureFlagsMethod = "AddFeatureFlags";
     public const string AddJsonTypeInfoResolverMethod = "AddJsonTypeInfoResolver";
     public const string AddClientConstantsMethod = "AddClientConstants";
-    public const string AddProtectedColumnsMethod = "AddProtectedColumns";
+    public const string AddInjectedCapabilitiesMethod = "AddInjectedCapabilities";
     public const string AddSettingDefinitionsMethod = "AddSettingDefinitions";
     public const string AddPortsMethod = "AddPorts";
     public const string AddNodeTimersMethod = "AddNodeTimers";
@@ -71,7 +71,7 @@ internal static class ModuleDefaultsEmitter {
         AddFeatureFlagsMethod,
         AddJsonTypeInfoResolverMethod,
         AddClientConstantsMethod,
-        AddProtectedColumnsMethod,
+        AddInjectedCapabilitiesMethod,
         AddSettingDefinitionsMethod,
         AddPortsMethod,
         AddNodeTimersMethod,
