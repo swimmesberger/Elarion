@@ -657,6 +657,56 @@ message makes the consumer wrong and not merely stale. The numbers come from one
 from a journal (`IJournalReader<T>`).
 _Avoid_: event stream, feed, client event (a different guarantee)
 
+**Webhook event**:
+An event a module declares for systems outside the application, with a name and a body written for them. It is never an
+integration event sent as it is (ADR-0312, not built yet).
+_Avoid_: external event, public event, webhook (alone, which leaves the direction open)
+
+**Webhook endpoint**:
+A URL a user registered to receive webhook events, with the event types it chose and a secret. It belongs to the application, or to
+a tenant where one instance serves several (ADR-0312, not built yet).
+_Avoid_: webhook subscription, target, callback URL, hook
+
+**Webhook delivery**:
+One webhook event on its way to one webhook endpoint: a record that stays, and a message with the same id (ADR-0312, not built yet).
+_Avoid_: webhook call, notification, attempt (which is one request of it)
+
+**Webhook receiver**:
+The type by which a module takes the webhooks of one sender outside the application. Each is checked by its signature, stored
+once and handled from a queue (ADR-0313, not built yet).
+_Avoid_: webhook handler (the handler is what works on it), incoming endpoint, listener
+
+### Mail
+
+**Mail**:
+An e-mail the application sends to one person: a record of what is sent and of what became of it, and a message of the queue
+with the same id (ADR-0311, not built yet).
+_Avoid_: message (which names a queue's), e-mail message, notification
+
+**Mail service**:
+The system outside the application that takes a mail over HTTP and passes it on, such as Resend or a relay that speaks its
+request shape (ADR-0311, not built yet).
+_Avoid_: mail provider (a provider is a package), mail gateway, SMTP server
+
+**Mail account**:
+What the application sends with: the mail service, its address, a name for the account and its API key, the sender and the
+reply address. Where one instance serves several tenants, each can have its own (ADR-0311, not built yet).
+_Avoid_: mailbox, mail settings, sender identity
+
+**Mail receipt**:
+What the mail service knows about a mail it took. "Taken" is not "sent", so the receipt is followed until it is final
+(ADR-0311, not built yet).
+_Avoid_: delivery status, read receipt, acknowledgment
+
+**Uncertain mail**:
+A mail for which nobody can know whether it was sent: a call had no answer, and the mail service no longer remembers its key
+or says so itself. Nothing sends it again; a person who learned what happened settles it (ADR-0311, not built yet).
+_Avoid_: failed mail (which is certain), unknown, lost mail
+
+**Captured mail**:
+A mail that a host without a mail service, in Development or in a test, kept and did not send (ADR-0311, not built yet).
+_Avoid_: fake mail, sandbox mail, preview
+
 ### Actors and connections
 
 **Actor**:
@@ -740,7 +790,8 @@ _Avoid_: snoozed job, busy wait (which spins), rescheduled job, deferred job
 **Queue hold**:
 A time until which no node starts a job of one queue in one store, set by a job that postpones itself with
 `holdQueue: true`, so that the queue's other jobs do not call a busy service meanwhile. It ends by itself, or when an
-operator resumes the queue; a pause, by contrast, holds until it is resumed (ADR-0252).
+operator resumes the queue; a pause, by contrast, holds until it is resumed (ADR-0252). The same for one key of a queue is a
+**key hold**: the messages of that key wait and all others go on (ADR-0314, not built yet).
 _Avoid_: rate limit, backoff, throttle, pause (which is an operator's and has no end of its own)
 
 **Job key**:
@@ -750,7 +801,8 @@ _Avoid_: partition key, concurrency key, lock
 
 **Once-key**:
 A text a caller gives an enqueue so that the same enqueue again adds no second job, for as long as the first one is kept.
-It says nothing about two jobs running at a time; that is the job key.
+It says nothing about two jobs running at a time; that is the job key. The once-key of a mail is free again when that mail
+certainly did not arrive (ADR-0311, not built yet).
 _Avoid_: idempotency key (which belongs to a command), deduplication id
 
 **Hint**:
