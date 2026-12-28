@@ -110,10 +110,12 @@ await signIns.ChangedAsync(command.UserId, ct);              // ISignIns
   the application's own verifier accepted MUST NOT be judged by Elarion's store.
 - **FR-013**: Service accounts: a disabled or deleted one ends, and one that lost a role the principal has.
 - **FR-014**: ASP.NET Core Identity, with `AddElarionIdentity`: a person who is missing, locked out or refused by
-  `SignInManager.CanSignInAsync` ends, and one who lost a role that Identity gave them. For a person who signed in with a cookie, a
+  `SignInManager.CanSignInAsync` ends, and one who lost a role that Identity gave them and still stores (one that was deleted for
+  everybody cannot be told from a role of the application). For a person who signed in with a cookie, a
   changed security stamp ends the sign-in as well; for one who used an app password it MUST NOT.
-- **FR-015**: `AddElarionIdentitySignInCheck<TUser>()` MUST register the check of FR-014 for a host that sets up Identity itself, and
-  MUST take the application's own rule, as `AddElarionIdentityAppPasswordPrincipals<TUser>` does.
+- **FR-015**: `AddElarionIdentitySignInCheck<TUser, TRole>()` MUST register the check of FR-014 for a host that sets up Identity itself, and
+  MUST take the application's own rule, as `AddElarionIdentityAppPasswordPrincipals<TUser>` does. A host whose Identity has no roles
+  leaves out the second type; one that has roles and leaves it out MUST NOT start, because a lost role would end nothing.
 - **FR-016**: Devices MUST keep the behavior of [spec 0111](0111-device-identity.md), FR-030 to FR-032, and gain FR-002.
 - **FR-017**: Two principals of different kinds that have the same id, such as a device and a person, MUST NOT end each other's connections.
 

@@ -16,9 +16,9 @@ devices and app passwords first, then Identity.
 - `DeviceConnectionGuard` has the whole shape: a hint, a check when a connection opens, all of them every 50 seconds, nothing ended when
   the read fails. Only the statement and `Claimed.Of` are about devices.
 - No other code of the packages closes a connection as `Revoked`.
-- ASP.NET Core Identity (release 10.0): `UserManager` changes the security stamp for the password, the user name, the email address, the
-  phone number, two factors, a removed login or passkey and the authenticator key. It does **not** for a lockout or a role. So the check asks
-  for the lockout and the roles itself. To check again with the version of .NET 11 before it is built.
+- ASP.NET Core Identity (`UserManager.cs` of the releases 10.0.0 and 11.0.0, which are the same in this): it changes the security stamp for the
+  password, the user name, the email address, the phone number, two factors, a removed login and the authenticator key. It does **not** for a
+  lockout, a role or a removed passkey. So the check asks for the lockout and the roles itself, and the page names the call for the passkey.
 - A cookie is compared with the stamp and gets its roles again every 30 minutes by default (`SecurityStampValidatorOptions.ValidationInterval`).
   Until then a request with the cookie of a person who was locked out is let in, and has the roles it had. A page whose stream was ended would
   open it again and lose it again, over and over. So a stream is asked about before it answers (FR-009).
@@ -36,16 +36,19 @@ devices and app passwords first, then Identity.
 | `Elarion.Grpc` | `GrpcStreamOperationInvoker`: `UNAUTHENTICATED` |
 | `Elarion.Devices` | `DeviceConnectionGuard` goes; `DeviceSignInCheck` has its statement. The change notice of a device goes to `IOpenSignIns.AskAgain` |
 | `Elarion.AppPasswords` | `AppPasswordSignInCheck`, which reads by the ids in `elarion:app_password_id`; `IAppPasswordStore` gets a read of many ids, which brings the service accounts along as the read by hash does, and its removals say whose app passwords went. `RevokeAsync`, `RotateAsync`, `DisableAsync`, `UpdateAsync` and `DeleteAsync` call `IOpenSignIns.AskAgain` |
-| `Elarion.AspNetCore.Identity` | `IdentitySignInCheck<TUser>` |
+| `Elarion.AspNetCore` | `IdentitySignInCheck<TUser>`, registered by `AddElarionIdentity`, so that it holds for the EF Core stores and for those on the SQL session |
 
 - **The id in a notice is only where to look.** The checks decide from the data, so an id two kinds of principals share costs a read
   and nothing else (FR-017).
 - **Which principals are whose** (FR-012, FR-014). A device by its identity, as today. An app password by its claim, and only when
-  `IAppPasswords` verified it: the default verifier marks the match, and the scheme adds the mark as a claim. A person by the scheme of
-  Identity's cookie, or by an app password whose principal `AddElarionIdentityAppPasswordPrincipals` made. A principal of the first kind
-  is compared with the security stamp, one of the second is not.
+  `IAppPasswords` verified it: the default verifier marks the match, and the scheme adds the mark as a claim. A person by the
+  authentication type that Identity's claims factory gives its identities, for a cookie as well as for an app password whose principal the
+  factory made. One that carries the claim of an app password is not compared with the security stamp.
 - **A lost role** (FR-014) is a role of the principal that Identity stores and the person no longer has. A role that a claims
-  transformation of the application adds is none of Identity's, so it ends nothing.
+  transformation of the application adds is none of Identity's, so it ends nothing. Only `RoleManager<TRole>` knows what Identity stores, so
+  the registration takes the role type. Making the principal again with the claims factory and the transformation needs no role type, but a
+  transformation may read the request, which a check has not, and would then end everything. A role that was deleted for everybody is
+  not noticed.
 - **One question per person.** The list groups by check and principal id. The device and app password checks are one statement for all;
   Identity is asked person by person through `UserManager`, because its stores have no read of many, in a scope of its own and spread
   over the interval.

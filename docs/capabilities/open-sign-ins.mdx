@@ -1,6 +1,6 @@
 ---
 title: Open connections end with the sign-in
-description: A connection or stream stays open only as long as the sign-in behind it holds. Elarion ends it on every node when a device is blocked, an app password revoked or a service account disabled, and an application with accounts of its own adds a sign-in check.
+description: A connection or stream stays open only as long as the sign-in behind it holds. Elarion ends it on every node when a person is locked out, a device blocked, an app password revoked or a service account disabled, and an application with accounts of its own adds a sign-in check.
 ---
 
 A request is authenticated when it arrives. A connection or a stream is one request that may last for days, so what you
@@ -12,6 +12,7 @@ credential would still let the same caller in with every role it has. When it wo
 | a [device's](/docs/capabilities/devices#open-connections-end) credential | the device is blocked, retired or paired again |
 | an [app password or API token](/docs/capabilities/app-passwords) | it is revoked, has expired, or was replaced and its overlap is over |
 | a token of a [service account](/docs/capabilities/app-passwords#service-accounts) | the same, or the account is disabled or deleted, or loses a role |
+| the cookie of [ASP.NET Core Identity](#aspnet-core-identity) | the person is deleted, locked out, may not sign in, lost a role or changed the password |
 | an account of [your own](#accounts-of-your-own) | your check says so |
 
 For all but the last there is nothing to register or call: the checks come with their packages.
@@ -34,6 +35,59 @@ For all but the last there is nothing to register or call: the checks come with 
 
 A caller who is not signed in is never asked about. A connection that [signs in later](/docs/capabilities/connections#identity-promotion-anonymous--authenticated)
 is asked about from then on.
+
+## ASP.NET Core Identity
+
+With [`AddElarionIdentity`](/docs/capabilities/identity) there is nothing to register. What a person has open ends when the person
+
+- was deleted, is locked out, or is refused by `SignInManager.CanSignInAsync`, for example without a confirmed address,
+- lost a role, or
+- has a new security stamp. `UserManager` changes it with the password, the user name, the email address, the phone number,
+  two-factor authentication, the authenticator key and a removed external login, but not with a removed passkey. "Sign out everywhere", also after
+  a passkey was removed, is `userManager.UpdateSecurityStampAsync(user)`.
+
+An [app password](/docs/capabilities/app-passwords) of the person whose principal comes from `AddElarionIdentityAppPasswordPrincipals<TUser>()` ends in the same
+cases, but for the stamp: it signs in as before when the password changed.
+
+Identity announces none of this, so it takes up to a minute. Say it in the command and it takes a second:
+
+```csharp
+[Operation, RequirePermission("people", "lockOut")]
+public sealed class LockOut(UserManager<ApplicationUser> users, ISignIns signIns) : IHandler<LockOut.Command, Result> {
+    public sealed record Command(string UserId);
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        if (await users.FindByIdAsync(command.UserId) is not { } user) return AppError.NotFound("There is no such person.");
+        var locked = await users.SetLockoutEndDateAsync(user, DateTimeOffset.MaxValue);
+        if (!locked.Succeeded) return AppError.BusinessRule("The person cannot be locked out.");   // lockout is off for the user
+        await signIns.ChangedAsync(command.UserId, ct);
+        return Result.Success();
+    }
+}
+```
+
+An account that the application closes with a flag of its own is a rule beside Identity's:
+
+```csharp
+builder.Services.AddElarionIdentitySignInCheck<ApplicationUser, ApplicationRole>(
+    static (user, _) => ValueTask.FromResult(user.IsActive));
+```
+
+The same call registers the check on a host that sets up Identity without `AddElarionIdentity`. Without roles in Identity leave out the
+second type; a host that has roles does not start then.
+
+- **The cookie stays valid for a while.** Identity compares a cookie with the stamp, and gives it its roles again, at the first request after
+  `SecurityStampValidatorOptions.ValidationInterval`, 30 minutes by default. Until then ordinary requests of a person who was locked out are let in,
+  as without Elarion, and streams are not. A person who lost a role gets no stream until the cookie has the new roles. A shorter interval
+  costs a read per interval and browser.
+- **The person's own browser loses its streams too** when the password changes. Call `SignInManager.RefreshSignInAsync(user)` after the change, as
+  Identity's own pages do, and the page opens them again with the new cookie.
+- **A role is lost when Identity still stores it** and the person no longer has it. A role that a claims transformation added ends nothing, and neither
+  does one that was renamed or deleted for everybody: remove its members first, or what they have open stays.
+- **A rule given to `AddElarionIdentityAppPasswordPrincipals<TUser>(…)`** decides who signs in with an app password. Give the same rule to the check, so
+  that it also ends what is open.
+- **What it costs** is one or two reads per person who has something open, every 50 seconds and on each node, through `UserManager`, and
+  one for each role of theirs that Identity does not give them.
 
 ## Accounts of your own
 
@@ -172,7 +226,8 @@ callers with one statement, and service accounts take a second one.
 What it does not do:
 
 - **A permission that a role loses** is not a lost role. Permissions granted to roles in the
-  [grants](/docs/concepts/authorization) apply to the next call by themselves.
+  [grants](/docs/concepts/authorization) apply to the next call by themselves. Those that are role claims of Identity stay in the cookie until
+  it is renewed; to end what is open, update the security stamp of the role's members.
 - **Signing out in one browser** ends nothing else: nothing on the server says which connection belongs to which cookie.
 - **Accounts that only another system knows** need a check that asks that system, or a copy of what it says.
 

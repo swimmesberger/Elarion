@@ -18,8 +18,10 @@ is one authentication provider among many: authorization depends on none of thes
 `AddElarionIdentity` does the same on both:
 
 - it registers `AddIdentity<TUser, TRole>()` with the default token providers,
-- maps [`ICurrentUser`](/docs/capabilities/current-user) to the Identity claim types (`NameIdentifier`/`Email`/`Role`, overridable), and
-- registers the transport-neutral authorizer via `AddElarionAuthorization`, so handler `[Require*]` attributes are enforced.
+- maps [`ICurrentUser`](/docs/capabilities/current-user) to the Identity claim types (`NameIdentifier`/`Email`/`Role`, overridable),
+- registers the transport-neutral authorizer via `AddElarionAuthorization`, so handler `[Require*]` attributes are enforced, and
+- ends the connections and streams of a person who was locked out, deleted, lost a role or changed the password
+  ([open connections end with the sign-in](/docs/capabilities/open-sign-ins#aspnet-core-identity)).
 
 Cookie/authentication policy (`ConfigureApplicationCookie`, login endpoints, `UseAuthentication`, `UseElarion`) stays the
 host's job: Elarion wires Identity and authorization, not your sign-in UX.
@@ -173,12 +175,13 @@ builder.Services.AddIdentityCore<ApplicationUser>()
     .AddDefaultTokenProviders()
     .AddElarionPostgreSqlStores<ApplicationUser, ApplicationRole, Guid>();
 
-// What AddElarionIdentity adds: Identity's claim types for ICurrentUser, and the authorizer.
+// What AddElarionIdentity adds: Identity's claim types for ICurrentUser, the authorizer, and the end of what is open.
 builder.Services.AddElarionClaimsCurrentUser(currentUser => {
     currentUser.UserIdClaimType = ClaimTypes.NameIdentifier;
     currentUser.EmailClaimType = ClaimTypes.Email;
 });
 builder.Services.AddElarionAuthorization();
+builder.Services.AddElarionIdentitySignInCheck<ApplicationUser, ApplicationRole>();
 ```
 
 Elarion's CI publishes a host with these stores and runs a sign-up, the sign-in with its cookie, the lockout, roles, claims,

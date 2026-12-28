@@ -28,6 +28,13 @@ minor releases may include breaking changes.
   `ISignInCheck`, registers it with `AddElarionSignInCheck<T>()` and calls `ISignIns.ChangedAsync(userId)` where it closes an account.
   An answer it keeps open itself enters the same list with `IOpenSignIns`. A check that fails ends nothing. The meter is `Elarion.SignIns`. See
   [Open connections end with the sign-in](https://elarion.wimmesberger.dev/docs/capabilities/open-sign-ins).
+- **A person who was locked out loses what is open, with ASP.NET Core Identity** (`Elarion.AspNetCore`, spec 0141, ADR-0290). With
+  `AddElarionIdentity`, connections and streams end within a minute, without code of the application, when the person is deleted, locked
+  out, refused by `SignInManager.CanSignInAsync`, loses a role or gets a new security stamp, for example with a changed password; app
+  passwords outlive the stamp. After a password change call `SignInManager.RefreshSignInAsync`, or the person's own page gets no stream
+  either. `AddElarionIdentitySignInCheck<TUser, TRole>(canSignIn)` adds a rule of the application, and the check on a host that sets
+  up Identity itself. See
+  [ASP.NET Core Identity](https://elarion.wimmesberger.dev/docs/capabilities/open-sign-ins#aspnet-core-identity).
 - **Many rows are upserted in one write on the SQL session** (`Elarion.Sql`, spec 0140, ADR-0289). A `[SqlRecord]` that has
   `UpsertAsync` gets `UpsertManyAsync(rows)`: it inserts the rows whose key is new and updates the stored ones, all or none,
   in one statement on PostgreSQL and row by row in one transaction on SQLite. The rows are a list or an

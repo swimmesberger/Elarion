@@ -4,7 +4,7 @@ namespace Elarion.Abstractions.Identity;
 
 /// <summary>
 /// Says which sign-ins no longer hold, so that the connections and streams they opened end (spec 0141, ADR-0290). There is
-/// one per kind of credential: Elarion brings those for devices, app passwords and service accounts,
+/// one per kind of credential: Elarion brings those for devices, app passwords, service accounts and ASP.NET Core Identity,
 /// and an application with accounts of its own registers one with <c>AddElarionSignInCheck&lt;T&gt;()</c>.
 /// </summary>
 /// <remarks>

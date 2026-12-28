@@ -15,7 +15,8 @@ public static class SignInServiceCollectionExtensions {
     /// <summary>
     /// Registers <typeparamref name="TCheck"/>, which says which sign-ins no longer hold, for an application with accounts of
     /// its own. Any number can be registered, and one that names a principal is enough. Registering the same type again
-    /// changes nothing. Elarion's own checks, for devices, app passwords and service accounts, come with their packages.
+    /// changes nothing. Elarion's own checks, for devices, app passwords, service accounts and ASP.NET Core Identity, come with
+    /// their packages.
     /// </summary>
     /// <typeparam name="TCheck">The check, created in a scope of its own each time it is asked.</typeparam>
     /// <param name="services">The service collection.</param>
