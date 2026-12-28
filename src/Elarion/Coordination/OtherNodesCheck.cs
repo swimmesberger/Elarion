@@ -7,8 +7,8 @@ namespace Elarion.Coordination;
 
 /// <summary>
 /// Makes sure that a node that is set up as the only one is (ADR-0300, point 12). It asks at the start and a minute later, and
-/// never again when it was alone both times. A node that is still there after the minute is said in the log. When one was there
-/// and has gone, a deployment has overlapped, and the node looks at everything again, because it heard nothing of the other one.
+/// never again once it is alone. A node that two answers in a row name is said in the log. When one was there and has gone, a
+/// deployment has overlapped, and the node looks at everything again, because it heard nothing of the other one.
 /// </summary>
 internal sealed class OtherNodesCheck(
     INodeHints hints,
@@ -28,27 +28,27 @@ internal sealed class OtherNodesCheck(
         // With several nodes, or on a channel of the application's, the others are expected.
         if (hints is not InProcessNodeHints alone || BuildTimeExport.IsRunning) return;
 
-        var wasThere = false;
+        IReadOnlyList<string>? before = null;
         var isSaid = false;
-        // The first question has no weight of its own: a deployment that overlaps is no mistake.
-        for (var answers = 0;;) {
+        while (true) {
             if (await FindAsync(stoppingToken).ConfigureAwait(false) is { } others) {
-                answers++;
-                if (others.Count > 0) {
-                    wasThere = true;
-                    if (answers > 1 && !isSaid) {
+                // One that is there for the first time says nothing: a deployment that overlaps is no mistake, nor are two in a row.
+                if (before is not null) {
+                    var stayed = before.Intersect(others, StringComparer.Ordinal).ToArray();
+                    if (stayed.Length > 0 && !isSaid) {
                         isSaid = true;
                         logger.LogWarning(
                             "Another node works on this database: {OtherNodes}. This node is set up as the only one, so neither "
                             + "hears what the other one changes: cached results, settings and client events stay on their node, and "
                             + "work waits for the next poll. Set {Setting} to true on every node.",
-                            string.Join(", ", others), NodeHintsOptions.SeveralNodesKey);
+                            string.Join(", ", stayed), NodeHintsOptions.SeveralNodesKey);
                     }
+
+                    if (stayed.Length < before.Count) alone.LookAgain();
+                    if (others.Count == 0) return;
                 }
-                else if (answers > 1) {
-                    if (wasThere) alone.LookAgain();
-                    return;
-                }
+
+                before = others;
             }
 
             try {
