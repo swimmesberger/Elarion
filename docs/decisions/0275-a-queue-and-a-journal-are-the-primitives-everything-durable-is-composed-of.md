@@ -385,6 +385,10 @@ The job store was moved onto the queue's public API on 2026-12-26, and its own c
   one that had no such turn. Rejected: a longer lease, which moves the limit and lets the messages of a dead process wait; a
   renewal that asks more often, as next to no time lies between the two transactions; and a pause after every handler, which
   costs throughput all the time and gives the file to anyone. PostgreSQL's renewal waits for nobody.
+- **On PostgreSQL a worker stops its runs at nine tenths of its lease** (2026-12-28). It did at the end of the lease, which is
+  when another node may take them over. Of ten measured runs five were asked to stop up to 0.8 ms after that, and more than
+  2 ms in a busy CI run. Four renewals can still fail before a run is stopped. A takeover that waits longer instead was
+  rejected: every lost message would run again later, not only those of a node that cannot reach the database.
 - **A former name ends at the next chance.** A message stored under one takes the present name when it is enqueued into or
   waits again, so at most one waits per key without a second index.
 - **A postponed start is no attempt,** in what a handler reads as well. The number of postponements says how often.
