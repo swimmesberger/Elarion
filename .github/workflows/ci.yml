@@ -390,7 +390,8 @@ jobs:
 
       - name: Publish Elarion.AotHost with NativeAOT
         # A test host, not a sample: the packages no sample uses (the PostgreSQL blob store and its endpoints, app
-        # passwords with service accounts and their schemes, proxy identity, a durable object) in one application.
+        # passwords with service accounts and their schemes, proxy identity, ASP.NET Core Identity on the SQL session, a
+        # durable object) in one application.
         run: |
           dotnet publish tests/Elarion.AotHost --configuration Release --runtime linux-x64 \
             --output artifacts/aot-host 2>&1 | tee publish-aot-host.log
@@ -401,7 +402,8 @@ jobs:
 
       - name: Run the Elarion.AotHost binary
         # Against PostgreSQL: people signed in with a JWT of a proxy, API tokens over Bearer, HTTP Basic and a header,
-        # service accounts, a staged upload completed with its digest, and whole and ranged downloads.
+        # service accounts, a staged upload completed with its digest, whole and ranged downloads, and an account that
+        # signs up, signs in and is locked out.
         env:
           ConnectionStrings__Default: Host=localhost;Username=postgres;Password=postgres
         run: tests/Elarion.AotHost/aot-smoke.sh artifacts/aot-host/Elarion.AotHost

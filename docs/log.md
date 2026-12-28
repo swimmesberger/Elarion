@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+* **Creation**: the draft [spec 0139](../specs/0139-identity-on-the-sql-session.md) with its plan and the proposed [ADR-0288](decisions/0288-identity-has-stores-on-the-sql-session.md): ASP.NET Core Identity on the SQL session, because an application had to add EF Core for the Identity tables alone
 * **Update**: ADR-0251 says what a read in batches costs as built, about 40 ns a row over one stream, in [the decision](decisions/0251-a-query-is-read-in-batches-through-a-cursor-in-the-callers-transaction.md)
 * **Update**: spec 0091 is built, so its [plan](../specs/0091-insert-from-a-query-and-a-streamed-copy-in.plan.md) is stable and says where the build differs; [ADR-0250](decisions/0250-a-sql-record-inserts-the-rows-of-a-query-by-column-name.md) binds the tenant as a value, and [ADR-0251](decisions/0251-a-query-is-read-in-batches-through-a-cursor-in-the-callers-transaction.md) no longer waits for its first tests
 * **Update**: approved [spec 0113](../specs/0113-journals.md), [spec 0122](../specs/0122-dead-messages-for-operators.md), [spec 0123](../specs/0123-web-push-per-device.md), [spec 0124](../specs/0124-streams-from-a-journal.md), [spec 0125](../specs/0125-actors-in-order.md), [spec 0126](../specs/0126-queues.md) and [spec 0127](../specs/0127-integration-events-on-the-journal.md), which rest on [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md); all seven are built

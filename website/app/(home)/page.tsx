@@ -335,8 +335,8 @@ const capabilityGroups: CapabilityGroup[] = [
       },
       {
         name: 'Identity',
-        desc: 'ASP.NET Core Identity composed onto your plain DbContext; any OIDC/JWT provider works too.',
-        tag: '[GenerateElarionIdentity]',
+        desc: 'ASP.NET Core Identity on the SQL session or your plain DbContext; any OIDC/JWT provider works too.',
+        tag: 'AddElarionIdentity',
         href: '/docs/capabilities/identity',
       },
     ],

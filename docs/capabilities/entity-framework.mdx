@@ -5,8 +5,8 @@ description: Optional source generation for DbSet properties and entity configur
 
 <Callout type="info">
   New applications start on [Elarion.Sql](/docs/capabilities/sql-mapping), the main data-access path. This page is for an
-  application that already has an EF Core model or uses [ASP.NET Core Identity](/docs/capabilities/identity). Both can
-  live in one application and share one transaction.
+  application that already has an EF Core model. [ASP.NET Core Identity](/docs/capabilities/identity) runs on either. Both
+  can live in one application and share one transaction.
 </Callout>
 
 The EF Core package is **optional**. Use it when you want the same compile-time, explicit-convention
@@ -214,8 +214,8 @@ If your EF migrations created one of those tables, delete its `DropTable` from t
 you remove the attribute or the call that mapped it; the store's stream takes the table and its rows over at the next
 start.
 
-What stays in your context is what is EF Core's own. [Identity](/docs/capabilities/identity)'s tables are an EF Core
-model: put `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the `[GenerateDbSets]` context, and the generated
+What stays in your context is what is EF Core's own. [Identity](/docs/capabilities/identity)'s tables are part of it when the
+accounts are [on EF Core](/docs/capabilities/identity#on-ef-core): put `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the `[GenerateDbSets]` context, and the generated
 `ConfigureElarion` applies them after your entity configurations, so `OnModelCreating` stays one call (the hand-written
 equivalent is `modelBuilder.ApplyElarionIdentity<TUser, TRole, TKey>()`; use one or the other).
 `[GenerateElarionTenantScoping]` adds the tenant query filter the same way. Change capture for
