@@ -13,20 +13,36 @@ import {
 } from './json-schema.js'
 
 /**
- * @param strictObject emit an object schema that rejects unknown keys (`z.strictObject`) — used for the object cases
- *   of a union, mirroring the server's structural classifier, which rules out a case that does not declare a property
- *   present in the payload. Plain `z.object` would instead accept the first case whose required keys match and strip
- *   the others' properties.
- * @param uploadInput emit the params form of an `x-elarion-upload` member, which also accepts the `File`/`Blob` the
- *   client uploads before the call, instead of the reference string alone. `'reference'` is the params form of a
- *   client that uploads nothing itself (http-client.ts).
+ * What a schema is for (ADR-0316).
+ *
+ * - `answer`: a result, an event, the data of a declared error. The server may be newer than this client, so what only a
+ *   newer server sends passes: an enum value or a kind the client does not know, a member it does not know, and a value
+ *   outside a declared limit. A known member that is missing or has another type is refused.
+ * - `params`: a request, checked in full before it is sent. An `x-elarion-upload` member also accepts the `File`/`Blob`
+ *   the client uploads before the call.
+ * - `params-reference`: the same for a client that uploads nothing itself (http-client.ts), so such a member is the
+ *   reference alone.
  */
+export type ZodUse = 'answer' | 'params' | 'params-reference'
+
+/**
+ * How an object schema treats a member it does not declare. `strict` refuses it: the object cases of a union, as the
+ * server's structural classifier rules out a case that does not declare a property present in the payload; a plain
+ * object would accept the first case whose required keys match and strip the others' properties. `open` keeps it: the
+ * same cases for an answer of a newer server, tried after every strict one.
+ */
+type ObjectMode = 'strip' | 'strict' | 'open'
+
+/** The name of the function `otherKindLines` writes; a file whose schemas call it needs those lines. */
+const OTHER_KIND = 'otherKind'
+
+/** The Zod schema of `schema` as source text. */
 export function jsonSchemaToZod(
   schema: JsonSchema,
   ctx: SchemaContext,
+  use: ZodUse,
   indent = 0,
-  strictObject = false,
-  uploadInput: boolean | 'reference' = false
+  objectMode: ObjectMode = 'strip'
 ): string {
   const {schema: resolved, ctx: resolvedCtx} = resolveSchema(schema, ctx)
   const nullable = isNullable(resolved)
@@ -41,7 +57,7 @@ export function jsonSchemaToZod(
   // Params validate before the upload, so they take the file itself (File extends Blob) or a reference; results
   // carry the reference. Declared limits reject a file before it is uploaded; a reference was checked when it was.
   if (resolved['x-elarion-upload'] === true) {
-    return nullish(uploadInput === true ? `z.union([${uploadFileSchema(resolved)}, z.string()])` : 'z.string()', nullable)
+    return nullish(use === 'params' ? `z.union([${uploadFileSchema(resolved)}, z.string()])` : 'z.string()', nullable)
   }
 
   // A single admitted value (`const`), such as the type discriminator of a polymorphic record's case: only that value.
@@ -51,6 +67,9 @@ export function jsonSchemaToZod(
 
   if (resolved.enum) {
     const values = resolved.enum.filter((value) => value !== null)
+    if (use === 'answer' && values.length > 0) {
+      return nullish(openEnum(values), nullable)
+    }
     const allStrings = values.every((value) => typeof value === 'string')
     let zodExpression: string
     if (allStrings && values.length > 0) {
@@ -67,27 +86,38 @@ export function jsonSchemaToZod(
   const alternatives = unionAlternatives(resolved)
   if (alternatives) {
     let unionNullable = nullable
-    const members: string[] = []
+    const cases: { schema: JsonSchema; ctx: SchemaContext }[] = []
     alternatives.forEach((alternative, index) => {
       const {schema: member, ctx: memberCtx} = resolveSchema(alternative, childContext(resolvedCtx, `anyOf[${index}]`))
       unionNullable ||= isNullable(member)
       if (isNullOnly(member)) {
         return
       }
-      const memberSchema = jsonSchemaToZod(stripNullable(member), memberCtx, indent, true, uploadInput)
-      if (!members.includes(memberSchema)) {
-        members.push(memberSchema)
-      }
+      cases.push({schema: stripNullable(member), ctx: memberCtx})
     })
+    const render = (mode: ObjectMode): string[] =>
+      [...new Set(cases.map((entry) => jsonSchemaToZod(entry.schema, entry.ctx, use, indent, mode)))]
+    let members = render('strict')
+    if (use === 'answer') {
+      const kinds = discriminatorOf(cases)
+      if (kinds !== undefined) {
+        members = [...render('strip'), `${OTHER_KIND}(${JSON.stringify(kinds.member)}, ${JSON.stringify(kinds.values)})`]
+      } else if (members.length === 1) {
+        members = render('strip')
+      } else {
+        // The exact cases first, so the right one is found; then the same ones with members this client does not know.
+        members = [...new Set([...members, ...render('open')])]
+      }
+    }
     const union = members.length === 0 ? 'z.never()' : members.length === 1 ? members[0] : `z.union([${members.join(', ')}])`
     return nullish(union, unionNullable)
   }
 
   if (base === 'string') {
-    return nullish(stringSchema(resolved), nullable)
+    return nullish(use === 'answer' ? 'z.string()' : stringSchema(resolved), nullable)
   }
   if (base === 'number' || base === 'integer') {
-    return nullish(numberSchema(resolved, base), nullable)
+    return nullish(use === 'answer' ? 'z.number()' : numberSchema(resolved, base), nullable)
   }
   if (base === 'boolean') {
     return nullish('z.boolean()', nullable)
@@ -97,30 +127,81 @@ export function jsonSchemaToZod(
     // The item schema goes in unstripped: the recursion handles item-level nullability, so a
     // `["string","null"]` item emits `z.string().nullish()` and a legal `["a", null]` element validates.
     // Nullability is only ever stripped at the top-level params/result envelope.
-    const itemSchema = jsonSchemaToZod(resolved.items, childContext(resolvedCtx, 'items'), indent, false, uploadInput)
-    return nullish(arraySchema(`z.array(${itemSchema})`, resolved), nullable)
+    const itemSchema = jsonSchemaToZod(resolved.items, childContext(resolvedCtx, 'items'), use, indent)
+    const array = `z.array(${itemSchema})`
+    return nullish(use === 'answer' ? array : arraySchema(array, resolved), nullable)
   }
 
   if (base === 'object' && resolved.properties) {
     const required = new Set(resolved.required ?? [])
     const pad = '  '.repeat(indent + 1)
     const fields = Object.entries(resolved.properties).map(([key, property]) => {
-      let fieldSchema = jsonSchemaToZod(
-        property, childContext(resolvedCtx, `properties.${key}`), indent + 1, false, uploadInput)
+      let fieldSchema = jsonSchemaToZod(property, childContext(resolvedCtx, `properties.${key}`), use, indent + 1)
       if (!required.has(key)) {
         fieldSchema += '.optional()'
-      } else if (uploadInput !== false && fieldSchema.endsWith(NULLISH)) {
+      } else if (use !== 'answer' && fieldSchema.endsWith(NULLISH)) {
         // A required params member that admits null ([PresenceRequired], ADR-0129) must be sent: null, never left out.
         // Results keep .nullish(): the server omits a null member (WhenWritingNull).
         fieldSchema = `${fieldSchema.slice(0, -NULLISH.length)}.nullable()`
       }
       return `${pad}${formatPropertyName(key)}: ${fieldSchema},`
     })
-    const factory = strictObject ? 'z.strictObject' : 'z.object'
-    return nullish(`${factory}({\n${fields.join('\n')}\n${'  '.repeat(indent)}})`, nullable)
+    const factory = objectMode === 'strict' ? 'z.strictObject' : 'z.object'
+    const object = `${factory}({\n${fields.join('\n')}\n${'  '.repeat(indent)}})`
+    return nullish(objectMode === 'open' ? `${object}.passthrough()` : object, nullable)
   }
 
   return 'z.unknown()'
+}
+
+/**
+ * The lines a file needs beside the schemas in `source`: the function that lets an object of an unknown kind pass, when
+ * one of them calls it.
+ */
+export function otherKindLines(source: readonly string[]): string[] {
+  if (!source.some((line) => line.includes(`${OTHER_KIND}(`))) return []
+  return [
+    '// An object of a kind this client does not know, sent by a newer server: it passes unchanged. Its type is never, so',
+    '// the types go on naming the known kinds only.',
+    `function ${OTHER_KIND}(member: string, known: readonly unknown[]) {`,
+    '  return z.custom<never>((value) => {',
+    "    if (typeof value !== 'object' || value === null || Array.isArray(value)) return false",
+    '    const kind = (value as Record<string, unknown>)[member]',
+    '    return typeof kind === typeof known[0] && !known.includes(kind)',
+    '  })',
+    '}',
+    '',
+  ]
+}
+
+// An enum of an answer: any value of the JSON type its known values have. The type parameter keeps the inferred type
+// closed.
+function openEnum(values: readonly unknown[]): string {
+  const type = values.map((value) => JSON.stringify(value)).join(' | ')
+  const jsonTypes = [...new Set(values.map((value) => typeof value))]
+  const check = jsonTypes.map((jsonType) => `typeof value === '${jsonType}'`).join(' || ')
+  return `z.custom<${type}>((value) => ${check})`
+}
+
+// The member that tells the cases of a union apart: required in each, with one constant value per case, all of one JSON
+// type. The server exports the type discriminator of a polymorphic record this way; a C# union has none.
+function discriminatorOf(
+  cases: readonly { schema: JsonSchema; ctx: SchemaContext }[]
+): { member: string; values: unknown[] } | undefined {
+  for (const member of Object.keys(cases[0]?.schema.properties ?? {})) {
+    const values = cases.map(({schema, ctx}) => {
+      const property = schema.properties?.[member]
+      return property !== undefined && schema.required?.includes(member)
+        ? resolveSchema(property, childContext(ctx, `properties.${member}`)).schema.const
+        : undefined
+    })
+    const type = typeof values[0]
+    if ((type === 'string' || type === 'number') && values.every((value) => typeof value === type)
+      && new Set(values).size === values.length) {
+      return {member, values}
+    }
+  }
+  return undefined
 }
 
 // The File/Blob arm of an upload member, refined by its declared limits (ADR-0100, ADR-0105) with the server's messages.

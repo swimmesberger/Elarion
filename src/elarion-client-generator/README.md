@@ -105,7 +105,13 @@ The `headers` function sees what a request is for: `methods` holds the one opera
 upload to the blob endpoint.
 
 Result validation is enabled by default through `rpcResultSchemas`. Use `transformResult` for app-specific normalization
-before validation, or set `validateResults: false` when another layer validates responses.
+before validation, or set `validateResults: false` when another layer validates responses. An answer of a server that is
+newer than the client passes with what the client does not know: an enum value, a kind of a union with a discriminator, a
+member, and a value outside a declared limit. An answer with a known member missing or of another type throws
+`RpcResultValidationError`, with the method, the field errors and the Zod error as `cause`.
+
+The generator refuses a schema with a member or an `x-elarion-` keyword it does not know: update it to the version of the
+server's packages.
 
 Params validation is also enabled by default through `rpcParamsSchemas`: every call is checked against the exported schema's constraints (lengths, ranges, patterns, formats) before the request is sent, and a failure
 throws `RpcParamsValidationError` locally — naming the method, with the underlying Zod error as `cause` — so tier-1

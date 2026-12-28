@@ -1,7 +1,8 @@
 import {generateClientExportsLines} from './client-exports-source.js'
 import {generateEventsClientSource} from './events-client-source.js'
 import {jsonSchemaToTypeScript} from './json-schema-to-ts.js'
-import {jsonSchemaToZod} from './json-schema-to-zod.js'
+import {jsonSchemaToZod, otherKindLines} from './json-schema-to-zod.js'
+import {assertKnownSchema} from './known-schema.js'
 import {collectFilePaths, collectUploadPaths, stripNullable, type SchemaContext} from './json-schema.js'
 import {generateHttpClientSource} from './http-client-source.js'
 import {generateModuleClientSource} from './module-client-source.js'
@@ -44,6 +45,7 @@ export function generateRpcClientFiles(
   schema: RpcSchema,
   options: GenerateRpcClientOptions = {}
 ): GeneratedRpcClientFiles {
+  assertKnownSchema(schema)
   const generatedBy = options.generatedBy ?? DEFAULT_GENERATED_BY
   const sourceLabel = options.sourceLabel ?? DEFAULT_SOURCE_LABEL
   const typesFileName = options.typesFileName ?? DEFAULT_TYPES_FILE
@@ -153,9 +155,8 @@ export function generateRpcClientFiles(
     const zodSchema = jsonSchemaToZod(
       stripNullable(definition.params),
       createContext(definition.params, `methods.${method}.params`),
-      1,
-      false,
-      true
+      'params',
+      1
     )
     schemasLines.push(`  ${JSON.stringify(method)}: ${zodSchema},`)
   }
@@ -171,6 +172,7 @@ export function generateRpcClientFiles(
     const zodSchema = jsonSchemaToZod(
       stripNullable(definition.result),
       createContext(definition.result, `methods.${method}.result`),
+      'answer',
       1
     )
     schemasLines.push(`  ${JSON.stringify(method)}: ${zodSchema},`)
@@ -193,6 +195,7 @@ export function generateRpcClientFiles(
         const zodSchema = jsonSchemaToZod(
           stripNullable(data),
           createContext(data, `methods.${method}.errors.${code}.data`),
+          'answer',
           2
         )
         return `    ${JSON.stringify(code)}: ${zodSchema},`
@@ -218,6 +221,7 @@ export function generateRpcClientFiles(
       const zodSchema = jsonSchemaToZod(
         stripNullable(definition.payload),
         createContext(definition.payload, `events.${topic}.payload`),
+        'answer',
         1
       )
       schemasLines.push(`  ${JSON.stringify(topic)}: ${zodSchema},`)
@@ -227,6 +231,8 @@ export function generateRpcClientFiles(
     schemasLines.push('export type RpcEventPayloadSchemas = typeof rpcEventPayloadSchemas')
     schemasLines.push('')
   }
+
+  schemasLines.splice(schemasLines.indexOf('export const rpcParamsSchemas = {'), 0, ...otherKindLines(schemasLines))
 
   // Limits, presets, sort keys and constants (ADR-0100), each emitted only when the schema carries one, so a schema
   // without any keeps producing byte-identical output.

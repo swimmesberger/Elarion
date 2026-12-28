@@ -34,40 +34,40 @@ export type RpcParamsSchemas = typeof rpcParamsSchemas
 
 export const rpcResultSchemas = {
   "timeTracking.addTask": z.object({
-    id: z.number().int(),
+    id: z.number(),
     targetId: z.string(),
     name: z.string(),
   }),
   "timeTracking.book": z.object({
-    id: z.number().int(),
+    id: z.number(),
     targetId: z.string(),
     targetName: z.string(),
-    taskId: z.number().int().nullish().optional(),
+    taskId: z.number().nullish().optional(),
     taskName: z.string().nullish().optional(),
     day: z.string(),
-    minutes: z.number().int(),
+    minutes: z.number(),
     note: z.string().nullish().optional(),
   }),
   "timeTracking.listEntries": z.object({
     items: z.array(z.object({
-      id: z.number().int(),
+      id: z.number(),
       targetId: z.string(),
       targetName: z.string(),
-      taskId: z.number().int().nullish().optional(),
+      taskId: z.number().nullish().optional(),
       taskName: z.string().nullish().optional(),
       day: z.string(),
-      minutes: z.number().int(),
+      minutes: z.number(),
       note: z.string().nullish().optional(),
     })),
-    page: z.number().int(),
-    size: z.number().int(),
-    total: z.number().int(),
+    page: z.number(),
+    size: z.number(),
+    total: z.number(),
     hasNext: z.boolean(),
     hasPrevious: z.boolean(),
   }),
   "timeTracking.listTasks": z.object({
     tasks: z.array(z.object({
-      id: z.number().int(),
+      id: z.number(),
       targetId: z.string(),
       name: z.string(),
     })),
@@ -100,7 +100,7 @@ export const rpcErrorDataSchemas = {
       targetId: z.string(),
     }),
     "time_tracking.task_unknown": z.object({
-      taskId: z.number().int(),
+      taskId: z.number(),
     }),
     "validation": z.object({
       errors: z.array(z.string()),

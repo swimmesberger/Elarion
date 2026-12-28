@@ -2042,6 +2042,17 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A generated client passes what only a newer server sends** (`@swimmesberger/elarion-client-generator`, spec 0162, ADR-0316). A page that
+  stays open through a deployment used to lose a whole list over one enum value it did not know. In a result, an event and the data of a
+  declared error, an unknown enum value, an unknown kind of a union with a discriminator, an unknown member and a value outside a declared
+  limit now pass. Params are checked as before, and the TypeScript types go on naming the known values only. **Breaking**: an answer that
+  does not fit throws `RpcResultValidationError` (`method`, `readOnly`, `fieldErrors`), whose `cause` is the `ZodError` that was thrown until
+  now, so write `error instanceof RpcResultValidationError` instead of `error instanceof ZodError`. An answer is no longer checked for
+  limits. Its schema has no `z.enum`, so take a list of values from the schema of the params instead of `.options`. Generate the clients
+  again. See [Result validation](https://elarion.wimmesberger.dev/docs/capabilities/transports/typescript-client#result-validation).
+- **The generator refuses a schema it does not know in full** (`@swimmesberger/elarion-client-generator`, spec 0162, ADR-0316): a member of
+  `rpc-schema.json` or an `x-elarion-` keyword it cannot read is an error with its path and the package to update, not a client that silently
+  does less. Keep the generator at the version of the server's packages.
 - **A job whose stored command cannot be read ends as `job.unreadable` after an hour**, not at the first try (`Elarion.Jobs`, ADR-0315). A
   `QueueHandlerDescriptor.OpenAsync` or `JournalConsumerDescriptor.OpenAsync` of your own that throws now says that the message cannot be
   read: move what may fail for another reason to `DispatchAsync`.

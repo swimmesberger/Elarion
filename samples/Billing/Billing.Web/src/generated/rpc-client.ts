@@ -609,7 +609,7 @@ function isRetryableStatus(status: number): boolean {
  * idempotency key is still in progress, and a command that lost to a concurrent one ("concurrency.contended",
  * "concurrency.locked"). Final: every answer the server decided (validation, not found, conflict, among them
  * "concurrency.conflict", which asks to reload first, forbidden, unauthorized, business rule, a decision to make), a
- * params or protocol error, and a call the caller aborted. An error mapError wrapped is judged by its `cause`.
+ * params, result or protocol error, and a call the caller aborted. An error mapError wrapped is judged by its `cause`.
  */
 export function isRetryable(error: unknown): boolean {
   for (let current = error, depth = 0; current !== undefined && current !== null && depth < 8; depth++) {
@@ -618,7 +618,8 @@ export function isRetryable(error: unknown): boolean {
     if (current instanceof RpcError) {
       return current.code === 'internal' || rpcRetryableCodes.has(current.code) || isRetryableStatus(current.status)
     }
-    if (current instanceof RpcProtocolError || current instanceof RpcParamsValidationError) return false
+    if (current instanceof RpcProtocolError || current instanceof RpcParamsValidationError
+      || current instanceof RpcResultValidationError) return false
     if (current instanceof Error && current.name === 'AbortError') return false
     // fetch rejects a network failure with a TypeError ("Failed to fetch", "fetch failed", "Load failed",
     // "NetworkError when attempting to fetch resource.").
@@ -657,6 +658,29 @@ export class RpcParamsValidationError extends Error {
     this.name = 'RpcParamsValidationError'
     this.method = method
     this.fieldErrors = issueFieldErrors(cause)
+  }
+}
+
+// Thrown when a call succeeded and its answer does not have the shape this client was generated for: a known member is
+// missing or has another type, or no case of a union fits. What only a newer server sends (an unknown enum value, kind or
+// member) passes and is no error. A command was carried out. `cause` carries the underlying Zod error with the
+// structured issues.
+export class RpcResultValidationError extends Error {
+  readonly method: RpcMethod
+  // Whether the operation only reads, so calling it again repeats nothing.
+  readonly readOnly: boolean
+  // The issue messages keyed by the path in the answer, as RpcParamsValidationError.fieldErrors writes it.
+  readonly fieldErrors: Record<string, string[]>
+
+  constructor(method: RpcMethod, readOnly: boolean, cause: unknown) {
+    const fieldErrors = issueFieldErrors(cause)
+    const detail = Object.entries(fieldErrors).slice(0, 3).map(([path, messages]) => `${path || 'the answer'}: ${messages.join(', ')}`)
+    super(`The answer of ${JSON.stringify(method)} does not have the shape this client expects`
+      + (detail.length > 0 ? `: ${detail.join('; ')}` : '.'), { cause })
+    this.name = 'RpcResultValidationError'
+    this.method = method
+    this.readOnly = readOnly
+    this.fieldErrors = fieldErrors
   }
 }
 
@@ -811,7 +835,11 @@ export function createRpcClient(options: RpcClientOptions = {}): RpcClient {
       return transformed as RpcResult<M>
     }
 
-    return rpcResultSchemas[method].parse(transformed) as RpcResult<M>
+    try {
+      return rpcResultSchemas[method].parse(transformed) as RpcResult<M>
+    } catch (error) {
+      throw new RpcResultValidationError(method, rpcMethodInfo[method]?.readOnly === true, error)
+    }
   }
 
   const client: RpcClient = {
