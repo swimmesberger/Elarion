@@ -105,7 +105,7 @@ function keywords(schema: unknown, path: string): void {
   for (const keyword of Object.keys(schema)) {
     if (keyword.startsWith(KEYWORD_PREFIX) && !KEYWORDS.has(keyword)) refuse(`${path}.${keyword}`, `the keyword ${JSON.stringify(keyword)}`)
   }
-  const {properties, items, additionalProperties} = schema as JsonSchema & { additionalProperties?: unknown }
+  const {properties, items, additionalProperties} = schema as JsonSchema
   for (const [name, property] of entries(properties)) keywords(property, `${path}.properties.${name}`)
   keywords(items, `${path}.items`)
   keywords(additionalProperties, `${path}.additionalProperties`)

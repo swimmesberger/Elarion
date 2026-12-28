@@ -92,7 +92,7 @@ export const rpcErrorDataSchemas = {
     }),
     "validation": z.object({
       errors: z.array(z.string()),
-      fieldErrors: z.unknown().optional(),
+      fieldErrors: z.record(z.string(), z.array(z.string())).nullish().optional(),
     }),
   },
   "timeTracking.book": {
@@ -104,19 +104,19 @@ export const rpcErrorDataSchemas = {
     }),
     "validation": z.object({
       errors: z.array(z.string()),
-      fieldErrors: z.unknown().optional(),
+      fieldErrors: z.record(z.string(), z.array(z.string())).nullish().optional(),
     }),
   },
   "timeTracking.listTasks": {
     "validation": z.object({
       errors: z.array(z.string()),
-      fieldErrors: z.unknown().optional(),
+      fieldErrors: z.record(z.string(), z.array(z.string())).nullish().optional(),
     }),
   },
   "timeTracking.searchTargets": {
     "validation": z.object({
       errors: z.array(z.string()),
-      fieldErrors: z.unknown().optional(),
+      fieldErrors: z.record(z.string(), z.array(z.string())).nullish().optional(),
     }),
   },
 } as const

@@ -240,10 +240,10 @@ export const rpcResultSchemas = {
       roles: z.array(z.string()),
       permissions: z.array(z.string()),
     }),
-    modules: z.unknown(),
-    flags: z.unknown(),
-    variants: z.unknown(),
-    sections: z.unknown().optional(),
+    modules: z.record(z.string(), z.boolean()),
+    flags: z.record(z.string(), z.boolean()),
+    variants: z.record(z.string(), z.string()),
+    sections: z.record(z.string(), z.unknown()).nullish().optional(),
   }),
   "invoices.clientDunning": z.object({
     overdueCount: z.number(),
@@ -313,7 +313,7 @@ export const rpcResultSchemas = {
         data: z.unknown().optional(),
       }).nullish().optional(),
     }),
-    body: z.unknown(),
+    body: z.unknown().refine((value) => value !== undefined),
   }),
   "jobs.deadMessages.list": z.object({
     items: z.array(z.object({
@@ -386,7 +386,7 @@ export const rpcResultSchemas = {
       }).nullish().optional(),
       parentId: z.string().nullish().optional(),
     }),
-    command: z.unknown(),
+    command: z.unknown().refine((value) => value !== undefined),
     savedState: z.unknown().optional(),
   }),
   "jobs.list": z.object({
@@ -617,7 +617,7 @@ export const rpcResultSchemas = {
       }).nullish().optional(),
     }),
     dueAt: z.string().nullish().optional(),
-    input: z.unknown(),
+    input: z.unknown().refine((value) => value !== undefined),
     error: z.object({
       kind: z.custom<"Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited">((value) => typeof value === 'string'),
       message: z.string(),
@@ -687,7 +687,7 @@ export const rpcErrorDataSchemas = {
     }),
     "validation": z.object({
       errors: z.array(z.string()),
-      fieldErrors: z.unknown().optional(),
+      fieldErrors: z.record(z.string(), z.array(z.string())).nullish().optional(),
     }),
   },
   "clients.get": {
@@ -711,7 +711,7 @@ export const rpcErrorDataSchemas = {
     }),
     "validation": z.object({
       errors: z.array(z.string()),
-      fieldErrors: z.unknown().optional(),
+      fieldErrors: z.record(z.string(), z.array(z.string())).nullish().optional(),
     }),
   },
   "invoices.export": {
@@ -720,7 +720,7 @@ export const rpcErrorDataSchemas = {
     }),
     "validation": z.object({
       errors: z.array(z.string()),
-      fieldErrors: z.unknown().optional(),
+      fieldErrors: z.record(z.string(), z.array(z.string())).nullish().optional(),
     }),
   },
   "invoices.getExport": {
@@ -754,7 +754,7 @@ export const rpcErrorDataSchemas = {
     }),
     "validation": z.object({
       errors: z.array(z.string()),
-      fieldErrors: z.unknown().optional(),
+      fieldErrors: z.record(z.string(), z.array(z.string())).nullish().optional(),
     }),
   },
   "timeTracking.addTask": {
@@ -766,7 +766,7 @@ export const rpcErrorDataSchemas = {
     }),
     "validation": z.object({
       errors: z.array(z.string()),
-      fieldErrors: z.unknown().optional(),
+      fieldErrors: z.record(z.string(), z.array(z.string())).nullish().optional(),
     }),
   },
   "timeTracking.book": {
@@ -778,19 +778,19 @@ export const rpcErrorDataSchemas = {
     }),
     "validation": z.object({
       errors: z.array(z.string()),
-      fieldErrors: z.unknown().optional(),
+      fieldErrors: z.record(z.string(), z.array(z.string())).nullish().optional(),
     }),
   },
   "timeTracking.listTasks": {
     "validation": z.object({
       errors: z.array(z.string()),
-      fieldErrors: z.unknown().optional(),
+      fieldErrors: z.record(z.string(), z.array(z.string())).nullish().optional(),
     }),
   },
   "timeTracking.searchTargets": {
     "validation": z.object({
       errors: z.array(z.string()),
-      fieldErrors: z.unknown().optional(),
+      fieldErrors: z.record(z.string(), z.array(z.string())).nullish().optional(),
     }),
   },
 } as const

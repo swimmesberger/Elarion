@@ -1,7 +1,7 @@
 import {generateClientExportsLines} from './client-exports-source.js'
 import {generateEventsClientSource} from './events-client-source.js'
 import {jsonSchemaToTypeScript} from './json-schema-to-ts.js'
-import {jsonSchemaToZod, otherKindLines} from './json-schema-to-zod.js'
+import {jsonSchemaToZod, answerHelperLines} from './json-schema-to-zod.js'
 import {assertKnownSchema} from './known-schema.js'
 import {collectFilePaths, collectUploadPaths, stripNullable, type SchemaContext} from './json-schema.js'
 import {generateHttpClientSource} from './http-client-source.js'
@@ -232,7 +232,7 @@ export function generateRpcClientFiles(
     schemasLines.push('')
   }
 
-  schemasLines.splice(schemasLines.indexOf('export const rpcParamsSchemas = {'), 0, ...otherKindLines(schemasLines))
+  schemasLines.splice(schemasLines.indexOf('export const rpcParamsSchemas = {'), 0, ...answerHelperLines(schemasLines))
 
   // Limits, presets, sort keys and constants (ADR-0100), each emitted only when the schema carries one, so a schema
   // without any keeps producing byte-identical output.

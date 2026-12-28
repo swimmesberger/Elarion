@@ -85,7 +85,8 @@ const label = statusLabels[invoice.status] ?? invoice.status
   its length, range, number of decimals, pattern and format.
 - **FR-002**: It MUST refuse an answer in which a known member is missing or has another type, also inside a known kind
   of a union.
-- **FR-003**: An answer that fits no case of a union without a discriminator MUST be refused.
+- **FR-003**: An answer that fits no case of a union without a discriminator MUST be refused. A member that only another
+  case has does not fit a case: it is no member the client does not know.
 - **FR-004**: The client MUST go on refusing params that hold a value it does not know or that break a declared limit, before
   anything is sent.
 - **FR-005**: The TypeScript types MUST name the known values only. A complete `switch` and a complete table of labels

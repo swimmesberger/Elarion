@@ -1,6 +1,6 @@
 import {collectLimits, literal, type LimitsNode} from './client-exports-source.js'
 import {jsonSchemaToTypeScript} from './json-schema-to-ts.js'
-import {jsonSchemaToZod, otherKindLines} from './json-schema-to-zod.js'
+import {jsonSchemaToZod, answerHelperLines} from './json-schema-to-zod.js'
 import {collectFilePaths, stripNullable, type SchemaContext} from './json-schema.js'
 import {
   buildMethodTree,
@@ -144,7 +144,7 @@ export function generateHttpClientSource(options: GenerateHttpClientSourceOption
     '  }',
     '}[HttpErrorCode<E>]',
     '',
-    ...otherKindLines([...resultSchemaLines, ...errorSchemaLines]),
+    ...answerHelperLines([...resultSchemaLines, ...errorSchemaLines]),
     'export const httpParamsSchemas = {',
     ...paramsSchemaLines,
     '} as const',

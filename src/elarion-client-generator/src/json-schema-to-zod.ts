@@ -18,23 +18,26 @@ import {
  * - `answer`: a result, an event, the data of a declared error. The server may be newer than this client, so what only a
  *   newer server sends passes: an enum value or a kind the client does not know, a member it does not know, and a value
  *   outside a declared limit. A known member that is missing or has another type is refused.
+ * - `exact`: an answer that holds nothing this client does not know, limits aside. The cases of a union without a
+ *   discriminator are tried like this first, since only their members and values tell them apart.
  * - `params`: a request, checked in full before it is sent. An `x-elarion-upload` member also accepts the `File`/`Blob`
  *   the client uploads before the call.
  * - `params-reference`: the same for a client that uploads nothing itself (http-client.ts), so such a member is the
  *   reference alone.
  */
-export type ZodUse = 'answer' | 'params' | 'params-reference'
+export type ZodUse = 'answer' | 'exact' | 'params' | 'params-reference'
 
 /**
  * How an object schema treats a member it does not declare. `strict` refuses it: the object cases of a union, as the
  * server's structural classifier rules out a case that does not declare a property present in the payload; a plain
  * object would accept the first case whose required keys match and strip the others' properties. `open` keeps it: the
- * same cases for an answer of a newer server, tried after every strict one.
+ * same cases for an answer of a newer server, tried after every exact one.
  */
 type ObjectMode = 'strip' | 'strict' | 'open'
 
-/** The name of the function `otherKindLines` writes; a file whose schemas call it needs those lines. */
+/** The names of the functions `answerHelperLines` writes; a file whose schemas call one needs its lines. */
 const OTHER_KIND = 'otherKind'
+const HAS_NONE_OF = 'hasNoneOf'
 
 /** The Zod schema of `schema` as source text. */
 export function jsonSchemaToZod(
@@ -47,6 +50,7 @@ export function jsonSchemaToZod(
   const {schema: resolved, ctx: resolvedCtx} = resolveSchema(schema, ctx)
   const nullable = isNullable(resolved)
   const base = baseType(resolved)
+  const answer = use === 'answer' || use === 'exact'
 
   // Schemas validate the user-facing shape: a file field is a native File on both sides of a call (the
   // client encodes params after validation and decodes results before validation).
@@ -95,8 +99,8 @@ export function jsonSchemaToZod(
       }
       cases.push({schema: stripNullable(member), ctx: memberCtx})
     })
-    const render = (mode: ObjectMode): string[] =>
-      [...new Set(cases.map((entry) => jsonSchemaToZod(entry.schema, entry.ctx, use, indent, mode)))]
+    const render = (mode: ObjectMode, caseUse: ZodUse = use): string[] =>
+      [...new Set(cases.map((entry) => jsonSchemaToZod(entry.schema, entry.ctx, caseUse, indent, mode)))]
     let members = render('strict')
     if (use === 'answer') {
       const kinds = discriminatorOf(cases)
@@ -105,8 +109,14 @@ export function jsonSchemaToZod(
       } else if (members.length === 1) {
         members = render('strip')
       } else {
-        // The exact cases first, so the right one is found; then the same ones with members this client does not know.
-        members = [...new Set([...members, ...render('open')])]
+        // The exact cases first, so the right one is found; then the same ones with values and members this client does not
+        // know. A member of another case is known: here it would hide that one of that case is missing or has another type.
+        const open = cases.map((entry) => {
+          const others = membersOfOthers(entry, cases)
+          return jsonSchemaToZod(entry.schema, entry.ctx, use, indent, 'open')
+            + (others.length > 0 ? `.refine(${HAS_NONE_OF}(${JSON.stringify(others)}))` : '')
+        })
+        members = [...new Set([...render('strict', 'exact'), ...open])]
       }
     }
     const union = members.length === 0 ? 'z.never()' : members.length === 1 ? members[0] : `z.union([${members.join(', ')}])`
@@ -114,10 +124,10 @@ export function jsonSchemaToZod(
   }
 
   if (base === 'string') {
-    return nullish(use === 'answer' ? 'z.string()' : stringSchema(resolved), nullable)
+    return nullish(answer ? 'z.string()' : stringSchema(resolved), nullable)
   }
   if (base === 'number' || base === 'integer') {
-    return nullish(use === 'answer' ? 'z.number()' : numberSchema(resolved, base), nullable)
+    return nullish(answer ? 'z.number()' : numberSchema(resolved, base), nullable)
   }
   if (base === 'boolean') {
     return nullish('z.boolean()', nullable)
@@ -129,7 +139,7 @@ export function jsonSchemaToZod(
     // Nullability is only ever stripped at the top-level params/result envelope.
     const itemSchema = jsonSchemaToZod(resolved.items, childContext(resolvedCtx, 'items'), use, indent)
     const array = `z.array(${itemSchema})`
-    return nullish(use === 'answer' ? array : arraySchema(array, resolved), nullable)
+    return nullish(answer ? array : arraySchema(array, resolved), nullable)
   }
 
   if (base === 'object' && resolved.properties) {
@@ -139,27 +149,60 @@ export function jsonSchemaToZod(
       let fieldSchema = jsonSchemaToZod(property, childContext(resolvedCtx, `properties.${key}`), use, indent + 1)
       if (!required.has(key)) {
         fieldSchema += '.optional()'
-      } else if (use !== 'answer' && fieldSchema.endsWith(NULLISH)) {
+      } else if (answer && fieldSchema === 'z.unknown()') {
+        // Zod 3 takes a missing member for one of any type, Zod 4 does not.
+        fieldSchema += '.refine((value) => value !== undefined)'
+      } else if (!answer && fieldSchema.endsWith(NULLISH)) {
         // A required params member that admits null ([PresenceRequired], ADR-0129) must be sent: null, never left out.
         // Results keep .nullish(): the server omits a null member (WhenWritingNull).
         fieldSchema = `${fieldSchema.slice(0, -NULLISH.length)}.nullable()`
       }
       return `${pad}${formatPropertyName(key)}: ${fieldSchema},`
     })
-    const factory = objectMode === 'strict' ? 'z.strictObject' : 'z.object'
+    const factory = objectMode === 'strict' || use === 'exact' ? 'z.strictObject' : 'z.object'
     const object = `${factory}({\n${fields.join('\n')}\n${'  '.repeat(indent)}})`
     return nullish(objectMode === 'open' ? `${object}.passthrough()` : object, nullable)
+  }
+
+  // A dictionary, or an object the schema does not describe further.
+  if (answer && base === 'object') {
+    const values = resolved.additionalProperties
+    const valueSchema = typeof values === 'object'
+      ? jsonSchemaToZod(values, childContext(resolvedCtx, 'additionalProperties'), use, indent)
+      : 'z.unknown()'
+    return nullish(`z.record(z.string(), ${valueSchema})`, nullable)
   }
 
   return 'z.unknown()'
 }
 
-/**
- * The lines a file needs beside the schemas in `source`: the function that lets an object of an unknown kind pass, when
- * one of them calls it.
- */
-export function otherKindLines(source: readonly string[]): string[] {
-  if (!source.some((line) => line.includes(`${OTHER_KIND}(`))) return []
+/** The lines a file needs beside the schemas in `source`: the functions they call. */
+export function answerHelperLines(source: readonly string[]): string[] {
+  const calls = (name: string): boolean => source.some((line) => line.includes(`${name}(`))
+  return [...(calls(OTHER_KIND) ? otherKindLines() : []), ...(calls(HAS_NONE_OF) ? hasNoneOfLines() : [])]
+}
+
+function hasNoneOfLines(): string[] {
+  return [
+    '// A case of a union without a discriminator that has more members than this client knows: the ones a newer server added.',
+    '// A member of another case is none of them, so an answer in which one is missing or has another type does not pass as',
+    '// this case.',
+    `function ${HAS_NONE_OF}(members: readonly string[]): (value: object) => boolean {`,
+    '  return (value) => members.every((member) => (value as Record<string, unknown>)[member] === undefined)',
+    '}',
+    '',
+  ]
+}
+
+// The members the other cases have and this one has not.
+function membersOfOthers(own: { schema: JsonSchema }, cases: readonly { schema: JsonSchema }[]): string[] {
+  const known = Object.keys(own.schema.properties ?? {})
+  return own.schema.properties === undefined
+    ? []
+    : [...new Set(cases.flatMap(({schema}) => Object.keys(schema.properties ?? {})))].filter((member) => !known.includes(member))
+}
+
+function otherKindLines(): string[] {
   return [
     '// An object of a kind this client does not know, sent by a newer server: it passes unchanged. Its type is never, so',
     '// the types go on naming the known kinds only.',

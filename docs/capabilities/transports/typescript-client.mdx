@@ -1014,7 +1014,7 @@ a newer server sends therefore passes, in a result, an event and the data of a d
 | A member the client does not know | Passes and is left out of the result; a union without a discriminator keeps it |
 | A text, number or list outside its declared limits: length, range, decimals, pattern, format | Passes |
 | A known member that is missing or has another JSON type | Fails |
-| An object that fits no case of a union without a discriminator | Fails |
+| An object that fits no case of a union without a discriminator, or a case with a member that only another case has | Fails |
 
 An answer that fails throws `RpcResultValidationError` with the `method`, `readOnly` (whether it is a query), `fieldErrors` by
 the path in the answer, and the Zod error as `cause`. The call succeeded on the server: a command was carried out.

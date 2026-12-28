@@ -39,8 +39,10 @@ z.union([
   z.custom<PaymentEvent>((v) => isRecord(v) && typeof v.kind === 'string' && !['paid', 'sent'].includes(v.kind)),
 ])
 
-// A union without one: the exact cases first, so the right one is found, then the same ones open.
-z.union([z.strictObject({ … }), z.strictObject({ … }), z.object({ … }).passthrough(), z.object({ … }).passthrough()])
+// A union without one: the exact cases first, with closed enums, so the right one is found, then the same ones open. A member of
+// another case is refused there: it would hide that a member of that case is missing or has another type.
+z.union([z.strictObject({ … }), z.strictObject({ … }),
+  z.object({ … }).passthrough().refine(hasNoneOf(['reason'])), z.object({ … }).passthrough().refine(hasNoneOf(['stock']))])
 ```
 
 ## Modules
@@ -54,7 +56,11 @@ z.union([z.strictObject({ … }), z.strictObject({ … }), z.object({ … }).pas
     body is read. `isRetryable` does not change.
   - `events-client-source.ts`: `onServerBuild` in `read()`, after `fetchStream`.
   - `schema.ts`: the list of known members and keywords, and the refusal of FR-018. It runs before anything is written.
-- `src/Elarion`: `BuildIdentity`, from slice 1 of [plan 0161](0161-contracts-that-outlive-a-build.plan.md).
+- `src/Elarion`: `BuildIdentity`, from slice 1 of [plan 0161](0161-contracts-that-outlive-a-build.plan.md). It covers the
+  assemblies the application's reference as well: an enum in a library of its own is part of a contract, and nothing registered
+  names that library.
+- `src/Shared/BuildHeader`: writes the header, compiled into the two packages whose answers carry it. An answer the host's
+  exception handler writes has it too: that handler clears the headers, so the header is written again when the answer starts.
 - `src/Elarion.AspNetCore`: `OperationEndpoint` sets the header before it admits the call, so that refusals carry it.
   The value is computed once at the start and is metadata of the endpoint, so `UseElarion()` can write it before the host's own
   authorization and rate limiting refuse a call that never gets to the endpoint. There is no option: a host that wants no header removes it in a middleware of
@@ -63,7 +69,8 @@ z.union([z.strictObject({ … }), z.strictObject({ … }), z.object({ … }).pas
 - `src/elarion-pwa`: `UpdateWatcher.serverBuild(build)`, an arrow function so it can be passed on as it is. A small table
   holds for each value how often it was asked about and when next; the first value starts with one question left, any other
   with five. It asks through the existing throttle of `check()`, and only when an answer arrives, so there is no timer. An
-  application calls the existing `check({ force: true })` for a contract mismatch, as the page shows today with `ZodError`.
+  application calls the existing `check()` for a contract mismatch, without `force`: a query that fails every few seconds would ask
+  as often.
 - `src/elarion-ui-headless`: `ErrorKind` gains `contract_mismatch`, before the kind of the status in `classifyError`; its
   `retryable` is what FR-017 says; labels, with a text of its own for a command that was carried out. `src/elarion-ui`: the
   button in the error view.

@@ -298,7 +298,7 @@ describe('RPC client generator', () => {
     // Object cases are strict, like the server's structural classifier: a payload carrying another case's
     // properties matches no case instead of being stripped into the first one. An answer tries the same cases again,
     // open, so a member only a newer server knows passes (spec 0162).
-    expect(generated.schemasSource).toMatch(/result: z\.union\(\[z\.strictObject\(\{\n\s+name: z\.string\(\),\n\s+stock: z\.number\(\),\n\s+\}\), z\.strictObject\(\{\n\s+reason: z\.number\(\),\n\s+retired: z\.boolean\(\)\.optional\(\),\n\s+\}\), z\.object\(\{\n\s+name: z\.string\(\),\n\s+stock: z\.number\(\),\n\s+\}\)\.passthrough\(\), z\.object\(\{\n\s+reason: z\.number\(\),\n\s+retired: z\.boolean\(\)\.optional\(\),\n\s+\}\)\.passthrough\(\)\]\)\.nullish\(\)\.optional\(\),/)
+    expect(generated.schemasSource).toMatch(/result: z\.union\(\[z\.strictObject\(\{\n\s+name: z\.string\(\),\n\s+stock: z\.number\(\),\n\s+\}\), z\.strictObject\(\{\n\s+reason: z\.number\(\),\n\s+retired: z\.boolean\(\)\.optional\(\),\n\s+\}\), z\.object\(\{\n\s+name: z\.string\(\),\n\s+stock: z\.number\(\),\n\s+\}\)\.passthrough\(\)\.refine\(hasNoneOf\(\["reason","retired"\]\)\), z\.object\(\{\n\s+reason: z\.number\(\),\n\s+retired: z\.boolean\(\)\.optional\(\),\n\s+\}\)\.passthrough\(\)\.refine\(hasNoneOf\(\["name","stock"\]\)\)\]\)\.nullish\(\)\.optional\(\),/)
     expect(generated.schemasSource).not.toContain('z.unknown()')
   })
 
@@ -4991,6 +4991,19 @@ describe('a polymorphic record as a discriminated union (spec 0087)', () => {
 describe('answers of a newer server (spec 0162)', () => {
   const found = {properties: {name: {type: 'string'}, stock: {type: 'integer'}}, required: ['name', 'stock']}
   const missing = {properties: {reason: {type: 'integer'}}, required: ['reason']}
+  // Told apart by a value and by a member further in, and one case whose members another one has all.
+  const settled = {
+    properties: {state: {enum: ['Settled']}, detail: {type: 'object', properties: {at: {type: 'string'}}, required: ['at']}},
+    required: ['state', 'detail'],
+  }
+  const failed = {
+    properties: {
+      state: {enum: ['Failed', 'Rejected']},
+      detail: {type: 'object', properties: {at: {type: 'string'}, why: {type: 'string'}}, required: ['at', 'why']},
+    },
+    required: ['state', 'detail'],
+  }
+  const named = {properties: {name: {type: 'string'}}, required: ['name']}
   const payment = {
     type: 'object',
     required: ['kind'],
@@ -5011,8 +5024,12 @@ describe('answers of a newer server (spec 0162)', () => {
       tags: {type: 'array', items: {type: 'string', maxLength: 3}, maxItems: 1},
       payment,
       lookup: {type: 'object', anyOf: [found, missing]} as unknown as JsonSchema,
+      outcome: {type: 'object', anyOf: [settled, failed]} as unknown as JsonSchema,
+      item: {type: 'object', anyOf: [named, found]} as unknown as JsonSchema,
+      totals: {type: 'object', additionalProperties: {type: 'integer'}},
+      extra: {},
     },
-    required: ['id', 'title', 'site', 'status', 'priority', 'tags', 'payment', 'lookup'],
+    required: ['id', 'title', 'site', 'status', 'priority', 'tags', 'payment', 'lookup', 'outcome', 'item', 'totals', 'extra'],
   }
   const schema: RpcSchema = {
     methods: {
@@ -5031,7 +5048,7 @@ describe('answers of a newer server (spec 0162)', () => {
   }
   const valid = {
     id: 7, title: 'Rent', site: 'https://example.org', status: 'Draft', priority: 1, tags: ['a'], payment: {kind: 'sent'},
-    lookup: {name: 'x', stock: 1},
+    lookup: {name: 'x', stock: 1}, outcome: {state: 'Settled', detail: {at: 'noon'}}, item: {name: 'x'}, totals: {a: 1}, extra: null,
   }
 
   // What the answer of a newer server may look like, and what is broken whoever sent it.
@@ -5048,6 +5065,8 @@ describe('answers of a newer server (spec 0162)', () => {
     ['a text in another format', {site: 'example.org'}],
     ['a number out of its range, and no whole one', {id: 0.5}],
     ['a list longer than it knows, with a longer text', {tags: ['longer', 'b']}],
+    ['a value it does not know in a case without a discriminator', {outcome: {state: 'Lost', detail: {at: 'noon', why: 'late'}}}],
+    ['a dictionary of more entries, and of none', {totals: {a: 1, b: 2}, extra: {any: [1]}}],
   ]
   const fails: [string, Record<string, unknown>][] = [
     ['a missing member', {title: undefined}],
@@ -5059,6 +5078,11 @@ describe('answers of a newer server (spec 0162)', () => {
     ['a kind of another type', {payment: {kind: 5}}],
     ['no kind', {payment: {}}],
     ['no case of a union without a discriminator', {lookup: {place: 'B4'}}],
+    ['a member of another type in a case whose other members are a case of their own', {item: {name: 'x', stock: '7'}}],
+    ['a dictionary that is none', {totals: 'x'}],
+    ['a dictionary with a value of another type', {totals: {a: 'x'}}],
+    ['a missing dictionary', {totals: undefined}],
+    ['a missing member of any type', {extra: undefined}],
   ]
 
   for (const zod of ['zod', 'zod/v3']) {
@@ -5074,6 +5098,9 @@ describe('answers of a newer server (spec 0162)', () => {
       }
       const parsed = list.safeParse({items: [{...valid, status: 'Overdue', payment: {kind: 'refunded', amount: 3}, lookup: {name: 'x', stock: 1, place: 'B4'}}]})
       expect(parsed.data).toMatchObject({items: [{status: 'Overdue', payment: {kind: 'refunded', amount: 3}, lookup: {name: 'x', stock: 1, place: 'B4'}}]})
+      // The values tell the cases apart as well, so nothing a case knows is taken for something new and left out.
+      const outcome = {state: 'Failed', detail: {at: 'noon', why: 'late'}}
+      expect(list.safeParse({items: [{...valid, outcome}]}).data).toMatchObject({items: [{outcome}]})
       expect(schemas.rpcEventPayloadSchemas['invoices.changed'].safeParse({status: 'Overdue'}).success).toBe(true)
       expect(schemas.rpcErrorDataSchemas['invoices.issue']['invoices.locked'].safeParse({by: 'Robot'}).success).toBe(true)
     })
@@ -5124,6 +5151,11 @@ describe('answers of a newer server (spec 0162)', () => {
     expect((query as Error).message).toContain('The answer of "invoices.list" does not have the shape this client expects: items[0].title: ')
     expect((query as { cause?: { issues?: unknown[] } }).cause?.issues).toHaveLength(1)
     expect(client.isRetryable(query)).toBe(false)
+
+    // Inside a union the member is named as well, and not only the union.
+    const inUnion = await answering({...valid, payment: {kind: 'paid'}, lookup: {name: 'x'}, item: {name: 'x', stock: '7'}})
+      .call('invoices.issue', {}).catch((error: unknown) => error)
+    expect(Object.keys((inUnion as { fieldErrors: object }).fieldErrors)).toEqual(['payment.at', 'lookup.stock', 'item.stock'])
 
     const command = await answering({}).call('invoices.issue', {}).catch((error: unknown) => error)
     expect(command).toMatchObject({name: 'RpcResultValidationError', method: 'invoices.issue', readOnly: false})

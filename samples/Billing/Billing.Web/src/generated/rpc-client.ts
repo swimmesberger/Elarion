@@ -652,7 +652,7 @@ export function isServiceUnavailable(error: unknown): boolean {
  * Whether this client and the server that answered do not fit together: the server does not know the operation, or its
  * answer does not have the shape the client was generated for (RpcResultValidationError). Either side can be the older
  * one, and the error does not tell which: the page may have been open since before a deployment, or a new page met a
- * node that still runs the old build. So ask for the update of the application (`updates.check({ force: true })` of
+ * node that still runs the old build. So ask for the update of the application (`updates.check()` of
  * @swimmesberger/elarion-pwa) and offer to reload. isRetryable is false for both. A command whose answer was refused was
  * carried out. An error mapError wrapped is judged by its `cause`.
  */
@@ -695,7 +695,7 @@ export class RpcResultValidationError extends Error {
   readonly fieldErrors: Record<string, string[]>
 
   constructor(method: RpcMethod, readOnly: boolean, cause: unknown) {
-    const fieldErrors = issueFieldErrors(cause)
+    const fieldErrors = issueFieldErrors(cause, closestIssues)
     const detail = Object.entries(fieldErrors).slice(0, 3).map(([path, messages]) => `${path || 'the answer'}: ${messages.join(', ')}`)
     super(`The answer of ${JSON.stringify(method)} does not have the shape this client expects`
       + (detail.length > 0 ? `: ${detail.join('; ')}` : '.'), { cause })
@@ -708,7 +708,10 @@ export class RpcResultValidationError extends Error {
 
 // Groups Zod issues (v3 and v4 share the `issues: { path, message }[]` shape) by field path: member
 // names join with ".", array indexes become "[i]" — the notation of the server's field-error keys.
-function issueFieldErrors(cause: unknown): Record<string, string[]> {
+function issueFieldErrors(
+  cause: unknown,
+  read: (issues: readonly ValidationIssue[]) => readonly ValidationIssue[] = (issues) => issues
+): Record<string, string[]> {
   const issues = (cause as { issues?: unknown } | null | undefined)?.issues
   if (!Array.isArray(issues)) {
     return {}
@@ -716,7 +719,7 @@ function issueFieldErrors(cause: unknown): Record<string, string[]> {
 
   // A Map, then Object.fromEntries: a field named like an Object.prototype member stays an own key.
   const fieldErrors = new Map<string, string[]>()
-  for (const issue of issues as readonly { path?: readonly PropertyKey[]; message?: unknown }[]) {
+  for (const issue of read(issues as readonly ValidationIssue[])) {
     let key = ''
     for (const segment of issue.path ?? []) {
       key += typeof segment === 'number' ? `[${segment}]` : key === '' ? String(segment) : `.${String(segment)}`
@@ -730,6 +733,32 @@ function issueFieldErrors(cause: unknown): Record<string, string[]> {
   }
 
   return Object.fromEntries(fieldErrors)
+}
+
+interface ValidationIssue {
+  readonly path?: readonly PropertyKey[]
+  readonly message?: unknown
+  readonly code?: string
+  // The issues of each case of a union: Zod 4 with paths below the union, Zod 3 with whole ones.
+  readonly errors?: readonly (readonly ValidationIssue[])[]
+  readonly unionErrors?: readonly { readonly issues: readonly ValidationIssue[] }[]
+}
+
+// A union that nothing fits says "Invalid input" and no more. The issues of the case that comes closest name the member: the
+// one with the fewest, without the cases of another kind.
+const otherCase: ReadonlySet<string | undefined> = new Set(['invalid_literal', 'invalid_value', 'unrecognized_keys'])
+
+function closestIssues(issues: readonly ValidationIssue[]): ValidationIssue[] {
+  return issues.flatMap((issue) => {
+    const path = issue.path ?? []
+    const cases = issue.unionErrors?.map((error) => error.issues)
+      ?? issue.errors?.map((own) => own.map((inner) => ({ ...inner, path: [...path, ...(inner.path ?? [])] })))
+      ?? []
+    const closest = cases
+      .filter((own) => !own.some((inner) => otherCase.has(inner.code) || (inner.code === 'custom' && inner.path?.length === path.length)))
+      .sort((one, other) => one.length - other.length)[0]
+    return closest === undefined ? [issue] : closestIssues(closest)
+  })
 }
 
 // The client as a tree of calls: `rpc.invoices.create(params)` for `client.call('invoices.create', params)`.
