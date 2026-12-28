@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0288: Identity has stores on the SQL session"
 description: "Elarion.Identity.PostgreSql implements ASP.NET Core Identity's store interfaces on the SQL session, over the application's own user and role records; a change is held back until its row is written, the tables are the ones Elarion's EF Core model creates and are adopted in place, and AddElarionIdentity no longer needs a DbContext."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-27T21:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0288: Identity has stores on the SQL session
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-27
 - Related: [ADR-0145](0145-framework-stores-are-written-once-against-the-sql-session.md) (stores on the SQL session),
   [ADR-0143](0143-module-migration-streams.md) (migration streams), [ADR-0160](0160-a-store-per-tenant-on-the-sql-tier.md)

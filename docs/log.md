@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **Decision**: accepted [ADR-0288](decisions/0288-identity-has-stores-on-the-sql-session.md) and [ADR-0289](decisions/0289-many-rows-are-upserted-in-one-set-based-write.md) and approved [spec 0139](../specs/0139-identity-on-the-sql-session.md) and [spec 0140](../specs/0140-upsert-many-rows-on-the-sql-session.md); both features are built
 * **Update**: device commands are messages of the queue: [devices](capabilities/devices.mdx) say how to pause them, what a unit of work that sends must watch and what the migration does, the [guide to the design](devices.md) and [ADR-0291](decisions/0291-a-queue-has-consumers-outside-the-application-and-device-commands-are-one.md) what it costs
 * **Update**: approved [spec 0138](../specs/0138-sql-resource-filters.md) and accepted [ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md)
 * **Update**: a worker on PostgreSQL stops its runs at nine tenths of its lease, before another node may take them over, in [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) and the [plan of spec 0068](../specs/0068-durable-jobs.plan.md)

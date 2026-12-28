@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0139: Identity on the SQL session"
 description: "An application keeps its ASP.NET Core Identity accounts on the SQL session, without EF Core: the stores, its own user type and columns, the tables, the takeover of tables EF Core created, the people and principal directories, and host wiring without a DbContext."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-27T21:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0139: Identity on the SQL session
 
