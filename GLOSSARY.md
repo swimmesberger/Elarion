@@ -1089,8 +1089,8 @@ _Avoid_: audit hash chain, tamper-proof log, audit block, checkpoint
 
 **Framework store**:
 A table-backed store a framework package ships (the idempotency keys, the jobs with the events they deliver, the audit
-trail, the role leases, the actor snapshots, app passwords, device identity, the resource grants, settings, the key ring, Web Push,
-WebDAV, the PostgreSQL blob and staged-upload stores), written once against the SQL session so it works with or without EF Core,
+trail, the role leases, the actor snapshots, app passwords, the Identity accounts, device identity, the resource grants,
+settings, the key ring, Web Push, WebDAV, the PostgreSQL blob and staged-upload stores), written once against the SQL session so it works with or without EF Core,
 its tables a migration stream of its own and nothing of it in the application's `DbContext` (ADR-0145).
 _Avoid_: EF store, framework table, built-in repository
 

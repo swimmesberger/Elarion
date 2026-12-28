@@ -342,6 +342,11 @@ public sealed partial class SqlRecordMapperGenerator {
                                      global::Elarion.Sql.SqlStatement.Verbatim({{mapperRef}}.Archive.SelectArchived);
                              """);
 
+        // An archived row is written once with every value it had: nothing in it is generated, counted or a key.
+        EmitMappedColumns(builder, archivedName, model.Columns
+            .Select(static column => (column.SqlName, false, false, false))
+            .Concat([(ArchivedAtColumn, false, false, false), (ArchivedByColumn, false, false, false)]));
+
         if (model.ArchiveRetentionDays > 0)
             builder.AppendLine($$"""
 

@@ -13,7 +13,10 @@ it is the only tier a NativeAOT host can use. EF Core remains supported for the 
 | Your app | Data access |
 | --- | --- |
 | A new application, on the server or published NativeAOT | **`Elarion.Sql`**, generated mappers over hand-written SQL |
-| Already built on EF Core, or on ASP.NET Core Identity's EF stores | EF Core, see [Entity Framework Core](/docs/capabilities/entity-framework) |
+| Already built on EF Core | EF Core, see [Entity Framework Core](/docs/capabilities/entity-framework) |
+
+ASP.NET Core Identity runs on either: its accounts can live
+[on the SQL session](/docs/capabilities/identity#on-the-sql-session), without EF Core.
 
 Both can live in one application: a SQL session and an EF Core context share the request's transaction
 ([Transactions](#transactions-unit-of-work)), and a migration plan runs SQL scripts and EF Core migrations

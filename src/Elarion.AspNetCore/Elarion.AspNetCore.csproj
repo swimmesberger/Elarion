@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>ASP.NET Core integration for Elarion — the operation wire (one URL per operation), identity, and the HTTP transport.</Description>
+    <Description>ASP.NET Core integration for Elarion — the operation wire (one URL per operation), the current user, ASP.NET Core Identity without a choice of store, and the HTTP transport.</Description>
   </PropertyGroup>
 
   <ItemGroup>

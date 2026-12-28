@@ -1,0 +1,363 @@
+using System.Data.Common;
+using System.Globalization;
+using System.Text;
+using Elarion.Migrations;
+using Elarion.Sql.Stores;
+
+namespace Elarion.Identity.PostgreSql.Migrations;
+
+/// <summary>
+/// The migration stream of the Identity tables (ADR-0143, ADR-0288): a version sequence and a history of their own,
+/// <c>elarion_identity_schema_history</c>, where the connection points. It runs before the application's own steps, so an
+/// application adds its columns to <c>users</c> with a script of its own.
+/// </summary>
+internal static class IdentityMigrations {
+    /// <summary>The stream, in the set of the store the host keeps its accounts in.</summary>
+    public static MigrationStream Stream(MigrationStore store) {
+        return new MigrationStream {
+            Name = "Elarion.Identity",
+            HistoryTableName = "elarion_identity_schema_history",
+            Store = store,
+            Scopes = [new MigrationStreamScope(typeof(IdentityMigrations).Assembly, typeof(IdentityMigrations).Namespace)]
+        };
+    }
+}
+
+/// <summary>
+/// Version 1 of the Identity stream: the eight Identity tables, each only when it is missing. The definitions are the ones
+/// EF Core derives from <c>ApplyElarionIdentity</c>, down to the names of the constraints, so a database that has them is
+/// adopted as it is. The tables of a stock <c>IdentityDbContext</c> are renamed to these where the host asked for it.
+/// </summary>
+internal sealed class IdentityTablesMigration(IdentityTables tables) : ICodeMigration {
+    // Table by table: this package's name, the stock model's, and the columns under both names. The stock tables of an
+    // application that used a snake_case naming convention have the first spelling already.
+    private static readonly (string Name, string Stock, (string Name, string Stock)[] Columns)[] Model = [
+        ("users", "AspNetUsers", [
+            ("id", "Id"), ("user_name", "UserName"), ("normalized_user_name", "NormalizedUserName"), ("email", "Email"),
+            ("normalized_email", "NormalizedEmail"), ("email_confirmed", "EmailConfirmed"), ("password_hash", "PasswordHash"),
+            ("security_stamp", "SecurityStamp"), ("concurrency_stamp", "ConcurrencyStamp"), ("phone_number", "PhoneNumber"),
+            ("phone_number_confirmed", "PhoneNumberConfirmed"), ("two_factor_enabled", "TwoFactorEnabled"),
+            ("lockout_end", "LockoutEnd"), ("lockout_enabled", "LockoutEnabled"), ("access_failed_count", "AccessFailedCount")
+        ]),
+        ("roles", "AspNetRoles", [
+            ("id", "Id"), ("name", "Name"), ("normalized_name", "NormalizedName"), ("concurrency_stamp", "ConcurrencyStamp")
+        ]),
+        ("user_claims", "AspNetUserClaims", [
+            ("id", "Id"), ("user_id", "UserId"), ("claim_type", "ClaimType"), ("claim_value", "ClaimValue")
+        ]),
+        ("user_roles", "AspNetUserRoles", [("user_id", "UserId"), ("role_id", "RoleId")]),
+        ("user_logins", "AspNetUserLogins", [
+            ("login_provider", "LoginProvider"), ("provider_key", "ProviderKey"),
+            ("provider_display_name", "ProviderDisplayName"), ("user_id", "UserId")
+        ]),
+        ("role_claims", "AspNetRoleClaims", [
+            ("id", "Id"), ("role_id", "RoleId"), ("claim_type", "ClaimType"), ("claim_value", "ClaimValue")
+        ]),
+        ("user_tokens", "AspNetUserTokens", [
+            ("user_id", "UserId"), ("login_provider", "LoginProvider"), ("name", "Name"), ("value", "Value")
+        ]),
+        ("user_passkeys", "AspNetUserPasskeys", [("credential_id", "CredentialId"), ("user_id", "UserId"), ("data", "Data")])
+    ];
+
+    /// <inheritdoc />
+    public string Version => "1";
+
+    /// <inheritdoc />
+    public string Description => "Create the Identity tables";
+
+    /// <inheritdoc />
+    public async Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion Identity store",
+            "its statements are PostgreSQL's");
+
+        if (tables.Schema is { } schema)
+            await context.ExecuteSqlAsync($"CREATE SCHEMA IF NOT EXISTS {schema};", cancellationToken).ConfigureAwait(false);
+
+        if (await StockSchemaAsync(context, cancellationToken).ConfigureAwait(false) is { } stock)
+            await TakeOverStockTablesAsync(context, stock, cancellationToken).ConfigureAwait(false);
+
+        await context.ExecuteSqlAsync(CreateTables(), cancellationToken).ConfigureAwait(false);
+        await VerifyAsync(context, cancellationToken).ConfigureAwait(false);
+    }
+
+    private string CreateTables() {
+        var prefix = tables.Prefix;
+        var (key, generatedKey) = tables.Key switch {
+            IdentityKeyKind.Guid => ("uuid", "uuid"),
+            IdentityKeyKind.String => ("text", "text"),
+            IdentityKeyKind.Int32 => ("integer", "integer GENERATED BY DEFAULT AS IDENTITY"),
+            _ => ("bigint", "bigint GENERATED BY DEFAULT AS IDENTITY")
+        };
+        string Table(string name) {
+            return tables.Qualified(prefix + name);
+        }
+
+        return $"""
+                CREATE TABLE IF NOT EXISTS {Table("users")} (
+                    id {generatedKey} NOT NULL,
+                    user_name character varying(256),
+                    normalized_user_name character varying(256),
+                    email character varying(256),
+                    normalized_email character varying(256),
+                    email_confirmed boolean NOT NULL,
+                    password_hash text,
+                    security_stamp text,
+                    concurrency_stamp text,
+                    phone_number text,
+                    phone_number_confirmed boolean NOT NULL,
+                    two_factor_enabled boolean NOT NULL,
+                    lockout_end timestamp with time zone,
+                    lockout_enabled boolean NOT NULL,
+                    access_failed_count integer NOT NULL,
+                    CONSTRAINT "PK_{prefix}users" PRIMARY KEY (id)
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS {tables.UserNameIndex} ON {Table("users")} (normalized_user_name);
+                CREATE INDEX IF NOT EXISTS ix_{prefix}users_normalized_email ON {Table("users")} (normalized_email);
+
+                CREATE TABLE IF NOT EXISTS {Table("roles")} (
+                    id {generatedKey} NOT NULL,
+                    name character varying(256),
+                    normalized_name character varying(256),
+                    concurrency_stamp text,
+                    CONSTRAINT "PK_{prefix}roles" PRIMARY KEY (id)
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS {tables.RoleNameIndex} ON {Table("roles")} (normalized_name);
+
+                CREATE TABLE IF NOT EXISTS {Table("user_claims")} (
+                    id integer GENERATED BY DEFAULT AS IDENTITY NOT NULL,
+                    user_id {key} NOT NULL,
+                    claim_type text,
+                    claim_value text,
+                    CONSTRAINT "PK_{prefix}user_claims" PRIMARY KEY (id),
+                    CONSTRAINT "FK_{prefix}user_claims_{prefix}users_user_id" FOREIGN KEY (user_id)
+                        REFERENCES {Table("users")} (id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS "IX_{prefix}user_claims_user_id" ON {Table("user_claims")} (user_id);
+
+                CREATE TABLE IF NOT EXISTS {Table("user_logins")} (
+                    login_provider text NOT NULL,
+                    provider_key text NOT NULL,
+                    provider_display_name text,
+                    user_id {key} NOT NULL,
+                    CONSTRAINT "PK_{prefix}user_logins" PRIMARY KEY (login_provider, provider_key),
+                    CONSTRAINT "FK_{prefix}user_logins_{prefix}users_user_id" FOREIGN KEY (user_id)
+                        REFERENCES {Table("users")} (id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS "IX_{prefix}user_logins_user_id" ON {Table("user_logins")} (user_id);
+
+                CREATE TABLE IF NOT EXISTS {Table("user_tokens")} (
+                    user_id {key} NOT NULL,
+                    login_provider text NOT NULL,
+                    name text NOT NULL,
+                    value text,
+                    CONSTRAINT "PK_{prefix}user_tokens" PRIMARY KEY (user_id, login_provider, name),
+                    CONSTRAINT "FK_{prefix}user_tokens_{prefix}users_user_id" FOREIGN KEY (user_id)
+                        REFERENCES {Table("users")} (id) ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS {Table("user_passkeys")} (
+                    credential_id bytea NOT NULL,
+                    user_id {key} NOT NULL,
+                    data jsonb NOT NULL,
+                    CONSTRAINT "PK_{prefix}user_passkeys" PRIMARY KEY (credential_id),
+                    CONSTRAINT "FK_{prefix}user_passkeys_{prefix}users_user_id" FOREIGN KEY (user_id)
+                        REFERENCES {Table("users")} (id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS "IX_{prefix}user_passkeys_user_id" ON {Table("user_passkeys")} (user_id);
+
+                CREATE TABLE IF NOT EXISTS {Table("role_claims")} (
+                    id integer GENERATED BY DEFAULT AS IDENTITY NOT NULL,
+                    role_id {key} NOT NULL,
+                    claim_type text,
+                    claim_value text,
+                    CONSTRAINT "PK_{prefix}role_claims" PRIMARY KEY (id),
+                    CONSTRAINT "FK_{prefix}role_claims_{prefix}roles_role_id" FOREIGN KEY (role_id)
+                        REFERENCES {Table("roles")} (id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS "IX_{prefix}role_claims_role_id" ON {Table("role_claims")} (role_id);
+
+                CREATE TABLE IF NOT EXISTS {Table("user_roles")} (
+                    user_id {key} NOT NULL,
+                    role_id {key} NOT NULL,
+                    CONSTRAINT "PK_{prefix}user_roles" PRIMARY KEY (user_id, role_id),
+                    CONSTRAINT "FK_{prefix}user_roles_{prefix}roles_role_id" FOREIGN KEY (role_id)
+                        REFERENCES {Table("roles")} (id) ON DELETE CASCADE,
+                    CONSTRAINT "FK_{prefix}user_roles_{prefix}users_user_id" FOREIGN KEY (user_id)
+                        REFERENCES {Table("users")} (id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS "IX_{prefix}user_roles_role_id" ON {Table("user_roles")} (role_id);
+                """;
+    }
+
+    // The schema that holds the stock tables, while this package's are not there.
+    private async Task<string?> StockSchemaAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        if (tables.Options.AspNetTables is AspNetIdentityTables.Ignore) return null;
+
+        var rows = await QueryAsync(context,
+            """
+            SELECT n.nspname::text
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE c.relname = 'AspNetUsers' AND c.relkind IN ('r', 'p')
+              AND (n.nspname = @schema OR n.nspname = ANY (current_schemas(false)))
+              AND to_regclass(@users) IS NULL
+            ORDER BY n.nspname = @schema DESC, array_position(current_schemas(false), n.nspname)
+            LIMIT 1
+            """, cancellationToken, ("schema", tables.Schema ?? ""), ("users", tables.Users.Text)).ConfigureAwait(false);
+        return rows.Count == 0 ? null : rows[0][0];
+    }
+
+    private async Task TakeOverStockTablesAsync(MigrationStepContext context, string stock, CancellationToken cancellationToken) {
+        if (tables.Options.AspNetTables is AspNetIdentityTables.Refuse)
+            throw new InvalidOperationException(
+                $"The database has the tables of a stock IdentityDbContext (\"{stock}\".\"AspNetUsers\") and not {tables.Users.Text}. "
+                + $"Set {nameof(PostgreSqlIdentityOptions)}.{nameof(PostgreSqlIdentityOptions.AspNetTables)} to "
+                + $"{nameof(AspNetIdentityTables.Rename)} to take them over, with every account in them and without copying a row, "
+                + $"or to {nameof(AspNetIdentityTables.Ignore)} to leave them alone and start with empty tables.");
+
+        var target = tables.Schema;
+        var present = await QueryAsync(context,
+            "SELECT table_name::text, column_name::text FROM information_schema.columns WHERE table_schema = @schema",
+            cancellationToken, ("schema", stock)).ConfigureAwait(false);
+        var columns = present.ToLookup(static row => row[0], static row => row[1], StringComparer.Ordinal);
+        var script = new StringBuilder();
+        foreach (var (name, stockName, mapped) in Model) {
+            var stockColumns = columns[stockName].ToHashSet(StringComparer.Ordinal);
+            // A model older than passkeys has no table for them; the step creates it.
+            if (stockColumns.Count == 0) continue;
+
+            var table = tables.Prefix + name;
+            script.Append(CultureInfo.InvariantCulture, $"ALTER TABLE {Quote(stock)}.{Quote(stockName)} RENAME TO {table};\n");
+            if (target is not null && target != stock)
+                script.Append(CultureInfo.InvariantCulture, $"ALTER TABLE {Quote(stock)}.{table} SET SCHEMA {target};\n");
+
+            var renamed = $"{(target is null ? Quote(stock) : target)}.{table}";
+            foreach (var (column, stockColumn) in mapped)
+                if (stockColumns.Contains(stockColumn))
+                    script.Append(CultureInfo.InvariantCulture,
+                        $"ALTER TABLE {renamed} RENAME COLUMN {Quote(stockColumn)} TO {column};\n");
+        }
+
+        await context.ExecuteSqlAsync(script.ToString(), cancellationToken).ConfigureAwait(false);
+        await RenameConstraintsAndIndexesAsync(context, target ?? stock, cancellationToken).ConfigureAwait(false);
+    }
+
+    // The names EF Core gave the constraints and indexes from the old table and column names. The stores tell a taken name
+    // by the name of its index, and CREATE INDEX IF NOT EXISTS would build a second one beside an index of the old name.
+    private async Task RenameConstraintsAndIndexesAsync(
+        MigrationStepContext context, string schema, CancellationToken cancellationToken) {
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
+            ["UserNameIndex"] = tables.UserNameIndex,
+            ["EmailIndex"] = $"ix_{tables.Prefix}users_normalized_email",
+            ["RoleNameIndex"] = tables.RoleNameIndex
+        };
+        foreach (var (name, stockName, _) in Model) names["PK_" + stockName] = $"PK_{tables.Prefix}{name}";
+        AddReference("AspNetUserClaims", "user_claims", "AspNetUsers", "users", "UserId", "user_id");
+        AddReference("AspNetUserLogins", "user_logins", "AspNetUsers", "users", "UserId", "user_id");
+        AddReference("AspNetUserTokens", "user_tokens", "AspNetUsers", "users", "UserId", "user_id");
+        AddReference("AspNetUserPasskeys", "user_passkeys", "AspNetUsers", "users", "UserId", "user_id");
+        AddReference("AspNetUserRoles", "user_roles", "AspNetUsers", "users", "UserId", "user_id");
+        AddReference("AspNetUserRoles", "user_roles", "AspNetRoles", "roles", "RoleId", "role_id");
+        AddReference("AspNetRoleClaims", "role_claims", "AspNetRoles", "roles", "RoleId", "role_id");
+
+        var existing = await QueryAsync(context,
+            """
+            SELECT t.relname::text, c.conname::text, 'constraint'
+            FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
+            WHERE n.nspname = @schema AND c.contype IN ('p', 'f')
+            UNION ALL
+            SELECT t.relname::text, i.relname::text, 'index'
+            FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class t ON t.oid = x.indrelid
+                JOIN pg_namespace n ON n.oid = t.relnamespace
+            WHERE n.nspname = @schema AND NOT x.indisprimary
+            """, cancellationToken, ("schema", schema)).ConfigureAwait(false);
+        var ours = Model.Select(table => tables.Prefix + table.Name).ToHashSet(StringComparer.Ordinal);
+        var script = new StringBuilder();
+        foreach (var row in existing) {
+            if (!ours.Contains(row[0]) || !names.TryGetValue(row[1], out var name) || name == row[1]) continue;
+
+            script.Append(row[2] == "index"
+                ? $"ALTER INDEX {Quote(schema)}.{Quote(row[1])} RENAME TO {Quote(name)};\n"
+                : $"ALTER TABLE {Quote(schema)}.{row[0]} RENAME CONSTRAINT {Quote(row[1])} TO {Quote(name)};\n");
+        }
+
+        if (script.Length > 0) await context.ExecuteSqlAsync(script.ToString(), cancellationToken).ConfigureAwait(false);
+
+        void AddReference(string stockTable, string table, string stockTo, string to, string stockColumn, string column) {
+            names[$"FK_{stockTable}_{stockTo}_{stockColumn}"] = $"FK_{tables.Prefix}{table}_{tables.Prefix}{to}_{column}";
+            names[$"IX_{stockTable}_{stockColumn}"] = $"IX_{tables.Prefix}{table}_{column}";
+        }
+    }
+
+    // A table that was there already may be another one of the same name, or have keys of another type: say so now, and
+    // not at the first sign-in.
+    private async Task VerifyAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        var names = Model.Select(table => tables.Prefix + table.Name).ToArray();
+        var present = await QueryAsync(context,
+            """
+            SELECT c.relname::text, a.attname::text, format_type(a.atttypid, NULL)
+            FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+            WHERE c.oid = ANY (ARRAY(SELECT to_regclass(name)::oid FROM unnest(@tables) AS name))
+            """, cancellationToken, ("tables", names.Select(tables.Qualified).ToArray())).ConfigureAwait(false);
+        var types = present.ToDictionary(static row => (row[0], row[1]), static row => row[2]);
+
+        var missing = Model
+            .SelectMany(table => table.Columns.Select(column => (Table: tables.Prefix + table.Name, Column: column.Name)))
+            .Where(column => !types.ContainsKey(column))
+            .Select(static column => $"{column.Table}.{column.Column}")
+            .ToArray();
+        if (missing.Length > 0)
+            throw new InvalidOperationException(
+                $"The database had a table with the name of an Identity table, without the columns the Identity stores need: {string.Join(", ", missing)}. "
+                + $"Set {nameof(PostgreSqlIdentityOptions)}.{nameof(PostgreSqlIdentityOptions.Schema)} or "
+                + $"{nameof(PostgreSqlIdentityOptions.TablePrefix)} to keep the Identity tables apart from it.");
+
+        foreach (var table in (string[])["users", "roles"]) {
+            var type = types[(tables.Prefix + table, "id")];
+            var fits = tables.Key switch {
+                IdentityKeyKind.Guid => type == "uuid",
+                IdentityKeyKind.Int32 => type == "integer",
+                IdentityKeyKind.Int64 => type == "bigint",
+                _ => type is "text" or "character varying"
+            };
+            if (!fits)
+                throw new InvalidOperationException(
+                    $"{tables.Qualified(tables.Prefix + table)}.id is {type}, but the Identity stores were registered with keys of another "
+                    + "type. Register them with the key type the table has.");
+        }
+    }
+
+    private static async Task<List<string[]>> QueryAsync(
+        MigrationStepContext context,
+        string sql,
+        CancellationToken cancellationToken,
+        params (string Name, object Value)[] parameters) {
+        var command = context.Connection.CreateCommand();
+        await using (command.ConfigureAwait(false)) {
+            command.CommandText = sql;
+            command.Transaction = context.Transaction;
+            foreach (var (name, value) in parameters) {
+                var parameter = command.CreateParameter();
+                parameter.ParameterName = name;
+                parameter.Value = value;
+                command.Parameters.Add(parameter);
+            }
+
+            var rows = new List<string[]>();
+            var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            await using (reader.ConfigureAwait(false)) {
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) {
+                    var row = new string[reader.FieldCount];
+                    for (var i = 0; i < row.Length; i++) row[i] = reader.GetString(i);
+                    rows.Add(row);
+                }
+            }
+
+            return rows;
+        }
+    }
+
+    private static string Quote(string identifier) {
+        return "\"" + identifier.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+    }
+}

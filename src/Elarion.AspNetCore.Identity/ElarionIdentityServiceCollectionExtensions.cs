@@ -1,7 +1,4 @@
-using System.Security.Claims;
 using Elarion.AspNetCore.Identity;
-using Elarion.Authorization;
-using Elarion.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -10,9 +7,9 @@ using Microsoft.EntityFrameworkCore;
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
-/// Wires ASP.NET Core Identity for an Elarion host: <c>AddIdentity</c> + EF stores against the application's
-/// plain <c>DbContext</c>, the Identity-flavored <c>ICurrentUser</c> claim mapping, and the transport-neutral
-/// authorization runtime. Cookie/authentication policy stays the host's responsibility.
+/// Wires ASP.NET Core Identity for an Elarion host with its accounts in EF Core: what
+/// <see cref="ElarionAspNetIdentityServiceCollectionExtensions.AddElarionIdentity{TUser, TRole}"/> registers, and the EF
+/// Core stores against the application's plain <c>DbContext</c>.
 /// </summary>
 public static class ElarionIdentityServiceCollectionExtensions {
     /// <summary>
@@ -28,31 +25,8 @@ public static class ElarionIdentityServiceCollectionExtensions {
         where TUser : class
         where TRole : class
         where TDbContext : DbContext {
-        ArgumentNullException.ThrowIfNull(services);
-
-        var options = new ElarionIdentityOptions();
-        configure?.Invoke(options);
-
-        var identityBuilder = services
-            .AddIdentity<TUser, TRole>(identityOptions => configureIdentity?.Invoke(identityOptions))
+        return services
+            .AddElarionIdentity<TUser, TRole>(configureIdentity, configure)
             .AddEntityFrameworkStores<TDbContext>();
-        if (options.AddDefaultTokenProviders) identityBuilder.AddDefaultTokenProviders();
-
-        // Identity issues the standard ClaimTypes; map the current-user snapshot to them (overridable).
-        services.AddElarionClaimsCurrentUser(currentUser => {
-            currentUser.UserIdClaimType = ClaimTypes.NameIdentifier;
-            currentUser.EmailClaimType = ClaimTypes.Email;
-            currentUser.RoleClaimType = ClaimTypes.Role;
-            options.ConfigureCurrentUser?.Invoke(currentUser);
-        });
-
-        // The transport-neutral ClaimsAuthorizer enforces [Require*] against ICurrentUser.
-        services.AddElarionAuthorization(authorization => {
-            authorization.PermissionClaimType = options.Authorization.PermissionClaimType;
-            authorization.ForbiddenMessageFormat = options.Authorization.ForbiddenMessageFormat;
-            authorization.UnauthorizedMessage = options.Authorization.UnauthorizedMessage;
-        });
-
-        return identityBuilder;
     }
 }

@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Elarion;
 using Elarion.AotHost;
+using Elarion.AotHost.Members;
 using Elarion.AotHost.Notes;
 using Elarion.AppPasswords;
 using Elarion.AppPasswords.AspNetCore;
@@ -30,6 +31,7 @@ builder.AddElarion(elarion => elarion
         .Grant("device:greenhouse.valve", ElarionPermissions.Accounts.WhoAmI, ElarionPermissions.Accounts.ReportDevice, ElarionPermissions.Accounts.AskDevice)));
 
 builder.Services.AddElarionPostgreSqlAppPasswords(builder.Configuration.GetSection(AppPasswordOptions.SectionName));
+MembersModule.AddMembers(builder.Services);
 builder.Services.AddElarionPostgreSqlDevices();
 builder.Services.AddElarionDeviceUpdates(options =>
     options.PublicKeys.Add(builder.Configuration["DeviceUpdates:PublicKey"] ?? throw new InvalidOperationException("Set DeviceUpdates:PublicKey.")));
