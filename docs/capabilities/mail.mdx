@@ -232,6 +232,9 @@ Subject, text and HTML are a [protected column](/docs/capabilities/protected-col
 as soon as a service took it or it ended. The host needs a column protector (`Elarion.DataProtection`); without one the
 enqueue is refused with `mail.no_protection`. A confidential mail has no files and no unsubscribe URL.
 
+[ASP.NET Core Identity](/docs/capabilities/identity#the-mails-of-identity) needs none of this: `AddElarionIdentity` sends its links and
+codes this way.
+
 The other mails are stored as they are, with their recipient, for `KeepDays` (30). Their files go as soon as the mail
 arrived or cannot be sent again.
 

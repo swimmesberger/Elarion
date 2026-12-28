@@ -498,6 +498,15 @@ call 200 POST /rpc/mail.list "${person[@]}" "${as_json[@]}" --data '{"filter":{"
 equal "the mail as an operator sees it" "[\"$mail\",\"grace@example.com\",true,null]" \
   "$(jq -c '.items[0] | [.id, .recipient, .confidential, .subject]' "$work/body")"
 
+# A mail of ASP.NET Core Identity goes the same way.
+call 204 POST /members/forgot-password "${person[@]}" "${as_json[@]}" --data '{"name":"grace","email":"grace.h@example.com"}'
+for _ in $(seq 1 150); do
+  [[ $(jq -r .mail.to "$work/taken-mail") == grace.h@example.com ]] && break
+  sleep 0.2
+done
+equal "the mail of Identity at the relay" '["grace.h@example.com","Reset your password",true]' \
+  "$(jq -c '[.mail.to, .mail.subject, (.mail.html | startswith("<a href=\"https://aot.test/reset?code="))]' "$work/taken-mail")"
+
 # A generic contract type: the generated metadata sets the init-only members of a page and writes them again.
 page='{"items":[{"id":"0199a1c4-0000-7000-8000-000000000001","name":"North"}],"page":2,"size":1,"total":3,"hasNext":true,"hasPrevious":true}'
 call 200 POST /pages/echo "${person[@]}" "${as_json[@]}" --data "{\"page\":$page}"
