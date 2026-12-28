@@ -8,6 +8,8 @@ status: stable
 
 - Status: Accepted
 - Date: 2026-07-11
+- Amended by: [ADR-0310](0310-a-role-lease-elects-a-holder-and-routes-nothing.md) (the lease has no address of its holder, and
+  the actor home is no longer a view of it)
 - Related: [ADR-0048](0048-single-homed-actors.md) (the actor home, now the first consumer of this
   primitive), [ADR-0025](0025-distributed-scheduler-coordination.md) (coordination on the one
   Postgres; scale positioning), [ADR-0034](0034-abstractions-holds-contracts-not-implementations.md)

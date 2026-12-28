@@ -46,11 +46,11 @@
 * [ADR-0043](0043-client-events.md) - Client events — after-commit facts projected to the browser over SSE
 * [ADR-0044](0044-streaming-requests-and-responses.md) - Request-driven server-streaming handlers
 * [ADR-0045](0045-handler-action-audit-trail.md) - Handler-action audit trail (`[Auditable]` + `IAuditScope` + transactional EF sink)
-* [ADR-0046](0046-actor-event-consumers.md) - Actor event consumers (`[ConsumeEvent]` on `[Actor]` methods → generated relay)
-* [ADR-0047](0047-actor-state-snapshotting.md) - Actor state snapshotting (`IActorState<TState>` + `IActorSnapshotStore`, PostgreSQL default)
-* [ADR-0048](0048-single-homed-actors.md) - Single-homed actors — a PostgreSQL home lease, not a cluster
+* [ADR-0046](0046-actor-event-consumers.md) - Actor event consumers (`[ConsumeEvent]` on `[Actor]` methods → generated relay) (superseded by ADR-0309)
+* [ADR-0047](0047-actor-state-snapshotting.md) - Actor state snapshotting (`IActorState<TState>` + `IActorSnapshotStore`, PostgreSQL default) (superseded by ADR-0309)
+* [ADR-0048](0048-single-homed-actors.md) - Single-homed actors — a PostgreSQL home lease, not a cluster (superseded by ADR-0309)
 * [ADR-0049](0049-role-leases.md) - Role leases — the leader-election primitive, extracted from the actor home
-* [ADR-0050](0050-role-holder-proxy.md) - The role-holder proxy — an in-app ingress rule, not a cluster
+* [ADR-0050](0050-role-holder-proxy.md) - The role-holder proxy — an in-app ingress rule, not a cluster (superseded by ADR-0310)
 * [ADR-0051](0051-postgresql-bulk-insert.md) - Bulk insert as an EF-shaped seam with a PostgreSQL binary COPY provider (superseded by ADR-0249)
 * [ADR-0052](0052-ordered-streams.md) - Ordered streams — a sequencer-owned hub, actor stream methods, and a resumable SSE leg
 * [ADR-0053](0053-bidirectional-client-connections.md) - Bidirectional client connections — a transport-neutral connection seam; adapters adopted whole
@@ -61,8 +61,8 @@
 * [ADR-0058](0058-aot-sql-row-mapping.md) - AOT-native SQL row mapping — explicit generated mappers, not call-site interception
 * [ADR-0059](0059-merged-handler-observability-decorator.md) - Merge the always-on tracing + context-enrichment decorators into one observability decorator
 * [ADR-0060](0060-database-neutral-migration-core.md) - A database-neutral migration core, and a SQLite provider
-* [ADR-0061](0061-virtual-sharded-actors.md) - Virtual-sharded actors — fixed role partitions without a cluster
-* [ADR-0062](0062-role-affine-routing-and-outbox-delivery.md) - Role-affine routing and target-group outbox delivery
+* [ADR-0061](0061-virtual-sharded-actors.md) - Virtual-sharded actors — fixed role partitions without a cluster (superseded by ADR-0309)
+* [ADR-0062](0062-role-affine-routing-and-outbox-delivery.md) - Role-affine routing and target-group outbox delivery (superseded by ADR-0310)
 * [ADR-0063](0063-grpc-unary-transport.md) - gRPC ships as typed unary and server-streaming transport adapters
 * [ADR-0064](0064-acknowledgment-gated-outbound-delivery.md) - Acknowledgment-gated outbound delivery is a codec-tier helper, adopted on second demand (proposed)
 * [ADR-0065](0065-self-typed-request-markers-and-bound-connection-invoker.md) - Self-typed request markers enable inferred dispatch; ConnectionHandlerInvoker binds per connection
@@ -283,3 +283,5 @@
 * [ADR-0292](0292-a-sql-resource-rule-is-also-read-for-a-principal.md) - A SQL resource rule is also read for a principal: a `[ResourceFilter<T>]` over a `[SqlRecord]` gives `AllowsPrincipal`, a predicate over a row and a candidate's id that a statement splices to list who may access the row, over `ISqlPrincipalDirectory`; a filter with a tenant claim or members in `Allow` or `Require` has no such method
 * [ADR-0293](0293-client-commands-are-a-block-and-devices-keep-what-speaks-of-a-device.md) - Client commands are a block, and devices keep what speaks of a device: the record of a command, its order, expiries and end move into `Elarion.ClientCommands` for any principal in a tenant; devices use it and keep their checks, link, event, queue and page; the block delivers nothing by itself
 * [ADR-0294](0294-the-innermost-tenant-scope-wins.md) - The innermost tenant scope wins: `Scope(id)` inside `SystemScope()` is work of that one tenant until it is left, for reads, writes, events, messages and cached results; a handle ends its own scope only, whatever the order
+* [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) - An actor is live memory of one process: placement, shards, snapshots and the consumption of events and journals go, with a table of what replaces each use; live values reach every node because each reads the source, or through client events and a batched journal when one reader is allowed; a stream's position names its hub; supersedes ADR-0046, ADR-0047, ADR-0048 and ADR-0061
+* [ADR-0310](0310-a-role-lease-elects-a-holder-and-routes-nothing.md) - A role lease elects a holder and routes nothing: the proxies, the addresses of nodes, the partitions and the roles of deliveries go with the actor home, a job and a message keep their role, and the ingress finds the holder by asking an endpoint; supersedes ADR-0050 and ADR-0062

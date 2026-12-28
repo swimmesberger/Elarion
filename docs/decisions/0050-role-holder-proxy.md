@@ -2,11 +2,16 @@
 type: Architecture Decision Record
 title: "ADR-0050: The role-holder proxy — an in-app ingress rule, not a cluster"
 description: "The role-holder proxy — an in-app ingress rule, not a cluster."
-status: stable
+status: deprecated
+superseded_by: 0310
 ---
 # ADR-0050: The role-holder proxy — an in-app ingress rule, not a cluster
 
-- Status: Accepted
+> Superseded: the proxy and the address of the holder go with the actor home. A request that only the holder can answer
+> is a rule of the ingress, which asks each node ([ADR-0310](0310-a-role-lease-elects-a-holder-and-routes-nothing.md),
+> point 5). The packages behave as decided here until [spec 0157](../../specs/0157-actors-in-one-process.md) is built.
+
+- Status: Superseded by [ADR-0310](0310-a-role-lease-elects-a-holder-and-routes-nothing.md) on 2026-12-28
 - Date: 2026-07-11
 - Related: [ADR-0049](0049-role-leases.md) (the role lease whose row carries the holder's address),
   [ADR-0048](0048-single-homed-actors.md) (single-homed actors — whose endpoints this makes reachable
