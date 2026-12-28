@@ -296,8 +296,8 @@ a job subscribes to it and reads again, or applies the change, without a reload.
   a job go on. An event that cannot be sent is logged at Debug and dropped.
 - **Not sent:** an enqueue that changed nothing (a job of the same key kept, replaced or merged), a cancel request on a
   running job until the job ends, and the purge of old jobs.
-- A host that maps no client-event endpoint and adds no broadcaster across nodes keeps the events in the process,
-  where nobody receives them; its jobs run as before.
+- A host that is one node and maps no client-event endpoint keeps the events in the process, where nobody receives
+  them; its jobs run as before.
 
 ## The page
 

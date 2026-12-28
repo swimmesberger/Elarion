@@ -756,8 +756,18 @@ _Avoid_: idempotency key (which belongs to a command), deduplication id
 **Hint**:
 A short text without a guarantee by which a node tells every node of the host, itself included, that something changed (`INodeHints`, ADR-0300).
 It is sent after the commit when a poll would find the change anyway, and with the commit when nothing else would (`ICommitHints`). It says where to
-look and carries no data, and a node knows when it may have missed one. It leaves the process only on a host with several nodes, there as a `NOTIFY` of PostgreSQL.
+look and not what is there (only a client event travels whole), and a node knows when it may have missed one. It leaves the process only on a host with several nodes, there as a `NOTIFY` of PostgreSQL.
 _Avoid_: signal (a workflow's), notification, event, message
+
+**Eviction**:
+Taking the cached results of a tag out of the memory of every node, by a hint that goes with the commit of the command that made them old. A
+rollback evicts nothing (`[CacheInvalidate]`, ADR-0301).
+_Avoid_: purge, flush, cache clear
+
+**Current answer**:
+An answer that contains every change committed before the question, on whatever node. A request asks for it with `Cache-Control: no-cache`; work that
+is no request always gets it. It still comes from the cache when nothing changed (`ICacheFreshness`, ADR-0301).
+_Avoid_: fresh read, cache bypass, strong consistency
 
 **Durable object**:
 A class with a key per instance, typed methods, a small state and one alarm. Each call is a **turn**; one that may change
