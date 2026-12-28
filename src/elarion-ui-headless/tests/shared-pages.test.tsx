@@ -168,6 +168,7 @@ describe("the application's search", () => {
 
     expect(search.mock.calls.map(([text]) => text)).toEqual(["abc"])
     expect(contexts[0].transport.rpcUrl).toBe("/rpc")
+    expect(contexts[0].labels.t("elarion.nav.operations")).toBe("Operations")
     expect([contexts[0].can("jobs.get"), contexts[0].can("jobs.list")]).toEqual([true, false])
     expect(result.current.groups).toHaveLength(1)
     expect(searchTarget(result.current.groups[0].hits[0])).toEqual({to: "~/$id", module: "Jobs", params: {id: "abc"}})

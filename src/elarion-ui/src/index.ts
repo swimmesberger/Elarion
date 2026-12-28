@@ -148,6 +148,7 @@ export {
   type ListComboboxProps,
   type StaticComboboxProps,
 } from "./bound/picker-fields.js"
+export {ValueFormField, type ValueFormFieldProps} from "./bound/value-form-field.js"
 export {
   ConfirmDialog,
   DecisionDialog,

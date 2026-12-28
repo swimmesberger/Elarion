@@ -42,7 +42,7 @@ const NOTHING: ShellSearch = {groups: [], isSearching: false}
  */
 export function useShellSearch(text: string, options: UseShellSearchOptions = {}): ShellSearch {
   const providers = useOptionalContributions(shellSearchProviders)
-  const {transport, capabilities} = useShell()
+  const {transport, capabilities, labels} = useShell()
   const [state, setState] = useState<ShellSearch>(NOTHING)
   const delay = options.delayMs ?? 250
   const query = text.trim()
@@ -71,7 +71,7 @@ export function useShellSearch(text: string, options: UseShellSearchOptions = {}
       }
       for (const provider of providers) {
         const {id, label} = provider
-        const context = {signal: abort.signal, transport, can: (permission: string) => capabilities.hasPermission(permission)}
+        const context = {signal: abort.signal, transport, labels, can: (permission: string) => capabilities.hasPermission(permission)}
         // In a promise, so that a provider that throws is one that failed.
         Promise.resolve()
           .then(() => provider.search(query, context))
@@ -82,7 +82,7 @@ export function useShellSearch(text: string, options: UseShellSearchOptions = {}
       clearTimeout(timer)
       abort.abort()
     }
-  }, [query, delay, providers, transport, capabilities])
+  }, [query, delay, providers, transport, capabilities, labels])
 
   return query === "" ? NOTHING : state
 }

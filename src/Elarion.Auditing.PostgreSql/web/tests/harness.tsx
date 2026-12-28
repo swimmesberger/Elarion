@@ -117,5 +117,5 @@ export function open(path: string, options: AppOptions) {
       <ContributionProvider registry={registry}><ShellProvider value={shell}><RouterProvider router={router as never}/></ShellProvider></ContributionProvider>
     </QueryClientProvider>
   )
-  return {...view, router, registry, search: () => router.state.location.search as Record<string, unknown>}
+  return {...view, router, registry, shell, search: () => router.state.location.search as Record<string, unknown>}
 }

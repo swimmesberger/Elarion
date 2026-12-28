@@ -234,8 +234,8 @@ groups.map((group) => (
 ))
 ```
 
-A provider is a function of the text and a `context` with the `signal`, the shell's `transport` for the module's client, and
-`can(permission)`. Its hits name the module and a path relative to its routes, as `ShellLink` does:
+A provider is a function of the text and a `context` with the `signal`, the shell's `transport` for the module's client, its
+`labels` for the words of a hit, and `can(permission)`. Its hits name the module and a path relative to its routes, as `ShellLink` does:
 
 ```ts title="Modules/Invoicing/web/src/search.ts"
 import { isId, unlessMissing } from "@swimmesberger/elarion-ui-headless"
@@ -365,6 +365,31 @@ description and the error; spread them on an `Input`, a `SelectTrigger`, a `Segm
 
 A screen reader hears the error when it appears, and the description stays beside it. `required` marks the field; the
 page checks it.
+
+### A value described by the server
+
+Some forms are not known when the page is written: a setting of any module, a signal of any workflow. The server then sends a
+[value field](/docs/concepts/settings#describing-settings-for-an-admin-ui) with the kind of the value, its limits, its choices and a
+record's members. `ValueFormField` renders the control for it, and `valueFieldSchema` is the schema the form checks against:
+
+```tsx
+const form = useCommandForm(command, {
+  schema: valueFieldSchema("value", field),           // in place of the request schema's own `value`, which takes any JSON
+  initialValues: { value: setting.value },
+  toParams: (values) => ({ key: setting.key, version: setting.version, value: valueToSend(field, values.value) }),
+})
+
+<CommandForm form={form}>
+  <ValueFormField field={field} name="value" label="New value" labelPrefix="settings.mail:smtp" />
+</CommandForm>
+```
+
+A record gets one control per member, and a structure deeper than that a JSON text. `labelPrefix` is where the application's
+words are looked up: `<prefix>.<member>.label`, `<prefix>.<member>.description` and `<prefix>.choice.<name>`; without one the field
+shows the declared names. `secret` renders a [secret](#secrets). `formatValue` and `valueLimits` write a value and its limits as
+text. The texts have the keys `elarion.value.*`.
+
+`useCommandForm` takes `schema` and `toParams` for any form that holds other values than the request.
 
 ### Pickers
 

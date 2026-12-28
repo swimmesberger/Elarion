@@ -12,7 +12,8 @@ its own design system can render it too.
     and `decisionQuestion`, as far as the generator emitted them.
   - List state (offset, keyset or no paging; sort keys; presets; filters; page sizes within the declared
     limits), command state (pending, decisions, previews, field errors), form state (values, touched,
-    client validation against the request schema, required marks from nullability), error
+    client validation against the request schema, required marks from nullability), the schema, limits and text of
+    a value the server describes (`valueFieldSchema`, `valueLimits`, `formatValue`), error
     classification by the error's kind (its HTTP status when the kind is unknown), labels and formatting.
 - **React** (`/react`): `useList`, `useCommand`, `useCommandForm`, `useCanCall`, and the shell contract:
   `ShellProvider`, `useShell()`, `createShell`, the navigation, capabilities, notifications, confirmation,

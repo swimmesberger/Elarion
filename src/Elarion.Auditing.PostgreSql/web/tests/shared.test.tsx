@@ -7,11 +7,11 @@ import {fakeServer, item, open, page, READ, STATUS, TRACE} from "./harness.js"
 const LIST = "auditTrail.list"
 
 function search(text: string, server: ReturnType<typeof fakeServer>, permissions: readonly string[] = READ) {
-  const {registry, unmount} = open("/", {fetch: server.fetch, permissions})
+  const {registry, shell, unmount} = open("/", {fetch: server.fetch, permissions})
   const provider = registry.get(shellSearchProviders)[0]!
   unmount()
   return provider.search(text, {
-    signal: new AbortController().signal, transport: {rpcUrl: "https://api.test/rpc", fetch: server.fetch},
+    signal: new AbortController().signal, transport: {rpcUrl: "https://api.test/rpc", fetch: server.fetch}, labels: shell.labels,
     can: (permission) => permissions.includes(permission),
   })
 }

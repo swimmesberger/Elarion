@@ -18,6 +18,12 @@ minor releases may include breaking changes.
   `ElarionPermissionSets.Settings.Read` or `Operate`. Operations of your own that only list or store settings can go. `SettingSource` is
   written by its name in JSON; a contract of your own that holds one had its number. See
   [Operating settings](https://elarion.wimmesberger.dev/docs/capabilities/operating-settings).
+- **A form for a value the server describes** (`@swimmesberger/elarion-ui-headless`, `@swimmesberger/elarion-ui`, spec 0163).
+  `ValueFormField` renders the control for an `Elarion.Fields.ValueField`: a number with its limits, a choice, a date, a length of time,
+  the members of a record, or JSON. `valueFieldSchema` checks the value before it is sent, and `valueToSend`, `valueLimits` and
+  `formatValue` serve a page of your own. `useCommandForm` takes a `schema` and `toParams`, for a form that holds other values than its
+  request. `parseTimeSpan` reads the text of a `TimeSpan`, and the context of a search provider has the shell's `labels`. See
+  [A value described by the server](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages#a-value-described-by-the-server).
 - **A setting states its limits, and describes itself for a form** (`Elarion.Abstractions`, `Elarion`, `Elarion.Settings`, spec 0163).
   `[Range(0, 20)]` and the other validation attributes on a `[Setting]` property, and on the members of a record value, are checked by every
   write (see Changed). `SettingDescription` has a `Field` (`Elarion.Fields.ValueField`: the kind of the value, its limits, its choices and

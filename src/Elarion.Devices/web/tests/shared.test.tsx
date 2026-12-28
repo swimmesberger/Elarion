@@ -4,6 +4,7 @@ import {describe, expect, it} from "vitest"
 import {screen} from "@testing-library/react"
 import {contribute, createContributionRegistry} from "@swimmesberger/elarion-contributions"
 import {ContributionProvider} from "@swimmesberger/elarion-contributions/react"
+import {createLabels} from "@swimmesberger/elarion-ui-headless"
 import {operationsSection, shellNavigation, shellRecordPages, shellRelatedLinks, shellSearchProviders} from "@swimmesberger/elarion-ui-headless/react"
 import {manifest} from "../src/index.js"
 import {DevicePage} from "../src/DevicePage.js"
@@ -23,6 +24,7 @@ function search(text: string, fetch: typeof globalThis.fetch, permissions: reado
   return provider.search(text, {
     signal: new AbortController().signal,
     transport: {rpcUrl: "/rpc", fetch},
+    labels: createLabels(),
     can: (permission) => permissions.includes(permission),
   })
 }

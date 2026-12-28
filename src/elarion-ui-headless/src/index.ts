@@ -65,6 +65,18 @@ export {
   type StandardResult,
   type StandardSchemaLike,
 } from "./schema.js"
+export {
+  formatValue,
+  valueFieldSchema,
+  valueLimits,
+  valueToSend,
+  type LabelledSchema,
+  type ValueChoice,
+  type ValueField,
+  type ValueFieldKind,
+  type ValueFieldMember,
+  type ValueShape,
+} from "./value-field.js"
 export {isId, isTraceId} from "./ids.js"
 export {httpBaseUrl, type TransportUrls} from "./transport.js"
 export {createLabels, defaultLabels, errorLabelKeys, type LabelOptions, type LabelParams, type Labels} from "./labels.js"
@@ -77,6 +89,8 @@ export {
   formatDuration,
   fromTimeSpan,
   parseDuration,
+  parseTimeSpan,
+  timeSpanSeconds,
   toTimeSpan,
   type DurationKind,
   type DurationParseOptions,

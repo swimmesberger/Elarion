@@ -318,6 +318,8 @@ export interface SearchContext {
   readonly signal: AbortSignal
   /** Where the module's generated client sends its calls: `createJobsClient(context.transport)`. */
   readonly transport: ShellTransport
+  /** The shell's labels, for a provider that finds a record by its name in the person's language. */
+  readonly labels: Labels
   /** Whether the person holds a permission, for a provider that asks several operations. */
   can(permission: string): boolean
 }
