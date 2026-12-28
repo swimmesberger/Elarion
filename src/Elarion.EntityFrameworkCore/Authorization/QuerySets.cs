@@ -1,7 +1,8 @@
 using System.Collections;
 using System.Linq.Expressions;
+using Elarion.Abstractions.Authorization;
 
-namespace Elarion.Abstractions.Authorization;
+namespace Elarion.EntityFrameworkCore.Authorization;
 
 /// <summary>
 /// Names a set of the store a query runs against, without holding the store (ADR-0131): a placeholder a rule can be

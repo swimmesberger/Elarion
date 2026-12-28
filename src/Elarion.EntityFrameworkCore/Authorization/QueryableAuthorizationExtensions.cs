@@ -1,7 +1,8 @@
 using System.Linq.Expressions;
+using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 
-namespace Elarion.Abstractions.Authorization;
+namespace Elarion.EntityFrameworkCore.Authorization;
 
 /// <summary>
 /// Composes a data-level authorization predicate into an <see cref="IQueryable{T}"/> so the database filters

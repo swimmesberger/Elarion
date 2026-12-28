@@ -374,6 +374,23 @@ class RepositoryCheck(unittest.TestCase):
                    PROJECT.format(reference='<PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite"/>'))
         self.assertEqual(check(self.root), [])
 
+    def test_spec_0152_fr_015_linq_outside_the_adapter_is_reported(self):
+        for line in ("using System.Linq.Expressions;", "public interface IRows<T> { IQueryable<T> Rows { get; } }",
+                     "public delegate void Filter<T>(Expression<Func<T, bool>> rule);",
+                     "sealed class V : System.Linq.Expressions.ExpressionVisitor { }"):
+            with self.subTest(line):
+                self.write("src/Elarion/Rows.cs", f"namespace Elarion;\n\n{line}\n")
+                self.assertFinding("src/Elarion/Rows.cs", "line 3", "ADR-0303", "an extension needs a decision record")
+
+    def test_spec_0152_fr_015_linq_in_the_adapter_a_generator_a_comment_or_the_tests_passes(self):
+        code = "public interface IRows<T> { IQueryable<T> Rows { get; } }\n"
+        self.write("src/Elarion.EntityFrameworkCore/Rows.cs", code)
+        self.write("src/Elarion.Sql.Generators/Rows.cs", code)
+        self.write("tests/Elarion.Tests/Rows.cs", code)
+        self.write("src/Elarion/Rows.cs", "/// <summary>Not an IQueryable.</summary>\n"
+                                          "class Rows { const string Name = \"System.Linq.Expressions\"; Regex Expression; }\n")
+        self.assertEqual(check(self.root), [])
+
     def test_the_check_reports_every_finding_of_a_run(self):
         self.write("CLAUDE.md", "content\n")
         self.edit("docs/guide.md", "type: Guide\n", "")

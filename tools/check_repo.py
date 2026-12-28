@@ -31,7 +31,8 @@ Run from anywhere: python3 tools/check_repo.py [ROOT]
      literals blanked, so prose that names AsyncLocal is not ambient state.
  12. EF Core stays an adapter with a closed list of features (ADR-0303): no project under src/ or samples/ references a
      package or a project whose name contains EntityFrameworkCore, other than the projects EF_CORE lists with a reason,
-     and every entry of that list names a project that has such a reference.
+     and every entry of that list names a project that has such a reference. No other C# file under src/ uses
+     IQueryable, Expression<…> or System.Linq.Expressions, source generators aside; comments and strings do not count.
 
 Dependency, build-output, worktree, scratch and raw folders (SKIP below) are never entered.
 
@@ -73,6 +74,8 @@ EF_CORE = {
     "Elarion.EntityFrameworkCore.BulkOperations": "the bulk verbs, which need nothing of Elarion",
 }
 EF_REFERENCE = re.compile(r"<(?:Package|Project)Reference\b[^>]*?\bInclude\s*=\s*\"([^\"]*EntityFrameworkCore[^\"]*)\"", re.I)
+# LINQ over a data source, which only the adapter offers. Generators may name it: they read what applications write.
+LINQ = re.compile(r"\bIQueryable\b|\bExpression\s*<|\bSystem\s*\.\s*Linq\s*\.\s*Expressions\b")
 EF_RECORD = "EF Core is an adapter with a closed list of features (ADR-0303), and an extension needs a decision record"
 
 
@@ -441,6 +444,19 @@ class Checker:
         for name in sorted(EF_CORE.keys() - found):
             self.fail(self.root / "tools" / "check_repo.py", f"EF_CORE lists {name}, which no longer references EF Core or its "
                                                              "adapter; delete the entry, the list only gets shorter (ADR-0303)")
+        for source in walk(self.root / "src", "*.cs"):
+            project = source.relative_to(self.root / "src").parts[0]
+            if project in EF_CORE or ".Generators" in project:
+                continue
+            text = source.read_text(encoding="utf-8")
+            if not LINQ.search(text):
+                continue
+            for number, line in enumerate(code_only(text).splitlines(), start=1):
+                if used := LINQ.search(line):
+                    self.fail(source, f"line {number} uses {re.sub(r'[ <]', '', used[0])}: a query over LINQ belongs to "
+                                      f"the adapter (Elarion.EntityFrameworkCore). {EF_RECORD}; work on the SQL session "
+                                      "(Elarion.Sql) instead")
+                    break
 
     def inside(self, path: Path) -> bool:
         return path.resolve().is_relative_to(self.root.resolve())

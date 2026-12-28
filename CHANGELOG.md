@@ -938,7 +938,7 @@ minor releases may include breaking changes.
   MCP and connections do not carry them. Regenerate the schema and the client to get the file; a schema without
   such endpoints does not change. An export in code passes `HttpEndpoints = HttpEndpointContracts.Read(app)`. Two such
   operations with one client name are reported as `ELHTTP009`.
-- **`ELAUTH011`: a rule that cannot be inverted is reported at build time** (`Elarion.Abstractions`, spec 0061). A rule
+- **`ELAUTH011`: a rule that cannot be inverted is reported at build time** (`Elarion.EntityFrameworkCore`, spec 0061). A rule
   passed to `WhereAuthorizedFor` or `WhereAuthorizedForAll` that contains `QueryAuthorizers.From`,
   `QueryAuthorizers.When` or an authorizer type without `IPrincipalQueryAuthorizer<T>` is a warning on the call,
   naming the part, wherever in the application's source the rule is composed; before, the call only threw
@@ -2026,6 +2026,19 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **Everything over `IQueryable` or an expression is in `Elarion.EntityFrameworkCore`** (`Elarion.Abstractions`, `Elarion`, `Elarion.Paging`,
+  spec 0152, ADR-0303) **[BREAKING]**. Reference that package in the project that writes the queries and change the `using` lines; no
+  member changed:
+
+  | Types | Before | Now, all in `Elarion.EntityFrameworkCore` |
+  | --- | --- | --- |
+  | `IQueryAuthorizer<T>`, `IPrincipalQueryAuthorizer<T>`, `QueryAuthorizers`, `WhereAuthorized` and its variants, `QuerySets`, `IPrincipalDirectory<TKey>`, `PrincipalRole<TKey>`, `PrincipalClaim<TKey>` | `Elarion.Abstractions.Authorization` | `using Elarion.EntityFrameworkCore.Authorization;` |
+  | `Rule`, `Expr`, `Expand()` | `Elarion.Expressions` in `Elarion` | `using Elarion.EntityFrameworkCore.Expressions;` |
+  | `ITenantScoped<TTenantId>` | `Elarion.Abstractions.MultiTenancy` | `using Elarion.EntityFrameworkCore.MultiTenancy;` |
+  | `SortMap<T>`, `SortKeySelector<T>`, `SortNulls`, `[Keyset<T>]`, `IKeysetDefinition<T>` | `Elarion.Paging` | the namespace stays `Elarion.Paging` |
+
+  `[ResourceFilter<T>]`, `[RequireResource]`, `[SqlTenantScoped]`, `SqlSortMap<T>` and `ISqlPrincipalDirectory<TKey>` did not move. An
+  application on the SQL session changes nothing.
 - **An EF Core context on the SQL session begins no transaction of its own** (`Elarion.EntityFrameworkCore.UnitOfWork`, spec 0152,
   ADR-0303) **[BREAKING]** for a context registered with `UseDbContext` or `AddElarionDbContext`. `db.Database.BeginTransactionAsync()`
   throws and names `IUnitOfWork.BeginAsync`: the session, the framework's stores and the other contexts were never in such a transaction.

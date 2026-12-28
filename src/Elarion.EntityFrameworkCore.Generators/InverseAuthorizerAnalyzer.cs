@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
-namespace Elarion.Abstractions.Generators;
+namespace Elarion.EntityFrameworkCore.Generators;
 
 /// <summary>
 /// Reports a rule passed to <c>WhereAuthorizedFor</c> or <c>WhereAuthorizedForAll</c> that contains a part which
@@ -28,7 +28,7 @@ namespace Elarion.Abstractions.Generators;
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class InverseAuthorizerAnalyzer : DiagnosticAnalyzer {
-    private const string Namespace = "Elarion.Abstractions.Authorization";
+    private const string Namespace = "Elarion.EntityFrameworkCore.Authorization";
 
     private static readonly DiagnosticDescriptor NotInvertible = new(
         "ELAUTH011",
@@ -36,7 +36,7 @@ public sealed class InverseAuthorizerAnalyzer : DiagnosticAnalyzer {
         "'{0}' cannot be asked which principals it admits: it contains {1}, so '{2}' throws NotSupportedException "
         + "when it runs; state that part with ForUser, WhenPermission, WhenRole, UnlessClaim, Rows or a "
         + "[ResourceFilter], or implement IPrincipalQueryAuthorizer<T> on it",
-        "Elarion.Abstractions.Authorization",
+        "Elarion.EntityFrameworkCore",
         DiagnosticSeverity.Warning,
         true,
         "WhereAuthorizedFor and WhereAuthorizedForAll read the rule as a relation between a row and a principal, "

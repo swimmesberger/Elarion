@@ -1,6 +1,6 @@
 using System.Linq.Expressions;
 
-namespace Elarion.Expressions;
+namespace Elarion.EntityFrameworkCore.Expressions;
 
 /// <summary>
 /// Building blocks for expressions assembled at run time: a value a query provider parameterizes, a lambda inlined

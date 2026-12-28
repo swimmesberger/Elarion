@@ -39,9 +39,9 @@ where a UI needs page numbers and a total count.
 
 <Callout type="info">
   The `Page<T>` and `OffsetPage<T>` envelopes and the `IKeysetPageRequest`/`IOffsetPageRequest` contracts live in
-  `Elarion.Abstractions.Paging`. `Elarion.Paging` holds what both data tiers share and depends on no provider: the sort
-  grammar (`SortKeySet`, `SortMap<T>`), the cursor codec, `[Keyset<T>]` and `PageSize`. The calls that run a page come
-  with the data tier; reference its package in the project that owns your records or entities and the handlers:
+  `Elarion.Abstractions.Paging`. `Elarion.Paging` holds what every list shares and depends on no provider: the grammar
+  of a requested sort (`SortKeySet`), the cursor codec and `PageSize`. The calls that run a page come with the data
+  access; reference its package in the project that owns your records or entities and the handlers:
 
   <DataAccessTabs>
   <Tab value="Elarion.Sql">
@@ -57,7 +57,6 @@ where a UI needs page numbers and a total count.
   <Tab value="EF Core">
 
   ```xml
-  <PackageReference Include="Elarion.Paging" Version="0.5.2" />
   <PackageReference Include="Elarion.EntityFrameworkCore" Version="0.5.2" />
   ```
 

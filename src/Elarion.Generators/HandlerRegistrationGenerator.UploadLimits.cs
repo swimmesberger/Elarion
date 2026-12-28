@@ -19,8 +19,6 @@ public sealed partial class HandlerRegistrationGenerator {
     private const string UploadedFileMetadataName = "Elarion.Abstractions.UploadedFile";
     private const string UploadConstraintsFqn = "global::Elarion.Abstractions.UploadConstraints";
     private const string DeclaredUploadConstraintsFqn = "global::Elarion.Abstractions.IDeclaredUploadConstraints";
-    private const string SortMapMetadataName = "Elarion.Paging.SortMap<T>";
-    private const string SqlSortMapMetadataName = "Elarion.Sql.SqlSortMap<T>";
     private const string SortKeySetMetadataName = "Elarion.Paging.SortKeySet";
 
     private static readonly DiagnosticDescriptor InvalidUploadLimitsDescriptor = new(
@@ -269,8 +267,8 @@ public sealed partial class HandlerRegistrationGenerator {
                    && SymbolEqualityComparer.Default.Equals(getter.ContainingAssembly, compilation.Assembly));
     }
 
-    // ELRPC012: the schema exports the keys of the one sort map a handler declares (a SortMap<T>, or the SQL tier's
-    // SqlSortMap<T>, both SortKeySets); with several it cannot tell which.
+    // ELRPC012: the schema exports the keys of the one sort map a handler declares (a SqlSortMap<T>, or the EF Core
+    // adapter's SortMap<T>, both SortKeySets); with several it cannot tell which.
     private static void VerifySortMaps(
         ClassDeclarationSyntax classDecl,
         INamedTypeSymbol classSymbol,
@@ -295,10 +293,8 @@ public sealed partial class HandlerRegistrationGenerator {
     }
 
     private static bool IsSortMap(ITypeSymbol type) {
-        for (var current = type; current is not null; current = current.BaseType) {
-            var name = current.OriginalDefinition.ToDisplayString();
-            if (name is SortMapMetadataName or SqlSortMapMetadataName or SortKeySetMetadataName) return true;
-        }
+        for (var current = type; current is not null; current = current.BaseType)
+            if (current.ToDisplayString() == SortKeySetMetadataName) return true;
 
         return false;
     }

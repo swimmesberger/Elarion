@@ -1,4 +1,6 @@
-namespace Elarion.Abstractions.Authorization;
+using Elarion.Abstractions.Authorization;
+
+namespace Elarion.EntityFrameworkCore.Authorization;
 
 /// <summary>
 /// The stored side of who a principal is: which roles and which claims each principal holds, as queries. It is what

@@ -2,6 +2,7 @@
 
  Rule ID  | Category                    | Severity | Notes
 ----------|-----------------------------|----------|----------------------------------------------------------------------------------------
+ ELAUTH011 | Elarion.EntityFrameworkCore | Warning  | Rule cannot list the principals it admits
  ELEFC001 | Elarion.EntityFrameworkCore | Warning  | EntityConfiguration implements no IEntityTypeConfiguration<T>
  ELEFC002 | Elarion.EntityFrameworkCore | Warning  | Two entities map to the same DbSet property name; the colliding DbSet is not generated
  ELKEY001 | Elarion.EntityFrameworkCore | Error    | Keyset column does not match a property

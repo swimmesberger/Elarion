@@ -1279,7 +1279,7 @@ See [Multi-tenancy](/docs/capabilities/multi-tenancy).
 
 ### `[Keyset<TEntity>]`
 
-- **Package:** `Elarion.Paging` · **Applies to:** class (generic attribute, `where TEntity : class`)
+- **Package:** `Elarion.EntityFrameworkCore` (namespace `Elarion.Paging`) · **Applies to:** class (generic attribute, `where TEntity : class`)
 - **Triggers:** declares an ordered keyset (seek) definition for `TEntity` on the annotated partial class. The EF Core generator fills the class with a reflection-free `IKeysetDefinition<TEntity>` implementation (ordering, seek predicate, opaque cursor codec) plus a static `Definition` singleton, so handlers page via `source.ToKeysetPageAsync(request, MyKeyset.Definition, selector)`. Declared on a dedicated partial class (not the entity), so an entity may have any number of orderings. Non-partial or nested keyset classes are reported (`ELKEY005`).
 
 | Parameter | Type | Default | Meaning |

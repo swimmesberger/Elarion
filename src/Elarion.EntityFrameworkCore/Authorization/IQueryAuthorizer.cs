@@ -1,7 +1,8 @@
 using System.Linq.Expressions;
+using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 
-namespace Elarion.Abstractions.Authorization;
+namespace Elarion.EntityFrameworkCore.Authorization;
 
 /// <summary>
 /// Produces a data-level authorization predicate for <typeparamref name="TEntity"/> — the set of rows the

@@ -1,4 +1,6 @@
-namespace Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.MultiTenancy;
+
+namespace Elarion.EntityFrameworkCore.MultiTenancy;
 
 /// <summary>
 /// Marks an entity as belonging to exactly one tenant. Every row of a tenant-scoped entity is owned by the

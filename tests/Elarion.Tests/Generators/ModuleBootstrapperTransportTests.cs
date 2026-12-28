@@ -1802,9 +1802,9 @@ public sealed class ModuleBootstrapperTransportTests {
         // only fill a gap (TryAdd), so an authorizer the application registered itself is not replaced.
         var method = Slice(generated, "IServiceCollection AddFilterLibResourceFilters(");
         method.Should().Contain(
-            "global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<global::Elarion.Abstractions.Authorization.IQueryAuthorizer<global::FilterLib.Contact>>(services, global::FilterLib.ContactAccess.Specification);");
+            "global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<global::Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<global::FilterLib.Contact>>(services, global::FilterLib.ContactAccess.Specification);");
         method.Should().Contain(
-            "global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddScoped<global::Elarion.Abstractions.Authorization.IQueryAuthorizer<global::FilterLib.Order>, global::FilterLib.OrderAccess>(services);");
+            "global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddScoped<global::Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<global::FilterLib.Order>, global::FilterLib.OrderAccess>(services);");
 
         // The registrations reference the referenced assembly's real types, so the generated code compiles.
         compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
@@ -1822,6 +1822,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using System;
             using System.Linq.Expressions;
             using Elarion.Abstractions.Authorization;
+            using Elarion.EntityFrameworkCore.Authorization;
             using Elarion.Abstractions.Identity;
 
             [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Schema", "2")]
@@ -2258,6 +2259,7 @@ public sealed class ModuleBootstrapperTransportTests {
         using System;
         using System.Linq.Expressions;
         using Elarion.Abstractions.Authorization;
+        using Elarion.EntityFrameworkCore.Authorization;
         using Elarion.Abstractions.Identity;
         using Elarion.Abstractions.Modules;
         using Elarion.AspNetCore;
@@ -2406,6 +2408,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using System;
             using System.Linq.Expressions;
             using Elarion.Abstractions.Authorization;
+            using Elarion.EntityFrameworkCore.Authorization;
             using Elarion.Abstractions.Identity;
             using Elarion.Abstractions.Modules;
             using Elarion.AspNetCore;
@@ -2438,7 +2441,7 @@ public sealed class ModuleBootstrapperTransportTests {
             .And.Contain("AddContactsResourceFilters(services);");
         Slice(generated, "IServiceCollection AddContactsResourceFilters(")
             .Should().Contain(
-                "global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<global::Elarion.Abstractions.Authorization.IQueryAuthorizer<global::Host.Contacts.Contact>>(services, global::Host.Contacts.ContactAccess.Specification);");
+                "global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<global::Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<global::Host.Contacts.Contact>>(services, global::Host.Contacts.ContactAccess.Specification);");
 
         compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
@@ -2969,6 +2972,7 @@ public sealed class ModuleBootstrapperTransportTests {
                  using System;
                  using System.Linq.Expressions;
                  using Elarion.Abstractions.Authorization;
+                 using Elarion.EntityFrameworkCore.Authorization;
                  using Elarion.Abstractions.Identity;
                  using Elarion.Authorization.EntityFrameworkCore;
 

@@ -154,8 +154,10 @@ FR-008 and FR-010 are held by the tests of the kept features in every slice, and
 - Out of `Elarion`: `Expressions/*`. Out of `Elarion.Paging`: `SortMap<T>`, `SortMapBuilder`, `SortKeySelector`,
   `IKeysetDefinition`, `KeysetEntry`, `KeysetAttribute`. `SortKeySet`, the grammar and the cursor stay. `SortMapBuilder` calls
   the internal `SortKeyFamily.CheckPrefix`; it repeats those lines, as `SqlSortMap` does.
-- `UnexpandedRuleInterceptor` finds a forgotten `Expand()` by the namespace `Elarion.Expressions`, a string in
-  `RuleCheckDbContextOptionsExtensions.cs`. It follows the types when their namespace changes.
+- The namespaces follow the package: `Elarion.EntityFrameworkCore.Authorization`, `.Expressions` and `.MultiTenancy`. The sort
+  maps, the null order and the keyset types keep `Elarion.Paging`, where the paging calls of the adapter already are.
+- `UnexpandedRuleInterceptor` finds a forgotten `Expand()` by the namespace of the rules. It is taken from the type, not written as
+  a string, so it follows the types.
 - These stay outside the adapter and know EF Core by name only: `EntityWriterAnalyzer` (`[WrittenBy]`, which covers the
   session's writes too), `ServiceLifetimeKnowledge`, `ELTX009`, and `IModelScriptGenerator` and `IModelSchemaDescriber` of
   `Elarion.Migrations`, which the adapter implements.

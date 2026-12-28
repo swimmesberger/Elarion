@@ -25,9 +25,9 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
     private const string GrantSourceType = "global::Elarion.Authorization.EntityFrameworkCore.IResourceGrantSource";
 
     private const string PrincipalQueryAuthorizerType =
-        "global::Elarion.Abstractions.Authorization.IPrincipalQueryAuthorizer";
+        "global::Elarion.EntityFrameworkCore.Authorization.IPrincipalQueryAuthorizer";
 
-    private const string PrincipalDirectoryType = "global::Elarion.Abstractions.Authorization.IPrincipalDirectory";
+    private const string PrincipalDirectoryType = "global::Elarion.EntityFrameworkCore.Authorization.IPrincipalDirectory";
     private const string QueryableType = "global::System.Linq.Queryable";
     private const string ServiceCollectionType = "global::Microsoft.Extensions.DependencyInjection.IServiceCollection";
 
@@ -378,7 +378,7 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
     // the properties become two parts, so that a further grant cannot leave the scope and the bypass cannot lift a further
     // scope; QueryAuthorizers composes them in both directions.
     private static void EmitComposition(StringBuilder sb, ResourceFilterTarget target, string entity) {
-        const string authorizers = "global::Elarion.Abstractions.Authorization.QueryAuthorizers";
+        const string authorizers = "global::Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers";
         const string filterType = "global::System.Linq.Expressions.Expression<global::System.Func<";
         var scopeRules = target.Rules.Where(static rule => rule.Kind == RuleKindScope).ToImmutableArray();
         var grantRules = target.Rules.Where(static rule => rule.Kind != RuleKindScope).ToImmutableArray();

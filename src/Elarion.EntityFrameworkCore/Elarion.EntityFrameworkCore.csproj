@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Entity Framework Core source-generation markers and opt-in model conventions for Elarion applications.</Description>
+    <Description>The EF Core adapter of Elarion: generated DbSets and entity configuration, row rules, rules composed into queries, pages of a query and tenant scoping.</Description>
   </PropertyGroup>
 
   <!-- The opt-in enum convention (UseElarionEnumStringConversions) and the tenant filter configure a real
@@ -14,7 +14,7 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational"/>
   </ItemGroup>
 
-  <!-- Ambient tenant scoping binds the provider-neutral ITenantScoped/ITenantContext contracts to an EF model
+  <!-- Ambient tenant scoping binds the provider-neutral ITenantContext to an EF model
        and a SaveChanges interceptor, so this package carries the contract assembly. Abstractions has no
        runtime-integration dependencies, so the reference adds nothing beyond the contracts themselves. -->
   <ItemGroup>

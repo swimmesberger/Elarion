@@ -4,6 +4,7 @@ using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Authorization.EntityFrameworkCore;
 using Elarion.Authorization.PostgreSql;
+using Elarion.EntityFrameworkCore.Authorization;
 using Elarion.EntityFrameworkCore.UnitOfWork;
 using Elarion.Sql.PostgreSql;
 using Elarion.EntityFrameworkCore;

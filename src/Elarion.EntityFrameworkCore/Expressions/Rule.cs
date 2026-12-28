@@ -1,7 +1,7 @@
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 
-namespace Elarion.Expressions;
+namespace Elarion.EntityFrameworkCore.Expressions;
 
 /// <summary>
 /// Creates a rule over one to four inputs (<see cref="Rule{TInput, TResult}"/> to

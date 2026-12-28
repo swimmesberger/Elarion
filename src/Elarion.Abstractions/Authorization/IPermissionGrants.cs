@@ -5,8 +5,8 @@ namespace Elarion.Abstractions.Authorization;
 /// <summary>
 /// The host's permission grants as data: which roles, and whether every authenticated caller, hold a permission by a
 /// grant, with permission sets expanded as the running modules define them (ADR-0217). The default permission checker,
-/// the SQL tier's permission gates (<see cref="QueryAuthorizers.WhenPermission{TEntity}"/>,
-/// <c>[ResourceFilter].BypassPermission</c>) and their inverse all read it, so they decide by the same grants.
+/// the permission gates of row rules (<c>[ResourceFilter].BypassPermission</c>, on EF Core also
+/// <c>QueryAuthorizers.WhenPermission</c>) and their inverse all read it, so they decide by the same grants.
 /// </summary>
 /// <remarks>
 /// Registered as a singleton by <c>AddElarionAuthorization</c>. It answers the grants only; a caller's effective

@@ -1,9 +1,10 @@
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
+using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 
-namespace Elarion.Abstractions.Authorization;
+namespace Elarion.EntityFrameworkCore.Authorization;
 
 /// <summary>
 /// Builds and composes <see cref="IQueryAuthorizer{TEntity}"/> instances, so a rule the generated

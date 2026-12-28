@@ -401,11 +401,9 @@ public static class OperationSchemaExporter {
         return node;
     }
 
-    // The two sort maps: SqlSortMap<T> of the SQL session (spec 0031) and SortMap<T> of the EF Core adapter, and the
-    // SortKeySet both derive from, which owns the keys this export reads.
+    // What every sort map derives from (SqlSortMap<T> of the SQL session, spec 0031, and SortMap<T> of the EF Core
+    // adapter), which owns the keys this export reads.
     private const string SortKeySetTypeName = "Elarion.Paging.SortKeySet";
-    private const string SortMapTypeName = "Elarion.Paging.SortMap`1";
-    private const string SqlSortMapTypeName = "Elarion.Sql.SqlSortMap`1";
 
     /// <summary>
     /// Builds a method's <c>sortKeys</c> array from the one sort map static field its handler declares (a
@@ -467,13 +465,8 @@ public static class OperationSchemaExporter {
     }
 
     private static bool IsSortMap(Type type) {
-        for (var current = type; current is not null; current = current.BaseType) {
+        for (var current = type; current is not null; current = current.BaseType)
             if (current.FullName == SortKeySetTypeName) return true;
-
-            if (current.IsGenericType
-                && current.GetGenericTypeDefinition().FullName is SortMapTypeName or SqlSortMapTypeName)
-                return true;
-        }
 
         return false;
     }

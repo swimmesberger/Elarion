@@ -2,7 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Reflection;
 
-namespace Elarion.Expressions;
+namespace Elarion.EntityFrameworkCore.Expressions;
 
 /// <summary>
 /// Replaces every rule invocation in a tree (<c>Invoke</c> on a rule of any arity, from

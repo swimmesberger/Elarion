@@ -1,7 +1,7 @@
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 
-namespace Elarion.Expressions;
+namespace Elarion.EntityFrameworkCore.Expressions;
 
 /// <summary>
 /// Expands rule invocations in expression trees and queries, and lets a plain expression be invoked inside another

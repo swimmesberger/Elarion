@@ -87,7 +87,7 @@ public sealed class SortMapBuilder<T> {
     /// </code>
     /// </example>
     public SortMapBuilder<T> AddFamily(string prefix, SortDirection direction = SortDirection.Ascending) {
-        SortKeyFamily.CheckPrefix(prefix, nameof(prefix));
+        CheckPrefix(prefix);
 
         Flush();
         _currentKey = prefix;
@@ -144,6 +144,21 @@ public sealed class SortMapBuilder<T> {
         for (var i = 0; i < families.Length; i++) (families[i], familyEntries[i]) = _families[i];
 
         return new SortMap<T>(entries, keys, familyEntries, families, _maxLevels);
+    }
+
+    // The rules SortKeySet checks again when the map is built; checked here so the exception names the call at fault.
+    private static void CheckPrefix(string prefix) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
+        if (prefix[0] is '+' or '-')
+            throw new ArgumentException(
+                $"The key family prefix '{prefix}' starts with '{prefix[0]}', which a requested key uses for its direction.",
+                nameof(prefix));
+
+        foreach (var c in prefix)
+            if (c == ',' || char.IsWhiteSpace(c))
+                throw new ArgumentException(
+                    $"The key family prefix '{prefix}' contains a comma or white space, which separate requested keys.",
+                    nameof(prefix));
     }
 
     private void Flush() {

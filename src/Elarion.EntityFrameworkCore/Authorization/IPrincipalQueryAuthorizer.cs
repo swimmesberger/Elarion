@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
+using Elarion.Abstractions.Authorization;
 
-namespace Elarion.Abstractions.Authorization;
+namespace Elarion.EntityFrameworkCore.Authorization;
 
 /// <summary>
 /// A resource rule that can also be asked in the other direction: as a <b>relation</b> between a row and a principal

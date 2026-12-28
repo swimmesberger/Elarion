@@ -1,4 +1,6 @@
-namespace Elarion.Abstractions.Authorization;
+using Elarion.Abstractions.Authorization;
+
+namespace Elarion.EntityFrameworkCore.Authorization;
 
 /// <summary>
 /// The questions an application asks its <see cref="IPrincipalDirectory{TKey}"/> directly: who holds a permission, who
