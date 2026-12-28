@@ -12,10 +12,11 @@ public interface ISettingDefinitionCatalog {
     bool TryGet(string key, out SettingDefinition definition);
 
     /// <summary>
-    /// The module that declares <paramref name="definition"/>, or <see langword="null"/> for a definition of the application
-    /// itself, which the host registered with <c>AddDefinitions</c>.
+    /// Whether the module that declares <paramref name="definition"/> is on; <see langword="true"/> for one of the application
+    /// itself. The host's <c>ElarionSettingDefinitions.All</c> holds the settings of a module that is switched off as well:
+    /// code may read them, and the operations on settings treat them as unknown.
     /// </summary>
-    string? ModuleOf(SettingDefinition definition) => null;
+    bool IsModuleOn(SettingDefinition definition);
 
     /// <summary>
     /// Verifies that <paramref name="definition"/> is registered in this catalog and returns it.
@@ -27,7 +28,7 @@ public interface ISettingDefinitionCatalog {
 /// <summary>Default <see cref="ISettingDefinitionCatalog"/>, built once from <see cref="SettingsOptions"/>.</summary>
 internal sealed class SettingDefinitionCatalog : ISettingDefinitionCatalog {
     private readonly Dictionary<string, SettingDefinition> _byKey = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<SettingDefinition, string> _modules = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<string> _modules;
 
     /// <summary>Creates the catalog and validates it.</summary>
     /// <exception cref="InvalidOperationException">Two different definitions share a key.</exception>
@@ -51,10 +52,7 @@ internal sealed class SettingDefinitionCatalog : ISettingDefinitionCatalog {
         ArgumentNullException.ThrowIfNull(modules);
 
         var declaring = modules.ToArray();
-        foreach (var module in declaring)
-        foreach (var definition in module.Definitions)
-            _modules[definition] = module.Module;
-
+        _modules = declaring.Select(static module => module.Module).ToHashSet(StringComparer.Ordinal);
         foreach (var definition in options.Definitions.Concat(declaring.SelectMany(static m => m.Definitions)))
             if (!_byKey.TryAdd(definition.Key, definition) && !ReferenceEquals(_byKey[definition.Key], definition))
                 throw new InvalidOperationException(
@@ -81,9 +79,9 @@ internal sealed class SettingDefinitionCatalog : ISettingDefinitionCatalog {
     }
 
     /// <inheritdoc />
-    public string? ModuleOf(SettingDefinition definition) {
+    public bool IsModuleOn(SettingDefinition definition) {
         ArgumentNullException.ThrowIfNull(definition);
-        return _modules.GetValueOrDefault(definition);
+        return definition.Module is null || _modules.Contains(definition.Module);
     }
 
     /// <inheritdoc />

@@ -13,6 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Elarion.Auditing.PostgreSql/Elarion.Auditing.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Jobs/Elarion.Jobs.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Settings/Elarion.Settings.csproj"/>
     <ProjectReference Include="../../src/Elarion.Workflows/Elarion.Workflows.csproj"/>
   </ItemGroup>
 
@@ -22,6 +23,7 @@
     <ProjectReference Include="../../src/Elarion.AspNetCore/Elarion.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Sql.PostgreSql/Elarion.Sql.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Migrations/Elarion.Migrations.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Settings.Sql/Elarion.Settings.Sql.csproj"/>
   </ItemGroup>
 
   <!-- Building from source, the generators are referenced as analyzers; from NuGet they ship inside the Elarion and Elarion.Sql

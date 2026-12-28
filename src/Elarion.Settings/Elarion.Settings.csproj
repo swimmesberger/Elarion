@@ -1,7 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Runtime-changeable settings for Elarion: declared setting definitions resolved through one layered resolver, a swappable key/value store with in-process change notification (the sink side) and an AOT-clean typed accessor (the consuming side), supporting global and per-user scopes, secrets protected at rest, and deployment-configuration pinning.</Description>
+    <Description>Runtime-changeable settings for Elarion: declared setting definitions resolved through one layered resolver, a swappable key/value store with in-process change notification (the sink side) and an AOT-clean typed accessor (the consuming side), supporting global and per-user scopes, secrets protected at rest, and deployment-configuration pinning. Has the opt-in module Settings, whose operations list, change and reset the settings the modules declare.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- Where the generator writes its catalogs (ElarionSettingDefinitions and the like): in Elarion.Settings they would make
+         the application's own of the same name ambiguous in every file that has "using Elarion.Settings". -->
+    <RootNamespace>Elarion.Settings.Operations</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
@@ -9,6 +13,17 @@
     <!-- The description of a value for a form, and what the module Settings needs of a host (spec 0163). -->
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
   </ItemGroup>
+
+  <!-- The package declares the Settings module (spec 0163), so the Elarion generator runs on it, as on any module assembly. A
+       package consumer gets the generator from the Elarion package; inside the repository it is a project reference, and the
+       build file that makes the generation properties visible is imported below. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+  <Import Project="..\Elarion\buildTransitive\Elarion.targets"/>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Settings.Configuration"/>

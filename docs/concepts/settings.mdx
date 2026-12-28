@@ -52,7 +52,7 @@ public static partial class AppSettings {
 | `FallbackConfigurationKey` | A deployment-configuration key read **below** the stored value (global scope only): stored, else configured there, else the default. Never refuses a write. |
 | `Default` / `DefaultFactory` | A constant for scalars, or a static factory (lazy, once) for records. |
 | `Description` | Text for admin tooling. |
-| `OperatorEditable` | `false` for a setting that only its module's own operation changes; the settings page shows it and does not offer it. Default: `true`. |
+| `OperatorEditable` | `false` for a setting that only its module's own operation changes; the [Settings module](/docs/capabilities/operating-settings) shows it and does not change it. Default: `true`. |
 
 Build-time diagnostics: `ELSDEF001` invalid container (must be a top-level `static partial` class), `ELSDEF002`
 invalid member, `ELSDEF003` invalid key, `ELSDEF004` duplicate key, `ELSDEF005` secret with a default,
@@ -386,8 +386,11 @@ Each entry has `Key`, `Module` (the module that declares it), `ValueType`, `Fiel
 `Source` (`Default`, `ConfigurationFallback`, `Store` or `Configuration`), `ValueJson` (never for secrets), `Version` (usable as
 `expectedVersion`), `ChangedAt` (when the stored value was written), `ConfigurationKey` / `EnvironmentVariable` (where a
 deployment's value comes from), `IsOperatorEditable`, `IsOutOfLimits`, `IsUnreadable` / `UnreadableReason` (a stored or
-deployed value that cannot be decrypted or is not a valid value of its type) and `Description`. Elarion ships
-no handlers for it; map it to whatever your host exposes.
+deployed value that cannot be decrypted or is not a valid value of its type) and `Description`.
+
+An application rarely calls this itself: the opt-in [Settings module](/docs/capabilities/operating-settings) has operations that
+list, set and reset the settings of all modules. Call it for a page of your own, such as a person's preferences
+(`SettingsScope.CurrentUser`).
 
 `Field` (`Elarion.Fields.ValueField`) says what a form asks for: the `Kind` of the value (`Text`, `Integer`, `Decimal`,
 `Boolean`, `Choice`, `Date`, `Time`, `DateTime`, `Duration`, `Record` or `Json`), whether a value is required, the limits

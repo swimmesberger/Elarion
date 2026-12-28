@@ -224,7 +224,7 @@ public sealed class SettingDefinitionGeneratorTests {
     [Fact]
     public void IrrelevantEditReusesOutputs() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
-            new SettingDefinitionGenerator(), Source, "SettingContainers", "SettingContainersCollected");
+            new SettingDefinitionGenerator(), Source, "SettingContainers", "SettingContainersWithModule", "SettingContainersCollected");
     }
 
     [Fact]
@@ -266,13 +266,15 @@ public sealed class SettingDefinitionGeneratorTests {
 
         var registered = services.Select(static d => d.ImplementationInstance).OfType<ModuleSettingDefinitions>().Single();
         registered.Module.Should().Be("Billing");
-        registered.Definitions.Select(static d => d.Key).Should().Equal("billing:currency");
+        registered.Definitions.Should().ContainSingle().Which.Should().BeEquivalentTo(new { Key = "billing:currency", Module = "Billing" },
+            "a host's catalog holds the settings of a module that is switched off as well, and tells them apart by it");
     }
 
     [Fact]
     public void AContainerUnderNoModule_IsLeftToTheHost() {
         var result = Run(Source);
 
+        result.GeneratedTrees.Should().NotContain(static t => t.GetText(default).ToString().Contains("Module = "));
         result.GeneratedTrees.Should().NotContain(static t => t.FilePath.EndsWith("SettingDefinitions.g.cs")
             && t.FilePath.Contains("ElarionModuleServices"));
     }

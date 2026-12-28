@@ -13,8 +13,7 @@ namespace Elarion.Settings;
 internal sealed class SettingsStartupValidator(ISettingDefinitionCatalog catalog, IServiceScopeFactory scopes) : IHostedService {
     public Task StartAsync(CancellationToken cancellationToken) {
         // A host that adds the settings of a module it switched off has no metadata for them; a write says so.
-        var limited = catalog.All.Where(definition => definition.LimitedRecord is not null && catalog.ModuleOf(definition) is not null)
-            .ToArray();
+        var limited = catalog.All.Where(definition => definition.LimitedRecord is not null && catalog.IsModuleOn(definition)).ToArray();
         if (limited.Length == 0) return Task.CompletedTask;
 
         using var scope = scopes.CreateScope();

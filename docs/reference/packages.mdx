@@ -173,7 +173,7 @@ Read the [actor decision guide](/docs/concepts/actors) before adding the actor p
 
 | Package | Add it when |
 | --- | --- |
-| `Elarion.Settings` | Application code needs declared, typed runtime settings resolved through one layered resolver (default, store, configuration pin), plus the in-process default store/change source. |
+| `Elarion.Settings` | Application code needs declared, typed runtime settings resolved through one layered resolver (default, store, configuration pin), plus the in-process default store/change source, and the [opt-in module](/docs/concepts/modules#opt-in-modules) `Settings` with the operations that list and change them ([operating settings](/docs/capabilities/operating-settings)). NativeAOT-compatible. |
 | `Elarion.Settings.Sql` | Settings need durable storage with optimistic concurrency, on the SQL session (PostgreSQL or SQLite), in an EF Core host or an EF-free one. |
 | `Elarion.Settings.Configuration` | The effective global settings (secrets excluded) should project into `IConfiguration`/`IOptionsMonitor` with live reload. |
 | `Elarion.DataProtection` | An entity or SQL record keeps a secret per row, encrypted at rest: the Data Protection `IColumnProtector` of [protected columns](/docs/capabilities/protected-columns). A host composed with `AddElarion` registers it when a composed module injects `IColumnProtector`, and refuses to start outside Development without a persisted key ring, or with one persisted anywhere but the file system that is not encrypted at rest. Brings `Microsoft.AspNetCore.DataProtection`. |

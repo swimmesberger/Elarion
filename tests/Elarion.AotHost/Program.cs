@@ -10,7 +10,7 @@ using Elarion.Devices.AspNetCore;
 
 // The modules that operate the packages are the host's choice (ADR-0317). Jobs stays out: its worker sends the reminders,
 // and the script checks that nobody can look at them.
-[assembly: Elarion.Abstractions.Modules.OptInModules("AuditTrail", "Devices", "DeviceUpdates")]
+[assembly: Elarion.Abstractions.Modules.OptInModules("AuditTrail", "Devices", "DeviceUpdates", "Settings")]
 
 // The host the Native AOT check publishes and aot-smoke.sh calls: people sign in at a reverse proxy, which forwards a JWT;
 // scripts and machines sign in with an API token over Bearer, HTTP Basic or X-Api-Key, devices with the token they paired
@@ -36,6 +36,7 @@ builder.AddElarion(elarion => elarion
 
 builder.Services.AddElarionPostgreSqlAppPasswords(builder.Configuration.GetSection(AppPasswordOptions.SectionName));
 MembersModule.AddMembers(builder.Services);
+builder.Services.AddElarionSqlSettings();
 builder.Services.AddElarionPostgreSqlDevices();
 builder.Services.AddElarionDeviceUpdates(options =>
     options.PublicKeys.Add(builder.Configuration["DeviceUpdates:PublicKey"] ?? throw new InvalidOperationException("Set DeviceUpdates:PublicKey.")));

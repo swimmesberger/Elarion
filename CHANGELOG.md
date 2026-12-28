@@ -9,6 +9,15 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Settings can be operated** (`Elarion.Settings`, spec 0163, ADR-0317). The new
+  [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules) `Settings` has the operations `settings.list`,
+  `settings.set` and `settings.reset`: a person sees every setting the application's modules declare, with its limits, the value in force
+  and where it comes from, and changes one. A change names the version it saw, keeps the limits and leaves an audit record. A secret can be
+  replaced and is in no answer, a pinned setting is shown and refused, and so is one with `OperatorEditable = false`. Name the module with
+  `[assembly: OptInModules("Settings")]`, keep the settings in the database with `AddElarionSqlSettings()`, and grant
+  `ElarionPermissionSets.Settings.Read` or `Operate`. Operations of your own that only list or store settings can go. `SettingSource` is
+  written by its name in JSON; a contract of your own that holds one had its number. See
+  [Operating settings](https://elarion.wimmesberger.dev/docs/capabilities/operating-settings).
 - **A setting states its limits, and describes itself for a form** (`Elarion.Abstractions`, `Elarion`, `Elarion.Settings`, spec 0163).
   `[Range(0, 20)]` and the other validation attributes on a `[Setting]` property, and on the members of a record value, are checked by every
   write (see Changed). `SettingDescription` has a `Field` (`Elarion.Fields.ValueField`: the kind of the value, its limits, its choices and
@@ -2060,7 +2069,7 @@ minor releases may include breaking changes.
   `[ProducesError(SettingErrorCodes.InvalidValue, ErrorKind.Validation)]`. A constant default that breaks its own limit is the new
   build error `ELSDEF009`. A setting whose record has attributes on its members lies in the namespace of a module (`ELVAL004`), and
   the application references `Elarion.Validation` (`ELVAL002`). An `ISettingsManager` of your own implements `SetJsonAsync` and
-  `CheckAsync`. The version 0 given to `ResetAsync` expects that nothing is stored; it was a conflict in every case. See
+  `CheckAsync`, and an `ISettingDefinitionCatalog` of your own `IsModuleOn`. The version 0 given to `ResetAsync` expects that nothing is stored; it was a conflict in every case. See
   [Limits](https://elarion.wimmesberger.dev/docs/concepts/settings#limits).
 - **A search provider gets a context** (`@swimmesberger/elarion-ui-headless`, spec 0164, ADR-0317) **[BREAKING]**. `SearchProvider.search` takes
   `(text, { signal, transport, can })` instead of `(text, signal)`, and a hit may name its module and params, so its path is relative to where

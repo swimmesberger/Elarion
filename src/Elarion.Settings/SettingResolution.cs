@@ -1,8 +1,10 @@
+using System.Text.Json.Serialization;
 using Elarion.Fields;
 
 namespace Elarion.Settings;
 
-/// <summary>The layer an effective setting value came from.</summary>
+/// <summary>The layer an effective setting value came from. Written to JSON by its member name.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<SettingSource>))]
 public enum SettingSource {
     /// <summary>The definition's declared default (or <c>default(T)</c> when it declares none).</summary>
     Default,

@@ -40,6 +40,8 @@
     <ProjectReference Include="../../src/Elarion.Journals/Elarion.Journals.csproj"/>
     <ProjectReference Include="../../src/Elarion.Messaging.Journals/Elarion.Messaging.Journals.csproj"/>
     <ProjectReference Include="../../src/Elarion.Queues/Elarion.Queues.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Settings.Sql/Elarion.Settings.Sql.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Validation/Elarion.Validation.csproj"/>
   </ItemGroup>
 
   <!-- What they run on. -->

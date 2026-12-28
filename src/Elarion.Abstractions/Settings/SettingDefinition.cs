@@ -20,6 +20,9 @@ public sealed class SettingDefinitionOptions {
     /// <summary>The deployment-configuration key consulted below the stored value, if any.</summary>
     public string? FallbackConfigurationKey { get; init; }
 
+    /// <summary>The module that declares the setting; <see langword="null"/> for one of the application itself.</summary>
+    public string? Module { get; init; }
+
     /// <summary>Whether the operations of the module <c>Settings</c> may change the setting.</summary>
     public bool IsOperatorEditable { get; init; } = true;
 
@@ -58,6 +61,7 @@ public abstract class SettingDefinition {
         FallbackConfigurationKey = string.IsNullOrWhiteSpace(options.FallbackConfigurationKey)
             ? null
             : options.FallbackConfigurationKey;
+        Module = options.Module;
         IsOperatorEditable = options.IsOperatorEditable;
         IsNullable = options.IsNullable || Nullable.GetUnderlyingType(valueType) is not null;
         Limits = options.Limits is { Count: > 0 } limits ? [.. limits] : [];
@@ -87,6 +91,9 @@ public abstract class SettingDefinition {
     /// <see langword="null"/>. See <see cref="SettingAttribute.FallbackConfigurationKey"/>.
     /// </summary>
     public string? FallbackConfigurationKey { get; }
+
+    /// <summary>The module that declares the setting; <see langword="null"/> for one of the application itself.</summary>
+    public string? Module { get; }
 
     /// <summary>
     /// Whether the operations of the module <c>Settings</c> may change the setting. See

@@ -1,0 +1,115 @@
+---
+title: Operating settings
+description: The Settings module gives a host operations to see the settings its modules declare, where each value comes from, and to set or reset one, with the limits of the declaration, an audit record per change and no secret in any answer.
+icon: SlidersHorizontal
+---
+
+A module declares its [settings](/docs/concepts/settings) with a type, a default, limits and a description. A host can have the
+**Settings module**: operations with which a person sees all of them and changes one while the application runs. No setting needs an
+operation, a permission or a form of its own.
+
+The module is [opt-in](/docs/concepts/modules#opt-in-modules) and comes with `Elarion.Settings`. The host names it, and keeps the
+settings in its database:
+
+```csharp title="ElarionAssembly.cs (host)"
+[assembly: OptInModules("Settings")]
+```
+
+```csharp title="Program.cs"
+builder.Services.AddElarionSqlSettings();
+```
+
+Without the line, settings are declared, read and written in code as before, and nobody operates them. With it, nobody may call an
+operation until the host grants a permission:
+
+```csharp
+builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
+    .Grant("support", ElarionPermissionSets.Settings.Read)              // look
+    .Grant("administrator", ElarionPermissionSets.Settings.Operate)));  // look, set and reset
+```
+
+`Operate` holds every setting the module may change. There is no permission per setting: one that fewer people may change is kept by
+[its module](#what-the-operations-leave-alone). A role that the host grants every permission (`GrantAll`) holds these too.
+
+## The operations
+
+| Operation | What it does | In `Read` |
+| --- | --- | --- |
+| `settings.list` | Lists the settings by module and key, those of the application itself first, or the ones whose key or description holds a `search` text. | yes |
+| `settings.set` | Stores a value for one setting and answers the setting. | |
+| `settings.reset` | Removes the stored value of one setting, so that the deployment's fallback or the default is in force again, and answers the setting. | |
+
+Each requires the permission of its own name. They are on the operation wire and over connections, and become
+[MCP tools](/docs/capabilities/transports/mcp#choosing-the-tools) when the host's tool selection names the module. None is offered to an
+agent of the application.
+
+A setting in an answer has:
+
+| Member | Says |
+| --- | --- |
+| `key`, `module`, `description` | What it is, as declared. |
+| `field` | What a form asks for: the kind of the value, its limits, its choices, and the members of a record ([value fields](/docs/concepts/settings#describing-settings-for-an-admin-ui)). |
+| `value`, `source` | The value in force, and where it comes from: `Default`, `ConfigurationFallback`, `Store` or `Configuration` (pinned). |
+| `configurationKey`, `environmentVariable` | Where the deployment's value is, when that one is in force. |
+| `access` | `Editable`, or who changes it instead: `Pinned` by the deployment, `ModuleOnly`. |
+| `version`, `changedAt` | The version a change must name, and when the value was stored. |
+| `isOutOfLimits`, `unreadableReason` | That the value in force breaks a limit declared later, or why it cannot be read. |
+
+## Changing a setting
+
+```json
+{ "key": "mail:retries", "value": 8, "version": 0 }
+```
+
+- **`value` is JSON** of the kind the field states. One that breaks a [limit](/docs/concepts/settings#limits) is refused with
+  `settings.invalid_value`, with the messages at `value`, or at `value.port` for a member of a record, and nothing is stored.
+- **`version` is the one the caller saw**, 0 when nothing is stored. If somebody changed the setting since, the call is refused with
+  `settings.concurrency_conflict`, and the first change stays. Read the setting again before you repeat the call.
+- **One call changes one setting.** Settings that are only valid together are changed by an operation of their module, with
+  [`ApplyAsync`](/docs/concepts/settings#saving-a-form-of-settings).
+- **Every node reads the new value** through `ISettingsManager` once the call is committed. Code that takes settings from
+  `IConfiguration` or `IOptionsMonitor`, or watches them, hears of a change on another node with
+  [the change source of PostgreSQL](/docs/concepts/settings#multi-node-change-notification-postgresql-listennotify).
+
+## What the operations leave alone
+
+- **A setting the deployment pins** is listed with its value and the configuration key and environment variable that set it. A change
+  is refused with `settings.pinned`.
+- **A setting its module keeps to itself**, `[Setting(…, OperatorEditable = false)]`, is listed and refused with
+  `settings.not_editable`. Use it where a change has to do more than store a value, such as checking an account, or where it needs a
+  permission of its own.
+- **A person's own settings** (the user scope) are not listed. A page for preferences belongs to the application.
+- **A setting of a module that is switched off** is unknown: `settings.not_found`.
+
+## Secrets
+
+The value of a [secret](/docs/concepts/settings#secrets) is in no answer: `hasValue` says that one is set and `changedAt` since when. A
+person replaces it without seeing it. A secret that cannot be decrypted, after the key ring was lost, is marked with
+`unreadableReason`, and a new value repairs it.
+
+## Audit trail
+
+In a host with an [audit trail](/docs/concepts/auditing) every call that sets or resets a setting leaves a record with the resource
+`settings`, the key as its id, and the value before and after. The record of a secret says that it was set, replaced or removed, and
+holds no value. A host without a trail runs the operations unrecorded.
+
+## In a tenant
+
+Which settings a caller works on follows from where the settings are kept:
+
+| Host | A caller in a tenant | A caller in no tenant or in the system scope |
+| --- | --- | --- |
+| No tenants, or tenants that share a database | Refused with `settings.application_wide`: the values are those of every tenant. | Works on the application's settings. |
+| A [store per tenant](/docs/capabilities/tenant-stores) | Works on the settings of that tenant. | Refused with `settings.tenant_required`. |
+
+## A host without a store
+
+The module needs settings that outlive a restart. A host that names it and registers no settings, or keeps them in memory beside a
+SQL database, is refused at start with a sentence that names the ways out: call `AddElarionSqlSettings()`, or take `"Settings"` out of
+`[assembly: OptInModules]`. A host composed with `UseInMemory()`, as in a test, keeps them in memory.
+
+## Related
+
+- [Settings](/docs/concepts/settings): declaring them, reading them, limits, pins and secrets.
+- [Reading the audit trail](/docs/capabilities/reading-the-audit-trail): who changed what.
+- [Authorization](/docs/concepts/authorization): granting permissions and permission sets.

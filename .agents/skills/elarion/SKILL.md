@@ -750,6 +750,11 @@ the Vite dev server and proxy the operations to the host.
   and its page with `...auditTrail(rootRoute)` (`routes as auditTrail` of `@swimmesberger/elarion-audit-trail`, in the NuGet package).
   Name your records, operations and fields for it with the labels `audit.resource.invoices`, `audit.action.invoices.send` and
   `audit.field.Invoice.TotalCents`.
+- **A value an administrator changes while the application runs is a setting, not a table and a form.** Declare it in a
+  `[SettingDefinitions]` class of the module with a `Description` and its limits as validation attributes (`[Setting("mail:retries",
+  Default = 5, Description = "…")]`, `[Range(0, 20)]`), and name the module that operates all of them:
+  `[assembly: OptInModules("Settings")]`, `AddElarionSqlSettings()` and `ElarionPermissionSets.Settings.Read` or `Operate`. Write an
+  operation of your own only for a change that does more than store a value, and mark that setting `OperatorEditable = false`.
 - **On the SQL tier (`Elarion.Sql`), load and save a row by its key, not by hand-written SQL.** Mark the key
   `[SqlKey]` and give a row that is loaded, changed and saved whole a `[SqlVersion]`; then
   `db.FindAsync(Order.ByKey(id), ct)`, `db.UpdateAsync(order with { … }, ct)` (a `Result<T>` — return a

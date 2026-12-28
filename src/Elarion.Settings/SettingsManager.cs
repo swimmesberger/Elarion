@@ -163,7 +163,7 @@ internal sealed class SettingsManager(
 
             descriptions.Add(new SettingDescription {
                 Key = definition.Key,
-                Module = catalog.ModuleOf(definition),
+                Module = definition.Module,
                 ValueType = definition.ValueType,
                 Field = fields.Of(definition),
                 IsOperatorEditable = definition.IsOperatorEditable,

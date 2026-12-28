@@ -39,6 +39,7 @@ public static class SettingsServiceCollectionExtensions {
         configure?.Invoke(options);
 
         services.AddElarionJson();
+        SettingsPackageDefaults.RemoveStandIns(services);
         services.TryAddSingleton(TimeProvider.System);
 
         // One in-process instance backs both the watch (source) and signal (publisher) seams.

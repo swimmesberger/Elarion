@@ -235,13 +235,19 @@ public sealed class SettingLimitsTests {
     }
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public async Task AHostThatDoesNotCheckAModulesRecord_IsRefusedAtStart(bool validated, bool starts) {
-        await using var provider = Build(customize: services => {
-            if (!validated) services.AddScoped<IRequestValidator, KnowsNothing>();
-            services.AddSingleton(new ModuleSettingDefinitions("Mail",
-                [new SettingDefinition<LimitedSmtp?>("post:smtp", new SettingDefinitionOptions { LimitedRecord = typeof(LimitedSmtp) })]));
+    [InlineData("Mail", true, true)]
+    [InlineData("Mail", false, false)]
+    [InlineData(null, false, false)]
+    // Switched off: its registration, which brings what checks the record, did not run.
+    [InlineData("Ghost", false, true)]
+    public async Task AHostThatDoesNotCheckTheRecordOfASetting_IsRefusedAtStart(string? module, bool validated, bool starts) {
+        await using var provider = SettingsTestHost.Build(customize: services => {
+            services.AddSingleton(new ModuleSettingDefinitions("Mail", []));
+            services.AddElarionSettings(options => options.AddDefinitions([
+                new SettingDefinition<LimitedSmtp?>("post:smtp", new SettingDefinitionOptions { Module = module, LimitedRecord = typeof(LimitedSmtp) })
+            ]));
+            if (validated) services.AddScoped<IRequestValidator, SmtpValidator>();
+            else services.AddScoped<IRequestValidator, KnowsNothing>();
         });
         var start = async () => {
             foreach (var service in provider.GetServices<IHostedService>()) await service.StartAsync(Ct);
