@@ -369,6 +369,24 @@ public sealed class OperationSchemaGenerationToolTests {
         result.StandardOutput.Should().Contain($"Elarion UI package {web} matches module");
     }
 
+    // Spec 0165, FR-008: a page's schema holds nothing of the other module, so a host that has the one without the other takes
+    // the package as it is. Elarion.OperatorHost says how to write the schemas again.
+    [Theory]
+    [InlineData("Elarion.Jobs")]
+    public async Task TheSchemaOfAnOperatorPage_IsTheModules(string package) {
+        var root = FindRepositoryRoot();
+        var directory = Directory.CreateTempSubdirectory("elarion-package-schema-").FullName;
+        var web = Path.Combine(root, "src", package, "web");
+
+        var result = await RunDotnetAsync(directory,
+            GetToolPath(root), "--assembly",
+            Path.Combine(root, "tests", "Elarion.OperatorHost", "bin", TestConfiguration, CurrentTargetFramework, "Elarion.OperatorHost.dll"),
+            "--output", Path.Combine(directory, "rpc-schema.json"), "--check-ui-package", web);
+
+        result.ExitCode.Should().Be(0, result.ToString());
+        result.StandardOutput.Should().Contain($"Elarion UI package {web} matches module");
+    }
+
     // Spec 0165, FR-002: the build copies the UI package of an opt-in module before it can know that the host does not name
     // it. The AOT host references Elarion.Jobs and does not name Jobs.
     [Fact]

@@ -5,19 +5,12 @@ using System.Text.Json;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Paging;
-using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Workflows;
 using Elarion.Jobs;
-using Elarion.Jobs.Operations;
 using Elarion.Paging;
 using Elarion.StoredErrorJson;
-
-// Spec 0083, FR-042: the operations on workflow runs are a part of the Jobs module. Elarion.Jobs does not know workflows,
-// so this package carries them; a host that references both has them, switched with the module, and the module's
-// permission sets hold their permissions.
-[assembly: ModulePart("Jobs")]
 
 namespace Elarion.Workflows.Operations;
 
@@ -109,7 +102,7 @@ public sealed record ListRuns : IQuery, IKeysetPageRequest {
     [Description("The startCursor of the page after, to read the page before it.")]
     public string? Before { get; init; }
 
-    /// <summary>How many runs a page holds: 20 unless set, at most <see cref="JobsModule.MaxPageSize"/>.</summary>
+    /// <summary>How many runs a page holds: 20 unless set, at most <see cref="WorkflowsModule.MaxPageSize"/>.</summary>
     [Description("How many runs a page holds: 20 unless set, at most 100.")]
     public int Size { get; init; } = 20;
 }
@@ -369,7 +362,7 @@ public sealed record SignalledRun {
 /// at a time: each run with its workflow, key, state (a stalled run as stalled), advances, times and what it waits for,
 /// never its input or a step's request, answer or error.
 /// </summary>
-[Operation(JobsModule.ListRuns, Transports = WorkflowRunViews.Transports)]
+[Operation(WorkflowsModule.ListRuns, Transports = WorkflowsModule.Transports)]
 [Description("Lists the workflow runs that match a filter (workflow, state including stalled, key), newest first, a page at a time, with what each waits for.")]
 [ProducesError(WorkflowOperationErrors.MalformedCursor, ErrorKind.Validation)]
 [ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
@@ -380,7 +373,7 @@ internal sealed class ListRunsHandler(WorkflowRunBrowser runs, IServiceProvider 
         if (WorkflowOperationErrors.OutsideTenant(services) is { } outside) return outside;
 
         try {
-            var (page, waiting) = await runs.ListAsync(query.Filter, query, JobsModule.MaxPageSize, ct)
+            var (page, waiting) = await runs.ListAsync(query.Filter, query, WorkflowsModule.MaxPageSize, ct)
                 .ConfigureAwait(false);
             var items = new WorkflowRunSummary[page.Items.Count];
             for (var i = 0; i < items.Length; i++)
@@ -402,7 +395,7 @@ internal sealed class ListRunsHandler(WorkflowRunBrowser runs, IServiceProvider 
 /// cancel and undo state, and its records in order with their states, times, waits and answers. No workflow code runs, so
 /// a run whose workflow no longer builds is read as well.
 /// </summary>
-[Operation(JobsModule.GetRun, Transports = WorkflowRunViews.Transports)]
+[Operation(WorkflowsModule.GetRun, Transports = WorkflowsModule.Transports)]
 [Description("Reads one workflow run by its id from the stored rows: its state, input, what it waits for and until when, its stall, and its steps in order with their states, times, answers and errors.")]
 [ProducesError(WorkflowOperationErrors.NotFound, ErrorKind.NotFound)]
 [ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
@@ -440,7 +433,7 @@ internal sealed class GetRunHandler(WorkflowRunBrowser runs, IServiceProvider se
 /// Cancels a workflow run, with or without the undos of its recorded steps: what
 /// <see cref="IWorkflows.CancelAsync(Guid, bool, CancellationToken)"/> does, and its outcome.
 /// </summary>
-[Operation(JobsModule.CancelRun, Transports = WorkflowRunViews.Transports)]
+[Operation(WorkflowsModule.CancelRun, Transports = WorkflowsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Cancels one workflow run, with or without the undos of its recorded steps, and answers the outcome.")]
 [ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
@@ -463,7 +456,7 @@ internal sealed class CancelRunHandler(IWorkflows workflows, IAuditScope audit, 
 /// undos among them, and lets the run go on from there, reopening a failed or cancelled run. The earlier steps are not
 /// run again: their answers stay recorded.
 /// </summary>
-[Operation(JobsModule.RetryRunFrom, Transports = WorkflowRunViews.Transports)]
+[Operation(WorkflowsModule.RetryRunFrom, Transports = WorkflowsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Runs one workflow run again from a named step: deletes that step's record and every later one, and lets the run go on from there; a failed or cancelled run waits again.")]
 [ProducesError(WorkflowOperationErrors.NotFound, ErrorKind.NotFound)]
@@ -491,7 +484,7 @@ internal sealed class RetryRunFromHandler(WorkflowRunRepairs repairs, IAuditScop
 /// Lets a stalled workflow run go on with the code: deletes its records from the first one that no longer fits, where its
 /// advance stopped, and makes it due. The steps before it are not run again.
 /// </summary>
-[Operation(JobsModule.AcceptRunChange, Transports = WorkflowRunViews.Transports)]
+[Operation(WorkflowsModule.AcceptRunChange, Transports = WorkflowsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Lets one stalled workflow run go on with the current code from its first step that no longer fits: deletes the records from there on and makes the run due.")]
 [ProducesError(WorkflowOperationErrors.NotFound, ErrorKind.NotFound)]
@@ -516,7 +509,7 @@ internal sealed class AcceptRunChangeHandler(WorkflowRunRepairs repairs, IAuditS
 /// Sends a signal to a workflow run, by its id or by its workflow and key: the run's workflow names the signal, and the
 /// value is read as the signal's type with the host's JSON metadata, then kept as a send from code keeps it.
 /// </summary>
-[Operation(JobsModule.SignalRun, Transports = WorkflowRunViews.Transports)]
+[Operation(WorkflowsModule.SignalRun, Transports = WorkflowsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Sends a signal its workflow declares to one workflow run, by the run's id or by its workflow and key, with a JSON value of the signal's type, and answers the outcome.")]
 [ProducesError(WorkflowOperationErrors.NotFound, ErrorKind.NotFound)]
@@ -602,9 +595,6 @@ internal sealed class SignalRunHandler(
 
 // What the operations show of a run's rows.
 internal static class WorkflowRunViews {
-    // Where the operations on runs are reached: as the other operations of the Jobs module are.
-    public const OperationTransports Transports = OperationTransports.Rpc | OperationTransports.Connection | OperationTransports.Mcp;
-
     public static WorkflowRunSummary Summary(WorkflowRunListRow run, WorkflowStepRow? waiting) {
         var open = WorkflowRunStates.IsOpen(run.State);
         return new WorkflowRunSummary {

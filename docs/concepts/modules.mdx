@@ -152,7 +152,8 @@ to end.
 A module's assemblies reference other modules only through their contract assemblies. A reference from the
 implementation or a part of one module to an assembly that declares another module, or to one of its parts, is
 reported (`ELMOD018`): every host that composes the first module would have to compose the second. Only the host, the
-assembly that gets the bootstrapper, references implementations. A contract assembly that references
+assembly that gets the bootstrapper, references implementations. The package of an [opt-in module](#opt-in-modules) may be
+referenced, because the reference composes nothing; a type inside its module is still `ELMOD002`. A contract assembly that references
 `Elarion.Abstractions` and other contracts only, as it should, runs no analyzer, so nothing checks its references.
 
 ### A module for more than one database
@@ -346,12 +347,13 @@ names it, on the assembly that gets the bootstrapper:
 
 ```csharp title="ElarionAssembly.cs (host)"
 // The pages and operations this application has for its operators. Without the line it has none of them.
-[assembly: OptInModules("Jobs", "Devices")]
+[assembly: OptInModules("Jobs", "Workflows")]
 ```
 
 | Module | Package | Without it |
 | --- | --- | --- |
 | [`Jobs`](/docs/capabilities/operating-jobs) | `Elarion.Jobs` | Jobs, queues and schedules run |
+| [`Workflows`](/docs/capabilities/operating-workflows) | `Elarion.Workflows` | Workflows and their schedules run |
 | [`Devices`](/docs/capabilities/devices#operations-for-people) | `Elarion.Devices` | Devices pair, report and take commands |
 | [`DeviceUpdates`](/docs/capabilities/device-updates#operations) | `Elarion.Devices.Updates` | Devices ask for software and get it |
 

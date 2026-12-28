@@ -57,6 +57,11 @@ internal sealed class ElarionStartCheck(
                 continue;
             }
 
+            if (group.Key == ElarionCapability.Workflows) {
+                WorkflowStoreGaps(services, group.ToList(), gaps);
+                continue;
+            }
+
             if (group.Key == ElarionCapability.DurableObjects && database is { Kind: not ElarionDatabaseKind.PostgreSql }) {
                 gaps.Add(DurableObjectsOffPostgreSql(group.ToList(), database));
                 continue;
@@ -64,10 +69,10 @@ internal sealed class ElarionStartCheck(
 
             var first = group.First();
             var more = group.Sum(static r => r.Handlers.Count) - 1;
-            // A protected column's use names the type that injects the protector, a handler or a service; a workflow's its class.
+            // A protected column's use names the type that injects the protector, a handler or a service; a durable object's its class.
             var kind = group.Key switch {
                 ElarionCapability.ProtectedColumns => "Type",
-                ElarionCapability.Workflows or ElarionCapability.DurableObjects => "Class",
+                ElarionCapability.DurableObjects => "Class",
                 _ => "Handler"
             };
             gaps.Add(
@@ -187,6 +192,9 @@ internal sealed class ElarionStartCheck(
     // The module of Elarion.Jobs whose operations read and change the job store (spec 0082).
     private const string JobsModule = "Jobs";
 
+    // The module of Elarion.Workflows whose operations read and change the workflow runs (spec 0165).
+    private const string WorkflowsModule = "Workflows";
+
     // The job store's users without it (ADR-0221). The jobs in one sentence, as for any capability, naming the first by
     // its job name as well, which is what its store and its operators know it by. The operations of the module Jobs in
     // a sentence of their own, which names the module and its two ways out, since not naming it is one.
@@ -206,14 +214,44 @@ internal sealed class ElarionStartCheck(
         }
 
         if (uses.Any(IsOperation))
-            gaps.Add(
-                $"Module {JobsModule} operates the job store, which Elarion.Jobs registers only on a SQL database, and no "
-                + $"{provider.Service.Name} is registered: name a SQL database with UsePostgreSql or UseSqlite, or take "
-                + $"\"{JobsModule}\" out of [assembly: OptInModules].");
+            gaps.Add(ModuleWithoutStore(JobsModule, "the job store", "Elarion.Jobs", provider));
 
         static bool IsOperation((string Module, string Handler, string? Job) use) {
             return use.Job is null && string.Equals(use.Module, JobsModule, StringComparison.Ordinal);
         }
+    }
+
+    // The users of the workflow store without it: a workflow by its class, and the operations of the module Workflows
+    // (spec 0165) in the sentence of an operator module.
+    private static void WorkflowStoreGaps(IServiceCollection services, List<ElarionHostRequirement> requirements, List<string> gaps) {
+        var provider = requirements[0];
+        var workflows = services
+            .Where(static descriptor => !descriptor.IsKeyedService)
+            .Select(static descriptor => descriptor.ImplementationInstance)
+            .OfType<WorkflowDescriptor>()
+            .ToList();
+        var uses = requirements.SelectMany(static r => r.Handlers.Select(handler => (r.Module, Class: handler))).ToList();
+        var classes = uses.Where(use => !IsOperation(use)).ToList();
+        if (classes.Count > 0)
+            gaps.Add(
+                $"Class {classes[0].Class} of module {classes[0].Module}{(classes.Count > 1 ? $" (and {classes.Count - 1} more)" : string.Empty)} "
+                + $"{ElarionComposition.Describe(ElarionCapability.Workflows)}, and no {provider.Service.Name} is registered: {provider.Remedy}.");
+
+        if (uses.Any(IsOperation))
+            gaps.Add(ModuleWithoutStore(WorkflowsModule, "the workflow runs", "Elarion.Workflows", provider));
+
+        // An application may have a module Workflows of its own, whose workflows are workflows.
+        bool IsOperation((string Module, string Class) use) {
+            return string.Equals(use.Module, WorkflowsModule, StringComparison.Ordinal)
+                   && !workflows.Any(workflow => workflow.Module == use.Module && workflow.WorkflowType.Name == use.Class);
+        }
+    }
+
+    // An operator module (ADR-0317) without the store its operations read and change, and its two ways out.
+    private static string ModuleWithoutStore(string module, string store, string package, ElarionHostRequirement provider) {
+        return $"Module {module} operates {store}, which {package} registers only on a SQL database, and no "
+               + $"{provider.Service.Name} is registered: name a SQL database with UsePostgreSql or UseSqlite, or take "
+               + $"\"{module}\" out of [assembly: OptInModules].";
     }
 
     private static string? JobNameOf(IServiceCollection services, string module, string handler) {

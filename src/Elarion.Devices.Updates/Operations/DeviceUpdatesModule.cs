@@ -33,11 +33,7 @@ namespace Elarion.Devices.Updates.Operations;
         DeviceUpdatesModule.ListRollouts, DeviceUpdatesModule.ListFailures, DeviceUpdatesModule.StartRollout,
         DeviceUpdatesModule.StopRollout, DeviceUpdatesModule.ResumeRollout
     ])]
-// It extends the module Devices and is nothing without it: it decides in one transaction with the devices and their history,
-// so a contract between the two would only hide that. A host that has this module is meant to have that one.
-#pragma warning disable ELMOD018
 public static partial class DeviceUpdatesModule {
-#pragma warning restore ELMOD018
     /// <summary>The operation <c>deviceUpdates.releases.list</c>, and its permission.</summary>
     public const string ListReleases = "deviceUpdates.releases.list";
 

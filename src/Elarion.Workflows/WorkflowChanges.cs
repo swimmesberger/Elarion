@@ -37,8 +37,7 @@ internal sealed record WorkflowChange(
 /// without ever making an advance wait: the last change of each step in a window of a quarter of a second, once per
 /// audience, or one event that tells an audience of more than 50 changed steps to read again, as the job store's
 /// <c>jobs.changed</c> (<see cref="ClientEventFeed{TKey, TChange, TEvent}"/> says how). It is off when the host has no
-/// client events, or its topics do not include <c>workflows.changed</c> (the Jobs module, whose part the operations on runs
-/// are, is switched off).
+/// client events, or its topics do not include <c>workflows.changed</c> (the host does not have the Workflows module).
 /// </summary>
 internal sealed class WorkflowChangeFeed(IServiceProvider services, TimeProvider time, ILogger<WorkflowChangeFeed> logger)
     : ClientEventFeed<(Guid RunId, string Step), WorkflowChange, WorkflowChanged>(services, time, logger) {

@@ -26,9 +26,10 @@ the order of the work.
 6. **A wait has no default timeout** and answers nothing when it passes (FR-018).
 7. **An exception from the method is a bug, not a business failure:** the advance is retried and no undo runs
    (FR-029). A failure the method wants to act on is a failed result of a step.
-8. **Operating runs is part of the Jobs module's operations** when both packages are referenced (FR-042), not a second
-   module with its own permission sets. *Instead:* a module `Workflows`. It would give a host two sets to grant for one
-   operator.
+8. **Operating runs is a module `Workflows` of its own**, opt-in, with its own permission sets (FR-042). It shipped as a
+   part of the Jobs module, so that one grant covered jobs and runs; [spec 0165](0165-operating-workflows.md) and
+   [ADR-0317](../docs/decisions/0317-a-battery-s-operator-module-is-opt-in.md) replaced that: a host could not have one
+   without the other, and who may retry a job could repair a run.
 9. **`workflows.runs.signal` exists as an operation** for an operator. An application's own approval is still its own
    command with its own permission, which sends the signal.
 10. **The limits are proposals:** 1 MB an answer, 1,000 steps a run with a warning at 500 (FR-015, FR-016).

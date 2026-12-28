@@ -14,6 +14,7 @@ using Elarion.Workflows;
 using Elarion.Workflows.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using WorkflowSets = Elarion.Workflows.ElarionPermissionSets.Workflows;
 
 namespace Elarion.Tests.Workflows;
 
@@ -609,19 +610,19 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
 
         refused.IsSuccess.Should().BeFalse();
         _trail.Records.Should().HaveCount(4, "an operation that changes nothing is not recorded");
-        var signal = _trail.Records.Single(static r => r.Action == JobsModule.SignalRun);
+        var signal = _trail.Records.Single(static r => r.Action == WorkflowsModule.SignalRun);
         signal.Outcome.Should().Be(AuditOutcome.Succeeded);
         signal.ResourceId.Should().Be(signalled.RunId.ToString());
         signal.UserId.Should().Be("op-1");
         signal.Details.Should().Contain("signal", "approval").And.Contain("outcome", "Accepted");
         signal.Details.Values.Should().NotContain(static v => v.Contains("granted"), "the value is not recorded");
-        var cancel = _trail.Records.Single(static r => r.Action == JobsModule.CancelRun);
+        var cancel = _trail.Records.Single(static r => r.Action == WorkflowsModule.CancelRun);
         cancel.ResourceId.Should().Be(cancelled.RunId.ToString());
         cancel.Details.Should().Contain("undo", "true").And.Contain("outcome", nameof(WorkflowCancelOutcome.Undoing));
-        var retry = _trail.Records.Single(static r => r.Action == JobsModule.RetryRunFrom);
+        var retry = _trail.Records.Single(static r => r.Action == WorkflowsModule.RetryRunFrom);
         retry.ResourceId.Should().Be(failed.RunId.ToString());
         retry.Details.Should().Contain("step", "charge").And.Contain("deleted", "1").And.Contain("reopened", "true");
-        var accept = _trail.Records.Single(static r => r.Action == JobsModule.AcceptRunChange);
+        var accept = _trail.Records.Single(static r => r.Action == WorkflowsModule.AcceptRunChange);
         accept.Outcome.Should().Be(AuditOutcome.Failed, "the refusal is recorded");
         accept.ResourceId.Should().Be(signalled.RunId.ToString());
     }
@@ -696,10 +697,16 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         };
     }
 
-    // The Jobs module and its part that carries the operations on runs, as the generated registrations compose them.
+    // The modules Jobs and Workflows, as the generated registrations compose them, the sets of both granted.
     private void Compose(IServiceCollection services) {
-        JobOperationsTests.ComposeModule(services, _trail);
-        JobsModulePartElarionModuleServices.ConfigureDefaultServices(services);
+        ComposeModules(services, _trail);
+    }
+
+    internal static void ComposeModules(IServiceCollection services, IAuditTrail trail) {
+        JobOperationsTests.ComposeModule(services, trail, static grants => grants
+            .Grant(Operator, WorkflowSets.Operate)
+            .Grant(Viewer, WorkflowSets.Read));
+        WorkflowsModuleElarionModuleServices.ConfigureDefaultServices(services);
     }
 
     private Task<JobTestHost> OperationsHostAsync(bool tenants = false, Action<IServiceCollection>? configure = null) {

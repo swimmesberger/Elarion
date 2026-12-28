@@ -277,10 +277,8 @@ public abstract class WorkflowTestHostScenarios {
 
     [Fact]
     public async Task Spec0083_FR042_UnderAStorePerTenant_AnOperationOnRunsInNoTenant_IsRefused_AndInTheTenantAnswers() {
-        await using var host = await StartAsync(new TenantWorkflowsHost(this, static services => {
-            JobOperationsTests.ComposeModule(services, new RecordingAuditTrail());
-            Elarion.Workflows.JobsModulePartElarionModuleServices.ConfigureDefaultServices(services);
-        }));
+        await using var host = await StartAsync(new TenantWorkflowsHost(this, static services =>
+            WorkflowOperationsTests.ComposeModules(services, new RecordingAuditTrail())));
         var tag = Tag();
         WorkflowScripts.On(tag, static async (input, run) => {
             var step = await run.StepAsync("read", new ReadStep(input.Tag));

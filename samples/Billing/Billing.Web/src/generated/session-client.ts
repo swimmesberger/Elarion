@@ -37,6 +37,7 @@ export const Modules = {
   "Invoicing": "Invoicing",
   "Jobs": "Jobs",
   "TimeTracking": "TimeTracking",
+  "Workflows": "Workflows",
 } as const
 export type ModuleName = (typeof Modules)[keyof typeof Modules]
 

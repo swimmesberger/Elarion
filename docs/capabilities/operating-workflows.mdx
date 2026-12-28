@@ -1,0 +1,75 @@
+---
+title: Operating workflows
+description: The Workflows module gives a host operations to look at workflow runs, cancel and signal them, run one again from a step and let a stalled one go on, each behind a permission the host grants.
+icon: Wrench
+---
+
+A host that runs [workflows](/docs/capabilities/workflows) can have the **Workflows module**: operations for its runs. A page, a
+script and an agent call the same operations, so an application writes no handler of its own to see where a run stands or to
+send it on.
+
+The module is [opt-in](/docs/concepts/modules#opt-in-modules). The host names it:
+
+```csharp title="ElarionAssembly.cs (host)"
+[assembly: OptInModules("Workflows")]
+```
+
+Without the line workflows, their schedules and `IWorkflows` work, and there are no operations and no permissions for them.
+With it, nobody may call an operation until the host grants a permission:
+
+```csharp
+builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
+    .Grant("support", ElarionPermissionSets.Workflows.Read)        // look, change nothing
+    .Grant("operator", ElarionPermissionSets.Workflows.Operate))); // look, cancel, signal, repair
+```
+
+It is a module of its own beside [`Jobs`](/docs/capabilities/operating-jobs): who may retry a failed job may not for that reason
+repair a run. A host names either or both.
+
+## The operations
+
+| Operation | What it does | In `Read` |
+| --- | --- | --- |
+| `workflows.runs.list` | Lists the runs, newest first, by workflow, state (stalled included) and key, with what each waits for. | yes |
+| `workflows.runs.get` | Answers one run from its stored rows: its input, its steps in order with their answers and errors, what it waits for and until when, and why it stalled. | yes |
+| `workflows.runs.cancel` | Cancels a run, with or without the undos of its steps. | |
+| `workflows.runs.retryFrom` | Deletes the records from a step on and lets a failed, cancelled or open run go on from there. | |
+| `workflows.runs.acceptChange` | Lets a stalled run go on with the current code from its first record that no longer fits. | |
+| `workflows.runs.signal` | Sends a signal to a run, its value checked against the signal's type. | |
+
+- **Permissions:** each operation requires the permission of its own name, such as `workflows.runs.cancel`. The set `Read` holds the
+  two that change nothing, `Operate` holds all six. A role that the host grants every permission (`GrantAll`) holds these too.
+- **Where they are offered:** on the operation wire and over connections. They become
+  [MCP tools](/docs/capabilities/transports/mcp#choosing-the-tools) when the host's tool selection names the module `Workflows`, as for
+  every module.
+- **A repair waits its turn.** `retryFrom` and `acceptChange` refuse a run whose advance is running, a step whose job has not ended,
+  and a run whose key has a newer one.
+
+## In a tenant
+
+A caller in a [tenant](/docs/capabilities/multi-tenancy) sees and changes that tenant's runs; a caller in no tenant or in the system
+scope those of every tenant. Under a [store per tenant](/docs/capabilities/tenant-stores) a run lives in its tenant's store, so a
+call in no tenant is refused with `workflows.tenant_required`: repeat it in the tenant.
+
+## Following a run
+
+The client event `workflows.changed` tells a page that a step of a run started or ended, per tenant, with the permission
+`workflows.runs.get`. It names the run, the step, its position and state, never the key, input, request or answer. A step's end is
+sent after its record commits.
+
+## Audit trail
+
+In a host with an [audit trail](/docs/concepts/auditing), every operation that changes something is recorded with the caller, the
+operation, the run and the outcome, and never with a signal's value. A host without an audit trail starts and runs the operations
+unrecorded: the module does not require a trail.
+
+## A host without a SQL database
+
+The module needs the store of the runs, which exists on a SQL database. A host that names the module and no SQL database is refused at
+start with a sentence that names the two ways out: name a SQL database, or take `"Workflows"` out of `[assembly: OptInModules]`.
+
+## Related
+
+- [Workflows](/docs/capabilities/workflows): declaring one, its steps, waits, undos and changes of its code.
+- [Operating jobs](/docs/capabilities/operating-jobs): a step that runs as a job is in the list of jobs too.
+- [Authorization](/docs/concepts/authorization): granting permissions and permission sets.

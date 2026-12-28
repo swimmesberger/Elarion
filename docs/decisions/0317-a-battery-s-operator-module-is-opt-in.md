@@ -75,6 +75,10 @@ every application that has a module `Settings` of its own (`ELMOD006`).
    the name of a module that is composed anyway: a typing error would otherwise be a page that is missing without a
    word. A module that depends on an opt-in module the host does not name is the error it is today (`ELMOD012`), whose
    text then says which name to add. A part of an opt-in module that is not composed is left out with it.
+   A module may reference the package of an opt-in module (`ELMOD018` does not report it): the rule exists because such a
+   reference makes every host compose the other module, and this one composes nothing. `Elarion.Workflows` runs steps as
+   jobs and has a module of its own, and a packaged business module enqueues jobs. The other module's own types stay out of
+   reach (`ELMOD002`).
 6. **The attribute is read at build time.** `SwitchableModules` and `OptInModules` answer two questions: may
    configuration switch it off, and does the application have it. A module can be in both.
 

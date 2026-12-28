@@ -52,8 +52,8 @@ builder.AddElarion(elarion => elarion
         .GrantAll("admin")
         .Grant("employee", ElarionPermissionSets.TimeTracking.BookTime)
         .Grant("lead", ElarionPermissionSets.TimeTracking.BookTime, ElarionPermissionSets.TimeTracking.PlanTasks)
-        .Grant("support", ElarionPermissionSets.Jobs.Read)
-        .Grant("operator", ElarionPermissionSets.Jobs.Operate)));
+        .Grant("support", ElarionPermissionSets.Jobs.Read, ElarionPermissionSets.Workflows.Read)
+        .Grant("operator", ElarionPermissionSets.Jobs.Operate, ElarionPermissionSets.Workflows.Operate)));
 
 // Infrastructure capabilities behind the Invoicing module's ports: the email sender, the collections agency and the OCR
 // engine. (The account-standing credit policy is a Core [ModuleContract] with a Core-internal [Service] impl — so it

@@ -2025,6 +2025,13 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **The operations on workflow runs are the module `Workflows`** (`Elarion.Workflows`, `Elarion.Jobs`, spec 0165, ADR-0317)
+  **[BREAKING]**. They were a part of the module `Jobs`. Their names stay (`workflows.runs.*`). **What to do:** name the module,
+  `[assembly: OptInModules("Jobs", "Workflows")]`, and grant its sets: `ElarionPermissionSets.Jobs` no longer holds a permission on
+  runs, so a role that operates runs gets `ElarionPermissionSets.Workflows.Operate`, or `Workflows.Read` to look. The constants are
+  on `WorkflowsModule` (`WorkflowsModule.CancelRun`), and an MCP tool selection that names `Jobs` names `Workflows` too. A module that
+  references the package of an opt-in module is no longer reported by `ELMOD018`. See
+  [Operating workflows](https://elarion.wimmesberger.dev/docs/capabilities/operating-workflows).
 - **The operations of a package are a module the host names** (`Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Jobs`,
   `Elarion.Devices`, `Elarion.Devices.Updates`, spec 0165, ADR-0317) **[BREAKING]**. A host that references one of these packages no
   longer has its operations, permissions, client event and page by the reference alone. **What to do:** name the modules the

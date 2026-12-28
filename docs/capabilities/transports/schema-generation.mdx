@@ -291,7 +291,7 @@ exposed feature flags, its permissions, the roles its handlers require, its
 description and permissions, so a version that widens one shows as a diff; the generated client leaves them out), its
 constants, and `"module"` at the top
 ([ADR-0162](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0162-an-operation-belongs-to-one-module.md)).
-The client-event topics carry no module and are exported whole. The name is the module's name as declared
+The client-event topics are the module's own; a topic registered by hand carries no module and is in the whole schema alone. The name is the module's name as declared
 (`Invoicing`), compared exactly. A module with no operation on the wire is refused, so a typo does not write an empty
 client. Pass the option through `ElarionSchemaGenerationOptions`:
 

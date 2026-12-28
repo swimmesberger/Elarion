@@ -516,6 +516,35 @@ public sealed class ModuleBoundaryAnalyzerTests {
     }
 
     [Fact]
+    public async Task Spec0165_FR002_AModuleThatReferencesThePackageOfAnOptInModule_IsNotReported_AndItsInternalsAre() {
+        // The reference composes nothing: a workflow runs on jobs, and its host may have the one module without the other.
+        var battery = CompileToImage(
+            """
+            namespace Acme.Battery {
+                public interface ICharge { }
+            }
+
+            namespace Acme.Battery.Operations {
+                [Elarion.Abstractions.Modules.AppModule("Battery", OptIn = true)]
+                public static class BatteryModule { }
+
+                public interface IGauge { }
+            }
+            """,
+            "Acme.Battery",
+            withManifest: true);
+
+        (await AnalyzeAsync(OrdersThatInject("Acme.Battery.ICharge"), battery)).Should().BeEmpty();
+        (await AnalyzeAsync(OrdersThatInject("Acme.Battery.Operations.IGauge"), battery))
+            .Should().ContainSingle(d => d.Id == "ELMOD002").Which.GetMessage(CultureInfo.InvariantCulture)
+            .Should().Contain("belongs to module 'Battery'");
+
+        static string OrdersThatInject(string type) {
+            return OrdersModuleSource + "namespace Acme.Orders { public sealed class Shipping(" + type + " dependency) { } }";
+        }
+    }
+
+    [Fact]
     public async Task APartThatReferencesItsOwnModulesImplementation_IsNotReported() {
         const string source =
             """

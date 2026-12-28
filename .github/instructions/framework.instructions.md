@@ -56,6 +56,10 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   uses without a provider refuses the host, never falls back silently. Modules
   own handlers, services, validators, jobs, consumers, actors, and client-event topics by namespace. Do not
   add flat, ungated handler maps or manually duplicate generated default registrations.
+- The operations with which a person looks at and changes what a package keeps (its jobs, its devices) are a module of
+  that package, declared `[AppModule(…, OptIn = true)]`, because the package does its work without them; the host names
+  it in `[assembly: OptInModules]` (ADR-0317). It has the permission sets `read` and `operate`, owns no tables, and is
+  added to `tests/Elarion.OperatorHost`, from which the schema of its page is written and compared.
 - Core modules map unconditionally; feature modules are enabled through configuration and must disappear
   consistently from registration, validation, HTTP, the operation wire, and MCP when disabled. A host still declares a
   core module even if it has no feature modules.

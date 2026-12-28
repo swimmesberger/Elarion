@@ -1280,7 +1280,8 @@
                       "BusinessRule",
                       "Internal",
                       "Unauthorized",
-                      "DecisionRequired"
+                      "DecisionRequired",
+                      "RateLimited"
                     ]
                   },
                   "message": {
@@ -1433,7 +1434,8 @@
                         "BusinessRule",
                         "Internal",
                         "Unauthorized",
-                        "DecisionRequired"
+                        "DecisionRequired",
+                        "RateLimited"
                       ]
                     },
                     "message": {
@@ -1813,7 +1815,8 @@
                       "BusinessRule",
                       "Internal",
                       "Unauthorized",
-                      "DecisionRequired"
+                      "DecisionRequired",
+                      "RateLimited"
                     ]
                   },
                   "message": {
@@ -2136,7 +2139,8 @@
                         "BusinessRule",
                         "Internal",
                         "Unauthorized",
-                        "DecisionRequired"
+                        "DecisionRequired",
+                        "RateLimited"
                       ]
                     },
                     "message": {
@@ -4066,7 +4070,7 @@
           "reopened"
         ]
       },
-      "module": "Jobs",
+      "module": "Workflows",
       "errors": {
         "concurrency.conflict": {
           "kind": "conflict"
@@ -4145,7 +4149,7 @@
           "outcome"
         ]
       },
-      "module": "Jobs",
+      "module": "Workflows",
       "errors": {
         "concurrency.conflict": {
           "kind": "conflict"
@@ -4312,7 +4316,8 @@
                   "BusinessRule",
                   "Internal",
                   "Unauthorized",
-                  "DecisionRequired"
+                  "DecisionRequired",
+                  "RateLimited"
                 ]
               },
               "message": {
@@ -4399,7 +4404,8 @@
                         "BusinessRule",
                         "Internal",
                         "Unauthorized",
-                        "DecisionRequired"
+                        "DecisionRequired",
+                        "RateLimited"
                       ]
                     },
                     "message": {
@@ -4436,7 +4442,7 @@
           "steps"
         ]
       },
-      "module": "Jobs",
+      "module": "Workflows",
       "errors": {
         "forbidden": {
           "kind": "forbidden"
@@ -4647,7 +4653,7 @@
           "hasPrevious"
         ]
       },
-      "module": "Jobs",
+      "module": "Workflows",
       "errors": {
         "forbidden": {
           "kind": "forbidden"
@@ -4711,7 +4717,7 @@
           "reopened"
         ]
       },
-      "module": "Jobs",
+      "module": "Workflows",
       "errors": {
         "concurrency.conflict": {
           "kind": "conflict"
@@ -4812,7 +4818,7 @@
           "outcome"
         ]
       },
-      "module": "Jobs",
+      "module": "Workflows",
       "errors": {
         "concurrency.conflict": {
           "kind": "conflict"
@@ -4871,6 +4877,9 @@
         "features": []
       },
       "TimeTracking": {
+        "features": []
+      },
+      "Workflows": {
         "features": []
       }
     },
@@ -5097,7 +5106,7 @@
         "module": "Jobs",
         "name": "operate",
         "label": "Operate jobs",
-        "description": "Look at the jobs, the queues, the schedules, the dead messages and the workflow runs, retry and cancel jobs one at a time or by a filter, pause and resume queues, pause, resume and run schedules, send dead messages again or remove them, and cancel, signal and repair workflow runs.",
+        "description": "Look at the jobs, the queues, the schedules and the dead messages, retry and cancel jobs one at a time or by a filter, pause and resume queues, pause, resume and run schedules, and send dead messages again or remove them.",
         "permissions": [
           "jobs.cancel",
           "jobs.cancelMany",
@@ -5116,13 +5125,7 @@
           "jobs.schedules.list",
           "jobs.schedules.pause",
           "jobs.schedules.resume",
-          "jobs.schedules.runNow",
-          "workflows.runs.acceptChange",
-          "workflows.runs.cancel",
-          "workflows.runs.get",
-          "workflows.runs.list",
-          "workflows.runs.retryFrom",
-          "workflows.runs.signal"
+          "jobs.schedules.runNow"
         ]
       },
       {
@@ -5130,16 +5133,14 @@
         "module": "Jobs",
         "name": "read",
         "label": "Look at jobs",
-        "description": "List the jobs, the queues, the schedules, the dead messages and the workflow runs, read one job with its stored command, one dead message with its body, and one run with its steps. Changes nothing.",
+        "description": "List the jobs, the queues, the schedules and the dead messages, read one job with its stored command and one dead message with its body. Changes nothing.",
         "permissions": [
           "jobs.deadMessages.get",
           "jobs.deadMessages.list",
           "jobs.get",
           "jobs.list",
           "jobs.queues.list",
-          "jobs.schedules.list",
-          "workflows.runs.get",
-          "workflows.runs.list"
+          "jobs.schedules.list"
         ]
       },
       {
@@ -5164,6 +5165,32 @@
         "permissions": [
           "timeTracking.addTask",
           "timeTracking.listTasks"
+        ]
+      },
+      {
+        "id": "workflows:operate",
+        "module": "Workflows",
+        "name": "operate",
+        "label": "Operate workflows",
+        "description": "Look at the workflow runs, cancel and signal them, run one again from a step, and let a stalled one go on with the current code.",
+        "permissions": [
+          "workflows.runs.acceptChange",
+          "workflows.runs.cancel",
+          "workflows.runs.get",
+          "workflows.runs.list",
+          "workflows.runs.retryFrom",
+          "workflows.runs.signal"
+        ]
+      },
+      {
+        "id": "workflows:read",
+        "module": "Workflows",
+        "name": "read",
+        "label": "Look at workflows",
+        "description": "List the workflow runs and read one with its input, its steps and their answers. Changes nothing.",
+        "permissions": [
+          "workflows.runs.get",
+          "workflows.runs.list"
         ]
       }
     ]

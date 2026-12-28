@@ -14,8 +14,7 @@ namespace Elarion.Workflows.Operations;
 /// <b>Who receives it.</b> The topic is per tenant and requires the permission of <c>workflows.runs.get</c>: a subscriber in
 /// a tenant receives the changes of that tenant's runs, a subscriber in no tenant those of every run of a store that
 /// several tenants share, and of the runs without a tenant. Under a store per tenant, a run lives in its tenant's store,
-/// and only that tenant's subscribers are told. It belongs to the operations on runs, which <c>Elarion.Workflows</c>
-/// carries as a part of the Jobs module: it is sent while that module is composed and switched on.
+/// and only that tenant's subscribers are told. It is sent in a host that has the Workflows module.
 /// </para>
 /// <para>
 /// <b>When.</b> A step whose handler runs in the advance starts (<see cref="State"/> is <see langword="null"/>) and ends

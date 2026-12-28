@@ -255,7 +255,8 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 
 ### Operating
 
-- **FR-042**: With the Jobs module composed, the operations `workflows.runs.list`, `workflows.runs.get`,
+- **FR-042**: With the module `Workflows` composed, which a host names
+  ([spec 0165](0165-operating-workflows.md), FR-008), the operations `workflows.runs.list`, `workflows.runs.get`,
   `workflows.runs.cancel`, `workflows.runs.retryFrom`, `workflows.runs.acceptChange` and `workflows.runs.signal` MUST
   exist, each with a permission of its own that nobody holds until the host grants it.
 - **FR-043**: `workflows.runs.get` MUST answer the run's steps, what it waits for and until when, from stored rows,

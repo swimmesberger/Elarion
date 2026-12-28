@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
+using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
@@ -545,11 +546,15 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
         return host;
     }
 
-    internal static void ComposeModule(IServiceCollection services, IAuditTrail trail) {
+    // The module as a host composes it, with its sets granted; alsoGrant grants those of another module, since the options of
+    // the first registration are the host's.
+    internal static void ComposeModule(IServiceCollection services, IAuditTrail trail,
+        Action<AuthorizationOptions>? alsoGrant = null) {
         JobsModuleElarionModuleServices.ConfigureDefaultServices(services);
-        services.AddElarionAuthorization(grants => grants
-            .Grant(Operator, JobSets.Operate)
-            .Grant(Viewer, JobSets.Read));
+        services.AddElarionAuthorization(grants => {
+            grants.Grant(Operator, JobSets.Operate).Grant(Viewer, JobSets.Read);
+            alsoGrant?.Invoke(grants);
+        });
         services.AddScoped<TestCaller>();
         services.AddScoped<ICurrentUser>(static sp => sp.GetRequiredService<TestCaller>().User);
         services.AddSingleton(trail);

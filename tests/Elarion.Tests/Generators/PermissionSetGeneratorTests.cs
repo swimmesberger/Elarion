@@ -221,9 +221,9 @@ public sealed class PermissionSetGeneratorTests {
     private static IReadOnlyList<MetadataReference> CreateMetadataReferences() {
         var trustedPlatformAssemblies = (string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES");
         trustedPlatformAssemblies.Should().NotBeNull();
-        // Elarion.Jobs ships the module Jobs (spec 0082), and Elarion.Workflows a part of it (spec 0083), whose permissions
-        // and sets a compilation that references them aggregates, and so do the test suite's own fixture modules; the
-        // tests' modules are the only ones of their compilation.
+        // Elarion.Jobs, Elarion.Workflows and the device packages ship opt-in modules (ADR-0317), and the test suite's own
+        // fixtures ship modules whose permissions and sets a compilation that references them aggregates; the tests' modules
+        // are the only ones of their compilation.
         return trustedPlatformAssemblies!
             .Split(Path.PathSeparator)
             .Where(static path =>
