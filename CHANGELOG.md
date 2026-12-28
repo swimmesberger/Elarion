@@ -2025,6 +2025,18 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **An actor consumes no event and no journal** (`Elarion.Actors`, `Elarion.Abstractions`, `Elarion.Messaging.Journals`,
+  `Elarion.Journals`, spec 0157, ADR-0309) **[BREAKING]**. A delivery reaches one node, and each node has an actor of its own for a
+  key, so the event changed the memory of whichever node ran it. `[ConsumeEvent]` in an `[Actor]` fails the build with `ELACT014`,
+  `[ConsumeJournal]` is an attribute of classes only, and `[ActorKey]`, `JournalConsumerDescriptor.RoleOf`,
+  `EventSubscriptionDescriptor.ResolveDeliveryRole` and the diagnostics `ELACT008` to `ELACT010` are gone. **What to do:** move the
+  method into a handler with `[ConsumeEvent]` or `[ConsumeJournal]` that writes a row or calls a
+  [durable object](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects); a `[ConsumeJournal]` handler keeps the name
+  and goes on at its position. Work for the one node that owns something live is a message or a job the handler sends with
+  `EnqueueOptions.Role`. **Before you deploy it,** let the nodes of the former version handle what they have, because no node takes a
+  delivery that is bound to a role of actors any more. This has to answer 0, in each tenant's store too:
+  `SELECT count(*) FROM elarion_queue_messages WHERE role IS NOT NULL AND (queue = 'events' OR queue LIKE 'journal:%')`. See
+  [Events and actors](https://elarion.wimmesberger.dev/docs/concepts/actors/integrations#events).
 - **A position in a `StreamHub` names its hub** (`Elarion`, `Elarion.AspNetCore`, spec 0157, ADR-0309) **[BREAKING]**. Every hub
   counts from 1, so a browser that reconnected at another node or after a restart asked for what follows number 5000 and got no
   greeting and no sign that the stream was another one. The position is a `StreamPosition` now, the hub and the number, and a hub

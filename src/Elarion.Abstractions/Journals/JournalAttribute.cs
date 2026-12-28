@@ -63,11 +63,6 @@ public sealed class JournalEntryAttribute(string name) : Attribute {
 /// The position moves in the handler's transaction, so an entry takes effect once. One that fails holds up its key and no
 /// other: it moves with the later entries of the key to a private queue of the consumer, <c>journal:{name}</c>, which tries it
 /// again and keeps it when it is dead.
-/// <para>
-/// On a public method of an <c>[Actor]</c> that takes one entry, the entries go to the actor whose key is the journal's, one
-/// after the other in their order. The actor's turn is no part of the transaction that moves the position, so a crash
-/// between them runs the turn again.
-/// </para>
 /// </remarks>
 /// <example>
 /// <code>
@@ -79,7 +74,7 @@ public sealed class JournalEntryAttribute(string name) : Attribute {
 /// The name its position is stored under, unique in the application. A consumer with a new name is a new consumer, unless
 /// <see cref="Aliases"/> has its former one.
 /// </param>
-[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, Inherited = false)]
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class ConsumeJournalAttribute(string name) : Attribute {
     /// <summary>The name its position is stored under.</summary>
     public string Name { get; } = name;

@@ -105,9 +105,6 @@ consumer passes over the others.
 public sealed class SendReceipt(IQueue<Receipt> receipts) : IHandler<OrderPaid> { … }
 ```
 
-A method of an [actor](/docs/concepts/actors/integrations#events-in-order) can be a consumer too: each actor gets the
-entries of its key, in order.
-
 The name in `[ConsumeJournal]` is what the position is stored under. The class may be renamed and moved; a new name is a
 new consumer, unless `Aliases` lists the former one. Then the first node with the new name takes the position over, and
 nodes that know only the former name stop reading, so a rolling deployment repeats nothing. A new consumer begins with what
@@ -254,9 +251,6 @@ the consumer's private queue.
 `IJournalStore`, `JournalDescriptor` and `JournalConsumerDescriptor` are for a package that builds something of its own on
 the journal. It registers a journal and its consumers by name and appends entries under ids of its own. An application uses
 `IJournal<T>`.
-
-`JournalConsumerDescriptor.RoleOf` names the role whose holder alone may handle an entry. An entry for a role this node does
-not hold goes to the consumer's private queue with the later ones of its key, and the holder takes it from there.
 
 ## Testing
 

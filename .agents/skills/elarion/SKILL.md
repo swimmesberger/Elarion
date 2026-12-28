@@ -303,17 +303,15 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
 - The generated facade is `I{ClassName-minus-Actor}`; methods must return
   `Task`/`Task<T>`/`ValueTask`/`ValueTask<T>`/`IAsyncEnumerable<T>` (ELACT002 otherwise). Actors are
   module-scoped like handlers — outside a module they warn (ELACT003) and are not registered.
-- **Events into an actor**: `[ConsumeEvent]` on a public method that takes one integration event; the event's property of the
-  key type, or `[ActorKey(nameof(Event.Prop))]`, picks the actor. Each event is delivered on its own, in no order. When the
-  order matters, the event derives from a type with `[Journal("orders", Key = nameof(OrderId))]` and the method has
-  `[ConsumeJournal("name")]` instead: the actor of that key gets its entries one after another. Return
-  `Task<Result>` to answer an error; a turn may run again after a crash. See
-  <https://elarion.wimmesberger.dev/docs/concepts/actors/integrations>.
+- **An actor consumes no event** (ELACT014): a delivery reaches one node, and each node has an actor of its own for the key.
+  Consume the event in a handler that writes a row or calls a durable object; work for the one node that owns something live is a
+  message the handler sends with `EnqueueOptions { Role = "…" }`. See
+  <https://elarion.wimmesberger.dev/docs/concepts/actors/integrations#events>.
 - **Ordered streams (ADR-0052)** — when a consumer needs *every element in order with completion/resume*
   (not latest-wins): the actor owns an `Elarion.Streams.StreamHub<T>` field, publishes inside turns, and
   exposes `IAsyncEnumerable<StreamItem<T>> Watch(StreamPosition? resumeAfter) => _hub.SubscribeSequenced(new() {
   ResumeAfter = resumeAfter })` — a facade stream (attach = mailbox turn, enumeration
-  off-mailbox). No `CancellationToken` param, no `[ConsumeEvent]` or `[ConsumeJournal]` on stream methods (ELACT012). A live
+  off-mailbox). No `CancellationToken` param on stream methods (ELACT012). A live
   enumeration retains the activation against idle passivation (refCount lifetime); snapshot-conflict
   and shutdown passivations ignore retention — so still complete the hub in `OnDeactivateAsync`
   (re-activation = a new hub). A position names its hub: one of another node or from before a restart is answered as for a new
@@ -348,9 +346,7 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   with its table in the migration stream `Elarion.Coordination`, with or without EF Core): one instance is elected home, calls elsewhere fail with
   `ActorNotHomedException` (for HTTP endpoints, SSE and WebSockets, bridge with the role-holder proxy —
   `app.UseElarionRoleHolderProxy("actors", "/live-prefixes…")` before routing + `AddElarionInstanceAddress()`
-  on every instance; installs nothing without a lease, and the prefix list is the future ingress rule), and
-  event delivery follows the lease automatically: the delivery of an event to such an actor is a message bound to the
-  `"actors"` role, so only the holder runs it (no gate to wire).
+  on every instance; installs nothing without a lease, and the prefix list is the future ingress rule).
   Keyed actors that need spread instead use `Placement = ActorPlacementMode.VirtualShards` +
   `AddElarionPostgreSqlActorSharding()` (fixed `actors:partition-N` role leases, ADR-0061).
   Reads from any instance use `IActorStateReader.ReadAsync<TState>(key)` (snapshot, no activation).
@@ -899,7 +895,7 @@ the Vite dev server and proxy the operations to the host.
   With `Elarion.Messaging.Journals` referenced and the database named, an integration event is one entry of a journal,
   written in the publisher's transaction, and each consumer gets it as a message of its own (queue `events`), retried
   alone and kept as a dead message when it fails for good. Write consumers as handlers (`[ConsumeEvent]` on an `IHandler<TEvent>`):
-  their database work takes effect once, no inbox or `[AllowDuplicates]` needed. A `[NoTransaction]`, method or actor
+  their database work takes effect once, no inbox or `[AllowDuplicates]` needed. A `[NoTransaction]` or method
   consumer runs at least once. For a call to another system pass `IMessageContext.Id` as its idempotency key. Before you rename or
   move a consumer class, give it `[ConsumeEvent(Name = "…")]` or list its former name in `Aliases`: its position and waiting
   deliveries are kept under the name. Events whose order matters derive from a `[Journal]` type with a key; a

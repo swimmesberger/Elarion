@@ -593,7 +593,7 @@ _Avoid_: channel, bus (which names the pub/sub mechanism), tier
 **Consumer**:
 Code that reacts to an event, or a handler that reads a journal from a position of its own (`[ConsumeJournal]`). The
 handler form runs the full handler pipeline; the method form is for a lightweight side effect of an event that does not
-need it, and for an actor, which gets events or the entries of its key. A consumer never returns a reply.
+need it. A consumer never returns a reply, and an actor is never one (ADR-0309).
 _Avoid_: subscriber, listener, event handler (which reads as a handler)
 
 **Delivery**:
