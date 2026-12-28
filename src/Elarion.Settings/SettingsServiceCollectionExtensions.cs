@@ -48,8 +48,6 @@ public static class SettingsServiceCollectionExtensions {
 
         services.TryAddSingleton<ISettingsStore, InProcessSettingsStore>();
         services.TryAddSingleton<ISettingDefinitionCatalog, SettingDefinitionCatalog>();
-        // The host's start check reads it: a composed module that declares settings needs this subsystem (spec 0057).
-        services.TryAddSingleton(SettingsSubsystem.Instance);
 
         // The pin check needs only the catalog and IConfiguration, so it is singleton-safe.
         services.TryAddSingleton<ISettingPins, SettingPins>();

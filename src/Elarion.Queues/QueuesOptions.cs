@@ -1,7 +1,5 @@
 using System.Globalization;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Primitives;
 
 namespace Elarion.Queues;
 
@@ -132,13 +130,5 @@ public sealed class QueueOptions {
 
     internal static bool IsWeight(int value) {
         return value is >= 1 and <= 1000;
-    }
-}
-
-internal sealed class QueuesOptionsChangeTokenSource(IConfiguration section) : IOptionsChangeTokenSource<QueuesOptions> {
-    public string Name => Options.DefaultName;
-
-    public IChangeToken GetChangeToken() {
-        return section.GetReloadToken();
     }
 }

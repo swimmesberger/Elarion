@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Paging;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Workflows;
@@ -55,6 +56,7 @@ internal sealed partial record WorkflowRunListRow {
 /// Newest first is by id: a run's id is a version 7 GUID minted when it was started, so the primary key serves a
 /// list without a filter and a page continues after the last id of the page before it.
 /// </remarks>
+[UsesCapability(ElarionCapability.Workflows)]
 internal sealed class WorkflowRunBrowser(ISqlSession session, WorkflowCatalog catalog, WorkflowRunStore runs,
     IServiceProvider services) {
     private static readonly SqlSortMap<WorkflowRunListRow> NewestFirst = SqlSortMap<WorkflowRunListRow>

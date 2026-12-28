@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Serialization;
 using Microsoft.Extensions.DependencyInjection;
@@ -64,6 +65,7 @@ public static class DeviceConfigurationLimits {
 /// if (!changed.IsSuccess) return changed.Error;
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.Devices)]
 public interface IDeviceConfigurations {
     /// <summary>
     /// Says that the configuration of a device changed. A connected device gets the new content at once, any other when it

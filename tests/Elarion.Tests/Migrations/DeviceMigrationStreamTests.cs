@@ -272,6 +272,10 @@ public sealed class SqliteDeviceMigrationStreamTests(SqliteMigrationsFixture fix
         services.AddElarionSqlite(fixture.CreateConnectionString());
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
         services.AddElarionDeviceUpdates(options => options.PublicKeys.Add(build.PublicKey));
+        // The updates bring the devices, whose streams come first and refuse too.
+        foreach (var other in services.Where(static service =>
+                     service.ImplementationInstance is MigrationStream { Name: not "Elarion.Devices.Updates" }).ToList())
+            services.Remove(other);
         await using var host = services.BuildServiceProvider();
 
         var migrate = () => host.GetRequiredService<IMigrationRunner>().MigrateAsync(TestContext.Current.CancellationToken);

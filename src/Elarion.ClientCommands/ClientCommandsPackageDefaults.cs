@@ -18,7 +18,8 @@ public sealed class ClientCommandsPackageDefaults : IElarionPackageDefaults {
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
-        if (elarion.Database is { Kind: ElarionDatabaseKind.PostgreSql }
+        if (elarion.Uses(ElarionCapability.ClientCommands)
+            && elarion.Database is { Kind: ElarionDatabaseKind.PostgreSql }
             && elarion.Services.All(static descriptor => descriptor.IsKeyedService || descriptor.ServiceType != typeof(IClientCommands)))
             elarion.Services.AddElarionPostgreSqlClientCommands();
     }

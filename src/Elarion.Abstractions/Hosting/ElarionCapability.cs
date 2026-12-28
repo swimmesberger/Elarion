@@ -1,10 +1,11 @@
 namespace Elarion.Abstractions.Hosting;
 
 /// <summary>
-/// A capability a handler declares or the framework attaches to it, and that a provider must register (ADR-0152). The
-/// generated registration of a module records each capability its handlers use; the composition entry calls the
-/// default registration of the packages the host references, and the host refuses to start when a used capability
-/// has no provider.
+/// A capability the application uses and a provider must register (ADR-0152, ADR-0306): a handler declares it, the framework
+/// attaches it, or a type injects a contract that names it (<see cref="UsesCapabilityAttribute"/>). The generated
+/// registration records each use; the composition entry calls the default registration of the packages the host
+/// references, which registers a store only for a capability that is used, and the host refuses to start when a used
+/// capability has no provider.
 /// </summary>
 /// <remarks>
 /// The values are fixed: a module's generated registration holds them as compiled constants, so a module built against an
@@ -91,24 +92,70 @@ public enum ElarionCapability {
     /// <c>Elarion.ClientCommands</c> registers on PostgreSQL. The use names the record in
     /// <see cref="ElarionCapabilityUse.Handler"/>.
     /// </summary>
-    ClientCommands = 17
+    ClientCommands = 17,
+
+    /// <summary>
+    /// A module runs sessions of agents: the runtime and its session store, which <c>Elarion.Agents</c> registers. The
+    /// module of the package uses them, so composing it is the use.
+    /// </summary>
+    Agents = 18,
+
+    /// <summary>
+    /// A type calls the devices and applications that are connected (<c>IClientCalls</c>): the relay between nodes, which
+    /// <c>Elarion.Connections.PostgreSql</c> registers on PostgreSQL.
+    /// </summary>
+    ClientCalls = 19,
+
+    /// <summary>
+    /// A type publishes integration events (<c>IIntegrationEventBus</c>): the durable bus, which
+    /// <c>Elarion.Messaging.Journals</c> registers on a SQL database, or the bus the host registers itself. What consumes
+    /// one is <see cref="EventConsumers"/>.
+    /// </summary>
+    IntegrationEvents = 20,
+
+    /// <summary>
+    /// A module declares settings (<c>[SettingDefinitions]</c>), or a type reads or writes them (<c>ISettingsManager</c>): the
+    /// settings subsystem (<c>Elarion.Settings</c>).
+    /// </summary>
+    Settings = 21,
+
+    /// <summary>A type manages app passwords or service accounts (<c>IAppPasswords</c>, <c>IServiceAccounts</c>): their store.</summary>
+    AppPasswords = 22,
+
+    /// <summary>
+    /// A SQL resource filter reads shares (<c>[ResourceFilter(Shared = true)]</c>), or a type writes them
+    /// (<c>IResourceGrantStore</c>): the table of grants.
+    /// </summary>
+    ResourceGrants = 23,
+
+    /// <summary>A type works with the registry of devices (<c>IDevices</c>, <c>IDeviceCommands</c>, …): its store (<c>Elarion.Devices</c>).</summary>
+    Devices = 24,
+
+    /// <summary>A type works with releases of device software (<c>IDeviceReleases</c>): their store (<c>Elarion.Devices.Updates</c>).</summary>
+    DeviceUpdates = 25
 }
 
 /// <summary>
-/// One use of a capability, recorded by the generated registration of a module while it composes: the capability,
-/// the module and the handler that uses it. The composition entry reads them to call the package defaults and to say,
-/// at start, which handler has no provider.
+/// One use of a capability, recorded by the generated registration while the host composes: the capability, the module and
+/// the type that uses it. The package defaults read them (<see cref="IElarionBuilder.Uses"/>), and the start check says
+/// which type has no provider.
 /// </summary>
 public sealed record ElarionCapabilityUse {
+    /// <summary>
+    /// The <see cref="Module"/> of a use outside every module: by a kernel service, by a class of the host's own assembly, or
+    /// stated by the host (<see cref="IElarionBuilder.DeclareUse"/>). No module can have this name.
+    /// </summary>
+    public const string Host = "<Host>";
+
     /// <summary>The capability used.</summary>
     public required ElarionCapability Capability { get; init; }
 
-    /// <summary>The module the handler belongs to.</summary>
+    /// <summary>The module the type belongs to, or <see cref="Host"/>.</summary>
     public required string Module { get; init; }
 
     /// <summary>
-    /// The handler's class name; for <see cref="ElarionCapability.ProtectedColumns"/>, the name of the type that injects the
-    /// protector, a handler or a service.
+    /// The class name of the handler that declares the capability, or of the type that injects a contract of it, a handler or
+    /// a service.
     /// </summary>
     public required string Handler { get; init; }
 
@@ -119,10 +166,31 @@ public sealed record ElarionCapabilityUse {
     public string? Detail { get; init; }
 
     /// <summary>
-    /// Whether the handler works without the capability's provider, and uses it only where the host has one: an
+    /// The name of the contract the type injects (<c>IJobs</c>), when the use is a constructor parameter whose type names its
+    /// capability; <see langword="null"/> when the type declares the capability or the host states the use.
+    /// </summary>
+    public string? Contract { get; init; }
+
+    /// <summary>
+    /// Whether the type works without the capability's provider, and uses it only where the host has one: an
     /// <c>[Auditable(RequiresTrail = false)]</c> handler of a module a package ships, which cannot know whether its host
-    /// keeps an audit trail. The start check refuses no host for an optional use; a package's default registration still
-    /// counts it (<see cref="IElarionBuilder.Uses"/>), so a host that references the provider's package gets the provider.
+    /// keeps an audit trail, or a constructor parameter that may be missing (<c>IJobs? jobs = null</c>). The start check
+    /// refuses no host for an optional use; a package's default registration still counts it
+    /// (<see cref="IElarionBuilder.Uses"/>), so a host that references the provider's package gets the provider.
     /// </summary>
     public bool IsOptional { get; init; }
+
+    /// <summary>
+    /// Whether configuration switches the use's module off. Such a use counts for what is registered, because the tables
+    /// follow the build and two nodes of one database may be configured differently (ADR-0143, ADR-0306), and not for what
+    /// the host is refused for. A module compiled before this member existed records its uses only while it is on, for
+    /// which <see langword="false"/> is right.
+    /// </summary>
+    public bool IsModuleSwitchedOff { get; init; }
+
+    /// <summary>
+    /// Whether the host is refused when the capability has no provider, or its provider lacks an option: the type runs here and
+    /// cannot do without. A package's start check asks it (<see cref="IElarionBuilder.CheckAtStart"/>).
+    /// </summary>
+    public bool IsRequired => !IsOptional && !IsModuleSwitchedOff;
 }

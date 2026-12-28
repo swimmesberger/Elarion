@@ -45,10 +45,11 @@ builder.Services.AddElarionMigrations(
 // The composition entry (ADR-0152). The database is named once: PostgreSQL, the one NpgsqlDataSource every subsystem
 // shares, and the scoped SQL session that handlers inject and that is the unit of work of every request (ADR-0142).
 // Command logging is wired from the host's logger factory; parameter values stay out of logs unless
-// EnableParameterLogging is set, here in development only. Because the database is SQL and the packages are
-// referenced, the entry registers the journal of the integration events (RegisterDevice's DeviceRegistered commits with the
-// device), the queues that deliver them (to ProvisionDevice), the validator, the module's handlers, JSON metadata
-// and kernel services. Every operation requires a signed-in caller holding the permission named like it (ADR-0141); the
+// EnableParameterLogging is set, here in development only. The entry registers what the composed modules use on this
+// database (ADR-0306): the journal of the integration events (RegisterDevice's DeviceRegistered commits with the
+// device), the queues that deliver them (to ProvisionDevice), the devices with their registration, pairing, presence,
+// configuration and commands (their kind, EdgeSensor, is part of the Telemetry module), the validator, the module's
+// handlers, JSON metadata and kernel services. Every operation requires a signed-in caller holding the permission named like it (ADR-0141); the
 // consumer is no operation and takes none. A device may send readings and nothing else. The operator role holds the
 // permissions of this application and of the two modules of the device packages.
 builder.AddElarion(elarion => elarion
@@ -64,9 +65,6 @@ builder.AddElarion(elarion => elarion
         .Grant(OperatorKeyAuthenticationHandler.OperatorRole, ElarionPermissionSets.Devices.Operate)
         .Grant(OperatorKeyAuthenticationHandler.OperatorRole, ElarionPermissionSets.DeviceUpdates.Operate)));
 
-// The devices on the same database: registration, pairing, presence, configuration and commands. Their kind, EdgeSensor, is
-// part of the Telemetry module.
-builder.Services.AddElarionPostgreSqlDevices();
 if (!string.IsNullOrWhiteSpace(releaseKey))
     builder.Services.AddElarionDeviceUpdates(options => options.PublicKeys.Add(releaseKey));
 

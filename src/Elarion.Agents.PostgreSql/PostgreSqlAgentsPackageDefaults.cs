@@ -16,7 +16,7 @@ public sealed class PostgreSqlAgentsPackageDefaults : IElarionPackageDefaults {
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
-        if (elarion.Database is { Kind: ElarionDatabaseKind.PostgreSql })
+        if (elarion.Uses(ElarionCapability.Agents) && elarion.Database is { Kind: ElarionDatabaseKind.PostgreSql })
             elarion.Services.AddElarionPostgreSqlAgentSessions();
     }
 }

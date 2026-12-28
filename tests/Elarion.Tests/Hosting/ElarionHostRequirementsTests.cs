@@ -43,7 +43,7 @@ public sealed class ElarionHostRequirementsTests {
 
         var requirements = ElarionHostRequirements.Of(builder.Services, "Items");
 
-        requirements.Select(static r => r.Service.Name).Should().Equal("IClock", "IWorkerDirectory", "IAuditTrail", "IHandlerCache");
+        requirements.Select(static r => r.Service).Should().Equal("IClock", "IWorkerDirectory", "IAuditTrail", "IHandlerCache");
         requirements[0].Should().BeEquivalentTo(new {
             Module = "Items", Kind = ElarionHostRequirementKind.RequiredPort, Reason = "required port",
             Remedy = "register exactly one implementation", IsProvided = false
@@ -99,7 +99,7 @@ public sealed class ElarionHostRequirementsTests {
         });
 
         ElarionHostRequirements.Of(builder.Services, "Items").Should().ContainSingle()
-            .Which.Service.Should().Be<IWorkerDirectory>();
+            .Which.Service.Should().Be(nameof(IWorkerDirectory));
         ElarionHostRequirements.Of(builder.Services, "Nobody").Should().BeEmpty();
         ElarionHostRequirements.Of(builder.Services).Select(static r => r.Module).Should().Equal("Items", "Payroll");
     }

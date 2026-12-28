@@ -691,7 +691,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
     }
 
     private void Drained(IServiceCollection services, TimeSpan? maxPostponed) {
-        services.RemoveAll<QueueWorker>();
+        services.AddElarionQueues(static options => options.RunWorker = false);
         services.RemoveAll<TimeProvider>();
         services.AddSingleton<TimeProvider>(_clock);
         if (maxPostponed is not { } limit) return;

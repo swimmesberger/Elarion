@@ -32,11 +32,29 @@ internal static class JobDrain {
     // The host's services as a host without a worker has them.
     private sealed class WithoutWorker(IServiceProvider services) : IServiceProvider {
         public object? GetService(Type serviceType) {
-            if (serviceType == typeof(QueueWorker)) return null;
-            if (serviceType == typeof(IOptions<QueuesOptions>)) return Options.Create(new QueuesOptions { RunWorker = false });
+            if (serviceType == typeof(IOptionsMonitor<QueuesOptions>) || serviceType == typeof(IOptions<QueuesOptions>))
+                return new WithoutWorkerOptions(services.GetRequiredService<IOptionsMonitor<QueuesOptions>>());
             if (serviceType == typeof(IQueueTestSupport)) return new QueueTestSupport(this, services.GetRequiredService<QueueCatalog>());
 
             return services.GetService(serviceType);
+        }
+    }
+
+    private sealed class WithoutWorkerOptions(IOptionsMonitor<QueuesOptions> host) : IOptionsMonitor<QueuesOptions>, IOptions<QueuesOptions> {
+        public QueuesOptions CurrentValue => Get(null);
+
+        public QueuesOptions Value => Get(null);
+
+        public QueuesOptions Get(string? name) {
+            var options = new QueuesOptions();
+            foreach (var property in typeof(QueuesOptions).GetProperties().Where(static property => property.CanWrite))
+                property.SetValue(options, property.GetValue(host.CurrentValue));
+            options.RunWorker = false;
+            return options;
+        }
+
+        public IDisposable? OnChange(Action<QueuesOptions, string?> listener) {
+            return null;
         }
     }
 }

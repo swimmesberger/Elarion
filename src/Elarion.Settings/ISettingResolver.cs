@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Serialization;
 
 namespace Elarion.Settings;
@@ -16,6 +17,7 @@ namespace Elarion.Settings;
 /// definition's type is reported through <see cref="ResolvedSetting.IsUnreadable"/> and
 /// <see cref="ResolvedSetting.UnreadableReason"/> instead of failing the whole call.
 /// </remarks>
+[UsesCapability(ElarionCapability.Settings)]
 public interface ISettingResolver {
     /// <summary>Resolves one definition in a concrete scope.</summary>
     /// <exception cref="SettingProtectionException">A stored secret cannot be unprotected.</exception>

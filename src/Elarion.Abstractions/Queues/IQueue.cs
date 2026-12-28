@@ -1,4 +1,5 @@
 using System.Globalization;
+using Elarion.Abstractions.Hosting;
 
 namespace Elarion.Abstractions.Queues;
 
@@ -7,6 +8,7 @@ namespace Elarion.Abstractions.Queues;
 /// A message is written on the scope's SQL session, so it commits or rolls back with the caller's other writes.
 /// </remarks>
 /// <typeparam name="T">The message, a class with <see cref="QueueAttribute"/>.</typeparam>
+[UsesCapability(ElarionCapability.Queues)]
 public interface IQueue<in T> where T : class {
     /// <summary>Sends <paramref name="message"/>, due now.</summary>
     /// <returns>The id of the message that waits now, and what became of the send.</returns>

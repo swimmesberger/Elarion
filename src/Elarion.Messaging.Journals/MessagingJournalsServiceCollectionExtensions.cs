@@ -3,7 +3,6 @@ using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Queues;
 using Elarion.Messaging;
 using Elarion.Messaging.Journals;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 // A registration extension lives in the namespace of the type it extends (ADR-0189).
@@ -17,18 +16,15 @@ public static class MessagingJournalsServiceCollectionExtensions {
     /// <c>[ConsumeEvent]</c> consumer as a reader of that journal with deliveries in the queue <c>events</c>.
     /// </summary>
     /// <param name="services">The service collection.</param>
-    /// <param name="configuration">
-    /// The host's configuration, with the sections <c>Elarion:Journals</c> and <c>Elarion:Queues</c>.
-    /// </param>
     /// <remarks>
-    /// A host that did not register <c>AddElarionJournals</c> or <c>AddElarionQueues</c> itself gets them here. A bus the host
-    /// registered before stays.
+    /// This registers the journals and the queues too, which read the sections <c>Elarion:Journals</c> and <c>Elarion:Queues</c> of
+    /// the host's configuration. A bus the host registered before stays.
     /// </remarks>
-    public static IServiceCollection AddElarionDurableEvents(this IServiceCollection services, IConfiguration? configuration = null) {
+    public static IServiceCollection AddElarionDurableEvents(this IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(services);
         if (services.Any(static d => d.ServiceType == typeof(EventCatalog))) return services;
 
-        if (services.All(static d => d.ServiceType != typeof(IJournalStore))) services.AddElarionJournals(configuration);
+        services.AddElarionJournals();
         // The host may name another bus before or after this call; then nothing is to be read for its consumers.
         services.AddSingleton(sp => new EventCatalog(
             services.LastOrDefault(static d => d.ServiceType == typeof(IIntegrationEventBus))?.ImplementationType == typeof(JournalIntegrationEventBus)

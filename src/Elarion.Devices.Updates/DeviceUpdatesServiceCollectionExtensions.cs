@@ -11,24 +11,31 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>Registers updates of device software (spec 0131, ADR-0281).</summary>
 public static class DeviceUpdatesServiceCollectionExtensions {
     /// <summary>
-    /// Registers <see cref="IDeviceReleases"/> and <see cref="IDeviceUpdates"/> beside the devices of
-    /// <c>AddElarionPostgreSqlDevices()</c>, and the migration stream <c>Elarion.Devices.Updates</c> that creates their tables.
-    /// <c>MapElarionDeviceProtocol</c> then offers releases to the devices that report.
+    /// Registers <see cref="IDeviceReleases"/> and <see cref="IDeviceUpdates"/>, the devices they belong to where the host has none, and the
+    /// migration stream <c>Elarion.Devices.Updates</c> that creates their tables. <c>MapElarionDeviceProtocol</c> then offers
+    /// releases to the devices that report.
     /// </summary>
+    /// <remarks>
+    /// The composition entry calls it on a host with PostgreSQL as soon as something uses device updates; the host calls it to set
+    /// the public key of its build, before or after <c>AddElarion</c>. A host composed with <c>AddElarion</c> that has no key
+    /// refuses to start.
+    /// </remarks>
     /// <param name="services">The service collection.</param>
     /// <param name="configure">Sets the options, with at least one public key; a repeated call changes the same ones.</param>
     /// <returns>The same service collection for chaining.</returns>
-    /// <exception cref="InvalidOperationException">There is no public key, or one that cannot be used.</exception>
+    /// <exception cref="InvalidOperationException">A key is not the public half of a P-256 key, or
+    /// <see cref="DeviceUpdateOptions.ReturnsWithin"/> is out of its range.</exception>
     public static IServiceCollection AddElarionDeviceUpdates(this IServiceCollection services,
-        Action<DeviceUpdateOptions> configure) {
+        Action<DeviceUpdateOptions>? configure = null) {
         ArgumentNullException.ThrowIfNull(services);
-        ArgumentNullException.ThrowIfNull(configure);
         var options = services.LastOrDefault(static descriptor =>
             !descriptor.IsKeyedService && descriptor.ServiceType == typeof(DeviceUpdateOptions))?.ImplementationInstance as DeviceUpdateOptions;
         if (options is null) services.AddSingleton(options = new DeviceUpdateOptions());
-        configure(options);
-        if (options.Problem() is { } problem) throw new InvalidOperationException(problem);
+        configure?.Invoke(options);
+        if (options.Mistake() is { } mistake) throw new InvalidOperationException(mistake);
 
+        if (services.All(static descriptor => descriptor.IsKeyedService || descriptor.ServiceType != typeof(IDeviceStore)))
+            services.AddElarionPostgreSqlDevices();
         services.TryAddSingleton(TimeProvider.System);
         services.AddElarionAuditing();
         services.RemoveAll<IDeviceReleases>();

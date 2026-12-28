@@ -28,7 +28,22 @@ public sealed partial class HandlerRegistrationGenerator {
                 ModuleDefaultsEmitter.AddHandlersMethod,
                 "Handlers",
                 $"{nsPrefix}{module.Name}HandlerExtensions.Add{module.Name}Handlers(services);");
+
+            var uses = UsesOf(module, kvp.Value).ToList();
+            if (uses.Count > 0)
+                ModuleDefaultsEmitter.EmitUses(spc, module.Namespace, module.TypeName,
+                    ModuleDefaultsEmitter.RecordHandlerUsesMethod, "HandlerUses", uses);
         }
+    }
+
+    // The capabilities the module's handlers use (ADR-0152): the composition entry calls the default of every
+    // referenced package one of them needs, and its start check names the handler whose capability has no provider.
+    // An optional use (an [Auditable(RequiresTrail = false)] handler) says so, and refuses no host.
+    private static IEnumerable<string> UsesOf(ModuleScanner.Module module, List<HandlerInfo> handlers) {
+        foreach (var handler in handlers.OrderBy(x => x.HandlerName, StringComparer.Ordinal))
+        foreach (var capability in CapabilitiesOf(handler))
+            yield return CapabilityUseEmission.OfModule(capability, module.Name, handler.HandlerName,
+                IsOptionalUse(handler, capability), capability == "RateLimiting" ? handler.RateLimit!.Policy : null);
     }
 
     // The capabilities a handler's pipeline needs a provider for, in the order of ElarionCapability.
@@ -116,22 +131,6 @@ public sealed partial class HandlerRegistrationGenerator {
         foreach (var handler in handlers.Where(static h => h.Journal is not null).OrderBy(x => x.HandlerName, StringComparer.Ordinal))
             sb.AppendLine(
                 $"        services.AddSingleton({handler.Namespace}.{handler.HandlerName}Registration.__JournalDescriptor());");
-
-        // The capabilities the module's handlers use (ADR-0152): the composition entry calls the default of every
-        // referenced package one of them needs, and its start check names the handler whose capability has no provider.
-        // An optional use (an [Auditable(RequiresTrail = false)] handler) says so, and refuses no host.
-        foreach (var handler in handlers.OrderBy(x => x.HandlerName, StringComparer.Ordinal))
-        foreach (var capability in CapabilitiesOf(handler))
-            sb.AppendLine(
-                "        services.AddSingleton(new global::Elarion.Abstractions.Hosting.ElarionCapabilityUse { "
-                + $"Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.{capability}, "
-                + $"Module = {SymbolDisplay.FormatLiteral(module.Name, true)}, "
-                + $"Handler = {SymbolDisplay.FormatLiteral(handler.HandlerName, true)}"
-                + (IsOptionalUse(handler, capability) ? ", IsOptional = true" : "")
-                + (capability == "RateLimiting"
-                    ? $", Detail = {SymbolDisplay.FormatLiteral(handler.RateLimit!.Policy, true)}"
-                    : "")
-                + " });");
 
         sb.AppendLine("        return services;");
         sb.AppendLine("    }");

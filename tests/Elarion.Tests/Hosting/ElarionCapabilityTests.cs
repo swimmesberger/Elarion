@@ -31,7 +31,15 @@ public sealed class ElarionCapabilityTests {
                 [ElarionCapability.Queues] = 14,
                 [ElarionCapability.Journals] = 15,
                 [ElarionCapability.RateLimiting] = 16,
-                [ElarionCapability.ClientCommands] = 17
+                [ElarionCapability.ClientCommands] = 17,
+                [ElarionCapability.Agents] = 18,
+                [ElarionCapability.ClientCalls] = 19,
+                [ElarionCapability.IntegrationEvents] = 20,
+                [ElarionCapability.Settings] = 21,
+                [ElarionCapability.AppPasswords] = 22,
+                [ElarionCapability.ResourceGrants] = 23,
+                [ElarionCapability.Devices] = 24,
+                [ElarionCapability.DeviceUpdates] = 25
             });
     }
 }

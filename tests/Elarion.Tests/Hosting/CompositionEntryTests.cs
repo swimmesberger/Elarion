@@ -60,7 +60,7 @@ public sealed class CompositionEntryTests {
         var act = () => builder.Build();
 
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage($"The host cannot start:*Handler PlaceOrder of module Orders {description}, and no {service} is registered: {remedy}*");
+            .WithMessage($"The host cannot start:*PlaceOrder of module Orders {description}, and no {service} is registered: {remedy}*");
     }
 
     [Fact]

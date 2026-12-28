@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Auditing;
 
 /// <summary>
@@ -6,6 +8,7 @@ namespace Elarion.Abstractions.Auditing;
 /// <c>Elarion.Auditing.PostgreSql</c> (ADR-0145). Replace the registration to ship records elsewhere
 /// (a log pipeline, a SIEM) — the decorators and capture seams are unchanged (ADR-0045).
 /// </summary>
+[UsesCapability(ElarionCapability.Auditing)]
 public interface IAuditTrail {
     /// <summary>
     /// Records a success. When the caller's unit-of-work transaction is ambient the write must enlist in it —

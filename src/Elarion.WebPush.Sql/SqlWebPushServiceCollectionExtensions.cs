@@ -51,15 +51,14 @@ public static class SqlWebPushServiceCollectionExtensions {
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddElarionWebPush(configure);
+        // A push that is sent with the unit of work is a message.
+        services.AddElarionQueues();
         services.RemoveAll<IPushSubscriptionStore>();
         services.TryAddScoped<SqlPushSubscriptionStore>();
         services.AddScoped<IPushSubscriptionStore>(static sp => sp.GetRequiredService<SqlPushSubscriptionStore>());
         services.RemoveAll<IWebPushQueue>();
         services.AddScoped<IWebPushQueue>(static sp => new SqlWebPushQueue(sp.GetRequiredService<ISqlSession>(),
-            sp.GetService<IQueueStore>() ?? throw new InvalidOperationException(
-                "IWebPushQueue needs the queues, which this host has not registered. A host composed with AddElarion has them "
-                + "once it names its SQL database (UsePostgreSql or UseSqlite); any other host calls services.AddElarionQueues()."),
-            sp.GetRequiredService<WebPushOptions>(), sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<IQueueStore>(), sp.GetRequiredService<WebPushOptions>(), sp.GetRequiredService<TimeProvider>()));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IQueueHandlerSource, WebPushDeliveries>());
         services.RemoveAll<IVapidKeyStore>();
         services.AddSingleton<IVapidKeyStore, SqlVapidKeyStore>();

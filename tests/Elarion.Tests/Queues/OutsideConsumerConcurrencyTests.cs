@@ -313,10 +313,16 @@ public sealed class OutsideConsumerRegistrationTests {
         services.AddElarionQueues(configure: static options => options.RunWorker = false);
         if (!layerFirst) services.AddElarionQueues();
 
-        Assert.DoesNotContain(services, static service => service.ServiceType == typeof(QueueWorker));
+        Assert.False(RunsWorker());
         Assert.Single(services, static service => service.ServiceType == typeof(IQueueStore));
+        Assert.Single(services, static service => service.ServiceType == typeof(QueueWorker));
 
         services.AddElarionQueues(configure: static options => options.RunWorker = true);
-        Assert.Single(services, static service => service.ServiceType == typeof(QueueWorker));
+        Assert.True(RunsWorker());
+
+        bool RunsWorker() {
+            using var provider = services.BuildServiceProvider();
+            return provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<QueuesOptions>>().Value.RunWorker;
+        }
     }
 }

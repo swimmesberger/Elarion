@@ -4,7 +4,6 @@ using Elarion.AppPasswords.PostgreSql;
 using Elarion.AppPasswords.PostgreSql.Migrations;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 // A registration extension lives in the namespace of the type it extends (ADR-0189).
@@ -21,19 +20,19 @@ public static class AppPasswordPostgreSqlServiceCollectionExtensions {
     /// <remarks>
     /// The host registers its PostgreSQL database for the SQL session (<c>AddElarionPostgreSql</c>), with or without EF
     /// Core contexts on it, and runs the migration plan (<c>AddElarionMigrations</c>). The store works on a session of
-    /// its own per call, outside the request's unit of work.
+    /// its own per call, outside the request's unit of work. The composition entry calls this on a host with PostgreSQL as soon
+    /// as something uses app passwords or service accounts.
     /// </remarks>
     /// <param name="services">The service collection.</param>
-    /// <param name="configuration">The section holding the <see cref="AppPasswordOptions"/> keys, or <see langword="null"/>.</param>
-    /// <param name="configure">Adjusts the options after binding.</param>
+    /// <param name="configure">
+    /// The options from code. The section <see cref="AppPasswordOptions.SectionName"/> of the host's configuration wins over them.
+    /// </param>
     /// <returns>The same service collection for chaining.</returns>
     public static IServiceCollection AddElarionPostgreSqlAppPasswords(
-        this IServiceCollection services,
-        IConfiguration? configuration = null,
-        Action<AppPasswordOptions>? configure = null) {
+        this IServiceCollection services, Action<AppPasswordOptions>? configure = null) {
         ArgumentNullException.ThrowIfNull(services);
 
-        services.AddElarionAppPasswords(configuration, configure);
+        services.AddElarionAppPasswords(configure);
         services.RemoveAll<IAppPasswordStore>();
         services.AddSingleton<IAppPasswordStore, PostgreSqlAppPasswordStore>();
         services.RemoveAll<IServiceAccountStore>();

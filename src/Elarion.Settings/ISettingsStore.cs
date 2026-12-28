@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Settings;
 
 /// <summary>
@@ -8,6 +10,7 @@ namespace Elarion.Settings;
 /// <see cref="ISettingsManager"/>, which layers defaults and configuration pins over it. Listening is a separate
 /// concern — see <see cref="ISettingsChangeSource"/>.
 /// </summary>
+[UsesCapability(ElarionCapability.Settings)]
 public interface ISettingsStore {
     /// <summary>Reads a single entry, or <see langword="null"/> if the key is not present in the scope.</summary>
     ValueTask<SettingEntry?> GetAsync(SettingsScope scope, string key, CancellationToken cancellationToken = default);

@@ -51,6 +51,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+    <Compile Include="..\Shared\SectionOptions\**\*.cs" LinkBase="SectionOptions"/>
     <!-- The worker runs in every store (ADR-0164). -->
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
     <!-- The label of a row that runs later: the ambient tenant read when written, entered when run (ADR-0224). -->

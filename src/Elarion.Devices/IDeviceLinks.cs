@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Devices;
 
 /// <summary>
@@ -13,6 +15,7 @@ namespace Elarion.Devices;
 /// link.Start(version);
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.Devices)]
 public interface IDeviceLinks {
     /// <summary>
     /// Makes this the one link of the device: an older one, on whichever node, is told through

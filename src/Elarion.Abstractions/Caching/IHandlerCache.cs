@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Caching;
 
 /// <summary>
@@ -7,6 +9,7 @@ namespace Elarion.Abstractions.Caching;
 /// Implementations decide how logical policies map to physical cache keys and tags. The
 /// default implementation uses HybridCache and avoids storing failed <c>Result&lt;T&gt;</c> values.
 /// </remarks>
+[UsesCapability(ElarionCapability.Caching)]
 public interface IHandlerCache {
     /// <summary>
     /// Gets a cached response or invokes <paramref name="factory"/> and stores a successful response.

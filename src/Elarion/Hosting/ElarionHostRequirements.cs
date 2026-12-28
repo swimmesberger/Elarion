@@ -1,24 +1,23 @@
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Messaging;
-using Elarion.Abstractions.Settings;
 using Elarion.Messaging;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Hosting;
 
 /// <summary>
-/// What a host requirement is: a required port, the provider of a capability a module's handlers use, the settings
-/// subsystem, or the database a module or its part is written for.
+/// What a host requirement is: a required port, the provider of a capability the module uses, or the database a module or its
+/// part is written for.
 /// </summary>
 public enum ElarionHostRequirementKind {
     /// <summary>A <c>[RequiredPort]</c> of the module: exactly one implementation (ADR-0153).</summary>
     RequiredPort,
 
-    /// <summary>The provider of a capability the module's handlers use, such as the audit trail of an <c>[Auditable]</c> handler (ADR-0152).</summary>
+    /// <summary>
+    /// The provider of a capability the module uses (ADR-0152, ADR-0306), such as the audit trail of an <c>[Auditable]</c> handler,
+    /// the job store of a type that injects <c>IJobs</c>, or the settings subsystem of a module that declares settings.
+    /// </summary>
     Capability,
-
-    /// <summary>The settings subsystem, for a module that declares settings (spec 0057): <c>AddElarionSettings</c>.</summary>
-    Settings,
 
     /// <summary>
     /// The database a module is written for (<c>[AppModule(…, Database = …)]</c>), or its part per database
@@ -30,25 +29,31 @@ public enum ElarionHostRequirementKind {
 
 /// <summary>
 /// What a composed module needs from every host that composes it (spec 0055): one of its required ports, the provider of
-/// a capability its handlers use, the settings subsystem when it declares settings (spec 0057), or the database it or
-/// one of its parts is written for (ADR-0209). Listed by <see cref="ElarionHostRequirements"/>, from the registrations
+/// a capability it uses, or the database it or one of its parts is written for (ADR-0209). Listed by <see cref="ElarionHostRequirements"/>, from the registrations
 /// the start check refuses on.
 /// </summary>
 public sealed record ElarionHostRequirement {
-    /// <summary>The module that needs the service.</summary>
+    /// <summary>The module that needs the service, or <see cref="ElarionCapabilityUse.Host"/> for a type outside every module.</summary>
     public required string Module { get; init; }
 
-    /// <summary>Whether it is a required port, a capability's provider, the settings subsystem or a database.</summary>
+    /// <summary>Whether it is a required port, a capability's provider or a database.</summary>
     public required ElarionHostRequirementKind Kind { get; init; }
 
     /// <summary>The capability, for a <see cref="ElarionHostRequirementKind.Capability"/>; otherwise <see langword="null"/>.</summary>
     public ElarionCapability? Capability { get; init; }
 
     /// <summary>
-    /// The service the host registers: the port's interface, the capability's provider, <see cref="SettingsSubsystem"/>,
-    /// or <see cref="ElarionDatabase"/> for a database.
+    /// The service the host registers, by its type's name: the port's interface (<c>IWorkerDirectory</c>), the contract of the
+    /// capability's provider (<c>IAuditTrail</c>), or <c>ElarionDatabase</c> for a database. It is a name because the
+    /// contracts of some capabilities are in packages the host may not reference.
     /// </summary>
-    public required Type Service { get; init; }
+    public required string Service { get; init; }
+
+    /// <summary>The service's name with its namespace.</summary>
+    internal string ServiceFullName { get; init; } = "";
+
+    /// <summary>Whether the host can name the service: a module's internal port it cannot.</summary>
+    internal bool IsServiceVisible { get; init; } = true;
 
     /// <summary>The database the module is written for, for the <see cref="ElarionHostRequirementKind.Database"/> of a module that names one; otherwise <see langword="null"/>.</summary>
     public ElarionDatabaseKind? Database { get; init; }
@@ -60,12 +65,18 @@ public sealed record ElarionHostRequirement {
     /// </summary>
     public IReadOnlyList<ElarionModuleDatabasePart> DatabaseParts { get; init; } = [];
 
-    /// <summary>The module's handlers that use the capability, in registration order; empty for a required port.</summary>
+    /// <summary>
+    /// The module's types that use the capability, in registration order: the handlers that declare it, and the types that
+    /// inject a contract of it; empty for a required port.
+    /// </summary>
     public IReadOnlyList<string> Handlers { get; init; } = [];
 
+    /// <summary>The first use of the capability, which the start check names.</summary>
+    internal ElarionCapabilityUse? FirstUse { get; init; }
+
     /// <summary>
-    /// Why the module needs it: <c>required port</c>, the capability's handlers (<c>[Auditable] handlers: AddItem,
-    /// RemoveItem</c>), <c>declares settings</c>, or <c>written for PostgreSQL</c>.
+    /// Why the module needs it: <c>required port</c>, the types that use the capability (<c>[Auditable] handlers: AddItem,
+    /// RemoveItem</c>, <c>types that inject IJobs: ImportOrders</c>), or <c>written for PostgreSQL</c>.
     /// </summary>
     public required string Reason { get; init; }
 
@@ -77,8 +88,7 @@ public sealed record ElarionHostRequirement {
 
     /// <summary>
     /// Whether the registrations provide it: exactly one implementation of a required port, at least one provider of a
-    /// capability, the settings subsystem registered, the database the host names (or no SQL database: a host without one
-    /// runs no migrations). A host refuses to start while a requirement of a module that is switched on is not provided;
+    /// capability, the database the host names (or no SQL database: a host without one runs no migrations). A host refuses to start while a requirement of a module that is switched on is not provided;
     /// a database requirement holds for a module that is switched off too, since its migration stream runs either way.
     /// </summary>
     public required bool IsProvided { get; init; }
@@ -89,16 +99,15 @@ public sealed record ElarionHostRequirement {
 
 /// <summary>
 /// The host requirements of the composed modules (spec 0055): every required port, the provider of every capability
-/// their handlers use, the settings subsystem for a module that declares settings (spec 0057), and the database a module
-/// or a composed part is written for (ADR-0209), read from the host's registrations without building a provider. The
-/// start check refuses the requirements that are not provided, so a list written from it before start says what the
+/// they use, and the database a module or a composed part is written for (ADR-0209), read from the host's registrations
+/// without building a provider. The start check refuses the requirements that are not provided, so a list written from it before start says what the
 /// host will refuse.
 /// </summary>
 /// <example>
 /// <code>
 /// var builder = ReferenceHost.Compose("Host=unused");     // builder.AddElarion(…) called, not built
 /// foreach (var requirement in ElarionHostRequirements.Of(builder.Services, "TimeTracking"))
-///     Console.WriteLine($"{requirement.Service.Name} ({requirement.Reason}): {requirement.Remedy}.");
+///     Console.WriteLine($"{requirement.Service} ({requirement.Reason}): {requirement.Remedy}.");
 /// // IOwnerDirectory (required port): register exactly one implementation.
 /// // IAuditTrail ([Auditable] handlers: AddItem): reference Elarion.Auditing.PostgreSql.
 /// // ElarionDatabase (written for PostgreSQL): compose it into a host on PostgreSQL.
@@ -107,16 +116,15 @@ public sealed record ElarionHostRequirement {
 public static class ElarionHostRequirements {
     private const string PortRemedy = "register exactly one implementation";
 
-    private const string SettingsRemedy =
-        "call AddElarionSettings (Elarion.Settings), and AddElarionSqlSettings (Elarion.Settings.Sql) to keep them in the database";
-
     /// <summary>
     /// The host requirements of <paramref name="module"/>: its required ports by interface name, then the providers of
-    /// its capabilities by capability, then the settings subsystem, then its database and its parts' by part. A module
-    /// that is not composed has none; one that is switched off has only its database, since its migrations run anyway.
+    /// its capabilities by capability, then its database and its parts' by part. A module that is not composed has none;
+    /// one that is switched off has only its database, since its migrations run anyway.
     /// </summary>
     /// <param name="services">The host's registrations, after <c>AddElarion</c>.</param>
-    /// <param name="module">The module's name.</param>
+    /// <param name="module">
+    /// The module's name, or <see cref="ElarionCapabilityUse.Host"/> for what the kernel services and the host's own classes use.
+    /// </param>
     public static IReadOnlyList<ElarionHostRequirement> Of(IServiceCollection services, string module) {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(module);
@@ -125,7 +133,10 @@ public static class ElarionHostRequirements {
             .ToList();
     }
 
-    /// <summary>The host requirements of every composed module that is switched on, by module, then as <see cref="Of(IServiceCollection, string)"/> orders them.</summary>
+    /// <summary>
+    /// The host requirements of the host's own types and of every composed module that is switched on, by module, then as
+    /// <see cref="Of(IServiceCollection, string)"/> orders them.
+    /// </summary>
     /// <param name="services">The host's registrations, after <c>AddElarion</c>.</param>
     public static IReadOnlyList<ElarionHostRequirement> Of(IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(services);
@@ -146,7 +157,7 @@ public static class ElarionHostRequirements {
             })
             .OrderBy(static requirement => requirement.Kind)
             .ThenBy(static requirement => requirement.Kind switch {
-                ElarionHostRequirementKind.RequiredPort => requirement.Service.Name,
+                ElarionHostRequirementKind.RequiredPort => requirement.Service,
                 ElarionHostRequirementKind.Database => string.Empty,
                 _ => requirement.Capability.ToString()
             }, StringComparer.Ordinal);
@@ -154,8 +165,8 @@ public static class ElarionHostRequirements {
 
     /// <summary>
     /// Every requirement the start check checks, in registration order: the required ports, then the capabilities in
-    /// the order a module first used them, each with its handlers in registration order, then the settings subsystem of
-    /// each module that declares settings, then the database of each module and part that names one, in composition order.
+    /// the order a module first used them, each with its types in registration order, then the database of each module and
+    /// part that names one, in composition order.
     /// </summary>
     internal static List<ElarionHostRequirement> All(IServiceCollection services) {
         var requirements = new List<ElarionHostRequirement>();
@@ -173,7 +184,9 @@ public static class ElarionHostRequirements {
             requirements.Add(new ElarionHostRequirement {
                 Module = port.Module,
                 Kind = ElarionHostRequirementKind.RequiredPort,
-                Service = port.Type,
+                Service = port.Type.Name,
+                ServiceFullName = port.Type.FullName ?? port.Type.Name,
+                IsServiceVisible = port.Type.IsVisible,
                 Reason = "required port",
                 Remedy = PortRemedy,
                 Implementations = implementations,
@@ -181,12 +194,10 @@ public static class ElarionHostRequirements {
             });
         }
 
-        var uses = services
-            .Where(static descriptor => !descriptor.IsKeyedService)
-            .Select(static descriptor => descriptor.ImplementationInstance)
-            .OfType<ElarionCapabilityUse>()
-            // An optional use runs without the provider (an audit that does not require a trail): no requirement.
-            .Where(static use => !use.IsOptional)
+        var uses = ElarionCapabilityUses.Of(services)
+            // An optional use runs without the provider (an audit that does not require a trail), and a module that is
+            // switched off does not run: neither is a requirement.
+            .Where(static use => use.IsRequired)
             .GroupBy(static use => (use.Capability, use.Module));
         foreach (var group in uses) {
             if (ElarionComposition.ProviderOf(group.Key.Capability) is not { } provider)
@@ -194,7 +205,8 @@ public static class ElarionHostRequirements {
 
             var handlers = group.Select(static use => use.Handler).Distinct(StringComparer.Ordinal).ToList();
             var implementations = services
-                .Where(descriptor => !descriptor.IsKeyedService && Provides(descriptor, provider.Service))
+                .Where(descriptor => !descriptor.IsKeyedService
+                                     && string.Equals(descriptor.ServiceType.FullName, provider.Contract, StringComparison.Ordinal))
                 .Select(DescribeImplementation)
                 .ToList();
             // A delivery that ends in its consumer's transaction needs no inbox (spec 0127).
@@ -204,39 +216,15 @@ public static class ElarionHostRequirements {
                 Module = group.Key.Module,
                 Kind = ElarionHostRequirementKind.Capability,
                 Capability = group.Key.Capability,
-                Service = provider.Service,
+                Service = provider.Contract[(provider.Contract.LastIndexOf('.') + 1)..],
+                ServiceFullName = provider.Contract,
                 Handlers = handlers,
-                Reason = $"{HandlersThat(group.Key.Capability)}: {string.Join(", ", handlers)}",
+                FirstUse = group.First(),
+                Reason = ReasonOf(group.Key.Capability, group),
                 Remedy = provider.Remedy,
                 Implementations = implementations,
                 IsProvided = implementations.Count > 0
             });
-        }
-
-        // A module's settings come with the module (spec 0057), and resolve only through the settings subsystem.
-        var settingModules = services
-            .Where(static descriptor => !descriptor.IsKeyedService)
-            .Select(static descriptor => descriptor.ImplementationInstance)
-            .OfType<ModuleSettingDefinitions>()
-            .Where(static settings => settings.Definitions.Count > 0)
-            .Select(static settings => settings.Module)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-        if (settingModules.Count > 0) {
-            var subsystem = services
-                .Where(static descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == typeof(SettingsSubsystem))
-                .Select(DescribeImplementation)
-                .ToList();
-            foreach (var module in settingModules)
-                requirements.Add(new ElarionHostRequirement {
-                    Module = module,
-                    Kind = ElarionHostRequirementKind.Settings,
-                    Service = typeof(SettingsSubsystem),
-                    Reason = "declares settings",
-                    Remedy = SettingsRemedy,
-                    Implementations = subsystem,
-                    IsProvided = subsystem.Count > 0
-                });
         }
 
         AddDatabases(services, requirements);
@@ -278,7 +266,8 @@ public static class ElarionHostRequirements {
         return new ElarionHostRequirement {
             Module = module,
             Kind = ElarionHostRequirementKind.Database,
-            Service = typeof(ElarionDatabase),
+            Service = nameof(ElarionDatabase),
+            ServiceFullName = typeof(ElarionDatabase).FullName!,
             Database = database,
             Reason = $"written for {name}",
             Remedy = remedy,
@@ -304,7 +293,8 @@ public static class ElarionHostRequirements {
         return new ElarionHostRequirement {
             Module = module.Name,
             Kind = ElarionHostRequirementKind.Database,
-            Service = typeof(ElarionDatabase),
+            Service = nameof(ElarionDatabase),
+            ServiceFullName = typeof(ElarionDatabase).FullName!,
             DatabaseParts = declared,
             Reason = declared.Count == 1
                 ? $"written for {names[0]}, in its part {declared[0].Assembly}"
@@ -376,10 +366,13 @@ public static class ElarionHostRequirements {
         return bus is not null && typeof(ITransactionalEventBus).IsAssignableFrom(bus) ? bus.Name : null;
     }
 
-    // An open generic registration provides every constructed form of its service.
-    private static bool Provides(ServiceDescriptor descriptor, Type service) {
-        return descriptor.ServiceType == service
-               || (service.IsConstructedGenericType && descriptor.ServiceType == service.GetGenericTypeDefinition());
+    // What declares the capability, then what injects a contract of it, by contract.
+    private static string ReasonOf(ElarionCapability capability, IEnumerable<ElarionCapabilityUse> uses) {
+        return string.Join("; ", uses
+            .GroupBy(static use => use.Contract)
+            .OrderBy(static group => group.Key, StringComparer.Ordinal)
+            .Select(group => (group.Key is null ? HandlersThat(capability) : $"types that inject {group.Key}") + ": "
+                             + string.Join(", ", group.Select(static use => use.Handler).Distinct(StringComparer.Ordinal))));
     }
 
     private static string HandlersThat(ElarionCapability capability) {
@@ -392,7 +385,6 @@ public static class ElarionHostRequirements {
             ElarionCapability.Auditing => "[Auditable] handlers",
             ElarionCapability.FeatureFlags => "handlers behind a feature gate",
             ElarionCapability.Transactions => "handlers that run in a transaction",
-            // A protected column's users are the types that inject the protector, a handler or a service (a DbContext).
             ElarionCapability.ProtectedColumns => "types that protect columns",
             ElarionCapability.Jobs => "jobs",
             ElarionCapability.Queues => "handlers of a queue's messages",
@@ -401,6 +393,9 @@ public static class ElarionHostRequirements {
             ElarionCapability.DurableObjects => "durable objects",
             ElarionCapability.RateLimiting => "[RateLimit] operations",
             ElarionCapability.ClientCommands => "client commands",
+            ElarionCapability.Devices => "commands to devices",
+            ElarionCapability.Settings => "classes that declare settings",
+            ElarionCapability.ResourceGrants => "resource filters with shares",
             _ => $"handlers that use {capability}"
         };
     }

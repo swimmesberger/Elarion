@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Hosting;
 using Microsoft.Extensions.Primitives;
 
 namespace Elarion.Settings;
@@ -8,6 +9,7 @@ namespace Elarion.Settings;
 /// tokens and <c>IOptionsMonitor</c>. The shipped in-process source notifies only within this process;
 /// cross-instance backends (Postgres <c>LISTEN/NOTIFY</c>, Redis pub/sub) implement the same contract.
 /// </summary>
+[UsesCapability(ElarionCapability.Settings)]
 public interface ISettingsChangeSource {
     /// <summary>
     /// Returns a change token that fires when a setting changes in <paramref name="scope"/> under
@@ -23,6 +25,7 @@ public interface ISettingsChangeSource {
 /// <see cref="ISettingsChangeSource"/> tokens fire. Separating publish from watch lets a store (in-process,
 /// EF Core, …) signal an in-process source, while a cross-instance backend can publish from its own transport.
 /// </summary>
+[UsesCapability(ElarionCapability.Settings)]
 public interface ISettingsChangePublisher {
     /// <summary>Signals that <paramref name="key"/> changed in <paramref name="scope"/>.</summary>
     void Publish(SettingsScope scope, string key);

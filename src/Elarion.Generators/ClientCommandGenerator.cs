@@ -233,6 +233,11 @@ public sealed class ClientCommandGenerator : IIncrementalGenerator {
             ModuleDefaultsEmitter.EmitFiller(spc, module.Namespace, module.TypeName,
                 ModuleDefaultsEmitter.AddClientCommandsMethod, "ClientCommands",
                 $"{prefix}{className}.{methodName}(services);");
+            // The registry of devices is what a device's command uses.
+            ModuleDefaultsEmitter.EmitUses(spc, module.Namespace, module.TypeName,
+                ModuleDefaultsEmitter.RecordClientCommandUsesMethod, "ClientCommandUses",
+                ordered.Select(command => CapabilityUseEmission.OfModule(
+                    command.Kind is null ? "ClientCommands" : "Devices", module.Name, command.TypeName)));
         }
     }
 
@@ -265,12 +270,6 @@ public sealed class ClientCommandGenerator : IIncrementalGenerator {
             sb.AppendLine($"            RunsFor = new global::System.TimeSpan({command.RunsForTicks.ToString(CultureInfo.InvariantCulture)}L),");
             if (command.Replace) sb.AppendLine("            Replace = true,");
             sb.AppendLine("        });");
-            // The registry of devices says itself what a host without one lacks.
-            if (command.Kind is not null) continue;
-            sb.AppendLine(
-                "        services.AddSingleton(new global::Elarion.Abstractions.Hosting.ElarionCapabilityUse { "
-                + "Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.ClientCommands, "
-                + $"Module = {SourceLiterals.String(module.Name)}, Handler = {SourceLiterals.String(command.TypeName)} }});");
         }
 
         sb.AppendLine("        return services;");

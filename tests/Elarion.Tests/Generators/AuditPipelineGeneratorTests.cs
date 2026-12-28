@@ -186,12 +186,12 @@ public sealed class AuditPipelineGeneratorTests {
         var source = CreateSource("", auditable, ": Elarion.Abstractions.ICommand");
 
         var handler = Generate(source);
-        var module = Generate(source, "SalesHandlerExtensions.g.cs");
+        var uses = Generate(source, "Sample_Modules_Sales_SalesModuleElarionModuleServices.HandlerUses.g.cs");
 
         handler.Should().Contain("global::Elarion.Pipeline.AuditDecorator<");
         const string use =
             "Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.Auditing, Module = \"Sales\", Handler = \"CreateOrder\"";
-        module.Should().Contain(optional ? use + ", IsOptional = true });" : use + " });");
+        uses.Should().Contain(use + (optional ? ", IsOptional = true" : "") + ", IsModuleSwitchedOff = isSwitchedOff });");
     }
 
     [Fact]

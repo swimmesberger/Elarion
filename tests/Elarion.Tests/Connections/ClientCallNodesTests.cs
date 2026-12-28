@@ -471,7 +471,10 @@ public sealed class ClientCallRelayRegistrationTests {
         });
         builder.Services.AddLogging();
         configure?.Invoke(builder.Services);
-        ElarionComposition.Compose(builder, database, PostgreSqlConnectionsPackageDefaults.Register,
+        ElarionComposition.Compose(builder, database, static elarion => {
+                elarion.DeclareUse(ElarionCapability.ClientCalls);
+                PostgreSqlConnectionsPackageDefaults.Register(elarion);
+            },
             static (services, validate) => services.BuildServiceProvider(
                 new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
         return builder.Build();

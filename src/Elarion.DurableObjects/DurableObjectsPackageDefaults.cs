@@ -17,8 +17,8 @@ public sealed class DurableObjectsPackageDefaults : IElarionPackageDefaults {
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
         if (elarion.Database is { Kind: ElarionDatabaseKind.PostgreSql }) {
-            if (elarion.Services.All(static descriptor => descriptor.ServiceType != typeof(IDurableObjects)))
-                elarion.Services.AddElarionDurableObjects(elarion.Configuration);
+            if (elarion.Uses(ElarionCapability.DurableObjects))
+                elarion.Services.AddElarionDurableObjects();
             return;
         }
 

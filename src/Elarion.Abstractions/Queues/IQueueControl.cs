@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Queues;
 
 /// <summary>What an operator sees of the queues, and does to them (ADR-0275, point 9).</summary>
@@ -6,6 +8,7 @@ namespace Elarion.Abstractions.Queues;
 /// the host keeps a store per tenant, a call works on the store of the scope's tenant, and one in no tenant on the
 /// application's own.
 /// </remarks>
+[UsesCapability(ElarionCapability.Queues)]
 public interface IQueueControl {
     /// <summary>Every queue this application consumes, and every other one that has messages, by name.</summary>
     ValueTask<IReadOnlyList<QueueInfo>> ListAsync(CancellationToken ct = default);

@@ -1,7 +1,5 @@
 using System.Globalization;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Primitives;
 
 namespace Elarion.Journals;
 
@@ -94,12 +92,4 @@ public sealed class JournalsOptions {
 public sealed class JournalOptions {
     /// <summary>How many days its entries are kept, instead of what its <c>[Journal]</c> says.</summary>
     public int? KeepDays { get; set; }
-}
-
-internal sealed class JournalsOptionsChangeTokenSource(IConfiguration section) : IOptionsChangeTokenSource<JournalsOptions> {
-    public string Name => Options.DefaultName;
-
-    public IChangeToken GetChangeToken() {
-        return section.GetReloadToken();
-    }
 }

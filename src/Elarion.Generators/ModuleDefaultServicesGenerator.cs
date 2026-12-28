@@ -265,6 +265,19 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
         sb.AppendLine();
         foreach (var method in ModuleDefaultsEmitter.PartialMethods)
             sb.AppendLine($"    static partial void {method}({services} services);");
+        sb.AppendLine();
+        sb.AppendLine(
+            "    /// <summary>Records what the module uses (ADR-0306), so that the composition entry registers what it needs. The host calls it for every composed module, switched off or not.</summary>");
+        sb.AppendLine(
+            $"    public static void {ModuleDefaultsEmitter.RecordUsesMethod}({services} services, bool {CapabilityUseEmission.SwitchedOffParameter})");
+        sb.AppendLine("    {");
+        foreach (var method in ModuleDefaultsEmitter.UseMethods)
+            sb.AppendLine($"        {method}(services, {CapabilityUseEmission.SwitchedOffParameter});");
+        sb.AppendLine("    }");
+        sb.AppendLine();
+        foreach (var method in ModuleDefaultsEmitter.UseMethods)
+            sb.AppendLine(
+                $"    static partial void {method}({services} services, bool {CapabilityUseEmission.SwitchedOffParameter});");
         sb.AppendLine("}");
 
         spc.AddSource(
