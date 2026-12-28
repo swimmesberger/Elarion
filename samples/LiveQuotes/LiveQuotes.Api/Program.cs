@@ -60,7 +60,7 @@ app.MapElarion(); // generated [HttpEndpoint] routes: GET /quotes, GET /quotes/{
 app.MapElarionClientEvents("/events"); // the SSE stream: ?subscriptions=[{"topic":"market.quoteChanged","resource":"ELN"}]
 
 // The ordered tier (ADR-0052) next to the conflated hints above: every accepted tick for one symbol,
-// in order, over one SSE connection — `id:` is the stream sequence, so the browser's automatic
+// in order, over one SSE connection — `id:` is the position in the stream, so the browser's automatic
 // Last-Event-ID reconnect resumes gap-free within the actor's replay ring. Try:
 //   curl -N http://localhost:5210/quotes/ELN/stream
 // Lives under /quotes, so the proxy / ingress rule above already routes it to the actor home.

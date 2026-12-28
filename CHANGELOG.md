@@ -2025,6 +2025,15 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A position in a `StreamHub` names its hub** (`Elarion`, `Elarion.AspNetCore`, spec 0157, ADR-0309) **[BREAKING]**. Every hub
+  counts from 1, so a browser that reconnected at another node or after a restart asked for what follows number 5000 and got no
+  greeting and no sign that the stream was another one. The position is a `StreamPosition` now, the hub and the number, and a hub
+  answers a position of another one as it answers a new reader. **What to do:** `StreamItem<T>.Position` in place of a number you
+  keep (`Sequence` still reads the number); `StreamSubscribeOptions.ResumeAfter` in place of `ResumeAfterSequence`;
+  `StreamHub<T>.LastPosition` in place of `LastSequence`; the delegate of `MapElarionStream` and an actor's `Watch` take a
+  `StreamPosition?` in place of a `long?`. The `id:` of an event is a text such as `3f9c0a51d27be846-5000`, and a client that
+  parsed it as a number keeps it as it is. A stream from a journal keeps its numbers. See
+  [Ordered streams](https://elarion.wimmesberger.dev/docs/capabilities/events/streams).
 - **A tenant entered inside the system scope is that tenant's work** (`Elarion`, `Elarion.Abstractions`, ADR-0294) **[BREAKING]**.
   `ITenantContext.Scope(id)` inside `SystemScope()` used to change nothing: queries, a bulk delete of EF Core included, still
   spanned every tenant, and events and jobs belonged to none. Now the scope entered last is in force until its handle is

@@ -119,8 +119,8 @@ public sealed class StockQuoteActor(
     /// no conflation, no interest gate. The attach runs as a mailbox turn; enumeration never holds the
     /// mailbox. Contrast with the conflated <c>market.quoteChanged</c> hints on <c>/events</c>.
     /// </summary>
-    public IAsyncEnumerable<StreamItem<Quote>> Watch(long? resumeAfter) {
-        return _stream.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfterSequence = resumeAfter });
+    public IAsyncEnumerable<StreamItem<Quote>> Watch(StreamPosition? resumeAfter) {
+        return _stream.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfter = resumeAfter });
     }
 
     private decimal ChangePercent =>

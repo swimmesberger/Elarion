@@ -65,7 +65,7 @@ await _stream.PublishAsync(quote, ct);
 // Subscribing is atomic replay-then-live: the retained ring and every subsequent publish, no seam
 // between them — the greeting race client events resolve client-side does not exist here.
 IAsyncEnumerable<StreamItem<Quote>> subscription = _stream.SubscribeSequenced(new StreamSubscribeOptions {
-    ResumeAfterSequence = lastSeen,          // replay everything newer; a gap that outran the ring
+    ResumeAfter = lastSeen.Position,         // replay everything newer; a gap that outran the ring
 });                                          // shows as a sequence jump, never a silent hole
 
 _stream.Complete();          // ends every subscription — the signal fire-and-forget events don't have
@@ -75,8 +75,14 @@ _stream.Fail(exception);     // ends them with the error
 Each subscriber picks its own overflow strategy — one slow consumer must never stall the fan-out unless
 it asked to: `DropOldest` (conflation, the default), `Wait` (true backpressure — trusted in-process
 consumers only), or `Cancel` (the subscriber gets `StreamLaggedException` and re-subscribes with
-`ResumeAfterSequence`; the publisher is never delayed). `SubscriberCount` is the interest pull for lazy
+`ResumeAfter`; the publisher is never delayed). `SubscriberCount` is the interest pull for lazy
 producers.
+
+**A position names its hub.** Every hub numbers its elements from 1, also the one another node has for the same key and
+the one a restarted process makes. So a `StreamItem<T>` carries a `StreamPosition`: the hub and the number (`Sequence`).
+A subscriber hands it back in `ResumeAfter`. The same hub answers what follows; another one answers as it answers a new
+subscriber, by its `Replay` option, and the subscriber sees another `Position.Hub` than before. `hub.LastPosition` is the
+position of the latest publish: hand it out with a state you load, and the subscription continues where that state ends.
 
 Two contract points come with the single-sequencer design. **Serialize publishes with completion**: the
 ordering guarantees assume the producer serializes `PublishAsync` with `Complete`/`Fail` — automatic when
@@ -104,8 +110,8 @@ public sealed class StockQuoteActor(IActorContext<string> context) : IActorLifec
     }
 
     // The attach runs as a mailbox turn (fast); enumeration never holds the mailbox.
-    public IAsyncEnumerable<StreamItem<Quote>> Watch(long? resumeAfter) =>
-        _stream.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfterSequence = resumeAfter });
+    public IAsyncEnumerable<StreamItem<Quote>> Watch(StreamPosition? resumeAfter) =>
+        _stream.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfter = resumeAfter });
 
     public ValueTask OnActivateAsync(CancellationToken ct) => ValueTask.CompletedTask;
 
@@ -131,15 +137,15 @@ which cancels the queued attach and (linked with the enumerator's token) the str
 mid-flight, so a streaming-only actor — consumers attached, no turns arriving — stays alive, and the
 idle window restarts when the last consumer leaves. Correctness passivations are deliberately exempt
 (snapshot conflict, shutdown): those complete the hub via `OnDeactivateAsync`, consumers observe the end
-and re-subscribe, and the fresh hub starts a new sequence *epoch* — which is why resume is a
-within-one-hub-lifetime contract, and a consumer that sees ids restart treats it as a reset.
+and re-subscribe, and the new activation has a new hub, which greets them as new subscribers.
 
 ## The SSE endpoint: `MapElarionStream`
 
 `Elarion.AspNetCore` maps a stream as Server-Sent Events with **resume built in**: each element's
-canonical JSON is one event whose `id:` is the sequence, so the browser's automatic `Last-Event-ID`
-reconnect header (or an explicit `?after=`) resumes from the hub's ring — gap-free within the retained
-window, a visible sequence jump beyond it.
+canonical JSON is one event whose `id:` is the position (`3f9c0a51d27be846-5000`), so the browser's automatic
+`Last-Event-ID` reconnect header (or an explicit `?after=`) resumes from the hub's ring — gap-free within the retained
+window, a visible jump of the number beyond it. A browser that reconnects at another node or after a restart is greeted
+there as a new subscriber, and so is one whose `Last-Event-ID` is no position.
 
 ```csharp
 app.MapElarionStream<Quote>("/quotes/{symbol}/stream", (context, after) =>

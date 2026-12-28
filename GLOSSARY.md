@@ -653,8 +653,8 @@ _Avoid_: retry queue, dead letter queue, error topic
 
 **Ordered stream**:
 A stream whose items carry a number, so a reader sees each one in order and goes on where it was; used only when a lost
-message makes the consumer wrong and not merely stale. The numbers come from one live sequencer per key (`StreamHub`) or
-from a journal (`IJournalReader<T>`).
+message makes the consumer wrong and not merely stale. The numbers come from one live sequencer per key (`StreamHub`),
+whose positions name it because every hub counts from 1 (ADR-0309), or from a journal (`IJournalReader<T>`).
 _Avoid_: event stream, feed, client event (a different guarantee)
 
 ### Actors and connections
