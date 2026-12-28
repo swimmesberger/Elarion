@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Serialization;
 using Elarion.DeviceProtocol;
@@ -98,7 +99,7 @@ internal sealed class DeviceProtocolDispatcher {
     }
 
     /// <summary>The command as the device gets it: its clock may be wrong, so it is told how long it has, not until when.</summary>
-    public static DeviceCommandMessage? ToMessage(DeviceCommandToRun? command, TimeProvider time) {
+    public static DeviceCommandMessage? ToMessage(ClientCommandToRun? command, TimeProvider time) {
         return command is null
             ? null
             : new DeviceCommandMessage {
@@ -243,16 +244,16 @@ internal sealed class DeviceProtocolDispatcher {
     private readonly record struct Received(int Dropped, DeviceOpenWork Open, DeviceUpdateMessage? Update);
 
     private static DeviceReport? ToReport(DeviceReportMessage message, long? link) {
-        DeviceCommandReport? command = null;
+        ClientCommandReport? command = null;
         if (message.Command is { } outcome) {
-            DeviceCommandState? state = outcome.State switch {
-                DeviceProtocolNames.Running => DeviceCommandState.Running,
-                DeviceProtocolNames.Succeeded => DeviceCommandState.Succeeded,
-                DeviceProtocolNames.Failed => DeviceCommandState.Failed,
+            ClientCommandState? state = outcome.State switch {
+                DeviceProtocolNames.Running => ClientCommandState.Running,
+                DeviceProtocolNames.Succeeded => ClientCommandState.Succeeded,
+                DeviceProtocolNames.Failed => ClientCommandState.Failed,
                 _ => null
             };
             if (state is null || !Guid.TryParse(outcome.Id, out var id)) return null;
-            command = new DeviceCommandReport { Id = id, State = state.Value, Result = outcome.Result, Error = outcome.Error };
+            command = new ClientCommandReport { Id = id, State = state.Value, Result = outcome.Result, Error = outcome.Error };
         }
 
         return new DeviceReport {

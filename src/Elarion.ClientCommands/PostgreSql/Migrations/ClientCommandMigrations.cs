@@ -8,7 +8,7 @@ namespace Elarion.ClientCommands.PostgreSql.Migrations;
 /// are in each tenant's store.
 /// </summary>
 internal static class ClientCommandMigrations {
-    /// <summary>The stream, registered once by <c>AddElarionPostgreSqlClientCommands</c>.</summary>
+    /// <summary>The stream, registered once by whichever package keeps commands.</summary>
     public static readonly MigrationStream Stream = new() {
         Name = "Elarion.ClientCommands",
         HistoryTableName = "elarion_client_commands_schema_history",
@@ -27,7 +27,8 @@ internal sealed class ClientCommandTableMigration : ICodeMigration {
     /// <inheritdoc />
     public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(context);
-        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion client command store");
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion client command store",
+            "it comes with Elarion.ClientCommands and Elarion.Devices, and its claims rely on PostgreSQL's row and advisory locks");
         // The states below 3 are the open ones. Which command is next and which is overdue is the queue's to say (ADR-0291).
         return context.ExecuteSqlAsync(
             """

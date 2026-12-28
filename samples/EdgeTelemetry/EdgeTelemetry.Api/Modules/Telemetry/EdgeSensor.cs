@@ -39,7 +39,7 @@ public sealed class SensorSettingsSource(ISqlSession db) : IDeviceConfigurationS
 }
 
 /// <summary>Something a device does once: it blinks, so that somebody on a ladder finds it. Of several that wait only the newest counts.</summary>
-[DeviceCommand("identify", Expires = "1m", RunsFor = "10m", Replace = true)]
+[ClientCommand("identify", Expires = "1m", RunsFor = "10m", Replace = true)]
 public sealed record Identify([property: Range(1, 300)] int Seconds) : IDeviceCommand<EdgeSensor>;
 
 /// <summary>

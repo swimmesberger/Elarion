@@ -295,17 +295,18 @@ minor releases may include breaking changes.
 - **A device is told its configuration and its commands** (`Elarion.Devices`, spec 0121, ADR-0280). A kind that implements
   `IConfiguredBy<TSource>` has a configuration, whose content the application answers and Elarion does not store;
   `IDeviceConfigurations.ChangedAsync` raises the version wanted in the caller's unit of work, and the state says what the device
-  applied or why it could not. `[DeviceCommand("water")]` declares a command with typed arguments and result.
+  applied or why it could not. `[ClientCommand("water")]` on a record that implements
+  `IDeviceCommand<TKind, TResult>` declares a command with typed arguments and result.
   `IDeviceCommands.SendAsync` stores one in the caller's unit of work, a device gets them one at a time and in order, each expires,
   and `DeviceCommandEnded` is published once. A device that polls asks with `IDevices.TakeOpenWorkAsync`; one that is connected is
   told through `IDeviceLinks` on whichever node, and has one link in the whole application. New operations `devices.commands.list`
   and `devices.commands.cancel`, both in the permission set `devices:operate` and the first in `devices:read`; `devices.get` shows
-  the state of the configuration. On PostgreSQL a command is a message of the queue `devices.command` beside its record (spec
-  0142, ADR-0291), so `IQueueControl` can pause them, at least one node has to run the queue's worker, and one unit of work
-  sends to 5,000 devices; `Elarion.Devices` brings `Elarion.Queues` along. In a database of an unreleased version, commands
-  that are open when the migration runs end as `Cancelled`: stop the old nodes first, and send them again. `State` and
+  the state of the configuration. A command follows the rules of a client command and is kept by `Elarion.ClientCommands` (spec 0144,
+  ADR-0293), which `Elarion.Devices` brings along; on PostgreSQL it is a message of the queue `devices.command` beside its record
+  (spec 0142, ADR-0291), so `IQueueControl` can pause them, at least one node has to run the queue's worker, and one unit of work
+  sends to 5,000 devices. `State` and
   `Presence` of the client event `devices.changed` are absent when only the configuration or a command changed. The tables
-  come with the migration stream `Elarion.Devices.Work` and version 5 of `Elarion.Devices`. New diagnostic `ELDEV002`.
+  come with the migration streams `Elarion.Devices.Work` and `Elarion.ClientCommands` and version 5 of `Elarion.Devices`.
 - **Devices connect without a protocol of yours** (`Elarion.Devices.AspNetCore`, spec 0121, ADR-0280).
   `app.MapElarionDeviceProtocol("/device")` serves the published device protocol, JSON-RPC 2.0 over a WebSocket with the
   subprotocol `elarion.device.v1` and by `POST` for devices that sleep: pairing, reports, configurations, commands, token

@@ -43,7 +43,7 @@ and update devices, as `Elarion.Jobs` does for jobs.
 [DeviceKind("greenhouse.valve", OfflineAfter = "3m")]
 public sealed class Valve : IDeviceKind<ValveStatus>, IConfiguredBy<ValveConfig>;
 
-[DeviceCommand("valve.open", Expires = "2m")]
+[ClientCommand("valve.open", Expires = "2m")]
 public sealed record OpenValve(int Seconds) : IDeviceCommand<Valve, OpenValveResult>;
 
 // In a handler: the plan, the new configuration version and the command commit together, or not at all.

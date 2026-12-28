@@ -1,52 +1,26 @@
 using System.ComponentModel;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Messaging;
 
 namespace Elarion.Devices;
 
 /// <summary>
-/// Declares something a device can be told to do once. The type is a record that implements
-/// <see cref="IDeviceCommand{TKind}"/> or <see cref="IDeviceCommand{TKind, TResult}"/>; its properties are the arguments.
+/// Something a device is to do once: a record marked with <see cref="ClientCommandAttribute"/> that implements
+/// <see cref="IDeviceCommand{TKind}"/> or <see cref="IDeviceCommand{TKind, TResult}"/>. Its properties are the arguments, and one kind has a
+/// name once.
 /// </summary>
 /// <remarks>
-/// A device gets its commands one at a time and may get one twice when a connection breaks, always with the same id. The
-/// arguments are stored in the clear and sent as JSON, so a secret belongs in the configuration instead (ADR-0280).
+/// It is no <see cref="IClientCommand"/>, so only <see cref="IDeviceCommands"/> sends it, which asks the registry first (ADR-0293).
+/// The arguments are stored in the clear and sent as JSON, so a secret belongs in the configuration instead (ADR-0280).
 /// </remarks>
 /// <example>
 /// <code>
-/// [DeviceCommand("valve.open", Expires = "2m")]
+/// [ClientCommand("valve.open", Expires = "2m")]
 /// public sealed record OpenValve(int Seconds) : IDeviceCommand&lt;Valve, ValveOpened&gt;;
 /// </code>
 /// </example>
-/// <param name="name">
-/// The name the device knows it by: 1 to 64 lowercase letters, digits, <c>-</c> and <c>.</c>, starting with a letter. One kind
-/// has it once.
-/// </param>
-[AttributeUsage(AttributeTargets.Class, Inherited = false)]
-public sealed class DeviceCommandAttribute(string name) : Attribute {
-    /// <summary>The name.</summary>
-    public string Name { get; } = name;
-
-    /// <summary>
-    /// How long it may wait until the device begins: a number with <c>s</c>, <c>m</c>, <c>h</c> or <c>d</c>, or invariant
-    /// <see cref="TimeSpan"/> text, from five seconds to 30 days; two minutes unless set. A valve that was off must not open
-    /// tomorrow.
-    /// </summary>
-    public string? Expires { get; init; }
-
-    /// <summary>
-    /// How long it may take once the device said it is running, in the same form; ten minutes unless set. A device that never
-    /// says so has <see cref="Expires"/> for both.
-    /// </summary>
-    public string? RunsFor { get; init; }
-
-    /// <summary>Whether sending it cancels the device's waiting commands of the same name.</summary>
-    public bool Replace { get; init; }
-}
-
-/// <summary>A command to a device; implement <see cref="IDeviceCommand{TKind}"/> or <see cref="IDeviceCommand{TKind, TResult}"/>.</summary>
 public interface IDeviceCommand;
 
 /// <summary>A command to devices of one kind, without a result.</summary>
@@ -57,24 +31,6 @@ public interface IDeviceCommand<TKind> : IDeviceCommand where TKind : class;
 /// <typeparam name="TKind">The class that declares the kind.</typeparam>
 /// <typeparam name="TResult">The type of the result, read with <see cref="IDeviceCommands.GetResultAsync{TResult}"/>.</typeparam>
 public interface IDeviceCommand<TKind, TResult> : IDeviceCommand<TKind> where TKind : class;
-
-/// <summary>The limits of device commands.</summary>
-public static class DeviceCommandLimits {
-    /// <summary>How many commands of one device can be open at a time.</summary>
-    public const int MaxOpen = 100;
-
-    /// <summary>The largest arguments and the largest result as JSON, in bytes each.</summary>
-    public const int MaxBytes = 16 * 1024;
-
-    /// <summary>The longest error of a command.</summary>
-    public const int MaxErrorLength = 500;
-
-    /// <summary>The shortest time a command may expire after.</summary>
-    public static readonly TimeSpan ShortestExpiry = TimeSpan.FromSeconds(5);
-
-    /// <summary>The longest time a command may expire after, and may run.</summary>
-    public static readonly TimeSpan LongestExpiry = TimeSpan.FromDays(30);
-}
 
 /// <summary>
 /// Sends commands to devices and says what became of them (spec 0121). A command is a row in the caller's unit of work: it is
@@ -94,9 +50,9 @@ public interface IDeviceCommands {
     /// <returns>
     /// The command's id; or <c>device.not_found</c>, <c>device.state</c> for a device that is not active,
     /// <c>device.command_unsupported</c> for one of another kind, and <c>device.commands_full</c> when
-    /// <see cref="DeviceCommandLimits.MaxOpen"/> of its commands are open.
+    /// <see cref="ClientCommandLimits.MaxOpen"/> of its commands are open.
     /// </returns>
-    /// <exception cref="ArgumentException">The arguments are larger than <see cref="DeviceCommandLimits.MaxBytes"/>.</exception>
+    /// <exception cref="ArgumentException">The arguments are larger than <see cref="ClientCommandLimits.MaxBytes"/>.</exception>
     ValueTask<Result<Guid>> SendAsync(string deviceId, IDeviceCommand command, DeviceCommandOptions? options = null,
         CancellationToken cancellationToken = default);
 
@@ -112,7 +68,7 @@ public interface IDeviceCommands {
     ValueTask<Result<TResult>> GetResultAsync<TResult>(Guid commandId, CancellationToken cancellationToken = default);
 
     /// <summary>Lists the commands of a device, the newest first; an empty page for a device the caller does not see.</summary>
-    ValueTask<DeviceCommandPage> ListAsync(string deviceId, DeviceCommandQuery? query = null,
+    ValueTask<DeviceCommandPage> ListAsync(string deviceId, ClientCommandQuery? query = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -124,36 +80,8 @@ public interface IDeviceCommands {
 
 /// <summary>What one call of <see cref="IDeviceCommands.SendAsync"/> says differently from the declaration.</summary>
 public sealed record DeviceCommandOptions {
-    /// <summary>Instead of <see cref="DeviceCommandAttribute.Expires"/>.</summary>
+    /// <summary>Instead of <see cref="ClientCommandAttribute.Expires"/>.</summary>
     public TimeSpan? Expires { get; init; }
-}
-
-/// <summary>What became of a device command.</summary>
-[JsonConverter(typeof(JsonStringEnumConverter<DeviceCommandState>))]
-public enum DeviceCommandState {
-    /// <summary>It was not sent yet.</summary>
-    Waiting = 0,
-
-    /// <summary>It was sent, and the device said nothing yet.</summary>
-    Sent = 1,
-
-    /// <summary>The device said that it is doing it.</summary>
-    Running = 2,
-
-    /// <summary>The device did it.</summary>
-    Succeeded = 3,
-
-    /// <summary>The device could not do it.</summary>
-    Failed = 4,
-
-    /// <summary>
-    /// It was not begun, or not finished, in time. A command that was sent may still have been done by a device that could not
-    /// say so.
-    /// </summary>
-    Expired = 5,
-
-    /// <summary>It was cancelled before it was sent.</summary>
-    Cancelled = 6
 }
 
 /// <summary>A command as Elarion keeps it.</summary>
@@ -168,7 +96,7 @@ public sealed record SentDeviceCommand {
     public required string Name { get; init; }
 
     /// <summary>What became of it.</summary>
-    public required DeviceCommandState State { get; init; }
+    public required ClientCommandState State { get; init; }
 
     /// <summary>Its arguments, a JSON object.</summary>
     public required JsonElement Arguments { get; init; }
@@ -192,43 +120,13 @@ public sealed record SentDeviceCommand {
     public string? Error { get; init; }
 }
 
-/// <summary>Which commands of a device to read.</summary>
-public sealed record DeviceCommandQuery {
-    /// <summary>The largest <see cref="Limit"/>.</summary>
-    public const int MaxLimit = 500;
-
-    /// <summary>The <see cref="DeviceCommandPage.Next"/> of the page before.</summary>
-    public long? Before { get; init; }
-
-    /// <summary>How many commands a page has.</summary>
-    public int Limit { get; init; } = 50;
-}
-
 /// <summary>A page of the commands of a device, the newest first.</summary>
 public sealed record DeviceCommandPage {
     /// <summary>The commands.</summary>
     public required IReadOnlyList<SentDeviceCommand> Items { get; init; }
 
-    /// <summary>The <see cref="DeviceCommandQuery.Before"/> of the next page; null on the last one.</summary>
+    /// <summary>The <see cref="ClientCommandQuery.Before"/> of the next page; null on the last one.</summary>
     public long? Next { get; init; }
-}
-
-/// <summary>What a device says about a command it got (<see cref="DeviceReport.Command"/>).</summary>
-public sealed record DeviceCommandReport {
-    /// <summary>The command's id.</summary>
-    public required Guid Id { get; init; }
-
-    /// <summary>
-    /// <see cref="DeviceCommandState.Running"/>, <see cref="DeviceCommandState.Succeeded"/> or
-    /// <see cref="DeviceCommandState.Failed"/>.
-    /// </summary>
-    public required DeviceCommandState State { get; init; }
-
-    /// <summary>Its result, any JSON of at most <see cref="DeviceCommandLimits.MaxBytes"/>, for one that succeeded.</summary>
-    public JsonElement? Result { get; init; }
-
-    /// <summary>Why it failed, at most <see cref="DeviceCommandLimits.MaxErrorLength"/> characters.</summary>
-    public string? Error { get; init; }
 }
 
 /// <summary>
@@ -239,7 +137,7 @@ public sealed record DeviceCommandReport {
 /// <code>
 /// [ConsumeEvent]
 /// public async ValueTask HandleAsync(DeviceCommandEnded e, CancellationToken ct) {
-///     if (e is { Name: "valve.open", State: DeviceCommandState.Expired }) { … }
+///     if (e is { Name: "valve.open", State: ClientCommandState.Expired }) { … }
 /// }
 /// </code>
 /// </example>
@@ -257,7 +155,7 @@ public sealed record DeviceCommandEnded : IIntegrationEvent {
     public required string Name { get; init; }
 
     /// <summary>How it ended.</summary>
-    public required DeviceCommandState State { get; init; }
+    public required ClientCommandState State { get; init; }
 
     /// <summary>What the device answered.</summary>
     public JsonElement? Result { get; init; }

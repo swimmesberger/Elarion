@@ -110,6 +110,18 @@ internal class DeviceChangeNotice(DeviceChangeFeed feed, IOpenSignIns? signIns =
 /// </summary>
 internal sealed class DeviceOpenWorkNotice(DeviceChangeFeed feed, DeviceLinkWakes wakes, ISqlHints? hints = null)
     : DeviceChangeNotice(feed) {
+    /// <summary>Wakes the link of the device once the transaction of the session commits, or now without one.</summary>
+    public void Wake(ISqlSession session, string deviceId) {
+        if (session.CurrentTransaction is null) Send(deviceId);
+        else SendAfterCommit((ISqlSessionEnlistment)session, deviceId);
+    }
+
+    /// <summary>Tells the change once the transaction of the session commits, or now without one.</summary>
+    public void Announce(ISqlSession session, DeviceChange change) {
+        if (session.CurrentTransaction is null) Announce([change]);
+        else AnnounceAfterCommit((ISqlSessionEnlistment)session, change);
+    }
+
     /// <inheritdoc />
     protected override void Send(string deviceId) {
         // A hint reaches this node as well.

@@ -98,6 +98,8 @@ internal static class DeviceLinkLoadRunner {
             await other.StopAsync();
         }
 
+        await ExecuteAsync(database, "SELECT pg_stat_statements_reset()");
+        Console.WriteLine("Statements of the commands, and of the reads that wait for their results:");
         var commands = new ConcurrentBag<Guid>();
         var sending = Stopwatch.StartNew();
         await EachAsync(credentials, services, async (credential, provider) => commands.Add(
@@ -116,6 +118,8 @@ internal static class DeviceLinkLoadRunner {
                 await Task.Delay(100);
             }
         });
+
+        await StatementsAsync(database);
 
         var stopping = Stopwatch.StartNew();
         await node.StopAsync();
