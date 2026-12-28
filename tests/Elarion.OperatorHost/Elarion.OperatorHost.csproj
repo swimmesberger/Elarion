@@ -11,6 +11,7 @@
 
   <!-- The packages whose modules it names. -->
   <ItemGroup>
+    <ProjectReference Include="../../src/Elarion.Auditing.PostgreSql/Elarion.Auditing.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Jobs/Elarion.Jobs.csproj"/>
     <ProjectReference Include="../../src/Elarion.Workflows/Elarion.Workflows.csproj"/>
   </ItemGroup>

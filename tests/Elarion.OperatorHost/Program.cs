@@ -1,7 +1,7 @@
 using Elarion;
 using Elarion.OperatorHost;
 
-[assembly: Elarion.Abstractions.Modules.OptInModules("Jobs", "Workflows")]
+[assembly: Elarion.Abstractions.Modules.OptInModules("AuditTrail", "Jobs", "Workflows")]
 
 // The operator modules in one host, for the schemas of the pages their packages carry. After a change to an operation, write
 // them again from the repository root (one --ui-package per page) and commit them:

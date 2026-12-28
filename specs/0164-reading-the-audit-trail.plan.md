@@ -90,8 +90,15 @@ per index. The timings of inserts varied fivefold between runs on a machine othe
 - `Operations/AuditTrailModule.cs` with `OptIn = true` and the four handlers. The reads carry
   `[Auditable(Resource = "auditTrail")]` and put the filter into the details; `auditTrail.get` names the entry's id.
   `IAuditTrail` comes from the same package, so `RequiresTrail` stays true.
-- The export: `[HttpEndpoint("audit-trail/export")]`, `ElarionStreamedFile` over `QueryBatchesAsync` in a read-only
-  transaction, one line per entry with the changes as JSON in one column. A cell that starts with `=`, `+`, `-`, `@`, a
+- A list row holds the number of the changes and not the changes: `json_array_length` in the statement, `0` for a text that is no
+  JSON any more. The reader fills the names of people itself, from the host's `IPeopleDirectory` where there is one, so an
+  application's own history has them too.
+- The stored JSON keeps the kind of a change as its number, while the wire has the name (a converter of the storage context), so
+  no stored or sealed byte changes.
+- The export: `[HttpEndpoint("audit-trail/export")]`, `ElarionStreamedFile` over `IAuditTrailReader.ReadAsync`, which is
+  `QueryUnbufferedAsync`: nothing else runs on the scope's session while the response is written, so no transaction and no batches
+  are needed. One line per entry with the changes as JSON in one column. It leaves nothing out, the reads of the trail included: a
+  file that leaves entries out without saying so is no evidence. A cell that starts with `=`, `+`, `-`, `@`, a
   tab or a carriage return gets a leading apostrophe. The response is chunked, so an abort is seen by the client; the
   entry of FR-008 is written before the first byte.
 - `AuditLogRow`'s remark that nothing reads the table goes.
@@ -123,8 +130,8 @@ search provider for trace ids. Labels: `audit.resource.<name>`, `audit.action.<n
 - Sealing: a trail sealed by the build before (a stored fixture of rows and seals) verifies; a changed tenant under v2 is
   found; a v1 seal over rows with a tenant is counted and not called broken.
 - A plan test: `EXPLAIN` of each indexed question on a filled table names the expected index.
-- The export: a reader that stops half way, a failing batch, the formula guard, and a memory bound over a million rows in
-  the benchmark project.
+- The export: a response that ends half way, the formula guard, and that lines reach the response while the trail is still being
+  read, which is what keeps its memory from growing with the trail.
 - The components against a fake registry and transport.
 - `tests/Elarion.AotHost` lists and exports.
 

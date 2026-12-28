@@ -1,6 +1,9 @@
+using System.Text.Json.Serialization;
+
 namespace Elarion.Abstractions.Auditing;
 
-/// <summary>How an audited entity was affected.</summary>
+/// <summary>How an audited entity was affected. Written to JSON by its member name.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<AuditChangeKind>))]
 public enum AuditChangeKind {
     /// <summary>The entity was created.</summary>
     Added,

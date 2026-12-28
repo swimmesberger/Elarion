@@ -17,7 +17,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>Wires the durable audit trail on the SQL session (ADR-0045, ADR-0145).</summary>
 public static class AuditingPostgreSqlServiceCollectionExtensions {
     /// <summary>
-    /// Registers the durable <see cref="IAuditTrail"/>, the audit building blocks it writes for (the scoped audit
+    /// Registers the durable <see cref="IAuditTrail"/>, its <see cref="IAuditTrailReader"/>, the audit building blocks it writes for (the scoped audit
     /// scope and the decorators' services), the migration stream <c>Elarion.Auditing</c>, which creates
     /// <c>elarion_audit_log</c>, and — when <see cref="AuditRetentionOptions.RetainFor"/> is set — the retention purge
     /// worker.
@@ -43,9 +43,13 @@ public static class AuditingPostgreSqlServiceCollectionExtensions {
         var options = new AuditRetentionOptions();
         configure?.Invoke(options);
         services.TryAddSingleton(options);
+        services.TryAddSingleton(TimeProvider.System);
 
         services.TryAddScoped<AuditStores>();
         services.TryAddScoped<IAuditTrail, PostgreSqlAuditTrail>();
+        // A trail of the application's own is read by a reader of its own: this one would read an empty table.
+        if (services.Any(static d => d.ServiceType == typeof(IAuditTrail) && d.ImplementationType == typeof(PostgreSqlAuditTrail)))
+            services.TryAddScoped<IAuditTrailReader, PostgreSqlAuditTrailReader>();
 
         if (options.RetainFor is not null)
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, AuditRetentionService>());

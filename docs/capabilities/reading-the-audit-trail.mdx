@@ -1,0 +1,125 @@
+---
+title: Reading the audit trail
+description: The AuditTrail module gives a host operations to search the audit trail, read one entry with its changed values and its seal, and export a range as a file; IAuditTrailReader builds a history view of an application's own.
+icon: History
+---
+
+A host that keeps an [audit trail](/docs/concepts/auditing) on PostgreSQL can have the **AuditTrail module**: operations that answer
+who did what to a record, what a person did, and what happened last night. A page, a script and an agent call the same operations.
+
+The module is [opt-in](/docs/concepts/modules#opt-in-modules) and comes with `Elarion.Auditing.PostgreSql`. The host names it:
+
+```csharp title="ElarionAssembly.cs (host)"
+[assembly: OptInModules("AuditTrail")]
+```
+
+Without the line the trail is recorded, kept and sealed as before, and nobody can read it through the framework. With it, nobody may
+call an operation until the host grants a permission:
+
+```csharp
+builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
+    .Grant("support", AuditTrailModule.List)                            // who did what and when, no values
+    .Grant("compliance", ElarionPermissionSets.AuditTrail.Read)         // also the changed values and the seal
+    .Grant("auditor", ElarionPermissionSets.AuditTrail.Operate)));      // also take a range away as a file
+```
+
+An audit trail holds what people did and values from every module, so grant it as narrowly as the data it copies. A role that the host
+grants every permission (`GrantAll`) holds these too.
+
+## The operations
+
+| Operation | What it does | In `Read` |
+| --- | --- | --- |
+| `auditTrail.list` | Lists the entries that match a filter, newest first, a page at a time: who, what, when, on which record, with what outcome and how many fields changed. It never answers a changed value or a detail. | yes |
+| `auditTrail.get` | Answers one entry with its changed values, details, trace id and whether its [seal](/docs/concepts/auditing#sealing-the-trail) holds. | yes |
+| `auditTrail.status` | Answers whether the trail is sealed, how long entries are kept, its oldest entry, its newest seal and how many entries wait for one. | yes |
+| `auditTrail.export` | Answers the entries of a time as a CSV file: `GET /audit-trail/export`. | |
+
+No operation changes or deletes an entry. Each requires the permission of its own name. The first three are on the operation wire and
+over connections, and become [MCP tools](/docs/capabilities/transports/mcp#choosing-the-tools) when the host's tool selection names
+the module. The export is an HTTP route, because it is a file. None is offered to an agent of the application.
+
+## Searching
+
+The parts of a filter narrow each other:
+
+| Part | Finds |
+| --- | --- |
+| `resource`, `resourceId` | The entries of one resource type, or of one record. A record's entries include those that name it as their parent. |
+| `userId` | What one person did. |
+| `from`, `before` | A time: from the first moment on, before the second. |
+| `action` | One operation (`invoices.send`), or with a trailing dot every operation that begins with it (`invoices.`). |
+| `outcome` | `Succeeded`, `Failed` or `Denied`. |
+| `traceId` | What one trace did, the jobs it caused included. |
+| `includeReads` | Also the entries that reading the trail made. |
+
+- **Thirty days unless you say more.** One record, one person and one trace are found whatever their age. Any other filter without a
+  `from` looks thirty days back, from now or from `before`. The page's `from` says from when on it looked.
+- **Pages neither repeat nor skip** an entry that existed when the first page was read, while new ones are written.
+- **Names.** With a [people directory](/docs/capabilities/people-directory) an entry has the person's name beside the id.
+
+## Reading leaves an entry
+
+Every list page, every entry read and every export leaves an entry of its own, which names the filter or the entry, also when the
+call was refused. The list leaves these entries out, so that a look at the trail does not fill it, and says so in `readsLeftOut`. Ask
+for them with `includeReads`, the action `auditTrail.` or the resource `auditTrail`. A refused attempt is always in the list.
+
+## The export
+
+```
+GET /audit-trail/export?from=2026-01-01T00:00:00Z&before=2027-01-01T00:00:00Z&resource=invoices
+```
+
+The parameters are the parts of the filter. `from` and `before` are required and at most 366 days apart. The file has one line per
+entry, the oldest first, with the changed values and the details as JSON in a column each, and people by their ids. It leaves nothing
+out, the reads of the trail included.
+
+It is written while it is read, so its size does not matter. When it fails on the way the response is cut off, which a client reports
+as a failed download. A text a spreadsheet would run as a formula gets a leading apostrophe.
+
+## In a tenant
+
+A caller in a [tenant](/docs/capabilities/multi-tenancy) sees the entries made in that tenant, in every operation. A caller in no
+tenant or in the system scope sees every entry of the store. On a store all tenants share, an entry from before the trail kept the
+tenant belongs to none, so only the latter see it, and `auditTrail.status` tells a tenant nothing about the trail's extent, which is
+that of all tenants.
+
+Under a [store per tenant](/docs/capabilities/tenant-stores) a tenant sees the trail of its own store, and a caller in no tenant that of
+[calls in no tenant](/docs/concepts/auditing#under-a-store-per-tenant). No operation reads several stores at once.
+
+## A history of your own
+
+The operations are built on `IAuditTrailReader`, which `Elarion.Auditing.PostgreSql` registers in every host with the trail, with or without
+the module. An application shows the history of an invoice to whoever may see the invoice:
+
+```csharp
+public sealed record InvoiceHistory : IQuery, IKeysetPageRequest {
+    public required string Id { get; init; }
+    public string? After { get; init; }
+    public string? Before { get; init; }
+    public int Size { get; init; } = 20;
+}
+
+[Operation("invoices.history")]
+[RequireResource(typeof(Invoice))]
+public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<InvoiceHistory, Result<AuditTrailPage>> {
+    public async ValueTask<Result<AuditTrailPage>> HandleAsync(InvoiceHistory query, CancellationToken ct) {
+        return await trail.ListAsync(new AuditTrailFilter { Resource = "invoices", ResourceId = query.Id }, query, ct);
+    }
+}
+```
+
+- **The reader checks no permission.** The handler does, with the application's own. It keeps tenants apart as the operations do.
+- **It leaves no entry.** Mark the handler `[Auditable]` where it matters who read the history.
+- `FindAsync` answers one entry, `ReadAsync` streams every entry that matches, for another file format or another system, and
+  `StatusAsync` answers the state of the trail.
+
+A host with an [`IAuditTrail` of its own](/docs/concepts/auditing) registers an `IAuditTrailReader` of its own too. Without one, a host that names
+the module, or has a handler that injects the reader, does not start and says so.
+
+## Related
+
+- [Audit trail](/docs/concepts/auditing): what is recorded, retention and sealing.
+- [Operating jobs](/docs/capabilities/operating-jobs) and [operating workflows](/docs/capabilities/operating-workflows): what an entry's
+  trace started.
+- [Authorization](/docs/concepts/authorization): granting permissions and permission sets.

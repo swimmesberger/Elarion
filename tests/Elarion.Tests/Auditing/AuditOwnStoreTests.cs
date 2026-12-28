@@ -6,6 +6,7 @@ using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Auditing.PostgreSql;
+using Elarion.Auditing.PostgreSql.Operations;
 using Elarion.Devices;
 using Elarion.Devices.Operations;
 using Elarion.Jobs;
@@ -45,6 +46,7 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
             DeviceKindsUnderTest.Add(services);
             DevicesModuleElarionModuleServices.ConfigureDefaultServices(services);
             JobsModuleElarionModuleServices.ConfigureDefaultServices(services);
+            if (trail) AuditTrailModuleElarionModuleServices.ConfigureDefaultServices(services);
             services.AddElarionAuthorization(static options => options.GrantAllToAuthenticated());
             services.AddScoped<ICurrentUser>(static provider => new FakeCurrentUser {
                 UserId = "op-1", IsAuthenticated = true, Grants = provider.GetRequiredService<IPermissionGrants>()
@@ -131,6 +133,28 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
         else await run();
         (await RecordsAsync(catalog, "elarion_catalog_audit_log")).Should()
             .Equal($"{AuditPipeline.Action} r-1 {(failCommit ? "Failed" : "Succeeded")} - {entered ?? "-"}");
+    }
+
+    [Fact]
+    public async Task Spec0164_FR022_FR023_ACallerReadsTheTrailOfTheStoreTheyAreIn() {
+        var (host, catalog) = await HostAsync();
+        await using var _1 = host;
+        await CallAsync<CreateDevice, Device>(host, null, new CreateDevice { Kind = "own-store", Name = "A" });
+        await CallAsync<CreateDevice, Device>(host, "north", new CreateDevice { Kind = "own-store", Name = "B" });
+        // From before the trail kept the tenant: in the tenant's own store it is that tenant's all the same.
+        await ExecuteAsync(TenantOf(catalog), "UPDATE elarion_audit_log SET tenant_id = NULL");
+
+        var own = (await CallAsync<ListAuditTrail, AuditTrailPage>(host, null, new ListAuditTrail())).Value;
+        var system = (await CallAsync<ListAuditTrail, AuditTrailPage>(host, "north", new ListAuditTrail(), true)).Value;
+        var north = (await CallAsync<ListAuditTrail, AuditTrailPage>(host, "north", new ListAuditTrail())).Value;
+
+        own.Items.Should().ContainSingle().Which.TenantId.Should().BeNull();
+        system.Items.Should().Equal(own.Items);
+        north.Items.Should().ContainSingle().Which.Id.Should().NotBe(own.Items[0].Id);
+        (await CallAsync<GetAuditEntry, AuditTrailEntry>(host, null, new GetAuditEntry { Id = north.Items[0].Id })).IsSuccess.Should().BeFalse();
+        (await CallAsync<GetAuditEntry, AuditTrailEntry>(host, "north", new GetAuditEntry { Id = north.Items[0].Id })).IsSuccess.Should().BeTrue();
+        (await CallAsync<GetAuditTrailStatus, AuditTrailStatus>(host, "north", new GetAuditTrailStatus())).Value.Extent!.OldestAt
+            .Should().NotBeNull("the tenant's own store is the whole of its trail");
     }
 
     [Fact]

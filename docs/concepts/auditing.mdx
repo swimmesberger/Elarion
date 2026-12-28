@@ -286,9 +286,10 @@ One append-only row per audited invocation, with the searchable facts as structu
 | `Changes` | Field-level `{entity, entityId, property, oldValue, newValue, kind}` diffs (JSON). Empty unless the handler adds them or the EF Core entity is `[Audited]` — the [optional layer below](#automatic-change-capture-optional). |
 | `Details` | App-supplied string facts (display names, rule ids — keep values free of secrets). |
 
-The classic search — *"alle Änderungen an Feuerlöschern durch Max, letzte Woche"* — is a plain indexed
-`WHERE` over those columns plus [keyset pagination](/docs/capabilities/pagination); querying and display
-stay app-owned (the framework never renders audit UI).
+The classic search, *"alle Änderungen an Feuerlöschern durch Max, letzte Woche"*, is an operation of the opt-in
+[AuditTrail module](/docs/capabilities/reading-the-audit-trail). A history an application shows beside its own records reads the
+trail through [`IAuditTrailReader`](/docs/capabilities/reading-the-audit-trail#a-history-of-your-own). Read it there and not from the
+table: the columns are no contract.
 
 ## Automatic change capture (optional)
 

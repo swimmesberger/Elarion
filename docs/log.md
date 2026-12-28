@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **Creation**: the published page [Reading the audit trail](capabilities/reading-the-audit-trail.mdx), with links from [Audit trail](concepts/auditing.mdx) and the opt-in modules; [spec 0164](../specs/0164-reading-the-audit-trail.md) says that an export leaves nothing out
 * **Update**: [ADR-0160](decisions/0160-a-store-per-tenant-on-the-sql-tier.md) says why a command in no tenant has a unit of work without a transaction, and [Tenant stores](capabilities/tenant-stores.mdx) what such a command can do
 * **Update**: the module Workflows left the module Jobs: [ADR-0317](decisions/0317-a-battery-s-operator-module-is-opt-in.md) says why a reference to an opt-in module's package is allowed, and [Operating workflows](capabilities/operating-workflows.mdx) is a page of its own
 * **Update**: [Opt-in modules](concepts/modules.mdx) are described with the attribute a host names them in; [ADR-0317](decisions/0317-a-battery-s-operator-module-is-opt-in.md) and spec 0165 say that a UI package is still copied, since the build copies before it can know the names

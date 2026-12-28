@@ -347,13 +347,14 @@ names it, on the assembly that gets the bootstrapper:
 
 ```csharp title="ElarionAssembly.cs (host)"
 // The pages and operations this application has for its operators. Without the line it has none of them.
-[assembly: OptInModules("Jobs", "Workflows")]
+[assembly: OptInModules("Jobs", "Workflows", "AuditTrail")]
 ```
 
 | Module | Package | Without it |
 | --- | --- | --- |
 | [`Jobs`](/docs/capabilities/operating-jobs) | `Elarion.Jobs` | Jobs, queues and schedules run |
 | [`Workflows`](/docs/capabilities/operating-workflows) | `Elarion.Workflows` | Workflows and their schedules run |
+| [`AuditTrail`](/docs/capabilities/reading-the-audit-trail) | `Elarion.Auditing.PostgreSql` | Calls are recorded, kept and sealed |
 | [`Devices`](/docs/capabilities/devices#operations-for-people) | `Elarion.Devices` | Devices pair, report and take commands |
 | [`DeviceUpdates`](/docs/capabilities/device-updates#operations) | `Elarion.Devices.Updates` | Devices ask for software and get it |
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the published Elarion.AotHost binary against a PostgreSQL and calls it as its clients do: people behind a proxy that
 # forwards a JWT, scripts and machines with API tokens, a device with its own, uploads and downloads of blobs, messages of a
-# queue, also for a consumer outside the application, commands for a client, entries of a journal, accounts with a password. It proves that the packages the
+# queue, also for a consumer outside the application, commands for a client, entries of a journal, accounts with a password, and the
+# audit trail of all of it, read and taken away as a file. It proves that the packages the
 # host combines work without a JIT compiler and without reflection:
 #
 #   dotnet publish tests/Elarion.AotHost -c Release -r linux-x64 -o artifacts/aot-host
@@ -453,6 +454,20 @@ for outcome in Failed LockedOut; do
 done
 call 200 POST /members/sign-in "${person[@]}" "${as_json[@]}" --data "$account"
 equal "the right password of a locked account" LockedOut "$(json .outcome)"
+
+# What was done to the device, from the audit trail: the list, one entry, and the file of the day.
+call 200 POST /rpc/auditTrail.list "${person[@]}" "${as_json[@]}" --data '{"filter":{"action":"devices.block","outcome":"Succeeded"}}'
+equal "who blocked the device" "[\"ada\",\"$device_id\"]" "$(jq -c '.items[-1] | [.userId, .resourceId]' "$work/body")"
+entry=$(json '.items[-1].id')
+call 200 POST /rpc/auditTrail.get "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$entry" '{id: $id}')"
+equal "the entry" "[\"$entry\",\"NotSealed\"]" "$(jq -c '[.item.id, .seal.state]' "$work/body")"
+day=$(jq -rn '"from=\(now - 86400 | todate)&before=\(now + 86400 | todate)"')
+call 200 GET "/audit-trail/export?$day&action=devices.block" "${person[@]}"
+equal "the type of the export" 'text/csv; charset=utf-8' "$(header Content-Type)"
+[[ $(header Content-Disposition) == *'audit-trail-'*'.csv'* ]] || fail "the name of the export: $(header Content-Disposition)"
+grep -q "^$entry,.*,devices.block,Devices,ada,,devices,$device_id," "$work/body" || fail "the export: $(cat "$work/body")"
+call 400 GET "/audit-trail/export?action=devices.block" "${person[@]}"
+equal "an export without a time" audit_trail.invalid_range "$(json .code)"
 
 # A generic contract type: the generated metadata sets the init-only members of a page and writes them again.
 page='{"items":[{"id":"0199a1c4-0000-7000-8000-000000000001","name":"North"}],"page":2,"size":1,"total":3,"hasNext":true,"hasPrevious":true}'

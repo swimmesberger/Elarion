@@ -9,6 +9,16 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **The audit trail can be read** (`Elarion.Auditing.PostgreSql`, `Elarion.Abstractions`, spec 0164, ADR-0318). The new
+  [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules) `AuditTrail` has the operations
+  `auditTrail.list`, `get` and `status`, which find the entries of a record, a person, a time or a trace, show the changed values and say
+  whether an entry's seal holds, and the route `GET /audit-trail/export`, which answers a time as a CSV file. Name it with
+  `[assembly: OptInModules("AuditTrail")]` and grant `ElarionPermissionSets.AuditTrail.Read` or `Operate`. Each read leaves an entry of its
+  own, and a caller in a tenant sees that tenant's entries. `IAuditTrailReader` gives the same to a history view of your own, in every
+  host with the trail. An application that reads `elarion_audit_log` with a statement of its own should move to it: the columns are no
+  contract. A host with an `IAuditTrail` of its own registers a reader of its own, or does not name the module. `AuditOutcome` and
+  `AuditChangeKind` are written by their names in JSON; a contract of your own that holds one had its number. See
+  [Reading the audit trail](https://elarion.wimmesberger.dev/docs/capabilities/reading-the-audit-trail).
 - **Client commands** (new package `Elarion.ClientCommands`, spec 0144, ADR-0293). Tell one client, such as a kiosk or an edge agent, to
   do something once, also when it is away now. `[ClientCommand("kiosk.update", Expires = "12h")]` on a record declares it, and
   `IClientCommands.SendAsync(principalId, command)` stores it in the caller's transaction. The client gets its commands one at a time in the

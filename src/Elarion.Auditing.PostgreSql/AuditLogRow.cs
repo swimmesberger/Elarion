@@ -9,8 +9,9 @@ namespace Elarion.Auditing.PostgreSql;
 /// while <see cref="Changes"/> and <see cref="Details"/> carry the display payload as canonical JSON.
 /// </summary>
 /// <remarks>
-/// The framework only inserts rows and, with retention on, deletes old ones; it never updates or reads them. Querying
-/// and display are the application's: it reads the table with a statement or a record of its own.
+/// The framework inserts rows, reads them for <see cref="Elarion.Abstractions.Auditing.IAuditTrailReader"/> and, with
+/// retention on, deletes old ones; sealing adds the number of its seal to a row. The columns are no contract: an
+/// application reads the trail through the reader.
 /// </remarks>
 [SqlRecord("elarion_audit_log")]
 internal sealed partial record AuditLogRow {

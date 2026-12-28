@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Durable audit trail for Elarion on the SQL session (ADR-0045, ADR-0145): the append-only elarion_audit_log table, success records committed with the business transaction whether the handler wrote through the session or an EF Core context enlisted in it, detached failure and denial records, an opt-in retention purge worker, opt-in sealing that makes a change to the trail show (signed, chained seals and a verifier), and the table as a migration stream of its own. Targets PostgreSQL. Change capture for [Audited] EF Core entities is in Elarion.Auditing.EntityFrameworkCore.</Description>
+    <Description>Durable audit trail for Elarion on the SQL session (ADR-0045, ADR-0145): the append-only elarion_audit_log table, success records committed with the business transaction whether the handler wrote through the session or an EF Core context enlisted in it, detached failure and denial records, an opt-in retention purge worker, opt-in sealing that makes a change to the trail show (signed, chained seals and a verifier), a reader for an application's own history views, the opt-in module AuditTrail with the operations that search and export the trail (spec 0164), and the table as a migration stream of its own. Targets PostgreSQL. Change capture for [Audited] EF Core entities is in Elarion.Auditing.EntityFrameworkCore.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
@@ -21,7 +21,20 @@
                       PrivateAssets="all"/>
   </ItemGroup>
 
+  <!-- The package has a module, AuditTrail, with the operations that read the trail (spec 0164, FR-004): the Elarion generator
+       emits its registration, which the bootstrapper of a host that names the module calls, as on any module assembly. A
+       package consumer gets the generator from the Elarion package; inside the repository it is a project reference, and the
+       build file that makes the generation properties visible is imported below. -->
   <ItemGroup>
+    <ProjectReference Include="..\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+  <Import Project="..\Elarion\buildTransitive\Elarion.targets"/>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
     <!-- The worker runs its work in every store (ADR-0164). -->
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>

@@ -53,17 +53,9 @@ internal sealed class PostgreSqlAuditTrailVerifier(AuditStores stores, IAuditSea
                         + "was changed, or the key is not configured.");
 
                 if (entry.Kind == AuditSealRow.SealKind && entry.SealNo > purgedThrough) {
-                    var records = await session.QueryAsync<AuditLogRow>(
-                            $"SELECT * FROM {tables.Log} WHERE seal_no = {entry.SealNo}", cancellationToken)
+                    var (records, finding) = await RecordsOfAsync(session, tables, entry, layout, cancellationToken)
                         .ConfigureAwait(false);
-                    if (records.Count != entry.RecordCount)
-                        return Broken(entry.SealNo,
-                            $"Seal {entry.SealNo} covers {entry.RecordCount} record(s) and the trail has "
-                            + $"{records.Count} of them: records were removed or added.");
-
-                    AuditSealContent.SortById(records);
-                    if (!SameBytes(AuditSealContent.Digest(records, layout), entry.RecordsDigest))
-                        return Broken(entry.SealNo, $"A record of seal {entry.SealNo} was changed.");
+                    if (finding is not null) return Broken(entry.SealNo, finding);
 
                     sealedRecords += records.Count;
                     if (layout == AuditSealLayout.V1)
@@ -104,6 +96,23 @@ internal sealed class PostgreSqlAuditTrailVerifier(AuditStores stores, IAuditSea
             Intact = true, Seals = seals, SealedRecords = sealedRecords, UnsealedRecords = unsealed,
             TenantNotCovered = tenantNotCovered, Head = HeadOf(head)
         };
+    }
+
+    /// <summary>The records of a seal, and what does not hold about them; <see langword="null"/> when they are the ones it sealed.</summary>
+    internal static async ValueTask<(List<AuditLogRow> Records, string? Finding)> RecordsOfAsync(
+        ISqlStatementSession session, AuditTables tables, AuditSealRow entry, AuditSealLayout layout,
+        CancellationToken cancellationToken) {
+        var records = await session.QueryAsync<AuditLogRow>(
+                $"SELECT * FROM {tables.Log} WHERE seal_no = {entry.SealNo}", cancellationToken)
+            .ConfigureAwait(false);
+        if (records.Count != entry.RecordCount)
+            return (records, $"Seal {entry.SealNo} covers {entry.RecordCount} record(s) and the trail has "
+                             + $"{records.Count} of them: records were removed or added.");
+
+        AuditSealContent.SortById(records);
+        return (records, SameBytes(AuditSealContent.Digest(records, layout), entry.RecordsDigest)
+            ? null
+            : $"A record of seal {entry.SealNo} was changed.");
     }
 
     /// <summary>

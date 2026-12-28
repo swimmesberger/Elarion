@@ -176,7 +176,8 @@ public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<In
 ### Export
 
 - **FR-019**: `auditTrail.export` MUST take the list's filter with a time range of at most 366 days and answer one CSV
-  file, oldest first, with the changes and details of each entry.
+  file, oldest first, with the changes and details of each entry. It leaves nothing out: the entries that reading the trail made
+  are in it.
 - **FR-020**: The export MUST be written as it is read, and a failure on the way MUST NOT look like a complete file.
 - **FR-021**: A text that a spreadsheet would run as a formula MUST be written so that it does not.
 

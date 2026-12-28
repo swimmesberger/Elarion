@@ -743,6 +743,10 @@ the Vite dev server and proxy the operations to the host.
   register `AddElarionMigrations()` before them, and map nothing of theirs on the context. Settings and Web Push run on
   PostgreSQL or SQLite, the others on PostgreSQL. `[Audited]` entities add their changes to the audit record with
   `AddElarionAuditChangeCapture<AppDbContext>()`.
+- **A history of a record reads the audit trail through `IAuditTrailReader`,** never from `elarion_audit_log`:
+  `trail.ListAsync(new AuditTrailFilter { Resource = "invoices", ResourceId = id }, query, ct)` with a query that is an
+  `IKeysetPageRequest`. It checks no permission, so the handler has its own. For people who operate the application, name the
+  module instead of writing handlers: `[assembly: OptInModules("AuditTrail")]` and `ElarionPermissionSets.AuditTrail.Read`.
 - **On the SQL tier (`Elarion.Sql`), load and save a row by its key, not by hand-written SQL.** Mark the key
   `[SqlKey]` and give a row that is loaded, changed and saved whole a `[SqlVersion]`; then
   `db.FindAsync(Order.ByKey(id), ct)`, `db.UpdateAsync(order with { … }, ct)` (a `Result<T>` — return a
