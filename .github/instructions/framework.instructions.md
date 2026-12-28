@@ -90,6 +90,9 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   `rpc-schema.json` or a new `x-elarion-` keyword gets its rule in `src/Elarion.Schema/Contracts/` (else it is a note), its
   name in the TypeScript generator's `known-schema.ts` (else the generator refuses the schema), and a new sort of change a
   row in `ContractRules`, in its test and in the table of `docs/concepts/changing-contracts.mdx`, all in the same change.
+- A store that keeps a payload or a name an application chose registers `IStoredContracts` beside its other services (ADR-0315),
+  with `TryAddEnumerable`. It only lists kind, name, former names and types; `StoredContractSchemaExporter` describes them, and a new kind
+  gets its block in `StoredContractBlocks`, with the way out its rows have.
 
 ### Serialization and AOT
 

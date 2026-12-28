@@ -7,6 +7,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Diagnostics;
+using Elarion.Idempotency;
 using Microsoft.Extensions.Logging;
 
 namespace Elarion.Pipeline;
@@ -90,7 +91,7 @@ public sealed class IdempotencyDecorator<TRequest, TResponse>(
 
     // The operation identity that discriminates the stored key so two different [Idempotent] handlers sharing a
     // client key never collide. The request type is unique per handler and stable across runs.
-    private static readonly string Operation = typeof(TRequest).FullName ?? typeof(TRequest).Name;
+    private static readonly string Operation = IdempotencyStoredContracts.NameOf(typeof(TRequest));
 
     /// <inheritdoc />
     public async ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {

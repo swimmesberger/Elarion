@@ -284,6 +284,10 @@ OpenAPI document at `openapi/{name}.json` below `ElarionDocumentsOutputDirectory
 whatever it exports. Nothing is written unless the schema and every document were produced; a failure names the
 document.
 
+It also writes `stored-schema.json`, beside those documents: what the application keeps in its database and a later build has to
+read, such as the commands of its jobs. No client is generated from it. It is there for the
+[comparison with the last release](#comparing-with-the-last-release).
+
 **Application code between `builder.Build()` and `app.Run()` runs** during generation, because the mapping calls
 that decide the prefix live there. Work that needs infrastructure (a database, a broker, a remote API) belongs in a
 hosted service, which the export does not start, or behind
@@ -297,8 +301,8 @@ A page that stays open calls the new server with the client of the last release.
 dotnet build -t:AcceptElarionContracts
 ```
 
-and every build from then on compares the operations, the client events and the documents of your HTTP APIs with them, and
-warns with `ELCON001` of each change an old page or an outsider does not survive. [Changing contracts](/docs/concepts/changing-contracts)
+and every build from then on compares the operations, the client events, the documents of your HTTP APIs and what is stored with
+them, and warns with `ELCON001` of each change an old page, a stored row or an outsider does not survive. [Changing contracts](/docs/concepts/changing-contracts)
 has the rules, the ways out and how to accept a break.
 
 ## One module's schema
@@ -411,7 +415,7 @@ The `elarion-module` template's schema test does this and writes the result to `
 | `ElarionSchemaOutputPath` | `$(BaseIntermediateOutputPath)rpc-schema.json` | Exact schema file path. |
 | `ElarionSchemaOutputDirectory` | `$(BaseIntermediateOutputPath)` | Used with `ElarionSchemaFileName` when no explicit path is set. |
 | `ElarionSchemaFileName` | `rpc-schema.json` | File name used with the output directory. |
-| `ElarionDocumentsOutputDirectory` | `$(BaseIntermediateOutputPath)` | The folder the host's other documents are written below, each at its own path: an OpenAPI document at `openapi/{name}.json`. |
+| `ElarionDocumentsOutputDirectory` | `$(BaseIntermediateOutputPath)` | The folder the host's other documents are written below, each at its own path: an OpenAPI document at `openapi/{name}.json`, and `stored-schema.json`. |
 | `ElarionSchemaEnvironment` | `Development` | Value for `DOTNET_ENVIRONMENT` / `ASPNETCORE_ENVIRONMENT` while loading the app. |
 | `ElarionSchemaApplicationArguments` | empty | Arguments passed to the app entry point after `--`. |
 | `ElarionContractsDirectory` | `contracts` | The folder with the [released contracts](/docs/concepts/changing-contracts), beside the host's project. The build compares with them when it exists. It must not be a folder this build writes to (`ELARIONRPCGEN002`). |

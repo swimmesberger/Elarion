@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Settings;
 using Elarion.Settings;
@@ -48,6 +49,7 @@ public static class SettingsServiceCollectionExtensions {
 
         services.TryAddSingleton<ISettingsStore, InProcessSettingsStore>();
         services.TryAddSingleton<ISettingDefinitionCatalog, SettingDefinitionCatalog>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IStoredContracts, SettingStoredContracts>());
         // The host's start check reads it: a composed module that declares settings needs this subsystem (spec 0057).
         services.TryAddSingleton(SettingsSubsystem.Instance);
 

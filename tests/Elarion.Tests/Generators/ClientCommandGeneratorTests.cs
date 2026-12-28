@@ -51,6 +51,10 @@ public sealed class ClientCommandGeneratorTests {
             .And.Contain("RunsFor = new global::System.TimeSpan(6000000000L),")
             .And.Contain("ElarionCapability.ClientCommands, Module = \"Greenhouse\", Handler = \"OpenVent\"");
         registration.Split("Replace = true,").Should().HaveCount(2, "one of them replaces");
+        // Spec 0161 FR-006: what the client brings back is a contract too, and lamp.blink brings nothing.
+        registration.Should().Contain("ResultType = typeof(global::Sample.Greenhouse.Reading),")
+            .And.Contain("ResultType = typeof(global::System.Collections.Generic.IReadOnlyList<int>),");
+        registration.Split("ResultType = ").Should().HaveCount(3);
         registration.IndexOf("a.list", StringComparison.Ordinal).Should()
             .BeLessThan(registration.IndexOf("lamp.blink", StringComparison.Ordinal));
         Generated(result).Should()

@@ -14,6 +14,9 @@ public sealed record ClientCommandDescriptor {
     /// <summary>The record with the arguments.</summary>
     public required Type Type { get; init; }
 
+    /// <summary>The type of the result the client brings back, or <see langword="null"/> when the command names none.</summary>
+    public Type? ResultType { get; init; }
+
     /// <summary>How long it may wait until the client begins.</summary>
     public required TimeSpan Expires { get; init; }
 

@@ -29,6 +29,9 @@ internal sealed class ReleasedContracts(string folder, IReadOnlyList<ContractFil
     /// <summary>The operation schema's name in the folder.</summary>
     public const string OperationsFile = "rpc-schema.json";
 
+    /// <summary>The name of the description of what is stored in the folder.</summary>
+    public const string StoredFile = "stored-schema.json";
+
     /// <summary>The folder of the HTTP APIs' documents, one file per API.</summary>
     public const string HttpApiFolder = "openapi/";
 
@@ -93,7 +96,9 @@ internal sealed class ReleasedContracts(string folder, IReadOnlyList<ContractFil
             }
 
             var before = File.Exists(released) ? Read(released) : [];
-            written[file.Name] = ContractComparer.Write(ContractComparer.Merge(before, Read(file.Path), Blocks(file.Name), Accepts));
+            var now = Read(file.Path);
+            var merged = ContractComparer.Merge(before, now, Blocks(file.Name, before, now), Accepts);
+            written[file.Name] = file.Name == StoredFile ? StoredContractSchemaExporter.Write(merged) : ContractComparer.Write(merged);
         }
 
         foreach (var name in GoneApis().Where(name => names.Contains(ApiName(name)))) written[name] = null;
@@ -112,13 +117,15 @@ internal sealed class ReleasedContracts(string folder, IReadOnlyList<ContractFil
     }
 
     private static IReadOnlyList<ContractChange> Compare(string name, JsonObject released, JsonObject current) {
-        return IsApi(name)
-            ? ContractComparer.CompareHttpApi(ApiName(name), released, current)
+        if (IsApi(name)) return ContractComparer.CompareHttpApi(ApiName(name), released, current);
+
+        return name == StoredFile
+            ? ContractComparer.CompareStored(released, current)
             : ContractComparer.CompareOperations(released, current);
     }
 
-    private static IReadOnlyList<ContractBlock> Blocks(string name) {
-        return OperationContracts.Blocks;
+    private static IReadOnlyList<ContractBlock> Blocks(string name, params ReadOnlySpan<JsonObject> documents) {
+        return name == StoredFile ? StoredContractBlocks.Of(documents) : OperationContracts.Blocks;
     }
 
     private void RefuseUnknown(IReadOnlyCollection<string> names, IReadOnlyDictionary<string, string> packages) {
@@ -129,7 +136,7 @@ internal sealed class ReleasedContracts(string folder, IReadOnlyList<ContractFil
             else
                 foreach (var path in new[] { file.Path, Released(file.Name) }.Where(File.Exists)) {
                     var document = Read(path);
-                    foreach (var block in Blocks(file.Name)) known.UnionWith(block.Entries(document).Select(static entry => entry.Key));
+                    foreach (var block in Blocks(file.Name, document)) known.UnionWith(block.Entries(document).Select(static entry => entry.Key));
                 }
 
         var unknown = names.Where(name => !known.Contains(name)).ToList();

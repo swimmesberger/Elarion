@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Queues;
@@ -37,6 +38,7 @@ public static class MessagingJournalsServiceCollectionExtensions {
         services.AddSingleton(new JournalDescriptor { Name = EventCatalog.Journal });
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IJournalConsumerSource, EventReaders>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IQueueHandlerSource, EventDeliveries>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IStoredContracts, EventStoredContracts>());
         services.TryAddScoped<IIntegrationEventBus, JournalIntegrationEventBus>();
         services.AddSingleton<IEventTestSupport, EventTestSupport>();
         return services;

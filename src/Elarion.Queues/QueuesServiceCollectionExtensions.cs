@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
 using Elarion.Migrations;
@@ -68,6 +69,7 @@ public static class QueuesServiceCollectionExtensions {
         services.AddElarionMessageContext();
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<QueueCatalog>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IStoredContracts, QueueStoredContracts>());
         services.AddSingleton<QueueDatabase>();
         services.AddSingleton<QueueWakeUp>();
         services.AddSingleton<QueueHints>();

@@ -48,7 +48,10 @@ internal enum ContractTraits {
     InsideState = 8,
 
     /// <summary>In a case of a union without a discriminator, which is told from the others by its members.</summary>
-    InUntaggedCase = 16
+    InUntaggedCase = 16,
+
+    /// <summary>The state of a durable object, which every call reads and writes back.</summary>
+    ObjectState = 32
 }
 
 /// <summary>A sort of change, a row of the table of spec 0161, FR-001.</summary>

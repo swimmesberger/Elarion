@@ -16,6 +16,11 @@ minor releases may include breaking changes.
   `-p:Contracts="invoices.list"` accepts a break that is meant, and the diff of the folder shows it in the pull request. Without the folder
   nothing changes. See [Changing contracts](https://elarion.wimmesberger.dev/docs/concepts/changing-contracts), which has the rules for
   every contract that outlives a build.
+- **It also warns of a change a stored row does not survive** (`Elarion.Abstractions`, `Elarion.Schema` and the packages with a store, spec
+  0161, ADR-0315). The export writes `stored-schema.json`: the payload and the names of every job, message, journal entry, integration
+  event, workflow, signal, durable object, setting and client command, and the names of the consumers and idempotent commands. A table of
+  your own joins with an `IStoredContracts`. See [Your own
+  store](https://elarion.wimmesberger.dev/docs/concepts/changing-contracts#your-own-store).
 - **An operation keeps its former names** (`Elarion.Abstractions`, `Elarion.AspNetCore`, `Elarion.AspNetCore.Mcp`, `Elarion.Agents`, spec 0161,
   ADR-0315): `[Operation("invoices.issue", Aliases = ["invoices.create"])]` still answers a page of the last release, on every transport
   that routes by name, with the permission of the present name. Documents, tools and the generated client show the present name only. A

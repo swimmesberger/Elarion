@@ -4,9 +4,15 @@ using System.Text.Json.Nodes;
 namespace Elarion.Schema.Contracts;
 
 /// <summary>Collects the changes of one contract; what the table calls fine is left out.</summary>
-internal sealed class ContractReport(ContractIdentity contract, List<ContractChange> changes) {
+internal sealed class ContractReport(ContractIdentity contract, List<ContractChange> changes, ContractBlock? block = null) {
+    public ContractIdentity Contract => contract;
+
     public void Add(ContractFinding finding) {
-        if (finding.Level != ContractLevel.Fine) changes.Add(new ContractChange(contract, finding));
+        if (finding.Level == ContractLevel.Fine) return;
+
+        changes.Add(new ContractChange(contract, finding with {
+            KeepName = block?.KeepName?.Invoke(contract.Name), NewVersion = block?.NewVersion
+        }));
     }
 
     public void Add(
@@ -31,6 +37,12 @@ internal sealed record ContractBlock {
 
     /// <summary>Who still uses an entry that is gone.</summary>
     public required ContractPosition Position { get; init; }
+
+    /// <summary>What keeps an entry that was renamed, by its name; the words for the position when it is not set.</summary>
+    public Func<string, string>? KeepName { get; init; }
+
+    /// <summary>What an outsider gets instead of a changed shape; a new version of the API when it is not set.</summary>
+    public string? NewVersion { get; init; }
 
     /// <summary>Compares two entries: the released one and the one it is now.</summary>
     public required Action<JsonObject, JsonObject, ContractReport> Compare { get; init; }
@@ -76,6 +88,13 @@ internal static class ContractComparer {
         return changes;
     }
 
+    /// <summary>The notes and breaks between two descriptions of what is stored (<c>stored-schema.json</c>).</summary>
+    public static IReadOnlyList<ContractChange> CompareStored(JsonObject released, JsonObject current) {
+        var changes = new List<ContractChange>();
+        CompareBlocks(released, current, StoredContractBlocks.Of(released, current), changes);
+        return changes;
+    }
+
     /// <summary>The notes and breaks between two OpenAPI documents of the HTTP API <paramref name="name"/>.</summary>
     public static IReadOnlyList<ContractChange> CompareHttpApi(string name, JsonObject released, JsonObject current) {
         var changes = new List<ContractChange>();
@@ -90,7 +109,7 @@ internal static class ContractComparer {
             foreach (var (name, entry) in block.Entries(released)) {
                 if (entry is not JsonObject before) continue;
 
-                var report = new ContractReport(ContractBlock.Identify(block.Kind, name, before), changes);
+                var report = new ContractReport(ContractBlock.Identify(block.Kind, name, before), changes, block);
                 if (ContractBlock.Successor(name, now) is not { } successor || now[successor] is not JsonObject after) {
                     report.Add(ContractChangeKind.ContractRemoved, block.Position, "");
                     continue;

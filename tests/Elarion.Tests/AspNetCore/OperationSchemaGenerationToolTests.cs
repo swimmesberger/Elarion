@@ -83,7 +83,9 @@ public sealed class OperationSchemaGenerationToolTests {
         result.StandardOutput.Should().Contain("(2 operations, 1 HTTP endpoints)");
         // Spec 0080 FR-011: a host without the OpenAPI package has no document to write.
         Directory.Exists(Path.Combine(projectDirectory, "openapi")).Should().BeFalse();
-        result.StandardOutput.Should().NotContain("Elarion document written");
+        result.StandardOutput.Should().NotContain("openapi");
+        // Spec 0161 FR-006: what is stored is described in a file of its own, also when it is nothing.
+        File.ReadAllText(Path.Combine(projectDirectory, "stored-schema.json")).Should().Contain("\"Elarion stored contracts\"");
     }
 
     // Spec 0080 FR-001, FR-003, FR-004, FR-005: the OpenAPI documents come from the same start as the schema, in which
@@ -109,7 +111,8 @@ public sealed class OperationSchemaGenerationToolTests {
         var api = Path.Combine(documents, "openapi", "public-v1.json");
         PathsOf(v1).Should().Contain("/status").And.Contain("/files/{id}").And.NotContain("/api/v1/notes");
         PathsOf(api).Should().Equal("/api/v1/notes");
-        File.ReadAllLines(fileList).Should().Equal(Path.Combine(projectDirectory, "rpc-schema.json"), v1, api);
+        File.ReadAllLines(fileList).Should().Equal(
+            Path.Combine(projectDirectory, "rpc-schema.json"), Path.Combine(documents, "stored-schema.json"), v1, api);
         result.StandardOutput.Should().Contain($"Elarion document written to {v1}");
     }
 
@@ -210,7 +213,8 @@ public sealed class OperationSchemaGenerationToolTests {
         File.ReadAllLines(fileListPath).Should().Equal(
             schemaPath,
             Path.Combine(sampleFolder, "rpc-schema.json"),
-            Path.Combine(otherFolder, "rpc-schema.json"));
+            Path.Combine(otherFolder, "rpc-schema.json"),
+            Path.Combine(projectDirectory, "stored-schema.json"));
         // ADR-0219: a UI package's schema carries its module's HTTP endpoints too, and no other module's.
         using (var sample = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(sampleFolder, "rpc-schema.json"))))
             sample.RootElement.TryGetProperty("endpoints", out _).Should().BeTrue();
@@ -527,10 +531,11 @@ public sealed class OperationSchemaGenerationToolTests {
 
     // Spec 0161 FR-005: of the OpenAPI documents only those of an HTTP API are contracts.
     [Fact]
-    public async Task Spec0161_Tool_ListsTheDocumentsOfHttpApisAsContracts() {
+    public async Task Spec0161_Tool_ListsWhatIsStoredAndTheDocumentsOfHttpApisAsContracts() {
         var root = FindRepositoryRoot();
         var projectDirectory = await CreateFixtureApplicationAsync(root, null, items: OpenApiReference(root),
-            services: "builder.Services.AddElarionOpenApi(); builder.Services.AddSingleton<IBuildTimeDocument>(new Notes());",
+            services: "builder.Services.AddElarionOpenApi(); builder.Services.AddSingleton<IBuildTimeDocument>(new Notes()); "
+                      + "builder.Services.AddSingleton<Elarion.Abstractions.Contracts.IStoredContracts>(new Drafts());",
             routes: "app.MapGet(\"/status\", () => Results.NoContent());",
             types: """
                    public sealed class Notes : IBuildTimeDocument {
@@ -538,6 +543,10 @@ public sealed class OperationSchemaGenerationToolTests {
                        public bool IsReleasedContract => true;
                        public async Task WriteAsync(IServiceProvider services, Stream destination, CancellationToken cancellationToken) =>
                            await destination.WriteAsync("{}"u8.ToArray(), cancellationToken);
+                   }
+                   public sealed class Drafts : Elarion.Abstractions.Contracts.IStoredContracts {
+                       public IReadOnlyList<Elarion.Abstractions.Contracts.StoredContract> Contracts { get; } =
+                           [new() { Kind = "drafts", Name = "invoice" }];
                    }
                    """);
         var build = await RunDotnetAsync(projectDirectory, "build", "--configuration", TestConfiguration, "--nologo");
@@ -552,7 +561,11 @@ public sealed class OperationSchemaGenerationToolTests {
         result.ExitCode.Should().Be(0, result.ToString());
         File.Exists(Path.Combine(projectDirectory, "openapi", "v1.json")).Should().BeTrue();
         File.ReadAllLines(list).Should().Equal(
-            $"rpc-schema.json\t{schema}", $"openapi/public.json\t{Path.Combine(projectDirectory, "openapi", "public.json")}");
+            $"rpc-schema.json\t{schema}", $"stored-schema.json\t{Path.Combine(projectDirectory, "stored-schema.json")}",
+            $"openapi/public.json\t{Path.Combine(projectDirectory, "openapi", "public.json")}");
+        // FR-007, FR-029: a store of the application's own is described, and not in the schema the client is made from.
+        File.ReadAllText(Path.Combine(projectDirectory, "stored-schema.json")).Should().Contain("\"invoice\": {}");
+        File.ReadAllText(schema).Should().NotContain("drafts");
     }
 
     [Fact]

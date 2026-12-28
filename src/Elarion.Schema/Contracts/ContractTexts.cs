@@ -134,24 +134,28 @@ internal static class ContractTexts {
             ContractChangeKind.CaseAdded or ContractChangeKind.CaseRemoved or ContractChangeKind.MemberBecameOptional =>
                 "Give the union a discriminator, or add a second contract with the new shape.",
             ContractChangeKind.ValidationStricter => "Keep the rule, and check the stricter one in the handler for what is new.",
-            ContractChangeKind.ContractRemoved => Removed(finding.Position),
+            ContractChangeKind.ContractRemoved when finding.Place.Length == 0 => finding.KeepName ?? Removed(finding.Position),
+            ContractChangeKind.ContractRemoved => "Keep it one release longer.",
             ContractChangeKind.FormerNameDropped => "Keep the former name in Aliases until none does.",
             ContractChangeKind.IdempotencyKeyRequired => "Set KeyRequired = false.",
             ContractChangeKind.IdempotencyRemoved => "Keep [Idempotent].",
             ContractChangeKind.AccessStricter when finding.Place == "a subscription" => "Add a second topic that asks for it.",
             ContractChangeKind.EnumValueAdded or ContractChangeKind.KindAdded or ContractChangeKind.ValidationLooser
-                or ContractChangeKind.TextFormatChanged => "Publish it in a new version of the API.",
+                or ContractChangeKind.TextFormatChanged => NewVersion(finding),
             ContractChangeKind.AddressChanged or ContractChangeKind.AccessStricter or ContractChangeKind.QueryBecameCommand
-                when finding.Position is ContractPosition.OutsiderRequest or ContractPosition.OutsiderAnswer =>
-                "Publish it in a new version of the API.",
+                when finding.Position is ContractPosition.OutsiderRequest or ContractPosition.OutsiderAnswer => NewVersion(finding),
             _ => null
         };
+    }
+
+    private static string NewVersion(ContractFinding finding) {
+        return finding.NewVersion ?? "Publish it in a new version of the API.";
     }
 
     private static string Removed(ContractPosition position) {
         return position switch {
             ContractPosition.Params => "Keep its former name with Aliases when it was renamed.",
-            ContractPosition.Stored => "Keep its former name when it was renamed.",
+            ContractPosition.Stored => "Keep its former name with Aliases when it was renamed.",
             ContractPosition.Answer => "Keep it one release longer.",
             _ => "Publish the change in a new version of the API."
         };

@@ -58,6 +58,10 @@ invalid member, `ELSDEF003` invalid key, `ELSDEF004` duplicate key, `ELSDEF005` 
 `ELSDEF006` pinnable without the global scope, `ELSDEF007` invalid default, `ELSDEF008` blank or malformed
 `FallbackConfigurationKey`, or one on a setting without the global scope.
 
+A stored value outlives the build that wrote it. To rename a key, rename its rows in a
+[migration](/docs/capabilities/migrations); which change of the value's type an old row survives is in
+[Changing contracts](/docs/concepts/changing-contracts).
+
 Register the definitions on the host. The generator emits `ElarionSettingDefinitions.All` in every assembly that
 references Elarion, aggregating this assembly and the public containers of referenced module
 assemblies:

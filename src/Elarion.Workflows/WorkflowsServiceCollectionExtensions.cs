@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Workflows;
 using Elarion.Abstractions.Jobs;
@@ -53,6 +54,7 @@ public static class WorkflowsServiceCollectionExtensions {
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IQueueHandlerSource, WorkflowCatalog>(
             static sp => sp.GetRequiredService<WorkflowCatalog>()));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobEndObserver, WorkflowStepJobs>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IStoredContracts, WorkflowStoredContracts>());
         services.TryAddScoped<WorkflowRunStore>();
         services.TryAddScoped<IWorkflows, SqlWorkflows>();
         // Spec 0083, FR-042 to FR-044: what the operations on runs read and repair beyond IWorkflows.

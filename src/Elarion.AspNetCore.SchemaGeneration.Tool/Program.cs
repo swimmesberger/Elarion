@@ -86,6 +86,11 @@ internal static class Program {
             foreach (var package in checkedUiPackages)
                 UiPackageSchemaCheck.Check(package, ModuleSchema(services, prefix, httpEndpoints, package));
 
+            // What the application stores, for the comparison with the last release only: no client reads it (ADR-0315).
+            var storedPath = DocumentPath(documentsDirectory, ReleasedContracts.StoredFile);
+            documents.Add((storedPath, Encoding.UTF8.GetBytes(StoredContractSchemaExporter.Generate(services, PackagedModules.ByAssembly(services)))));
+            contracts.Add(new ContractFile(ReleasedContracts.StoredFile, storedPath));
+
             // The documents the host registers, OpenAPI's among them, come from the same inert start (ADR-0236); the
             // export knows no document format.
             foreach (var document in services.GetServices<IBuildTimeDocument>()) {

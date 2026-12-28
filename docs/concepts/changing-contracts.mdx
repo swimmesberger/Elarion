@@ -33,6 +33,7 @@ compares:
 | File in `contracts/` | What it holds |
 | --- | --- |
 | `rpc-schema.json` | The operations, the HTTP endpoints of your own client, the client events and the sections of the session |
+| `stored-schema.json` | What rows of the database hold: the payload of each job, message, journal entry, integration event, workflow, signal, durable object and setting, with the names of the consumers and of the idempotent commands; and the [client commands](/docs/capabilities/connections/client-commands), which a client reads |
 | `openapi/{name}.json` | One [HTTP API](/docs/capabilities/transports/http-endpoints) each. Your default OpenAPI document is not among them |
 
 - A **break** is a warning, `ELCON001`, one for each contract. The build goes on.
@@ -130,6 +131,18 @@ Add a second member beside the first, fill both, and remove the first one releas
 public sealed record InvoiceRow(int Id, string Total, decimal TotalAmount);
 ```
 
+### Something stored needs another name
+
+The row holds the name, so the build has to find it. How depends on what it is:
+
+| Renamed | What keeps its rows |
+| --- | --- |
+| A job, a message, a journal entry, an event, a workflow, a consumer | Its former name in `Aliases`, until no row has it |
+| An idempotent command, also when its class moves to another namespace | The name in the warning: `[Idempotent(Operation = "Billing.IssueInvoice+Command")]`. Otherwise a retry over the deployment runs the command again |
+| A durable object, a setting | A [migration](/docs/capabilities/migrations) that renames the rows |
+| A signal | The old signal beside the new one, until no open run waits for it |
+| A client command | The old command beside the new one, until every client knows the new one |
+
 ### An enum value or a kind has to go
 
 Stop writing it, and remove it one release later. In a stored payload, remove it once no row holds it.
@@ -174,7 +187,9 @@ other one as it was. `git diff contracts` shows what you no longer keep, and so 
 | `*` | All contracts are taken, broken or not. |
 
 The names are those of the warnings: an operation, an endpoint, a client event, a section, an HTTP API (`public`), `prefix`, and
-`vocabulary` for the rest of the schema, such as roles and constants.
+`vocabulary` for the rest of the schema, such as roles and constants. Of what is stored it is the name in the row: a job
+(`invoicing.sendInvoice`), an entry with its journal (`orders/placed`, and `events/…` for an integration event), a signal with its
+workflow (`invoicing.dunning/paid`).
 
 ### Contracts of a package
 
@@ -218,6 +233,24 @@ The state of a [durable object](/docs/capabilities/durable-objects) and the valu
 cannot wait like that: somebody calls and wants an answer now. A call on an old node that cannot read the state fails while the
 deployment rolls. So release the build that reads the new value first, and the one that writes it next.
 
+## Your own store
+
+A table of your application that keeps a payload as JSON has the same problem. Name what it holds, and the build
+compares it with the rest:
+
+```csharp
+internal sealed class DraftContracts : IStoredContracts {
+    public IReadOnlyList<StoredContract> Contracts { get; } = [
+        new() { Kind = "drafts", Name = "invoice", PayloadType = typeof(InvoiceDraft) }
+    ];
+}
+
+services.TryAddEnumerable(ServiceDescriptor.Singleton<IStoredContracts, DraftContracts>());
+```
+
+`Kind` is the name of the block in `stored-schema.json`, and `Name` is what the row says it holds. The build assumes that such a row
+cannot wait for another node.
+
 ## What the check does not see
 
 - **A new meaning.** A member that keeps its shape and is now in cents. Give it another name.
@@ -226,6 +259,7 @@ deployment rolls. So release the build that reads the new value first, and the o
   member.
 - **A member that comes back.** Removed in one release and added with another type in a later one: each step is reported, but
   a row from before the first one still has the old type.
+- **The snapshot of an [actor](/docs/concepts/actors).** Change its state as you would change the state of a durable object.
 - **What a job saves for its next attempt,** and the answers the steps of a [workflow](/docs/capabilities/workflows) recorded.
 - **Results in a cache.** They live in the memory of each node, so no build reads those of another.
 

@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
@@ -61,6 +62,7 @@ public static class JobsServiceCollectionExtensions {
         services.TryAddSingleton<JobRetryPolicies>();
         services.TryAddSingleton<JobEndings>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IQueueHandlerSource, JobConsumers>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IStoredContracts, JobStoredContracts>());
         services.TryAddScoped<JobsCommitted>();
         // Spec 0082, FR-028: the client event of every change of a job, sent after its commit; off in a host without
         // client events or without the Jobs module's topic (FR-045).

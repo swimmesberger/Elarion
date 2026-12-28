@@ -74,6 +74,18 @@ public sealed class ApproveInvoice(…) : IHandler<ApproveInvoice.Command, Resul
   serialize alike (here both carry `id` and `expectedVersion`); a different request is `idempotency.key_reused`, as it
   is within one handler. With differently shaped requests, either make them alike or set `Fingerprint = false` on both.
 
+### Renaming a command
+
+A key without an `Operation` is kept under the full name of the request type. When you rename the command or move it to another
+namespace, a retry over the deployment is a new command and runs again. Keep the old name:
+
+```csharp
+[Idempotent(Operation = "Billing.Invoices.FinaliseInvoice+Command")]
+```
+
+The build [tells you](/docs/concepts/changing-contracts#something-stored-needs-another-name) when it knows the contracts of your last
+release.
+
 ### How long a key lasts
 
 Retention decides what a late retry gets. Within it, the retry replays the stored answer. After the purge, the key is

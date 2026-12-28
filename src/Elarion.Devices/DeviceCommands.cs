@@ -179,6 +179,9 @@ public sealed record DeviceCommandDescriptor {
     /// <summary>The record that declares it.</summary>
     public required Type Type { get; init; }
 
+    /// <summary>The type of the result a device brings back, or <see langword="null"/> when the command names none.</summary>
+    public Type? ResultType { get; init; }
+
     /// <summary>How long it may wait until the device begins.</summary>
     public required TimeSpan Expires { get; init; }
 

@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AwesomeAssertions;
@@ -105,6 +106,22 @@ public sealed class ReleasedContractsTests : IDisposable {
 
         Released()["methods"]!.AsObject().Select(static entry => entry.Key).Should().Equal("a.search");
         next.Compare().Should().BeEmpty();
+    }
+
+    // The stored contracts are a file of their own, with kinds an application may add (FR-006, FR-029).
+    [Fact]
+    public void Spec0161_FR012_AStoredContract_IsAcceptedByItsName() {
+        Build("{}", stored: """{ "title": "t", "jobs": { "a": {}, "b": {} }, "drafts": { "x": {} }, "idempotencyKeys": { "A+Command": {} } }""").Accept([]);
+        var next = Build("{}", stored: """{ "title": "t", "jobs": { "c": {} }, "idempotencyKeys": { "B+Command": {} } }""");
+        next.Compare().Select(static change => $"{change.Contract.Kind} {change.Contract.Name}").Should()
+            .Equal("Job a", "Job b", "Idempotent command A+Command", "Stored contract of 'drafts' x");
+
+        next.Accept(["a", "x", "A+Command", "B+Command"]).Changed.Should().Equal("stored-schema.json");
+
+        next.Compare().Should().ContainSingle().Which.Contract.Name.Should().Be("b");
+        next.Accept(["b", "c"]);
+        File.ReadAllText(Path.Combine(Folder, "stored-schema.json")).Should().Be(File.ReadAllText(Path.Combine(_root, "stored-schema.json")))
+            .And.Contain("B+Command");
     }
 
     [Fact]
@@ -230,15 +247,18 @@ public sealed class ReleasedContractsTests : IDisposable {
     }
 
     // The files a build wrote, in the form the export writes them, and the folder beside them.
-    private ReleasedContracts Build(string operations, string? api = null) {
+    private ReleasedContracts Build(string operations, string? api = null, string? stored = null) {
         var files = new List<ContractFile> { Write("rpc-schema.json", operations) };
+        if (stored is not null) files.Add(Write("stored-schema.json", stored));
         if (api is not null) files.Add(Write("openapi/public.json", api));
         return new ReleasedContracts(Folder, files);
 
         ContractFile Write(string name, string content) {
             var path = Path.Combine(_root, name);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonNode.Parse(content)!.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            File.WriteAllText(path, JsonNode.Parse(content)!.ToJsonString(new JsonSerializerOptions {
+                WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            }));
             return new ContractFile(name, path);
         }
     }

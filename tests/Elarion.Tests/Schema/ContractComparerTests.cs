@@ -63,6 +63,61 @@ public sealed class ContractComparerTests {
         Compare($$"""{ "methods": {{released}} }""", $$"""{ "methods": {{current}} }""").Should().Equal(Lines(expected));
     }
 
+    private const string Id = """{ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }""";
+    private const string ShortId = """{ "type": "object", "properties": { "id": { "type": "string", "maxLength": 5 } }, "required": ["id"] }""";
+    private const string WithDue = """{ "type": "object", "properties": { "id": { "type": "string" }, "due": { "type": "string" } }, "required": ["id", "due"] }""";
+    private const string OneState = """{ "type": "object", "properties": { "s": { "enum": ["a"] } }, "required": ["s"] }""";
+    private const string TwoStates = """{ "type": "object", "properties": { "s": { "enum": ["a", "b"] } }, "required": ["s"] }""";
+
+    // FR-006: what a row holds is read by this build, whoever wrote it, and its name is found again.
+    [Theory]
+    [InlineData("jobs", "{}", null, "B It is gone. A row of the last release still names it. Keep its former name with Aliases when it was renamed.")]
+    [InlineData("jobs", "{}", """{ "b": { "aliases": ["a"] } }""", "")]
+    [InlineData("jobs", """{ "aliases": ["z"] }""", """{ "a": {} }""",
+        "B It no longer answers to its former name 'z'. A stored row may still have it: 'contracts check' says whether one does. "
+        + "Keep the former name in Aliases until none does.")]
+    [InlineData("jobs", """{ "module": "A" }""", """{ "a": { "module": "B" } }""", "")]
+    [InlineData("objects", "{}", null,
+        "B It is gone. A row of the last release still names it. Rename the stored rows in a migration when it was renamed.")]
+    [InlineData("settings", "{}", null,
+        "B It is gone. A row of the last release still names it. Rename the stored rows in a migration when it was renamed.")]
+    [InlineData("idempotencyKeys", "{}", null,
+        "B It is gone. A row of the last release still names it. "
+        + "Keep the name with [Idempotent(Operation = \"a\")] when the command was renamed or moved.")]
+    [InlineData("clientCommands", "{}", null, "B It is gone. An outsider still uses it. Keep it beside the new one until every client knows that.")]
+    [InlineData("drafts", "{}", null,
+        "B It is gone. A row of the last release still names it. Keep its former name when it was renamed, or rename the stored rows in a migration.")]
+    // The payload.
+    [InlineData("jobs", $$"""{ "payload": {{Id}} }""", $$"""{ "a": { "payload": {{WithDue}} } }""",
+        "B 'due' of the command is new and required. A stored row of the last release does not hold it and is refused. "
+        + "Give it a default, or make it nullable.")]
+    [InlineData("jobs", $$"""{ "payload": {{Id}} }""", $$"""{ "a": { "payload": {{ShortId}} } }""", "")]
+    [InlineData("jobs", $$"""{ "payload": {{Id}}, "validated": true }""", $$"""{ "a": { "payload": {{ShortId}}, "validated": true } }""",
+        "B 'id' of the command is validated more strictly (maxLength none to 5). What a stored row of the last release holds there may be refused. "
+        + "Keep the rule, and check the stricter one in the handler for what is new.")]
+    [InlineData("jobs", $$"""{ "payload": {{OneState}} }""", $$"""{ "a": { "payload": {{TwoStates}} } }""", "")]
+    [InlineData("objects", $$"""{ "payload": {{OneState}} }""", $$"""{ "a": { "payload": {{TwoStates}} } }""",
+        "n 's' of the state may be 'b' now. A node of the last release cannot read it, and it cannot wait for another node.")]
+    [InlineData("drafts", $$"""{ "payload": {{OneState}} }""", $$"""{ "a": { "payload": {{TwoStates}} } }""",
+        "n 's' of the payload may be 'b' now. A node of the last release cannot read it, and it cannot wait for another node.")]
+    // A client reads the command and sends the result.
+    [InlineData("clientCommands", $$"""{ "payload": {{Id}}, "result": {{Id}} }""", $$"""{ "a": { "payload": {{WithDue}}, "result": {{Id}} } }""", "")]
+    [InlineData("clientCommands", $$"""{ "payload": {{Id}}, "result": {{Id}} }""", $$"""{ "a": { "payload": {{Id}}, "result": {{WithDue}} } }""",
+        "B 'due' of the result is new and required. An outsider does not send it and is refused. Give it a default, or make it nullable.")]
+    [InlineData("clientCommands", $$"""{ "payload": {{OneState}} }""", $$"""{ "a": { "payload": {{TwoStates}} } }""",
+        "B 's' of the command may be 'b' now. An outsider reads it as it was. Add a second command with the new shape.")]
+    public void Spec0161_FR006_WhatIsStored(string kind, string released, string? current, string expected) {
+        ContractComparer.CompareStored(
+                Parse($$"""{ "title": "Elarion stored contracts", "{{kind}}": { "a": {{released}} } }"""),
+                Parse(current is null ? """{ "title": "Elarion stored contracts" }""" : $$"""{ "{{kind}}": {{current}} }"""))
+            .Select(static change => $"{(change.Level == ContractLevel.Break ? "B" : "n")} {ContractTexts.Describe(change.Finding)}")
+            .Should().Equal(Lines(expected));
+
+        static JsonObject Parse(string json) {
+            return JsonNode.Parse(json)!.AsObject();
+        }
+    }
+
     [Theory]
     [InlineData("GET", "/a/{id}", "id", "GET", "/a/{id}", "id", "")]
     // A page fills in its own copy of the route, so the name of a parameter may change.

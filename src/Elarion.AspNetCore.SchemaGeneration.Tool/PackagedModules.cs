@@ -22,6 +22,15 @@ internal static class PackagedModules {
         return modules;
     }
 
+    /// <summary>The module of each assembly that holds only one.</summary>
+    public static IReadOnlyDictionary<string, string> ByAssembly(IServiceProvider services) {
+        if (services.GetService<ElarionCompositionDescription>() is not { } composition) return new Dictionary<string, string>();
+
+        return composition.Modules.GroupBy(static module => module.Assembly.Name, StringComparer.Ordinal)
+            .Where(static modules => modules.Count() == 1)
+            .ToDictionary(static modules => modules.Key, static modules => modules.Single().Name, StringComparer.Ordinal);
+    }
+
     private static Dictionary<string, string> PackagesByAssembly(string depsPath) {
         var packages = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (!File.Exists(depsPath) || JsonNode.Parse(File.ReadAllText(depsPath)) is not JsonObject deps) return packages;

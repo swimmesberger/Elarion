@@ -33,6 +33,9 @@ public sealed class ContractRulesTests {
     private static readonly Row[] Table = [
         new("Add a nullable member", ".....", typeof(Plain), typeof(WithNote)) { Sample = new Plain(1) },
         new("Add a nullable member inside a durable object's state", ".n...", typeof(Nested<Plain>), typeof(Nested<WithNote>)) {
+            Sample = new Nested<Plain>(new Plain(1)), Traits = ContractTraits.CannotWait | ContractTraits.ObjectState
+        },
+        new("Add a nullable member inside a setting", ".....", typeof(Nested<Plain>), typeof(Nested<WithNote>)) {
             Sample = new Nested<Plain>(new Plain(1)), Traits = ContractTraits.CannotWait
         },
         new("Add a member with a default", ".....", typeof(Plain), typeof(WithDefault)) { Sample = new Plain(1) },

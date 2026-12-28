@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.DurableObjects;
 using Elarion.Abstractions.Queues;
 using Elarion.DurableObjects;
@@ -37,6 +38,7 @@ public static class DurableObjectsServiceCollectionExtensions {
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IQueueHandlerSource, DurableObjectCatalog>(
             static sp => sp.GetRequiredService<DurableObjectCatalog>()));
         services.TryAddSingleton<DurableObjectGate>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IStoredContracts, DurableObjectStoredContracts>());
         services.TryAddScoped<DurableObjectRuntime>();
         services.TryAddScoped<IDurableObjects>(static sp => sp.GetRequiredService<DurableObjectRuntime>());
         services.TryAddScoped<IDurableObjectCalls>(static sp => sp.GetRequiredService<DurableObjectRuntime>());

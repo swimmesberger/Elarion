@@ -17,6 +17,12 @@ internal sealed record ContractFinding {
     /// <summary>What the text names besides the member: a value, a limit, two types. Empty when it needs none.</summary>
     public string Detail { get; init; } = "";
 
+    /// <summary>What keeps a contract that is gone, or a former name of it, where its kind has a way of its own.</summary>
+    public string? KeepName { get; init; }
+
+    /// <summary>What to do instead of changing a shape an outsider uses, where it is no HTTP API, which gets a new version.</summary>
+    public string? NewVersion { get; init; }
+
     public ContractLevel Level => ContractRules.Judge(Kind, Position, Traits);
 }
 

@@ -386,7 +386,7 @@ _Avoid_: alias for the present name, old name, deprecated name
 **Released contract**:
 A shape of the last release that something outside the running build still holds, so changing it can break a page, a
 node or a row of that release. A **wire contract** is held by a client (an operation, an event topic, a session
-section, an HTTP API, an event sent as a webhook, a client command), a **stored contract** by a row the framework wrote
+section, an HTTP API, an event sent as a webhook, a client command), a **stored contract** by a row written
 under a name (a job, a message, a journal entry, a workflow's input or signal, the state of a durable object, a setting
 value). The files in `contracts/` beside the host's project say which are promised; **accepting** a break changes them
 (ADR-0315).

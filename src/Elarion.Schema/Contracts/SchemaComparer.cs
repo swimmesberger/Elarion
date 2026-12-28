@@ -282,7 +282,7 @@ internal sealed class SchemaComparer {
         var nowRequired = current.Names("required");
         var filled = current.Names(OperationSchemaExporter.ReaderFillsKeyword);
         // Below the first level of a durable object's state an old node loses what it does not know (spec 0161, FR-001).
-        var inside = path.Length > 0 && (traits & ContractTraits.CannotWait) != 0 ? traits | ContractTraits.InsideState : traits;
+        var inside = path.Length > 0 && (traits & ContractTraits.ObjectState) != 0 ? traits | ContractTraits.InsideState : traits;
 
         foreach (var (name, schema) in before) {
             var member = path.Length == 0 ? name : $"{path}.{name}";

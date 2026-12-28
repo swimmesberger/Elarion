@@ -208,6 +208,12 @@ former, and a report that arrives twice does no harm.
 - **Report `Running` for anything that takes longer than `Expires`.** Until then the clock of `Expires` runs.
 - **Look at `ExpiresAt`** when it starts later than it was told.
 
+### Changing a command
+
+A client you do not deploy with the application still reads the command as it was. Which change it survives is in
+[Changing contracts](/docs/concepts/changing-contracts), in the column of the HTTP APIs: a new member is fine, a new value of an enum
+is not. When the shape has to be another one, declare a second command beside the first.
+
 ### One principal is one program
 
 Two connections of one principal that both watch both get the command. So give each kiosk an id of its own, and do not send commands to a

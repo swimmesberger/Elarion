@@ -58,6 +58,8 @@ An object's state is a payload under the name of the object. An event of `webhoo
 its body is judged by the last column of the table. So is a client command, whose result comes back and is judged as a
 request. An integration event is an entry, under its declared name or the full name of its class, which is what the store
 holds; the same goes for `consumers` and `idempotencyKeys`, which have a name and no payload.
+An entry is named `{journal}/{entry}`, an integration event `events/{name}` and a signal `{workflow}/{signal}`, because two
+journals or workflows may use one name.
 
 ## Modules
 
@@ -161,7 +163,7 @@ adds the block `webhooks`.
 | 1, built | Payloads a node cannot read wait; idempotency; `BuildIdentity` | FR-016 to FR-018, FR-020, FR-032 | – |
 | 2, built | `ContractComparer` for `rpc-schema.json` and OpenAPI, compare and accept in the build, the published page | FR-001 to FR-005, FR-008 to FR-015, FR-030, FR-031 | slice 1 of plan 0162 |
 | 3, built | `Aliases` on `[Operation]` | FR-021 to FR-025 | – ; with 2 the check knows them |
-| 4 | `IStoredContracts` and `stored-schema.json` | FR-006, FR-007 | 2 |
+| 4, built | `IStoredContracts` and `stored-schema.json` | FR-006, FR-007 | 2 |
 | 5 | `contracts check`, in place of `workflows check` | FR-026 to FR-029 | 4 |
 | 6 | A test application with `contracts/` and the check in CI; the time of a comparison with 300 operations | SC-002, SC-004 | 4 |
 

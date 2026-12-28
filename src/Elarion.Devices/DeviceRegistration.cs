@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Contracts;
 using Elarion.Identity;
 using Elarion.MultiTenancy;
 using Microsoft.Extensions.Configuration;
@@ -73,6 +74,7 @@ internal static class DeviceRegistration {
     /// <summary>What the application's modules declare: device kinds and commands. It needs no store.</summary>
     public static void AddDeclarations(IServiceCollection services) {
         services.TryAddSingleton<DeviceCommandCatalog>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IStoredContracts, DeviceCommandStoredContracts>());
         services.TryAddSingleton<DeviceKinds>(static provider => new DeviceKinds(
             provider.GetServices<DeviceKindDescriptor>(), provider.GetService<IConfiguration>()));
     }

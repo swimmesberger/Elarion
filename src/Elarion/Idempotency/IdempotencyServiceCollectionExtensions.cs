@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Serialization;
@@ -27,6 +28,7 @@ public static class IdempotencyServiceCollectionExtensions {
         services.TryAddScoped<IIdempotencyKeySeed>(sp => sp.GetRequiredService<ScopedIdempotencyKeyAccessor>());
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IDispatchScopeInitializer, IdempotencyKeyScopeInitializer>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IStoredContracts, IdempotencyStoredContracts>());
 
         return services;
     }

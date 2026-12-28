@@ -1,4 +1,5 @@
 using Elarion.Abstractions.Connections;
+using Elarion.Abstractions.Contracts;
 using Elarion.ClientCommands;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -83,6 +84,7 @@ public static class ClientCommandsServiceCollectionExtensions {
         services.TryAddSingleton<ClientCommandLayer>();
         services.TryAddSingleton<ClientCommandWakes>();
         services.TryAddSingleton<ClientCommandCatalog>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IStoredContracts, ClientCommandStoredContracts>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, ClientCommandCatalog>(
             static provider => provider.GetRequiredService<ClientCommandCatalog>()));
         services.TryAddSingleton<ClientCommandWatches>();

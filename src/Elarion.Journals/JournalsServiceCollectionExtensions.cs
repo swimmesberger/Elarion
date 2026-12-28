@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Contracts;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
@@ -48,6 +49,7 @@ public static class JournalsServiceCollectionExtensions {
         services.AddElarionMessageContext();
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<JournalCatalog>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IStoredContracts, JournalStoredContracts>());
         services.AddSingleton<JournalDatabase>();
         services.AddSingleton<JournalWakeUp>();
         services.AddSingleton<JournalHints>();

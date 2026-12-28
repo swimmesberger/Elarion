@@ -39,6 +39,7 @@ public sealed class ClientCommandGenerator : IIncrementalGenerator {
         string? Kind,
         string Namespace,
         string TypeFqn,
+        string? ResultFqn,
         string TypeName,
         long ExpiresTicks,
         long RunsForTicks,
@@ -116,6 +117,7 @@ public sealed class ClientCommandGenerator : IIncrementalGenerator {
             kinds.Count == 1 ? KindOf(kinds[0]) : null,
             type.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() : string.Empty,
             type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+            type.AllInterfaces.Select(ResultOf).OfType<ITypeSymbol>().FirstOrDefault()?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             type.Name,
             expiry!.Value.Ticks,
             run!.Value.Ticks,
@@ -261,6 +263,7 @@ public sealed class ClientCommandGenerator : IIncrementalGenerator {
             sb.AppendLine($"            Name = {SourceLiterals.String(command.Name)},");
             if (command.Kind is not null) sb.AppendLine($"            Kind = {SourceLiterals.String(command.Kind)},");
             sb.AppendLine($"            Type = typeof({command.TypeFqn}),");
+            if (command.ResultFqn is not null) sb.AppendLine($"            ResultType = typeof({command.ResultFqn}),");
             sb.AppendLine($"            Expires = new global::System.TimeSpan({command.ExpiresTicks.ToString(CultureInfo.InvariantCulture)}L),");
             sb.AppendLine($"            RunsFor = new global::System.TimeSpan({command.RunsForTicks.ToString(CultureInfo.InvariantCulture)}L),");
             if (command.Replace) sb.AppendLine("            Replace = true,");
