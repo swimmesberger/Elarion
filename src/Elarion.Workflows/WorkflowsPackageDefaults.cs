@@ -21,8 +21,9 @@ public sealed class WorkflowsPackageDefaults : IElarionPackageDefaults {
     // and has it switched on. Each records that it uses the store of the runs, as a workflow does, so a host without the store
     // is refused before its provider is built, never at the first call.
     private static readonly Type[] Operations = [
-        typeof(ListRunsHandler), typeof(GetRunHandler), typeof(CancelRunHandler), typeof(RetryRunFromHandler),
-        typeof(AcceptRunChangeHandler), typeof(SignalRunHandler)
+        typeof(ListWorkflowsHandler), typeof(ListRunsHandler), typeof(GetRunHandler), typeof(CancelRunHandler), typeof(CancelRunsHandler),
+        typeof(RetryRunHandler), typeof(RetryRunsHandler), typeof(RetryRunFromHandler), typeof(AcceptRunChangeHandler),
+        typeof(AcceptRunChangesHandler), typeof(SignalRunHandler)
     ];
 
     /// <inheritdoc />

@@ -39,18 +39,31 @@ namespace Elarion.Workflows.Operations;
 /// </example>
 [AppModule("Workflows", OptIn = true)]
 [PermissionSet("read", "Look at workflows",
-    Description = "List the workflow runs and read one with its input, its steps and their answers. Changes nothing.",
-    Permissions = [WorkflowsModule.ListRuns, WorkflowsModule.GetRun])]
+    Description = "List the workflows and their runs, and read a run with its input, its steps and their answers. Changes nothing.",
+    Permissions = [WorkflowsModule.ListWorkflows, WorkflowsModule.ListRuns, WorkflowsModule.GetRun])]
 [PermissionSet("operate", "Operate workflows",
-    Description = "Look at the workflow runs, cancel and signal them, run one again from a step, and let a stalled one go on "
-                  + "with the current code.",
+    Description = "Look at the workflows and their runs, cancel and signal runs, let failed ones go on, run one again from a "
+                  + "step, and let stalled ones go on with the current code; cancel, retry and accept for many at once.",
     Permissions = [
-        WorkflowsModule.ListRuns, WorkflowsModule.GetRun, WorkflowsModule.CancelRun, WorkflowsModule.RetryRunFrom,
-        WorkflowsModule.AcceptRunChange, WorkflowsModule.SignalRun
+        WorkflowsModule.ListWorkflows, WorkflowsModule.ListRuns, WorkflowsModule.GetRun, WorkflowsModule.CancelRun,
+        WorkflowsModule.CancelRuns, WorkflowsModule.RetryRun, WorkflowsModule.RetryRuns, WorkflowsModule.RetryRunFrom,
+        WorkflowsModule.AcceptRunChange, WorkflowsModule.AcceptRunChanges, WorkflowsModule.SignalRun
     ])]
 public static partial class WorkflowsModule {
     /// <summary>The largest page <c>workflows.runs.list</c> answers: 100 runs. A larger <see cref="Operations.ListRuns.Size"/> is clamped to it.</summary>
     public const int MaxPageSize = 100;
+
+    /// <summary>
+    /// The most runs one call of <c>workflows.runs.retryMany</c>, <c>workflows.runs.acceptChangeMany</c> or
+    /// <c>workflows.runs.cancelMany</c> looks at: 1,000. Its answer says whether more match.
+    /// </summary>
+    public const int MaxRunsPerChange = 1000;
+
+    /// <summary>The longest time of starts a filter by trace may name: 31 days, since the store has no index of the traces.</summary>
+    public const int MaxTraceDays = 31;
+
+    /// <summary>The operation <c>workflows.list</c>, and its permission: the workflows, their signals and how their runs stand.</summary>
+    public const string ListWorkflows = "workflows.list";
 
     /// <summary>The operation <c>workflows.runs.list</c>, and its permission: the workflow runs, a page at a time.</summary>
     public const string ListRuns = "workflows.runs.list";
@@ -61,6 +74,18 @@ public static partial class WorkflowsModule {
     /// <summary>The operation <c>workflows.runs.cancel</c>, and its permission: cancel a workflow run, with or without undo.</summary>
     public const string CancelRun = "workflows.runs.cancel";
 
+    /// <summary>The operation <c>workflows.runs.cancelMany</c>, and its permission: cancel the open runs of a filter.</summary>
+    public const string CancelRuns = "workflows.runs.cancelMany";
+
+    /// <summary>
+    /// The operation <c>workflows.runs.retry</c>, and its permission: let a run that failed, was cancelled or is in trouble go on
+    /// from its record.
+    /// </summary>
+    public const string RetryRun = "workflows.runs.retry";
+
+    /// <summary>The operation <c>workflows.runs.retryMany</c>, and its permission: retry the runs of a filter.</summary>
+    public const string RetryRuns = "workflows.runs.retryMany";
+
     /// <summary>The operation <c>workflows.runs.retryFrom</c>, and its permission: run a workflow run again from a step.</summary>
     public const string RetryRunFrom = "workflows.runs.retryFrom";
 
@@ -69,6 +94,12 @@ public static partial class WorkflowsModule {
     /// code from its first step that does not fit.
     /// </summary>
     public const string AcceptRunChange = "workflows.runs.acceptChange";
+
+    /// <summary>
+    /// The operation <c>workflows.runs.acceptChangeMany</c>, and its permission: let the stalled runs of a filter go on with the
+    /// new code.
+    /// </summary>
+    public const string AcceptRunChanges = "workflows.runs.acceptChangeMany";
 
     /// <summary>The operation <c>workflows.runs.signal</c>, and its permission: send a signal to a workflow run.</summary>
     public const string SignalRun = "workflows.runs.signal";

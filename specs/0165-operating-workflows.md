@@ -184,9 +184,12 @@ The step `charge` succeeded, and then a bug in the code after it failed the run.
 ### Letting runs go on
 
 - **FR-017**: `workflows.runs.retry` MUST let a failed or cancelled run, or an open one in trouble, go on now from its record
-  without deleting a step that succeeded, and MUST delete the last record when it is a step that failed.
-- **FR-018**: `workflows.runs.retry` MUST be refused where a step's undo ran, with the name of the first step from which
-  `workflows.runs.retryFrom` can repeat the run.
+  without deleting a step that succeeded, and MUST delete the last record when it is a step that failed, or, in a run that
+  ended, a step whose job the run no longer listened to. A repair that repeats a step whose job holds up its ordered key MUST
+  skip that job.
+- **FR-018**: `workflows.runs.retry` of a run that ended MUST be refused where a step's undo ran, with the name of the first
+  step from which `workflows.runs.retryFrom` can repeat the run. An open run in trouble that takes its steps back MUST go on
+  taking them back.
 - **FR-019**: `workflows.runs.retry`, `workflows.runs.retryFrom` and `workflows.runs.acceptChange` MUST be previewable: a
   preview names the steps that run again and changes nothing, and a confirmed call whose outcome differs is refused.
 - **FR-020**: `workflows.runs.retryMany`, `workflows.runs.acceptChangeMany` and `workflows.runs.cancelMany` MUST take the
@@ -200,7 +203,8 @@ The step `charge` succeeded, and then a bug in the code after it failed the run.
 ### Tenants
 
 - **FR-023**: The operations MUST keep the tenant rules they have: in a tenant its runs; on a shared database in no tenant or
-  in the system scope every run; under a store per tenant refused outside a tenant with `workflows.tenant_required`.
+  in the system scope every run; under a store per tenant refused outside a tenant with `workflows.tenant_required`. A preview
+  there is refused as every preview without a database to roll back in, with `preview.unsupported`.
 - **FR-024**: `workflows.list` outside a tenant under a store per tenant MUST answer without counts and MUST NOT be refused.
 
 ### The page

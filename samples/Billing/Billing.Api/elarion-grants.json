@@ -46,11 +46,16 @@
       "timeTracking.listEntries",
       "timeTracking.listTasks",
       "timeTracking.searchTargets",
+      "workflows.list",
       "workflows.runs.acceptChange",
+      "workflows.runs.acceptChangeMany",
       "workflows.runs.cancel",
+      "workflows.runs.cancelMany",
       "workflows.runs.get",
       "workflows.runs.list",
+      "workflows.runs.retry",
       "workflows.runs.retryFrom",
+      "workflows.runs.retryMany",
       "workflows.runs.signal"
     ],
     "auditor": [
@@ -94,11 +99,16 @@
       "settings.list",
       "settings.reset",
       "settings.set",
+      "workflows.list",
       "workflows.runs.acceptChange",
+      "workflows.runs.acceptChangeMany",
       "workflows.runs.cancel",
+      "workflows.runs.cancelMany",
       "workflows.runs.get",
       "workflows.runs.list",
+      "workflows.runs.retry",
       "workflows.runs.retryFrom",
+      "workflows.runs.retryMany",
       "workflows.runs.signal"
     ],
     "support": [
@@ -108,6 +118,7 @@
       "jobs.list",
       "jobs.queues.list",
       "jobs.schedules.list",
+      "workflows.list",
       "workflows.runs.get",
       "workflows.runs.list"
     ]

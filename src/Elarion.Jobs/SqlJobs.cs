@@ -272,6 +272,21 @@ internal sealed class SqlJobs(
     private static readonly SqlStatement Comma = SqlStatement.Verbatim(", ");
 
     /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<JobInfo>> FindAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct = default) {
+        ArgumentNullException.ThrowIfNull(ids);
+        if (ids.Count == 0) return [];
+
+        await using var store = JobStores.OpenForCaller(services);
+        var rows = await store.Session.QueryAsync<JobRow>(
+                $"""
+                 SELECT {JobTables.Columns} FROM {store.Tables.Jobs}
+                 WHERE id IN {ids}{TenantLabel.Matches(TenantLabel.Read(services))}
+                 """, ct)
+            .ConfigureAwait(false);
+        return await JobRecords.DescribeAsync(store, catalog, rows, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     public async ValueTask<int> DeleteEndedAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct = default) {
         ArgumentNullException.ThrowIfNull(ids);
         if (ids.Count == 0) return 0;

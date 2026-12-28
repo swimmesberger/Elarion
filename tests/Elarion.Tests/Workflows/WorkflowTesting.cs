@@ -51,6 +51,9 @@ public sealed record OnceJobStep(string Tag, int Number = 0) : ICommand<OnceJobS
 /// <summary>A command whose handler is a <c>[Job(WhenWaiting = Keep)]</c> with a key.</summary>
 public sealed record KeepJobStep(string Tag, int Number = 0) : ICommand<KeepJobStep, StepValue>, IJobStepCommand;
 
+/// <summary>A command whose handler is a <c>[Job]</c> with an ordered key: a failed one holds up the jobs behind it.</summary>
+public sealed record OrderedJobStep(string Tag, int Number = 0) : ICommand<OrderedJobStep, StepValue>, IJobStepCommand;
+
 /// <summary>The input of every test workflow: the tag that picks the test's method.</summary>
 public sealed record ScriptInput(string Tag);
 
@@ -63,6 +66,7 @@ public sealed record Approval(bool Granted, string? By = null);
 [JsonSerializable(typeof(JobStep))]
 [JsonSerializable(typeof(OnceJobStep))]
 [JsonSerializable(typeof(KeepJobStep))]
+[JsonSerializable(typeof(OrderedJobStep))]
 internal sealed partial class WorkflowTestsJsonContext : JsonSerializerContext;
 
 /// <summary>A call of a step's handler, as the handler saw it: its id is that of its message, or of the job it runs as.</summary>
@@ -167,6 +171,7 @@ internal static class WorkflowTestRegistration {
     public const string StepJob = "test.step-job";
     public const string OnceStepJob = "test.once-step-job";
     public const string KeepStepJob = "test.keep-step-job";
+    public const string OrderedStepJob = "test.ordered-step-job";
 
     /// <summary>The queue of <see cref="JobStep"/>'s job.</summary>
     public const string StepQueue = "steps";
@@ -204,6 +209,9 @@ internal static class WorkflowTestRegistration {
         AddJobStep<OnceJobStep>(services, OnceStepJob, transactional: false);
         AddJobStep<KeepJobStep>(services, KeepStepJob, transactional: true, static d => d with {
             WhenWaiting = WhenWaiting.Keep, Key = static c => "keep-step:" + ((KeepJobStep)c).Tag
+        });
+        AddJobStep<OrderedJobStep>(services, OrderedStepJob, transactional: true, static d => d with {
+            InOrder = true, Key = static c => "ordered-step:" + ((OrderedJobStep)c).Tag
         });
 
         var scripted = Describe<ScriptedWorkflow>(Scripted, []) with {

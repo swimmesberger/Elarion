@@ -81,11 +81,14 @@ works for the registrations, the metadata and trimming. It was not run, and noth
   with the sets. New: `ListWorkflows`, `RetryRun`, `RetryRuns`, `AcceptRunChanges`, `CancelRuns`.
 - `WorkflowRunRepairs.RetryAsync`: position after the last record, or that of the last record when it is a failed step;
   the checks of a repair hold, and a run that is open is due now. The refusal for an undone step names the first record
-  whose repetition is allowed.
+  whose repetition is allowed. A run that was cancelled while it waited for a step's job repeats that step, since it missed
+  the job's end. `IJobStore.FindAsync(ids)` reads the jobs of the steps at once, for the repair and for the detail of a run.
 - Repairs of many: one unit of work per run, in the order of the list, 1,000 per call as in `jobs.retryMany`, the cursor
   the last run's id.
-- `workflows.list` counts by one grouped statement over the runs; the index on ended runs and the one on stalled runs
-  serve failed and stalled, and open runs are few. To be checked with `EXPLAIN` at one million ended runs.
+- `workflows.list` counts by one grouped statement over the runs, which gives the names the build does not know as well. It
+  reads the whole table: 85 ms at one million ended runs on PostgreSQL 18. A partial index on the open and failed runs made it
+  57 ms, which is not worth an index. The lists needed none either: failed runs 0.4 ms by the primary key, stalled runs under
+  0.1 ms by their index, the runs of a key 52 ms, and those of a trace within seven days 269 ms.
 
 ### `src/Elarion.Workflows/web`
 

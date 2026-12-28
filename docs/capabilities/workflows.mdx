@@ -162,7 +162,8 @@ the steps, it holds nothing, counts no failure and runs no undo.
   A node of the old build in a rolling deploy leaves the run alone. A change only in a helper library none of those
   types live in is not a new build.
 - **An operator can accept the change** (`workflows.runs.acceptChange`): the run goes on from its first record that no
-  longer fits, and the recorded steps after it run again.
+  longer fits, and the recorded steps after it run again. A preview names them first, and `acceptChangeMany` does it for every run a
+  deployment stalled; see [operating workflows](/docs/capabilities/operating-workflows#letting-a-run-go-on).
 - **`workflows check` says so before the deployment.** It replays every open run of the database against the build,
   writes nothing, sends no step, and exits with 1 when a run would stall or fail, or a run of a workflow the build no
   longer knows is open:

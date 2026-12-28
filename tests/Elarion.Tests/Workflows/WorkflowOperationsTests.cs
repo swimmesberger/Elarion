@@ -34,7 +34,7 @@ public sealed class SqliteWorkflowOperationsTests(SqliteJobStoreFixture fixture)
 /// the audit record are those of a host. The runs advance on the test support's drain, except where a test needs a real
 /// worker: a run whose advance is under way, and a stall, which the drain turns into a failure (FR-041).
 /// </summary>
-public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobStoreTestBase(fixture) {
+public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) : JobStoreTestBase(fixture) {
     private const string Operator = JobOperationsTests.Operator;
     private const string Viewer = JobOperationsTests.Viewer;
 
@@ -180,7 +180,7 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         details.Steps[1].Until.Should().NotBeNull();
         details.Run.WaitsFor!.Kind.Should().Be(WorkflowWaitKind.Signal);
         details.Run.WaitsFor.Until.Should().Be(details.Steps[1].Until);
-        details.StallReason.Should().BeNull();
+        details.Stall.Should().BeNull();
         details.CancelRequested.Should().BeFalse();
         missing.Error.Code.Should().Be(WorkflowOperationErrors.NotFound);
         Steps.CallsOf(tag).Should().ContainSingle("the read ran no step");
@@ -213,7 +213,7 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         waiting.Steps.Should().ContainSingle().Which.State.Should().Be(WorkflowStepState.Waiting);
         stalled.Run.State.Should().Be(WorkflowRunState.Stalled);
         stalled.Run.StalledAt.Should().NotBeNull();
-        stalled.StallReason.Should().Contain("'mail'").And.Contain("'post'");
+        stalled.Stall!.Reason.Should().Contain("'mail'").And.Contain("'post'");
     }
 
     // An operator repairs a run (P2)
@@ -623,6 +623,8 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
             new SignalRun { Id = start.RunId, Signal = "approval", Value = Json("null") });
         var wrongType = await CallAsync<SignalRun, SignalledRun>(host,
             new SignalRun { Id = start.RunId, Signal = "approval", Value = Json("""{"granted":"maybe"}""") });
+        var missingMember = await CallAsync<SignalRun, SignalledRun>(host,
+            new SignalRun { Id = start.RunId, Signal = "approval", Value = Json("""{"by":"ops"}""") });
         var noSignal = await CallAsync<SignalRun, SignalledRun>(host,
             new SignalRun { Id = start.RunId, Signal = "payment", Value = Json("""{"granted":true}""") });
         var both = await CallAsync<SignalRun, SignalledRun>(host, new SignalRun {
@@ -633,13 +635,22 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
 
         unreadable.Error.Code.Should().Be(WorkflowOperationErrors.SignalUnreadable);
         unreadable.Error.Message.Should().Contain("'approval'");
+        Members(unreadable).Should().Equal("value");
         asNull.Error.Code.Should().Be(WorkflowOperationErrors.SignalUnreadable);
+        Members(asNull).Should().Equal("value");
         wrongType.Error.Code.Should().Be(WorkflowOperationErrors.SignalUnreadable);
+        Members(wrongType).Should().Equal("value.granted");
+        wrongType.Error.ToString().Should().NotContain("maybe", "the refusal repeats nothing of the value");
+        Members(missingMember).Should().Equal("value.granted");
         noSignal.Error.Code.Should().Be(WorkflowOperationErrors.SignalNotFound);
         noSignal.Error.Message.Should().Contain("'payment'").And.Contain("'approval'").And.Contain("'veto'");
         both.Error.Code.Should().Be(WorkflowOperationErrors.InvalidRequest);
         unknown.Error.Code.Should().Be(WorkflowOperationErrors.NotFound);
         (await SignalsOfAsync(host, start.RunId)).Should().Be(0, "nothing was kept for the run");
+    }
+
+    private static IEnumerable<string> Members<T>(Result<T> refused) {
+        return refused.Error.Data.Should().BeOfType<ValidationErrorData>().Which.FieldErrors!.Keys;
     }
 
     [Fact]

@@ -9,6 +9,16 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **An operator sees why a workflow run does not go on, and lets it go on** (`Elarion.Workflows`, `Elarion.Abstractions`, spec 0165).
+  The module `Workflows` has new operations. `workflows.list` answers the application's workflows with their signals and the form of the
+  signals' values, their schedule, and how many runs are open, in trouble, stalled and failed. `workflows.runs.retry` lets a failed or
+  cancelled run, or an open one whose last advance failed, go on from its record: no step that succeeded runs again.
+  `workflows.runs.retryMany`, `acceptChangeMany` and `cancelMany` change every run of a filter, at most 1,000 per call, and count first
+  with `countOnly`. `retry`, `retryFrom` and `acceptChange` take `preview` and name the steps that would run again. `workflows.runs.list`
+  also filters by trouble, by start and end time and by trace, and `workflows.runs.get` answers the run's trace, the job of each step, the
+  signals the run keeps, and what accepting a change repeats. An unreadable signal value is refused with the members that are wrong. A
+  role that holds `workflows:read` or `workflows:operate` has the new permissions. See
+  [Operating workflows](https://elarion.wimmesberger.dev/docs/capabilities/operating-workflows).
 - **Settings can be operated** (`Elarion.Settings`, spec 0163, ADR-0317). The new
   [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules) `Settings` has the operations `settings.list`,
   `settings.set` and `settings.reset`: a person sees every setting the application's modules declare, with its limits, the value in force
@@ -570,9 +580,8 @@ minor releases may include breaking changes.
   fits starts; `workflows check` lists, before a deploy, the open runs that would stall and exits with 1. The build
   refuses a workflow method that reads the clock, makes a new `Guid` or awaits something other than its run, repeats
   a step's name or sends a constant one in a loop, waits inside `using`, `try … finally` or `lock`, or sends a request
-  of its own project that has no handler: build errors `ELWF001` to `ELWF013`. With the Jobs module composed, the
-  operations `workflows.runs.list`, `get`, `cancel`, `retryFrom`, `acceptChange` and `signal` operate runs, each with
-  its own permission in the module's permission sets; the client event `workflows.changed` tells a page about a
+  of its own project that has no handler: build errors `ELWF001` to `ELWF013`. The opt-in module `Workflows` has the
+  operations on runs, each with its own permission in the module's permission sets; the client event `workflows.changed` tells a page about a
   run's steps. `JobInfo.Parent` names the run a step's job belongs to. `[Schedule]` on a workflow whose input
   needs no value starts a run by the rules of a job's schedule, keyed `{workflow}.schedule` (`ELWF014` refuses one
   whose input needs a value). Advances and steps are spans under the trace that started the run, and runs, advances

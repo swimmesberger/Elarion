@@ -1,6 +1,6 @@
 ---
 title: Operating workflows
-description: The Workflows module gives a host operations to look at workflow runs, cancel and signal them, run one again from a step and let a stalled one go on, each behind a permission the host grants.
+description: The Workflows module gives a host operations to see why a workflow run does not go on, let one or many go on, see first what a repair repeats, and cancel and signal runs, each behind a permission the host grants.
 icon: Wrench
 ---
 
@@ -30,26 +30,114 @@ repair a run. A host names either or both.
 
 | Operation | What it does | In `Read` |
 | --- | --- | --- |
-| `workflows.runs.list` | Lists the runs, newest first, by workflow, state (stalled included) and key, with what each waits for. | yes |
-| `workflows.runs.get` | Answers one run from its stored rows: its input, its steps in order with their answers and errors, what it waits for and until when, and why it stalled. | yes |
-| `workflows.runs.cancel` | Cancels a run, with or without the undos of its steps. | |
+| `workflows.list` | Lists the application's workflows: their signals, their schedule, and how many of their runs are open, in trouble, stalled and failed. | yes |
+| `workflows.runs.list` | Lists the runs that match a [filter](#finding-a-run), newest first, with what each waits for or fails at. | yes |
+| `workflows.runs.get` | Answers one run from its stored rows: its input, its steps in order with their answers, errors and jobs, what it waits for and until when, the signals it keeps, and why it stalled. | yes |
+| `workflows.runs.retry` | Lets a run that failed or was cancelled, or one in trouble, [go on from its record](#letting-a-run-go-on). | |
 | `workflows.runs.retryFrom` | Deletes the records from a step on and lets a failed, cancelled or open run go on from there. | |
 | `workflows.runs.acceptChange` | Lets a stalled run go on with the current code from its first record that no longer fits. | |
-| `workflows.runs.signal` | Sends a signal to a run, its value checked against the signal's type. | |
+| `workflows.runs.cancel` | Cancels a run, with or without the undos of its steps. | |
+| `workflows.runs.signal` | Sends a signal to a run, its value read as the signal's type. | |
+| `workflows.runs.retryMany`, `acceptChangeMany`, `cancelMany` | Do the same to [every run of a filter](#many-runs-at-once). | |
 
 - **Permissions:** each operation requires the permission of its own name, such as `workflows.runs.cancel`. The set `Read` holds the
-  two that change nothing, `Operate` holds all six. A role that the host grants every permission (`GrantAll`) holds these too.
+  three that change nothing, `Operate` holds all. A role that the host grants every permission (`GrantAll`) holds these too.
 - **Where they are offered:** on the operation wire and over connections. They become
   [MCP tools](/docs/capabilities/transports/mcp#choosing-the-tools) when the host's tool selection names the module `Workflows`, as for
   every module.
-- **A repair waits its turn.** `retryFrom` and `acceptChange` refuse a run whose advance is running, a step whose job has not ended,
-  and a run whose key has a newer one.
+
+## Finding a run
+
+`workflows.runs.list` takes a filter. Every part is optional, and the parts narrow each other:
+
+```json
+{ "filter": { "workflow": "orders.fulfil", "state": "Failed", "endedFrom": "2026-03-02T14:00:00Z" }, "size": 50 }
+```
+
+| Part | Matches |
+| --- | --- |
+| `workflow` | The runs of one workflow, also those stored under one of its former names. |
+| `state` | `Running`, `Stalled`, `Succeeded`, `Failed` or `Cancelled`. |
+| `key` | The runs of one key, such as an order's number. |
+| `inTrouble` | The open runs whose last advance failed and is tried again. |
+| `startedFrom`, `startedBefore` | The runs that started from a time on and before a time. |
+| `endedFrom`, `endedBefore` | The runs that ended from a time on and before a time. |
+| `traceId` | The runs started in one trace, by its 32 hexadecimal digits. Name `startedFrom` and `startedBefore` with it, at most 31 days apart. |
+
+- **A run in trouble** is still `Running`: its last advance failed, for example since a service did not answer, and it is tried again
+  by itself, ten times in all. It carries the `error` and, as `trouble`, the attempts so far and the time of the next. It ends as
+  `Failed` when the last attempt fails too.
+- **What a run waits for** is in `waitsFor`: a signal and its timeout, a time, or the job of a step.
+- **A step that runs as a job** has the job's name, state, attempts and last error in `workflows.runs.get`, also for a caller who may
+  not look at jobs. The job's id is the step's.
+- **A signal that came too early** is in `keptSignals`. The run takes it when it waits for it.
+- **A stalled run** has a `stall`: the reason, the place, and in `repeats` the records that accepting the change deletes.
+- **A workflow that is gone from the code** is in `workflows.list` with `"isKnown": false` as long as runs have its name.
+- **Ended runs** are listed until their retention deletes them: 7 days after a success or a cancel, 90 days after a failure, unless the
+  host [configures](/docs/capabilities/workflows#setting-it-up) other times. `workflows.list` answers both.
+
+## Letting a run go on
+
+Three operations let a run go on. They differ in what they repeat:
+
+| Operation | For | Repeats |
+| --- | --- | --- |
+| `workflows.runs.retry` | A failed or cancelled run, or one in trouble. | Nothing that succeeded. The last step runs again when it is the one that failed. |
+| `workflows.runs.retryFrom` | A failed, cancelled or open run. | Every step from the named one on. |
+| `workflows.runs.acceptChange` | A stalled run. | Every step from the first one that no longer fits the code. |
+
+- **Look first.** Each of them takes `"preview": true`, answers the records it would delete and changes nothing. The answer's
+  `previewFingerprint`, sent with the real call, makes sure that the call does what was shown: when the run went on in between, the call is
+  refused with `preview.changed` and the error holds what it would do now. They are
+  [previewable commands](/docs/concepts/previewable-commands).
+- **A run whose steps were taken back** is not retried, since its record no longer says what is there. `workflows.runs.retry` answers
+  `workflows.step_undone` and names the first step from which `retryFrom` can repeat the run. A run that is still taking its steps back
+  and is in trouble goes on with that.
+- **A run in which nothing failed** is refused with `workflows.nothing_failed`: it waits, or it is stalled and needs `acceptChange`.
+- **A repair waits its turn.** All three refuse a run whose advance is running, a step whose job has not ended, and a run whose key has a
+  newer one.
+- **A failed job that holds up its [ordered key](/docs/capabilities/jobs#jobs-of-a-key-in-order)** is skipped when its step runs again. The
+  new job takes the last place of the key.
+- **Do not retry the step's job.** The run has recorded how it ended, so [`jobs.retry`](/docs/capabilities/operating-jobs) refuses it and
+  names the run.
+
+## Many runs at once
+
+One deployment can stall two hundred runs, and one outage can fail as many. `workflows.runs.retryMany`, `acceptChangeMany` and
+`cancelMany` take the [filter](#finding-a-run) of the list:
+
+```json
+{ "filter": { "workflow": "orders.fulfil", "state": "Stalled" }, "countOnly": true }
+```
+
+- **An empty filter is refused,** so no call changes every run of the application by mistake.
+- **Ask first with `countOnly`.** The call changes nothing and answers `matched`.
+- **Each run is changed on its own,** newest first, and stays changed whatever happens to the next. A repair answers how many runs were
+  `repaired` and, by error code, how many were not; `cancelMany` counts the outcomes of a cancel.
+- **Only the runs a change can act on are visited:** failed and cancelled runs and those in trouble for a retry, stalled ones for
+  `acceptChangeMany`, open ones for a cancel.
+- **A call looks at up to 1,000 runs.** When more match, the answer says `more` and carries `next`. Call again with the same filter and
+  `next` as `after`.
+
+## Sending a signal
+
+`workflows.runs.signal` takes the run, by its id or by workflow and key, the signal's name and its value:
+
+```json
+{ "workflow": "orders.fulfil", "key": "2026-0117", "signal": "approval", "value": { "granted": true, "by": "Rita" } }
+```
+
+- **`workflows.list` says what to send:** each signal has the form of its value, [as a setting has](/docs/concepts/frontend-modules/ui-packages#a-value-described-by-the-server):
+  the members, their kinds and which are required.
+- **A value that does not read** as the signal's type is refused with `workflows.signal_unreadable`, and the error names each member that is
+  missing or wrong (`value.granted`).
 
 ## In a tenant
 
 A caller in a [tenant](/docs/capabilities/multi-tenancy) sees and changes that tenant's runs; a caller in no tenant or in the system
-scope those of every tenant. Under a [store per tenant](/docs/capabilities/tenant-stores) a run lives in its tenant's store, so a
-call in no tenant is refused with `workflows.tenant_required`: repeat it in the tenant.
+scope those of every tenant, each with its `tenantId`. Under a [store per tenant](/docs/capabilities/tenant-stores) a run lives in its
+tenant's store, so a call in no tenant is refused with `workflows.tenant_required`: repeat it in the tenant. `workflows.list` answers there
+too, without the numbers of runs.
 
 ## Following a run
 
@@ -60,7 +148,8 @@ sent after its record commits.
 ## Audit trail
 
 In a host with an [audit trail](/docs/concepts/auditing), every operation that changes something is recorded with the caller, the
-operation, the run and the outcome, and never with a signal's value. A host without an audit trail starts and runs the operations
+operation, the run and the outcome, or the filter and the counts for many runs, and never with a signal's value. A preview leaves no
+record. A host without an audit trail starts and runs the operations
 unrecorded: the module does not require a trail.
 
 ## A host without a SQL database

@@ -115,7 +115,7 @@ is the same chain written as one method, with what the chain lacks:
 | Two or three steps in a fixed order, no waiting | enough | works, costs a record per step |
 | To wait for a person or a deadline, for days | a status column, a deadline job to cancel, a handler that checks both | `WaitAsync(signal, timeout)`, `DelayAsync` |
 | To take earlier steps back when a later one fails | a compensation chain that must know which steps succeeded | `undo:` on each step, run last first, once each |
-| To see where one run stands and send it on | rows of several jobs to read together | `workflows.runs.get`, `retryFrom` |
+| To see where one run stands and send it on | rows of several jobs to read together | `workflows.runs.get`, `retry` |
 | To read the flow in one place | spread over the handlers | one method |
 
 **Take a workflow** when the process waits, or must be taken back, or an operator must see one run as one thing.

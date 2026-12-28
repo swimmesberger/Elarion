@@ -30,8 +30,14 @@ public interface IJobStore {
     /// <exception cref="InvalidOperationException">No composed job takes the command.</exception>
     ValueTask<EnqueuedJob> EnqueueAsync(object command, Guid id, JobParent parent, CancellationToken ct = default);
 
+    /// <summary>The jobs of <paramref name="ids"/> that the store has and the caller sees, in one read and in no order.</summary>
+    ValueTask<IReadOnlyList<JobInfo>> FindAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct = default);
+
     /// <summary>Deletes the jobs of <paramref name="ids"/> that have ended, so a new job may have such an id.</summary>
-    /// <returns>How many it deleted. A job that waits or runs stays.</returns>
+    /// <returns>
+    /// How many it deleted. A job that waits or runs stays, and so does one that holds up its ordered key
+    /// (<see cref="JobInfo.HoldsKey"/>) until <see cref="IJobs.CancelAsync"/> skips it.
+    /// </returns>
     ValueTask<int> DeleteEndedAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct = default);
 }
 

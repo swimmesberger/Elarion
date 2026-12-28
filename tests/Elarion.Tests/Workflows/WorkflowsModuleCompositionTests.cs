@@ -13,20 +13,26 @@ namespace Elarion.Tests.Workflows;
 /// always had, each with a permission of its own, and the sets read and operate, apart from those of the module Jobs.
 /// </summary>
 public sealed class WorkflowsModuleCompositionTests {
-    private static readonly string[] Reads = [WorkflowsModule.ListRuns, WorkflowsModule.GetRun];
+    private static readonly string[] Reads = [WorkflowsModule.ListWorkflows, WorkflowsModule.ListRuns, WorkflowsModule.GetRun];
 
     private static readonly string[] Changes = [
-        WorkflowsModule.CancelRun, WorkflowsModule.RetryRunFrom, WorkflowsModule.AcceptRunChange, WorkflowsModule.SignalRun
+        WorkflowsModule.CancelRun, WorkflowsModule.CancelRuns, WorkflowsModule.RetryRun, WorkflowsModule.RetryRuns,
+        WorkflowsModule.RetryRunFrom, WorkflowsModule.AcceptRunChange, WorkflowsModule.AcceptRunChanges, WorkflowsModule.SignalRun
     ];
 
     [Fact]
-    public void Spec0165_FR008_TheOperationsOnRuns_KeepTheirNames() {
+    public void Spec0165_FR008_TheOperationsOnRuns_HaveTheirNames() {
         WorkflowsModule.ListRuns.Should().Be("workflows.runs.list");
         WorkflowsModule.GetRun.Should().Be("workflows.runs.get");
         WorkflowsModule.CancelRun.Should().Be("workflows.runs.cancel");
         WorkflowsModule.RetryRunFrom.Should().Be("workflows.runs.retryFrom");
         WorkflowsModule.AcceptRunChange.Should().Be("workflows.runs.acceptChange");
         WorkflowsModule.SignalRun.Should().Be("workflows.runs.signal");
+        WorkflowsModule.ListWorkflows.Should().Be("workflows.list");
+        WorkflowsModule.RetryRun.Should().Be("workflows.runs.retry");
+        WorkflowsModule.RetryRuns.Should().Be("workflows.runs.retryMany");
+        WorkflowsModule.AcceptRunChanges.Should().Be("workflows.runs.acceptChangeMany");
+        WorkflowsModule.CancelRuns.Should().Be("workflows.runs.cancelMany");
     }
 
     [Fact]
