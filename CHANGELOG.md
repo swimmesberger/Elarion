@@ -2088,6 +2088,9 @@ minor releases may include breaking changes.
 - **Breaking: the build fails when it writes its documents into `contracts/`** (`Elarion.AspNetCore.SchemaGeneration`, ADR-0315). That
   folder holds the released contracts now. If you followed the earlier example, set `ElarionDocumentsOutputDirectory` to another folder, or
   `ElarionContractsDirectory` to another one than `contracts`.
+- **The document of an HTTP API says that the idempotency key is required** (`Elarion.AspNetCore.OpenApi`, ADR-0315) when the server
+  refuses a call without it. It said optional, so an outsider found out with the first call. The application's own document is as before. See
+  [Idempotency parity](https://elarion.wimmesberger.dev/docs/capabilities/transports/openapi#idempotency-parity).
 - **A generated client passes what only a newer server sends** (`@swimmesberger/elarion-client-generator`, spec 0162, ADR-0316). A page that
   stays open through a deployment used to lose a whole list over one enum value it did not know. In a result, an event and the data of a
   declared error, an unknown enum value, an unknown kind of a union with a discriminator, an unknown member and a value outside a declared

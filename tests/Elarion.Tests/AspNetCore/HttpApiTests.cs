@@ -225,6 +225,25 @@ public sealed class HttpApiTests {
             .Select(static document => document.Path).Should().Equal("openapi/public.json");
     }
 
+    // An outsider writes the call by hand, and the server refuses it without a key.
+    [Fact]
+    public async Task Spec0161_FR001_TheDocumentOfAnHttpApi_SaysThatTheIdempotencyKeyIsRequired() {
+        await using var app = await StartAsync();
+        using var client = app.GetTestClient();
+
+        var api = JsonNode.Parse(await client.GetStringAsync("/openapi/public.json", Ct))!;
+        var main = JsonNode.Parse(await client.GetStringAsync("/openapi/v1.json", Ct))!;
+
+        KeyOf(api, "/api/v1/shipping/parcels")!["required"]!.GetValue<bool>().Should().BeTrue();
+        // The application's own client attaches the key to each call, so its caller need not write one.
+        KeyOf(main, "/rpc/shipping.sendParcel")!["required"].Should().BeNull();
+
+        static JsonNode? KeyOf(JsonNode document, string path) {
+            return document["paths"]![path]!["post"]!["parameters"]!.AsArray()
+                .Single(static parameter => parameter!["name"]!.GetValue<string>() == "Idempotency-Key");
+        }
+    }
+
     [Fact]
     public async Task Spec0076_ADeclaredHttpApiTheHostForgets_FailsTheStart() {
         await using var app = Unmapped.Value(Configure);

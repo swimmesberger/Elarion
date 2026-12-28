@@ -12,7 +12,8 @@ status: draft
 - Amends: [ADR-0236](0236-one-build-time-export-writes-the-schema-and-the-openapi-documents.md) (the export writes one
   more document and compares; the comparison reads the JSON of an OpenAPI document, still without a reference to an OpenAPI
   package), [ADR-0252](0252-a-postponed-job-uses-up-no-attempt-and-may-hold-its-queue.md) (a second
-  reason to wait without using up an attempt)
+  reason to wait without using up an attempt), [ADR-0026](0026-openapi-http-transport.md) (the document of an HTTP API says
+  that a required idempotency key is required)
 - Related: [ADR-0316](0316-a-generated-client-passes-what-it-does-not-know-and-hears-of-a-new-server.md) (the client's
   side), [ADR-0082](0082-requiredness-comes-from-nullability-in-both-directions.md) (requiredness),
   [ADR-0129](0129-an-update-command-may-refuse-an-omitted-member.md) (`[PresenceRequired]`),
@@ -82,7 +83,10 @@ does, and here Elarion writes both sides.
    - **break**: an old reader fails, or drops something without a word.
 
    For an HTTP API those two, and a new enum value in an answer, are breaks: its clients are not ours, and nobody is
-   there to read a message. What the table does not know is a note, never silence.
+   there to read a message. What the table does not know is a note, never silence. A released document has to say what the
+   server does for this: the one of an HTTP API calls an idempotency key required when the server refuses a call without it.
+   ADR-0026 left it optional everywhere, so that a caller whose middleware adds the key need not write one. An outsider has no
+   such middleware from us, and the application's own document stays as it was.
 
    The table judges what is old: the last page, the rows, the outsiders. A deployment that rolls, or is taken back, also
    lets a new page meet an old node. The cells where that fails carry a mark, and no warning: it passes with the last old

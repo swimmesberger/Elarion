@@ -150,7 +150,8 @@
           {
             "name": "Idempotency-Key",
             "in": "header",
-            "description": "Optional idempotency key. Repeating a request with the same key returns the original outcome instead of executing again, so a retry after a network failure is safe.",
+            "description": "Idempotency key. Repeating a request with the same key returns the original outcome instead of executing again, so a retry after a network failure is safe.",
+            "required": true,
             "schema": {
               "type": "string"
             }
