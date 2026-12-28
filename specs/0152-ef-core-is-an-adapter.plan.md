@@ -227,7 +227,11 @@ a table at a time. A context begins no transaction.
 
 6. **Remove the context.** The packages and `UseDbContext`; drop `__EFMigrationsHistory` in a script.
 
-`MovingFromEfCoreTests` (PostgreSQL) carries the steps out on a database that EF Core migrations made and checks SC-002.
+`MovingFromEfCoreTests` (PostgreSQL) carries the steps out on a database that EF Core migrations made and checks SC-002. Carrying
+them out showed two things this plan did not have. An application that still called `MigrateAsync` has no history of the plan, so the
+baseline script would run on its full databases: step 1 puts the EF Core migrations into the plan on the old release first, and `db
+baseline` helps a database that missed it. And `db status` failed on an entity that maps `users` in part, so of a table excluded from
+the migrations it compares the mapped columns only (`SchemaTable.MappedInPart`, amendment of ADR-0192).
 
 ### 8. One example per page
 

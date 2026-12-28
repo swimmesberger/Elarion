@@ -1,30 +1,46 @@
 ---
 title: Entity Framework Core
-description: Optional source generation for DbSet properties and entity configuration application — driven by [EntityConfiguration], applied to your concrete DbContext, explicit and AOT-friendly.
+description: "The EF Core adapter: what it does for an application that has a DbContext, what it does not do, and what takes its place on the SQL session."
 ---
 
-<Callout type="info">
-  New applications start on [Elarion.Sql](/docs/capabilities/sql-mapping), the main data-access path. This page is for an
-  application that already has an EF Core model. [ASP.NET Core Identity](/docs/capabilities/identity) runs on either. Both
-  can live in one application and share one transaction.
-</Callout>
+The [SQL session](/docs/capabilities/sql-mapping) is the way to data in Elarion, and a new application starts there. This page is
+for an application that already has an EF Core model. The adapter puts a `DbContext` on the session, so the context, the
+session's statements and the framework's stores commit in one transaction, and it gives a table that has not moved yet the same
+guarantees as one that has. [Moving from EF Core](/docs/capabilities/moving-from-ef-core) says how to leave it, table by table.
 
-The EF Core package is **optional**. Use it when you want the same compile-time, explicit-convention
-style for persistence wiring that the rest of Elarion uses — generated `DbSet<T>` properties and
-direct `IEntityTypeConfiguration<T>` calls instead of reflection-based assembly scanning.
+The list of what it does is closed
+([ADR-0303](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md)).
+What is on it is supported, tested and fixed. New features come on the session only.
 
-It generates, onto your **concrete `DbContext`**, a `DbSet<T>` for every entity you configure plus a
-`ConfigureElarion(ModelBuilder)` method that applies your configurations. Handlers use that `DbContext`
-**directly** — its `DbSet`s, LINQ, raw SQL, and provider functions. There is no repository layer, and no
-context interface in front of it: the database is application logic, not an abstraction.
+| Feature | On a context | On the session |
+| --- | --- | --- |
+| One unit of work | [`UseDbContext`](#registering-the-context) puts the context on the session | [the session](/docs/concepts/persistence-and-transactions) itself |
+| Schema changes | [EF Core migrations as steps of the plan](/docs/capabilities/migrations#ef-core-migrations-as-steps), and `db status` compares the model with the schema | [SQL scripts](/docs/capabilities/migrations#sql-script-conventions), and the build checks records against the schema |
+| The model | [generated `DbSet`s and configurations](#generating-dbsets), [keys the application assigns](#entity-identity) | [`[SqlRecord]`](/docs/capabilities/sql-mapping#quick-start) |
+| Enums as text | [`UseElarionEnumStringConversions`](#enums-as-text) | [the default](/docs/capabilities/sql-mapping#enums) |
+| Protected columns | [a `ProtectedValue` property](#protected-columns) | [the same property](/docs/capabilities/protected-columns) |
+| Pages | [`ToKeysetPageAsync`, `ToOffsetPageAsync`](#pages-of-a-query) | [`QueryKeysetPageAsync`, `QueryOffsetPageAsync`](/docs/capabilities/pagination) |
+| Rows per tenant | [`ITenantScoped<T>`](#tenant-scoping) | [`[SqlTenantScoped]`](/docs/capabilities/multi-tenancy) |
+| Row rules | [`[ResourceFilter]` and `WhereAuthorized`](/docs/concepts/resource-authorization) | [`[ResourceFilter]` and `Allows`](/docs/concepts/resource-authorization) |
+| Conditions used in several places | [rules as expressions](/docs/concepts/rules) | [a fragment or a view](/docs/concepts/rules#a-rule-on-elarionsql) |
+| A member of a `jsonb` column | [`JsonMember`](#reading-a-member-of-a-json-column) | PostgreSQL's own operators in the statement |
+| Row locks | [`LockRowAsync`](#row-locks) | [a find by key with a `RowLockMode`](/docs/capabilities/coordination#row-and-advisory-locks) |
+| Many rows at once | [the bulk verbs](/docs/capabilities/bulk-operations) | [`InsertManyAsync`](/docs/capabilities/sql-mapping#insert-many-rows), [`UpsertManyAsync`](/docs/capabilities/sql-mapping#upsert-many-rows) |
 
-<Callout type="info">
-  This is deliberate (see [Why Elarion → The database is application logic](/docs/why-elarion#the-database-is-application-logic-not-an-abstraction)).
-  A per-entity `IClientRepository`, or an `IAppDbContext` interface, only hides the model you are actually
-  programming against and forces a leaky escape hatch the moment you need raw SQL. With full LINQ,
-  projections, change tracking, and provider features available on the `DbContext`, you query it directly.
-  See [Handlers → Accessing data](/docs/concepts/handlers#accessing-data).
-</Callout>
+What it does not do:
+
+| Not on a context | Instead |
+| --- | --- |
+| A transaction of its own: `Database.BeginTransactionAsync()` throws | `IUnitOfWork.BeginAsync`; a command has its transaction already |
+| One transaction per item | [`RunEachInTransactionAsync` on `IUnitOfWork`](/docs/concepts/persistence-and-transactions#one-transaction-per-item) |
+| Advisory locks | [the session's](/docs/capabilities/coordination#row-and-advisory-locks), in the transaction of the context |
+| Accounts of ASP.NET Core Identity | [the stores on the session](/docs/capabilities/identity), or [Microsoft's stores](#accounts-of-aspnet-core-identity) in the context |
+| Recording which fields of an entity changed | [`IAuditScope.AddChange`](/docs/concepts/auditing#usage) in the handler |
+| Events, jobs, idempotency, settings and other stores in the model | [the stores of the session](#the-frameworks-tables), which commit with the context |
+
+Handlers inject the concrete `DbContext` and use it directly: its `DbSet`s, LINQ, raw SQL and provider functions. There is no
+repository layer and no interface in front of it
+([why](/docs/why-elarion#the-database-is-application-logic-not-an-abstraction)).
 
 ## Setup
 
@@ -249,8 +265,9 @@ contexts, scoped as above or not, share the connection and the transaction. On S
 ### The host's provider
 
 A host can name the EF Core provider once, beside its database, and register its contexts without choosing one. This
-is how a [packaged module](/docs/concepts/modules#a-packaged-modules-ef-core-context) registers its context: the
-module names no provider, so it composes on whichever database the host names
+is how a [packaged module](/docs/concepts/modules#a-packaged-module-from-the-template) registers its context: the module calls
+`services.AddElarionDbContext<TimeTrackingDbContext>(…)`, references `Elarion.EntityFrameworkCore.UnitOfWork` and no EF Core
+provider, and composes on whichever database the host names
 ([ADR-0203](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0203-a-module-s-ef-core-context-takes-its-provider-from-the-host.md)).
 
 ```csharp
@@ -516,9 +533,11 @@ property mapped to `jsonb`, and the context's options turn the translation on:
 ```csharp
 builder.Property(e => e.Details).HasColumnType("jsonb");   // string? Details: { "built": "1998", "listed": "2026-03-01" }
 
-builder.Services.AddDbContext<AppDbContext>(options => options
-    .UseNpgsql(connectionString)
-    .UseElarionJsonMembers());
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseDbContext<AppDbContext>((options, connection) => options
+        .UseNpgsql(connection)
+        .UseElarionJsonMembers()));
 ```
 
 | Method | Reads | As |
@@ -612,30 +631,173 @@ migrationBuilder.Sql("""
 A date member cannot be indexed that way, because `pg_input_is_valid` is not immutable: a date member that is sorted or
 filtered often belongs in a column of its own, with a declared sort key.
 
+## Pages of a query
+
+A list over a context returns the same envelopes as one on the session, `Page<T>` with cursors or `OffsetPage<T>` with a total,
+and takes the same requests. [Pagination](/docs/capabilities/pagination) describes both, with the grammar of a sort, its cap, how
+a bad sort is refused and what a client gets. Here is what a `DbContext` adds.
+
+### Keyset pages
+
+Declare the ordered key columns on a partial class of their own with `[Keyset<TEntity>]`. An entity can have any number of
+orderings. A column is ascending; a leading `-` makes it descending. The generator fills in the order, the seek predicate and
+the cursor codec, and gives you a `Definition`:
+
+```csharp
+using Elarion.Paging;
+
+[Keyset<Client>("-CreatedAt", "-Id")]   // newest first; the id breaks ties
+public sealed partial class RecentClients;
+
+public async ValueTask<Result<Page<Item>>> HandleAsync(Query query, CancellationToken ct) {
+    return await db.Clients
+        .Where(c => c.OwnerId == user.UserId)
+        .ToKeysetPageAsync(query, RecentClients.Definition, c => new Item(c.Id, c.Name, c.CreatedAt), maxSize: 100, ct);
+}
+```
+
+The selector is the only projection. It runs on the server together with the key columns, which the cursors need and your DTO
+may not have, so do not put a `.Select` in front of the call.
+
+The generator checks the columns while you build:
+
+- A name must match a property (`ELKEY001`), so a renamed property fails the build.
+- A column must not be nullable (`ELKEY003`).
+- It must be an integral type, `decimal`, `double`, `float`, `string`, `Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`,
+  `TimeOnly` or an enum (`ELKEY002`).
+- A keyset without the entity's key gets a warning (`ELKEY004`), because paging may then skip or repeat rows. It is only a
+  warning, since the other columns may be unique already.
+- The class must be partial and not nested (`ELKEY005`).
+
+**A faster seek on PostgreSQL.** The generated predicate is `a > x || (a == x && b > y)`, which every provider can translate.
+PostgreSQL can compare `(a, b) > (x, y)` at once, which an index on `(a, b)` serves directly. Turn it on for the assembly:
+
+```csharp
+[assembly: UseElarionEntityFrameworkCore(Provider = EfCoreProvider.Npgsql)]
+```
+
+It applies to a keyset of two to seven columns that all run in one direction; any other keeps the general predicate. The project
+then needs the package `Npgsql.EntityFrameworkCore.PostgreSQL`.
+
+### Offset pages and sort maps
+
+`ToOffsetPageAsync` takes a `SortMap<T>`: the allowed sort keys, each bound to a typed selector. Its builder, its keys and its
+refusals are those of [`SqlSortMap<T>`](/docs/capabilities/pagination#offset-pagination):
+
+```csharp
+private static readonly SortMap<Client> Sort = SortMap<Client>
+    .CreateBuilder("createdAt", c => c.CreatedAt, SortDirection.Descending)   // the default
+    .ThenBy(c => c.Id, SortDirection.Descending)                             // breaks ties
+    .Add("name", c => c.Name)
+    .ThenBy(c => c.Id)
+    .Build();
+
+public async ValueTask<Result<OffsetPage<Item>>> HandleAsync(Query query, CancellationToken ct) {
+    if (Sort.Validate(query.Sort) is { } badSort) return badSort;
+
+    return await db.Clients
+        .Where(c => c.OwnerId == user.UserId)
+        .ToOffsetPageAsync(query, c => new Item(c.Id, c.Name, c.CreatedAt), Sort, maxSize: 100, ct);
+}
+```
+
+[Sort keys known only at run time](/docs/capabilities/pagination#sort-keys-known-only-at-run-time) are bound with a selector as
+well. It can read a member of a JSON column and say where rows without a value go:
+
+```csharp
+var sort = Sort.WithFamily("field:", name => fields.TryGetValue(name, out var field)
+    ? SortKeySelector<Property>.By(p => JsonMember.Number(p.FieldValues, field.Key), SortNulls.Last)
+    : null);
+```
+
+`SortNulls.Last` puts rows without a value after every other in both directions, `First` before them, and `Default` leaves them
+where the database puts them. `First` and `Last` need a selector that can be `null`.
+
+## Tenant scoping
+
+[Multi-tenancy](/docs/capabilities/multi-tenancy) says how a tenant is resolved, what a system scope is and how cached results are
+kept apart. An entity is scoped by implementing one interface:
+
+```csharp
+using Elarion.EntityFrameworkCore.MultiTenancy;
+
+public sealed class Contact : ITenantScoped<Guid> {
+    public Guid Id { get; init; } = Guid.CreateVersion7();
+    public Guid TenantId { get; set; }          // stamped on insert, filtered on read
+    public required string Name { get; set; }
+}
+```
+
+The property needs a setter, because the insert stamps it. The key is a `Guid`, `string`, `int` or `long`. Then one attribute on
+the context and two registrations, before or after `AddElarion`:
+
+```csharp
+[GenerateDbSets]
+[GenerateElarionTenantScoping]
+public partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
+}
+```
+
+```csharp
+builder.Services.AddElarionTenantScoping();                                   // the tenant of a request
+builder.Services.AddElarionTenantScopingEntityFrameworkCore<AppDbContext>();  // the filter's value and the stamp
+```
+
+A context that writes its own `OnModelCreating` calls `modelBuilder.ApplyElarionTenantScoping(this)` last instead of using the
+attribute.
+
+<Callout type="warn">
+  Never register a scoped context with `AddDbContextPool`. A pooled context builds its options once, so every request would see the
+  tenant of the first one. The registration refuses it.
+</Callout>
+
+**Reads** go through a named query filter on every scoped entity, so a handler names no tenant:
+
+- **Without a tenant it matches nothing.** The filter compares with a nullable key, and nothing equals `NULL`.
+- **It has a name**, so your own filters stay. A query can drop this one alone,
+  `db.Contacts.IgnoreQueryFilters([ElarionTenantScoping.QueryFilterKey])`. Prefer a
+  [system scope](/docs/capabilities/multi-tenancy#work-that-spans-every-tenant), which says it once for a unit of work and holds
+  for writes too.
+
+**Writes** go through a `SaveChanges` interceptor:
+
+| Change | What happens |
+| --- | --- |
+| An insert without a tenant | gets the tenant in scope |
+| An insert with a tenant set by hand | is checked; another tenant throws |
+| An insert while no tenant is known | throws, because nobody could ever read the row |
+| An update or delete of another tenant's row | throws, also for an entity that was attached without being loaded |
+| A change of an existing row's tenant | throws |
+
+It throws `TenantScopeViolationException`. That is a fault, not an `AppError`: the isolation was bypassed, and no client should see
+an explanation. Rows are stamped and checked when they are saved, so call `SaveChangesAsync` before you enter a tenant with
+`Scope(id)` and before you leave it. `ExecuteUpdate` and `ExecuteDelete` run no interceptor; the filter holds for them.
+
+## Protected columns
+
+A [`ProtectedValue`](/docs/capabilities/protected-columns) property needs no configuration. `ConfigureElarion` maps every public one
+of the entities your `[EntityConfiguration]` classes configure to a text column. A conversion of your own wins. For an entity
+without an `[EntityConfiguration]`, write it yourself:
+
+```csharp
+builder.Property(x => x.ApiKey).HasConversion(ProtectedValueConverter.Instance);   // Elarion.EntityFrameworkCore
+```
+
+Protect the value when you set it, and read it with the same purpose:
+
+```csharp
+upstream.ApiKey = protector.Protect(UpstreamKey.Purpose(upstream.Id), command.ApiKey);
+```
+
+The converter only moves the stored text and needs no service, so it is safe in the model EF Core keeps for the process.
+
 ## Interceptors and their order
 
-Elarion's EF Core features attach their interceptors through `IDbContextOptionsConfiguration<TContext>`, so a host
-never calls `AddInterceptors` for them. EF Core runs `SaveChanges` interceptors in the order they were added, and the
-configurations apply in **registration order** — so the order of the `Add…` calls is the order of the interceptors:
+EF Core runs `SaveChanges` interceptors in the order they were added. Tenant scoping adds its own when you call
+`AddElarionTenantScopingEntityFrameworkCore<T>()`, and interceptors you add in the delegate of `UseDbContext` run at the position
+of that call. An interceptor of yours that reads the tenant of an added row must therefore be registered after tenant scoping. One
+that turns a deletion into an update can stand anywhere. An interceptor added in `OnConfiguring` runs after all of these.
 
-| Registration | Runs in | Must come |
-| --- | --- | --- |
-| `AddElarionTenantScopingEntityFrameworkCore<T>()` | `SavingChanges` — stamps the tenant on added rows | before an interceptor of yours that reads the tenant |
-| The in-memory integration event bus | after the save or commit | anywhere — it reacts to the commit, not the change set |
-
-Interceptors added in `UseDbContext`'s delegate run at that call's registration position, which is usually
-first. That is the right place for an application soft-delete interceptor: it turns a deletion into an update
-before auditing records it. An interceptor your persistence assembly adds in `OnConfiguring` runs after all of these.
-
-## Pagination
-
-List handlers page against the `DbContext` and return a transport-neutral envelope: `Page<T>` with
-keyset cursors, or `OffsetPage<T>` with a required total. The keyset definition generator (`[Keyset<TEntity>]`)
-ships in the EF Core generators package alongside the DbSet generation, but the runtime helpers,
-contracts, and the row-value seek note all live with the rest of pagination.
-
-<Cards>
-  <Card title="Pagination" href="/docs/capabilities/pagination">
-    Keyset (cursor) and offset paging, the `Page<T>` and `OffsetPage<T>` envelopes, sort maps, and the opaque cursor codec.
-  </Card>
-</Cards>
+Transaction interceptors of yours (`IDbTransactionInterceptor`) hear of the session's commit and rollback, although the context did
+not begin the transaction.

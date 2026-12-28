@@ -8,6 +8,12 @@ minor releases may include breaking changes.
 
 ## [Unreleased]
 
+**An application on EF Core upgrades in one change** (spec 0152, ADR-0303). EF Core is an adapter of the SQL session now, with a closed
+list of features; what is not on the list is under Changed and Removed below. 0.5.2 has none of the replacements, so follow part one of
+[Moving from EF Core](https://elarion.wimmesberger.dev/docs/capabilities/moving-from-ef-core) from its first step, which happens before
+the upgrade. The second step comes before every other: put each context on the session with `UseDbContext`. A context left on
+`AddDbContext` compiles with the new calls and loses rows and events without an error.
+
 ### Added
 - **`db dump --adopted`** (`Elarion.Migrations`, `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`, spec 0152, ADR-0303) writes the baseline
   script of an application whose own steps created a table that a store's stream takes over today: the settings or the accounts that EF
@@ -3347,6 +3353,10 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **`db status` compares a table that a context excludes from its migrations only in the columns the context maps**
+  (`Elarion.Migrations`, `Elarion.Migrations.EntityFrameworkCore`, spec 0152). An entity that refers to a user maps the key and perhaps a
+  name of the accounts' table, with `ExcludeFromMigrations()`, and the command failed with a line for every other column. A mapped column
+  that is missing or has another type is reported as before. `SchemaTable.MappedInPart` says it in the description of a model.
 - **Work the system scope does for a tenant stays in that tenant** (`Elarion.Jobs`, `Elarion.Workflows`, `Elarion.Queues`,
   `Elarion.Devices`, ADR-0294). A job of a tenant that was retried in the system scope ran in no tenant, a signal or a repair sent
   from there woke the workflow run in none, and the consumers of `DeviceCommandEnded` ran in none when the command was cancelled

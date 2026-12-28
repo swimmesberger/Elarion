@@ -919,6 +919,8 @@ The snapshot is the truth; the model is what follows it.
   key the model declares that the database lacks. Names are matched by their real spelling; on PostgreSQL a name that
   differs only in case is a difference, because EF Core quotes every name. Types are compared by the catalog's name
   without a length or precision (`character varying(200)` is `varchar`), which the snapshot does not record either.
+  Of a table the model excludes from its migrations (`ExcludeFromMigrations()`), only the columns the model maps are
+  compared: somebody else keeps the table, such as the accounts, and the context maps what it reads.
 - **What not.** A table only one side knows is not compared and does not fail `db status`; a `note` names it. A
   table a context maps that the snapshot does not describe (one the plan does not create) is named in a note of that
   context, and a context none of whose tables the snapshot describes (a context of another database) gets one note

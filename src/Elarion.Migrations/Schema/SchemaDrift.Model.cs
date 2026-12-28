@@ -13,7 +13,8 @@ public static partial class SchemaDrift {
     /// <paramref name="snapshot"/>: a column one side lacks or spells differently, another type or nullability, another
     /// primary key, a unique key the model declares and the database lacks. A table only one side knows is not compared;
     /// the SQL tier's own tables are in the snapshot alone, and a context of another database knows none of them. The
-    /// commands name such tables in notes.
+    /// commands name such tables in notes. Of a table the model maps in part (<see cref="SchemaTable.MappedInPart"/>),
+    /// only the columns it maps are compared.
     /// </summary>
     /// <remarks>
     /// Names are matched as ADR-0185 matches the SQL tier's names: exactly, then by the one name that differs only in
@@ -117,7 +118,7 @@ public static partial class SchemaDrift {
         }
 
         foreach (var column in expected.Columns)
-            if (!matched.Contains(column))
+            if (!model.MappedInPart && !matched.Contains(column))
                 differences.Add(new SchemaDifference(name, $"column {name}.{column.Name} is in the snapshot but not in {modelName}."));
 
         if (!isTable) return;

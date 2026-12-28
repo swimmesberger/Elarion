@@ -33,6 +33,7 @@
     "pwa",
     "data-rate-shaping",
     "entity-framework",
+    "moving-from-ef-core",
     "multi-tenancy",
     "tenant-stores",
     "bulk-operations",
