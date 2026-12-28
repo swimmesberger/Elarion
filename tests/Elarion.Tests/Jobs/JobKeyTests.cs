@@ -29,14 +29,21 @@ public abstract class JobKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(f
         var running = await host.EnqueueAsync(new KeyedJob(deploy, "stack-42"));
         await host.WaitForStateAsync(running.Id, JobState.Running);
 
-        var backup = await other.EnqueueAsync(new KeyedJob(Tag(), "stack-42"));
+        var after = Tag();
+        JobState? before = null;
+        Script.On(after, async _ => {
+            before = (await host.GetAsync(running.Id)).State;
+            return Result.Success();
+        });
+        var backup = await other.EnqueueAsync(new KeyedJob(after, "stack-42"));
         var elsewhere = await other.EnqueueAsync(new KeyedJob(Tag(), "stack-43"));
 
         await host.WaitForStateAsync(elsewhere.Id, JobState.Succeeded);
         (await host.GetAsync(backup.Id)).State.Should().Be(JobState.Waiting);
         Script.Release(deploy);
-        var done = await host.WaitForStateAsync(backup.Id, JobState.Succeeded);
-        done.StartedAt.Should().BeOnOrAfter((await host.GetAsync(running.Id)).EndedAt!.Value);
+        await host.WaitForStateAsync(backup.Id, JobState.Succeeded);
+        // Not by the times: a claim reads the clock before its statement finds the key free.
+        before.Should().Be(JobState.Succeeded);
     }
 
     [Fact]

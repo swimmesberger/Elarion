@@ -20,6 +20,8 @@ public sealed class SqlResourceRequest<TRecord> {
         _alias = alias;
     }
 
+    internal string? Alias => _alias;
+
     /// <summary>The caller.</summary>
     public ICurrentUser User { get; }
 

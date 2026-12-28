@@ -661,7 +661,8 @@ the Vite dev server and proxy the operations to the host.
   Over a `[SqlRecord]` the same attribute gives a predicate: splice
   `ContactAccess.Allows(user, ResourceOperation.Read)` into every list statement (nothing adds it for you); the point
   check of `[RequireResource]` is registered with the module. `Allow` and `Require` name methods there,
-  `static SqlStatement Name(SqlResourceRequest<T> request)`.
+  `static SqlStatement Name(SqlResourceRequest<T> request)`. Who may see a row is
+  `ContactAccess.AllowsPrincipal(principals, "u.id", operation)`, for a filter without those two and `TenantProperty`.
 - **The UI reads requirements from the contract.** The schema exports each method's `requires`, `readOnly` and
   `[ClientTag]` hints; gate actions with `canCall(rpcMethodInfo[method], capabilities)` instead of repeating
   permission names at call sites (pass `{ params }` for a member-scoped permission).

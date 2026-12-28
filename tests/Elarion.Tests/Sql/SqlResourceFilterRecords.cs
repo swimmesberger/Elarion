@@ -55,6 +55,26 @@ public sealed partial class FilteredContactAccess {
     }
 }
 
+/// <summary>The record of spec 0143: every rule that is answered for any principal, and no other.</summary>
+[SqlRecord("filtered_memos")]
+public sealed partial record FilteredMemo {
+    [SqlKey] public required Guid Id { get; init; }
+
+    public Guid? OwnerId { get; init; }
+
+    public required string Name { get; init; }
+}
+
+[ResourceFilter<FilteredMemo>(
+    OwnerProperty = nameof(FilteredMemo.OwnerId), Shared = true, ResourceTypeName = "Memo",
+    BypassPermission = "memos.manage", BypassRole = "Admin")]
+public sealed partial class FilteredMemoAccess;
+
+/// <summary>Owner and bypass alone, which SQLite answers for any principal too.</summary>
+[ResourceFilter<FilteredNote>(
+    OwnerProperty = nameof(FilteredNote.OwnerId), BypassPermission = "notes.manage", BypassRole = "Admin", Register = false)]
+public sealed partial class FilteredNoteReaders;
+
 /// <summary>A record without sharing, which SQLite answers too.</summary>
 [SqlRecord("filtered_notes")]
 public sealed partial record FilteredNote {

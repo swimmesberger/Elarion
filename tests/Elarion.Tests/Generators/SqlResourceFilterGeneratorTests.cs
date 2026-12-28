@@ -54,6 +54,26 @@ public sealed class SqlResourceFilterGeneratorTests {
             .And.Contain(" Allows(").And.Contain(" Denies(");
     }
 
+    [Theory]
+    [InlineData("", true)]
+    [InlineData(", TenantProperty = \"TenantId\"", false)]
+    [InlineData(", Allow = [nameof(Everyone)]", false)]
+    [InlineData(", Require = [nameof(Everyone)]", false)]
+    public void Spec0143_FR004_OnlyARuleWithACompleteAnswer_IsAskedForAPrincipal(string arguments, bool offered) {
+        var (generated, diagnostics) = Run(Contact +
+            $$"""
+
+              [ResourceFilter<Contact>(OwnerProperty = "OwnerId", Shared = true{{arguments}})]
+              public sealed partial class ContactAccess {
+                  private static SqlStatement Everyone(SqlResourceRequest<Contact> request) => SqlRows.All;
+              }
+              """);
+
+        diagnostics.Should().BeEmpty();
+        foreach (var part in new[] { " AllowsPrincipal<TKey>(", " DeniesPrincipal<TKey>(", "ResourceGrantSql.SharedWithPrincipal," })
+            generated.Contains(part, StringComparison.Ordinal).Should().Be(offered);
+    }
+
     [Fact]
     public void ARecordFromTheSchema_LearnsItsColumnsFirst() {
         var snapshot = new SchemaSnapshot {

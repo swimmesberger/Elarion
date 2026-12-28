@@ -44,6 +44,8 @@ internal sealed class JournalStoreWorker {
     private readonly CancellationTokenSource _ended = new();
     private readonly HashSet<string> _unknownNames = new(StringComparer.Ordinal);
     private readonly WriterTurns? _turns;
+    // The renewal and the loop may both find that the registration is gone; one that neither knows of would keep its slices.
+    private readonly SemaphoreSlim _anew = new(1, 1);
     private volatile WorkerLease? _lease;
     private Task _renewing = Task.CompletedTask;
     private Task _tending = Task.CompletedTask;
@@ -138,7 +140,7 @@ internal sealed class JournalStoreWorker {
         var resets = _database.Resets;
         if (_lease is not null) {
             await PrepareAsync(ct).ConfigureAwait(false);
-            await RenewAnewAsync(Lease).ConfigureAwait(false);
+            await RegisterAfterResetAsync(ct).ConfigureAwait(false);
         }
 
         foreach (var journal in _journals) journal.Forget();
@@ -753,10 +755,35 @@ internal sealed class JournalStoreWorker {
     }
 
     private async Task StartAnewAsync(WorkerLease lost) {
-        _logger.LogWarning("This node's lease on its journal consumers ended, so other nodes take them over; it starts anew.");
-        await RenewAnewAsync(lost).ConfigureAwait(false);
+        await _anew.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try {
+            if (_lease != lost) return; // The loop heard of a reset and began anew already.
+
+            _logger.LogWarning("This node's lease on its journal consumers ended, so other nodes take them over; it starts anew.");
+            await RenewAnewAsync(lost).ConfigureAwait(false);
+        }
+        finally {
+            _anew.Release();
+        }
     }
 
+    // Always under a new id, so a run from before the reset moves no position of now. The renewal may have begun anew since the
+    // reset: that registration goes, because nobody would renew it.
+    private async Task RegisterAfterResetAsync(CancellationToken ct) {
+        await _anew.WaitAsync(ct).ConfigureAwait(false);
+        try {
+            var lease = Lease;
+            await using (var scope = Scopes.CreateAsyncScope())
+                await _sql.WriteLeaseAsync(scope.ServiceProvider, () => new SqlStatement($"DELETE FROM {_tables.W} WHERE id = {lease.Id}"), ct)
+                    .ConfigureAwait(false);
+            await RenewAnewAsync(lease).ConfigureAwait(false);
+        }
+        finally {
+            _anew.Release();
+        }
+    }
+
+    // Only under _anew.
     private async Task RenewAnewAsync(WorkerLease lost) {
         lost.Lose();
         _lease = await NewLeaseAsync(CancellationToken.None).ConfigureAwait(false);

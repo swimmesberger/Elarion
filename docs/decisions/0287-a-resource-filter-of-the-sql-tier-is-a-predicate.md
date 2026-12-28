@@ -9,6 +9,8 @@ status: stable
 
 - Status: Accepted
 - Date: 2026-12-27
+- Amended by: [ADR-0292](0292-a-sql-resource-rule-is-also-read-for-a-principal.md) (the principals of a row, for a filter
+  without a tenant claim and further members)
 - Related: [ADR-0095](0095-one-resource-rule-for-list-point-check-and-complement.md) (one rule for the list and the point
   check, on EF Core), [ADR-0145](0145-framework-stores-are-written-once-against-the-sql-session.md) (the grants table on the
   SQL session), [ADR-0137](0137-the-sql-tier-generates-the-statements-by-key.md) (which predicates the tier writes),

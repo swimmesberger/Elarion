@@ -531,7 +531,7 @@ _Avoid_: feature variant (a different thing), environment switch
 
 **Principal directory**:
 The stored side of who a principal is: which roles and which effective claims each principal holds, as
-queries. It lets a resource rule list the principals a record is visible to, and it must agree with the
+queries (`IPrincipalDirectory<TKey>`) or statements (`ISqlPrincipalDirectory<TKey>`). It lets a resource rule list the principals a record is visible to, and it must agree with the
 principal the host builds at sign-in.
 _Avoid_: user directory, permission holders, role store
 

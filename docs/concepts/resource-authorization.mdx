@@ -17,8 +17,7 @@ breaks pagination and leaks data).
 <Callout type="info">
   The declaration is the same on both data paths: `[ResourceFilter<T>]`. Over a `[SqlRecord]` it becomes a SQL predicate of
   [Elarion.Sql](/docs/capabilities/sql-mapping), over any other type an `IQueryAuthorizer<T>` for EF Core. `[RequireResource]`
-  and sharing through `IResourceGrantStore` are the same on both. Only [who may see a record](#who-may-see-a-record) has no
-  counterpart on Elarion.Sql.
+  and sharing through `IResourceGrantStore` are the same on both.
 </Callout>
 
 ## Two questions, two legs
@@ -181,9 +180,8 @@ the round trip.
 #### Hidden rows, and who may see a record
 
 `ContactAccess.Denies(user, operation)` is the exact complement: the rows `Allows` leaves out, one whose owner is `NULL`
-included. [Who may see a record](#who-may-see-a-record) is not answered on this tier
-([ADR-0287](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md) says why);
-`IResourceGrantStore.GetGrantsAsync` lists the users and roles a record is shared with.
+included. `ContactAccess.AllowsPrincipal(…)` asks the rule for other principals than the caller, see
+[Who may see a record](#who-may-see-a-record).
 
 ### Administrators: a bypass permission
 
@@ -727,14 +725,49 @@ empty there, which denies a positive rule and **allows** a negated one.
 
 ## Who may see a record?
 
-<Callout type="info">
-  This question is answered on EF Core only. On Elarion.Sql, `IResourceGrantStore.GetGrantsAsync` lists the users and roles a
-  record is shared with; [ADR-0287](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md) says why
-  there is no more yet.
-</Callout>
+Mentions, notifications and an access overview ask the inverse question: *which* principals may access record X. The answer
+comes from the same rule the list filter applies, in one statement:
 
-Mentions, notifications and an access overview ask the inverse question: *which* principals may access record X.
-`WhereAuthorizedFor` answers it from the same rule the list filter applies, in one statement:
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+// The active accounts that may read this contact. principals is the ISqlPrincipalDirectory<Guid>.
+var readers = await db.QueryValuesAsync<Guid>(
+    $"""
+     SELECT u.id FROM users u JOIN contacts c ON c.id = {contactId}
+     WHERE u.is_active AND {ContactAccess.AllowsPrincipal(principals, "u.id", ResourceOperation.Read, "c")}
+     """, ct);
+```
+
+`AllowsPrincipal` is a predicate over a row and a candidate, both read by your statement. Name the candidate's id with its table
+or alias, and pass the alias of the row's table when it has one.
+
+- **Several rows.** Joined like this, a principal is listed once for each row it may access. Ask with `EXISTS` for those who may
+  access at least one.
+- **Every row of a selection.** "Whom may these 12 e-mails be put in charge of" asks for the principals without a denied row.
+  `DeniesPrincipal` is the exact complement, `NULL` included:
+
+  ```csharp
+  var assignees = await db.QueryValuesAsync<Guid>(
+      $"""
+       SELECT u.id FROM users u
+       WHERE u.is_active AND NOT EXISTS (
+           SELECT 1 FROM emails e
+           WHERE e.id IN {selectedIds} AND {EmailAccess.DeniesPrincipal(principals, "u.id", ResourceOperation.Read, "e")})
+       """, ct);
+  ```
+
+  Without a selected row nothing is denied, so this answers every candidate. Handle an empty selection first.
+- **Complete, or it does not compile.** The rule covers the owner, the shares and the bypass permission and role. A filter with a
+  `TenantProperty`, or with members in `Allow` or `Require`, has no `AllowsPrincipal`: those parts answer for the caller alone,
+  and the answer would be wrong without them.
+- **Tenancy** is your statement's, as in a list. A `[SqlTenantScoped]` record needs no `TenantProperty`; restrict its tenant
+  column in the statement.
+- **The directory's ids** have the type the owner's column stores. Another type throws `NotSupportedException`.
+
+</Tab>
+<Tab value="EF Core">
 
 ```csharp
 // The active staff accounts that may read this contact.
@@ -743,9 +776,7 @@ var readers = await users.ActiveStaff(now)                       // the candidat
     .ToListAsync(ct);
 ```
 
-- **The candidates are yours.** The result is a subset of the principal ids you pass, so you decide who is eligible at
-  all (the accounts that can still sign in, the staff of one department) and the rule decides who among them may
-  access the rows. With several rows, a principal is returned when it may access at least one.
+- **Several rows.** A principal is returned when it may access at least one.
 - **Every row of a selection: `WhereAuthorizedForAll`.** A selection action — "whom may these 12 e-mails be put in
   charge of" — needs the principals who may access **all** of them. It reads the same rule, in one statement, and
   returns nobody for an empty selection:
@@ -771,6 +802,12 @@ var readers = await users.ActiveStaff(now)                       // the candidat
   [`ELAUTH011`](/docs/reference/diagnostics) when it can follow the rule from the call to its parts through your
   source (fields, properties, locals and helper methods); a part under `ForOperations` is not reported, since it is
   consulted only for its operations, nor is one named in `Allow` or `Require`.
+
+</Tab>
+</DataAccessTabs>
+
+**The candidates are yours.** The answer is a subset of the principals you ask about, so you decide who is eligible at all (the
+accounts that can still sign in, the staff of one department) and the rule decides who among them may access the rows.
 
 ### The principal directory
 
@@ -800,7 +837,7 @@ var readers = await db.QueryValuesAsync<Guid>(
      """, ct);
 ```
 
-The rules above, `WhereAuthorizedFor` and the helpers below are LINQ and take the `IPrincipalDirectory<TKey>` of EF Core.
+`AllowsPrincipal` reads them for you. The helpers below are LINQ and take the `IPrincipalDirectory<TKey>` of EF Core.
 
 </Tab>
 <Tab value="EF Core">

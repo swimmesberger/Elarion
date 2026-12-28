@@ -33,6 +33,45 @@ public static class ResourceGrantSql {
         ArgumentNullException.ThrowIfNull(resourceId);
         if (!user.IsAuthenticated) return SqlRows.None;
 
+        return Shared(operation, resourceType, resourceId, new SqlStatement(
+            $"""
+             (elarion_share.principal_kind = {UserKind} AND elarion_share.principal_id = {user.UserId})
+                     OR (elarion_share.principal_kind = {RoleKind}
+                         AND elarion_share.principal_id = ANY({SqlArray.Of(user.Roles)}))
+             """));
+    }
+
+    /// <summary>
+    /// <see cref="SharedWith"/> for a principal the statement names instead of the caller (ADR-0292): whether the resource is
+    /// shared with it, or with a role <paramref name="roles"/> gives it.
+    /// </summary>
+    /// <param name="roles">
+    /// A <c>SELECT</c> with the columns <c>principal_id</c> and <c>role</c>: <see cref="ISqlPrincipalDirectory{TKey}.Roles"/>.
+    /// </param>
+    /// <param name="principalId">The principal's id as SQL: a column named with its table or alias.</param>
+    /// <param name="operation">The operation the share must be for.</param>
+    /// <param name="resourceType">The resource type the shares are recorded under.</param>
+    /// <param name="resourceId">The resource's id as SQL, as for <see cref="SharedWith"/>.</param>
+    public static SqlStatement SharedWithPrincipal(
+        SqlStatement roles, SqlStatement principalId, ResourceOperation operation, string resourceType,
+        SqlStatement resourceId) {
+        ArgumentNullException.ThrowIfNull(roles);
+        ArgumentNullException.ThrowIfNull(principalId);
+        ArgumentException.ThrowIfNullOrEmpty(resourceType);
+        ArgumentNullException.ThrowIfNull(resourceId);
+        return Shared(operation, resourceType, resourceId, new SqlStatement(
+            $"""
+             (elarion_share.principal_kind = {UserKind} AND elarion_share.principal_id = CAST({principalId} AS text))
+                     OR (elarion_share.principal_kind = {RoleKind}
+                         AND EXISTS (SELECT 1 FROM ({roles}) AS elarion_role
+                                     WHERE elarion_role.principal_id = {principalId}
+                                       AND elarion_role.role = elarion_share.principal_id))
+             """));
+    }
+
+    // What a share is: of the resource, for the operation, with one of the principals.
+    private static SqlStatement Shared(
+        ResourceOperation operation, string resourceType, SqlStatement resourceId, SqlStatement principals) {
         return new SqlStatement(
             $"""
              EXISTS (
@@ -40,9 +79,7 @@ public static class ResourceGrantSql {
                  WHERE elarion_share.resource_type = {resourceType}
                    AND elarion_share.resource_id = CAST({resourceId} AS text)
                    AND elarion_share.operation = {operation.Name}
-                   AND ((elarion_share.principal_kind = {UserKind} AND elarion_share.principal_id = {user.UserId})
-                     OR (elarion_share.principal_kind = {RoleKind}
-                         AND elarion_share.principal_id = ANY({SqlArray.Of(user.Roles)}))))
+                   AND ({principals}))
              """);
     }
 }

@@ -19,6 +19,12 @@ minor releases may include breaking changes.
   your own. A keyed `IResourceAuthorizer` written by hand for such a record can go. A filter over a type that is a `[SqlRecord]`
   is no `IQueryAuthorizer<T>` any more; for an EF Core query, map a type without `[SqlRecord]`. See
   [Resource authorization](https://elarion.wimmesberger.dev/docs/concepts/resource-authorization#on-elarionsql).
+- **Who may see a record, on the SQL session** (`Elarion.Sql`, `Elarion.Authorization.PostgreSql`, spec 0143, ADR-0292). A
+  `[ResourceFilter<Contact>]` over a `[SqlRecord]` also has `ContactAccess.AllowsPrincipal(principals, "u.id", operation)`, a
+  predicate over a row and a candidate: a statement that splices it lists the principals who may access the row, by the owner,
+  the shares and the bypass, with the roles and claims of an `ISqlPrincipalDirectory<TKey>`. `DeniesPrincipal` is its
+  complement. A filter with `TenantProperty`, `Allow` or `Require` has neither. An alias of an authorized table must not start with
+  `elarion_`. See [Who may see a record](https://elarion.wimmesberger.dev/docs/concepts/resource-authorization#who-may-see-a-record).
 - **Further rules in a `[ResourceFilter]` on EF Core** (`Elarion.Abstractions`, `Elarion.EntityFrameworkCore`, ADR-0287). `Allow`
   (grants) and `Require` (scopes, which a bypass does not lift) name static members of the filter class typed
   `IQueryAuthorizer<T>`, made with `QueryAuthorizers`. The list, the point check and "who may see this record" follow them, so a
@@ -3255,6 +3261,10 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **An event is delivered at once after `ElarionTestFixture.ResetAsync` under a running journal worker** (`Elarion.Journals`). When
+  the reset met the renewal of the worker's lease, the node registered itself twice and gave half of its slices to the
+  registration it did not use, so entries of those waited until that lease ended, 30 seconds by default. Only tests that reset
+  the database of a running host were affected; no package empties these tables in an application.
 - **A node that cannot renew its lease stops its runs before another node may take them over** (`Elarion.Queues`,
   `Elarion.Journals`, on PostgreSQL). It cancelled the tokens of its running handlers at the moment its lease ended, which is
   when another node may start the same work, so a handler without a transaction could still run for a moment beside its

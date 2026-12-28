@@ -278,8 +278,9 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
             await Wait.UntilAsync(() => atStart is not null, Soon);
 
             ((PostgreSqlHints)web.Services.GetRequiredService<ISqlHints>()).Sent.Should().Be(1);
-            atStart!["acme"].Should().BeGreaterThan(before["acme"]);
-            atStart["globex"].Should().Be(before["globex"]);
+            // The look counts once it has started what it found, so the handler may run before that.
+            await Wait.UntilAsync(() => worker.PollsByStore["acme"] > before["acme"], Soon);
+            atStart!["globex"].Should().Be(before["globex"]);
             // One connection listens for the node, whatever its stores, and it is on the catalog.
             (await ListeningConnectionsAsync(catalog)).Should().Be(1);
         }
