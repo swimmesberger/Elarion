@@ -3,7 +3,7 @@ type: Plan
 title: "Plan 0150: Cached answers are coherent across nodes"
 description: "Hints move out of the SQL tier and learn to go with a commit; the handler cache becomes a small map in the core that a hint clears; requests can ask a node to catch up; settings, client events and sign-ins move onto the hints and four packages go. One node is the default, whose hints stay in the process. Five slices: the channel first, then the cache, which fixes the bug, then everything else on the channel."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-28T18:00:00Z }
-status: draft
+status: stable
 ---
 # Plan 0150: Cached answers are coherent across nodes
 
@@ -170,6 +170,28 @@ one generated file would miss the others. On a server that renders pages the val
 - **`SettingsChangeHint` is public**, with the channel and `Write(scope, key)`: a settings store of the application's own has to tell of its changes, which `ISettingsChangePublisher` was for.
 - **On several nodes a settings watcher is called on a thread of its own**, because its callback is the application's and would hold up the hints of the whole node, the evictions among them. On one node the write calls it, as before.
 - **SC-001 is measured with the third slice**, on every host the scenarios of the cache run on: 1,000 rounds between two nodes on PostgreSQL, 50 on the others.
+- **The website's own pages advertised the second level of the cache** (`website/app`), which the list of pages below did not name.
+
+### Measured
+
+`web-load` of the end-to-end web benchmark on 2026-12-28, on a machine that other work kept busy. So builds and commands took turns, and what counts is the median of ten rounds of
+three seconds. The rounds of one row lie further apart (by a factor of two to six) than the rows of one column.
+
+| One node, SQLite in memory, commands per second | One caller | 32 callers | Allocated |
+| --- | ---: | ---: | ---: |
+| `products.update`, whose resource no query caches, before this change (`f907fac8`) | 3,480 | 4,353 | 34.1 KB |
+| The same, after it (SC-004) | 3,451 | 5,108 | 34.4 KB |
+| `offers.update`, the same command on a resource with a cached query (SC-006) | 4,364 | 5,246 | 36.7 KB |
+
+| PostgreSQL 17 in a container, one run of five seconds | One caller | 32 callers |
+| --- | ---: | ---: |
+| One node, `products.update` | 819 | 4,236 |
+| One node, `offers.update` | 1,153 | 4,648 |
+| `Elarion:SeveralNodes`, `products.update` | 1,060 | 4,693 |
+| `Elarion:SeveralNodes`, `offers.update` | 810 | 1,962 |
+
+Only the last row pays for the other nodes: commits that carry a hint wait for each other, as [ADR-0300](../docs/decisions/0300-the-nodes-of-a-host-share-one-channel.md) says. A cached
+query answers 85,000 to 117,000 times a second, the same query without the cache 12,000 to 19,000 times.
 
 ## Slices
 

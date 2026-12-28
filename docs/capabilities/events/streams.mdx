@@ -161,7 +161,7 @@ The stream breaks off when the [sign-in of its caller ends](/docs/capabilities/o
 A stream needs its sequencer, so consumers must connect to the producer's node — which the recommended
 topology already guarantees: put the streamed routes under the prefixes the
 [role-holder proxy](/docs/capabilities/hosting) (and later your identical ingress rule) sends to the
-actor home. `pg_notify` is deliberately not involved: it has no ordering across sessions and no replay —
+actor home. The [channel between the nodes](/docs/capabilities/node-hints) is deliberately not involved: it keeps nothing and has no replay —
 and no role, since one HTTP connection to the home is already reliable and ordered. When the elements
 are facts that may cost a write each, a [stream from a journal](/docs/capabilities/journals#reading-it-as-a-stream) needs no
 home at all.

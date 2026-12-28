@@ -134,7 +134,8 @@ the operator pauses the queue those jobs wait in and resumes it afterwards:
   [schedule](/docs/capabilities/schedules-and-timers) still enqueues its job, which then waits; its later times are
   covered by that one waiting run.
 - **A job that fails meanwhile** waits for its retry in the queue and uses up no attempt while it waits.
-- **`jobs.queues.resume`** lets the due jobs start at once on the node that answers. On PostgreSQL the other nodes are
+- **`jobs.queues.resume`** lets the due jobs start at once on the node that answers. With
+  [`Elarion:SeveralNodes`](/docs/capabilities/node-hints) the other nodes are
   [woken](/docs/capabilities/jobs#waking-other-nodes) too; otherwise they start the jobs at their next poll.
 - **Pausing a paused queue** replaces the note and keeps the time of the first pause, which says since when the work
   has stood still. A schedule's pause does the same.
@@ -289,8 +290,8 @@ a job subscribes to it and reads again, or applies the change, without a reload.
   told to that tenant only.
 - **Changes are merged.** Each node keeps the last change of each job for a quarter of a second and then sends it.
   When more than 50 jobs of one tenant changed in that time, the node sends one event `{readAgain: true}` that names
-  no job in their place, so a busy queue costs a few events a second and not one per job. On several nodes each
-  event is one `pg_notify`, which is why the merging matters.
+  no job in their place, so a busy queue costs a few events a second and not one per job. On [several nodes](/docs/capabilities/node-hints)
+  each event also goes to every other node, which is why the merging matters.
 - **The job never waits for it.** A change is handed to the node's sender and the enqueue, the claim and the end of
   a job go on. An event that cannot be sent is logged at Debug and dropped.
 - **Not sent:** an enqueue that changed nothing (a job of the same key kept, replaced or merged), a cancel request on a

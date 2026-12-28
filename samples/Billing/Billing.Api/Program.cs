@@ -28,10 +28,10 @@ builder.Services.AddElarionMigrations(
 // framework stores commit together. Because the database is PostgreSQL and the packages are referenced, the entry also registers
 // what the composed modules use: the durable bus of the integration events, the job store with its worker for the invoice email, the
 // morning's overdue run, the receipt scans and the exports, the workflow store of the invoices' dunning runs, the durable objects of the clients' dunning, the audit trail of the [Auditable] handlers (CreateClient,
-// CreateInvoice), the client events the Jobs page follows, across the nodes through PostgreSQL LISTEN/NOTIFY on the
-// same database (a job's change on the node that runs it reaches the Jobs page open on any node), the handler cache
-// with its PostgreSQL second level, the resilience runtime and the generated policies, the validator, and every
-// module's and assembly's services. MCP and OpenAPI are served because their packages are referenced. MCP serves the
+// CreateInvoice), the client events the Jobs page follows, the resilience runtime and the generated policies, the
+// validator, and every module's and assembly's services. The cache of the [Cacheable] queries comes with the framework.
+// A deployment of several nodes sets Elarion:SeveralNodes, and nothing here changes: a job's change on the node that runs
+// it then reaches the Jobs page open on any node, and a command evicts the cached queries on every node. MCP and OpenAPI are served because their packages are referenced. MCP serves the
 // operations the host chooses (ADR-0234): the clients and invoices an assistant works with, and not the packaged
 // TimeTracking module, whose operations become tools only if this host names it.
 builder.AddElarion(elarion => elarion

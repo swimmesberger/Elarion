@@ -463,7 +463,7 @@ const capabilityGroups: CapabilityGroup[] = [
     caps: [
       {
         name: 'Caching',
-        desc: 'Two-tier HybridCache with a PostgreSQL L2 — reuse the database you already run, skip Redis.',
+        desc: 'One attribute caches a query; the commit of a command evicts it, on every node. No Redis.',
         tag: '[Cacheable]',
         href: '/docs/capabilities/caching',
       },
@@ -511,8 +511,8 @@ function CapabilityIndex() {
             <>
               Each capability is a focused package over seams in{' '}
               <Mono>Elarion.Abstractions</Mono>. The core depends on Microsoft.Extensions
-              abstractions and nothing else — Polly, HybridCache, and OpenFeature enter your build
-              the day a handler asks for them, not before.
+              abstractions and nothing else — Polly and OpenFeature enter your build the day a handler
+              asks for them, not before.
             </>
           }
         />
