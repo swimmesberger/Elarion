@@ -27,12 +27,6 @@ public sealed class MarketSubscriptionObserver(IActorSystem actors) : IClientEve
         var quote = await actors.Get<IStockQuote>(symbol.ToUpperInvariant()).GetQuote(ct);
         if (quote is null) return;
 
-        await sink.PublishAsync(new QuoteChanged {
-            Symbol = quote.Symbol,
-            Price = quote.Price,
-            ChangePercent = quote.ChangePercent,
-            Seq = quote.Seq,
-            At = quote.At
-        }, ct);
+        await sink.PublishAsync(QuoteChanged.From(quote), ct);
     }
 }

@@ -92,13 +92,7 @@ public sealed class StockQuoteActor(
         _lastPublishTimestamp = now;
         // The ephemeral publish tier: the payload carries the value (nothing to re-query), scoped to
         // this symbol so only its watchers receive it.
-        await clientEvents.PublishAsync(new QuoteChanged {
-            Symbol = _current.Symbol,
-            Price = _current.Price,
-            ChangePercent = _current.ChangePercent,
-            Seq = _current.Seq,
-            At = _current.At
-        }, ClientEventScope.Resource(context.Key), cancellationToken);
+        await clientEvents.PublishAsync(QuoteChanged.From(_current), ClientEventScope.Resource(context.Key), cancellationToken);
     }
 
     /// <summary>The current value: the query path (<c>GET /quotes</c>) and the subscription observer's

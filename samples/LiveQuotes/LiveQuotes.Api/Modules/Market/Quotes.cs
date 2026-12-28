@@ -42,4 +42,11 @@ public sealed record QuoteChanged : IClientEvent {
     public required long Seq { get; init; }
 
     public required DateTimeOffset At { get; init; }
+
+    /// <summary>The event with a quote as its payload: what the actor publishes and what a new subscriber is greeted with.</summary>
+    public static QuoteChanged From(Quote quote) {
+        return new QuoteChanged {
+            Symbol = quote.Symbol, Price = quote.Price, ChangePercent = quote.ChangePercent, Seq = quote.Seq, At = quote.At
+        };
+    }
 }
