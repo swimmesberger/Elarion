@@ -49,7 +49,7 @@ export {
   type PreviewState,
 } from "./command.js"
 export {createForm, visibleClientError, type Form, type FormOptions, type FormSnapshot} from "./form.js"
-export {classifyError, isErrorView, isPreviewChanged, type ErrorKind, type ErrorView} from "./errors.js"
+export {classifyError, isErrorView, isPreviewChanged, unlessMissing, type ErrorKind, type ErrorView} from "./errors.js"
 export {
   formatPath,
   getPath,
@@ -65,6 +65,7 @@ export {
   type StandardResult,
   type StandardSchemaLike,
 } from "./schema.js"
+export {isId, isTraceId} from "./ids.js"
 export {createLabels, defaultLabels, errorLabelKeys, type LabelOptions, type LabelParams, type Labels} from "./labels.js"
 export {clientEventSource, decideCall, refusalText, type ClientEvents, type ClientEventSource} from "./gating.js"
 export {

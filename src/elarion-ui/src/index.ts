@@ -157,5 +157,6 @@ export {
   type ConfirmDialogRequest,
   type DecisionItem,
 } from "./bound/dialogs.js"
+export {RelatedLinks} from "./bound/related-links.js"
 export {RelativeTime, type RelativeTimeProps} from "./bound/relative-time.js"
 export {EmptyState, ErrorState, PageHeader, type ErrorStateProps, type PageHeaderProps} from "./bound/states.js"

@@ -14,7 +14,29 @@ export {
 export {useCanCall} from "./gating.js"
 export {useNow} from "./now.js"
 export {
+  RecordLink,
+  RelatedLinks,
+  shellRecordPages,
+  shellRelatedLinks,
+  useRelatedLinks,
+  type RecordLinkProps,
+  type RecordPage,
+  type RelatedFact,
+  type RelatedLink,
+  type RelatedLinksProps,
+  type RelatedRecord,
+} from "./records.js"
+export {
+  searchTarget,
+  useShellSearch,
+  type SearchGroup,
+  type ShellSearch,
+  type UseShellSearchOptions,
+} from "./shell-search.js"
+export {
   createShell,
+  navigationTree,
+  operationsSection,
   phoneTabs,
   ShellErrorBoundary,
   ShellLink,
@@ -30,9 +52,11 @@ export {
   useShell,
   type ConfirmRequest,
   type DashboardWidget,
+  type NavigationGroup,
   type NavigationItem,
   type NavigationSection,
   type QuickAction,
+  type SearchContext,
   type SearchProvider,
   type SearchResult,
   type SettingsSection,

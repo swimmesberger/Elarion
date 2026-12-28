@@ -66,6 +66,8 @@ export const defaultLabels: Readonly<Record<string, string>> = {
   "elarion.list.sort-by": "Sort by {column}",
   "elarion.list.presets": "Views",
   "elarion.list.preset-all": "All",
+  "elarion.nav.operations": "Operations",
+  "elarion.related.label": "Related",
   "elarion.pager.label": "Pagination",
   "elarion.pager.previous": "Previous page",
   "elarion.pager.next": "Next page",

@@ -2,7 +2,7 @@
 // of its configuration, its commands and its history. Each part shows to a caller who may read it.
 import {Suspense, useCallback, useRef, useState} from "react"
 import {useQuery} from "@tanstack/react-query"
-import {Alert, Fact, Facts, PageHeader, QueryState} from "@swimmesberger/elarion-ui"
+import {Alert, Fact, Facts, PageHeader, QueryState, RelatedLinks} from "@swimmesberger/elarion-ui"
 import {ShellLink, useCanCall, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {useDevicesClient} from "./generated/module-client.js"
 import type {DeviceConfiguration, DeviceDetails} from "./types.js"
@@ -62,6 +62,7 @@ export function DevicePage({deviceId}: { readonly deviceId: string }) {
         {(details) => (
           <div className="flex flex-col gap-6">
             <DeviceNotes details={details}/>
+            <RelatedLinks resource="devices" id={deviceId}/>
             <Overview details={details}/>
             {has(details.configuration) && <Configuration configuration={details.configuration}/>}
             <Status details={details}/>

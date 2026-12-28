@@ -205,7 +205,7 @@ npx elarion-client-generator --schema rpc-schema.json --out src/generated --fram
 
 Pass `--framework elarion-ui` with a module's schema to emit `module-client.ts`: `use<Module>Client()`, the module's
 client over the transport of the shell that composes it, bound for `@swimmesberger/elarion-ui-headless` (a peer the UI
-package already has). A schema that names no module is refused.
+package already has), and `create<Module>Client(transport)` for code that is no component. A schema that names no module is refused.
 
 The TanStack Start adapter exports `createStartRpcApi` — a `createRpcApi` with request-scoped header forwarding pre-wired for SSR (the
 `cookie` by default) — plus the isomorphic headers functions on their own: `forwardRequestHeaders(names)` and

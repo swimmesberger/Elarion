@@ -22,9 +22,10 @@ const OPTIONAL_BLOCKS = [
 ] as const
 
 /**
- * Emits the opt-in client hook of a module's UI package (`module-client.ts`), produced only with
+ * Emits the opt-in client of a module's UI package (`module-client.ts`), produced only with
  * `--framework elarion-ui`: the generated client over the transport of the shell the module runs in, bound for
- * Elarion's lists, commands and gates with every block the schema has. It imports `@swimmesberger/elarion-ui-headless`,
+ * Elarion's lists, commands and gates with every block the schema has, as a hook for the module's components and as a
+ * function for what is no component, such as its search provider. It imports `@swimmesberger/elarion-ui-headless`,
  * so a package that does not use it does not opt in.
  */
 export function generateModuleClientSource(options: GenerateModuleClientSourceOptions): string {
@@ -45,7 +46,7 @@ export function generateModuleClientSource(options: GenerateModuleClientSourceOp
     '// package: its entry never exports it.',
     "import { useMemo } from 'react'",
     "import { defineElarionClient, type ElarionClient } from '@swimmesberger/elarion-ui-headless'",
-    "import { useShell } from '@swimmesberger/elarion-ui-headless/react'",
+    "import { useShell, type ShellTransport } from '@swimmesberger/elarion-ui-headless/react'",
     `import { ${clientImports.join(', ')} } from '${moduleSpecifier(options.clientFileName)}'`,
     `import { ${schemaImports.join(', ')} } from '${moduleSpecifier(options.schemasFileName)}'`,
     `import type { RpcMethods } from '${moduleSpecifier(options.typesFileName)}'`,
@@ -53,20 +54,23 @@ export function generateModuleClientSource(options: GenerateModuleClientSourceOp
     `/** The client of the ${options.module} module, as Elarion's lists, commands and gates take it. */`,
     `export type ${type} = ElarionClient<RpcMethods>`,
     '',
+    "/** The module's client over a shell's transport, for what is no component, such as a search provider. */",
+    `export function create${name}Client(transport: ShellTransport): ${type} {`,
+    '  const rpc = createRpcClient({ url: transport.rpcUrl, headers: transport.headers, fetch: transport.fetch })',
+    '  return defineElarionClient<RpcMethods>({',
+    '    call: rpc.call,',
+    '    methodInfo: rpcMethodInfo,',
+    '    paramsSchemas: rpcParamsSchemas,',
+    '    invalidatedBy: queriesInvalidatedBy,',
+    ...blocks.map(([member, constant]) => `    ${member}: ${constant},`),
+    ...(hasDecisions ? ['    decisionQuestion,'] : []),
+    '  })',
+    '}',
+    '',
     "/** The module's client; the same object as long as the shell's transport is the same. */",
     `export function use${name}Client(): ${type} {`,
     '  const { transport } = useShell()',
-    '  return useMemo(() => {',
-    '    const rpc = createRpcClient({ url: transport.rpcUrl, headers: transport.headers, fetch: transport.fetch })',
-    '    return defineElarionClient<RpcMethods>({',
-    '      call: rpc.call,',
-    '      methodInfo: rpcMethodInfo,',
-    '      paramsSchemas: rpcParamsSchemas,',
-    '      invalidatedBy: queriesInvalidatedBy,',
-    ...blocks.map(([member, constant]) => `      ${member}: ${constant},`),
-    ...(hasDecisions ? ['      decisionQuestion,'] : []),
-    '    })',
-    '  }, [transport])',
+    `  return useMemo(() => create${name}Client(transport), [transport])`,
     '}',
     '',
   ].join('\n')

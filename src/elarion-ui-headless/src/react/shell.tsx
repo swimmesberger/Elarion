@@ -294,8 +294,11 @@ export interface DashboardWidget {
   readonly size?: "small" | "medium" | "large"
 }
 
-/** One hit of a search provider. */
-export interface SearchResult {
+/**
+ * One hit of a search provider. A provider that names its module writes `to` relative to that module's routes, as its
+ * links do: `{to: "~/$id", module: Modules.Jobs, params: {id}}`.
+ */
+export interface SearchResult extends ShellNavigationTarget {
   readonly id: string
   /** The text shown, already resolved (it is data, not a label key). */
   readonly title: string
@@ -304,10 +307,23 @@ export interface SearchResult {
   readonly icon?: ShellIcon
 }
 
-/** A provider of the shell's search: the shell asks every provider and groups their hits under `label`. */
+/** What a search provider gets beside the text. */
+export interface SearchContext {
+  /** Aborted when the person typed on or left. */
+  readonly signal: AbortSignal
+  /** Where the module's generated client sends its calls: `createJobsClient(context.transport)`. */
+  readonly transport: ShellTransport
+  /** Whether the person holds a permission, for a provider that asks several operations. */
+  can(permission: string): boolean
+}
+
+/**
+ * A provider of the shell's search: the shell asks every provider and groups their hits under `label`. Asked for a text
+ * that cannot be anything it knows, a provider answers nothing and does not call the server.
+ */
 export interface SearchProvider {
   readonly label: string
-  search(text: string, signal: AbortSignal): Promise<readonly SearchResult[]>
+  search(text: string, context: SearchContext): Promise<readonly SearchResult[]>
 }
 
 /** A quick action: a command palette entry or a "new …" button. Either `to` or `run`. */
@@ -321,6 +337,16 @@ export interface QuickAction {
   readonly shortcut?: string
 }
 
+/**
+ * The section every operator module's navigation item names (ADR-0317). The application contributes it where it wants
+ * it and under the name it wants: `contribute(shellNavigationSections, [{...operationsSection, order: 100}])`. Without
+ * it the items show at the top.
+ */
+export const operationsSection = {
+  id: "elarion.operations",
+  label: "elarion.nav.operations",
+} as const satisfies NavigationSection & { readonly id: string }
+
 /** The navigation's sections. */
 export const shellNavigationSections = defineExtensionPoint<NavigationSection>("elarion.shell.navigation-sections")
 /** The navigation's items. Their `to` is a path the registry resolves when a module writes it relative to its routes. */
@@ -333,6 +359,36 @@ export const shellDashboardWidgets = defineExtensionPoint<DashboardWidget>("elar
 export const shellSearchProviders = defineExtensionPoint<SearchProvider>("elarion.shell.search-providers")
 /** The quick actions. Their `to` is a path, as a navigation item's. */
 export const shellQuickActions = defineExtensionPoint<QuickAction>("elarion.shell.quick-actions", {paths: ["to"]})
+
+/** A section of the navigation with its items. */
+export interface NavigationGroup<TItem, TSection> {
+  readonly section: TSection
+  readonly items: readonly TItem[]
+}
+
+/**
+ * The navigation as a tree: the items at the top, and each section that has one with its items. An item whose section
+ * nobody contributed is at the top, so it is never lost.
+ *
+ * @example
+ * ```tsx
+ * const {top, groups} = navigationTree(useContributions(shellNavigation), useContributions(shellNavigationSections))
+ * ```
+ */
+export function navigationTree<
+  TItem extends { readonly section?: string },
+  TSection extends { readonly id: string },
+>(
+  items: readonly TItem[],
+  sections: readonly TSection[]
+): { readonly top: readonly TItem[]; readonly groups: readonly NavigationGroup<TItem, TSection>[] } {
+  return {
+    top: items.filter((item) => item.section === undefined || !sections.some((section) => section.id === item.section)),
+    groups: sections
+      .map((section) => ({section, items: items.filter((item) => item.section === section.id)}))
+      .filter((group) => group.items.length > 0),
+  }
+}
 
 /**
  * The navigation items a phone shows as tabs: the ranked ones, lowest rank first, at most `max`. The rest stay

@@ -5,7 +5,7 @@
 import {useState} from "react"
 import {useQuery} from "@tanstack/react-query"
 import {RefreshCw} from "lucide-react"
-import {Button, Fact, Facts, PageHeader, Progress, QueryState, cn} from "@swimmesberger/elarion-ui"
+import {Button, Fact, Facts, PageHeader, Progress, QueryState, RelatedLinks, cn} from "@swimmesberger/elarion-ui"
 import type {ErrorView} from "@swimmesberger/elarion-ui-headless"
 import {ShellLink, useCommand, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {useJobsClient} from "./generated/module-client.js"
@@ -53,6 +53,7 @@ function JobDetails({details}: { readonly details: Details }) {
   return (
     <div className="flex flex-col gap-6">
       <JobActions job={job}/>
+      <RelatedLinks resource="jobs" id={job.id} at={job.enqueuedAt}/>
       <Facts>
         <Fact label="jobs.detail.name">{job.name}</Fact>
         <Fact label="jobs.detail.key">{job.key ?? labels.t("jobs.none")}</Fact>

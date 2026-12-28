@@ -142,7 +142,8 @@ const client = useInvoicingClient()
 
 The hook answers the same client while the shell's transport is the same, and passes Elarion's lists, commands and
 gates everything the module's schema has: limits, sort keys, presets and the questions its operations ask. Its type is
-`InvoicingClient`, for a function that takes the client. Generate again after a schema change and nothing in the package
+`InvoicingClient`, for a function that takes the client. `createInvoicingClient(transport)` in the same file binds the client
+outside a component, for a [search provider](/docs/concepts/frontend-modules/ui-packages#search-over-all-modules). Generate again after a schema change and nothing in the package
 is left to update.
 
 The entry never exports the client. **The web application's build generates its UI packages' clients before its
@@ -457,14 +458,15 @@ const registry = createContributionRegistry(manifests, caps, { mounts: moduleMou
   both paths. An application on another router passes its own record of module names and paths.
 - **Only declared path fields are resolved.** An extension point names the fields of its payload that are paths,
   `defineExtensionPoint<NavigationItem>(id, { paths: ["to"] })`, checked against the payload's string fields. The shell
-  contract declares `to` on `shellNavigation` and `shellQuickActions`; every other field reaches the slot as written.
+  contract declares `to` on `shellNavigation`, `shellQuickActions`, `shellRecordPages` and `shellRelatedLinks`; every other field reaches
+  the slot as written.
 - **A module that is not mounted fails the registry**, with a sentence naming the contribution, the module and the fix,
   instead of a navigation item that leads nowhere. It fails whether or not the item is visible to the current caller,
   and also when the registry gets no `mounts`.
 
-`resolveModulePath(path, mount)` from the package's main entry does the same join, for a search provider that builds
-links into its module's pages at run time: search results are computed, not contributed, so the registry does not
-resolve them.
+A link computed at run time, such as a search provider's hit, is not contributed, so the registry does not resolve it. Name the
+module with the path, `{ to: "~/$entryId", module: Modules.TimeTracking, params: { entryId } }`, and the shell's navigation does.
+`resolveModulePath(path, mount)` from the package's main entry is the join itself.
 
 An application that prefers registering every discovered module without a line each can compose
 `uiModules.flatMap((module) => module.routes(rootRoute))`; those routes are typed `AnyRoute`, with the cost described

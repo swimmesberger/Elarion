@@ -108,9 +108,12 @@ per index. The timings of inserts varied fivefold between runs on a machine othe
 - `operationsSection` and `navigationTree(items, sections)`, which puts an item of an unknown section at the top (FR-030).
 - `shellRecordPages`, `RecordLink`; `shellRelatedLinks`, `RelatedLinks`. The registry's `paths` handling resolves `to`; the
   placeholders `$resource`, `$id`, `$trace`, `$from` and `$before` are filled and encoded by the components.
-- `SearchProvider.search(text, context)` with `context: {signal, transport, can}`; the bound search resolves a hit's `to`
-  against the mount of the module that contributed the provider.
-- Helpers `isId(text)` and `isTraceId(text)` for FR-029.
+- `SearchProvider.search(text, context)` with `context: {signal, transport, can}`. A hit names its module and params as a
+  `ShellLink` does, so the shell's navigation resolves its `to` against the mount; the registry stays unaware of hits, which
+  it never sees. `useShellSearch(text)` asks every provider, debounced and abortable, and one that fails hides no other.
+- Helpers `isId(text)`, `isTraceId(text)` and `unlessMissing(call)` for FR-029, and `create<Name>Client(transport)` beside the
+  generated hook, because a provider is no component.
+- `createRouterNavigation` hands a query to the router as text values, so an id of digits stays the text it is.
 
 ### `src/Elarion.Auditing.PostgreSql/web`
 

@@ -19,6 +19,13 @@ minor releases may include breaking changes.
   contract. A host with an `IAuditTrail` of its own registers a reader of its own, or does not name the module. `AuditOutcome` and
   `AuditChangeKind` are written by their names in JSON; a contract of your own that holds one had its number. See
   [Reading the audit trail](https://elarion.wimmesberger.dev/docs/capabilities/reading-the-audit-trail).
+- **Pages of modules lead to each other** (`@swimmesberger/elarion-ui-headless`, `@swimmesberger/elarion-ui`,
+  `@swimmesberger/elarion-client-generator`, spec 0164, ADR-0317). A module says with `shellRecordPages` which page shows a record of its
+  resource, and `RecordLink` renders the link on any other module's page; `shellRelatedLinks` and `RelatedLinks` do the same for what else
+  exists about a record or a trace. `useShellSearch(text)` asks the search providers of all modules, and the Jobs, Devices and
+  DeviceUpdates packages find their records by exact ids. `operationsSection` is the navigation section of the operator modules and
+  `navigationTree` groups the items by section. The generator writes `create<Module>Client(transport)` beside the hook. See
+  [Links from record to record](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages#links-from-record-to-record).
 - **Client commands** (new package `Elarion.ClientCommands`, spec 0144, ADR-0293). Tell one client, such as a kiosk or an edge agent, to
   do something once, also when it is away now. `[ClientCommand("kiosk.update", Expires = "12h")]` on a record declares it, and
   `IClientCommands.SendAsync(principalId, command)` stores it in the caller's transaction. The client gets its commands one at a time in the
@@ -2035,6 +2042,11 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A search provider gets a context** (`@swimmesberger/elarion-ui-headless`, spec 0164, ADR-0317) **[BREAKING]**. `SearchProvider.search` takes
+  `(text, { signal, transport, can })` instead of `(text, signal)`, and a hit may name its module and params, so its path is relative to where
+  the application mounted the module. Write `search: (text, { signal }) => …` where you used the signal. The navigation items of the Jobs,
+  Devices and DeviceUpdates packages name the section `elarion.operations`: a shell that groups its items by section contributes
+  `operationsSection` or uses `navigationTree`, which shows an item of an unknown section at the top.
 - **A record of the audit trail names its tenant** (`Elarion.Abstractions`, `Elarion`, `Elarion.Auditing.PostgreSql`, spec 0164,
   ADR-0318). `AuditRecord.TenantId` is the tenant in force when the record was made, and `null` in no tenant and in the system
   scope; records from before keep none. The migration stream `Elarion.Auditing` adds the column `tenant_id` and two indexes, by

@@ -13,6 +13,7 @@ import type {
 const RegistryContext = createContext<ContributionRegistry | null>(null)
 
 const NO_OP = () => {}
+const NONE: ReadonlyArray<never> = []
 
 function isStore(
   source: ContributionRegistry | ContributionRegistryStore
@@ -58,6 +59,16 @@ export function useContributions<TItem, TContext>(
   const registry = useContext(RegistryContext)
   if (registry === null) throw new Error("useContributions requires a <ContributionProvider> above it.")
   return registry.get(point)
+}
+
+/**
+ * The contributions of a point, or none outside a `<ContributionProvider>`: for a component that shows what modules
+ * contribute and works without them.
+ */
+export function useOptionalContributions<TItem, TContext>(
+  point: ExtensionPoint<TItem, TContext>
+): ReadonlyArray<Contribution<TItem>> {
+  return useContext(RegistryContext)?.get(point) ?? NONE
 }
 
 /**

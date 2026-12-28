@@ -18,7 +18,9 @@ its own design system can render it too.
   `ShellProvider`, `useShell()`, `createShell`, the navigation, capabilities, notifications, confirmation,
   labels, transport and error boundary a module may use, and the shell-owned extension points
   (`shellNavigation`, `shellSettingsSections`, `shellDashboardWidgets`, `shellSearchProviders`,
-  `shellQuickActions`) with their payload types.
+  `shellQuickActions`, `shellRecordPages`, `shellRelatedLinks`) with their payload types. `RecordLink` and `RelatedLinks` lead
+  from a record to other modules' pages, `useShellSearch` asks every search provider, and `navigationTree` groups the
+  navigation by its sections, `operationsSection` for the operator modules among them.
 - **TanStack Router** (`/tanstack-router`): `createRouterNavigation(router)`, the shell's navigation over a
   TanStack router.
 

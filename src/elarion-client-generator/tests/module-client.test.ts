@@ -17,9 +17,10 @@ describe('--framework elarion-ui', () => {
     const source = generated.frameworkAdapterSource as string
     expect(source).toContain('// Source: notes.json\n// Module: Notes\n')
     expect(source).toContain('export function useNotesClient(): NotesClient {')
+    expect(source).toContain('export function createNotesClient(transport: ShellTransport): NotesClient {')
     for (const block of ['limits: rpcLimits,', 'sortKeys: rpcSortKeys,', 'maxSortLevels: rpcMaxSortLevels,',
       'presets: rpcPresets,', 'decisionQuestion,']) {
-      expect(source).toContain(`      ${block}`)
+      expect(source).toContain(`    ${block}`)
     }
     expect(typeCheck({...packageStubs(), ...files(generated)})).toEqual([])
   })
@@ -75,8 +76,9 @@ describe('--framework elarion-ui', () => {
         ? ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022}}).outputText
         : source, 'utf-8')
     }
-    const {useNotesClient} = await import(pathToFileURL(join(dir, 'module-client.js')).href) as
-      {useNotesClient(): {call(method: string, params: unknown): Promise<unknown>}}
+    interface Client { call(method: string, params: unknown): Promise<unknown> }
+    const {useNotesClient, createNotesClient} = await import(pathToFileURL(join(dir, 'module-client.js')).href) as
+      {useNotesClient(): Client; createNotesClient(transport: unknown): Client}
     const shell = await import(pathToFileURL(join(dir, 'node_modules/@swimmesberger/elarion-ui-headless/react.js')).href) as
       {setTransport(transport: unknown): void}
     const urls: string[] = []
@@ -96,6 +98,10 @@ describe('--framework elarion-ui', () => {
     expect(useNotesClient()).not.toBe(first)
     expect(urls).toHaveLength(1)
     expect(urls[0]).toMatch(/^https:\/\/one\.test\/rpc/)
+
+    // Without a component: a search provider gets the transport as a value.
+    await createNotesClient(transport('https://three.test/rpc')).call('notes.list', {})
+    expect(urls[1]).toMatch(/^https:\/\/three\.test\/rpc/)
   })
 })
 
@@ -143,9 +149,10 @@ function packageStubs(): Record<string, string> {
     ].join('\n'),
     [`${headless}/index.js`]: 'export const defineElarionClient = (binding) => ({...binding})\n',
     [`${headless}/react.d.ts`]: [
-      'export declare function useShell(): { transport: {',
+      'export interface ShellTransport {',
       '  rpcUrl: string; headers?: HeadersInit; fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>',
-      '} }',
+      '}',
+      'export declare function useShell(): { transport: ShellTransport }',
       '',
     ].join('\n'),
     [`${headless}/react.js`]: 'let transport\nexport const setTransport = (next) => { transport = next }\nexport const useShell = () => ({transport})\n',

@@ -141,7 +141,9 @@ every application's shell. The application's shell renders them as it likes.
 | `shellNavigationSections` | `label` |
 | `shellSettingsSections` | `label`, `description`, `icon`, `component` |
 | `shellDashboardWidgets` | `label`, `size` (`small`, `medium`, `large`), `component` |
-| `shellSearchProviders` | `label`, `search(text, signal)` returning hits with `id`, `title`, `description`, `to`, `icon` |
+| `shellSearchProviders` | `label`, `search(text, context)` returning hits with `id`, `title`, `description`, `to`, `module`, `params`, `icon` |
+| `shellRecordPages` | `resource`, `to` with `$id` |
+| `shellRelatedLinks` | `label`, `icon`, `to` with placeholders, `needs` |
 | `shellQuickActions` | `label`, `icon`, `to` or `run`, `shortcut` |
 
 ```ts title="Modules/Invoicing/web/src/index.ts"
@@ -156,6 +158,99 @@ contribute(shellNavigation, [{
 `phoneTabs(items, max)` picks a phone's tabs from the visible items by rank. An icon is any component that takes
 `className` and `aria-hidden`. Points that a module declares for its own places keep payloads their owner defines
 (see [Frontend modules](/docs/concepts/frontend-modules)).
+
+### The section of the operator modules
+
+The navigation items of the [operator modules](/docs/concepts/modules#opt-in-modules) name one section, `operationsSection`. Contribute it
+from your shell, where you want it and under the name you want:
+
+```ts
+import { operationsSection, shellNavigationSections } from "@swimmesberger/elarion-ui-headless/react"
+
+contribute(shellNavigationSections, [{ ...operationsSection, order: 100 }]) // the label "Operations"
+```
+
+`navigationTree(items, sections)` gives the items at the top and each section with its items. An item whose section nobody
+contributed is at the top, and a section without a visible item is left out:
+
+```tsx
+const { top, groups } = navigationTree(useContributions(shellNavigation), useContributions(shellNavigationSections))
+```
+
+### Links from record to record
+
+A page often holds the id of a record that belongs to another module: an audit entry has the id of an invoice, a rollout the ids of
+devices. Two extension points lead from one to the other, and no module spells another's path.
+
+**A record page** shows one record of a resource. The module that owns the resource says which page it is, and `RecordLink`
+renders a link where such a page exists that the person may open, and the text otherwise:
+
+```tsx
+contribute(shellRecordPages, [
+  { id: "invoicing.invoice", resource: "invoices", to: "~/$id", when: { permission: Permissions.invoices.get } },
+])
+
+<RecordLink resource={entry.resource} id={entry.resourceId}>{entry.resourceId}</RecordLink>
+```
+
+The resource is the one the operations name, the part of `invoices.get` before the last dot, which is also what an
+[audit entry](/docs/concepts/auditing) holds.
+
+**A related link** leads to what a module has about any record or trace, such as its audit entries. Place `RelatedLinks` on a detail page
+with what the page knows, and it shows each link of which every need is met:
+
+```tsx
+import { RelatedLinks } from "@swimmesberger/elarion-ui"
+
+<RelatedLinks resource="invoices" id={invoice.id} />
+```
+
+It takes `resource` and `id`, `traceId`, and `at`, a time. A module contributes a link with the placeholders `$resource`, `$id`, `$trace`,
+`$from` and `$before` in its address; the last two are an hour before `at` and a day after it:
+
+```ts
+contribute(shellRelatedLinks, [{
+  id: "shipping.of-record", label: "shipping.related", to: "~/?resource=$resource&id=$id", needs: ["resource", "id"],
+  when: { permission: Permissions.shipments.list },
+}])
+```
+
+The values reach the page as text: `createRouterNavigation` keeps an id of digits a string in the address. In the route's
+`validateSearch`, read a value a person typed into the address with `String(value)`, because TanStack Router parses `?id=42` as a number.
+Both components render without links in an application without contributions.
+
+### Search over all modules
+
+`useShellSearch(text)` asks every module's search provider once typing pauses, and answers their hits in groups. A newer text aborts the
+calls of the one before, and a provider that fails has an `error` in its group while the others' hits show:
+
+```tsx
+const { groups, isSearching } = useShellSearch(text)
+
+groups.map((group) => (
+  <section key={group.id} aria-label={labels.t(group.label)}>
+    {group.hits.map((hit) => <ShellLink key={hit.id} {...searchTarget(hit)}>{hit.title}</ShellLink>)}
+  </section>
+))
+```
+
+A provider is a function of the text and a `context` with the `signal`, the shell's `transport` for the module's client, and
+`can(permission)`. Its hits name the module and a path relative to its routes, as `ShellLink` does:
+
+```ts title="Modules/Invoicing/web/src/search.ts"
+import { isId, unlessMissing } from "@swimmesberger/elarion-ui-headless"
+import type { SearchContext, SearchResult } from "@swimmesberger/elarion-ui-headless/react"
+import { createInvoicingClient } from "./generated/module-client.js"
+
+export async function searchInvoices(text: string, { signal, transport }: SearchContext): Promise<readonly SearchResult[]> {
+  if (!isId(text)) return []
+  const found = await unlessMissing(createInvoicingClient(transport).call("invoices.get", { id: text }, { signal }))
+  return found === undefined ? [] : [{ id: text, title: found.number, to: "~/$id", module: Modules.Invoicing, params: { id: text } }]
+}
+```
+
+A provider answers nothing for a text that cannot be one of its records, without a call: `isId` tells a UUID and `isTraceId` a trace id.
+`unlessMissing` turns the server's "not found" into `undefined`. The operator modules find their records by exact ids and keys.
 
 ## Lists
 
