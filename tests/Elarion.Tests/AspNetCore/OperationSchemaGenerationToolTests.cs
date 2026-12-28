@@ -529,6 +529,28 @@ public sealed class OperationSchemaGenerationToolTests {
         }
     }
 
+    // A build of a solution starts in the solution's folder: the relative paths are the project's all the same, or the documents
+    // land beside the solution and the released contracts are not found, which looks like an application that has none.
+    [Fact]
+    public async Task Spec0161_BuildTarget_TakesRelativePathsFromTheProject_WhereverTheBuildWasStarted() {
+        var root = FindRepositoryRoot();
+        var package = await PackSchemaGenerationPackageAsync(root);
+        var solutionDirectory = Directory.CreateTempSubdirectory("elarion-schema-solution-").FullName;
+        var projectDirectory = Path.Combine(solutionDirectory, "app");
+        Directory.Move(await CreateFixtureApplicationAsync(root, package,
+            properties: "<ElarionSchemaOutputPath>exported/rpc-schema.json</ElarionSchemaOutputPath>"), projectDirectory);
+        var released = Directory.CreateDirectory(Path.Combine(projectDirectory, "contracts"));
+        await File.WriteAllTextAsync(Path.Combine(released.FullName, "rpc-schema.json"), """{ "methods": { "gone.ping": {} } }""",
+            TestContext.Current.CancellationToken);
+
+        var result = await RunDotnetAsync(solutionDirectory, "build", "app", "--configuration", TestConfiguration, "--nologo");
+
+        result.ExitCode.Should().Be(0, result.ToString());
+        File.Exists(Path.Combine(projectDirectory, "exported", "rpc-schema.json")).Should().BeTrue();
+        result.StandardOutput.Should().Contain("warning ELCON001: Operation 'gone.ping': It is gone.");
+        Directory.EnumerateFileSystemEntries(solutionDirectory).Should().Equal(projectDirectory);
+    }
+
     // Spec 0161 FR-005: of the OpenAPI documents only those of an HTTP API are contracts.
     [Fact]
     public async Task Spec0161_Tool_ListsWhatIsStoredAndTheDocumentsOfHttpApisAsContracts() {
