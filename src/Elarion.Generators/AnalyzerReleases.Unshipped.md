@@ -265,3 +265,7 @@ ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a
  ELWHK002   | Elarion.Abstractions.Webhooks      | Error    | Two webhook events share a name
  ELWHK003   | Elarion.Abstractions.Webhooks      | Warning  | Webhook event is not in any module
  ELWHK004   | Elarion.Abstractions.Webhooks      | Error    | A webhook event is a type of its own
+ ELWHK010   | Elarion.Abstractions.Webhooks      | Error    | The name of a webhook receiver cannot be used
+ ELWHK011   | Elarion.Abstractions.Webhooks      | Error    | Webhook receiver cannot be used
+ ELWHK012   | Elarion.Abstractions.Webhooks      | Error    | The scheme of a webhook receiver cannot be used
+ ELWHK013   | Elarion.Abstractions.Webhooks      | Warning  | Webhook receiver takes nothing

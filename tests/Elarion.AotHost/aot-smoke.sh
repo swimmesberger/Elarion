@@ -2,7 +2,7 @@
 # Runs the published Elarion.AotHost binary against a PostgreSQL and calls it as its clients do: people behind a proxy that
 # forwards a JWT, scripts and machines with API tokens, a device with its own, uploads and downloads of blobs, messages of a
 # queue, also for a consumer outside the application, commands for a client, entries of a journal, accounts with a
-# password, a mail to a relay the script plays, and a webhook to a server it plays. It proves that the packages the
+# password, a mail to a relay the script plays, a webhook to a server it plays, and one from a shop. It proves that the packages the
 # host combines work without a JIT compiler and without reflection:
 #
 #   dotnet publish tests/Elarion.AotHost -c Release -r linux-x64 -o artifacts/aot-host
@@ -106,6 +106,10 @@ server.serve_forever()' "$webhook_port" "$work/taken-webhook" "$work/server.pem"
 pids+=($!)
 export Elarion__Webhooks__AllowedNetworks="127.0.0.0/8, ::1/128" Elarion__Webhooks__AllowedPorts="$webhook_port"
 if [[ $(uname) == Linux ]]; then export SSL_CERT_FILE="$work/authority.pem"; fi
+
+# The secret a shop signs its webhooks with.
+shop_secret="whsec_$(openssl rand -base64 32)"
+export Elarion__WebhookReceivers__shop__Secrets="$shop_secret"
 
 jwt() { # jwt SUBJECT AUDIENCE SECONDS-UNTIL-EXPIRY [KEY]
   local now header payload signed
@@ -573,6 +577,31 @@ else
   equal "the test of the endpoint" '[false,null,"Certificate"]' "$(jq -c '[.wasTaken, .status, .problem]' "$work/body")"
 fi
 call 204 POST /rpc/webhooks.endpoints.delete "${person[@]}" "${as_json[@]}" --data "{\"id\":\"$endpoint\"}"
+
+# A webhook of a shop, signed as Standard Webhooks says: one of somebody else is refused without a word, and one that comes twice sends one
+# mail, whose text is the body as it was sent.
+order='{ "type": "order.placed",  "data": { "customer": "Grüße ✓" } }'
+sign() { # sign ID BODY
+  python3 - "$shop_secret" "$1" "$2" <<'PYTHON'
+import base64, hashlib, hmac, sys, time
+secret, id, body = sys.argv[1:]
+now = str(int(time.time()))
+signature = hmac.new(base64.b64decode(secret.removeprefix("whsec_")), f"{id}.{now}.{body}".encode(), hashlib.sha256).digest()
+print(f"webhook-id: {id}\nwebhook-timestamp: {now}\nwebhook-signature: v1,{base64.b64encode(signature).decode()}")
+PYTHON
+}
+sign order-1 "$order" >"$work/signed"
+call 401 POST /webhooks/shop "${as_json[@]}" -H @"$work/signed" --data-binary "$order "
+[[ ! -s $work/body ]] || fail "the refusal of a webhook says something: $(cat "$work/body")"
+call 404 POST /webhooks/other "${as_json[@]}" -H @"$work/signed" --data-binary "$order"
+for _ in 1 2; do call 200 POST /webhooks/shop "${as_json[@]}" -H @"$work/signed" --data-binary "$order"; done
+for _ in $(seq 1 150); do
+  [[ $(jq -r .mail.to "$work/taken-mail") == office@example.com ]] && break
+  sleep 0.2
+done
+equal "the mail about the order" "$(jq -cn --arg order "$order" '["order.placed", $order]')" "$(jq -c '[.mail.subject, .mail.text]' "$work/taken-mail")"
+call 200 POST /rpc/mail.list "${person[@]}" "${as_json[@]}" --data '{"filter":{"recipient":"office@example.com"}}'
+equal "the mails about the order" 1 "$(json '.items | length')"
 
 # A generic contract type: the generated metadata sets the init-only members of a page and writes them again.
 page='{"items":[{"id":"0199a1c4-0000-7000-8000-000000000001","name":"North"}],"page":2,"size":1,"total":3,"hasNext":true,"hasPrevious":true}'

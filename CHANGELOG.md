@@ -32,7 +32,14 @@ minor releases may include breaking changes.
   `ElarionPermissionSets.Webhooks.Read` or `.Operate`; an endpoint gets only events whose own requirements the caller meets.
   `ElarionTestFixture.Webhooks` lists the published events of a test host. A host composed with `AddElarion` on PostgreSQL has it by referencing
   the package and `Elarion.DataProtection`; SQLite is refused at the start. The migration creates `elarion_webhook_endpoints`,
-  `elarion_webhook_events` and `elarion_webhook_deliveries`. See [Webhooks](https://elarion.wimmesberger.dev/docs/capabilities/webhooks).
+  `elarion_webhook_events` and `elarion_webhook_deliveries`. See [Sending webhooks](https://elarion.wimmesberger.dev/docs/capabilities/webhooks).
+- **Incoming webhooks** (new package `Elarion.WebhookReceivers.AspNetCore`, spec 0160, ADR-0313). `[WebhookReceiver("payments")]` on a record
+  that derives from `ReceivedWebhook` takes the webhooks of one sender at `POST /webhooks/payments`, and the `IHandler<T>` of the record works on
+  them from the queue `webhooks.payments`. The package checks the signature over the raw body, stores each webhook once and answers before the
+  handler runs. It knows Standard Webhooks; an `IWebhookScheme` checks another format, and an `IWebhookSources` knows several accounts or tenants.
+  A host composed with `AddElarion` on PostgreSQL has it by referencing the package and setting `Elarion:WebhookReceivers:{name}:Secrets`; it does
+  not start without a secret, without a handler or on SQLite. `SendWebhookAsync<T>` of `Elarion.Testing.AspNetCore` sends a signed one in a test.
+  See [Receiving webhooks](https://elarion.wimmesberger.dev/docs/capabilities/receiving-webhooks).
 - **Hold one key of a queue** (`Elarion.Queues`, ADR-0314). `IQueueControl.HoldKeyAsync(queue, key, until, reason)` lets the messages of one
   key wait until a time, because the system that key stands for is away, while all others go on. The messages that wait use up no attempt.
   `ResumeKeyAsync` ends the hold, `FindHeldKeysAsync` answers which keys are held, and `QueueInfo.HeldKeys` counts them. The migration adds

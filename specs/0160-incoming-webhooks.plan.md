@@ -20,11 +20,13 @@ The plan for [spec 0160](0160-incoming-webhooks.md). The decisions and the rejec
 - `ReceivedWebhook`, an abstract record: `Id`, `Type`, `SentAt`, `ReceivedAt`, `Account`, `Body`. Its members have defaults and no
   `required`, so that a receiver is one line.
 - `WebhookReceiverAttribute(name)` with `Scheme` and `Aliases`.
-- `IWebhookScheme.Verify(WebhookRequest, secrets, now)` answers a `VerifiedWebhook(Id, Type, SentAt)` or `null`. `SentAt` is null when the
-  sender signs no time; the endpoint compares every other one with the clock itself, so a scheme cannot forget it.
-  `CanBeValid(headers, now)` has the default answer yes; a scheme that finds its headers missing or their time too old says no, before the
-  body is read. `WebhookRequest` has the method, the headers and `ReadOnlyMemory<byte>`. `WebhookSignature.Matches(key, content, expected)`
-  is the comparison in constant time, for schemes of an application.
+- `IWebhookScheme.Verify(WebhookRequest, secrets)` answers a `VerifiedWebhook(Id, Type, SentAt)` or `null`. `SentAt` is null when the sender
+  signs no time; the endpoint compares every other one with the clock itself, so a scheme cannot forget it. `CheckHeaders(WebhookRequest)`
+  answers nothing by default; a scheme that finds its headers missing or their time too old answers the reason, a `WebhookRefusal`, before
+  the body is read, and the log has it. `WebhookRequest` has the method, one header by its name (nothing when it is missing or was sent
+  twice), `ReceivedAt`, which is now, and `Body` as `ReadOnlyMemory<byte>`. `WebhookSignature.MatchesHex` and `MatchesBase64` are the
+  comparison in constant time, for schemes of an application. A scheme is a class with a constructor without parameters: it gets everything
+  with the call, so there is nothing to inject.
 - `IWebhookSources`, `WebhookSource(Secrets)` with an optional `TenantId`.
 - `ElarionCapability.WebhookReceivers`, with the next free number, for a module that declares a receiver.
 
@@ -39,7 +41,7 @@ Its members are the framework's and hold the sender's text as it came.
 
 | Diagnostic | When |
 | --- | --- |
-| `ELWHK010` (error) | The name is no path segment of lower-case letters, digits and `-`, or is used twice |
+| `ELWHK010` (error) | The name is no path segment of lower-case letters, digits and `-`, or is used twice, or is taken: `deliver`, whose queue is that of the outgoing webhooks, and the options `path` and `maxbodybytes` beside the receivers in the configuration |
 | `ELWHK011` (error) | The type does not derive from `ReceivedWebhook`, has `[Queue]` too, or adds a required member |
 | `ELWHK012` (error) | `Scheme` is no concrete class with `IWebhookScheme` |
 | `ELWHK013` (warning) | The receiver is outside every module, or no handler takes it |
@@ -49,14 +51,18 @@ Its members are the framework's and hold the sender's text as it came.
 References `Elarion.AspNetCore`, `Elarion.Queues`, `Elarion.Idempotency.PostgreSql`, which becomes a part of `Elarion.Sql.PostgreSql` when
 ADR-0305 is built. No table, no migration, no module.
 
-The package registers an `IElarionEndpointContributor`, as the MCP and OpenAPI packages do, so `app.MapElarion()` maps the two routes, and
-its own start check covers a host that forgot it. The prefix is `Elarion:WebhookReceivers:Path`, `/webhooks` unless set. The endpoint is a
-`RequestDelegate` (ADR-0071), marked as anonymous and left out of the check for cross-origin requests, which a server does not send. A call:
+The package registers an `IElarionEndpointContributor`, as the MCP and OpenAPI packages do, so `app.MapElarion()` maps the routes, and the
+start check of `Elarion.AspNetCore` covers a host that forgot it. The prefix is `Elarion:WebhookReceivers:Path`, `/webhooks` unless set.
+Each name and each alias has two routes of its own, with an account and without, so an unknown receiver is no route, and a sender's URL
+works after a rename. The endpoint is a `RequestDelegate` (ADR-0071), marked as anonymous and left out of the check for cross-origin
+requests, which a server does not send. A call:
 
-1. Receiver from the catalog, else `404`. The names of receivers are in the sender's settings and no secret.
-2. `CanBeValid` with the headers, else `401`. Sources by receiver and account, on a scope without a tenant, else `401`: whether an account
-   exists is nobody's business.
-3. `Content-Length` over the limit: `413`. Read the body into a rented buffer up to the limit.
+1. `CheckHeaders`, else `401`. `Content-Length` over the limit: `413`.
+2. Sources by receiver and account, on a scope without a tenant. Whether an account exists is nobody's business: one that does not goes on
+   with a secret of nobody, so its call is read, checked and refused like one with a wrong signature. Empty secrets are dropped, for anybody
+   can sign with one.
+3. Read the body into a rented buffer up to the limit. The server's own limit is set to twice that, for it counts the frames of a chunked
+   body too.
 4. The scheme, then the time. A refusal: `401`, a log entry with the reason, a metric.
 5. A scope, in the tenant of the source if it names one, a unit of work, `IIdempotencyStore.TryBeginAsync` with the operation
    `webhooks.receive`, the scope `Global`, the owner `{receiver}/{account}`, the webhook's id, and the behaviour that waits for a concurrent
@@ -70,10 +76,15 @@ The fingerprint is a constant: a sender that repeats an id with another body rep
 The store takes 128 characters for an owner and 256 for a key. A longer owner or id is stored as its SHA-256 digest; an account in the route
 is one segment of at most 256 characters.
 
+A scheme that throws is a refusal. The log gets the type and the place of the exception and not its text, which may repeat a part of the
+signature.
+
 `StandardWebhooksScheme` reads the three headers of one prefix. The signature is `src/Shared/WebhookSignatures/`, compiled into this package
 and into `Elarion.Webhooks`.
 
-Start checks (`CheckAtStart`): receivers without a secret when the sources are the default, SQLite.
+Start checks: a receiver without a handler; with the default sources, one without a secret, one without a scheme whose secret is none of
+Standard Webhooks, and any receiver under a store per tenant, since the configuration names no tenant. SQLite is refused by the composition,
+which finds no `IWebhookReceivers`.
 
 ## Mail as the first user
 
@@ -100,15 +111,18 @@ may read receipts.
   answers no time, because its signature covers neither the header with the id nor a time.
 - **The Native AOT host** receives one delivery.
 
-Test support: `ElarionWebTestFixture.Webhooks.SendAsync<PaymentWebhook>(type, body)` signs with the receiver's configured secret and posts
-to the mapped route.
+- **The time of an answer** (SC-002) is a measurement and no check of every run: `-explicit only -method "*SC002*"`. On a busy laptop the
+  median was 6 ms.
+
+Test support: `SendWebhookAsync<PaymentWebhook>(body)` on `ElarionWebTestFixture`, whose `Webhooks` are those the application sent, and on
+`HttpClient` for other hosts. It signs with the first secret the sources answer and posts to the mapped route.
 
 ## Published pages and other files
 
-- `docs/capabilities/webhooks.mdx` with [plan 0159](0159-outgoing-webhooks.plan.md). Its half on receiving says in plain words: the handler
-  works under a key of the business, such as the payment's id, since an id is forgotten after 30 days; a dead message is sent again in the
-  application, because the sender's button is answered as a repetition; and, for GitHub, that a recorded delivery is stopped by the memory
-  of a year alone and that two deliveries with the very same bytes count as one.
+- New: `docs/capabilities/receiving-webhooks.mdx`. It says in plain words: the handler works under a key of the business, such as the
+  payment's id, since an id is forgotten after 30 days; a dead message is sent again in the application, because the sender's button is
+  answered as a repetition; and, for GitHub, that a recorded delivery is stopped by the memory of a year alone and that two deliveries with
+  the very same bytes count as one.
 - Changed: `jobs.mdx` and `concepts/idempotency.mdx` and `concepts/actors/index.mdx`, whose examples of a webhook link here;
   `concepts/authorization.mdx` (the route that checks its caller itself), `embedded-web-ui.mdx`, `testing.mdx`, `reference/packages.mdx`,
   `reference/configuration.mdx`, `reference/diagnostics.mdx`, `reference/attributes.mdx`, `CHANGELOG.md`, the skill `elarion`.

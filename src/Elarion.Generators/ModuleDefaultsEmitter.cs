@@ -49,6 +49,7 @@ internal static class ModuleDefaultsEmitter {
     public const string AddOutsideConsumersMethod = "AddOutsideConsumers";
     public const string AddClientCommandsMethod = "AddClientCommands";
     public const string AddWebhookEventsMethod = "AddWebhookEvents";
+    public const string AddWebhookReceiversMethod = "AddWebhookReceivers";
 
     public const string ServiceCollectionFqn =
         "global::Microsoft.Extensions.DependencyInjection.IServiceCollection";
@@ -83,7 +84,8 @@ internal static class ModuleDefaultsEmitter {
         AddClientCallsMethod,
         AddOutsideConsumersMethod,
         AddClientCommandsMethod,
-        AddWebhookEventsMethod
+        AddWebhookEventsMethod,
+        AddWebhookReceiversMethod
     ];
 
     public static string SiblingClassName(string moduleTypeName) {

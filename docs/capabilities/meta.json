@@ -30,6 +30,7 @@
     "device-updates",
     "mail",
     "webhooks",
+    "receiving-webhooks",
     "web-push",
     "embedded-web-ui",
     "pwa",

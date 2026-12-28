@@ -673,7 +673,7 @@ _Avoid_: webhook call, notification, attempt (which is one request of it)
 
 **Webhook receiver**:
 The type by which a module takes the webhooks of one sender outside the application. Each is checked by its signature, stored
-once and handled from a queue (ADR-0313, not built yet).
+once and handled from a queue (ADR-0313).
 _Avoid_: webhook handler (the handler is what works on it), incoming endpoint, listener
 
 ### Mail

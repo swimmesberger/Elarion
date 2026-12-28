@@ -118,7 +118,7 @@ The mails wait in the queues `mail.send` and `mail.follow`, whose worker is [con
 
 ## Webhooks
 
-Read by the outgoing webhooks (`Elarion.Webhooks`), which `builder.AddElarion(…)` registers for a host that names PostgreSQL. They are read when
+Read by the webhooks the application sends (`Elarion.Webhooks`), which `builder.AddElarion(…)` registers for a host that names PostgreSQL. They are read when
 the host starts.
 
 | Key | Default | Meaning |
@@ -132,7 +132,20 @@ the host starts.
 | `Elarion:Webhooks:Proxy` | none | The proxy that makes the calls, `http://proxy.example:3128`. It then decides which addresses are called. |
 
 The events wait in the queue `webhooks.deliver`, whose worker is [configured above](#queues). See
-[Webhooks](/docs/capabilities/webhooks).
+[Sending webhooks](/docs/capabilities/webhooks).
+
+## Webhook receivers
+
+Read by the incoming webhooks (`Elarion.WebhookReceivers.AspNetCore`), which `builder.AddElarion(…)` registers for a host that names PostgreSQL.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Elarion:WebhookReceivers:{name}:Secrets` | none | The secrets of the receiver `{name}`, a list or one text; two while one is replaced. Read at each call. A host without one for a receiver does not start, unless it registers an `IWebhookSources`. A secret. |
+| `Elarion:WebhookReceivers:Path` | `/webhooks` | What the URLs of the receivers start with. |
+| `Elarion:WebhookReceivers:MaxBodyBytes` | `1048576` | How many bytes the body of a webhook may have. |
+
+The webhooks wait in the queues `webhooks.{name}`, whose worker is [configured above](#queues). See
+[Receiving webhooks](/docs/capabilities/receiving-webhooks).
 
 ## Durable jobs
 

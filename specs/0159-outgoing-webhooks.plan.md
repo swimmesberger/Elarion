@@ -184,7 +184,8 @@ of the caller, so one that is rolled back is not listed.
 
 ## Published pages and other files
 
-- New: `docs/capabilities/webhooks.mdx`, "Send webhooks" and "Receive webhooks" on one page with spec 0160, with its entry in `meta.json`.
+- New: `docs/capabilities/webhooks.mdx`, "Sending webhooks", with its entry in `meta.json`. Receiving has a page of its own, for a reader
+  wants one of the two.
 - Changed: `events/index.mdx` and `events/client-events.mdx` (a row in the table of who must see the fact), `protected-columns.mdx`,
   `web-push.mdx` (why its list of hosts stays), `tenant-stores.mdx`, `concepts/cross-module-communication.mdx`,
   `concepts/authorization.mdx`, `reference/packages.mdx`, `reference/configuration.mdx`, `reference/diagnostics.mdx`,

@@ -1,12 +1,12 @@
 ---
-title: Webhooks
+title: Sending webhooks
 description: "Tell the servers of other companies what happened in your application: declared events, endpoints that users enter, signed requests, retries for three days, and no way into your own network."
 icon: Webhook
 ---
 
 A customer wants their own system to hear when an invoice was paid. With `Elarion.Webhooks` a module declares that event for the
 outside and publishes it. Users enter the URL of their server and choose the events. The package sends each one, signed, and tries
-again until the server took it.
+again until the server took it. To take the webhooks of others, see [Receiving webhooks](/docs/capabilities/receiving-webhooks).
 
 ```csharp
 // The contract with the outside: only what a customer may know.

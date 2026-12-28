@@ -403,6 +403,7 @@ public static class ElarionHostRequirements {
             ElarionCapability.ClientCommands => "client commands",
             ElarionCapability.Mail => "types that send mails",
             ElarionCapability.Webhooks => "types that send webhooks",
+            ElarionCapability.WebhookReceivers => "receivers of webhooks",
             _ => $"handlers that use {capability}"
         };
     }

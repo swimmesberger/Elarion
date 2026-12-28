@@ -105,7 +105,14 @@ public enum ElarionCapability {
     /// A type of a module injects <c>IWebhookPublisher</c> to send events to the servers of customers (spec 0159):
     /// <c>Elarion.Webhooks</c>, which registers it on PostgreSQL. The use names the type in <see cref="ElarionCapabilityUse.Handler"/>.
     /// </summary>
-    Webhooks = 27
+    Webhooks = 27,
+
+    /// <summary>
+    /// A record is a receiver of webhooks (<c>[WebhookReceiver]</c>, spec 0160): <c>IWebhookReceivers</c>, which
+    /// <c>Elarion.WebhookReceivers.AspNetCore</c> registers on PostgreSQL. The use names the record in
+    /// <see cref="ElarionCapabilityUse.Handler"/>.
+    /// </summary>
+    WebhookReceivers = 28
 }
 
 /// <summary>

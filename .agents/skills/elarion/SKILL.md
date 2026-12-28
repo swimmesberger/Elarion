@@ -215,7 +215,7 @@ migration scripts (`ELMOD029`).
 
 ## Custom endpoints — the escape hatch
 
-For routes `[HttpEndpoint]` can't express (streaming, SSE, file download, third-party webhooks),
+For routes `[HttpEndpoint]` can't express (streaming, SSE, file download; not webhooks, which `[WebhookReceiver]` takes),
 the **module** declares hooks — never the host, so the routes stay module-owned and feature-gated:
 
 ```csharp
@@ -954,6 +954,14 @@ the Vite dev server and proxy the operations to the host.
   a consumer. Users enter the endpoints with `webhooks.endpoints.create` (`ElarionPermissionSets.Webhooks`). Signature, retries, replay and the
   check of the address are the package's. It needs PostgreSQL and `Elarion.DataProtection`. In tests `host.Webhooks.ListAsync("invoice.paid")`
   lists what was published, without an endpoint. See <https://elarion.wimmesberger.dev/docs/capabilities/webhooks>.
+- **The webhooks of others are taken by a receiver of `Elarion.WebhookReceivers.AspNetCore`, never by a route of your own.** Declare
+  `[WebhookReceiver("payments")] public sealed record PaymentWebhook : ReceivedWebhook;` and write `IHandler<PaymentWebhook>`, which reads
+  `webhook.Type` and deserializes `webhook.Body`. The package maps `POST /webhooks/payments`, checks the signature, takes each webhook once,
+  answers at once and runs the handler from the queue `webhooks.payments`. Set the secret in `Elarion:WebhookReceivers:payments:Secrets`. Let the
+  handler work under a key of the business, such as the payment's id. A sender that does not follow Standard Webhooks needs a class with
+  `IWebhookScheme` (`Scheme = typeof(…)`) that compares with `WebhookSignature.MatchesHex`; several accounts need an `IWebhookSources`. It needs
+  PostgreSQL. In tests `host.SendWebhookAsync<PaymentWebhook>(json)` sends a signed one. See
+  <https://elarion.wimmesberger.dev/docs/capabilities/receiving-webhooks>.
 - **Work for a program outside the application (a print server, an edge agent, a build machine) is a queue too.**
   `[ConsumedOutside]` beside `[Queue]` replaces the handler; the operations the program calls use `IOutsideConsumer<T>`:
   `TakeAsync(takenBy, new TakeOptions { Key = …, For = … }, ct)`, `ExtendAsync`, `CompleteAsync` and `FailAsync` in their own transaction.

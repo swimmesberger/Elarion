@@ -415,6 +415,23 @@ paid.Data.GetProperty("number").GetString().Should().Be("2026-0117");
   under the names a receiver reads, and `Body` the whole JSON. `scope.Webhooks.ListAsync(eventType)` answers what an open test scope published.
 - Under a [store per tenant](#a-store-per-tenant), `WebhooksIn(tenant)` gives the same for one tenant's store.
 
+## A webhook from outside
+
+A test sends a webhook to a [receiver](/docs/capabilities/receiving-webhooks) of the application. It is signed with the secret the host has, so set
+one in the test's configuration (`Elarion:WebhookReceivers:payments:Secrets`), and goes through the same check as a real one. Its handler runs with
+the queue:
+
+```csharp
+var answer = await host.SendWebhookAsync<PaymentWebhook>("""{"type":"payment.succeeded","data":{"id":"pay_1"}}""", id: "msg_1");
+answer.EnsureSuccessStatusCode();
+await host.Queues.RunDueAsync();
+```
+
+- `SendWebhookAsync` is a member of `ElarionWebTestFixture` and an extension of `HttpClient`, both in `Elarion.Testing.AspNetCore`. A host behind a
+  `WebApplicationFactory` uses the second: `client.SendWebhookAsync<PaymentWebhook>(factory.Services, body)`.
+- The same `id` twice is a repetition. `account` sends to an account of the application's own sources.
+- A receiver with a scheme of its own needs a request the test signs itself.
+
 ## The entries of a journal
 
 `host.Journals` lists the entries of a [journal](/docs/capabilities/journals) and lets its consumers read them. Turn the

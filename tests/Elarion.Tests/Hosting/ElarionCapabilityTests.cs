@@ -33,7 +33,8 @@ public sealed class ElarionCapabilityTests {
                 [ElarionCapability.RateLimiting] = 16,
                 [ElarionCapability.ClientCommands] = 17,
                 [ElarionCapability.Mail] = 26,
-                [ElarionCapability.Webhooks] = 27
+                [ElarionCapability.Webhooks] = 27,
+                [ElarionCapability.WebhookReceivers] = 28
             });
     }
 }

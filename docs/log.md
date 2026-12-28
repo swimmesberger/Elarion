@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+* **Creation**: the page [Receiving webhooks](capabilities/receiving-webhooks.mdx): incoming webhooks are built, and [ADR-0313](decisions/0313-a-received-webhook-is-verified-kept-once-and-handled-from-a-queue.md) is no longer marked as not built. The [plan](../specs/0160-incoming-webhooks.plan.md) has what the code does differently, such as an unknown account that is checked like a wrong signature
 * **Update**: outgoing webhooks are built: the page [Webhooks](capabilities/webhooks.mdx) describes them, and [ADR-0312](decisions/0312-an-outgoing-webhook-is-a-declared-event-and-a-message-per-endpoint.md) is no longer marked as not built
 
 ## 2026-12-28

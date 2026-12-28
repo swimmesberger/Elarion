@@ -7,7 +7,7 @@ status: stable
 ---
 # ADR-0313: A received webhook is verified, kept once and handled from a queue
 
-- Status: Accepted (2026-12-28), not built yet
+- Status: Accepted (2026-12-28)
 - Date: 2026-12-28
 - Related: [ADR-0022](0022-inbox-idempotent-event-consumers.md) (the inbox), [ADR-0246](0246-the-way-in-is-a-registration-of-its-own.md)
   (who calls), [ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) (the queue),

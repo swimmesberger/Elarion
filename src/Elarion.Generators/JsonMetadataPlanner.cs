@@ -61,6 +61,7 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _operationAttribute;
     private readonly INamedTypeSymbol? _jobAttribute;
     private readonly INamedTypeSymbol? _queueAttribute;
+    private readonly INamedTypeSymbol? _webhookReceiverAttribute;
     private readonly INamedTypeSymbol? _consumedOutsideAttribute;
     private readonly INamedTypeSymbol? _journalAttribute;
     private readonly INamedTypeSymbol? _journalEntryAttribute;
@@ -100,6 +101,7 @@ internal sealed class JsonMetadataPlanner {
         _jobAttribute = compilation.GetTypeByMetadataName(HandlerRegistrationGenerator.JobAttributeMetadataName);
         _consumedOutsideAttribute = compilation.GetTypeByMetadataName(OutsideConsumerGenerator.AttributeMetadataName);
         _queueAttribute = compilation.GetTypeByMetadataName(HandlerRegistrationGenerator.QueueAttributeMetadataName);
+        _webhookReceiverAttribute = compilation.GetTypeByMetadataName(WebhookReceiverGenerator.AttributeMetadataName);
         _journalAttribute = compilation.GetTypeByMetadataName(JournalRegistrationGenerator.JournalAttributeMetadataName);
         _journalEntryAttribute = compilation.GetTypeByMetadataName(JournalRegistrationGenerator.EntryAttributeMetadataName);
         _journalItem1 = compilation.GetTypeByMetadataName("Elarion.Abstractions.Journals.JournalItem`1");
@@ -188,7 +190,9 @@ internal sealed class JsonMetadataPlanner {
                     // The entries of a journal are roots where they are declared, and its own type may be abstract.
                     if (JournalRegistrationGenerator.JournalOf(request) is not null) continue;
 
-                    var queued = _queueAttribute is not null && request is INamedTypeSymbol message && HasAttribute(message, _queueAttribute);
+                    var queued = request is INamedTypeSymbol message
+                                 && ((_queueAttribute is not null && HasAttribute(message, _queueAttribute))
+                                     || (_webhookReceiverAttribute is not null && HasAttribute(message, _webhookReceiverAttribute)));
                     yield return new Root(request, "request", type, stored || queued);
                     if (UnwrapResponse(contract.TypeArguments[1]) is { } response)
                         yield return new Root(response, "response", type, onTransport);

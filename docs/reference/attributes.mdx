@@ -668,6 +668,22 @@ See [Consuming events](/docs/capabilities/events/consuming-events) and [Backends
 public sealed record InvoicePaidWebhook : IWebhookEvent { /* … */ }
 ```
 
+### `[WebhookReceiver]`
+
+- **Package:** `Elarion.Abstractions` (Webhooks) · **Applies to:** record that derives from `ReceivedWebhook` (single, not inherited)
+- **Triggers:** takes the webhooks of one sender at `POST /webhooks/{name}` and hands them to the `IHandler<T>` of the record from the queue `webhooks.{name}` ([Receiving webhooks](/docs/capabilities/receiving-webhooks)). `[ConsumeQueue]` and `[NoTransaction]` on the handler work as for any queue.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | `string` (ctor) → `Name` | required | The part of the URL and the name of the queue: up to 50 lower-case letters, digits and `-`, starting with a letter. |
+| `Aliases` | `string[]` (init) | empty | The names the receiver had before. Their URLs still work, and what waits in their queues is handled. |
+| `Scheme` | `Type?` (init) | Standard Webhooks | A class that implements `IWebhookScheme` and has a constructor without parameters, for a sender that signs in its own way. |
+
+```csharp
+[WebhookReceiver("payments")]
+public sealed record PaymentWebhook : ReceivedWebhook;
+```
+
 ## Devices
 
 ### `[DeviceKind]`

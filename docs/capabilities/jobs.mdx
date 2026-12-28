@@ -149,8 +149,9 @@ handler with `[Job]` takes the command.
 
 ## Enqueueing once
 
-A caller that may be called twice remembers nothing: it passes a once-key. The receiver of a webhook is the usual
-case, because the sender repeats a notification until it gets an answer.
+A caller that may be called twice remembers nothing: it passes a once-key. A message from another system is the usual
+case, because its sender repeats it until it gets an answer. (A signed webhook needs no job:
+[a receiver](/docs/capabilities/receiving-webhooks) checks it, takes it once and hands it to a queue.)
 
 ```csharp
 await jobs.EnqueueAsync(

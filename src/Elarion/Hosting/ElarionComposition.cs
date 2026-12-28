@@ -24,6 +24,7 @@ using Elarion.Identity;
 using Elarion.Idempotency;
 using Elarion.Pipeline;
 using Elarion.Scheduling;
+using Elarion.Webhooks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -236,6 +237,9 @@ public static class ElarionComposition {
             // Elarion.Webhooks registers IWebhookPublisher on PostgreSQL only (spec 0159, FR-038).
             ElarionCapability.Webhooks => (typeof(IWebhookPublisher),
                 "reference Elarion.Webhooks, and run the host on PostgreSQL (UsePostgreSql); it does not run on SQLite"),
+            // Elarion.WebhookReceivers.AspNetCore registers IWebhookReceivers on PostgreSQL only (spec 0160, FR-020).
+            ElarionCapability.WebhookReceivers => (typeof(IWebhookReceivers),
+                "reference Elarion.WebhookReceivers.AspNetCore, and run the host on PostgreSQL (UsePostgreSql); it does not run on SQLite"),
             _ => null
         };
     }
@@ -260,6 +264,7 @@ public static class ElarionComposition {
             ElarionCapability.ClientCommands => "is a client command",
             ElarionCapability.Mail => "sends mails",
             ElarionCapability.Webhooks => "sends webhooks",
+            ElarionCapability.WebhookReceivers => "receives webhooks",
             _ => "uses " + capability
         };
     }
