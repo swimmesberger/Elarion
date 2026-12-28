@@ -19,6 +19,14 @@ minor releases may include breaking changes.
   work with Native AOT; ASP.NET Core's `AddIdentity` does not, so a native host registers its parts, as the page shows.
   `AddElarionIdentity` with a `DbContext` is unchanged; `ElarionIdentityOptions` is now in the assembly `Elarion.AspNetCore`. A hand-written `ISqlRecord<TSelf>` has three more members to
   implement. See [Identity on the SQL session](https://elarion.wimmesberger.dev/docs/capabilities/identity#on-the-sql-session).
+- **Many rows are upserted in one write on the SQL session** (`Elarion.Sql`, spec 0140, ADR-0289). A `[SqlRecord]` that has
+  `UpsertAsync` gets `UpsertManyAsync(rows)`: it inserts the rows whose key is new and updates the stored ones, all or none,
+  in one statement on PostgreSQL and row by row in one transaction on SQLite. The rows are a list or an
+  `IAsyncEnumerable<T>`, which is written as it arrives. A key given twice throws `ArgumentException`
+  and stores nothing. `UpsertManyAsync(rows, $"ON CONFLICT (…) DO UPDATE SET …")` takes your own conflict clause, to match on
+  other columns, update chosen ones, compute a value or add a condition (PostgreSQL). `InsertManyAsync` with a suffix behaves
+  as before: a `DO UPDATE` suffix still runs one insert per row, so replace it for many rows. See
+  [Upsert many rows](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#upsert-many-rows).
 - **A rate limit on an operation** (new package `Elarion.RateLimiting`, spec 0137, ADR-0286). `[RateLimit("pairing")]` on an
   operation names a policy, and `AddElarionRateLimit("pairing", permits: 10, window: TimeSpan.FromMinutes(1))` says in the host what
   it allows. The operation wire, routes, connections, MCP, agents and gRPC share one count per user, device or network address, and

@@ -748,8 +748,12 @@ the Vite dev server and proxy the operations to the host.
 - **On the SQL tier, write many rows with `db.CopyInAsync(rows, ct)`, not a loop of inserts.** It is one binary
   `COPY` on PostgreSQL inside the unit of work (the batched insert on SQLite), written by the generator under
   `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]`; keep the schema snapshot current so each value goes out
-  with its column's type. A violation fails the whole copy, so copy rows that cannot conflict. It takes an
-  `IAsyncEnumerable<T>` as well: stream an upload instead of collecting it.
+  with its column's type. A violation fails the whole copy, so copy rows that cannot conflict. When some are stored
+  already, `db.UpsertManyAsync(rows, ct)` inserts or updates by `[SqlKey]` in one statement and refuses a key given
+  twice; `db.UpsertManyAsync(rows, $"ON CONFLICT (…) DO UPDATE SET …", ct)` matches on other columns or sets chosen ones
+  (PostgreSQL), and `InsertManyAsync(rows, " ON CONFLICT DO NOTHING", ct)` keeps the stored rows. Don't use
+  `InsertManyAsync` with a `DO UPDATE` suffix for many rows: it runs one insert per row. Both `CopyInAsync` and
+  `UpsertManyAsync` take an `IAsyncEnumerable<T>` as well: stream an upload instead of collecting it.
 - **On the SQL tier, move rows from a query into a record's table with an insert from a query, not a hand-written
   `INSERT … SELECT`.** `db.InsertFromAsync<StockLevel>($"SELECT sku, quantity FROM {ImportLine.Table} WHERE import_id = {id}", ct)`
   matches columns by name and writes the current tenant; `InsertMissingFromAsync` keeps a stored key's row,

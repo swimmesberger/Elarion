@@ -7,6 +7,7 @@ namespace Elarion.Sql;
 /// The staged copy of a record's table (ADR-0174, amended 2026-12-21): PostgreSQL refuses <c>COPY … FROM</c> on a table
 /// whose row-level security applies to the login (a forced tenant policy, ADR-0190, or the application's own), so the
 /// rows are copied into a temporary table and moved with one <c>INSERT … SELECT</c>, which the policy checks row by row.
+/// An upsert of many rows (ADR-0289) moves them with its conflict clause, which <c>COPY</c> cannot carry.
 /// Generated with the record's COPY writer; call <see cref="SqlSessionExtensions.CopyInAsync{T}(ISqlStatementSession, IEnumerable{T}, CancellationToken)"/> instead.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
@@ -48,20 +49,39 @@ public sealed class SqlCopyStaging {
         DbTransaction? transaction, CancellationToken cancellationToken) {
         if (!await RowSecurityActiveAsync(connection, transaction, cancellationToken).ConfigureAwait(false)) return null;
 
+        return (await CopyAndMoveAsync(connection, copyStaged, null, transaction, cancellationToken).ConfigureAwait(false))
+            .Stored;
+    }
+
+    /// <summary>
+    /// Copies the rows into the staging table and moves them into the record's table, with <paramref name="conflict"/>
+    /// after the move's <c>SELECT</c> when there is one (ADR-0289). Answers the rows copied and the rows the move stored,
+    /// which a trigger that skips a row, or a conflict clause that leaves one, makes fewer.
+    /// </summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="copyStaged">Copies the rows into <see cref="Table"/>; called once the table exists.</param>
+    /// <param name="conflict">The move's text from <c>ORDER BY</c> or <c>ON CONFLICT</c> on, or <see langword="null"/>.</param>
+    /// <param name="transaction">The session's transaction, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Cancels the copy.</param>
+    internal async ValueTask<(long Copied, int Stored)> CopyAndMoveAsync(DbConnection connection,
+        Func<ValueTask<long>> copyStaged, SqlStatement? conflict, DbTransaction? transaction,
+        CancellationToken cancellationToken) {
         // The temporary table lives until the transaction ends: without the session's, the copy runs in one of its own.
         var own = transaction is null
             ? await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false)
             : null;
         try {
             await ExecuteAsync(connection, transaction ?? own, _create, cancellationToken).ConfigureAwait(false);
-            await copyStaged().ConfigureAwait(false);
-            var stored = await ExecuteAsync(connection, transaction ?? own, _move, cancellationToken).ConfigureAwait(false);
+            var copied = await copyStaged().ConfigureAwait(false);
+            var stored = conflict is null
+                ? await ExecuteAsync(connection, transaction ?? own, _move, cancellationToken).ConfigureAwait(false)
+                : await MoveAsync(connection, transaction ?? own, conflict, cancellationToken).ConfigureAwait(false);
             // Dropped now, not only at commit: a second copy in the same transaction creates it again.
             await ExecuteAsync(connection, transaction ?? own, "DROP TABLE " + Table, cancellationToken)
                 .ConfigureAwait(false);
             if (own is not null) await own.CommitAsync(cancellationToken).ConfigureAwait(false);
 
-            return stored;
+            return (copied, stored);
         }
         catch {
             // Not the caller's token: a cancelled one would throw from the rollback and hide the failure.
@@ -81,6 +101,17 @@ public sealed class SqlCopyStaging {
             command.Transaction = transaction;
             command.CommandText = _rowSecurityActive;
             return await command.RunScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+        }
+    }
+
+    private async ValueTask<int> MoveAsync(DbConnection connection, DbTransaction? transaction, SqlStatement conflict,
+        CancellationToken cancellationToken) {
+        var command = connection.CreateCommand();
+        await using (command.ConfigureAwait(false)) {
+            command.Transaction = transaction;
+            (SqlStatement.Verbatim(_move + " ") + conflict).ApplyTo(command);
+            SqlCommandListeners.Notify(command);
+            return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 

@@ -206,6 +206,27 @@ public sealed class PostgreSqlSqlMappedTypesTests(PostgreSqlSqlMappedTypesFixtur
         (await session.FindAsync(TypedPostgresRow.ByKey(sparse.Id), Ct)).Should().BeEquivalentTo(sparse);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpsertMany_ArraysNetworkRangesAnEnumTypeAndNulls_RoundTrip(bool stream) {
+        // Spec 0140: the record has no insert over arrays, so a list of it is staged as a stream is.
+        SkipUnlessAvailable();
+        var full = FullRow();
+        var sparse = new TypedPostgresRow { Id = TypedOrderId.New(), Tags = [], Seats = NpgsqlRange<int>.Empty };
+        await using var session = NewSession();
+        await session.InsertAsync(full with { Tags = ["old"], Mood = TypedMood.Calm, Scores = null }, Ct);
+        TypedPostgresRow[] rows = [full, sparse];
+
+        (stream ? await session.UpsertManyAsync(rows.ToAsyncEnumerable(), Ct) : await session.UpsertManyAsync(rows, Ct))
+            .Should().Be(2);
+
+        (await session.FindAsync(TypedPostgresRow.ByKey(full.Id), Ct)).Should().BeEquivalentTo(full with {
+            Instants = [new DateTimeOffset(2026, 7, 1, 8, 0, 0, TimeSpan.Zero)]
+        });
+        (await session.FindAsync(TypedPostgresRow.ByKey(sparse.Id), Ct)).Should().BeEquivalentTo(sparse);
+    }
+
     private static SqlManyRows<T>? GetInsertMany<T>() where T : ISqlRecord<T> {
         return T.InsertMany;
     }

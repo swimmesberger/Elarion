@@ -50,6 +50,8 @@ public sealed class EntityWriterAnalyzerTests {
             // The shape of what the SQL mapper generates for a record.
             public static class RateSql {
                 public static Task<bool> UpdateAsync(this ISqlStatementSession session, Rate row) => Task.FromResult(true);
+                public static Task<int> UpsertManyAsync(this ISqlStatementSession session, IEnumerable<Rate> rows) => Task.FromResult(1);
+                public static Task<int> UpsertManyAsync(this ISqlStatementSession session, IAsyncEnumerable<Rate> rows) => Task.FromResult(1);
             }
             // The contracts the SQL mapper generates for a record (ADR-0250).
             [WrittenBy("Companies")]
@@ -121,6 +123,8 @@ public sealed class EntityWriterAnalyzerTests {
     [InlineData("await db.Accounts.ExecuteUpsertAsync(accounts, u => u.Match(a => a.Iban).DoNothing());",
         "ExecuteUpsertAsync")]
     [InlineData("await session.UpdateAsync(rate);", "ISqlSession.UpdateAsync")]
+    [InlineData("await session.UpsertManyAsync(new[] { rate });", "ISqlSession.UpsertManyAsync")]
+    [InlineData("await session.UpsertManyAsync(default(IAsyncEnumerable<Rate>)!);", "ISqlSession.UpsertManyAsync")]
     // Spec 0091, FR-026 and FR-027: the record of an insert from a query is its type argument, a stream's its element.
     [InlineData("await session.InsertFromAsync<Level>($\"SELECT 1 AS id\");", "ISqlSession.InsertFromAsync")]
     [InlineData("await session.InsertMissingFromAsync<Level>($\"SELECT 1 AS id\");", "ISqlSession.InsertMissingFromAsync")]
