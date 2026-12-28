@@ -89,7 +89,7 @@ internal sealed class QueueStoreWorker(
     public async Task<List<DueQueue>> DueAsync(IReadOnlyList<string> queues, IReadOnlyCollection<string> roles, CancellationToken ct) {
         var now = time.GetUtcNow();
         var due = new SqlStatement(
-            $"m.queue = n.name AND m.state = 'waiting' AND m.due_on_utc <= {now} AND {MessageEndings.MayBegin(now)} AND m.name {sql.In(_names)}{RoleIsHeld(roles)}");
+            $"m.queue = n.name AND m.state = 'waiting' AND m.due_on_utc <= {now} AND {MessageEndings.MayBegin(now)} AND m.name {sql.In(_names)}{RoleIsHeld(roles)}{KeyIsOpen(queues, now)}");
         // The first one by the index's order and not EXISTS, for which PostgreSQL reads the whole table wherever a queue is empty.
         var first = SqlStatement.Verbatim("ORDER BY m.due_on_utc, m.id LIMIT 1");
         await using var scope = scopes.CreateAsyncScope();
@@ -170,7 +170,7 @@ internal sealed class QueueStoreWorker(
                 $"""
                  m.queue = {queue.Name} AND m.state = 'waiting' AND {losses} AND m.due_on_utc <= {now}
                      AND {MessageEndings.MayBegin(now)} AND m.name {sql.In(_names)}{RoleIsHeld(roles)}
-                     AND {MessageEndings.IsOpen(tables, new SqlStatement($"{queue.Name}"), now)}
+                     AND {MessageEndings.IsOpen(tables, new SqlStatement($"{queue.Name}"), now)}{KeyIsOpen([queue.Name], now)}
                  """);
         }
     }
@@ -238,6 +238,11 @@ internal sealed class QueueStoreWorker(
         return sql.IsPostgreSql
             ? SqlStatement.Verbatim("key IS NULL OR pg_try_advisory_xact_lock(hashtextextended('elarion.queue.claim:' || key, 0))")
             : SqlStatement.Verbatim("1 = 1");
+    }
+
+    // Queues without keys pay nothing for the holds of others.
+    private SqlStatement KeyIsOpen(IReadOnlyList<string> queues, DateTimeOffset now) {
+        return queues.Any(catalog.MayHaveKeys) ? new SqlStatement($" AND {MessageEndings.KeyIsOpen(tables, now)}") : SqlStatement.Empty;
     }
 
     private SqlStatement RoleIsHeld(IReadOnlyCollection<string> roles) {
@@ -678,6 +683,7 @@ internal sealed class QueueStoreWorker(
 
             try {
                 await EndOverAsync().ConfigureAwait(false);
+                await ForgetHoldsAsync().ConfigureAwait(false);
             }
             catch (Exception ex) when (StoreDialect.IsBusy(ex, classifiers)) {
                 logger.LogDebug(ex, "The queue's search for expired messages waited for a busy database.");
@@ -756,6 +762,25 @@ internal sealed class QueueStoreWorker(
         return ended;
     }
 
+    /// <summary>Deletes the holds of keys that are over, and answers how many.</summary>
+    internal async Task<int> ForgetHoldsAsync() {
+        var over = new SqlStatement($"held_until <= {time.GetUtcNow()}");
+        await using (var scope = scopes.CreateAsyncScope())
+            // Asked first, since a DELETE on SQLite takes the file's one writer also when it finds nothing.
+            if (!await SessionOf(scope).QueryValueAsync<bool>($"SELECT EXISTS (SELECT 1 FROM {tables.K} WHERE {over})", CancellationToken.None)
+                    .ConfigureAwait(false))
+                return 0;
+
+        var forgotten = 0;
+        // One that a handler is making longer in this moment stays: it is locked, and not waited for.
+        await InTransactionAsync(async (services, _) => forgotten = await services.GetRequiredService<ISqlSession>().ExecuteAsync(
+                $"""
+                 DELETE FROM {tables.K} WHERE (queue, key) IN (SELECT queue, key FROM {tables.K} WHERE {over}{sql.SkipLocked})
+                 """, CancellationToken.None)
+            .ConfigureAwait(false)).ConfigureAwait(false);
+        return forgotten;
+    }
+
     /// <summary>A transaction above read committed ended or sent a message in order: the next poll looks for one it left blocked.</summary>
     public void OrderMissed() {
         Volatile.Write(ref _orderMissed, 1);
@@ -831,7 +856,7 @@ internal sealed class QueueStoreWorker(
                 $"""
                  SELECT m.queue FROM {tables.M} m
                  WHERE m.queue {sql.In(queues)} AND m.state = 'waiting' AND m.due_on_utc <= {now} AND {MessageEndings.MayBegin(now)}
-                   AND m.name {sql.In(_names)}{RoleIsHeld(roles)}
+                   AND m.name {sql.In(_names)}{RoleIsHeld(roles)}{KeyIsOpen(queues, now)}
                  ORDER BY m.due_on_utc, m.id LIMIT 1
                  """, ct)
             .ConfigureAwait(false);

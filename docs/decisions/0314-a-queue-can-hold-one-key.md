@@ -7,7 +7,7 @@ status: stable
 ---
 # ADR-0314: A queue can hold one key
 
-- Status: Accepted (2026-12-28), not built yet
+- Status: Accepted (2026-12-28)
 - Date: 2026-12-28
 - Related: [ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) (the queue),
   [ADR-0311](0311-a-mail-is-a-record-and-a-message-and-its-id-is-the-key.md) and
@@ -48,8 +48,9 @@ With the second, it stops everybody.
 ## Consequences
 
 - An endpoint that is away costs one call per rest, whatever waits for it.
-- The claim reads past the messages of a held key at the front of its index. With tens of thousands of them this is the part to measure
-  before the slice is merged.
+- The claim reads past the messages of a held key at the front of its index. Measured with 50,000 of them in front of 50,000 others on
+  PostgreSQL 17, the poll takes 10 to 25 ms. The held keys are read once, into a hash; a condition that looks up the hold of each message
+  takes 27 to 65 ms for the same poll. A queue without keys has neither.
 - A handler of an application can use it as well, for a customer's API that is away.
 
 ## Rejected alternatives

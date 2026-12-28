@@ -791,7 +791,7 @@ _Avoid_: snoozed job, busy wait (which spins), rescheduled job, deferred job
 A time until which no node starts a job of one queue in one store, set by a job that postpones itself with
 `holdQueue: true`, so that the queue's other jobs do not call a busy service meanwhile. It ends by itself, or when an
 operator resumes the queue; a pause, by contrast, holds until it is resumed (ADR-0252). The same for one key of a queue is a
-**key hold**: the messages of that key wait and all others go on (ADR-0314, not built yet).
+**key hold**: the messages of that key wait and all others go on (ADR-0314).
 _Avoid_: rate limit, backoff, throttle, pause (which is an operator's and has no end of its own)
 
 **Job key**:

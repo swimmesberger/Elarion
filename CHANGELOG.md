@@ -9,6 +9,11 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Hold one key of a queue** (`Elarion.Queues`, ADR-0314). `IQueueControl.HoldKeyAsync(queue, key, until, reason)` lets the messages of one
+  key wait until a time, because the system that key stands for is away, while all others go on. The messages that wait use up no attempt.
+  `ResumeKeyAsync` ends the hold, `FindHeldKeysAsync` answers which keys are held, and `QueueInfo.HeldKeys` counts them. The migration adds
+  the table `elarion_queue_keys`. See
+  [Queues](https://elarion.wimmesberger.dev/docs/capabilities/queues#when-one-customers-system-is-away).
 - **Client commands** (new package `Elarion.ClientCommands`, spec 0144, ADR-0293). Tell one client, such as a kiosk or an edge agent, to
   do something once, also when it is away now. `[ClientCommand("kiosk.update", Expires = "12h")]` on a record declares it, and
   `IClientCommands.SendAsync(principalId, command)` stores it in the caller's transaction. The client gets its commands one at a time in the

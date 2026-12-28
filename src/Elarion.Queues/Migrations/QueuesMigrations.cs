@@ -46,6 +46,29 @@ internal static class QueuesMigrations {
                """;
     }
 
+    /// <summary>What version 3 adds, on the database of the step.</summary>
+    public static string Keys(MigrationStepContext context, string keys) {
+        return StoreDialect.Of(context.Connection, "The Elarion queue").IsPostgreSql
+            ? $"""
+               CREATE TABLE IF NOT EXISTS {keys} (
+                   queue character varying(128) NOT NULL,
+                   key text NOT NULL,
+                   held_until timestamp with time zone NOT NULL,
+                   hold_reason text,
+                   CONSTRAINT pk_{keys} PRIMARY KEY (queue, key)
+               );
+               """
+            : $"""
+               CREATE TABLE IF NOT EXISTS {keys} (
+                   queue TEXT NOT NULL,
+                   key TEXT NOT NULL,
+                   held_until TEXT NOT NULL,
+                   hold_reason TEXT,
+                   CONSTRAINT pk_{keys} PRIMARY KEY (queue, key)
+               );
+               """;
+    }
+
     // The functions name the table they fire on, so they work in any schema.
     private static string PostgreSql(string messages, string workers, string states) {
         return $"""
@@ -302,5 +325,20 @@ internal sealed class QueueExpiryMigration : ICodeMigration {
     public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(context);
         return context.ExecuteSqlAsync(QueuesMigrations.Expiry(context, QueueTables.Messages), cancellationToken);
+    }
+}
+
+/// <summary>Version 3: the keys that are held until a time (ADR-0314).</summary>
+internal sealed class QueueKeysMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "3";
+
+    /// <inheritdoc />
+    public string Description => "Let one key of a queue be held";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(QueuesMigrations.Keys(context, QueueTables.Keys), cancellationToken);
     }
 }

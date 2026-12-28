@@ -113,7 +113,30 @@ public sealed class QueueTenantTests(QueueFixture fixture, SqliteMigrationsFixtu
         Assert.Equal(["kept"], script.Calls.Select(static call => call.Tag));
     }
 
-    private static void AddTenants(IServiceCollection services) {
+    [Fact]
+    public async Task Adr0314_UnderAStorePerTenant_AKeyIsHeldInTheStoreItWasHeldIn() {
+        await using var host = await CreateAsync();
+        foreach (var tenant in new[] { "acme", "globex" }) await host.Stores.ProvisionAsync(tenant, cancellationToken: Ct);
+        var held = new[] { "acme", null };
+        foreach (var tenant in new[] { "acme", "globex", null }) {
+            await using var scope = tenant is null ? host.Services.CreateAsyncScope() : host.Enter(tenant);
+            if (held.Contains(tenant))
+                await scope.ServiceProvider.GetRequiredService<IQueueControl>().HoldKeyAsync("tests.ordered", "same", DateTimeOffset.UtcNow.AddHours(1), ct: Ct);
+            await scope.ServiceProvider.GetRequiredService<IQueue<OrderedMessage>>().EnqueueAsync(new OrderedMessage("same", 1), Ct);
+            await scope.ServiceProvider.GetRequiredService<IQueue<OrderedMessage>>().EnqueueAsync(new OrderedMessage(tenant ?? "own", 2), Ct);
+        }
+
+        var script = host.Services.GetRequiredService<QueueScript>();
+        await RunAsync(host, () => script.Calls.Count >= 4);
+        Assert.Equal(["acme:2", "globex:2", "own:2", "same:1"],
+            script.Calls.Select(static call => $"{call.Tag}:{call.Numbers[0]}").Order(StringComparer.Ordinal));
+        foreach (var tenant in held) {
+            await using var scope = tenant is null ? host.Services.CreateAsyncScope() : host.Enter(tenant);
+            Assert.True(await scope.ServiceProvider.GetRequiredService<IQueueControl>().ResumeKeyAsync("tests.ordered", "same", Ct));
+        }
+    }
+
+    internal static void AddTenants(IServiceCollection services) {
         services.AddSingleton<ITenantResolver, NoTenantResolver>();
         services.AddElarionTenantScoping();
     }

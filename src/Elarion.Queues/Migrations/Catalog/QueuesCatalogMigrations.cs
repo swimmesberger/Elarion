@@ -45,3 +45,18 @@ internal sealed class QueueCatalogExpiryMigration : ICodeMigration {
         return context.ExecuteSqlAsync(QueuesMigrations.Expiry(context, QueueTables.OwnMessages), cancellationToken);
     }
 }
+
+/// <summary>Version 3: what <see cref="QueueKeysMigration"/> adds in every other store.</summary>
+internal sealed class QueueCatalogKeysMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "3";
+
+    /// <inheritdoc />
+    public string Description => "Let one key of a queue of the application's own store be held";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(QueuesMigrations.Keys(context, QueueTables.OwnKeys), cancellationToken);
+    }
+}
