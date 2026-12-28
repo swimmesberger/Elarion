@@ -288,9 +288,23 @@ public sealed class RenewSubscription(/* … */) : IHandler<RenewSubscription.Co
 Each row has its own transaction, its own retries and its own error.
 
 **Avoids:** one transaction that holds a thousand rows for minutes, a loop that starts over from the first row after
-a crash, and one bad row that fails the whole night's run. A job that runs in the command transaction cannot use
-`RunEachInTransactionAsync`, which refuses a context that already has a transaction; where one job must keep the
-loop, make it `[NoTransaction]`.
+a crash, and one bad row that fails the whole night's run.
+
+Where one job must keep the loop, because the rows are many, small and need no retry of their own, make it
+`[NoTransaction]` and call `RunEachInTransactionAsync` on the injected `IUnitOfWork` (or on the `DbContext`). It gives each
+row its own transaction, logs and counts the ones that fail, and goes on; it refuses to run inside a transaction, so a job
+without `[NoTransaction]` cannot use it:
+
+```csharp
+var result = await unitOfWork.RunEachInTransactionAsync(due, async (id, ct) => {
+    var subscription = await sql.FindAsync(Subscription.ByKey(id), RowLockMode.NoKeyUpdate, ct);
+    if (subscription is null || subscription.RenewsOn > today) return false;   // gone, or renewed meanwhile
+    await sql.UpdateAsync(Subscription.ByKey(id), [Subscription.Set.RenewsOn(today.AddYears(1))], ct);
+    return true;                                                               // this row commits
+}, logger, ct);
+```
+
+[One transaction per item](/docs/concepts/persistence-and-transactions#one-transaction-per-item) has the details.
 
 ### A call to another system
 

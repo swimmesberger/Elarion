@@ -46,7 +46,7 @@ for the SQL tier. That is not a burden in itself. The cost is the question every
 |---|---|---|
 | In-process integration events | delivered after the commit | the same since 2026-12-17; dropped before (below) |
 | Rules on rows: `[ResourceFilter]`, `WhereAuthorized`, the point check from the same rule | built, with composition, an inverse and analyzers | nothing but the grants table, or an `IResourceAuthorizer` written by hand per type |
-| One transaction per item in a background job | `RunEachInTransactionAsync` | nothing |
+| One transaction per item in a background job | `RunEachInTransactionAsync` on the context | the same on the `IUnitOfWork` (**done**, [ADR-0142](decisions/0142-the-sql-session-is-the-unit-of-work.md), point 5) |
 | Queue and log tables of the application | nothing any more | `Elarion.Queues` and `Elarion.Journals`, on both (**done**, [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md)) |
 | Field-level change capture | from the change tracker | `IAuditScope.AddChange` by hand; decided, stays ([The SQL tier as the main path](sql-tier.md), 5.2) |
 | ASP.NET Core Identity | the Identity model | an EF Core context beside the session; stays (1.4) |
@@ -122,7 +122,8 @@ await db.QueryAsync<Contact>($"{Contact.Select} WHERE {access.Read(user)} ORDER 
 - Rejected: translating the existing expressions into SQL. It would serve both tiers with one rule, and it is the
   LINQ provider that the tier excludes on purpose.
 
-**One transaction per item** becomes a method of the session with the semantics `RunEachInTransactionAsync` has.
+**One transaction per item** is a method of the unit of work, which the session is, with the semantics
+`RunEachInTransactionAsync` has on a context (**done**).
 **Leased work** gets no SQL version: queues replace it, and the EF Core package is removed.
 
 **Identity** stays on EF Core. A host that uses it has one small context beside the session. Stores of our own for
@@ -323,7 +324,7 @@ after it, it happens twice.
 | 4 | The writer check reads SQL text | 2.4, A | no: additive |
 | 5 | Row rules on the SQL tier | 1.4 | no: additive, the largest piece |
 | 6 | Write grants per table | 2.4, B | no: needs step 4 |
-| 7 | One transaction per item on the session | 1.4 | no: with the migration to durable jobs |
+| 7 | One transaction per item on the session | 1.4 | done |
 | 8 | Report a table without a writer | 2.4, C | no: last, after step 4 has been used |
 
 Steps 1, 2 and 4 are worth doing whatever is decided about the rest. Delivery of in-process integration events without
