@@ -82,6 +82,9 @@ app.MapGroup("/sync")
 `SeedElarionCurrentUser()` runs the same dispatch-scope initializers the middleware runs, with `HttpContext.User`; the
 DAV host of the CalDAV and CardDAV packages does this for its group.
 
+The principal is read when the request arrives. What stays open, a connection or a stream, is asked about again: see
+[Open connections end with the sign-in](/docs/capabilities/open-sign-ins).
+
 ## Works across every transport
 
 `ICurrentUser` resolves identically under plain HTTP endpoints, the operation wire, and MCP — no extra

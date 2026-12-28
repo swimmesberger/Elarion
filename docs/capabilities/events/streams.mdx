@@ -154,6 +154,8 @@ The delegate is the host's control point: authorization happens inside it (or vi
 be in a registered JSON source-gen context. The rest of the path is one TCP connection — ordered
 end-to-end with zero extra infrastructure.
 
+The stream breaks off when the [sign-in of its caller ends](/docs/capabilities/open-sign-ins), and is answered `401` when it has ended already.
+
 ## Multi-node reach: home-served by design
 
 A stream needs its sequencer, so consumers must connect to the producer's node — which the recommended

@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Serialization;
 using Elarion.Streams;
@@ -39,7 +40,8 @@ public static class StreamEndpointRouteBuilderExtensions {
     /// the reconnect's <c>Last-Event-ID</c> header, or an explicit <c>?after=</c> query — and returns the
     /// subscription, typically an actor stream method
     /// (<c>actors.Get&lt;IStockQuote&gt;(symbol).Watch(resumeAfter)</c>); <see langword="null"/> → 404.
-    /// Authorization is the host's job: check inside the delegate or chain <c>.RequireAuthorization()</c>.
+    /// Authorization is the host's job: check inside the delegate or chain <c>.RequireAuthorization()</c>. The stream breaks
+    /// off when the caller's sign-in ends, and is refused with a 401 when it has ended already.
     /// </summary>
     /// <typeparam name="T">The element type; must be in a registered JSON source-gen context.</typeparam>
     /// <param name="endpoints">The endpoint route builder.</param>
@@ -55,7 +57,25 @@ public static class StreamEndpointRouteBuilderExtensions {
         // The AOT-safe RequestDelegate overload: a typed lambda here would route through the reflection-based
         // RequestDelegateFactory, which is broken under Native AOT for framework-owned call sites (ADR-0071).
         return endpoints.MapGet(pattern,
-            (RequestDelegate)(context => CreateResult(context, subscribe).ExecuteAsync(context)));
+            (RequestDelegate)(context => StreamAsync(context, subscribe)));
+    }
+
+    // Open as long as its caller's sign-in holds (spec 0141). A client that connects again after the end is answered 401.
+    private static async Task StreamAsync<T>(
+        HttpContext context, Func<HttpContext, long?, IAsyncEnumerable<StreamItem<T>>?> subscribe) {
+        var signIns = context.RequestServices.GetService<IOpenSignIns>();
+        using var signIn = signIns is null
+            ? null
+            : await signIns.OpenAsync(context.User, "stream of " + typeof(T).Name, context.RequestAborted)
+                .ConfigureAwait(false);
+        if (signIns is not null && signIn is null) {
+            await Results.Unauthorized().ExecuteAsync(context).ConfigureAwait(false);
+            return;
+        }
+
+        // Aborted, so that the client sees a broken stream and not a complete one.
+        await using var ending = (signIn?.Ended ?? CancellationToken.None).Register(context.Abort);
+        await CreateResult(context, subscribe).ExecuteAsync(context).ConfigureAwait(false);
     }
 
     private static IResult CreateResult<T>(

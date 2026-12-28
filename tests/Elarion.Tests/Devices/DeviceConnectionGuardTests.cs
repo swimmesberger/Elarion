@@ -5,7 +5,7 @@ using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Connections.Simulation;
 using Elarion.Devices;
-using Elarion.Devices.PostgreSql;
+using Elarion.Identity;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -69,6 +69,22 @@ public sealed class DeviceConnectionGuardTests(PostgreSqlDevicesFixture fixture)
         await using var caller = new DeviceCaller(host.Services);
 
         await EndsAsync(caller, node);
+    }
+
+    // A device's stream has no connection in the registry.
+    [Fact]
+    public async Task Spec0141_FR016_AStreamOfABlockedDevice_EndsAsWell_AndIsNotOpenedAgain() {
+        var host = await fixture.GetHostAsync(StoreHost.Sql);
+        await using var node = await Node.StartAsync(fixture, host);
+        await using var caller = new DeviceCaller(host.Services);
+        var principal = DevicePrincipal.Create(await PairedAsync(caller));
+        using var open = await node.SignIns.OpenAsync(principal, "a stream", Ct);
+        open.Should().NotBeNull();
+
+        await caller.Devices.BlockAsync(DevicePrincipal.GetDeviceId(principal)!, Ct);
+
+        await Eventually(() => open!.Ended.IsCancellationRequested);
+        (await node.SignIns.OpenAsync(principal, "a stream", Ct)).Should().BeNull();
     }
 
     [Fact]
@@ -186,9 +202,11 @@ public sealed class DeviceConnectionGuardTests(PostgreSqlDevicesFixture fixture)
         }
     }
 
-    /// <summary>Another node of the deployment, with connections and the running guard.</summary>
-    private sealed class Node(StoreTestHost host, DeviceConnectionGuard guard) : IAsyncDisposable {
+    /// <summary>Another node of the deployment, with connections and what asks about them again.</summary>
+    private sealed class Node(StoreTestHost host, OpenSignIns signIns) : IAsyncDisposable {
         public IClientConnectionRegistry Registry => host.Services.GetRequiredService<IClientConnectionRegistry>();
+
+        public OpenSignIns SignIns => signIns;
 
         public FakeTimeProvider Time => (FakeTimeProvider)host.Services.GetRequiredService<TimeProvider>();
 
@@ -199,12 +217,12 @@ public sealed class DeviceConnectionGuardTests(PostgreSqlDevicesFixture fixture)
                 services.AddElarionConnections();
                 configure?.Invoke(services);
             });
-            var guard = peer.Services.GetRequiredService<DeviceConnectionGuard>();
+            var signIns = peer.Services.GetRequiredService<OpenSignIns>();
             await using var probe = peer.Services.GetRequiredService<ISqlHints>()
-                .Listen(DeviceChangeNotice.Channel, new Probe(listening));
-            await guard.StartAsync(Ct);
+                .Listen(SqlSignInRelay.Channel, new Probe(listening));
+            await signIns.StartAsync(Ct);
             await listening.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
-            return new Node(peer, guard);
+            return new Node(peer, signIns);
         }
 
         public async Task<SimulatedClientConnection> ConnectAsync(ClaimsPrincipal principal, string? principalId) {
@@ -214,11 +232,11 @@ public sealed class DeviceConnectionGuardTests(PostgreSqlDevicesFixture fixture)
         }
 
         public void CheckAll() {
-            guard.Listening();
+            signIns.Listening();
         }
 
         public async ValueTask DisposeAsync() {
-            await guard.StopAsync(CancellationToken.None);
+            await signIns.StopAsync(CancellationToken.None);
             await host.DisposeAsync();
         }
     }
@@ -238,7 +256,8 @@ public sealed class DeviceConnectionGuardTests(PostgreSqlDevicesFixture fixture)
         }
 
         public IAsyncDisposable Listen(string channel, ISqlHintListener listener) {
-            listener.Listening();
+            // Only the test's own: a node that hears this looks at everything, which would find the change without the interval.
+            if (listener is Probe) listener.Listening();
             return new Nothing();
         }
 

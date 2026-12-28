@@ -305,18 +305,23 @@ public sealed class AppPasswordsTests {
             return _inner.FindAsync(owner, id, cancellationToken);
         }
 
-        public ValueTask<bool> RemoveAsync(AppPasswordOwner? owner, Guid id,
+        public ValueTask<AppPasswordOwner?> RemoveAsync(AppPasswordOwner? owner, Guid id,
             CancellationToken cancellationToken = default) {
             return _inner.RemoveAsync(owner, id, cancellationToken);
         }
 
-        public ValueTask<int> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
+        public ValueTask<IReadOnlyList<AppPasswordOwner>> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
             CancellationToken cancellationToken = default) {
             return _inner.RemoveHeldAsync(owner, holder, cancellationToken);
         }
 
         public ValueTask<AppPasswordRecord?> FindByHashAsync(string hash, CancellationToken cancellationToken = default) {
             return _inner.FindByHashAsync(hash, cancellationToken);
+        }
+
+        public ValueTask<IReadOnlyList<AppPasswordRecord>> FindManyAsync(IReadOnlyCollection<Guid> ids,
+            CancellationToken cancellationToken = default) {
+            return _inner.FindManyAsync(ids, cancellationToken);
         }
 
         public ValueTask TouchAsync(Guid id, DateTimeOffset usedAt, DateTimeOffset staleBefore,

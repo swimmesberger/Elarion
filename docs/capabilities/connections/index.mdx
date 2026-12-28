@@ -240,8 +240,9 @@ foreach (var sink in registry.GetForPrincipal(deviceId))
 | `Revoked` | the credential or the permission was withdrawn | `1008` `revoked` |
 | `ServerStopping` | the host or the endpoint stops; the framework uses it, the client should come back | `1012` `server-stopping` |
 
-For [devices](/docs/capabilities/devices#open-connections-end) this is done for you: blocking, retiring or pairing one again ends its
-connections on every node.
+When the sign-in behind a connection no longer holds, Elarion ends it as `Revoked`, on every node: a blocked device, a revoked
+app password, a disabled service account. An application with accounts of its own adds a check. See
+[Open connections end with the sign-in](/docs/capabilities/open-sign-ins).
 
 A TCP peer sees the stream end and no reason, so a codec that wants to say more sends its own farewell first.
 

@@ -65,15 +65,15 @@ public interface IAppPasswordStore {
     /// Deletes the app password <paramref name="id"/>, and those it replaced, if it belongs to <paramref name="owner"/>;
     /// with a null <paramref name="owner"/>, whoever it belongs to.
     /// </summary>
-    /// <returns><see langword="true"/> when the app password was deleted.</returns>
-    ValueTask<bool> RemoveAsync(AppPasswordOwner? owner, Guid id, CancellationToken cancellationToken = default);
+    /// <returns>Whose app password was deleted; null when none was.</returns>
+    ValueTask<AppPasswordOwner?> RemoveAsync(AppPasswordOwner? owner, Guid id, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Deletes every app password with <paramref name="holder"/> that belongs to <paramref name="owner"/>, replaced ones
     /// included; with a null <paramref name="owner"/>, whoever it belongs to (ADR-0266).
     /// </summary>
-    /// <returns>How many were deleted.</returns>
-    ValueTask<int> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
+    /// <returns>The owner of each one that was deleted, so an owner of several is in it several times.</returns>
+    ValueTask<IReadOnlyList<AppPasswordOwner>> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
         CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -81,6 +81,13 @@ public interface IAppPasswordStore {
     /// <see cref="AppPasswordRecord.ServiceAccount"/> when one owns it.
     /// </summary>
     ValueTask<AppPasswordRecord?> FindByHashAsync(string hash, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Finds the app passwords with these <paramref name="ids"/>, each as <see cref="FindByHashAsync"/> does, in one read: which
+    /// of those that opened a connection or a stream still sign in (spec 0141). An id without an app password is left out.
+    /// </summary>
+    ValueTask<IReadOnlyList<AppPasswordRecord>> FindManyAsync(IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Sets the last use of <paramref name="id"/> to <paramref name="usedAt"/> when it is unset or earlier than

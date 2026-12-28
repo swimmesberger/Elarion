@@ -348,7 +348,8 @@ an expired session is renewed instead of retried.
 
 **A stream ends when its sign-in does.** The server closes a stream when the token or cookie that opened it expires
 (at least a minute after it opened), and the client reconnects with the credential it holds by then. A sign-in
-without a known end keeps its stream open.
+without a known end keeps its stream open. When the sign-in was withdrawn before, as with a revoked token or a closed account,
+the stream [ends then](/docs/capabilities/open-sign-ins), and the client is answered `401` until the person signs in again.
 
 Without the generator, a plain `EventSource` works too: pass the subscription set as the `subscriptions`
 query parameter (a URL-encoded JSON array of `{"topic":"…","resource":"…?"}`) and listen for the topic name

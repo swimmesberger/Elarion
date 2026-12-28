@@ -1,4 +1,5 @@
 using Elarion;
+using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Modules;
 using Elarion.Migrations;
 using Elarion.Sql;
@@ -224,6 +225,8 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
             () => sp.GetRequiredService<NpgsqlDataSource>(),
             sp.GetService<PostgreSqlHintTimings>() ?? PostgreSqlHintTimings.Default,
             sp.GetService<ILogger<PostgreSqlHints>>() ?? NullLogger<PostgreSqlHints>.Instance));
+        // Whose sign-in changed, told to every node over the same hints (spec 0141).
+        services.TryAddSingleton<ISignInRelay, SqlSignInRelay>();
         return services;
     }
 }

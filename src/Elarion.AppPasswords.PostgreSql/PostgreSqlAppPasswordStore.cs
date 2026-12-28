@@ -145,7 +145,7 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
     }
 
     /// <inheritdoc />
-    public async ValueTask<bool> RemoveAsync(AppPasswordOwner? owner, Guid id,
+    public async ValueTask<AppPasswordOwner?> RemoveAsync(AppPasswordOwner? owner, Guid id,
         CancellationToken cancellationToken = default) {
         await using var scope = scopeFactory.CreateAsyncScope();
         await using var transaction = await Database(scope).BeginTransactionAsync(cancellationToken)
@@ -153,22 +153,23 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
 
         // The owner never changes, so reading it before its lock is safe; another owner's app password is not found.
         var row = await transaction.FindAsync(AppPasswordRow.ByKey(id), cancellationToken).ConfigureAwait(false);
-        if (row is null || (owner is not null && row.GetOwner() != owner)) return false;
-        if (!await LockOwnerAsync(transaction, row.GetOwner(), cancellationToken).ConfigureAwait(false)) return false;
+        if (row is null || (owner is not null && row.GetOwner() != owner)) return null;
+        if (!await LockOwnerAsync(transaction, row.GetOwner(), cancellationToken).ConfigureAwait(false)) return null;
 
         var removed = await RemoveWithReplacedAsync(transaction, id, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return removed > 0;
+        return removed > 0 ? row.GetOwner() : null;
     }
 
     /// <inheritdoc />
-    public async ValueTask<int> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
+    public async ValueTask<IReadOnlyList<AppPasswordOwner>> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(holder);
         await using var scope = scopeFactory.CreateAsyncScope();
         var database = Database(scope);
         if (owner is not null)
-            return await RemoveHeldAsync(database, owner, holder, cancellationToken).ConfigureAwait(false);
+            return [.. Enumerable.Repeat(owner,
+                await RemoveHeldAsync(database, owner, holder, cancellationToken).ConfigureAwait(false))];
 
         IReadOnlyList<AppPasswordRow> rows;
         await using (var session = await database.OpenSessionAsync(cancellationToken).ConfigureAwait(false))
@@ -178,9 +179,10 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
                 .ConfigureAwait(false);
 
         // A transaction per owner, so none waits for one owner's lock while it holds another's.
-        var removed = 0;
+        var removed = new List<AppPasswordOwner>();
         foreach (var each in rows.Select(static row => row.GetOwner()).Distinct())
-            removed += await RemoveHeldAsync(database, each, holder, cancellationToken).ConfigureAwait(false);
+            removed.AddRange(Enumerable.Repeat(each,
+                await RemoveHeldAsync(database, each, holder, cancellationToken).ConfigureAwait(false)));
         return removed;
     }
 
@@ -193,15 +195,36 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
         var row = await session.QueryFirstOrDefaultAsync<AppPasswordRow>(
                 $"{AppPasswordRow.Select} WHERE hash = {hash}", cancellationToken)
             .ConfigureAwait(false);
-        // A row whose scope or holder this version cannot read never authenticates: fail closed rather than guess.
-        if (row is null || !AppPasswordScope.TryParse(row.Scope, out var parsed) || !row.TryReadHolder(out var holder))
-            return null;
-
-        var record = row.ToRecord(parsed, holder);
+        if (row is null || Read(row) is not { } record) return null;
         if (row.ServiceAccountId is not { } accountId) return record;
         var account = await session.FindAsync(ServiceAccountRow.ByKey(accountId), cancellationToken)
             .ConfigureAwait(false);
         return record with { ServiceAccount = account?.ToAccount() };
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<AppPasswordRecord>> FindManyAsync(IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(ids);
+        if (ids.Count == 0) return [];
+        await using var scope = scopeFactory.CreateAsyncScope();
+        await using var session = await Database(scope).OpenSessionAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await session.QueryAsync<AppPasswordRow>(
+                $"{AppPasswordRow.Select} WHERE id = ANY({SqlArray.Of(ids.ToArray())})", cancellationToken)
+            .ConfigureAwait(false);
+        var accountIds = rows.Select(static row => row.ServiceAccountId).OfType<Guid>().Distinct().ToArray();
+        var accounts = accountIds.Length == 0
+            ? []
+            : (await session.QueryAsync<ServiceAccountRow>(
+                    $"{ServiceAccountRow.Select} WHERE id = ANY({SqlArray.Of(accountIds)})", cancellationToken)
+                .ConfigureAwait(false)).ToDictionary(static account => account.Id);
+        var records = new List<AppPasswordRecord>(rows.Count);
+        foreach (var row in rows)
+            if (Read(row) is { } record)
+                records.Add(row.ServiceAccountId is { } accountId
+                    ? record with { ServiceAccount = accounts.GetValueOrDefault(accountId)?.ToAccount() }
+                    : record);
+        return records;
     }
 
     /// <inheritdoc />
@@ -216,6 +239,13 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
                  """,
                 cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    // A row whose scope or holder this version cannot read never authenticates: fail closed rather than guess.
+    private static AppPasswordRecord? Read(AppPasswordRow row) {
+        return AppPasswordScope.TryParse(row.Scope, out var scope) && row.TryReadHolder(out var holder)
+            ? row.ToRecord(scope, holder)
+            : null;
     }
 
     // The catalog, resolved per call: on a store per tenant it belongs to no tenant (ADR-0160).

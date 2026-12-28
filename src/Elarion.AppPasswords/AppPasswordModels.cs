@@ -172,6 +172,12 @@ public sealed record AppPasswordMatch {
     /// When a rotation replaced the credential; null for a current one. An event can report who still uses the old secret.
     /// </summary>
     public DateTimeOffset? ReplacedAt { get; init; }
+
+    /// <summary>
+    /// Whether Elarion's store holds the credential: set by <see cref="IAppPasswords"/>, and kept when an application's check
+    /// passes its match on. One of the application's own is not judged by that store.
+    /// </summary>
+    internal bool IsStored { get; init; }
 }
 
 /// <summary>An app password as an <see cref="IAppPasswordStore"/> keeps it: its listing data and the hash of its secret.</summary>
@@ -186,8 +192,8 @@ public sealed record AppPasswordRecord {
     public AppPasswordPrincipalKind PrincipalKind { get; init; }
 
     /// <summary>
-    /// The service account it belongs to, which <see cref="IAppPasswordStore.FindByHashAsync"/> reads with it; null for a
-    /// person's, and where a store only lists. Without it a service account's app password never verifies.
+    /// The service account it belongs to, which <see cref="IAppPasswordStore.FindByHashAsync"/> and
+    /// <see cref="IAppPasswordStore.FindManyAsync"/> read with it; null for a person's, and where a store only lists. Without it a service account's app password never verifies.
     /// </summary>
     public ServiceAccount? ServiceAccount { get; init; }
 
