@@ -36,6 +36,7 @@ export const Modules = {
   "Core": "Core",
   "Invoicing": "Invoicing",
   "Jobs": "Jobs",
+  "Mail": "Mail",
   "TimeTracking": "TimeTracking",
 } as const
 export type ModuleName = (typeof Modules)[keyof typeof Modules]
@@ -91,6 +92,13 @@ export const Permissions = {
     "resume": "jobs.schedules.resume",
     "runNow": "jobs.schedules.runNow",
   },
+  "mail": {
+    "cancel": "mail.cancel",
+    "get": "mail.get",
+    "list": "mail.list",
+    "sendAgain": "mail.sendAgain",
+    "settle": "mail.settle",
+  },
   "receipts": {
     "get": "receipts.get",
     "upload": "receipts.upload",
@@ -111,7 +119,7 @@ export const Permissions = {
     "signal": "workflows.runs.signal",
   },
 } as const
-export type PermissionName = "clients.create" | "clients.get" | "clients.list" | "clients.setTier" | "invoices.clientDunning" | "invoices.create" | "invoices.export" | "invoices.getExport" | "invoices.list" | "invoices.recordPayment" | "invoices.sendStatus" | "invoices.unbilledTime" | "jobs.cancel" | "jobs.cancelMany" | "jobs.deadMessages.get" | "jobs.deadMessages.list" | "jobs.deadMessages.remove" | "jobs.deadMessages.retry" | "jobs.deadMessages.retryMany" | "jobs.get" | "jobs.list" | "jobs.queues.list" | "jobs.queues.pause" | "jobs.queues.resume" | "jobs.retry" | "jobs.retryMany" | "jobs.schedules.list" | "jobs.schedules.pause" | "jobs.schedules.resume" | "jobs.schedules.runNow" | "receipts.get" | "receipts.upload" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets" | "workflows.runs.acceptChange" | "workflows.runs.cancel" | "workflows.runs.get" | "workflows.runs.list" | "workflows.runs.retryFrom" | "workflows.runs.signal"
+export type PermissionName = "clients.create" | "clients.get" | "clients.list" | "clients.setTier" | "invoices.clientDunning" | "invoices.create" | "invoices.export" | "invoices.getExport" | "invoices.list" | "invoices.recordPayment" | "invoices.sendStatus" | "invoices.unbilledTime" | "jobs.cancel" | "jobs.cancelMany" | "jobs.deadMessages.get" | "jobs.deadMessages.list" | "jobs.deadMessages.remove" | "jobs.deadMessages.retry" | "jobs.deadMessages.retryMany" | "jobs.get" | "jobs.list" | "jobs.queues.list" | "jobs.queues.pause" | "jobs.queues.resume" | "jobs.retry" | "jobs.retryMany" | "jobs.schedules.list" | "jobs.schedules.pause" | "jobs.schedules.resume" | "jobs.schedules.runNow" | "mail.cancel" | "mail.get" | "mail.list" | "mail.sendAgain" | "mail.settle" | "receipts.get" | "receipts.upload" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets" | "workflows.runs.acceptChange" | "workflows.runs.cancel" | "workflows.runs.get" | "workflows.runs.list" | "workflows.runs.retryFrom" | "workflows.runs.signal"
 
 /** No role vocabulary in the schema — any string is accepted. */
 export type RoleName = string

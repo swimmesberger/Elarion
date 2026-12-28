@@ -911,8 +911,8 @@ the Vite dev server and proxy the operations to the host.
 - **Work that must happen later is a durable job.** Which of job, schedule, node timer, after-commit work and
   integration event fits is on the page `concepts/background-work` ("Work that runs later"); read it before
   writing any of them.
-  `[Job("invoices.sendEmail")]` on a command handler, then
-  `await jobs.EnqueueAsync(new SendInvoiceEmail.Command { … }, ct)` (`IJobs`) inside the command that stores the data:
+  `[Job("invoices.handOver")]` on a command handler, then
+  `await jobs.EnqueueAsync(new HandOverInvoice.Command { … }, ct)` (`IJobs`) inside the command that stores the data:
   the job commits with it or not at all, and a worker of any node runs it through the handler's pipeline, retries it
   and takes it over after a crash (`Elarion.Jobs`, on the host's SQL database, nothing to register). Never enqueue it
   on `IAfterCommit` and never write a queue table or a background service for it. `[JobKey("stack",

@@ -3,7 +3,6 @@ using Billing.Api;
 using Billing.Application.Modules.Core;
 using Billing.Application.Modules.Invoicing.Services;
 using Billing.Infrastructure.Collections;
-using Billing.Infrastructure.Email;
 using Billing.Infrastructure.Ocr;
 using Elarion.AspNetCore.ProxyIdentity;
 using OpenTelemetry.Logs;
@@ -26,9 +25,10 @@ builder.Services.AddElarionMigrations(
 // of every request; the connection string is injected by the Aspire AppHost ("billing"), and the build-time schema tool
 // builds the host without it and never connects. Handlers inject the session (ISqlSession), so their statements and the
 // framework stores commit together. Because the database is PostgreSQL and the packages are referenced, the entry also registers
-// what the composed modules use: the durable bus of the integration events, the job store with its worker for the invoice email, the
-// morning's overdue run, the receipt scans and the exports, the workflow store of the invoices' dunning runs, the durable objects of the clients' dunning, the audit trail of the [Auditable] handlers (CreateClient,
-// CreateInvoice), the client events the Jobs page follows, across the nodes through PostgreSQL LISTEN/NOTIFY on the
+// what the composed modules use: the durable bus of the integration events, the mailer of the invoices and the reminders,
+// the job store with its worker for the morning's overdue run, the receipt scans and the exports, the workflow store of
+// the invoices' dunning runs, the durable objects of the clients' dunning, the audit trail of the [Auditable] handlers
+// (CreateClient, CreateInvoice), the client events the Jobs page follows, across the nodes through PostgreSQL LISTEN/NOTIFY on the
 // same database (a job's change on the node that runs it reaches the Jobs page open on any node), the handler cache
 // with its PostgreSQL second level, the resilience runtime and the generated policies, the validator, and every
 // module's and assembly's services. MCP and OpenAPI are served because their packages are referenced. MCP serves the
@@ -45,20 +45,19 @@ builder.AddElarion(elarion => elarion
     // (clients.create, invoices.list, …) unless it declares otherwise — the same check on the operation wire,
     // MCP and HTTP. Every permission is granted to the admin role; the people who only book time get the TimeTracking
     // module's permission sets (ADR-0217), so a module version that changes what booking needs keeps them working. The
-    // Jobs module's operator page shows to the roles that hold its sets: support looks, the operator also changes.
+    // Jobs module's operator page shows to the roles that hold its sets: support looks, the operator also changes. The same
+    // two look at the mails, and send one again that did not arrive.
     // elarion-grants.json, beside this file, lists what each role may do; a test rewrites it when that changes.
     .UseCurrentUser(user => user.UserIdClaimType = "sub")
     .UseAuthorization(grants => grants
         .GrantAll("admin")
         .Grant("employee", ElarionPermissionSets.TimeTracking.BookTime)
         .Grant("lead", ElarionPermissionSets.TimeTracking.BookTime, ElarionPermissionSets.TimeTracking.PlanTasks)
-        .Grant("support", ElarionPermissionSets.Jobs.Read)
-        .Grant("operator", ElarionPermissionSets.Jobs.Operate)));
+        .Grant("support", ElarionPermissionSets.Jobs.Read, ElarionPermissionSets.Mail.Read)
+        .Grant("operator", ElarionPermissionSets.Jobs.Operate, ElarionPermissionSets.Mail.Operate)));
 
-// Infrastructure capabilities behind the Invoicing module's ports: the email sender, the collections agency and the OCR
-// engine. (The account-standing credit policy is a Core [ModuleContract] with a Core-internal [Service] impl — so it
-// self-registers.)
-builder.Services.AddScoped<IInvoiceEmailSender, SmtpInvoiceEmailSender>();
+// Infrastructure capabilities behind the Invoicing module's ports: the collections agency and the OCR engine.
+// (The account-standing credit policy is a Core [ModuleContract] with a Core-internal [Service] impl, so it self-registers.)
 builder.Services.AddScoped<ICollectionsAgency, LoggingCollectionsAgency>();
 builder.Services.AddSingleton<IReceiptReader, FakeReceiptReader>();
 

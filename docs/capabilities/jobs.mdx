@@ -9,8 +9,9 @@ enqueueable; `IJobs.EnqueueAsync` stores it in the application's own PostgreSQL 
 transaction of the caller; a worker on any node runs it through the handler's whole pipeline. The job exists exactly
 when the data of the command that enqueued it does, and it survives a restart, a deployment and a crash.
 
-Use a job for work the application must do once, whoever asked for it, and that must not get lost: a mail after an
-invoice was stored, a deployment, an export that takes an hour.
+Use a job for work the application must do once, whoever asked for it, and that must not get lost: a call to another
+system after an invoice was stored, a deployment, an export that takes an hour. A mail needs no job of yours: the
+[mailer](/docs/capabilities/mail) stores it in the same transaction and sends it.
 
 ## Job, schedule, timer, event or after-commit work
 
@@ -55,9 +56,9 @@ A host that composes a job without `Elarion.Jobs`, or without a SQL database, re
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 
-[Job("invoices.sendEmail")]
-public sealed class SendInvoiceEmail(ISqlSession db, IInvoiceEmailSender email)
-    : IHandler<SendInvoiceEmail.Command> {
+[Job("invoices.handOver")]
+public sealed class HandOverInvoice(ISqlSession db, ICollectionsAgency agency)
+    : IHandler<HandOverInvoice.Command> {
     public sealed record Command : ICommand {
         public required Guid InvoiceId { get; init; }
     }
@@ -80,7 +81,7 @@ The name is a stored contract, because the store keeps it with every job. To ren
 `Aliases`, and keep it there until no job of that name can be stored any more:
 
 ```csharp
-[Job("invoices.sendEmail", Aliases = ["invoicing.sendInvoiceEmail"])]
+[Job("invoices.handOver", Aliases = ["invoicing.handOverInvoice"])]
 ```
 
 | Property | Default | Meaning |
@@ -117,20 +118,18 @@ The worker resolves the handler, not the way in, so who may call is not asked an
 Inject `IJobs` into a handler or a service:
 
 ```csharp
-public sealed class CreateInvoice(ISqlSession db, IJobs jobs)
-    : IHandler<CreateInvoice.Command, Result<Guid>> {
-    public async ValueTask<Result<Guid>> HandleAsync(Command command, CancellationToken ct) {
-        var id = Guid.CreateVersion7();
-        await db.InsertAsync(new Invoice { Id = id, /* … */ }, ct);
-        await jobs.EnqueueAsync(new SendInvoiceEmail.Command { InvoiceId = id }, ct);
-        return id;
+public sealed class GiveUpInvoice(ISqlSession db, IJobs jobs) : IHandler<GiveUpInvoice.Command> {
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        await db.UpdateAsync(Invoice.ByKey(command.InvoiceId), [Invoice.Set.Status(InvoiceStatus.GivenUp)], ct);
+        await jobs.EnqueueAsync(new HandOverInvoice.Command { InvoiceId = command.InvoiceId }, ct);
+        return Result.Success();
     }
 }
 ```
 
 - **Inside a unit of work**, the enqueue writes the job in that transaction. Workers see the job when the command
   commits, and the job does not exist when the command rolls back. There is no after-commit callback to write and no
-  window in which the invoice exists without its mail.
+  window in which the invoice is given up and nobody is told.
 - **Outside a unit of work**, the job is stored when the call returns.
 - **Later:** pass `JobOptions` with a due time or a delay, not both.
 
@@ -682,12 +681,12 @@ Without a policy a job gets ten attempts, with delays that start at ten seconds,
 randomized. `Retry` applies the attempts, delays and timeout of a named resilience policy instead:
 
 ```csharp
-[ResiliencePolicy("invoice-email", MaxRetryAttempts = 4, Delay = "10s",
+[ResiliencePolicy("collections-agency", MaxRetryAttempts = 4, Delay = "10s",
     Backoff = ResilienceBackoffType.Exponential, MaxDelay = "5m", UseJitter = true, Timeout = "30s")]
-public static partial class InvoiceEmailPolicy;
+public static partial class CollectionsAgencyPolicy;
 
-[Job("invoices.sendEmail", Retry = InvoiceEmailPolicy.Name)]
-public sealed class SendInvoiceEmail(/* … */) : IHandler<SendInvoiceEmail.Command> { /* … */ }
+[Job("invoices.handOver", Retry = CollectionsAgencyPolicy.Name)]
+public sealed class HandOverInvoice(/* … */) : IHandler<HandOverInvoice.Command> { /* … */ }
 ```
 
 A job that waits for its retry occupies no worker, no place in its queue's limit and not its key.

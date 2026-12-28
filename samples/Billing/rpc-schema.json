@@ -906,8 +906,20 @@
       "result": {
         "type": "object",
         "properties": {
-          "status": {
-            "type": "string"
+          "mail": {
+            "enum": [
+              "Waiting",
+              "Accepted",
+              "Sent",
+              "Delivered",
+              "Bounced",
+              "Failed",
+              "Expired",
+              "Uncertain",
+              "Cancelled",
+              "Captured",
+              null
+            ]
           },
           "sentAt": {
             "type": [
@@ -916,10 +928,7 @@
             ],
             "format": "date-time"
           }
-        },
-        "required": [
-          "status"
-        ]
+        }
       },
       "module": "Invoicing",
       "errors": {
@@ -1280,7 +1289,8 @@
                       "BusinessRule",
                       "Internal",
                       "Unauthorized",
-                      "DecisionRequired"
+                      "DecisionRequired",
+                      "RateLimited"
                     ]
                   },
                   "message": {
@@ -1433,7 +1443,8 @@
                         "BusinessRule",
                         "Internal",
                         "Unauthorized",
-                        "DecisionRequired"
+                        "DecisionRequired",
+                        "RateLimited"
                       ]
                     },
                     "message": {
@@ -1813,7 +1824,8 @@
                       "BusinessRule",
                       "Internal",
                       "Unauthorized",
-                      "DecisionRequired"
+                      "DecisionRequired",
+                      "RateLimited"
                     ]
                   },
                   "message": {
@@ -2136,7 +2148,8 @@
                         "BusinessRule",
                         "Internal",
                         "Unauthorized",
-                        "DecisionRequired"
+                        "DecisionRequired",
+                        "RateLimited"
                       ]
                     },
                     "message": {
@@ -3230,6 +3243,785 @@
         ]
       }
     },
+    "mail.cancel": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The mail\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "wasCancelled": {
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "Waiting",
+              "Accepted",
+              "Sent",
+              "Delivered",
+              "Bounced",
+              "Failed",
+              "Expired",
+              "Uncertain",
+              "Cancelled",
+              "Captured"
+            ]
+          }
+        },
+        "required": [
+          "wasCancelled",
+          "state"
+        ]
+      },
+      "module": "Mail",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "mail.not_found": {
+          "kind": "not_found"
+        },
+        "mail.tenant_required": {
+          "kind": "business_rule"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "mail.cancel"
+        ]
+      }
+    },
+    "mail.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The mail\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "mail": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "state": {
+                "enum": [
+                  "Waiting",
+                  "Accepted",
+                  "Sent",
+                  "Delivered",
+                  "Bounced",
+                  "Failed",
+                  "Expired",
+                  "Uncertain",
+                  "Cancelled",
+                  "Captured"
+                ]
+              },
+              "recipient": {
+                "type": "string"
+              },
+              "subject": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "confidential": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "expiresAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "acceptedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "endedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "complainedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "failureCode": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "failureMessage": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "wait": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "until": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "attempts": {
+                    "type": "integer"
+                  },
+                  "reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ofAccount": {
+                    "type": "boolean"
+                  },
+                  "inDoubtSince": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "until",
+                  "attempts",
+                  "ofAccount"
+                ]
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "recipient",
+              "confidential",
+              "createdAt",
+              "expiresAt"
+            ]
+          },
+          "sender": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "replyTo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "html": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fileName": {
+                  "type": "string"
+                },
+                "contentType": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "integer"
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "contentId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "isDeleted": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "fileName",
+                "contentType",
+                "size",
+                "sha256",
+                "isDeleted"
+              ]
+            }
+          },
+          "unsubscribe": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "onceKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "againOf": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "sentAgainAs": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "service": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "serviceAccount": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serviceMailId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isFollowed": {
+            "type": "boolean"
+          },
+          "followProblem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "canBeSentAgain": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mail",
+          "files",
+          "isFollowed",
+          "canBeSentAgain"
+        ]
+      },
+      "module": "Mail",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "mail.not_found": {
+          "kind": "not_found"
+        },
+        "mail.tenant_required": {
+          "kind": "business_rule"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "mail.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "mail.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "state": {
+                "enum": [
+                  "Waiting",
+                  "Accepted",
+                  "Sent",
+                  "Delivered",
+                  "Bounced",
+                  "Failed",
+                  "Expired",
+                  "Uncertain",
+                  "Cancelled",
+                  "Captured",
+                  null
+                ],
+                "description": "The mails in one state, such as Failed or Uncertain."
+              },
+              "recipient": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The mails to one address."
+              },
+              "createdFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The mails enqueued at or after this time."
+              },
+              "createdBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The mails enqueued before this time."
+              }
+            },
+            "description": "Which mails; leave it out for every mail."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The endCursor of the page before, to read the page after it."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The startCursor of the page after, to read the page before it."
+          },
+          "size": {
+            "type": "integer",
+            "description": "How many mails a page holds: 20 unless set, at most 100."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "state": {
+                  "enum": [
+                    "Waiting",
+                    "Accepted",
+                    "Sent",
+                    "Delivered",
+                    "Bounced",
+                    "Failed",
+                    "Expired",
+                    "Uncertain",
+                    "Cancelled",
+                    "Captured"
+                  ]
+                },
+                "recipient": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "confidential": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "expiresAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "acceptedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "endedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "complainedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "failureCode": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "failureMessage": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "wait": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "until": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "attempts": {
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "ofAccount": {
+                      "type": "boolean"
+                    },
+                    "inDoubtSince": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "until",
+                    "attempts",
+                    "ofAccount"
+                  ]
+                },
+                "traceId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "state",
+                "recipient",
+                "confidential",
+                "createdAt",
+                "expiresAt"
+              ]
+            }
+          },
+          "startCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasNext",
+          "hasPrevious"
+        ]
+      },
+      "module": "Mail",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "mail.malformed_cursor": {
+          "kind": "validation"
+        },
+        "mail.tenant_required": {
+          "kind": "business_rule"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "mail.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "mail.sendAgain": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of a mail that is Failed, Expired or Bounced."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "enum": [
+              "Waiting",
+              "Accepted",
+              "Sent",
+              "Delivered",
+              "Bounced",
+              "Failed",
+              "Expired",
+              "Uncertain",
+              "Cancelled",
+              "Captured"
+            ]
+          },
+          "outcome": {
+            "enum": [
+              "Added",
+              "AlreadyEnqueued"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "outcome"
+        ]
+      },
+      "module": "Mail",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "mail.content_gone": {
+          "kind": "business_rule"
+        },
+        "mail.invalid_account": {
+          "kind": "business_rule"
+        },
+        "mail.no_account": {
+          "kind": "business_rule"
+        },
+        "mail.not_found": {
+          "kind": "not_found"
+        },
+        "mail.not_undelivered": {
+          "kind": "business_rule"
+        },
+        "mail.receipt_unknown": {
+          "kind": "business_rule"
+        },
+        "mail.sent_meanwhile": {
+          "kind": "business_rule"
+        },
+        "mail.tenant_required": {
+          "kind": "business_rule"
+        },
+        "mail.uncertain": {
+          "kind": "business_rule"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "mail.sendAgain"
+        ]
+      }
+    },
+    "mail.settle": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of a mail that is Uncertain."
+          },
+          "wasSent": {
+            "type": "boolean",
+            "description": "Whether the mail was sent, as the mail service\u0027s own list or the recipient says."
+          }
+        },
+        "required": [
+          "id",
+          "wasSent"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "enum": [
+              "Waiting",
+              "Accepted",
+              "Sent",
+              "Delivered",
+              "Bounced",
+              "Failed",
+              "Expired",
+              "Uncertain",
+              "Cancelled",
+              "Captured"
+            ]
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "module": "Mail",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "mail.not_found": {
+          "kind": "not_found"
+        },
+        "mail.not_uncertain": {
+          "kind": "business_rule"
+        },
+        "mail.tenant_required": {
+          "kind": "business_rule"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "mail.settle"
+        ]
+      }
+    },
     "receipts.get": {
       "params": {
         "type": "object",
@@ -4312,7 +5104,8 @@
                   "BusinessRule",
                   "Internal",
                   "Unauthorized",
-                  "DecisionRequired"
+                  "DecisionRequired",
+                  "RateLimited"
                 ]
               },
               "message": {
@@ -4399,7 +5192,8 @@
                         "BusinessRule",
                         "Internal",
                         "Unauthorized",
-                        "DecisionRequired"
+                        "DecisionRequired",
+                        "RateLimited"
                       ]
                     },
                     "message": {
@@ -4870,6 +5664,9 @@
       "Jobs": {
         "features": []
       },
+      "Mail": {
+        "features": []
+      },
       "TimeTracking": {
         "features": []
       }
@@ -5026,6 +5823,31 @@
         "verb": "runNow"
       },
       {
+        "permission": "mail.cancel",
+        "resource": "mail",
+        "verb": "cancel"
+      },
+      {
+        "permission": "mail.get",
+        "resource": "mail",
+        "verb": "get"
+      },
+      {
+        "permission": "mail.list",
+        "resource": "mail",
+        "verb": "list"
+      },
+      {
+        "permission": "mail.sendAgain",
+        "resource": "mail",
+        "verb": "sendAgain"
+      },
+      {
+        "permission": "mail.settle",
+        "resource": "mail",
+        "verb": "settle"
+      },
+      {
         "permission": "receipts.get",
         "resource": "receipts",
         "verb": "get"
@@ -5140,6 +5962,31 @@
           "jobs.schedules.list",
           "workflows.runs.get",
           "workflows.runs.list"
+        ]
+      },
+      {
+        "id": "mail:operate",
+        "module": "Mail",
+        "name": "operate",
+        "label": "Operate mails",
+        "description": "Look at the mails, send one again that did not arrive, say of an uncertain one whether it was sent, and cancel one that waits.",
+        "permissions": [
+          "mail.cancel",
+          "mail.get",
+          "mail.list",
+          "mail.sendAgain",
+          "mail.settle"
+        ]
+      },
+      {
+        "id": "mail:read",
+        "module": "Mail",
+        "name": "read",
+        "label": "Look at mails",
+        "description": "List the mails of the application and read one with its text, unless it is confidential. Changes nothing.",
+        "permissions": [
+          "mail.get",
+          "mail.list"
         ]
       },
       {

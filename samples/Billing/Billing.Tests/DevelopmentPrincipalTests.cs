@@ -46,7 +46,8 @@ public sealed class DevelopmentPrincipalTests(BillingHost host) : IClassFixture<
     public async Task OutsideDevelopment_TheHeaderSignsNobodyIn() {
         host.SkipWhenUnavailable();
         await using var node = host.CreateHost(runWorker: false,
-            settings: new Dictionary<string, string> { ["environment"] = "Production" });
+            // Outside Development a host names its mail service, or it does not start.
+            settings: new Dictionary<string, string> { ["environment"] = "Production", ["Elarion:Mail:Service"] = "Capture" });
         using var client = node.CreateClient();
         client.DefaultRequestHeaders.Add(ProxyIdentityDefaults.DevelopmentRolesHeader, "admin");
 
