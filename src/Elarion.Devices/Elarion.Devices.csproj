@@ -9,7 +9,7 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Description>Devices for Elarion (ADR-0269, ADR-0054): IDevices keeps a row per device with a kind, a name and a state, issues single-use pairing codes a person can type, pairs a device in the caller's unit of work, repeatably when the answer was lost, replaces a device token with an overlap and imports existing devices, takes what a device reports, keeps its history and marks a silent one offline once (ADR-0270); IDeviceCredentials checks a device token (stored as its SHA-256) or gives the key to HmacChallengeVerifier, for connections without TLS; DevicePrincipal says who a device is. The module Devices has the operations and the client event of a page for operators. The store is rows on the PostgreSQL database the application already runs, with or without EF Core, written in the caller's unit of work, with a migration stream of its own; one in memory is for tests.</Description>
+    <Description>Devices for Elarion (ADR-0269, ADR-0054): IDevices keeps a row per device with a kind, a name and a state, issues single-use pairing codes a person can type, pairs a device in the caller's unit of work, repeatably when the answer was lost, replaces a device token with an overlap and imports existing devices, takes what a device reports, keeps its history and marks a silent one offline once (ADR-0270); IDeviceCredentials checks a device token (stored as its SHA-256) or gives the key to HmacChallengeVerifier, for connections without TLS; DevicePrincipal says who a device is. The module Devices has the operations and the client event of a page for operators. A command to a device is a record beside a message of Elarion.Queues, whose consumer is the device (ADR-0291). The store is rows on the PostgreSQL database the application already runs, with or without EF Core, written in the caller's unit of work, with a migration stream of its own; one in memory is for tests.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
@@ -21,6 +21,8 @@
     <ProjectReference Include="..\Elarion.ClientEvents\Elarion.ClientEvents.csproj"/>
     <!-- A device is asked over its connection, on whichever node it is (spec 0133, FR-015). -->
     <ProjectReference Include="..\Elarion.Connections.PostgreSql\Elarion.Connections.PostgreSql.csproj"/>
+    <!-- A command to a device is a message of the queue, which orders, expires and gives it out (ADR-0291). -->
+    <ProjectReference Include="..\Elarion.Queues\Elarion.Queues.csproj"/>
     <!-- The store is written against the SQL session (ADR-0145); its rows are generated [SqlRecord] mappers. -->
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
     <!-- Its tables are a step of the host's migration plan, in a stream of their own (ADR-0143). -->

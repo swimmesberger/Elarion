@@ -130,7 +130,7 @@ internal sealed partial class DeviceService {
         else
             await openWork.EndCommandAsync(report.Id, device.Id, report.State,
                 report.State == DeviceCommandState.Succeeded ? report.Result?.GetRawText() : null,
-                report.State == DeviceCommandState.Failed ? report.Error : null, now, false, cancellationToken)
+                report.State == DeviceCommandState.Failed ? report.Error : null, now, cancellationToken)
                 .ConfigureAwait(false);
     }
 

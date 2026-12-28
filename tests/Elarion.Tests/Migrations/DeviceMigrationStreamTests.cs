@@ -64,7 +64,10 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
                 ("Elarion.Devices", "3", MigrationOutcome.Applied),
                 ("Elarion.Devices", "4", MigrationOutcome.Applied),
                 ("Elarion.Devices", "5", MigrationOutcome.Applied),
-                ("Elarion.Devices.Work", "1", MigrationOutcome.Applied));
+                ("Elarion.Devices.Work", "1", MigrationOutcome.Applied),
+                ("Elarion.Devices.Work", "2", MigrationOutcome.Applied),
+                ("Elarion.Queues", "1", MigrationOutcome.Applied),
+                ("Elarion.Queues", "2", MigrationOutcome.Applied));
         (await ScalarAsync<long>(connectionString,
                 "SELECT count(*) FROM information_schema.tables "
                 + "WHERE table_name IN ('elarion_devices', 'elarion_device_keys', 'elarion_device_pairing_codes', "
@@ -76,7 +79,7 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
             .Should().Be("1,2,3,4,5");
         (await ScalarAsync<string>(connectionString,
                 "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_device_work_schema_history"))
-            .Should().Be("1");
+            .Should().Be("1,2");
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_schema_history")).Should().Be(0);
     }
 
@@ -120,7 +123,7 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
         }
 
         await using var host = BuildHost(connectionString);
-        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(7);
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(10);
 
         // No second copy of an index the EF Core model created, and the one version 3 adds.
         (await ScalarAsync<long>(connectionString,
@@ -132,6 +135,38 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
         match.Device.Kind.Should().Be(Device.UnassignedKind);
         (await ScalarAsync<string>(connectionString, "SELECT device_id FROM elarion_device_pairing_codes"))
             .Should().Be("legacy-device");
+    }
+
+    // Nothing would send or end a command that has no message.
+    [Fact]
+    public async Task Spec0142_FR023_ACommandThatWasOpen_EndsAsCancelled_AndSaysWhy_WhenCommandsMoveToTheQueue() {
+        var connectionString = await CreateDatabaseAsync();
+        await using (var before = BuildHost(connectionString)) {
+            await before.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        }
+
+        // Takes version 2 back.
+        await ExecuteAsync(connectionString, "DELETE FROM elarion_device_work_schema_history WHERE version = '2'");
+        await ExecuteAsync(connectionString,
+            """CREATE INDEX "IX_elarion_device_commands_expires_at" ON elarion_device_commands (expires_at) WHERE state < 3""");
+        await ExecuteAsync(connectionString,
+            """CREATE UNIQUE INDEX "UX_elarion_device_commands_sent" ON elarion_device_commands (device_id) WHERE state IN (1, 2)""");
+        await ExecuteAsync(connectionString, """
+            INSERT INTO elarion_device_commands (id, device_id, kind, name, arguments, state, runs_for, created_at, expires_at)
+            SELECT gen_random_uuid(), 'device-' || n, 'valve', 'open', '{}', n, interval '1 minute', now(), now() + interval '1 hour'
+            FROM generate_series(0, 3) n
+            """);
+        await using var host = BuildHost(connectionString);
+
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().ContainSingle();
+
+        (await ScalarAsync<string>(connectionString, """
+                SELECT string_agg(device_id || ':' || state || ':' || (ended_at IS NOT NULL) || ':' || (error LIKE '%Send it again.'), ','
+                    ORDER BY device_id) FROM elarion_device_commands WHERE error IS NOT NULL
+                """))
+            .Should().Be("device-0:6:true:true,device-1:6:true:true,device-2:6:true:true");
+        (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_device_commands WHERE state = 3 AND error IS NULL"))
+            .Should().Be(1, "what had ended stays as it was");
     }
 
     // Spec 0111, FR-035 to FR-037: a database of the version before with devices of every kind, whose nodes keep running.

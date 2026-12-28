@@ -3,6 +3,7 @@ using System.Text.Json;
 using AwesomeAssertions;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Devices;
+using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
@@ -272,6 +273,22 @@ public abstract class DeviceOpenWorkContractTests {
     }
 
     [Fact]
+    public async Task FR020_Replace_MakesRoomForItself_AndCancelsNothingWhenThereIsNone() {
+        await using var caller = await CallerAsync();
+        var device = await caller.ConfiguredAsync();
+        var waiting = await caller.SendAsync(device.Id, new Blink());
+        for (var index = 1; index < DeviceCommandLimits.MaxOpen; index++) await caller.SendAsync(device.Id, new OpenValve());
+
+        var newest = await caller.SendAsync(device.Id, new Blink());
+
+        (await caller.StateAsync(waiting)).Should().Be(DeviceCommandState.Cancelled);
+        await caller.Commands.CancelAsync(newest, Ct);
+        await caller.SendAsync(device.Id, new OpenValve());
+        (await caller.Commands.SendAsync(device.Id, new Blink(), cancellationToken: Ct)).Error.Code
+            .Should().Be(DeviceErrorCodes.CommandsFull);
+    }
+
+    [Fact]
     public async Task FR021_OnlyAWaitingCommand_IsCancelled() {
         await using var caller = await CallerAsync();
         var device = await caller.ConfiguredAsync();
@@ -522,7 +539,7 @@ internal static class DeviceOpenWorkCalls {
 }
 
 /// <summary>The running links of one node.</summary>
-internal sealed class LinkNode(DeviceLinks links) : IAsyncDisposable {
+internal sealed class LinkNode(DeviceLinks links, QueueWorker? queue) : IAsyncDisposable {
     public DeviceLinks Links => links;
 
     public static async Task<LinkNode> StartAsync(IServiceProvider services) {
@@ -536,12 +553,13 @@ internal sealed class LinkNode(DeviceLinks links) : IAsyncDisposable {
         }
         else await links.StartAsync(ct);
 
-        return new LinkNode(links);
+        return new LinkNode(links, services.GetService<QueueWorker>());
     }
 
-    /// <summary>One round now, apart from those the clock starts.</summary>
-    public Task RoundAsync() {
-        return links.RunOnceAsync(TestContext.Current.CancellationToken);
+    /// <summary>One round now, apart from those the clock starts, after the queue's own, which ends what is over.</summary>
+    public async Task RoundAsync() {
+        if (queue is not null) await queue.EndOverAsync();
+        await links.RunOnceAsync(TestContext.Current.CancellationToken);
     }
 
     public async ValueTask DisposeAsync() {

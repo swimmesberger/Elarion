@@ -473,7 +473,7 @@ implement `IConfiguredBy<ValveSettingsSource>`, an `IDeviceConfigurationSource<V
 `IDeviceConfigurations.ChangedAsync(deviceIds)` in the unit of work that changes them. Something to do once: declare
 `[DeviceCommand("water", Expires = "10m")] record Water(int Seconds) : IDeviceCommand<Valve, Watered>;`, call
 `IDeviceCommands.SendAsync(id, new Water(30))`, which returns an id and does not wait, and consume `DeviceCommandEnded` or read
-`GetResultAsync<Watered>(id)`. Arguments are stored in the clear, so a secret goes into the configuration. A
+`GetResultAsync<Watered>(id)`. Send last in the unit of work, and to more than 5,000 devices in several. Arguments are stored in the clear, so a secret goes into the configuration. A
 question somebody waits for is neither: declare a `[ClientCall]` and call `IDeviceCalls.CallAsync(id, new ReadValve(3))`, which answers
 within seconds or fails with `client.not_connected`, and works only while the device holds a link. A device that polls gets
 both from `TakeOpenWorkAsync` after its report; one that stays connected through `IDeviceLinks.OpenAsync(identity, target)`.

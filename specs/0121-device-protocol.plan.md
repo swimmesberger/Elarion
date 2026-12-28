@@ -66,6 +66,8 @@ be in another database. No configuration row means version 1 is wanted. Version 
 - **Next** is the command that was sent or runs, else the oldest that waits. An overdue one is ended first.
 - **A report** locks the device in the catalog, checks the link's number, and then writes the configuration and the command in
   the store of the caller. `DeviceReport` gets `Configuration`, `Command` and `Link` for it.
+- **Since [spec 0142](0142-queue-consumers-outside-the-application.md)** a command is also a message of the queue: the queue says what is
+  next and its worker ends what is overdue, in place of the upkeep below.
 - **Upkeep** every 30 seconds in each store: ends overdue commands with `UPDATE … RETURNING` and publishes their events in that
   transaction; `SKIP LOCKED` lets several nodes do it. A command that was sent gets ten seconds on top, for an outcome under way.
 

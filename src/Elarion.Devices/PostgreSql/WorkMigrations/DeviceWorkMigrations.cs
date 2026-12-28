@@ -71,3 +71,27 @@ internal sealed class DeviceWorkTablesMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+/// <summary>Version 2: the queue decides which command is next and which is overdue (spec 0142, FR-023).</summary>
+/// <remarks>A command that is open now has no message, so nothing would send it or end it: it ends here, and says why.</remarks>
+internal sealed class DeviceCommandsOnTheQueueMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Leave the order and the expiry of device commands to the queue";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(
+            """
+            DROP INDEX "UX_elarion_device_commands_sent";
+            DROP INDEX "IX_elarion_device_commands_expires_at";
+            UPDATE elarion_device_commands
+            SET state = 6, ended_at = now(), error = 'It was open when device commands moved to the queue. Send it again.'
+            WHERE state < 3;
+            """,
+            cancellationToken);
+    }
+}

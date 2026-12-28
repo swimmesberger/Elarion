@@ -25,7 +25,7 @@ is such a device in C, for an ESP32.
 
 ```csharp
 builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // the database, for the SQL session
-builder.Services.AddElarionMigrations();                      // creates the tables (streams Elarion.Devices and .Work)
+builder.Services.AddElarionMigrations();                      // creates the tables, those of the queues too
 builder.Services.AddElarionPostgreSqlDevices();
 ```
 
@@ -370,6 +370,23 @@ command is in one of these states:
 - **Arguments and results are stored in the clear**, and deleted with the history's retention. A secret belongs into the
   configuration.
 - A device can have 100 open commands. More fail with `device.commands_full`.
+
+### Commands are messages of a queue
+
+On PostgreSQL each open command is a message of the [queue](/docs/capabilities/queues) `devices.command`, with the id of the command and one
+key per device. The device is its [consumer outside the application](/docs/capabilities/queues#a-consumer-outside-the-application). The
+package registers the queues itself, and keeps the options of a host that does it too. For you this means:
+
+- **You can pause all commands** with `IQueueControl.PauseAsync("devices.command", reason)`. What is sent meanwhile waits, and still expires.
+  After `ResumeAsync` connected devices get their commands within 30 seconds. `PerNode`, `AcrossNodes` and `Priority` do not apply.
+- **At least one node has to run the queue's worker**, which it does unless `Elarion:Queues:RunWorker` is `false`. It ends the commands
+  whose time is over, within 30 seconds, and at once when the device or its link looks for its next command. Until then a device that does not answer holds back its next command.
+- **Commands keep the order of the commits.** Two units of work that send to the same device therefore wait for each other, and so does
+  the report that ends a command of it. Keep a unit of work that sends short.
+- **Send last.** Change, block or rename the device first, and send to several devices in the order of their ids. In another order two
+  units of work can end in a deadlock, of which PostgreSQL lets one fail.
+- **One unit of work can send to 5,000 devices.** Each device is a lock until the commit, and PostgreSQL's default settings have room for
+  about 10,000; then it answers `out of shared memory`. Send to more devices in several units of work.
 
 The end of a command is an integration event, published once, in the transaction that notes it and in the tenant of the device:
 
@@ -728,8 +745,8 @@ paired and your rows are not there: the device repeats its request, and the hand
 history are in the catalog too. `DeviceWentOffline` and `DeviceCameBack` reach the consumers of the device's tenant, twice if a
 crash comes between the event and the mark, and not at all for a tenant that is not active or a device without one.
 
-Configurations and commands are different: `elarion_device_configurations` and `elarion_device_commands` are in the tenant's
-store, so a change commits with the tenant's data. A device in no tenant has neither on such a host. Both are written before
+Configurations and commands are different: `elarion_device_configurations`, `elarion_device_commands` and the messages of the commands
+are in the tenant's store, so a change commits with the tenant's data. A device in no tenant has neither on such a host. Both are written before
 the rest of a report, so a crash in between repeats the part in the catalog.
 
 ## Device keys
@@ -841,6 +858,12 @@ app.MapGet("/account", ShowAccount)
         .RequireAuthenticatedUser()
         .RequireAssertion(context => !DevicePrincipal.IsDevice(context.User)));
 ```
+
+## Upgrade from devices with commands of their own table
+
+`Elarion.Devices` brings `Elarion.Queues` along, whose tables come with the stream `Elarion.Queues`. A command that is open when the
+migration runs has no message, so it ends as `Cancelled` and says so in its error; send it again. No `DeviceCommandEnded` is published for it.
+Stop the nodes of the earlier version before you migrate: what they send afterwards has no message either.
 
 ## Upgrade from devices without client calls
 

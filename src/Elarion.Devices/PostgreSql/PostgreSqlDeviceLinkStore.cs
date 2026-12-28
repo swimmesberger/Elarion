@@ -1,7 +1,5 @@
-using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.MultiTenancy;
-using Elarion.Abstractions.Pipeline;
-using Elarion.AmbientTenant;
+using Elarion.Abstractions.Queues;
 using Elarion.Sql;
 using Elarion.StoreLoop;
 using Microsoft.Extensions.DependencyInjection;
@@ -10,16 +8,14 @@ using Microsoft.Extensions.Logging;
 namespace Elarion.Devices.PostgreSql;
 
 /// <summary>
-/// The links of devices in the catalog, and the round over every store that finds what a hint missed and ends commands whose
-/// time is over (spec 0121).
+/// The links of devices in the catalog, and the round over every store that finds what a hint missed (spec 0121).
 /// </summary>
 internal sealed class PostgreSqlDeviceLinkStore(
     IServiceScopeFactory scopeFactory,
     ISqlCatalogDatabase database,
     ILogger<PostgreSqlDeviceLinkStore> logger,
     IStoreLoop? stores = null) : IDeviceLinkStore {
-    // What one transaction ends or one statement deletes, so that none holds its locks for long.
-    private const int EndBatch = 500;
+    // What one statement deletes, so that none holds its locks for long.
     private const int PurgeBatch = 5000;
 
     /// <inheritdoc />
@@ -59,40 +55,18 @@ internal sealed class PostgreSqlDeviceLinkStore(
                 .Select(static device => device.Id).ToArray();
             if (ids.Length == 0) return;
 
-            var rows = await scope.ServiceProvider.GetRequiredService<ISqlSession>().QueryAsync<DeviceLinkPeekRow>(
-                    $"""
-                     SELECT i.id AS device_id, COALESCE(c.wanted, 1) AS wanted, n.id AS next_command
-                     FROM unnest({SqlArray.Of(ids)}) AS i (id)
-                     LEFT JOIN {DeviceConfigurationRow.Table} c ON c.device_id = i.id
-                     LEFT JOIN LATERAL (
-                         SELECT id FROM {DeviceCommandRow.Table} WHERE device_id = i.id AND state < 3
-                         ORDER BY (state = 0), seq LIMIT 1) n ON true
-                     """,
-                    token)
-                .ConfigureAwait(false);
-            lock (found) found.AddRange(rows.Select(static row => new DeviceLinkPeek(row.DeviceId, row.Wanted, row.NextCommand)));
+            var wanted = (await scope.ServiceProvider.GetRequiredService<ISqlSession>().QueryAsync<DeviceWantedRow>(
+                    $"{DeviceWantedRow.Select} WHERE device_id = ANY({SqlArray.Of(ids)})", token).ConfigureAwait(false))
+                .ToDictionary(static row => row.DeviceId, static row => row.Wanted, StringComparer.Ordinal);
+            var next = (await scope.ServiceProvider.GetRequiredService<IQueueStore>()
+                    .PeekAsync(DeviceCommandMessages.Name, [.. ids.Select(DeviceCommandMessages.KeyOf)], token).ConfigureAwait(false))
+                .ToDictionary(static message => message.Key!, static message => message.Id, StringComparer.Ordinal);
+            // A device without a row wants version 1.
+            lock (found)
+                found.AddRange(ids.Select(id => new DeviceLinkPeek(id, wanted.GetValueOrDefault(id, 1),
+                    next.TryGetValue(DeviceCommandMessages.KeyOf(id), out var command) ? command : null)));
         }, logger, "Reading what is open for linked devices", cancellationToken).ConfigureAwait(false);
         return found;
-    }
-
-    /// <inheritdoc />
-    public async ValueTask EndOverdueAsync(DateTimeOffset now, CancellationToken cancellationToken) {
-        var sentBefore = now - DeviceCommandEntry.Grace;
-        await EveryStore.RunAsync(stores, scopeFactory, async (scopes, token) => {
-            List<string> tenants;
-            await using (var scope = scopes.CreateAsyncScope())
-                tenants = await scope.ServiceProvider.GetRequiredService<ISqlSession>().QueryValuesAsync<string>(
-                        $"""
-                         SELECT DISTINCT COALESCE(tenant_id, '') FROM {DeviceCommandRow.Table}
-                         WHERE state < 3 AND expires_at <= {now} AND (state = 0 OR expires_at <= {sentBefore})
-                         """,
-                        token)
-                    .ConfigureAwait(false);
-            foreach (var tenant in tenants)
-                while (await EndOverdueAsync(scopes, tenant, now, sentBefore, token).ConfigureAwait(false) == EndBatch) {
-                    // The next batch.
-                }
-        }, logger, "Ending device commands whose time is over", cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -112,37 +86,5 @@ internal sealed class PostgreSqlDeviceLinkStore(
                     .ConfigureAwait(false);
             while (deleted == PurgeBatch);
         }, logger, "Deleting old device commands", cancellationToken).ConfigureAwait(false);
-    }
-
-    // Several nodes do this at once: each takes the rows no other holds.
-    private static async Task<int> EndOverdueAsync(IServiceScopeFactory scopes, string tenantId, DateTimeOffset now,
-        DateTimeOffset sentBefore, CancellationToken cancellationToken) {
-        await using var scope = scopes.CreateAsyncScope();
-        var services = scope.ServiceProvider;
-        using var tenant = TenantLabel.Enter(services, tenantId.Length == 0 ? null : tenantId);
-        await using var unitOfWork = await services.GetRequiredService<IUnitOfWork>()
-            .BeginAsync(UnitOfWorkOptions.Default, cancellationToken).ConfigureAwait(false);
-        var session = services.GetRequiredService<ISqlSession>();
-        var rows = await session.QueryAsync<DeviceCommandRow>(
-                $"""
-                 UPDATE {DeviceCommandRow.Table} SET state = 5, ended_at = {now} WHERE id IN (
-                     SELECT id FROM {DeviceCommandRow.Table}
-                     WHERE state < 3 AND expires_at <= {now} AND (state = 0 OR expires_at <= {sentBefore})
-                     AND COALESCE(tenant_id, '') = {tenantId}
-                     ORDER BY expires_at LIMIT {EndBatch} FOR UPDATE SKIP LOCKED)
-                 RETURNING *
-                 """,
-                cancellationToken)
-            .ConfigureAwait(false);
-        var bus = services.GetService<IIntegrationEventBus>();
-        var notice = services.GetRequiredService<DeviceOpenWorkNotice>();
-        foreach (var row in rows) {
-            if (bus is not null) await bus.PublishAsync(row.ToEntry().ToEvent(), cancellationToken).ConfigureAwait(false);
-            notice.AnnounceAfterCommit((ISqlSessionEnlistment)session, DeviceChange.OfWork(row.DeviceId, row.TenantId));
-            notice.SendAfterCommit((ISqlSessionEnlistment)session, row.DeviceId);
-        }
-
-        await unitOfWork.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return rows.Count;
     }
 }
