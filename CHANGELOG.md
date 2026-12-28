@@ -626,9 +626,9 @@ minor releases may include breaking changes.
 - **Jobs: a node that cannot start a job wakes the others** (`Elarion.Jobs`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`,
   ADR-0225, spec 0073). On PostgreSQL a node that commits a due job and runs no jobs, not that queue, or has no free
   place sends a `NOTIFY` after the commit, and a node with room starts the job without waiting for its polling
-  interval. A host on PostgreSQL has it without registering anything; `Elarion:Queues:WakeOtherNodes` set to `false`
+  interval. Nothing has to be registered; `Elarion:Queues:WakeOtherNodes` set to `false`
   turns it off. A node that runs jobs holds one more connection of the host's pool, to listen. A lost hint costs a
-  polling interval and no job. SQLite keeps polling. The seam is `ISqlHints` in `Elarion.Sql`. See
+  polling interval and no job. SQLite keeps polling. Since `Elarion:SeveralNodes` (see Changed) a host of several nodes sets that first. See
   [Waking other nodes](https://elarion.wimmesberger.dev/docs/capabilities/jobs#waking-other-nodes).
 - **Jobs across tenants: work of the whole application runs once, in no tenant** (`Elarion.Abstractions`,
   `Elarion.Jobs`, `Elarion.Sql.Tenancy`, `Elarion.Generators`, ADR-0224, spec 0070). `[AcrossTenants]` beside `[Job]`
@@ -2026,6 +2026,21 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A host is one node unless it says that it has several** (`Elarion.Abstractions`, `Elarion`, `Elarion.Sql`, `Elarion.Sql.PostgreSql` and every
+  package that tells other nodes something, ADR-0300, spec 0150) **[BREAKING]** for a host with more than one process on its database, a worker
+  beside the web application included. **What to do:** set `Elarion:SeveralNodes` to `true` on every node. Without it a node tells the others
+  nothing: a job, message or journal entry waits for their next poll, a client call to a client of another node is `client.not_connected`, and
+  a device, client command or withdrawn sign-in reaches the connections of other nodes at the next look, up to a minute later. Nothing is lost or
+  done twice. A node that finds another one a minute after its start logs a warning that names the setting. In return a host of one node holds no listening connection
+  and sends no `NOTIFY`. See [Several nodes and hints](https://elarion.wimmesberger.dev/docs/capabilities/node-hints).
+- **`ISqlHints` is `INodeHints`** (`Elarion.Abstractions.Coordination`, ADR-0300) **[BREAKING]** for an application that used the seam. It is always registered,
+  also without PostgreSQL. `Send(channel, text)` replaces `ISqlHints.Send`; `SendAsync` waits until the hint is out. `ISqlHintListener` is
+  `INodeHintListener` and may also hear `Interrupted`. New beside it: `ICommitHints` sends a hint with the commit, and `CatchUpAsync` says
+  whether the node has heard everything. Hints arrive in the order of the commits, a failed send is tried again for a minute, and a stopping node sends what waits. Behind a pooler in
+  transaction mode name a direct connection with `Elarion:Hints:ConnectionString`; the log says when that is needed. Two applications in schemas of their own no longer hear each
+  other. `ISignInRelay` and `ISignInRelayListener` are gone; the sign-in checks use the hints. The meter `Elarion.Hints` is new.
+- **The application name of a PostgreSQL connection has a mark behind it** (`Elarion.Sql.PostgreSql`, ADR-0300), ` elarion:{scope}:{node}`, by which nodes find each other in
+  `pg_stat_activity`. Search for the beginning of the name where you filter by it.
 - **A tenant entered inside the system scope is that tenant's work** (`Elarion`, `Elarion.Abstractions`, ADR-0294) **[BREAKING]**.
   `ITenantContext.Scope(id)` inside `SystemScope()` used to change nothing: queries, a bulk delete of EF Core included, still
   spanned every tenant, and events and jobs belonged to none. Now the scope entered last is in force until its handle is

@@ -244,7 +244,7 @@ the consumer's private queue.
   node that cannot renew its lease cancels the tokens of its running calls when nine tenths of it are over, before another
   node may take them over. On SQLite the other processes start no call while one misses its renewals, until it renewed or
   had the file to itself for a second: one of them alone could keep the file for longer than a lease.
-- **Polling:** an append wakes the consumers of every node. Besides, each node looks once a second with one statement for
+- **Polling:** an append wakes the consumers of every node of a host with [`Elarion:SeveralNodes`](/docs/capabilities/node-hints). Besides, each node looks once a second with one statement for
   all consumers, however many there are.
 - **Scale:** a journal is for one to ten nodes on one PostgreSQL. Beyond that tier use a log such as Kafka beside Elarion.
 

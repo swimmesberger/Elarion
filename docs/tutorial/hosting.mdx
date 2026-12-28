@@ -264,6 +264,11 @@ error `ClientEmailTaken`. See
 
 </Steps>
 
+<Callout type="info">
+  This host is one node, which is the default. Set `Elarion:SeveralNodes` to `true` before you start a second copy of it or a worker on
+  the same database, or the nodes do not tell each other what changed. See [Several nodes and hints](/docs/capabilities/node-hints).
+</Callout>
+
 ## What the host owns — and what it doesn't
 
 The host owns the choice of database, authentication, who holds which permission, middleware order, telemetry

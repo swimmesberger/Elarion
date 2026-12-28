@@ -26,6 +26,8 @@
     <InternalsVisibleTo Include="Elarion.Jobs"/>
     <InternalsVisibleTo Include="Elarion.Messaging.InMemory"/>
     <!-- The loop across tenants refuses to run inside a schedule's job in a tenant's store (spec 0069, FR-023). -->
+    <!-- Brings the hints of a host with several nodes (ADR-0300). -->
+    <InternalsVisibleTo Include="Elarion.Sql.PostgreSql"/>
     <InternalsVisibleTo Include="Elarion.Sql.Tenancy"/>
     <!-- fixture.Jobs (spec 0068, FR-049) reaches the job store through IJobTestSupport, without a reference to it. -->
     <InternalsVisibleTo Include="Elarion.Testing.Sql"/>

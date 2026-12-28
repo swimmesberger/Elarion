@@ -302,7 +302,7 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
     [Fact]
     public async Task FR016_ACommandWhoseHintWasLost_IsFoundInTheNextRound() {
         await using var node = await CommandNode.StartAsync(
-            await fixture.CreateHostAsync(StoreHost.Sql, static services => services.AddSingleton<ISqlHints, LostHints>()));
+            await fixture.CreateHostAsync(StoreHost.Sql, static services => services.ReplaceNodeHints(new LostHints())));
         await using var caller = new CommandCaller(node.Host.Services);
         var first = await caller.SendAsync(new UpdateKiosk("4.2"));
         await using var watch = new Watch(caller);
@@ -519,6 +519,7 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
         services.AddSingleton<TimeProvider>(DeviceClock.Create());
         services.AddSingleton<ITenantResolver, NoTenantResolver>();
         services.AddElarionPostgreSqlTenantStores(catalog);
+        services.AddSeveralNodes();
         services.AddElarionMigrations(static options => options.ApplyOnStartup = false);
         services.AddElarionPostgreSqlClientCommands();
         ClientCommandTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
@@ -586,20 +587,5 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
         await connection.OpenAsync(Ct);
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync(Ct);
-    }
-
-    private sealed class LostHints : ISqlHints {
-        public void Send(string channel, string name) {
-        }
-
-        public IAsyncDisposable Listen(string channel, ISqlHintListener listener) {
-            return new Nothing();
-        }
-
-        private sealed class Nothing : IAsyncDisposable {
-            public ValueTask DisposeAsync() {
-                return ValueTask.CompletedTask;
-            }
-        }
     }
 }

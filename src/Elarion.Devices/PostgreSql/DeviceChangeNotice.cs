@@ -108,7 +108,7 @@ internal class DeviceChangeNotice(DeviceChangeFeed feed, IOpenSignIns? signIns =
 /// The same for the configuration and the commands of a device, on the session of the store they are in: it wakes the link of
 /// the device, on whichever node it is.
 /// </summary>
-internal sealed class DeviceOpenWorkNotice(DeviceChangeFeed feed, DeviceLinkWakes wakes, ISqlHints? hints = null)
+internal sealed class DeviceOpenWorkNotice(DeviceChangeFeed feed, DeviceLinkWakes wakes)
     : DeviceChangeNotice(feed) {
     /// <summary>Wakes the link of the device once the transaction of the session commits, or now without one.</summary>
     public void Wake(ISqlSession session, string deviceId) {
@@ -124,8 +124,6 @@ internal sealed class DeviceOpenWorkNotice(DeviceChangeFeed feed, DeviceLinkWake
 
     /// <inheritdoc />
     protected override void Send(string deviceId) {
-        // A hint reaches this node as well.
-        if (hints is null) wakes.Wake(deviceId);
-        else hints.Send(DeviceLinks.Channel, DeviceLinks.WakeHint(deviceId));
+        wakes.Wake(deviceId);
     }
 }

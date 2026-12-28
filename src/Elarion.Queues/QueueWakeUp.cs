@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Elarion.Abstractions.Coordination;
 using Elarion.Sql;
 using Elarion.WorkerStores;
 using Microsoft.Extensions.Options;
@@ -20,14 +21,14 @@ internal sealed class QueueWakeUp : StoreSignal {
 /// What the commit of a due message does (FR-021): it wakes this node's worker, and the other nodes' when this one cannot
 /// start the message, so ten nodes do not all wake for each one. A lost hint costs a poll.
 /// </summary>
-internal sealed class QueueHints(QueueWakeUp wakeUp, IOptionsMonitor<QueuesOptions> options, QueueCatalog catalog, ISqlHints? hints = null) {
+internal sealed class QueueHints(QueueWakeUp wakeUp, IOptionsMonitor<QueuesOptions> options, QueueCatalog catalog, INodeHints hints) {
     public const string Channel = "elarion_queues";
 
     /// <summary>Names a running message that was asked to stop.</summary>
     public const string CancelChannel = "elarion_queues_cancel";
 
     /// <summary>Whether a message of this node may wake another one.</summary>
-    public bool ReachesOthers => hints is not null && options.CurrentValue.WakeOtherNodes;
+    public bool ReachesOthers => hints.ReachesOtherNodes && options.CurrentValue.WakeOtherNodes;
 
     public void Committed(string store, string queue, string? role) {
         // No worker claims it: its layer or the application rings the consumer.
@@ -35,18 +36,18 @@ internal sealed class QueueHints(QueueWakeUp wakeUp, IOptionsMonitor<QueuesOptio
 
         var worker = wakeUp.Worker;
         if (worker is not null) wakeUp.Signal(store);
-        if (ReachesOthers && worker?.CanStart(queue, role) != true) hints!.Send(Channel, store + "/" + queue);
+        if (ReachesOthers && worker?.CanStart(queue, role) != true) hints.Send(Channel, store + "/" + queue);
     }
 
     /// <summary>A queue goes on: it may have gathered more than one node has room for.</summary>
     public void Resumed(string store, string queue) {
         wakeUp.Signal(store);
-        if (ReachesOthers) hints!.Send(Channel, store + "/" + queue);
+        if (ReachesOthers) hints.Send(Channel, store + "/" + queue);
     }
 
     /// <summary>A running message was asked to stop; the lease's renewal tells the node that missed it.</summary>
     public void CancelRequested(string store, Guid message) {
-        if (wakeUp.Worker?.Cancel(store, message) != true && ReachesOthers) hints!.Send(CancelChannel, store + "/" + message.ToString("N"));
+        if (wakeUp.Worker?.Cancel(store, message) != true && ReachesOthers) hints.Send(CancelChannel, store + "/" + message.ToString("N"));
     }
 
     public void WakeOwn(string store) {
@@ -60,11 +61,11 @@ internal sealed class QueueHints(QueueWakeUp wakeUp, IOptionsMonitor<QueuesOptio
 
     public IReadOnlyList<IAsyncDisposable> Listen(QueueWorker worker) {
         return ReachesOthers
-            ? [hints!.Listen(Channel, new Listener(worker, wakeUp)), hints.Listen(CancelChannel, new CancelListener(worker))]
+            ? [hints.Listen(Channel, new Listener(worker, wakeUp)), hints.Listen(CancelChannel, new CancelListener(worker))]
             : [];
     }
 
-    private sealed class CancelListener(QueueWorker worker) : ISqlHintListener {
+    private sealed class CancelListener(QueueWorker worker) : INodeHintListener {
         public void Received(string name) {
             var slash = name.IndexOf('/', StringComparison.Ordinal);
             if (slash >= 0 && Guid.TryParseExact(name[(slash + 1)..], "N", out var message)) worker.Cancel(name[..slash], message);
@@ -74,7 +75,7 @@ internal sealed class QueueHints(QueueWakeUp wakeUp, IOptionsMonitor<QueuesOptio
         }
     }
 
-    private sealed class Listener(QueueWorker worker, QueueWakeUp wakeUp) : ISqlHintListener {
+    private sealed class Listener(QueueWorker worker, QueueWakeUp wakeUp) : INodeHintListener {
         public void Received(string name) {
             // A tenant's id has no slash, and a queue's name may have one.
             var slash = name.IndexOf('/', StringComparison.Ordinal);

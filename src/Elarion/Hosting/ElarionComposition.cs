@@ -137,6 +137,7 @@ public static class ElarionComposition {
         services.AddElarionOperationSender();
         services.AddElarionOperationAdmission();
         services.AddElarionAfterCommit();
+        services.AddElarionNodeHints();
         services.AddElarionJobContext();
         services.AddElarionErrorContractMonitor();
         services.AddElarionClaimsCurrentUser();

@@ -54,7 +54,7 @@ notices. For a queue that costs one polling interval. An eviction or a settings 
 
 5. **A node knows when it may have missed something.** A listener is told when the node stops hearing and when it hears again, and looks at everything
    then. A node counts as hearing only after a hint it sent itself, over another connection, came back: behind a pooler in transaction mode `LISTEN` succeeds and
-   nothing ever arrives. A quiet connection is asked after 8 seconds and has 5 to answer, so a dead one is known within 15. A host whose database is behind such a pooler names a direct connection for the hints.
+   nothing ever arrives. A quiet connection is asked after 7 seconds and has 5 to answer, and Npgsql takes up to 2 more to give up, so a dead one is known within 15. A host whose database is behind such a pooler names a direct connection for the hints.
 
 6. **A node can catch up.** After `CatchUpAsync` a node has heard every hint sent before the call. On PostgreSQL it asks one question on the listening
    connection, which gets its answer after what is waiting, and a hint sent with a commit is sent by the commit, so the node has heard of every commit from before the call. Callers that wait at the same time share

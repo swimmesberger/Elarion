@@ -1,9 +1,9 @@
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Elarion.Abstractions.Connections;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.AmbientTenant;
-using Elarion.Sql;
 using Elarion.StoreLoop;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -15,7 +15,7 @@ namespace Elarion.ClientCommands;
 /// Who watches for commands on this node (spec 0144, FR-016). A hint wakes a watcher when a change commits; every 30 seconds all
 /// of them are compared with the queue, because a hint can be lost. Commands that ended long ago are deleted here too.
 /// </summary>
-internal sealed class ClientCommandWatches : BackgroundService, ISqlHintListener {
+internal sealed class ClientCommandWatches : BackgroundService, INodeHintListener {
     /// <summary>How often the watchers are compared with the queue.</summary>
     internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
 
@@ -24,7 +24,7 @@ internal sealed class ClientCommandWatches : BackgroundService, ISqlHintListener
     // Until the queue has found a command that nothing announces, or ended one that is over.
     private static readonly TimeSpan Soon = TimeSpan.FromSeconds(1);
 
-    private readonly ISqlHints? _hints;
+    private readonly INodeHints _hints;
     private readonly ILogger<ClientCommandWatches> _logger;
     private readonly ClientCommandsOptions _options;
     private readonly Channel<byte> _rounds = NewSignal();
@@ -32,12 +32,12 @@ internal sealed class ClientCommandWatches : BackgroundService, ISqlHintListener
     private readonly IStoreLoop? _stores;
     private readonly TimeProvider _time;
     private readonly Dictionary<string, List<Watcher>> _watchers = new(StringComparer.Ordinal);
+    private IAsyncDisposable? _listening;
     private DateTimeOffset _nextPurge;
 
-    public ClientCommandWatches(IServiceScopeFactory scopeFactory, ClientCommandWakes wakes, ClientCommandsOptions options,
-        TimeProvider time, ILogger<ClientCommandWatches> logger, IStoreLoop? stores = null, ISqlHints? hints = null) {
+    public ClientCommandWatches(IServiceScopeFactory scopeFactory, INodeHints hints, ClientCommandsOptions options,
+        TimeProvider time, ILogger<ClientCommandWatches> logger, IStoreLoop? stores = null) {
         (_scopeFactory, _options, _time, _logger, _stores, _hints) = (scopeFactory, options, time, logger, stores, hints);
-        wakes.Woken = Received;
     }
 
     /// <summary>The commands of a principal, each once per call, outside any unit of work.</summary>
@@ -98,21 +98,18 @@ internal sealed class ClientCommandWatches : BackgroundService, ISqlHintListener
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
-        IAsyncDisposable? listening = null;
         var timer = _time.CreateTimer(static state => ((ClientCommandWatches)state!).Listening(), this, TimeSpan.Zero, Interval);
         try {
-            await foreach (var _ in _rounds.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false)) {
-                // From the first watcher on: a node on which nobody watches holds no connection for it. Once the node listens it
-                // looks again, so a change since the watcher's first look is found.
-                if (listening is null && _hints is not null && IsWatched) listening = _hints.Listen(ClientCommandWakes.Channel, this);
+            await foreach (var _ in _rounds.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
                 await RunOnceAsync(stoppingToken).ConfigureAwait(false);
-            }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) {
             // The host stops, and its connections end with it.
         }
         finally {
             await timer.DisposeAsync().ConfigureAwait(false);
+            IAsyncDisposable? listening;
+            lock (_watchers) (listening, _listening) = (_listening, null);
             if (listening is not null) await listening.DisposeAsync().ConfigureAwait(false);
         }
     }
@@ -134,12 +131,6 @@ internal sealed class ClientCommandWatches : BackgroundService, ISqlHintListener
                 .DeleteEndedAsync(now - _options.Retention, ct).ConfigureAwait(false);
         }, _logger, "Deleting old client commands", token), "Old client commands could not be deleted", cancellationToken)
             .ConfigureAwait(false);
-    }
-
-    private bool IsWatched {
-        get {
-            lock (_watchers) return _watchers.Count > 0;
-        }
     }
 
     private Task FindMissedAsync(Watcher[] watchers, CancellationToken cancellationToken) {
@@ -198,6 +189,9 @@ internal sealed class ClientCommandWatches : BackgroundService, ISqlHintListener
             isFirst = _watchers.Count == 0;
             if (!_watchers.TryGetValue(key, out var same)) _watchers[key] = same = [];
             same.Add(watcher);
+            // From the first watcher on: with several nodes, one on which nobody watches holds no connection for it. Once the node
+            // listens it looks again, so a change since the watcher's first look is found.
+            _listening ??= _hints.Listen(ClientCommandWakes.Channel, this);
         }
 
         if (isFirst) Listening();

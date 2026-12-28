@@ -467,8 +467,9 @@ link.Start(appliedConfiguration: hello.ConfigurationVersion);         // the dev
 ```
 
 From `Start` on, the target's `SendAsync` is called with what is open and then with each change, one call at a time. It works on
-whichever node the device is connected to: the row is the truth, a PostgreSQL notification wakes the link, and every 30 seconds each
-node compares its links with the rows in case a notification was lost.
+whichever node the device is connected to: the row is the truth, a [hint](/docs/capabilities/node-hints) wakes the link, and every 30
+seconds each node compares its links with the rows in case a hint was lost. A host of several nodes sets `Elarion:SeveralNodes`; without it
+the other nodes notice at that interval.
 
 - **A device has one link.** When it opens another, the older one ends within 60 seconds, normally at once, through
   `ReplacedAsync`. Close the connection there.

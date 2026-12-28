@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Threading.Channels;
+using Elarion.Abstractions.Coordination;
 using Elarion.AmbientTenant;
-using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -14,7 +14,7 @@ namespace Elarion.Devices;
 /// a change commits; every 30 seconds all of them are compared with the rows, because a hint can be lost. Commands whose time
 /// is over are ended by the store.
 /// </summary>
-internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, ISqlHintListener {
+internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, INodeHintListener {
     /// <summary>The channel of the hints: <c>w:{device}</c> wakes its link, <c>l:{number}:{device}</c> names its newest one.</summary>
     internal const string Channel = "elarion_device_links";
 
@@ -30,7 +30,7 @@ internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, ISqlHintLis
     private readonly Channel<byte> _rounds = System.Threading.Channels.Channel.CreateBounded<byte>(
         new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
 
-    private readonly ISqlHints? _hints;
+    private readonly INodeHints _hints;
     private readonly ILogger<DeviceLinks> _logger;
     private readonly DeviceOptions _options;
     private readonly IServiceScopeFactory _scopeFactory;
@@ -38,10 +38,9 @@ internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, ISqlHintLis
     private readonly TimeProvider _time;
     private DateTimeOffset _nextPurge;
 
-    public DeviceLinks(IServiceProvider services, IServiceScopeFactory scopeFactory, DeviceLinkWakes wakes,
-        DeviceOptions options, TimeProvider time, ILogger<DeviceLinks> logger, ISqlHints? hints = null) {
+    public DeviceLinks(IServiceProvider services, IServiceScopeFactory scopeFactory, INodeHints hints,
+        DeviceOptions options, TimeProvider time, ILogger<DeviceLinks> logger) {
         (_services, _scopeFactory, _options, _time, _logger, _hints) = (services, scopeFactory, options, time, logger, hints);
-        wakes.Woken = Wake;
     }
 
     // Not a constructor parameter: the host creates this service before its start checks run, and a store that cannot be
@@ -72,7 +71,7 @@ internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, ISqlHintLis
             break;
         }
 
-        _hints?.Send(Channel, string.Create(CultureInfo.InvariantCulture, $"l:{number}:{device.Id}"));
+        if (_hints.ReachesOtherNodes) _hints.Send(Channel, string.Create(CultureInfo.InvariantCulture, $"l:{number}:{device.Id}"));
         return link;
     }
 
@@ -98,7 +97,7 @@ internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, ISqlHintLis
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         _ = Store; // a missing database registration stops the host here instead of being logged at each round
-        var listening = _hints?.Listen(Channel, this);
+        var listening = _hints.Listen(Channel, this);
         var timer = _time.CreateTimer(static state => ((DeviceLinks)state!).Listening(), this, TimeSpan.Zero, Interval);
         try {
             await foreach (var _ in _rounds.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
@@ -109,7 +108,7 @@ internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, ISqlHintLis
         }
         finally {
             await timer.DisposeAsync().ConfigureAwait(false);
-            if (listening is not null) await listening.DisposeAsync().ConfigureAwait(false);
+            await listening.DisposeAsync().ConfigureAwait(false);
         }
     }
 

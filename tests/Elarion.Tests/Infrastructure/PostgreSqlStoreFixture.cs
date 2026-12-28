@@ -175,6 +175,8 @@ public sealed class StoreTestHost : IAsyncDisposable {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddElarionPostgreSql(connectionString);
+        // The tests run several of these on one database. One that is about a single node takes the setting back.
+        services.AddSeveralNodes();
         if (kind is StoreHost.EntityFrameworkCore)
             services.AddElarionDbContext<StoreHostDbContext>((options, connection) => options.UseNpgsql(connection));
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);

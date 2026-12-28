@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Diagnostics;
+using Elarion.Abstractions.Coordination;
 using Elarion.Sql;
 using Elarion.WorkerStores;
 using Microsoft.Extensions.Options;
@@ -39,7 +40,7 @@ internal sealed class JournalWakeUp : StoreSignal {
 }
 
 /// <summary>Tells this node's worker, and those of the others, that something was appended or that the workers changed.</summary>
-internal sealed class JournalHints(JournalWakeUp wakeUp, IOptionsMonitor<JournalsOptions> options, ISqlHints? hints = null) {
+internal sealed class JournalHints(JournalWakeUp wakeUp, IOptionsMonitor<JournalsOptions> options, INodeHints hints) {
     public const string Channel = "elarion_journals";
 
     // After the store's name: the workers of the store changed, or what an operator said of a consumer.
@@ -49,14 +50,14 @@ internal sealed class JournalHints(JournalWakeUp wakeUp, IOptionsMonitor<Journal
     // A node streams a journal of the store.
     public const string Watched = "?";
 
-    private bool ReachesOthers => hints is not null && options.CurrentValue.WakeOtherNodes;
+    public bool ReachesOthers => hints.ReachesOtherNodes && options.CurrentValue.WakeOtherNodes;
 
     /// <summary>Entries were appended. The other nodes do not hear of it when they have neither a consumer nor a stream.</summary>
     public void Committed(string store) {
         var worker = wakeUp.Worker;
         if (worker is not null) wakeUp.Signal(store);
         wakeUp.Feeds?.Signal(store);
-        if (ReachesOthers && (worker?.IsAlone(store) != true || wakeUp.IsWatched(store))) hints!.Send(Channel, store + Appended);
+        if (ReachesOthers && (worker?.IsAlone(store) != true || wakeUp.IsWatched(store))) hints.Send(Channel, store + Appended);
     }
 
     /// <summary>A worker came, went or let go of a slice, or an operator changed a consumer.</summary>
@@ -68,7 +69,7 @@ internal sealed class JournalHints(JournalWakeUp wakeUp, IOptionsMonitor<Journal
 
     /// <summary>As <see cref="WorkersChanged"/>, from this node's worker, which knows it.</summary>
     public void TellOthers(string store) {
-        if (ReachesOthers) hints!.Send(Channel, store + Changed);
+        if (ReachesOthers) hints.Send(Channel, store + Changed);
     }
 
     public void WakeOwn(string store) {
@@ -76,10 +77,10 @@ internal sealed class JournalHints(JournalWakeUp wakeUp, IOptionsMonitor<Journal
     }
 
     public IAsyncDisposable? Listen(JournalWorker worker) {
-        return ReachesOthers ? hints!.Listen(Channel, new Listener(worker, wakeUp)) : null;
+        return ReachesOthers ? hints.Listen(Channel, new Listener(worker, wakeUp)) : null;
     }
 
-    private sealed class Listener(JournalWorker worker, JournalWakeUp wakeUp) : ISqlHintListener {
+    private sealed class Listener(JournalWorker worker, JournalWakeUp wakeUp) : INodeHintListener {
         public void Received(string name) {
             if (name.Length == 0) return;
 

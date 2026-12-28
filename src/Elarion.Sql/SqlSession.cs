@@ -1,6 +1,7 @@
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 
@@ -46,15 +47,21 @@ namespace Elarion.Sql;
 /// from the value it last set on the connection, again after a rollback took that back, and empty before the connection
 /// goes back to the pool.
 /// </para>
+/// <para>
+/// The hints of the scope's <see cref="ICommitHints"/> are handed over after every participant has written and right before the
+/// commit, so nothing but the commit follows them (ADR-0300).
+/// </para>
 /// </remarks>
 internal sealed class SqlSession(
     ISqlDatabase database,
     ITenantContext? tenant = null,
-    SqlTenantRowsSetting? tenantRows = null)
+    SqlTenantRowsSetting? tenantRows = null,
+    INodeHints? hints = null)
     : ISqlSession, ISqlCatalogSession, ISqlSessionEnlistment, IUnitOfWork {
     private DbConnection? _connection;
     private DbDataSource? _dataSource;
     private List<ISqlSessionParticipant>? _participants;
+    private SqlCommitHints? _commitHints;
 
     // The value of elarion.tenant this session last set on the connection, or null when it is not known: never set, or
     // taken back by a rollback or the connection's return to the pool. Only tracked with tenantRows.
@@ -66,6 +73,10 @@ internal sealed class SqlSession(
 
     /// <inheritdoc />
     public DbTransaction? CurrentTransaction { get; private set; }
+
+    /// <summary>The hints that go with this session's commits: the scope's <see cref="ICommitHints"/>.</summary>
+    internal ICommitHints CommitHints => _commitHints ??= new SqlCommitHints(this, hints ?? throw new InvalidOperationException(
+        "Nothing carries hints (INodeHints). The composition of a host registers it; without one, call AddElarionNodeHints()."));
 
     /// <inheritdoc />
     public ITenantContext? TenantContext => tenant;
@@ -317,6 +328,7 @@ internal sealed class SqlSession(
     }
 
     private async ValueTask NotifySavepointAsync(SqlSavepointAction action, string name, CancellationToken ct) {
+        _commitHints?.Savepoint(action, name);
         if (_participants is not { } participants) return;
 
         foreach (var participant in participants)
@@ -332,7 +344,11 @@ internal sealed class SqlSession(
 
         CurrentTransaction = null;
         // A rollback takes back a set_config made inside the transaction: set the tenant again before the next statement.
-        if (!committed) _tenantSetting = null;
+        if (!committed) {
+            _tenantSetting = null;
+            _commitHints?.Clear();
+        }
+
         if (_participants is not { } participants) return;
 
         Exception? failure = null;
@@ -399,9 +415,28 @@ internal sealed class SqlSession(
 
         public async ValueTask CommitAsync(CancellationToken ct) {
             await session.FlushAsync(ct).ConfigureAwait(false);
-            await transaction.CommitAsync(ct).ConfigureAwait(false);
+            var hints = session._commitHints is { } waiting
+                ? await waiting.PrepareAsync(transaction, session._dataSource, ct).ConfigureAwait(false)
+                : null;
+            try {
+                await transaction.CommitAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception failure) {
+                hints?.Ended(!IsRefused(failure));
+                throw;
+            }
+
             _completed = true;
+            hints?.Ended(true);
             await session.EndAsync(transaction, true, ct).ConfigureAwait(false);
+            if (hints is not null) await hints.HeardAsync().ConfigureAwait(false);
+        }
+
+        // The server said that it did not commit: a constraint checked at the end, a conflict, a lock it did not get. After
+        // anything else, such as a broken connection, nobody knows. SQLite is in the process: a COMMIT that fails has not happened.
+        private static bool IsRefused(Exception failure) {
+            return failure is DbException { SqlState: ['2', '3', ..] or ['4', '0', ..] or ['5', '5', ..] }
+                || SqlProviderDetection.IsSqlite(failure);
         }
 
         public async ValueTask RollbackAsync(CancellationToken ct) {

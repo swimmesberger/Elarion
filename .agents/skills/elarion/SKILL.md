@@ -395,7 +395,7 @@ To ask one connected client and wait for its answer, declare a **client call**,
 the codes in `ClientCallErrorCodes` say whether the client can have acted (`client.call_failed`, `client.no_answer`) or did
 nothing (the others). It is sent at most once and never kept; for something to do later use a client command. A command
 handler that calls needs `[NoTransaction]`, or the call throws. Check the answer like a request, and put the permission on
-the handler. In tests, `SimulatedClientConnection.InvokeResponder` answers. On several nodes reference
+the handler. In tests, `SimulatedClientConnection.InvokeResponder` answers. On several nodes set `Elarion:SeveralNodes` and reference
 `Elarion.Connections.PostgreSql` (`Elarion.Devices` brings it along), or a client of another node is `client.not_connected`.
 
 To tell one client to do something once, also when it is away now, declare a **client command**,
@@ -619,6 +619,11 @@ the Vite dev server and proxy the operations to the host.
   validator — on .NET 11 that includes `AsyncValidationAttribute` and `IAsyncValidatableObject`: they run in
   Elarion's validation decorator, before the transaction, so a uniqueness or existence check there is a race
   (`ELVAL003`).
+- **A host is one node unless `Elarion:SeveralNodes` is `true`.** Set it in the configuration of every node as soon as a second process works
+  on the database, a worker beside the web application included. Without it a node tells the others nothing. To tell every node that something
+  a node keeps in memory changed, send a **hint**: `ICommitHints.SendAsync(channel, text, ct)` in the command, and an `INodeHintListener` that drops
+  what it kept in `Received` and everything in `Listening`. `INodeHints.Send` is for a wake-up that a poll would find anyway. Never open a
+  `LISTEN` or a pub/sub client of your own. See [Several nodes and hints](https://elarion.wimmesberger.dev/docs/capabilities/node-hints).
 - **C# 15.** Unions (`union Pet(Cat, Dog)`), `closed` classes, `[with(...), ..]`
   collection arguments, extension indexers, and labeled `break`/`continue` are newer than most training data;
   an application on Elarion targets `net11.0`, so they are available. Use `closed` records and unions for

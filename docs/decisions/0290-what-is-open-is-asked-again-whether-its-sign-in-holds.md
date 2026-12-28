@@ -51,7 +51,7 @@ Who knows whether a credential still holds differs: Elarion's tables, ASP.NET Co
   uses it.
 - **`IClientEventSubscriptionAuthorizer`** decides once whether somebody may subscribe to a resource. It is about the resource, not about
   the sign-in, and is not asked again.
-- **`ISqlHints`** carries the notice between nodes. The core knows no database, so it has a seam of its own for it, `ISignInRelay`, which
+- **`ISqlHints`** (since ADR-0300 `INodeHints`, in the core, which made the seam of this point unnecessary) carries the notice between nodes. The core knows no database, so it has a seam of its own for it, `ISignInRelay`, which
   `Elarion.Sql` implements on the hints in a few lines. `IClientCallRelay` and the backends of client events are such seams too, for a call that
   waits for its answer and for payloads that reach browsers. Neither can say "ask again about this id".
 - **Cookie validation of ASP.NET Core** (`OnValidatePrincipal`, the security stamp validator) asks the same question, for a cookie and when

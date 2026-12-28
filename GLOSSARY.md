@@ -754,10 +754,9 @@ It says nothing about two jobs running at a time; that is the job key.
 _Avoid_: idempotency key (which belongs to a command), deduplication id
 
 **Hint**:
-A message without a guarantee that one node sends the others through the database (`ISqlHints`; `NOTIFY` on PostgreSQL),
-so they look now and not at their next poll. It carries a name and no data, and one that is lost costs a polling
-interval and nothing else (ADR-0225). Decided in ADR-0300 and not built yet: a short text that says what changed, sent after the commit
-when a poll would find the change and with the commit when nothing else would; a node knows when it may have missed one. It leaves the process only on a host that is set up for several nodes.
+A short text without a guarantee by which a node tells every node of the host, itself included, that something changed (`INodeHints`, ADR-0300).
+It is sent after the commit when a poll would find the change anyway, and with the commit when nothing else would (`ICommitHints`). It says where to
+look and carries no data, and a node knows when it may have missed one. It leaves the process only on a host with several nodes, there as a `NOTIFY` of PostgreSQL.
 _Avoid_: signal (a workflow's), notification, event, message
 
 **Durable object**:

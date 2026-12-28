@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
@@ -24,7 +25,7 @@ internal sealed class JournalFeeds : IAsyncDisposable {
     private readonly JournalDatabase _database;
     private readonly ILogger<JournalFeeds> _logger;
     private readonly IConcurrencyFailureClassifier[] _classifiers;
-    private readonly ISqlHints? _hints;
+    private readonly INodeHints _hints;
     private readonly CancellationTokenRegistration _onStopping;
     private readonly Lock _lock = new();
     private readonly Dictionary<(string Store, string Journal), JournalFeed> _feeds = [];
@@ -32,7 +33,7 @@ internal sealed class JournalFeeds : IAsyncDisposable {
     private IAsyncDisposable? _listening;
 
     public JournalFeeds(IServiceScopeFactory scopes, IOptionsMonitor<JournalsOptions> options, JournalWakeUp wakeUp, JournalDatabase database,
-        ILogger<JournalFeeds> logger, IEnumerable<IConcurrencyFailureClassifier> classifiers, ISqlHints? hints = null,
+        ILogger<JournalFeeds> logger, IEnumerable<IConcurrencyFailureClassifier> classifiers, INodeHints hints,
         IHostApplicationLifetime? lifetime = null) {
         _scopes = scopes;
         _options = options;
@@ -60,6 +61,8 @@ internal sealed class JournalFeeds : IAsyncDisposable {
 
     public int Resets => _database.Resets;
 
+    private bool ReachesOthers => _hints.ReachesOtherNodes && Options.WakeOtherNodes;
+
     /// <summary>How many feeds run, for the tests.</summary>
     internal int Count {
         get {
@@ -72,7 +75,7 @@ internal sealed class JournalFeeds : IAsyncDisposable {
     /// <param name="journal">The journal.</param>
     public JournalFeed Enter(string store, string journal) {
         lock (_lock) {
-            _listening ??= _hints is not null && Options.WakeOtherNodes ? _hints.Listen(JournalHints.Channel, new Listener(this)) : null;
+            _listening ??= ReachesOthers ? _hints.Listen(JournalHints.Channel, new Listener(this)) : null;
             if (!_feeds.TryGetValue((store, journal), out var feed)) {
                 _feeds[(store, journal)] = feed = new JournalFeed(this, store, journal);
                 // The first reader's request does not travel into what serves the others.
@@ -108,7 +111,7 @@ internal sealed class JournalFeeds : IAsyncDisposable {
 
     /// <summary>Lets the nodes that append know that someone here waits for it.</summary>
     public void TellWatched(string store) {
-        if (_hints is not null && Options.WakeOtherNodes) _hints.Send(JournalHints.Channel, store + JournalHints.Watched);
+        if (ReachesOthers) _hints.Send(JournalHints.Channel, store + JournalHints.Watched);
     }
 
     /// <summary>The scope of a statement on a feed's store.</summary>
@@ -150,7 +153,7 @@ internal sealed class JournalFeeds : IAsyncDisposable {
         if (listening is not null) await listening.DisposeAsync().ConfigureAwait(false);
     }
 
-    private sealed class Listener(JournalFeeds feeds) : ISqlHintListener {
+    private sealed class Listener(JournalFeeds feeds) : INodeHintListener {
         public void Received(string name) {
             if (name.EndsWith(JournalHints.Appended, StringComparison.Ordinal)) feeds.Signal(name[..^1]);
         }

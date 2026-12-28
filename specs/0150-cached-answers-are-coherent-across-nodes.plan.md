@@ -35,13 +35,14 @@ namespace Elarion.Abstractions.Coordination;
 
 public interface INodeHints {                                   // singleton, always registered
     bool ReachesOtherNodes { get; }                             // false on a host of one node; whoever would ask or tell others looks here first
-    Task SendAsync(string channel, string text, Task<bool>? commit = null);    // ends when it is out, after 2 s at the latest, and then goes on trying; a wake-up does not wait for it
+    void Send(string channel, string text);                     // a wake-up: returns at once
+    Task SendAsync(string channel, string text, Task<bool>? commit = null);    // ends when it is out, after 2 s at the latest, and then goes on trying
                                                                 // with a commit: goes out when that ends with true, never on false; CatchUpAsync waits for it
     IAsyncDisposable Listen(string channel, INodeHintListener listener);
-    ValueTask<bool> CatchUpAsync(CancellationToken ct);         // heard every hint sent before the call; false: not within 2 s, or it does not hear at the moment
+    ValueTask<bool> CatchUpAsync(CancellationToken ct);         // heard every hint that was out before the call, with a commit or by a SendAsync that ended; false: not within 2 s, or it does not hear at the moment
 }
 
-public interface INodeHintListener {                            // called one after the other, must not block
+public interface INodeHintListener {                            // must not block; on PostgreSQL called one after the other, in the process on the thread that sends
     void Received(string text);
     void Listening();                                           // from now on it hears; look at everything
     void Interrupted();                                         // it may miss something from now on
@@ -59,7 +60,8 @@ namespace Elarion.Sql;
 
 // What an INodeHints implements as well when it lives in the application's database. PostgreSqlHints does; one on Redis does not.
 public interface ISqlTransactionHints {
-    ValueTask SendAsync(ISqlSession session, IReadOnlyList<NodeHint> hints, CancellationToken ct);      // the last statement of the session's transaction
+    bool IsCarriedBy(DbDataSource dataSource);                  // whether a transaction of this data source reaches the nodes; not that of a tenant's store
+    ValueTask SendAsync(DbTransaction transaction, IReadOnlyList<NodeHint> hints, CancellationToken ct);   // its last statement
 }
 ```
 
@@ -110,7 +112,7 @@ All of this is for a host with `Elarion:SeveralNodes`.
 - **Connection** (FR-031): `Elarion:Hints:ConnectionString` for listening. Sending goes over the host's data source, which works through a pooler.
 - **A new channel** (FR-016): `LISTEN` on the live connection, by interrupting the wait. `Listening` is called for the new listener only. The same way serves `CatchUpAsync`.
 - **Hearing** (FR-013): after `LISTEN` the node sends itself a text with a random id on `elarion_nodes`, over a connection of the data source and never over the listening one, and calls `Listening` when it arrives. No arrival within 5 seconds counts as a
-  failure of the connection. The probe after 8 quiet seconds is a `SELECT 1` with a command timeout of 5, on a connection with `Cancellation Timeout=-1`: Npgsql otherwise waits 2 seconds more for its attempt to cancel (measured: 17.0 s against 15.0 s with a wait of 10).
+  failure of the connection. The probe after 7 quiet seconds is a `SELECT 1` with a command timeout of 5. Npgsql waits 2 seconds more for its attempt to cancel (measured: 17.0 s with a wait of 10), which makes 14; `Cancellation Timeout=-1` on the connection would save them and needs a data source of its own.
 - **Catching up** (FR-009): one `SELECT 1` on the listening connection. Callers that arrive while one is running wait for the *next*, never for the one that has already been sent, because it may have passed their commit. No answer within 2 seconds calls
   `Interrupted`, and the answer, when it comes, `Listening`.
 - **Commit hints** (FR-002, FR-033): `SqlSession` does this itself around the commit of its own transaction and not as one of its participants, which flush in the order they enlisted and may not enlist another one meanwhile.
@@ -145,6 +147,12 @@ It stands inside the stages that own a unit of work. When one is open, it calls 
 The time until which queries ask for a current answer is one value of the page, under `Symbol.for('elarion.currentUntil')` on `globalThis`. A page has several generated clients, one per packaged module, and the events client imports none of them, so a value in
 one generated file would miss the others. On a server that renders pages the value is shared by requests, which costs some a shared round trip and nothing else. A command's answer sets it to five seconds from now, and the events client does for each event and for
 `elarion.connected`, before it calls the handlers. While it lasts, a query's `fetch` gets `cache: 'reload'`. A `GET` of the HTTP client gets the same, which also passes the browser's own cache.
+
+## What the build changed
+
+- **`Send` beside `SendAsync`.** Five of the six users wake somebody and wait for nothing. Without it each of them discards a task.
+- **`ISqlTransactionHints` says which database it is** (`IsCarriedBy`) and takes the transaction, so the session need not know what a catalog is.
+- **What only the package of a database uses is internal to the core**: how it offers its hints, and the check of FR-035. `Elarion.Sql.PostgreSql` references the core anyway.
 
 ## Slices
 

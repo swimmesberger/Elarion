@@ -170,7 +170,7 @@ public sealed class PostgreSqlDeviceOpenWorkStoreTests(PostgreSqlDevicesFixture 
     [InlineData(false)]
     public async Task ALinkOnAnotherNode_IsReplaced_AndWoken(bool hints) {
         var host = await fixture.GetHostAsync(StoreHost.Sql);
-        Action<IServiceCollection> configure = hints ? static _ => { } : static services => services.AddSingleton<ISqlHints, LostHints>();
+        Action<IServiceCollection> configure = hints ? static _ => { } : static services => services.ReplaceNodeHints(new LostHints());
         await using var first = fixture.CreatePeer(host, configure);
         await using var second = fixture.CreatePeer(host, configure);
         await using var here = await LinkNode.StartAsync(first.Services);
@@ -221,23 +221,6 @@ public sealed class PostgreSqlDeviceOpenWorkStoreTests(PostgreSqlDevicesFixture 
     }
 }
 
-/// <summary>Hints that never arrive.</summary>
-internal sealed class LostHints : ISqlHints {
-    public void Send(string channel, string name) {
-    }
-
-    public IAsyncDisposable Listen(string channel, ISqlHintListener listener) {
-        listener.Listening();
-        return new Nothing();
-    }
-
-    private sealed class Nothing : IAsyncDisposable {
-        public ValueTask DisposeAsync() {
-            return ValueTask.CompletedTask;
-        }
-    }
-}
-
 /// <summary>FR-048: versions and commands are in the tenant's store and commit with its data.</summary>
 [Trait("Category", "Integration")]
 public sealed class TenantStoreDeviceOpenWorkTests(PostgreSqlMigrationsFixture fixture)
@@ -251,6 +234,7 @@ public sealed class TenantStoreDeviceOpenWorkTests(PostgreSqlMigrationsFixture f
         await using var host = TenantHost.Create(services => {
             services.AddLogging();
             services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddSeveralNodes();
             services.AddSingleton<TimeProvider>(DeviceClock.Create());
             services.AddElarionPostgreSqlDevices();
             DeviceKindsUnderTest.Add(services);

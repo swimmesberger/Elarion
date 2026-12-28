@@ -238,8 +238,8 @@ means:
 - **Send to several principals in the order of their ids.** In another order two units of work can end in a deadlock, of which PostgreSQL lets
   one fail.
 
-The nodes tell each other about new commands over the connection they listen on anyway. A hint that is lost costs at most 30 seconds, because
-each node looks again for the clients that watch there. A node on which nobody watches sends no statement for it.
+The nodes of a host with [`Elarion:SeveralNodes`](/docs/capabilities/node-hints) tell each other about new commands over the connection they
+listen on anyway. A hint that is lost costs at most 30 seconds, because each node looks again for the clients that watch there. A node on which nobody watches sends no statement for it.
 
 ## Telemetry
 
