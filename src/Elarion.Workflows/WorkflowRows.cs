@@ -281,9 +281,13 @@ internal static class WorkflowRunStates {
 
 /// <summary>
 /// The id of a step (spec 0083, FR-011): the same in every attempt of the step, and so a key the step's handler can hand
-/// to another system to make its effect happen once. A version 8 UUID of the SHA-256 of the run's id and the step's
-/// name, which every node computes alike.
+/// to another system to make its effect happen once. A version 7 UUID with the time of the run's id and, in place of the
+/// random bits, the SHA-256 of the run's id and the step's name, which every node computes alike.
 /// </summary>
+/// <remarks>
+/// The step's job has this id, and a list of jobs is in the order of their ids: with the run's time in front the job of a step
+/// is listed where its run began, and not above or below every other job.
+/// </remarks>
 internal static class StepIds {
     public static Guid Of(Guid runId, string name) {
         var nameBytes = Encoding.UTF8.GetBytes(name);
@@ -293,8 +297,9 @@ internal static class StepIds {
         Span<byte> hash = stackalloc byte[32];
         SHA256.HashData(input, hash);
         var bytes = hash[..16];
-        // RFC 9562: version 8 (custom), variant 10xx.
-        bytes[6] = (byte)((bytes[6] & 0x0F) | 0x80);
+        // RFC 9562: the first 48 bits are the time, then version 7, variant 10xx.
+        input.AsSpan(0, 6).CopyTo(bytes);
+        bytes[6] = (byte)((bytes[6] & 0x0F) | 0x70);
         bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
         return new Guid(bytes, bigEndian: true);
     }

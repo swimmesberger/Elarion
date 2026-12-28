@@ -389,6 +389,29 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
     }
 
     [Fact]
+    public async Task Spec0082_FR007_TheJobOfAStep_IsListedByItsAge_AsEveryJob() {
+        var host = await OperationsHostAsync();
+        var tag = Tag();
+        WorkflowScripts.On(tag, static async (input, run) => {
+            foreach (var step in (string[])["one", "two", "three", "four"])
+                if (await run.StepAsync(step, new OnceJobStep(input.Tag)) is { IsSuccess: false } failed) return failed.Error;
+            return Result.Success();
+        });
+        var before = await host.EnqueueAsync(new Elarion.Tests.Jobs.PlainJob(Tag()));
+        await Task.Delay(5, Ct);
+        await StartAsync(host, tag, "mail:1");
+        await DrainAsync(host);
+        await Task.Delay(5, Ct);
+        var after = await host.EnqueueAsync(new Elarion.Tests.Jobs.PlainJob(Tag()));
+
+        var listed = await OkAsync(await CallAsync<ListJobs, JobPage>(host, new ListJobs()));
+
+        listed.Items.Should().HaveCount(6);
+        listed.Items[0].Id.Should().Be(after.Id, "it is the newest");
+        listed.Items[^1].Id.Should().Be(before.Id, "it is the oldest");
+    }
+
+    [Fact]
     public async Task Spec0083_FR046_ATransactionalStepThatRollsBack_TellsNoEnd_AndItsRetrysSuccessTellsOne() {
         var publisher = new WorkflowEventRecorder();
         var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 6, 1, 10, 0, 0, TimeSpan.Zero));
