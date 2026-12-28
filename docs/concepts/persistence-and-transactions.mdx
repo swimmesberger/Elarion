@@ -507,28 +507,29 @@ decorator attaches to every scoped handler once it is registered. Singleton hand
 A job that walks a list of rows usually wants each row to stand alone: one that fails must not undo or stop the
 others. The first choice is [a job per row](/docs/concepts/background-work#a-row-at-a-time), where each row also has
 its own retries. Where one job keeps the loop, it declares `[NoTransaction]`, so that it has no pipeline transaction,
-and opens one for each item:
+and `RunEachInTransactionAsync` is that loop:
 
 <DataAccessTabs>
 <Tab value="Elarion.Sql">
 
-```csharp
-// in a handler with [Job("tasks.dueNotices")], [NoTransaction] and [Schedule(Every = "1h")]
-public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
-    foreach (var id in await db.RunAsync(Due(today), ct)) {
-        try {
-            await using var item = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct);
-            var task = await db.FindAsync(TaskItem.ByKey(id), RowLockMode.NoKeyUpdate, ct);
-            if (task is null || task.NotifiedOn is not null) continue;   // gone, or told meanwhile: rolled back
-            await db.UpdateAsync(TaskItem.ByKey(id), [TaskItem.Set.NotifiedOn(today)], ct);
-            await db.InsertAsync(Notice.TaskDue(task), ct);
-            await item.CommitAsync(ct);
-        }
-        catch (Exception exception) when (!ct.IsCancellationRequested) {
-            logger.LogError(exception, "The notice of task {Task} failed.", id);   // the others go on
-        }
-    }
+It is a method of the injected `IUnitOfWork` (`Elarion.Sql`). The work runs its statements on the session as everywhere
+else, and they commit with the item, as does whatever else takes part in the session:
 
+```csharp
+// in a handler with [Job("tasks.dueNotices")], [NoTransaction] and [Schedule(Every = "1h")],
+// which injects ISqlSession db, IUnitOfWork unitOfWork, TimeProvider clock and a logger
+public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+    var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+
+    var result = await unitOfWork.RunEachInTransactionAsync(await db.RunAsync(Due(today), ct), async (id, ct) => {
+        var task = await db.FindAsync(TaskItem.ByKey(id), RowLockMode.NoKeyUpdate, ct);
+        if (task is null || task.NotifiedOn is not null) return false;   // gone, or told meanwhile: skip
+        await db.UpdateAsync(TaskItem.ByKey(id), [TaskItem.Set.NotifiedOn(today)], ct);
+        await db.InsertAsync(Notice.TaskDue(task), ct);
+        return true;                                                     // committed together
+    }, logger, ct);
+
+    logger.LogInformation("Due notices: {Committed} sent, {Failed} failed", result.Committed, result.Failed);
     return Result.Success();
 }
 
@@ -536,20 +537,12 @@ public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct
 private static partial SqlQuery<List<Guid>> Due(DateOnly today);
 ```
 
-`unitOfWork` is the injected `IUnitOfWork`. Each item's transaction is a unit of work on the session, so whatever takes
-part in the session commits with it. Leaving the block without `CommitAsync` rolls the item back.
-
-- **Read the row again under its [lock](/docs/capabilities/coordination#row-and-advisory-locks)**, as above: the list was
-  read before the item's transaction began.
-- **It needs `[NoTransaction]`.** Inside a command's transaction `BeginAsync` makes a savepoint, so the items would share
-  that transaction; dispatch one command per item through `IHandlerSender` instead.
-
 </Tab>
 <Tab value="EF Core">
 
-`RunEachInTransactionAsync` (`Elarion.EntityFrameworkCore.UnitOfWork`) is that loop. On a context registered with
-`UseDbContext`, each item's transaction is a unit of work on the session, so the item's statements on the session and on
-every other context commit with it:
+It is a method of the context (`Elarion.EntityFrameworkCore.UnitOfWork`), which it saves before each commit. On a context
+registered with `UseDbContext`, each item's transaction is a unit of work on the session, so the item's statements on the
+session and on every other context commit with it:
 
 ```csharp
 // in a handler with [Job("tasks.dueNotices")], [NoTransaction] and [Schedule(Every = "1h")]
@@ -570,21 +563,30 @@ public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct
 }
 ```
 
-- **Per item:** a transaction opens, the work runs, and `true` saves the context's changes and commits. `false` rolls
-  back and counts the item as skipped; an exception (from the work or the commit) rolls back, is logged as an error
-  with the item, and counts it as failed. The run goes on, and the result carries the three counts.
-- **Cancellation is not a failure.** It rolls the current item back and is rethrown; committed items stay committed.
-- **The change tracker is cleared after every item**, also a failed one, so nothing one item loaded or added reaches
-  the next item's save. Pass ids and load what the work changes inside it; check the row again under its
-  [lock](/docs/capabilities/coordination#row-and-advisory-locks), because the list was read before the item's
-  transaction began.
-- **It refuses a context that already has a transaction or unsaved changes.** Inside a command handler the items would
-  share the command's transaction; dispatch one command per item through `IHandlerSender` instead.
-- Each item runs through the context's execution strategy, so a provider configured to retry transient failures
-  retries the item's whole transaction.
+- **The change trackers of the scope's contexts are cleared after every item**, also a failed one, so nothing one item
+  loaded or added reaches the next item's save.
+- **It refuses a context with unsaved changes**, and runs each item through the context's execution strategy, so a
+  provider configured to retry transient failures retries the item's whole transaction.
 
 </Tab>
 </DataAccessTabs>
+
+Both behave alike:
+
+- **Per item:** a transaction opens, the work runs, and `true` commits. `false` rolls back and counts the item as
+  skipped; an exception (from the work or the commit) rolls back, is logged as an error with the item, and counts it as
+  failed. The run goes on, and the result carries the three counts.
+- **Cancellation is not a failure.** It rolls the current item back and is rethrown; committed items stay committed.
+- **Pass ids, and read the row inside the work, under its
+  [lock](/docs/capabilities/coordination#row-and-advisory-locks)**, because the list was read before the item's
+  transaction began.
+- **It refuses to run inside a transaction.** In a command handler the items would share the command's transaction;
+  dispatch one command per item through `IHandlerSender` instead.
+- **The items run one after another in the handler's scope**, on its one connection; none gets a service scope of its
+  own. A connection that is lost fails the item it was lost in, and the next item opens it again.
+- **[Work after the commit](#work-after-the-commit) belongs to the handler, not to the item.** What an item enqueues on
+  `IAfterCommit` runs when the handler has succeeded, also when that item failed, so enqueue it for the items that
+  committed, after the run.
 
 ### Declaring the transaction
 

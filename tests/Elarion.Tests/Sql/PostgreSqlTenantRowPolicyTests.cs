@@ -194,6 +194,41 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
         (await CountAsync(services, null, system: true)).Should().Be(3L);
     }
 
+    // Spec 0140, FR-012: upserts of a list, a stream and a clause under the policy.
+    [Fact]
+    public async Task UpsertsOfManyRows_UnderTheForcedPolicy_WriteTheTenantsRowsOnly() {
+        var services = await MigratedAsync();
+        var rows = Enumerable.Range(0, 3)
+            .Select(i => new TenantProject { Id = Guid.CreateVersion7(), Name = "row" + i })
+            .ToArray();
+
+        await using (var scope = services.CreateAsyncScope()) {
+            scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(TenantA);
+            var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+            (await session.CopyInAsync(rows[..2], Ct)).Should().Be(2);
+            (await session.UpsertManyAsync(rows, Ct)).Should().Be(3);
+            (await session.UpsertManyAsync(rows.ToAsyncEnumerable(), Ct)).Should().Be(3);
+            (await session.UpsertManyAsync(rows, $"""
+                 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name
+                 WHERE {TenantProject.Table}.tenant_id = EXCLUDED.tenant_id
+                 """, Ct)).Should().Be(3);
+            var foreign = new TenantProject { Id = Guid.CreateVersion7(), Name = "foreign", TenantId = Guid.Parse(TenantB) };
+            var refused = async () => await session.UpsertManyAsync(new[] { foreign }.ToAsyncEnumerable(), Ct);
+            await refused.Should().ThrowAsync<TenantScopeViolationException>();
+        }
+
+        await using (var scope = services.CreateAsyncScope()) {
+            scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(TenantB);
+            var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+            // The policy hides A's rows, and refuses to update them.
+            var upsert = async () => await session.UpsertManyAsync(rows.Select(row => row with { Name = "b" }), Ct);
+            (await upsert.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(InsufficientPrivilege);
+        }
+
+        (await CountAsync(services, TenantA)).Should().Be(3L);
+        (await CountAsync(services, null, system: true)).Should().Be(3L);
+    }
+
     // Spec 0091, FR-017, FR-019 and FR-042.
     [Fact]
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Elarion.Sql", "ELSQL068",

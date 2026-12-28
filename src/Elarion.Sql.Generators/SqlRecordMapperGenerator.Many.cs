@@ -142,8 +142,10 @@ public sealed partial class SqlRecordMapperGenerator {
     /// <summary>The insert of many rows on PostgreSQL: one array per column that is not [SqlGenerated], unnested in order.</summary>
     private static string InsertManySql(SqlRecordModel model) {
         var written = model.Columns.Where(static column => !column.IsGenerated).ToList();
-        return $"INSERT INTO {model.TableName} ({string.Join(", ", written.Select(static column => column.SqlName))}) "
-               + $"SELECT * FROM unnest({string.Join(", ", written.Select(static column => "@" + column.Parameter))})";
+        var columns = string.Join(", ", written.Select(static column => column.SqlName));
+        // The rows' columns are named, so that an upsert's ORDER BY can name them (ADR-0289).
+        return $"INSERT INTO {model.TableName} ({columns}) "
+               + $"SELECT * FROM unnest({string.Join(", ", written.Select(static column => "@" + column.Parameter))}) AS src ({columns})";
     }
 
     /// <summary>The mapper's insert of many rows over arrays, for <c>InsertManyAsync</c> on PostgreSQL (ADR-0179).</summary>
@@ -284,6 +286,29 @@ public sealed partial class SqlRecordMapperGenerator {
                                      public static {{count}} OverwriteManyAsync(this {{Session}} session, {{rows}} rows, {{Ct}} cancellationToken = default) =>
                                          {{helper}}.OverwriteManyAsync<{{type}}, {{key}}>(session, rows, {{mapperRef}}.ManyRows, cancellationToken);
                                  """);
+
+        if (shape.HasUpsert) {
+            var stream = $"global::System.Collections.Generic.IAsyncEnumerable<{type}>";
+            builder.AppendLine($$"""
+
+                                     /// <summary>
+                                     /// Inserts the rows whose key is new and, for a row whose key is stored, writes every column that is not part of
+                                     /// the key, as <c>UpsertAsync</c> does for one row: all or none, one statement on PostgreSQL. Answers how many rows
+                                     /// it inserted and updated; no row sends no statement.
+                                     /// </summary>
+                                     /// <exception cref="global::System.ArgumentException">A key given twice; nothing is stored.</exception>
+                                     public static {{count}} UpsertManyAsync(this {{Session}} session, {{rows}} rows, {{Ct}} cancellationToken = default) =>
+                                         {{helper}}.UpsertManyAsync<{{type}}, {{key}}>(session, rows, {{mapperRef}}.UpsertManyOrder, {{mapperRef}}.UpsertConflict, cancellationToken);
+
+                                     /// <summary>
+                                     /// Upserts a stream of rows by key without holding it: on PostgreSQL the rows are copied into a temporary table as
+                                     /// they arrive and moved with one statement, all or none.
+                                     /// </summary>
+                                     /// <exception cref="global::System.ArgumentException">The stream yields a key twice; nothing is stored.</exception>
+                                     public static {{count}} UpsertManyAsync(this {{Session}} session, {{stream}} rows, {{Ct}} cancellationToken = default) =>
+                                         {{helper}}.UpsertManyAsync<{{type}}, {{key}}>(session, rows, {{mapperRef}}.UpsertManyOrder, {{mapperRef}}.UpsertConflict, cancellationToken);
+                                 """);
+        }
 
         if (HasManyRows(shape) && shape.Version is { } version)
             builder.AppendLine($$"""

@@ -111,7 +111,7 @@ and two hosts in one process (a test fixture) never share a key ring through it.
 ## On the SQL tier
 
 A `ProtectedValue` property of a [SQL record](/docs/capabilities/sql-mapping) maps to a text column, in the mapper, the
-key statements, `Set`, `InsertManyAsync` and `CopyInAsync`; an interpolated statement binds it as its stored text:
+key statements, `Set`, `InsertManyAsync`, `UpsertManyAsync` and `CopyInAsync`; an interpolated statement binds it as its stored text:
 
 ```csharp
 [SqlRecord("upstreams")]

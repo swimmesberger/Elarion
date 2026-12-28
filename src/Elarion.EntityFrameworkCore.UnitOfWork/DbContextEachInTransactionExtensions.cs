@@ -1,26 +1,9 @@
 using Elarion.Abstractions.Coordination;
-using Elarion.Abstractions.Pipeline;
+using Elarion.Sql;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace Elarion.EntityFrameworkCore.UnitOfWork;
-
-/// <summary>
-/// What <see cref="DbContextEachInTransactionExtensions.RunEachInTransactionAsync{TItem}"/> did with its items.
-/// </summary>
-public readonly record struct EachInTransactionResult {
-    /// <summary>Items whose work returned <see langword="true"/> and whose transaction committed.</summary>
-    public required int Committed { get; init; }
-
-    /// <summary>Items whose work returned <see langword="false"/>; their transaction rolled back.</summary>
-    public required int Skipped { get; init; }
-
-    /// <summary>Items whose work or commit threw; their transaction rolled back and the failure was logged.</summary>
-    public required int Failed { get; init; }
-
-    /// <summary>Every item the run reached.</summary>
-    public int Total => Committed + Skipped + Failed;
-}
 
 /// <summary>
 /// Runs a piece of work once per item, each in its own transaction, so one item that fails does not undo or stop the
@@ -38,9 +21,9 @@ public readonly record struct EachInTransactionResult {
 /// not a failure: it rolls the current item back and is rethrown.
 /// </para>
 /// <para>
-/// The context's change tracker is cleared after every item, also a failed one, so an entity one item loaded or added
-/// never reaches the next item's save. The work therefore loads what it changes itself — pass ids, not tracked
-/// entities — and should check the row again under its lock
+/// The context's change tracker is cleared after every item, also a failed one, and so is that of every other context on
+/// the scope's SQL session, so an entity one item loaded or added never reaches the next item's save. The work therefore
+/// loads what it changes itself — pass ids, not tracked entities — and should check the row again under its lock
 /// (<see cref="DbContextLockExtensions.LockRowAsync{TEntity}(DbContext, object, RowLockMode, CancellationToken)"/>),
 /// because the list was read before the item's transaction began.
 /// </para>
@@ -49,6 +32,10 @@ public readonly record struct EachInTransactionResult {
 /// first item would commit them, and the clear would drop them). Inside a command handler that runs in a transaction,
 /// dispatch one command per item through <c>IHandlerSender</c> instead. Each item runs through the context's execution
 /// strategy, so a provider configured to retry transient failures retries the item's whole transaction.
+/// </para>
+/// <para>
+/// Work that writes through the SQL session only calls the unit of work's method of the same name
+/// (<see cref="UnitOfWorkEachInTransactionExtensions.RunEachInTransactionAsync{TItem}"/>), which needs no context.
 /// </para>
 /// <para>
 /// The method suits many small items that need no retry of their own: a failed item waits for the job's next run. When
@@ -85,11 +72,6 @@ public readonly record struct EachInTransactionResult {
 /// </code>
 /// </example>
 public static class DbContextEachInTransactionExtensions {
-    private static readonly Action<ILogger, object?, Exception?> ItemFailed = LoggerMessage.Define<object?>(
-        LogLevel.Error,
-        new EventId(1, "EachInTransactionItemFailed"),
-        "The work for item {Item} failed; its transaction was rolled back and the run continues.");
-
     /// <summary>
     /// Runs <paramref name="work"/> for each of <paramref name="items"/>, in order, each in its own transaction on
     /// <paramref name="db"/>.
@@ -129,65 +111,49 @@ public static class DbContextEachInTransactionExtensions {
                 "RunEachInTransactionAsync clears the change tracker after every item, but the context has unsaved " +
                 "changes, which the first item would commit and the clear would drop. Save or discard them first.");
 
-        // Snapshot: the work may change the rows a deferred query would still be reading.
-        var snapshot = items as IReadOnlyCollection<TItem> ?? [.. items];
         var strategy = db.Database.CreateExecutionStrategy();
-        int committed = 0, skipped = 0, failed = 0;
 
         // A context created on the SQL session (AddElarionDbContext) begins each item's transaction on the session,
         // so the item's statements on the session and on every other context of the scope commit with it. A context
         // of its own begins it on the context.
         var unitOfWork = SqlSessionOptionsExtension.Find(db);
 
-        foreach (var item in snapshot) {
-            ct.ThrowIfCancellationRequested();
-            try {
-                var done = unitOfWork is null
-                    ? await strategy.ExecuteAsync(
-                        (db, work, item),
-                        static async (state, token) => {
-                            // A retried attempt starts from what is committed, like the first one.
-                            state.db.ChangeTracker.Clear();
-                            var transaction = await state.db.Database.BeginTransactionAsync(token).ConfigureAwait(false);
-                            await using (transaction.ConfigureAwait(false)) {
-                                if (!await state.work(state.item, token).ConfigureAwait(false))
-                                    return false; // disposing the transaction rolls it back
+        return await EachInTransaction.RunAsync(items, RunItemAsync, DiscardAsync, logger, ct).ConfigureAwait(false);
 
-                                await state.db.SaveChangesAsync(token).ConfigureAwait(false);
-                                await transaction.CommitAsync(token).ConfigureAwait(false);
-                                return true;
-                            }
-                        },
-                        ct).ConfigureAwait(false)
-                    : await strategy.ExecuteAsync(
-                        (db, work, item, unitOfWork),
-                        static async (state, token) => {
-                            state.db.ChangeTracker.Clear();
-                            var scope = await state.unitOfWork.BeginAsync(UnitOfWorkOptions.Default, token)
-                                .ConfigureAwait(false);
-                            await using (scope.ConfigureAwait(false)) {
-                                if (!await state.work(state.item, token).ConfigureAwait(false))
-                                    return false; // disposing the scope rolls it back
-
-                                // Saves the context's changes (and every other enlisted context's), then commits.
-                                await scope.CommitAsync(token).ConfigureAwait(false);
-                                return true;
-                            }
-                        },
-                        ct).ConfigureAwait(false);
-
-                if (done) committed++;
-                else skipped++;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) {
-                failed++;
-                ItemFailed(logger, item, ex);
-            }
-            finally {
-                db.ChangeTracker.Clear();
-            }
+        Task<bool> RunItemAsync(TItem item, CancellationToken token) {
+            var retried = false;
+            return strategy.ExecuteAsync(
+                async attempt => {
+                    // Every attempt starts from what is committed. The first one leaves the other contexts alone: what
+                    // they hold then is the caller's, and not what an item left.
+                    if (retried) await DiscardAsync().ConfigureAwait(false);
+                    else db.ChangeTracker.Clear();
+                    retried = true;
+                    return unitOfWork is null
+                        ? await RunOnContextAsync(db, item, work, attempt).ConfigureAwait(false)
+                        : await EachInTransaction.RunItemAsync(unitOfWork, item, work, attempt).ConfigureAwait(false);
+                },
+                token);
         }
 
-        return new EachInTransactionResult { Committed = committed, Skipped = skipped, Failed = failed };
+        async ValueTask DiscardAsync() {
+            // The commit saves every context on the session, so what a failed item left in another one goes too. Not
+            // the run's token: what a cancelled item left is discarded as well.
+            if (unitOfWork is not null) await unitOfWork.ResetAsync(CancellationToken.None).ConfigureAwait(false);
+            db.ChangeTracker.Clear();
+        }
+    }
+
+    private static async Task<bool> RunOnContextAsync<TItem>(
+        DbContext db, TItem item, Func<TItem, CancellationToken, ValueTask<bool>> work, CancellationToken ct) {
+        var transaction = await db.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await using (transaction.ConfigureAwait(false)) {
+            if (!await work(item, ct).ConfigureAwait(false))
+                return false; // disposing the transaction rolls it back
+
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+            return true;
+        }
     }
 }

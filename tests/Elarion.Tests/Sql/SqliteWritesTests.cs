@@ -1,6 +1,8 @@
+using AwesomeAssertions;
 using Elarion.Sql;
 using Elarion.Sql.Sqlite;
 using Microsoft.Data.Sqlite;
+using Xunit;
 
 namespace Elarion.Tests.SqlMapping;
 
@@ -25,6 +27,19 @@ public sealed class SqliteWritesTests : SqlWritesTests, IDisposable {
 
     private protected override SqlSession NewSession() {
         return new SqlSession(new DataSourceSqlDatabase(new SqliteDataSource(ConnectionString)));
+    }
+
+    [Fact]
+    public async Task UpsertMany_WithAClause_IsRefused_NamingSqliteAndTheCallThatRunsThere() {
+        // Spec 0140, FR-010.
+        await using var session = NewSession();
+        WriteSetting[] rows = [new() { Name = "a", Value = "1" }];
+
+        foreach (var upsert in new[] {
+                     async () => await session.UpsertManyAsync(rows, $"ON CONFLICT (name) DO NOTHING", Ct),
+                     async () => await session.UpsertManyAsync(StreamAsync(rows), $"ON CONFLICT (name) DO NOTHING", Ct)
+                 })
+            (await upsert.Should().ThrowAsync<NotSupportedException>()).WithMessage("*SQLite*InsertManyAsync*");
     }
 
     public void Dispose() {

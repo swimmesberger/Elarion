@@ -69,6 +69,11 @@ session's transaction.**
    of the transaction, so the in-memory events, settings notifications and the audit trail keep working unchanged.
 5. **`RunEachInTransactionAsync` begins each item on the session** when the context is enlisted, so the item's
    statements on the session and on every other context commit with it.
+   *Amended 2026-12-27:* it is also a method of `IUnitOfWork`, in `Elarion.Sql`, so work that writes through the
+   session needs no context. One loop serves both: what counts as committed, skipped and failed, what is logged and what
+   ends a run is decided once. The method on a context stays, because it does what a unit of work cannot: it runs on a
+   context that is not on the session, refuses unsaved changes and uses the context's execution strategy. The items share
+   the handler's scope. See the last three rejected alternatives.
 6. **The generated context method is `ConfigureElarion(modelBuilder)`.** `[GenerateDbSets]` emits it in place of
    `ConfigureEntities`. It applies the application's entity configurations and the tables of every
    `[GenerateElarion{Feature}]` attribute on the context, so an application's `OnModelCreating` is one call. The
@@ -121,5 +126,16 @@ session's transaction.**
 - **Keeping `Elarion.EntityFrameworkCore.Sqlite` for its classifier.** The busy-database classifier belongs to the
   database, not the ORM; with the session owning the transaction on both tiers, the SQLite provider registers it
   once.
+- **`RunEachInTransactionAsync` on `ISqlSession`** (2026-12-27). It would read like the method on a context and spare the
+  handler a second injected service. But only the scope's session can begin a unit of work; the one-shot sessions are
+  `ISqlSession` too and would fail at run time, and the session has no commit on purpose. On `IUnitOfWork` the wrong
+  call does not compile.
+- **A service scope per item** (2026-12-27). The work is a lambda over the services the handler injected. With a scope per
+  item it would have to resolve every service again from an argument, and work that used the injected session by mistake
+  would commit outside the item's transaction, silently. Nothing is gained for it: the items run one after another, the
+  session opens a lost connection again, and what the contexts track is discarded after each item. Work that needs a
+  scope of its own is a job per item.
+- **Only the method on `IUnitOfWork`, without the one on a context** (2026-12-27). A context of a factory has no session
+  to begin on, and nothing would refuse unsaved changes that the first item then commits.
 - **A `DbContext` base class that knows the session.** It would take the application's base class and do nothing
   the registration cannot.

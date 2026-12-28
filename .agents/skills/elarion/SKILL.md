@@ -698,8 +698,10 @@ the Vite dev server and proxy the operations to the host.
   `UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection))`, never with
   `AddDbContext` or a pool. A handler may inject the context, `ISqlSession` or both: everything commits together.
   When a `[NoTransaction]` handler or a job needs its own transaction, begin it on the injected `IUnitOfWork`, not
-  with `db.Database.BeginTransactionAsync()`. `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`;
-  Identity's tables come from `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the context.
+  with `db.Database.BeginTransactionAsync()`; when a job walks a list and each row needs its own, call
+  `unitOfWork.RunEachInTransactionAsync(ids, work, logger, ct)`, not a loop of your own.
+  `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`; Identity's tables come from
+  `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the context.
 - **The framework's stores are written on the SQL session and are not in your model.** The idempotency
   keys, the audit trail and the actor snapshots (registered by the composition entry when their package is
   referenced), the job store, the resource grants
@@ -746,8 +748,12 @@ the Vite dev server and proxy the operations to the host.
 - **On the SQL tier, write many rows with `db.CopyInAsync(rows, ct)`, not a loop of inserts.** It is one binary
   `COPY` on PostgreSQL inside the unit of work (the batched insert on SQLite), written by the generator under
   `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]`; keep the schema snapshot current so each value goes out
-  with its column's type. A violation fails the whole copy, so copy rows that cannot conflict. It takes an
-  `IAsyncEnumerable<T>` as well: stream an upload instead of collecting it.
+  with its column's type. A violation fails the whole copy, so copy rows that cannot conflict. When some are stored
+  already, `db.UpsertManyAsync(rows, ct)` inserts or updates by `[SqlKey]` in one statement and refuses a key given
+  twice; `db.UpsertManyAsync(rows, $"ON CONFLICT (…) DO UPDATE SET …", ct)` matches on other columns or sets chosen ones
+  (PostgreSQL), and `InsertManyAsync(rows, " ON CONFLICT DO NOTHING", ct)` keeps the stored rows. Don't use
+  `InsertManyAsync` with a `DO UPDATE` suffix for many rows: it runs one insert per row. Both `CopyInAsync` and
+  `UpsertManyAsync` take an `IAsyncEnumerable<T>` as well: stream an upload instead of collecting it.
 - **On the SQL tier, move rows from a query into a record's table with an insert from a query, not a hand-written
   `INSERT … SELECT`.** `db.InsertFromAsync<StockLevel>($"SELECT sku, quantity FROM {ImportLine.Table} WHERE import_id = {id}", ct)`
   matches columns by name and writes the current tenant; `InsertMissingFromAsync` keeps a stored key's row,

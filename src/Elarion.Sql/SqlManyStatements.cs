@@ -6,12 +6,12 @@ namespace Elarion.Sql;
 
 /// <summary>
 /// The shared bodies of the generated writes of many rows by key (ADR-0175): <c>DeleteManyAsync(keys)</c>,
-/// <c>UpdateManyAsync(keys, assignments)</c>, <c>OverwriteManyAsync(rows)</c> and the versioned
-/// <c>UpdateManyAsync(rows)</c>. Called by the generated extension methods with the record's texts; application code
-/// calls those.
+/// <c>UpdateManyAsync(keys, assignments)</c>, <c>OverwriteManyAsync(rows)</c>, the versioned
+/// <c>UpdateManyAsync(rows)</c> and <c>UpsertManyAsync(rows)</c> (ADR-0289). Called by the generated extension methods
+/// with the record's texts; application code calls those.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public static class SqlManyStatements {
+public static partial class SqlManyStatements {
     private const string Savepoint = "elarion_many";
 
     /// <summary>
@@ -234,13 +234,16 @@ public static class SqlManyStatements {
         var seen = new HashSet<TKey>();
         for (var i = 0; i < set.Length; i++) {
             if (set[i] is null) throw new ArgumentException($"The row at position {i} is null.", nameof(rows));
-            if (!seen.Add(T.KeyOf(set[i])))
-                throw new ArgumentException(
-                    $"The key of the row at position {i} is given twice; each row of one write must have its own key.",
-                    nameof(rows));
+            if (!seen.Add(T.KeyOf(set[i]))) throw KeyTwice(i);
         }
 
         return set;
+    }
+
+    private static ArgumentException KeyTwice(long position) {
+        return new ArgumentException(
+            $"The key of the row at position {position} is given twice; each row of one write must have its own key.",
+            "rows");
     }
 
     private static async ValueTask<int> ExecuteCoreAsync<TState, TKey>(
@@ -294,6 +297,9 @@ public static class SqlManyStatements {
             await scope.SendAsync("SAVEPOINT " + Savepoint, cancellationToken).ConfigureAwait(false);
             return scope;
         }
+
+        /// <summary>The transaction the statements of the scope run in.</summary>
+        public DbTransaction Transaction => _own ?? _session.CurrentTransaction!;
 
         public DbCommand CreateCommand(string commandText) {
             var command = SqlKeyStatements.CreateCommand(_connection, _session, commandText);

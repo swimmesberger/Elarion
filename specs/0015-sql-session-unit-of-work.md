@@ -59,6 +59,21 @@ A developer registers `AddElarionPostgreSql` or `AddElarionSqlite`, and a contex
 
 - Given a context on the session and `RunEachInTransactionAsync` whose work writes through the context and the
   session, when one item fails, then that item's writes on both roll back and every other item's commit.
+- Given two contexts on the session, when an item leaves an unsaved change in the second one and fails, then no later
+  item's commit saves it.
+
+### Running work item by item on the session (P2)
+
+A job marked `[NoTransaction]` calls `RunEachInTransactionAsync` on the injected `IUnitOfWork` and needs no context.
+
+- Given work that writes through the session, when one item throws and one answers `false`, then the writes of those two
+  roll back, every other item's are stored, the result counts committed, skipped and failed items, and the failure is
+  logged with its item.
+- Given a run, when its token is cancelled inside an item, then that item rolls back, the items before it stay stored,
+  no later item runs, and the cancellation reaches the caller without a logged error.
+- Given a unit of work that is open already, when the method is called, then it fails before any item runs and leaves
+  the open transaction as it was.
+- Given PostgreSQL, when the connection is lost inside an item, then only that item fails.
 
 ### A wrong registration says what to do (P2)
 
@@ -99,6 +114,11 @@ A developer registers `AddElarionPostgreSql` or `AddElarionSqlite`, and a contex
 - **FR-011**: The packages MUST NOT keep `AddElarionUnitOfWork`, `AddElarionSqlUnitOfWork`, `AddElarionSqlSession`,
   `AddElarionSqliteUnitOfWork` or the package `Elarion.EntityFrameworkCore.Sqlite`.
 - **FR-012**: An EF-free host's behaviour MUST NOT change beyond the removed registration call.
+- **FR-013**: `RunEachInTransactionAsync` on `IUnitOfWork` MUST run each item in its own unit of work, commit it when the
+  work answers `true`, roll it back when the work answers `false`, throws or is cancelled, and refuse a unit of work that
+  is open already.
+- **FR-014**: `RunEachInTransactionAsync` on `IUnitOfWork` and on a context MUST count, log and end a run alike.
+- **FR-015**: After every item, both methods MUST discard what the contexts on the session track.
 
 ## Success criteria
 

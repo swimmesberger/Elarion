@@ -95,6 +95,7 @@ command/transaction/`BindParameters` ceremony:
 Order stored = await db.InsertAsync(order, ct);                    // one row, returned as stored
 await db.InsertManyAsync(orders, " ON CONFLICT DO NOTHING", ct);   // one statement per 5,000 rows
 await db.CopyInAsync(imported, ct);                                // binary COPY on PostgreSQL
+await db.UpsertManyAsync(countries, ct);                           // insert or update by [SqlKey], one statement
 long open = await db.QueryValueAsync<long>($"SELECT count(*) FROM {Order.Table} WHERE status = {OrderStatus.Open}", ct);
 ```
 
@@ -721,6 +722,8 @@ decorator.
 | `InsertAsync(row)` | one full-row insert → the row as stored (`[SqlGenerated]` columns read back with `RETURNING`) |
 | `InsertManyAsync(rows, sqlSuffix?)`, `InsertManyAsync(rows, ct)` | insert of many rows, one statement per chunk on PostgreSQL, all or none (`sqlSuffix` appends `ON CONFLICT …`) → affected rows — [Insert many rows](#insert-many-rows) |
 | `CopyInAsync(rows)` | binary `COPY` on PostgreSQL, one statement in the session's transaction; the batched insert elsewhere → rows written; the rows are an `IEnumerable<T>` or a stream, `IAsyncEnumerable<T>` — [Copy many rows](#copy-many-rows) |
+| `UpsertManyAsync(rows)` | insert or update by key, one set-based write, a list or an `IAsyncEnumerable<T>` → rows inserted and updated — [Upsert many rows](#upsert-many-rows) |
+| `UpsertManyAsync(rows, $"ON CONFLICT …")` | the same with your own conflict clause, PostgreSQL only — [Upsert many rows](#upsert-many-rows) |
 | `InsertFromAsync<T>($"…")`, `InsertMissingFromAsync<T>`, `UpsertFromAsync<T>`, `InsertFromReturningAsync<T>` | the rows of a query inserted into the record's table in one statement, matched by column name → rows written, or the rows as stored — [Insert from a query](#insert-from-a-query) |
 | `FindAsync`, `UpdateAsync`, `DeleteAsync`, `OverwriteAsync`, `UpsertAsync` | the key statements of a record with `[SqlKey]` — [Rows by key](#rows-by-key) |
 
@@ -799,7 +802,7 @@ created and never run does nothing, which the build reports in the simple case (
   [a store per tenant](/docs/capabilities/tenant-stores) hold as for a single statement.
 
 A batch saves waiting for the network, not work in the database. Do not use it for a statement that needs an earlier
-answer, for many rows of one record (`InsertManyAsync`, `CopyInAsync`), to speed up slow reads (they still run one after
+answer, for many rows of one record (`InsertManyAsync`, `CopyInAsync`, `UpsertManyAsync`), to speed up slow reads (they still run one after
 another, and no result is there before the last), or for `BEGIN` and `COMMIT`. One text per call: two statements separated
 by `;` are refused, and so is a text that is only a comment. The generated statements (by key, `InsertAsync`) have no
 batch form.
@@ -854,7 +857,8 @@ its own, so a failure in the last chunk writes no row. Inside a unit of work it 
 row sends no statement and answers 0.
 
 `CopyInAsync` is still faster from some thousands of rows, and allocates less than half. It takes no `ON CONFLICT` suffix, so
-`InsertManyAsync` is the call when a row may already exist.
+`InsertManyAsync` with `DO NOTHING` is the call when a stored row stays as it is. To update the stored rows, use
+[`UpsertManyAsync`](#upsert-many-rows): a `DO UPDATE` suffix here runs one insert per row.
 
 `QueryUnbufferedAsync` streams the rows as they arrive on the socket. The query runs once, and the server produces
 rows as fast as the client reads them: when the application stops reading, the server blocks writing to it
@@ -965,6 +969,73 @@ The copy is at parity with the hand-written importer. `InsertManyAsync` sends on
 at 10,000 the copy is 1.6 times faster, and the copy always allocates less than half. Before ADR-0179,
 `InsertManyAsync` sent one command per row: 430 ms for 1,000 rows and 1,559 ms for 10,000.
 
+### Upsert many rows
+
+`UpsertManyAsync(rows)` inserts the rows whose [key](#rows-by-key) is new and updates the ones whose key is stored
+([ADR-0289](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0289-many-rows-are-upserted-in-one-set-based-write.md)). It
+writes the columns `UpsertAsync` writes, and exists for the same records: with a `[SqlKey]` that is not
+`[SqlGenerated]`, and without a version. It answers the number of rows inserted and updated. When the rows are in the
+database already, in an import table for example, use [`UpsertFromAsync`](#insert-from-a-query).
+
+```csharp
+int written = await db.UpsertManyAsync(countries, ct);          // a list
+int streamed = await db.UpsertManyAsync(ReadAsync(file, ct), ct); // an IAsyncEnumerable<Country>, never held
+```
+
+On PostgreSQL a list is one `INSERT … SELECT … FROM unnest(…) ON CONFLICT (key) DO UPDATE`, whatever its length. A
+stream, and a record with an array column, are copied into a temporary table and moved with one statement; the login
+needs the `TEMPORARY` privilege, as for the [staged copy](#copy-many-rows). Either way the write is all or none, joins
+the session's transaction, and takes its row locks in the order of the key, so two upserts of the same rows do not
+deadlock.
+
+**A key given twice is refused** with `ArgumentException`, and nothing is stored: which of the two rows should win is
+not in the data. Keep the one that should, for example with `rows.GroupBy(r => r.Code).Select(g => g.Last())`. A list is
+checked before anything is sent. On PostgreSQL the statement also refuses two keys only the database takes for equal,
+such as two spellings under a case-insensitive collation. `InsertManyAsync` with a `DO UPDATE` suffix is different: it
+runs one insert per row, and the later row updates the earlier one.
+
+To match on other columns, choose the columns to update, compute a value or add a condition, write the clause:
+
+```csharp
+// Match on a unique index, take two columns, only from a newer reading
+await db.UpsertManyAsync(readings, $"""
+    ORDER BY device_id, at
+    ON CONFLICT (device_id, at) DO UPDATE
+    SET value = EXCLUDED.value, received_at = EXCLUDED.received_at
+    WHERE EXCLUDED.received_at > {Reading.Table}.received_at
+    """, ct);
+```
+
+The text starts at `ON CONFLICT`, or at an `ORDER BY` before it; `EXCLUDED` is the incoming row, and interpolated values
+are parameters. Order by the match columns when two such writes may run at the same time. A row the `WHERE` turns down
+is left and not counted. This overload is for every SQL record, one with a version or without a key included, and takes a
+list or a stream. The clause is yours, so the database's own error comes through when two rows update one stored row
+(SQLSTATE `21000`).
+
+- **SQLite, or a record generated without the Npgsql provider**: `UpsertManyAsync(rows)` upserts row by row in one
+  transaction with the same answer, and compares the keys in .NET only. The overload with a clause throws
+  `NotSupportedException`; `InsertManyAsync(rows, suffix)` applies a clause to each row in turn there.
+- **A record whose columns are all part of the key** has nothing to update: a stored row is left and not counted, and a
+  key a stream yields twice is stored once.
+- **A tenant-scoped record** has its rows stamped and checked as by an insert. When another tenant holds one of the
+  keys, `UpsertManyAsync(rows)` throws `TenantScopeViolationException` and stores nothing; a clause of your own that
+  updates must name the tenant column, in the match or in the `WHERE`.
+- **A violation of another constraint** throws the database's exception; the
+  [declared errors](#unique-constraints-as-declared-errors) are for one row.
+- **The stored rows are not read back.** Read them with `FindManyAsync(Country.ByKeys(…), ct)` in the same transaction.
+
+The benchmark (`tests/Elarion.Benchmarks`, `--filter "*SqlUpsertMany*"`) upserts rows of six columns, half of them
+stored, into a table of 100,000 others. Medians of ten writes (Apple M4 Pro, .NET 11, PostgreSQL 18 on the same machine,
+which was busy with other work, load 28 → 38, so read them as orders of magnitude; 2026-12-27):
+
+| Rows | `InsertManyAsync` with `DO UPDATE` | `UpsertManyAsync(list)` | `UpsertManyAsync(stream)` | Allocated |
+| --- | --- | --- | --- | --- |
+| 10 | 0.8 ms | 0.6 ms | 3.4 ms | 32 KB → 9 KB, 11 KB |
+| 1,000 | 22.5 ms | 8.9 ms | 9.7 ms | 2,918 KB → 220 KB, 58 KB |
+| 10,000 | 976 ms | 53 ms | 61 ms | 29,157 KB → 2,060 KB, 480 KB |
+
+For a handful of rows held in a list, pass the list: a stream pays for its temporary table.
+
 ### Insert from a query
 
 An insert from a query writes the rows a query answers into the record's table, in one statement and without a row
@@ -1065,7 +1136,7 @@ bool deleted = await db.DeleteAsync(Order.ByKey(id), ct);
 | `UpdateAsync(order, Order.Set.X(v), …)` | a record with a version | as above, writing only the named columns |
 | `DeleteAsync(order)` | a record with a version | success; `Conflict`; `NotFound` |
 | `OverwriteAsync(country)` | a keyed record **without** a version | the row as stored, whatever was written since it was read; `NotFound` |
-| `UpsertAsync(country)` | a keyed record without a version whose key is not `[SqlGenerated]` | the row as stored (`INSERT … ON CONFLICT (key) DO UPDATE`) |
+| `UpsertAsync(country)` | a keyed record without a version whose key is not `[SqlGenerated]` | the row as stored (`INSERT … ON CONFLICT (key) DO UPDATE`); many rows: [`UpsertManyAsync`](#upsert-many-rows) |
 | `InsertOrGetAsync(country)` | a keyed record whose key is not `[SqlGenerated]` | `SqlInsertOrGet<T>(Row, Inserted)`: the inserted row, or the row that already had the key, unchanged (`ON CONFLICT (key) DO NOTHING`, then the find by key) |
 
 **A lost update is a value.** A statement by row of a versioned record that affects no row runs one more
@@ -1158,7 +1229,7 @@ its own error type. The generator builds the error from the row: each constructo
 the record's property of the same name. `InsertAsync`, `UpsertAsync`, `UpdateAsync(row)`, `OverwriteAsync(row)` and
 `InsertOrGetAsync(row)` of such a record answer `Result<T, TError…>`: the row, a mapped error, or the `AppError` case
 (the conflict and not-found errors as before). A violation of a constraint the record does not map still throws, as do
-the partial update, `InsertManyAsync` and `CopyInAsync`, which have no whole row to build the error from.
+the partial update, `InsertManyAsync`, `UpsertManyAsync` and `CopyInAsync`, which have no whole row to build the error from.
 
 Inside a unit of work on PostgreSQL the statement runs behind a savepoint sent in the same round trip, so the
 transaction goes on after a mapped violation; SQLite rolls back only the failed statement. On SQLite the constraint is
@@ -1191,6 +1262,8 @@ runs behind a savepoint, so the transaction goes on. On success it answers the r
 SQLite, and for a record with an array column (which `unnest` would take apart), the same writes send the one-row
 update once per row inside one savepoint or transaction, with the same answers. A key given twice is refused with
 `ArgumentException` before any statement.
+
+To insert the rows no key matches as well, use [`UpsertManyAsync(rows)`](#upsert-many-rows).
 
 ## Related rows
 

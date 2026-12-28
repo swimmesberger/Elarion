@@ -1,7 +1,8 @@
 using AwesomeAssertions;
 using Elarion.EntityFrameworkCore.UnitOfWork;
+using Elarion.Sql;
+using Elarion.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Elarion.Tests.Pipeline;
@@ -24,7 +25,7 @@ public sealed class RunEachInTransactionIntegrationTests(PostgreSqlUnitOfWorkFix
     public async Task EachItem_CommitsOnItsOwn_AndAFailureOrSkipRollsBackOnlyThatItem() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         string[] ids = [NewId(), NewId(), NewId(), NewId()];
-        var logger = new RecordingLogger();
+        var logger = new ErrorRecordingLogger();
 
         await using var context = fixture.CreateContext();
         var result = await context.RunEachInTransactionAsync(ids, async (id, ct) => {
@@ -67,7 +68,7 @@ public sealed class RunEachInTransactionIntegrationTests(PostgreSqlUnitOfWorkFix
 
             context.Widgets.Add(new WidgetRow { Id = next, Name = "next" });
             return ValueTask.FromResult(true);
-        }, new RecordingLogger(), Ct);
+        }, new ErrorRecordingLogger(), Ct);
 
         result.Should().Be(new EachInTransactionResult { Committed = 1, Skipped = 0, Failed = 1 });
         await using var verify = fixture.CreateContext();
@@ -80,7 +81,7 @@ public sealed class RunEachInTransactionIntegrationTests(PostgreSqlUnitOfWorkFix
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var id = NewId();
         var after = NewId();
-        var logger = new RecordingLogger();
+        var logger = new ErrorRecordingLogger();
 
         await using var context = fixture.CreateContext();
         // The same primary key twice: the second item's save violates the key.
@@ -100,7 +101,7 @@ public sealed class RunEachInTransactionIntegrationTests(PostgreSqlUnitOfWorkFix
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var first = NewId();
         var second = NewId();
-        var logger = new RecordingLogger();
+        var logger = new ErrorRecordingLogger();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
 
         await using var context = fixture.CreateContext();
@@ -130,7 +131,7 @@ public sealed class RunEachInTransactionIntegrationTests(PostgreSqlUnitOfWorkFix
         await using var context = fixture.CreateContext();
         await using var transaction = await context.Database.BeginTransactionAsync(Ct);
         var run = () => context.RunEachInTransactionAsync(
-            [NewId()], (_, _) => ValueTask.FromResult(true), new RecordingLogger(), Ct);
+            [NewId()], (_, _) => ValueTask.FromResult(true), new ErrorRecordingLogger(), Ct);
 
         (await run.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*already has one*");
     }
@@ -142,27 +143,8 @@ public sealed class RunEachInTransactionIntegrationTests(PostgreSqlUnitOfWorkFix
         await using var context = fixture.CreateContext();
         context.Widgets.Add(new WidgetRow { Id = NewId(), Name = "pending" });
         var run = () => context.RunEachInTransactionAsync(
-            [NewId()], (_, _) => ValueTask.FromResult(true), new RecordingLogger(), Ct);
+            [NewId()], (_, _) => ValueTask.FromResult(true), new ErrorRecordingLogger(), Ct);
 
         (await run.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*unsaved changes*");
-    }
-
-    private sealed class RecordingLogger : ILogger {
-        public List<(string Message, Exception? Exception)> Errors { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull {
-            return null;
-        }
-
-        public bool IsEnabled(LogLevel logLevel) {
-            return true;
-        }
-
-        public void Log<TState>(
-            LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter) {
-            if (logLevel == LogLevel.Error)
-                Errors.Add((formatter(state, exception), exception));
-        }
     }
 }
