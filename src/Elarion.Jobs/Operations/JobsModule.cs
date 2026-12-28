@@ -72,6 +72,12 @@ public static partial class JobsModule {
     /// <summary>The largest page <c>jobs.list</c> answers: 100 jobs. A larger <see cref="ListJobs.Size"/> is clamped to it.</summary>
     public const int MaxPageSize = 100;
 
+    /// <summary>
+    /// The longest time a filter by <see cref="JobFilter.TraceId"/> names: 31 days. The store has no index of the traces, so
+    /// such a filter reads the jobs of the time.
+    /// </summary>
+    public const int MaxTraceDays = 31;
+
     /// <summary>The operation <c>jobs.list</c>, and its permission.</summary>
     public const string List = "jobs.list";
 
@@ -154,7 +160,10 @@ public static class JobsErrors {
     /// <summary>No composed job of the name has a schedule.</summary>
     public const string ScheduleNotFound = "jobs.schedule_not_found";
 
-    /// <summary>A schedule's or a queue's name that is empty or too long, or a pause note that is too long.</summary>
+    /// <summary>
+    /// A schedule's or a queue's name that is empty or too long, a pause note that is too long, or a filter by trace that is
+    /// no trace id or names no time of at most <see cref="JobsModule.MaxTraceDays"/> days.
+    /// </summary>
     public const string InvalidRequest = "jobs.invalid_request";
 
     /// <summary>
@@ -203,9 +212,31 @@ public sealed record JobFilter {
     [Description("The jobs that ended before this time.")]
     public DateTimeOffset? EndedBefore { get; init; }
 
+    /// <summary>
+    /// The jobs enqueued in one trace, by its 32 hexadecimal digits: the reference an error message shows. Name
+    /// <see cref="EnqueuedFrom"/> and <see cref="EnqueuedBefore"/> with it, at most <see cref="JobsModule.MaxTraceDays"/>
+    /// days apart.
+    /// </summary>
+    [Description("The jobs enqueued in one trace, by its id of 32 hexadecimal digits; needs enqueuedFrom and enqueuedBefore, at most 31 days apart.")]
+    public string? TraceId { get; init; }
+
     /// <summary>Whether no part is set: a filter that takes every job.</summary>
     internal bool IsEmpty => Name is null && Queue is null && State is null && Key is null && EnqueuedFrom is null
-                             && EnqueuedBefore is null && EndedFrom is null && EndedBefore is null;
+                             && EnqueuedBefore is null && EndedFrom is null && EndedBefore is null && TraceId is null;
+
+    // A trace is looked for in a time (spec 0165, FR-016).
+    internal AppError? Refusal() {
+        if (TraceId is null) return null;
+        if (JobTraces.Parse(TraceId) is null)
+            return AppError.Validation("A trace id has 32 hexadecimal digits.", JobsErrors.InvalidRequest);
+
+        return EnqueuedFrom is { } from && EnqueuedBefore is { } before && from < before
+               && before - from <= TimeSpan.FromDays(JobsModule.MaxTraceDays)
+            ? null
+            : AppError.Validation(
+                "A filter by trace names the time in which the jobs were enqueued: set enqueuedFrom and enqueuedBefore, at most "
+                + $"{JobsModule.MaxTraceDays} days apart.", JobsErrors.InvalidRequest);
+    }
 
     // The parts a change by filter names, for its audit record (FR-006).
     internal void AddTo(IAuditScope audit) {
@@ -219,6 +250,7 @@ public sealed record JobFilter {
         if (EnqueuedBefore is { } enqueuedBefore) audit.AddDetail("filter.enqueuedBefore", Time(enqueuedBefore));
         if (EndedFrom is { } endedFrom) audit.AddDetail("filter.endedFrom", Time(endedFrom));
         if (EndedBefore is { } endedBefore) audit.AddDetail("filter.endedBefore", Time(endedBefore));
+        if (TraceId is not null) audit.AddDetail("filter.traceId", TraceId);
     }
 
     private static string Time(DateTimeOffset time) {

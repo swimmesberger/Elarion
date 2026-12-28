@@ -382,10 +382,43 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         var listed = await OkAsync(await CallAsync<ListJobs, JobPage>(host, new ListJobs()));
         var got = await OkAsync(await CallAsync<GetJob, JobDetails>(host, new GetJob { Id = stepJob }));
 
-        listed.Items.Single(j => j.Id == stepJob).ParentId.Should().Be(start.RunId);
+        listed.Items.Single(j => j.Id == stepJob).Parent.Should().Be(new JobParent("workflows.runs", start.RunId));
         listed.Items.Should().ContainSingle("a run is no job");
-        got.Job.ParentId.Should().Be(start.RunId);
-        (await host.GetAsync(stepJob)).ParentId.Should().Be(start.RunId, "IJobs answers it too");
+        got.Job.Parent!.Id.Should().Be(start.RunId);
+        (await host.GetAsync(stepJob)).Parent!.Id.Should().Be(start.RunId, "IJobs answers it too");
+    }
+
+    [Fact]
+    public async Task Spec0165_FR021_TheFailedJobOfAStepTheRunHasRecorded_IsNotRetried_AndTheAnswerNamesTheRun() {
+        var host = await OperationsHostAsync();
+        var tag = Tag();
+        Steps.On(tag, static _ => Task.FromResult(Result<StepValue>.Failure(AppError.Conflict("The card was declined."))));
+        WorkflowScripts.On(tag, static async (input, run) => {
+            var mailed = await run.StepAsync("mail", new OnceJobStep(input.Tag));
+            return mailed.IsSuccess ? Result.Success() : mailed.Error;
+        });
+        var start = await StartAsync(host, tag, "mail:1");
+        await DrainAsync(host);
+        var stepJob = StepIds.Of(start.RunId, "mail");
+        var failed = await host.GetAsync(stepJob);
+
+        var one = await OkAsync(await CallAsync<RetryJob, RetriedJob>(host, new RetryJob { Id = stepJob }));
+        var many = await OkAsync(await CallAsync<RetryJobs, RetriedJobs>(host,
+            new RetryJobs { Filter = new JobFilter { State = JobState.Failed } }));
+
+        failed.State.Should().Be(JobState.Failed);
+        one.Should().Be(new RetriedJob {
+            Outcome = JobRetryOutcome.RecordedByParent, Parent = new JobParent("workflows.runs", start.RunId)
+        });
+        many.Should().Be(new RetriedJobs {
+            Retried = 0, NotRetryable = 0, NewerWaits = 0, RecordedByParent = 1, NotFound = 0, Matched = 1, More = false
+        });
+        (await host.GetAsync(stepJob)).Should().Be(failed);
+        Steps.CallsOf(tag).Should().ContainSingle("the handler did not run again for an answer nobody reads");
+
+        // Once the run is deleted nothing keeps the job back: it is the only way left to do its work.
+        await host.ExecuteAsync($"DELETE FROM elarion_workflow_runs WHERE id = {start.RunId}");
+        (await OkAsync(await CallAsync<RetryJob, RetriedJob>(host, new RetryJob { Id = stepJob }))).Outcome.Should().Be(JobRetryOutcome.Waiting);
     }
 
     [Fact]

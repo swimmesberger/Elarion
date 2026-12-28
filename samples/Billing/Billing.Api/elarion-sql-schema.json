@@ -43,6 +43,11 @@
           "kind": "code",
           "version": "1",
           "name": "JobTablesMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "JobParentAndTraceMigration"
         }
       ]
     },
@@ -661,6 +666,16 @@
           "type": "bool",
           "nullable": false,
           "default": "false"
+        },
+        {
+          "name": "trace_id",
+          "type": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "parent_resource",
+          "type": "varchar",
+          "nullable": true
         }
       ],
       "primaryKey": [

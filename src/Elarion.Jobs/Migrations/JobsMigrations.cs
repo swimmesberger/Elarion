@@ -33,6 +33,21 @@ internal static class JobsMigrations {
             : Sqlite(jobs, schedules, once);
     }
 
+    /// <summary>
+    /// What a job keeps beside its parent's id since version 2 (spec 0165): the resource the parent is a record of, and the
+    /// trace the job was enqueued in, as the sixteen bytes it is. The trace has no index, which every enqueue would write in
+    /// a place of its own: who looks for one names a range of time.
+    /// </summary>
+    public static string ParentAndTrace(MigrationStepContext context, string jobs) {
+        var trace = StoreDatabase.PostgreSqlOrSqlite(context.Connection, StoreName) == StoreProvider.PostgreSql ? "uuid" : "TEXT";
+        // Only the workflows enqueued jobs for a parent before the column was there.
+        return $"""
+                ALTER TABLE {jobs} ADD COLUMN trace_id {trace};
+                ALTER TABLE {jobs} ADD COLUMN parent_resource {(trace == "uuid" ? "character varying(128)" : trace)};
+                UPDATE {jobs} SET parent_resource = 'workflows.runs' WHERE parent_id IS NOT NULL;
+                """;
+    }
+
     private static string PostgreSql(string jobs, string schedules, string once) {
         return $"""
                 CREATE TABLE IF NOT EXISTS {jobs} (
@@ -168,5 +183,20 @@ internal sealed class JobTablesMigration : ICodeMigration {
         ArgumentNullException.ThrowIfNull(context);
         return context.ExecuteSqlAsync(
             JobsMigrations.Tables(context, "elarion_jobs", "elarion_job_schedules", "elarion_job_once"), cancellationToken);
+    }
+}
+
+/// <summary>Version 2 of the job stream: what a job was enqueued for by its resource, and in which trace.</summary>
+internal sealed class JobParentAndTraceMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Keep the resource of a job's parent and its trace";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(JobsMigrations.ParentAndTrace(context, "elarion_jobs"), cancellationToken);
     }
 }

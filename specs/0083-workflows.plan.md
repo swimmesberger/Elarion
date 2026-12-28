@@ -274,7 +274,7 @@ a layer uses only the public API of the layer below. Where the sections above sp
   compares the number, so an advance that lost its lease writes nothing. The first statement runs in a transaction,
   because SQLite waits for another writer when a transaction commits and not for a single statement with `RETURNING`.
 - **A step's job is enqueued through `IJobStore`,** with the step id as its id and the run as its parent, and its end is
-  told to `IJobEndObserver` in the transaction that ends the job: the observer writes the answer into the step's record and
+  told to `IJobParentObserver` in the transaction that ends the job: the observer writes the answer into the step's record and
   wakes the run. The trigger, the copy by the next advance and `workflow.step_job_missing` are gone: an ended job's answer
   is in the record already. *Rejected:* the trigger, which was a statement of one package on the table of another.
 - **The queue ends what cannot go on.** Ten attempts, or three lost workers, end the run through the message's

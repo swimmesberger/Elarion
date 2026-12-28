@@ -11,6 +11,7 @@ using Elarion.Pipeline;
 using Elarion.Retries;
 using Elarion.Sql;
 using Elarion.StoredErrorJson;
+using Elarion.Workflows.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -825,8 +826,8 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
                 return WorkflowRunEnd.StopRequested;
             }
 
-            enqueued = await context.Services.GetRequiredService<IJobStore>().EnqueueAsync(request, stepId, RunId, ct)
-                .ConfigureAwait(false);
+            enqueued = await context.Services.GetRequiredService<IJobStore>()
+                .EnqueueAsync(request, stepId, new JobParent(WorkflowsModule.RunResource, RunId), ct).ConfigureAwait(false);
             if (enqueued.Id != stepId) {
                 await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             } else {

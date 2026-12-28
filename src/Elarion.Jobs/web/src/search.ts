@@ -1,7 +1,8 @@
-// What the application's search finds of this module: a job by its exact id and the jobs of an exact key. The server is asked
-// only for a text that can be one.
-import {isId, unlessMissing} from "@swimmesberger/elarion-ui-headless"
+// What the application's search finds of this module: a job by its exact id, the jobs of an exact key, and those a
+// trace enqueued, by the trace id an error message shows. The server is asked only for a text that can be one.
+import {isId, isTraceId, unlessMissing} from "@swimmesberger/elarion-ui-headless"
 import type {SearchContext, SearchResult} from "@swimmesberger/elarion-ui-headless/react"
+import {withTime} from "./filter.js"
 import {createJobsClient} from "./generated/module-client.js"
 import {Modules, Permissions} from "./generated/vocabulary.js"
 import type {JobRow} from "./types.js"
@@ -15,8 +16,9 @@ export async function searchJobs(text: string, {signal, transport, can}: SearchC
     const found = await unlessMissing(createJobsClient(transport).call("jobs.get", {id: text}, {signal}))
     return found === undefined ? [] : [hit(found.job)]
   }
-  if (!KEY.test(text) || !can(Permissions.jobs.list)) return []
-  return (await createJobsClient(transport).call("jobs.list", {filter: {key: text}, size: MOST}, {signal})).items.map(hit)
+  const filter = isTraceId(text) ? withTime(text, {}) : KEY.test(text) ? {key: text} : undefined
+  if (filter === undefined || !can(Permissions.jobs.list)) return []
+  return (await createJobsClient(transport).call("jobs.list", {filter, size: MOST}, {signal})).items.map(hit)
 }
 
 function hit(job: JobRow): SearchResult {

@@ -107,7 +107,8 @@ public interface IJobs {
     /// Whether the job waits again; refused when it has not ended, ended with success or as superseded, or when a newer job
     /// of its tenant, name and key waits under <see cref="WhenWaiting.Keep"/>, <see cref="WhenWaiting.Replace"/> or
     /// <see cref="WhenWaiting.Merge"/>. <see cref="JobRetryOutcome.NotFound"/>, with nothing changed, for a job of another
-    /// tenant or of none when called in a tenant.
+    /// tenant or of none when called in a tenant. <see cref="JobRetryOutcome.RecordedByParent"/> for the job of a workflow's
+    /// step whose failure the run has recorded: the run would not learn of another answer, so the run is what goes on.
     /// </returns>
     ValueTask<JobRetryOutcome> RetryAsync(Guid id, CancellationToken ct = default);
 
@@ -408,11 +409,22 @@ public sealed record JobInfo {
     public JobProgress? Progress { get; init; }
 
     /// <summary>
-    /// What a package built on jobs enqueued the job for (<see cref="IJobStore"/>), such as the id of the workflow run whose
-    /// step it runs; <see langword="null"/> for every other job.
+    /// What a package built on jobs enqueued the job for (<see cref="IJobStore"/>), such as the workflow run whose step it
+    /// runs; <see langword="null"/> for every other job.
     /// </summary>
-    public Guid? ParentId { get; init; }
+    public JobParent? Parent { get; init; }
+
+    /// <summary>
+    /// The trace the job was enqueued in, as 32 hexadecimal digits: that of the request, the job or the workflow run which
+    /// asked for it. <see langword="null"/> for a job nobody traced, such as the run of a schedule.
+    /// </summary>
+    public string? TraceId { get; init; }
 }
+
+/// <summary>What a job works for: a record of the package that enqueued it.</summary>
+/// <param name="Resource">The kind of the record, as an audit record names it: <c>workflows.runs</c> for a workflow run.</param>
+/// <param name="Id">The record's id.</param>
+public sealed record JobParent(string Resource, Guid Id);
 
 /// <summary>How a job was postponed because its handler answered <see cref="AppError.RetryAfter"/> (spec 0092).</summary>
 public sealed record JobPostponement {
@@ -492,6 +504,12 @@ public enum JobRetryOutcome {
 
     /// <summary>A newer job of its tenant, name and key waits under a <see cref="WhenWaiting"/> rule; nothing changed.</summary>
     NewerWaits,
+
+    /// <summary>
+    /// The job ran for a workflow run, which has recorded how it ended and would not learn of another answer; nothing
+    /// changed. Repair the run instead: <see cref="JobInfo.Parent"/> names it.
+    /// </summary>
+    RecordedByParent,
 
     /// <summary>No job has the id, or, called in a tenant, the job is one of another tenant or of none; nothing changed.</summary>
     NotFound

@@ -206,9 +206,16 @@ minor releases may include breaking changes.
   `ExceptNamePrefix`. See
   [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs#dead-messages).
 - **A package builds on jobs without their tables** (`Elarion.Abstractions`, `Elarion.Jobs`, ADR-0275).
-  `IJobStore.EnqueueAsync(command, id, parentId, ct)` enqueues a job under an id and for a parent of the caller's,
-  `IJobEndObserver.EndedAsync` is told of its end once, in the transaction that ends it, and `IJobStore.DeleteEndedAsync`
-  deletes ended jobs. Workflows run their steps through it.
+  `IJobStore.EnqueueAsync(command, id, parent, ct)` enqueues a job under an id and for a parent of the caller's, a
+  `JobParent(resource, id)`. The `IJobParentObserver` of the resource is told of its end once, in the transaction that ends
+  it (`EndedAsync`), and says whether the parent has recorded that end (`HasRecordedAsync`): `IJobs.RetryAsync` then answers
+  `JobRetryOutcome.RecordedByParent` and changes nothing. `IJobStore.DeleteEndedAsync` deletes ended jobs. Workflows run
+  their steps through it.
+- **A job keeps the trace it was enqueued in** (`Elarion.Abstractions`, `Elarion.Jobs`, spec 0165). `JobInfo.TraceId` is the
+  reference an error message shows, and `jobs.list`, `retryMany` and `cancelMany` filter by `traceId` in a time of at most 31
+  days. The Jobs page has the filter, finds a pasted trace id in the application's search, and shows the way to the jobs of a
+  trace on every page that shows a record with one. A step's job shows its run. The migration stream `Elarion.Jobs` has a
+  version 2.
 - **Jobs of a key in order** (`Elarion.Jobs`, `Elarion.Abstractions`, `Elarion.Generators`, spec 0104, ADR-0260).
   `[JobKey("order", nameof(Command.OrderId), InOrder = true)]` runs the jobs of one key one after another, in the order in
   which their enqueues committed; jobs of other keys run beside them. A job keeps its place through its retries. One that
@@ -566,7 +573,7 @@ minor releases may include breaking changes.
   of its own project that has no handler: build errors `ELWF001` to `ELWF013`. With the Jobs module composed, the
   operations `workflows.runs.list`, `get`, `cancel`, `retryFrom`, `acceptChange` and `signal` operate runs, each with
   its own permission in the module's permission sets; the client event `workflows.changed` tells a page about a
-  run's steps. `JobInfo.ParentId` names the run a step's job belongs to. `[Schedule]` on a workflow whose input
+  run's steps. `JobInfo.Parent` names the run a step's job belongs to. `[Schedule]` on a workflow whose input
   needs no value starts a run by the rules of a job's schedule, keyed `{workflow}.schedule` (`ELWF014` refuses one
   whose input needs a value). Advances and steps are spans under the trace that started the run, and runs, advances
   and steps are counted (`WorkflowTelemetry`, source and meter `Elarion.Workflows`). See

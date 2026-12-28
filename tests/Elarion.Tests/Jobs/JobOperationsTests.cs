@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AwesomeAssertions;
@@ -108,6 +109,52 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
+    public async Task Spec0165_FR016_AJobKeepsTheTraceItWasEnqueuedIn_AndTheListFindsItInANamedTime() {
+        var host = await OperatorHostAsync();
+        using var request = new Activity("request").SetIdFormat(ActivityIdFormat.W3C).Start();
+        var traced = await host.EnqueueAsync(new PlainJob(Tag()));
+        request.Stop();
+        Activity.Current = null;
+        var untraced = await host.EnqueueAsync(new PlainJob(Tag()));
+        var trace = request.TraceId.ToHexString();
+        var now = DateTimeOffset.UtcNow;
+        var filter = new JobFilter { TraceId = trace, EnqueuedFrom = now.AddDays(-7), EnqueuedBefore = now.AddMinutes(1) };
+
+        var page = await OkAsync(await CallAsync<ListJobs, JobPage>(host, new ListJobs { Filter = filter }));
+        var earlier = await OkAsync(await CallAsync<ListJobs, JobPage>(host,
+            new ListJobs { Filter = filter with { EnqueuedBefore = now.AddDays(-1) } }));
+
+        page.Items.Should().ContainSingle().Which.Id.Should().Be(traced.Id);
+        page.Items[0].TraceId.Should().Be(trace);
+        earlier.Items.Should().BeEmpty();
+        (await host.GetAsync(untraced.Id)).TraceId.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("nothing", 1, "32 hexadecimal digits")]
+    [InlineData("4bf92f3577b34da6a3ce929d0e0e4736", null, "enqueuedFrom")]
+    [InlineData("4bf92f3577b34da6a3ce929d0e0e4736", 32, "31 days")]
+    [InlineData("4bf92f3577b34da6a3ce929d0e0e4736", -1, "enqueuedFrom")]
+    public async Task Spec0165_FR016_AFilterByTrace_WithoutATraceIdOrATime_IsRefused_ByTheListAndByTheChanges(string trace,
+        int? days, string why) {
+        var host = await OperatorHostAsync();
+        var before = Outage;
+        var filter = new JobFilter {
+            TraceId = trace, EnqueuedFrom = days is { } length ? before.AddDays(-length) : null, EnqueuedBefore = days is null ? null : before
+        };
+
+        var list = await CallAsync<ListJobs, JobPage>(host, new ListJobs { Filter = filter });
+        var retry = await CallAsync<RetryJobs, RetriedJobs>(host, new RetryJobs { Filter = filter });
+        var cancel = await CallAsync<CancelJobs, CancelledJobs>(host, new CancelJobs { Filter = filter });
+
+        foreach (var error in (AppError[])[list.Error, retry.Error, cancel.Error]) {
+            error.Code.Should().Be(JobsErrors.InvalidRequest);
+            error.Kind.Should().Be(ErrorKind.Validation);
+            error.Message.Should().Contain(why);
+        }
+    }
+
+    [Fact]
     public async Task Spec0082_FR010_RetryMany_RetriesTheFortyOfTheHour_NotTheFiveOfYesterday_AndCountsTheOutcomes() {
         var host = await OperatorHostAsync();
         var outage = await StoreAsync(host, 40, Plain, "failed", Outage, ended: Outage.AddMinutes(1));
@@ -116,7 +163,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
         var retried = await OkAsync(await CallAsync<RetryJobs, RetriedJobs>(host, new RetryJobs { Filter = OutageFilter() }));
 
         retried.Should().BeEquivalentTo(new RetriedJobs {
-            Retried = 40, NotRetryable = 0, NewerWaits = 0, NotFound = 0, Matched = 40, More = false
+            Retried = 40, NotRetryable = 0, NewerWaits = 0, RecordedByParent = 0, NotFound = 0, Matched = 40, More = false
         });
         foreach (var id in outage) {
             var job = await host.GetAsync(id);
@@ -189,7 +236,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
         var empty = await CallAsync<RetryJobs, RetriedJobs>(host, new RetryJobs { Filter = new JobFilter(), CountOnly = true });
 
         retry.Should().BeEquivalentTo(new RetriedJobs {
-            Retried = 0, NotRetryable = 0, NewerWaits = 0, NotFound = 0, Matched = 40, More = false
+            Retried = 0, NotRetryable = 0, NewerWaits = 0, RecordedByParent = 0, NotFound = 0, Matched = 40, More = false
         }, "a retry looks at the failed jobs, not at the succeeded or the waiting ones");
         cancel.Should().BeEquivalentTo(new CancelledJobs {
             Cancelled = 0, StopRequested = 0, AlreadyEnded = 0, NotFound = 0, Matched = 2, More = false

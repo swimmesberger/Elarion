@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Idempotency.PostgreSql;
+using Elarion.Jobs.Migrations;
 using Elarion.Migrations;
 using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Sqlite;
@@ -111,7 +112,9 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
             .Select(static result => (result.Step.Stream, result.Step.Version, result.Outcome))
             .Should().BeEquivalentTo([
                 ("Elarion.Jobs", "1", MigrationOutcome.Applied),
-                ("Elarion.Jobs.Catalog", "1", MigrationOutcome.Applied)
+                ("Elarion.Jobs", "2", MigrationOutcome.Applied),
+                ("Elarion.Jobs.Catalog", "1", MigrationOutcome.Applied),
+                ("Elarion.Jobs.Catalog", "2", MigrationOutcome.Applied)
             ]);
         foreach (var table in JobTables.Concat(CatalogJobTables))
             (await ScalarAsync<long>(connectionString,
@@ -119,7 +122,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
                 .Should().Be(1, table);
         (await ScalarAsync<string>(connectionString,
                 "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_catalog_jobs_schema_history"))
-            .Should().Be("1");
+            .Should().Be("1,2");
         // Spec 0082: the progress and the saved state of a job, on the jobs of both kinds of store.
         foreach (var table in new[] { "elarion_jobs", "elarion_catalog_jobs" })
             (await ScalarAsync<long>(connectionString,
@@ -127,6 +130,39 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
                     + $"AND table_name = '{table}' AND is_nullable = 'YES' "
                     + "AND column_name IN ('progress_percent', 'progress_text', 'progress_on_utc', 'saved_state')"))
                 .Should().Be(4, table);
+    }
+
+    [Fact]
+    public async Task Spec0165_FR016_AStoreOfVersion1_GetsTheTrace_AndTheResourceOfTheParentsItHas() {
+        var connectionString = await CreateDatabaseAsync();
+        await MigrateAsync(static services => {
+            services.AddElarionMigrationStream(JobsMigrations.Stream);
+            services.AddCodeMigration<JobTablesMigration>();
+        });
+        var parent = Guid.CreateVersion7();
+        await ExecuteAsync(connectionString,
+            $"""
+             INSERT INTO elarion_jobs (id, name, queue, command, state, enqueued_on_utc, parent_id)
+             VALUES (gen_random_uuid(), 'step', 'default', '', 'failed', now(), '{parent}'),
+                    (gen_random_uuid(), 'plain', 'default', '', 'failed', now(), NULL)
+             """);
+
+        await MigrateAsync(static services =>
+            services.AddElarionQueues(configure: static options => options.RunWorker = false).AddElarionJobs());
+
+        (await ScalarAsync<string>(connectionString,
+                "SELECT string_agg(name || ':' || coalesce(parent_resource, '-') || ':' || coalesce(trace_id::text, '-'), ' ' ORDER BY name) FROM elarion_jobs"))
+            .Should().Be("plain:-:- step:workflows.runs:-");
+
+        async Task MigrateAsync(Action<IServiceCollection> stores) {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddElarionPostgreSql(connectionString);
+            services.AddElarionMigrations(options => options.ApplyOnStartup = false);
+            stores(services);
+            await using var host = services.BuildServiceProvider();
+            await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        }
     }
 
     [Fact]
@@ -256,7 +292,9 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
 
         applied.Where(static result => result.Step.Stream?.StartsWith("Elarion.Jobs", StringComparison.Ordinal) == true)
             .Select(static result => (result.Step.Stream, result.Step.Version))
-            .Should().BeEquivalentTo([("Elarion.Jobs", "1"), ("Elarion.Jobs.Catalog", "1")]);
+            .Should().BeEquivalentTo([
+                ("Elarion.Jobs", "1"), ("Elarion.Jobs", "2"), ("Elarion.Jobs.Catalog", "1"), ("Elarion.Jobs.Catalog", "2")
+            ]);
         await using var connection = new SqliteConnection(catalog);
         await connection.OpenAsync(Ct);
         await using var command = connection.CreateCommand();

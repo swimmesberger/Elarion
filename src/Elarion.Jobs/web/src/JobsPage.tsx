@@ -7,7 +7,7 @@ import {useCanCall, useLabels, useList, ShellLink} from "@swimmesberger/elarion-
 import {ManyAtOnce} from "./ManyAtOnce.js"
 import {useJobsClient} from "./generated/module-client.js"
 import type {JobFilter, JobRow} from "./types.js"
-import {emptyFilterForm, jobStates, toJobFilter, type JobFilterForm} from "./filter.js"
+import {emptyFilterForm, jobStates, toForm, toJobFilter, type JobFilterForm, type JobsAddress} from "./filter.js"
 import {useFollowJobList} from "./follow.js"
 import {isPostponed, progressText, shorten} from "./format.js"
 import {Modules} from "./generated/vocabulary.js"
@@ -15,10 +15,12 @@ import {JobTime} from "./JobTime.js"
 import {Sections} from "./sections.js"
 import {StateBadge} from "./StateBadge.js"
 
-export function JobsPage() {
+export function JobsPage({address = {}}: { readonly address?: JobsAddress }) {
   const client = useJobsClient()
   const labels = useLabels()
-  const list = useList(client, "jobs.list", {paging: "keyset"})
+  const [opened] = useState(() => toForm(address, labels.timeZone))
+  const [initial] = useState(() => ({filters: {filter: toJobFilter(opened, labels.timeZone)}}))
+  const list = useList(client, "jobs.list", {paging: "keyset", initial})
   const mayGet = useCanCall(client, "jobs.get").allowed
   useFollowJobList()
   const filter = list.params.filter as JobFilter | undefined
@@ -76,7 +78,7 @@ export function JobsPage() {
         }
       />
       <Sections current="jobs"/>
-      <FilterForm onApply={(next) => list.setFilter("filter", next)}/>
+      <FilterForm opened={opened} onApply={(next) => list.setFilter("filter", next)}/>
       <ManyAtOnce filter={filter}/>
       <DataTable list={list} columns={columns} label={labels.t("jobs.table.label")} empty={labels.t("jobs.table.empty")}/>
     </section>
@@ -84,16 +86,19 @@ export function JobsPage() {
 }
 
 /** The filter's form; Apply hands the request's filter (undefined for none) to the list. */
-export function FilterForm({onApply}: { readonly onApply: (filter: JobFilter | undefined) => void }) {
+export function FilterForm({opened, onApply}: {
+  readonly opened: JobFilterForm
+  readonly onApply: (filter: JobFilter | undefined) => void
+}) {
   const labels = useLabels()
-  const [form, setForm] = useState<JobFilterForm>(emptyFilterForm)
+  const [form, setForm] = useState(opened)
   const set = (part: keyof JobFilterForm) => (event: { target: { value: string } }) =>
     setForm((current) => ({...current, [part]: event.target.value}))
   const submit = (event: FormEvent) => {
     event.preventDefault()
     onApply(toJobFilter(form, labels.timeZone))
   }
-  const text = (part: "name" | "queue" | "key") => (
+  const text = (part: "name" | "queue" | "key" | "trace") => (
     <Field label={`jobs.filter.${part}`}>
       {(control) => <Input {...control} value={form[part]} onChange={set(part)}/>}
     </Field>
@@ -126,6 +131,7 @@ export function FilterForm({onApply}: { readonly onApply: (filter: JobFilter | u
         {time("enqueuedBefore")}
         {time("endedFrom")}
         {time("endedBefore")}
+        {text("trace")}
       </div>
       <div className="flex gap-2">
         <Button type="submit" size="sm">{labels.t("jobs.filter.apply")}</Button>

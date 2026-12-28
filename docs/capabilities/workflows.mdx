@@ -77,7 +77,9 @@ public sealed class SafeDeploy : IWorkflow<SafeDeploy.Input> {
   `[Operation]` and is not asked who may call; a run has no
   user, so a handler with a [resource rule](/docs/concepts/authorization#a-resource-rule-holds-on-every-call) refuses it.
 - **A step whose handler is a `[Job]` runs as that job,** with its queue, key, limits and retries. The run waits,
-  holding nothing, and goes on when the job ends. The job's id is the step's id, and `JobInfo.ParentId` names the run.
+  holding nothing, and goes on when the job ends. The job's id is the step's id, and `JobInfo.Parent` names the run.
+  Once the run has recorded that the job failed, the job cannot be retried on its own, since the run would not learn of the
+  new answer: [repair the run](/docs/capabilities/operating-workflows).
 - **A step is found by its name.** A name is used once per run; in a loop, build it from the loop's variable
   (`$"charge:{item.Id}"`). Names start with a letter or digit, have at most 128 characters, and never start with `@`,
   which marks the records of waits, delays and undos.

@@ -73,6 +73,9 @@ public static partial class WorkflowsModule {
     /// <summary>The operation <c>workflows.runs.signal</c>, and its permission: send a signal to a workflow run.</summary>
     public const string SignalRun = "workflows.runs.signal";
 
+    /// <summary>The resource of a run, as an audit record, the parent of a step's job and a page's link name it.</summary>
+    internal const string RunResource = "workflows.runs";
+
     /// <summary>The transports of the module's operations: the operation wire, connections and MCP; never an agent's tool.</summary>
     internal const OperationTransports Transports = OperationTransports.Rpc | OperationTransports.Connection | OperationTransports.Mcp;
 }

@@ -22,7 +22,7 @@ internal sealed class JobConsumers : IQueueHandlerSource {
 
     private readonly JobRetryPolicies _policies;
     private readonly JobEndings _endings;
-    private readonly JobEnds _ends;
+    private readonly JobParents _parents;
     private readonly JobChangeFeed _changes;
     private readonly IElarionJsonSerialization _json;
     private readonly TimeProvider _time;
@@ -30,12 +30,12 @@ internal sealed class JobConsumers : IQueueHandlerSource {
     private readonly ILogger<JobConsumers> _logger;
     private readonly IStoreLoop? _stores;
 
-    public JobConsumers(JobCatalog catalog, JobRetryPolicies policies, JobEndings endings, JobEnds ends, JobChangeFeed changes,
+    public JobConsumers(JobCatalog catalog, JobRetryPolicies policies, JobEndings endings, JobParents parents, JobChangeFeed changes,
         IElarionJsonSerialization json, TimeProvider time, IServiceScopeFactory scopes, ILogger<JobConsumers> logger,
         IStoreLoop? stores = null) {
         _policies = policies;
         _endings = endings;
-        _ends = ends;
+        _parents = parents;
         _changes = changes;
         _json = json;
         _time = time;
@@ -101,7 +101,7 @@ internal sealed class JobConsumers : IQueueHandlerSource {
         using var kept = new JobRunStore(store, call, _time, _logger, ApartAsync,
             running is null ? null : progress => _changes.Changed(running with { Progress = progress }));
         var run = services.GetRequiredService<JobRun>();
-        run.Begin(call.Command!, call.Id, message, row?.PlannedFor, kept, _ends.Any && job.SerializeAnswer is not null);
+        run.Begin(call.Command!, call.Id, message, row?.PlannedFor, kept, _parents.Any && job.SerializeAnswer is not null);
         call.Run = run;
         // A schedule's job in a tenant's store runs once per tenant already: the loop across tenants of this scope refuses
         // inside it (spec 0069, FR-023). The application's own store has the key of no tenant: a job there is not marked.

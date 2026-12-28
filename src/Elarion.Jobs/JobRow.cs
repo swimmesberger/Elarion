@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Queues;
@@ -26,6 +27,10 @@ internal sealed partial record JobRow {
     public string? EnqueuedBy { get; init; }
     public string? TenantId { get; init; }
     public Guid? ParentId { get; init; }
+    public string? ParentResource { get; init; }
+
+    /// <summary>The trace the job was enqueued in (<see cref="JobTraces"/>).</summary>
+    public Guid? TraceId { get; init; }
 
     /// <summary>The planned time of a scheduled run (spec 0069), and the schedule's name.</summary>
     public DateTimeOffset? PlannedFor { get; init; }
@@ -88,8 +93,14 @@ internal sealed partial record JobRow {
             Progress = ProgressOnUtc is { } reportedAt
                 ? new JobProgress { Percent = ProgressPercent, Text = ProgressText, ReportedAt = reportedAt }
                 : null,
-            ParentId = ParentId
+            Parent = JobParentOf(ParentResource, ParentId),
+            TraceId = JobTraces.TextOf(TraceId)
         };
+    }
+
+    /// <summary>What a job was enqueued for, from its two columns.</summary>
+    public static JobParent? JobParentOf(string? resource, Guid? id) {
+        return resource is not null && id is { } parent ? new JobParent(resource, parent) : null;
     }
 
     // An open job without a message is one whose message is gone from a queue store that was emptied by hand.
@@ -103,6 +114,22 @@ internal sealed partial record JobRow {
             _ => JobState.Interrupted
         };
     }
+}
+
+/// <summary>
+/// The trace a job is enqueued in, which the record keeps as the sixteen bytes it is: a <see cref="Guid"/> whose digits are
+/// those of the trace id.
+/// </summary>
+internal static class JobTraces {
+    /// <summary>The trace of the current activity, or <see langword="null"/> without one.</summary>
+    public static Guid? Current =>
+        Activity.Current is { IdFormat: ActivityIdFormat.W3C } activity ? Parse(activity.TraceId.ToHexString()) : null;
+
+    /// <summary>The trace of 32 hexadecimal digits; <see langword="null"/> for any other text.</summary>
+    public static Guid? Parse(string text) => Guid.TryParseExact(text, "N", out var trace) ? trace : null;
+
+    /// <summary>The trace as every tool writes it: 32 lowercase hexadecimal digits.</summary>
+    public static string? TextOf(Guid? trace) => trace?.ToString("N");
 }
 
 /// <summary>The states as the record keeps them, and as the job's client event names them.</summary>

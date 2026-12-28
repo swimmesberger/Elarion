@@ -131,6 +131,13 @@
                 ],
                 "format": "date-time",
                 "description": "The jobs that ended before this time."
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The jobs enqueued in one trace, by its id of 32 hexadecimal digits; needs enqueuedFrom and enqueuedBefore, at most 31 days apart."
               }
             },
             "description": "Which jobs, as jobs.list takes it; at least one part must be set."
@@ -194,6 +201,9 @@
           "kind": "forbidden"
         },
         "jobs.empty_filter": {
+          "kind": "validation"
+        },
+        "jobs.invalid_request": {
           "kind": "validation"
         },
         "jobs.malformed_cursor": {
@@ -893,12 +903,30 @@
                   "reportedAt"
                 ]
               },
-              "parentId": {
+              "parent": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "resource": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "resource",
+                  "id"
+                ]
+              },
+              "traceId": {
                 "type": [
                   "string",
                   "null"
-                ],
-                "format": "uuid"
+                ]
               }
             },
             "required": [
@@ -1016,6 +1044,13 @@
                 ],
                 "format": "date-time",
                 "description": "The jobs that ended before this time."
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The jobs enqueued in one trace, by its id of 32 hexadecimal digits; needs enqueuedFrom and enqueuedBefore, at most 31 days apart."
               }
             },
             "description": "Which jobs; leave it out for every job."
@@ -1217,12 +1252,30 @@
                     "reportedAt"
                   ]
                 },
-                "parentId": {
+                "parent": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "resource": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "resource",
+                    "id"
+                  ]
+                },
+                "traceId": {
                   "type": [
                     "string",
                     "null"
-                  ],
-                  "format": "uuid"
+                  ]
                 }
               },
               "required": [
@@ -1267,6 +1320,9 @@
       "errors": {
         "forbidden": {
           "kind": "forbidden"
+        },
+        "jobs.invalid_request": {
+          "kind": "validation"
         },
         "jobs.malformed_cursor": {
           "kind": "validation"
@@ -1630,7 +1686,27 @@
               "Waiting",
               "NotRetryable",
               "NewerWaits",
+              "RecordedByParent",
               "NotFound"
+            ]
+          },
+          "parent": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "resource": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "resource",
+              "id"
             ]
           }
         },
@@ -1735,6 +1811,13 @@
                 ],
                 "format": "date-time",
                 "description": "The jobs that ended before this time."
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The jobs enqueued in one trace, by its id of 32 hexadecimal digits; needs enqueuedFrom and enqueuedBefore, at most 31 days apart."
               }
             },
             "description": "Which jobs, as jobs.list takes it; at least one part must be set."
@@ -1767,6 +1850,9 @@
           "newerWaits": {
             "type": "integer"
           },
+          "recordedByParent": {
+            "type": "integer"
+          },
           "notFound": {
             "type": "integer"
           },
@@ -1787,6 +1873,7 @@
           "retried",
           "notRetryable",
           "newerWaits",
+          "recordedByParent",
           "notFound",
           "matched",
           "more"
@@ -1798,6 +1885,9 @@
           "kind": "forbidden"
         },
         "jobs.empty_filter": {
+          "kind": "validation"
+        },
+        "jobs.invalid_request": {
           "kind": "validation"
         },
         "jobs.malformed_cursor": {

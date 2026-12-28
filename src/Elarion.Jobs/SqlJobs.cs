@@ -47,7 +47,8 @@ internal sealed class SqlJobs(
     IElarionJsonSerialization json,
     TimeProvider time,
     IServiceProvider services,
-    JobEndings endings) : IJobs, IJobStore {
+    JobEndings endings,
+    JobParents parents) : IJobs, IJobStore {
     /// <summary>The longest name of a role, as the queue keeps it.</summary>
     internal const int MaxRoleLength = 200;
 
@@ -97,12 +98,13 @@ internal sealed class SqlJobs(
     }
 
     /// <inheritdoc />
-    public async ValueTask<EnqueuedJob> EnqueueAsync(object command, Guid id, Guid parentId, CancellationToken ct = default) {
+    public async ValueTask<EnqueuedJob> EnqueueAsync(object command, Guid id, JobParent parent, CancellationToken ct = default) {
         ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(parent);
         var descriptor = catalog.For(command.GetType());
         var now = time.GetUtcNow();
         var row = NewRow(descriptor, command, now, null, descriptor.OwnStore ? null : TenantLabel.Read(services)) with {
-            Id = id, ParentId = parentId
+            Id = id, ParentId = parent.Id, ParentResource = parent.Resource
         };
         await using var store = JobStores.Open(services, descriptor.OwnStore, descriptor);
         return await EnqueueAsync(store, descriptor, row, command, now, null, ct).ConfigureAwait(false);
@@ -119,7 +121,8 @@ internal sealed class SqlJobs(
             State = JobStates.Open,
             EnqueuedOnUtc = now,
             EnqueuedBy = enqueuedBy,
-            TenantId = tenantId
+            TenantId = tenantId,
+            TraceId = JobTraces.Current
         };
     }
 
@@ -169,6 +172,7 @@ internal sealed class SqlJobs(
                         $"""
                          UPDATE {store.Tables.Jobs}
                          SET command = {merged}, name = {row.Name}, queue = {row.Queue}, role = {row.Role}, enqueued_by = {row.EnqueuedBy},
+                             trace_id = {row.TraceId},
                              saved_state = NULL, progress_percent = NULL, progress_text = NULL, progress_on_utc = NULL
                          WHERE id = {sent.Id}
                          """, ct)
@@ -329,6 +333,12 @@ internal sealed class SqlJobs(
 
         // The job waits in its own tenant, whoever retries it.
         using var tenant = TenantLabel.Enter(store.Services, row.TenantId);
+        // What the job ran for has its answer, and would not learn of another (spec 0165, FR-021).
+        var parent = JobRow.JobParentOf(row.ParentResource, row.ParentId);
+        if (parents.Of(parent) is { } observer
+            && await observer.HasRecordedAsync(store.Services, parent!.Id, id, ct).ConfigureAwait(false))
+            return JobRetryOutcome.RecordedByParent;
+
         catalog.TryGetByName(row.Name, out var job);
         var now = time.GetUtcNow();
         if (row.HoldsKey) {

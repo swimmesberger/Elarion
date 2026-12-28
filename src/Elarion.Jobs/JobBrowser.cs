@@ -126,6 +126,7 @@ internal sealed class JobBrowser(JobCatalog catalog, IServiceProvider services) 
             where += new SqlStatement($" AND enqueued_on_utc >= {enqueuedFrom.ToUniversalTime()}");
         if (filter.EnqueuedBefore is { } enqueuedBefore)
             where += new SqlStatement($" AND enqueued_on_utc < {enqueuedBefore.ToUniversalTime()}");
+        if (filter.TraceId is { } trace) where += new SqlStatement($" AND trace_id = {JobTraces.Parse(trace)}");
         if (filter.EndedFrom is { } endedFrom)
             where += new SqlStatement($" AND ended_on_utc >= {endedFrom.ToUniversalTime()}");
         if (filter.EndedBefore is { } endedBefore)
