@@ -554,9 +554,8 @@ Two things intentionally run **after** your transaction commits rather than insi
   journal does the same: it writes its entry at once. A host on `UseInMemory()` has no transaction to wait for, so its
   events are always delivered at once.
 
-  A context that is **not** on the session (`AddDbContext`) runs transactions the session never sees. Its events wait
-  for its own commit only when the context carries the package's interceptor
-  (`AddElarionInMemoryEventBus<TContext>()`); without it, they are delivered at once. See
+  A context that is **not** on the session (`AddDbContext`) runs transactions Elarion does not see, so an event
+  published inside one is delivered at once. See
   [Event backends](/docs/capabilities/events/backends#in-memory-integration-bus) and
   [ADR-0223](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0223-the-in-memory-integration-bus-takes-part-in-the-sql-session.md).
 

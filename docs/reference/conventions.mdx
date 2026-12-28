@@ -56,7 +56,7 @@ These rules are load-bearing for the generators in `Elarion.Generators`.
 
 Framework registration and wiring methods follow a single prefix convention: **DI registration methods are
 named `AddElarionX`** (`AddElarionJobs`, `AddElarionAuditing`, `AddElarionResilience`,
-`AddElarionInMemoryEventBus<TContext>`, …), and **EF Core model-wiring methods are `UseElarionX` /
+`AddElarionInMemoryEventBus`, …), and **EF Core model-wiring methods are `UseElarionX` /
 `ApplyElarionX`** (`ApplyElarionIdentity`, `ApplyElarionTenantScoping`). A model-wiring method that maps tables takes
 the same overrides — a `tablePrefix` (Identity) and `schema` parameter and a `snakeCase` toggle (default `true`) — and
 each has a `[GenerateElarionX]` attribute counterpart for `[GenerateDbSets]` contexts. The framework's stores (the

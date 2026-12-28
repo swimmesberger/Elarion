@@ -2593,11 +2593,8 @@ minor releases may include breaking changes.
 - **BREAKING: an in-memory integration event published outside a transaction is delivered at once**
   (`Elarion.Messaging.InMemory`, ADR-0223). This is what the outbox does when it writes its row at once. Until now such an event waited for the next
   autocommitted `SaveChanges` of an EF Core context and was dropped if the save failed or never came. Publish inside a
-  unit of work (a command, by default) to deliver an event with its writes or not at all. A transaction an EF Core
-  context runs itself, off the session, still holds its events until it commits, when the context carries the
-  interceptor (`AddElarionInMemoryEventBus<TContext>()`). The `SaveChanges` interceptor is gone, and the transaction
-  interceptor remains. New `AddElarionInMemoryEventBus()` overloads register both planes without naming a context, which
-  a context on the session does not need.
+  unit of work (a command, by default) to deliver an event with its writes or not at all. New
+  `AddElarionInMemoryEventBus()` overloads register both planes without naming a context.
 - **BREAKING: the SQL tier's permission gates decide by the host's grants** (`Elarion.Abstractions`, `Elarion`,
   `Elarion.EntityFrameworkCore.Generators`, `Elarion.EntityFrameworkCore.Identity`, ADR-0217, spec 0064 FR-013 and
   FR-014). `QueryAuthorizers.WhenPermission` and `[ResourceFilter].BypassPermission` read only the permission claim, so
@@ -3203,6 +3200,12 @@ minor releases may include breaking changes.
   | `UseUnenforcedElarionLocks()` on a test's options | nothing: test a handler that locks on PostgreSQL or on a SQLite file |
 
   `LockRowAsync` and `LockRowsAsync` stay: they lock a row through the entity's query filters.
+- **The in-memory integration bus no longer follows a transaction outside the SQL session** (`Elarion.Messaging.InMemory`, spec 0152,
+  ADR-0303) **[BREAKING]** for a host that named a context. Put that context on the session first, with `UseDbContext<T>` in place of
+  `AddDbContext<T>`: an event published in a transaction of a context off the session is now delivered at once, also when that transaction
+  rolls back. Then `AddElarionInMemoryEventBus<TContext>()` becomes `AddElarionInMemoryEventBus()`, and
+  `AddElarionInMemoryIntegrationEventBus<TContext>()` becomes `AddElarionInMemoryIntegrationEventBus()`. The package no longer brings EF
+  Core into an application that does not use it.
 - **BREAKING: leased work rows** (`Elarion.EntityFrameworkCore.LeasedWork`, ADR-0275). A queue of `Elarion.Queues` claims,
   leases, retries and gives up, on every database and without EF Core. Write instead:
   - The table's row to work on: a `[Queue("…")]` record with its id, sent in the transaction that stores the row; the worker's

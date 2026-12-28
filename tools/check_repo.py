@@ -75,7 +75,6 @@ EF_CORE = {
     "Elarion.AspNetCore.Identity": "registers Identity's EF Core stores, until the session's replace them",
     "Elarion.Auditing.EntityFrameworkCore": "change capture, until it is removed",
     "Elarion.EntityFrameworkCore.Design": "slim Designer files, until they are removed",
-    "Elarion.Messaging.InMemory": "delivers after a transaction a context began itself, until a context begins none",
 }
 EF_REFERENCE = re.compile(r"<(?:Package|Project)Reference\b[^>]*?\bInclude\s*=\s*\"([^\"]*EntityFrameworkCore[^\"]*)\"", re.I)
 EF_RECORD = "EF Core is an adapter with a closed list of features (ADR-0303), and an extension needs a decision record"
