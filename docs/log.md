@@ -2,6 +2,9 @@
 
 ## 2026-12-28
 
+* **Update**: the id of a workflow's step has the time of its run, because a step's job came before every other job in a list: point 5 of [ADR-0241](decisions/0241-a-workflow-run-is-a-job-that-replays-its-recorded-steps.md)
+* **Update**: point 6 of the [durable-work review](durable-work-review-2026-12.md) is done by [ADR-0317](decisions/0317-a-battery-s-operator-module-is-opt-in.md)
+* **Update**: the page of the module Workflows is built, so [Operating workflows](capabilities/operating-workflows.mdx) describes it; with it [spec 0163](../specs/0163-operating-settings.md), [spec 0164](../specs/0164-reading-the-audit-trail.md) and [spec 0165](../specs/0165-operating-workflows.md) are built
 * **Creation**: the published page [Reading the audit trail](capabilities/reading-the-audit-trail.mdx), with links from [Audit trail](concepts/auditing.mdx) and the opt-in modules; [spec 0164](../specs/0164-reading-the-audit-trail.md) says that an export leaves nothing out
 * **Update**: [ADR-0160](decisions/0160-a-store-per-tenant-on-the-sql-tier.md) says why a command in no tenant has a unit of work without a transaction, and [Tenant stores](capabilities/tenant-stores.mdx) what such a command can do
 * **Update**: the module Workflows left the module Jobs: [ADR-0317](decisions/0317-a-battery-s-operator-module-is-opt-in.md) says why a reference to an opt-in module's package is allowed, and [Operating workflows](capabilities/operating-workflows.mdx) is a page of its own
