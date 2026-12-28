@@ -746,7 +746,10 @@ the Vite dev server and proxy the operations to the host.
 - **A history of a record reads the audit trail through `IAuditTrailReader`,** never from `elarion_audit_log`:
   `trail.ListAsync(new AuditTrailFilter { Resource = "invoices", ResourceId = id }, query, ct)` with a query that is an
   `IKeysetPageRequest`. It checks no permission, so the handler has its own. For people who operate the application, name the
-  module instead of writing handlers: `[assembly: OptInModules("AuditTrail")]` and `ElarionPermissionSets.AuditTrail.Read`.
+  module instead of writing handlers: `[assembly: OptInModules("AuditTrail")]` and `ElarionPermissionSets.AuditTrail.Read`,
+  and its page with `...auditTrail(rootRoute)` (`routes as auditTrail` of `@swimmesberger/elarion-audit-trail`, in the NuGet package).
+  Name your records, operations and fields for it with the labels `audit.resource.invoices`, `audit.action.invoices.send` and
+  `audit.field.Invoice.TotalCents`.
 - **On the SQL tier (`Elarion.Sql`), load and save a row by its key, not by hand-written SQL.** Mark the key
   `[SqlKey]` and give a row that is loaded, changed and saved whole a `[SqlVersion]`; then
   `db.FindAsync(Order.ByKey(id), ct)`, `db.UpdateAsync(order with { … }, ct)` (a `Result<T>` — return a

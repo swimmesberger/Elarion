@@ -2,6 +2,10 @@
   "authenticated": [],
   "roles": {
     "admin": [
+      "auditTrail.export",
+      "auditTrail.get",
+      "auditTrail.list",
+      "auditTrail.status",
       "clients.create",
       "clients.get",
       "clients.list",
@@ -45,6 +49,12 @@
       "workflows.runs.list",
       "workflows.runs.retryFrom",
       "workflows.runs.signal"
+    ],
+    "auditor": [
+      "auditTrail.export",
+      "auditTrail.get",
+      "auditTrail.list",
+      "auditTrail.status"
     ],
     "employee": [
       "timeTracking.book",

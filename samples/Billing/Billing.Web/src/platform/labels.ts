@@ -6,6 +6,7 @@ import {createLabels} from "@swimmesberger/elarion-ui-headless"
 import {labels as timeTrackingLabels} from "@acme/time-tracking"
 import {labels as clientsLabels} from "@billing/clients"
 import {labels as invoicingLabels} from "@billing/invoicing"
+import {labels as auditTrailLabels} from "@swimmesberger/elarion-audit-trail"
 import {labels as jobsLabels} from "@swimmesberger/elarion-jobs"
 
 export const labels = createLabels({
@@ -17,8 +18,14 @@ export const labels = createLabels({
     ...clientsLabels,
     ...invoicingLabels,
     ...jobsLabels,
+    ...auditTrailLabels,
     // ...and the app may say any of them its own way: here time is booked on clients.
     "timeTracking.column.target": "Client",
     "timeTracking.field.target": "Client",
+    // What the audit trail calls the app's records and operations; without these it shows their names.
+    "audit.resource.clients": "Client",
+    "audit.resource.invoices": "Invoice",
+    "audit.action.clients.create": "Created a client",
+    "audit.action.invoices.create": "Created an invoice",
   },
 })

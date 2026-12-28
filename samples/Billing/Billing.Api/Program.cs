@@ -53,7 +53,9 @@ builder.AddElarion(elarion => elarion
         .Grant("employee", ElarionPermissionSets.TimeTracking.BookTime)
         .Grant("lead", ElarionPermissionSets.TimeTracking.BookTime, ElarionPermissionSets.TimeTracking.PlanTasks)
         .Grant("support", ElarionPermissionSets.Jobs.Read, ElarionPermissionSets.Workflows.Read)
-        .Grant("operator", ElarionPermissionSets.Jobs.Operate, ElarionPermissionSets.Workflows.Operate)));
+        .Grant("operator", ElarionPermissionSets.Jobs.Operate, ElarionPermissionSets.Workflows.Operate)
+        // Who may read what everybody did is no matter of operating: a role of its own.
+        .Grant("auditor", ElarionPermissionSets.AuditTrail.Operate)));
 
 // Infrastructure capabilities behind the Invoicing module's ports: the email sender, the collections agency and the OCR
 // engine. (The account-standing credit policy is a Core [ModuleContract] with a Core-internal [Service] impl — so it
@@ -76,7 +78,9 @@ builder.Services.AddAuthorization();
 // query is sent with the QUERY method, which the browser preflights.
 const string DevCorsPolicy = "dev-frontend";
 builder.Services.AddCors(o => o.AddPolicy(DevCorsPolicy, p =>
-    p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
+    p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()
+        // The name of a file the browser fetches, such as the export of the audit trail.
+        .WithExposedHeaders("Content-Disposition")));
 
 // Telemetry: every Elarion source and meter ("Elarion.*") plus the database signals (Npgsql command spans,
 // Npgsql meters) and structured logs, so the Aspire dashboard shows the whole story over OTLP:

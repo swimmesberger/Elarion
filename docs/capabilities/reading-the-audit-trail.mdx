@@ -1,11 +1,12 @@
 ---
 title: Reading the audit trail
-description: The AuditTrail module gives a host operations to search the audit trail, read one entry with its changed values and its seal, and export a range as a file; IAuditTrailReader builds a history view of an application's own.
+description: The AuditTrail module gives a host operations and a page to search the audit trail, read one entry with its changed values and its seal, and export a range as a file; IAuditTrailReader builds a history view of an application's own.
 icon: History
 ---
 
-A host that keeps an [audit trail](/docs/concepts/auditing) on PostgreSQL can have the **AuditTrail module**: operations that answer
-who did what to a record, what a person did, and what happened last night. A page, a script and an agent call the same operations.
+A host that keeps an [audit trail](/docs/concepts/auditing) on PostgreSQL can have the **AuditTrail module**: operations and a
+[page](#the-page) that answer who did what to a record, what a person did, and what happened last night. A page, a script and an agent
+call the same operations.
 
 The module is [opt-in](/docs/concepts/modules#opt-in-modules) and comes with `Elarion.Auditing.PostgreSql`. The host names it:
 
@@ -76,6 +77,55 @@ out, the reads of the trail included.
 
 It is written while it is read, so its size does not matter. When it fails on the way the response is cut off, which a client reports
 as a failed download. A text a spreadsheet would run as a formula gets a leading apostrophe.
+
+## The page
+
+`Elarion.Auditing.PostgreSql` carries a page for the people who read the trail, as the module's
+[UI package](/docs/concepts/frontend-modules/packaged-ui-modules) inside the NuGet package. It calls the operations above and nothing
+else. The application mounts it in its own shell:
+
+```tsx title="app.tsx"
+import {routes as auditTrail} from "@swimmesberger/elarion-audit-trail"
+
+const routeTree = rootRoute.addChildren([
+  // … the application's routes
+  ...auditTrail(rootRoute),      // below /audit-trail; a second argument names another path
+])
+```
+
+```ts title="labels.ts"
+import {labels as auditTrailLabels} from "@swimmesberger/elarion-audit-trail"
+
+export const labels = createLabels({
+  locale: "en-GB",
+  messages: {
+    ...auditTrailLabels,
+    // What the page calls the application's records, operations and fields.
+    "audit.resource.invoices": "Invoice",
+    "audit.action.invoices.send": "Sent an invoice",
+    "audit.field.Invoice.TotalCents": "Total",
+  },
+})
+```
+
+| Route | Shows | Needs |
+| --- | --- | --- |
+| `/audit-trail` | The state of the trail, the filter with presets for the last hour, today, yesterday and thirty days, and the entries that match, newest first | `auditTrail.list` |
+| `/audit-trail/$entryId` | One entry with the changed values, the details, the trace and what its seal is worth | `auditTrail.get` |
+
+- **The filter is the address.** A link to a finding can be sent, and shows the same time tomorrow: the presets write points in time.
+  Another page links to a record's entries with `?resource=invoices&id=7` and to a trace's with `?trace=…`.
+- **It reads when somebody asks.** Each read leaves an entry, so the page never reads again by itself, not when its window gets the
+  focus either. It has a refresh button.
+- **A record is a link** where a module says [which page shows it](/docs/concepts/frontend-modules/ui-packages#links-from-record-to-record).
+  The other way round, the module puts "Audit entries" among the related links of every page that shows a record or a trace.
+- **The application's search** finds the entries of a trace by the trace id, the reference an error message shows.
+- **Names, not labels, where the application has none.** `audit.resource.<name>`, `audit.action.<name>` and `audit.field.<name>` are the
+  application's to write; a field may be named for one entity (`audit.field.Invoice.TotalCents`) or for all (`audit.field.TotalCents`).
+  Without one the page shows the name.
+- **The export** is a button for a person with `auditTrail.export`. It takes the page's filter and asks for the time. The file comes
+  over the shell's transport, so it works however the application signs its calls. When the API is on another origin, let its CORS
+  policy expose `Content-Disposition`; otherwise the file is named `audit-trail.csv`.
 
 ## In a tenant
 

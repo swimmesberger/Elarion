@@ -90,6 +90,7 @@ The guide [Work that runs later](../../docs/concepts/background-work.mdx) says h
 | Workflow | Remind about an overdue invoice, wait 14 days for the payment, remind again, wait 7 days, hand it over to collections | `Billing.Application/Modules/Invoicing/Workflows/InvoiceDunning.cs`, `Handlers/RecordPayment.cs` | A process over weeks that waits for a person and for deadlines. As chained jobs it would be a status column and deadline jobs that every payment has to find and cancel. A payment signals the run by the invoice's key and ends it at any wait. |
 | Durable object | Escalate a client to collections once, when three of their invoices are overdue | `Billing.Application/Modules/Invoicing/Objects/ClientDunning.cs` | A rule over one client that many invoices change, and that must commit with the invoices' status. It was an actor with a snapshot, whose separate commit could disagree with the invoices; the actor's place is live memory, as in the LiveQuotes sample. |
 | Following live | The operator page of the Jobs module updates without a refresh | `Billing.Api/Program.cs` (`MapElarionClientEvents("/events")`, `AddElarionPostgreSqlClientEvents`) | Client events per tenant, sent across nodes through PostgreSQL. |
+| Audit trail | Who created which client or invoice, and what was refused | `[Auditable]` on `CreateClient` and `CreateInvoice`, `[assembly: OptInModules("AuditTrail")]` in `Billing.Api/ElarionAssembly.cs`, the `auditor` role in `Program.cs` | The page of the AuditTrail module, reached from the navigation, from a client's page and from the search field with a trace id. |
 
 The object and the workflow work together without overlapping: the workflow is the process of one invoice, the object
 the rule of one client. The tests run each example against PostgreSQL on a test clock:
@@ -214,7 +215,7 @@ Query, Zod and their types for all of them
 ([ADR-0199](../../docs/decisions/0199-the-repository-s-npm-packages-and-samples-share-one-npm-workspace.md)). An
 application outside this repository installs the published packages and gets one copy the same way.
 
-The web app's `dev` and `build` scripts build both UI module packages first (`npm run build:modules`). The tests need a
+The web app's `dev` and `build` scripts build the UI module packages first (`npm run build:modules`). The tests need a
 container runtime as well:
 
 ```bash
@@ -226,7 +227,7 @@ The API's launch profile serves `https://localhost:7100`, where Kestrel speaks H
 The dashboard lists the **api** and **web** resources with their URLs. In Development the host stamps a
 `dev-user` principal so the endpoints are callable without an external identity provider. It is in the `admin` role
 unless the request names others in the `X-Elarion-Dev-Roles` header (comma-separated), so you can try what an
-`operator` or a `support` user sees. Open the web
+`operator`, a `support` or an `auditor` user sees. Open the web
 URL to use the UI, or call an operation directly at its own URL (substitute the API URL the dashboard shows):
 
 ```bash

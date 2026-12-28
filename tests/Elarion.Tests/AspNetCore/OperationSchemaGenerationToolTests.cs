@@ -373,6 +373,7 @@ public sealed class OperationSchemaGenerationToolTests {
     // the package as it is. Elarion.OperatorHost says how to write the schemas again.
     [Theory]
     [InlineData("Elarion.Jobs")]
+    [InlineData("Elarion.Auditing.PostgreSql")]
     public async Task TheSchemaOfAnOperatorPage_IsTheModules(string package) {
         var root = FindRepositoryRoot();
         var directory = Directory.CreateTempSubdirectory("elarion-package-schema-").FullName;

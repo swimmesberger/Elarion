@@ -221,7 +221,7 @@ internal sealed class PostgreSqlAuditTrailReader(
     }
 
     private static bool LeavesReadsOut(AuditTrailFilter filter) {
-        return !filter.IncludeReads
+        return filter.IncludeReads is not true
                && filter.Resource != AuditTrailModule.Resource
                && filter.Action?.StartsWith(AuditTrailModule.Resource + ".", StringComparison.Ordinal) != true;
     }

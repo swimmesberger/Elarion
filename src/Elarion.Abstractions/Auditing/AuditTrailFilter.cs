@@ -58,5 +58,5 @@ public sealed record AuditTrailFilter {
     /// <see cref="AuditTrailPage.ReadsLeftOut"/> says so. A read that was refused is never left out.
     /// </summary>
     [Description("Whether the list also holds the entries that reading the audit trail made; it leaves them out otherwise.")]
-    public bool IncludeReads { get; init; }
+    public bool? IncludeReads { get; init; }
 }

@@ -12,7 +12,8 @@ minor releases may include breaking changes.
 - **The audit trail can be read** (`Elarion.Auditing.PostgreSql`, `Elarion.Abstractions`, spec 0164, ADR-0318). The new
   [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules) `AuditTrail` has the operations
   `auditTrail.list`, `get` and `status`, which find the entries of a record, a person, a time or a trace, show the changed values and say
-  whether an entry's seal holds, and the route `GET /audit-trail/export`, which answers a time as a CSV file. Name it with
+  whether an entry's seal holds, and the route `GET /audit-trail/export`, which answers a time as a CSV file. Its page is the UI package
+  `@swimmesberger/elarion-audit-trail` inside the NuGet package: mount it with `...auditTrail(rootRoute)`. Name the module with
   `[assembly: OptInModules("AuditTrail")]` and grant `ElarionPermissionSets.AuditTrail.Read` or `Operate`. Each read leaves an entry of its
   own, and a caller in a tenant sees that tenant's entries. `IAuditTrailReader` gives the same to a history view of your own, in every
   host with the trail. An application that reads `elarion_audit_log` with a statement of its own should move to it: the columns are no
@@ -3329,9 +3330,9 @@ minor releases may include breaking changes.
 - **A device's audit entries include its cancelled commands** (`Elarion.Devices`, spec 0164). The entry of `devices.commands.cancel` had the
   device's id under the resource `devices.commands`, so neither the device's entries nor the command's had it. It now names the command, with
   the device as its parent; the detail `commandId` is gone.
-- **Under a store per tenant, a call in no tenant is recorded in the audit trail** (`Elarion.Auditing.PostgreSql`, ADR-0318). The
 - **A module's start page with a query has one address** (`@swimmesberger/elarion-contributions`). `~/?day=1` resolved to `/hours/?day=1`
   where `~/` resolves to `/hours`; it is `/hours?day=1` now.
+- **Under a store per tenant, a call in no tenant is recorded in the audit trail** (`Elarion.Auditing.PostgreSql`, ADR-0318). The
   trail had no store to write to: a command without a transaction, such as `jobs.retryMany`, did its work and then answered with an
   error. Such a call is now recorded in the tenant catalog, in `elarion_catalog_audit_log`, where retention and sealing run too; the
   migration streams `Elarion.Auditing.Catalog` and, in a host that seals, `Elarion.Auditing.Sealing.Catalog` add the tables. A host

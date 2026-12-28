@@ -1,7 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- The static web assets SDK packs the module's UI package into this NuGet package, as a Razor class library packs
+       its wwwroot (ADR-0215). -->
+  <Sdk Name="Microsoft.NET.Sdk.StaticWebAssets"/>
+
+  <!-- The module's UI package lives in web/ (ADR-0214): npm builds it, so the project leaves its files out. -->
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);web/**</DefaultItemExcludes>
+  </PropertyGroup>
 
   <PropertyGroup>
-    <Description>Durable audit trail for Elarion on the SQL session (ADR-0045, ADR-0145): the append-only elarion_audit_log table, success records committed with the business transaction whether the handler wrote through the session or an EF Core context enlisted in it, detached failure and denial records, an opt-in retention purge worker, opt-in sealing that makes a change to the trail show (signed, chained seals and a verifier), a reader for an application's own history views, the opt-in module AuditTrail with the operations that search and export the trail (spec 0164), and the table as a migration stream of its own. Targets PostgreSQL. Change capture for [Audited] EF Core entities is in Elarion.Auditing.EntityFrameworkCore.</Description>
+    <Description>Durable audit trail for Elarion on the SQL session (ADR-0045, ADR-0145): the append-only elarion_audit_log table, success records committed with the business transaction whether the handler wrote through the session or an EF Core context enlisted in it, detached failure and denial records, an opt-in retention purge worker, opt-in sealing that makes a change to the trail show (signed, chained seals and a verifier), a reader for an application's own history views, the opt-in module AuditTrail with the operations that search and export the trail and their page (spec 0164), and the table as a migration stream of its own. Targets PostgreSQL. Change capture for [Audited] EF Core entities is in Elarion.Auditing.EntityFrameworkCore.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
@@ -38,6 +46,12 @@
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
     <!-- The worker runs its work in every store (ADR-0164). -->
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
+  </ItemGroup>
+
+  <!-- The operator's page (spec 0164, FR-031): the module's UI package, built (web/dist), travels in this NuGet package
+       (ADR-0215). Build it before packing: npm run build at the repository root, or in web/. -->
+  <ItemGroup>
+    <ElarionUiPackage Include="web/package.json"/>
   </ItemGroup>
 
   <ItemGroup>

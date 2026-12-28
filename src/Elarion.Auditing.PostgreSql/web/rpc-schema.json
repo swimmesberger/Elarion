@@ -1,0 +1,756 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Elarion operation schema",
+  "prefix": "/rpc",
+  "module": "AuditTrail",
+  "methods": {
+    "auditTrail.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The entry\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "occurredAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "action": {
+                "type": "string"
+              },
+              "module": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "userId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "userName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tenantId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "resource": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "resourceId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "parentResource": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "parentResourceId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "outcome": {
+                "enum": [
+                  "Succeeded",
+                  "Failed",
+                  "Denied"
+                ]
+              },
+              "errorKind": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "changeCount": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "occurredAt",
+              "action",
+              "outcome",
+              "changeCount"
+            ]
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entity": {
+                  "type": "string"
+                },
+                "entityId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "property": {
+                  "type": "string"
+                },
+                "oldValue": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "newValue": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "enum": [
+                    "Added",
+                    "Modified",
+                    "Deleted"
+                  ]
+                }
+              },
+              "required": [
+                "entity",
+                "property",
+                "kind"
+              ]
+            }
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "unreadable": {
+            "type": "boolean"
+          },
+          "seal": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "enum": [
+                  "NotSealed",
+                  "Waiting",
+                  "Holds",
+                  "Broken"
+                ]
+              },
+              "number": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "sealedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "tenantNotCovered": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "state",
+              "tenantNotCovered"
+            ]
+          }
+        },
+        "required": [
+          "item",
+          "changes",
+          "details",
+          "unreadable",
+          "seal"
+        ]
+      },
+      "module": "AuditTrail",
+      "errors": {
+        "audit_trail.not_found": {
+          "kind": "not_found"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "auditTrail.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "auditTrail.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "resource": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The entries of one resource type, such as invoices. With resourceId also the entries that name the record as their parent."
+              },
+              "resourceId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of one record of the resource; needs resource."
+              },
+              "userId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The entries of one person, by their id."
+              },
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The entries from this time on."
+              },
+              "before": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The entries before this time."
+              },
+              "action": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The entries of one operation, such as invoices.send, or with a trailing dot of every operation that begins with it, such as invoices."
+              },
+              "outcome": {
+                "enum": [
+                  "Succeeded",
+                  "Failed",
+                  "Denied",
+                  null
+                ],
+                "description": "The entries with one outcome: Succeeded, Failed or Denied."
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The entries of one trace, by the trace id an error message names."
+              },
+              "includeReads": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Whether the list also holds the entries that reading the audit trail made; it leaves them out otherwise."
+              }
+            },
+            "description": "Which entries; leave it out for the last thirty days."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The endCursor of the page before, to read the page after it."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The startCursor of the page after, to read the page before it."
+          },
+          "size": {
+            "type": "integer",
+            "description": "How many entries a page holds: 20 unless set, at most 100."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "occurredAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "action": {
+                  "type": "string"
+                },
+                "module": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "userId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "userName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tenantId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "resource": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "resourceId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "parentResource": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "parentResourceId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "outcome": {
+                  "enum": [
+                    "Succeeded",
+                    "Failed",
+                    "Denied"
+                  ]
+                },
+                "errorKind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "traceId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "changeCount": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "occurredAt",
+                "action",
+                "outcome",
+                "changeCount"
+              ]
+            }
+          },
+          "startCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "readsLeftOut": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasNext",
+          "hasPrevious",
+          "readsLeftOut"
+        ]
+      },
+      "module": "AuditTrail",
+      "errors": {
+        "audit_trail.invalid_filter": {
+          "kind": "validation"
+        },
+        "audit_trail.malformed_cursor": {
+          "kind": "validation"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "auditTrail.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "auditTrail.status": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "sealed": {
+            "type": "boolean"
+          },
+          "retainFor": {
+            "$comment": "Represents a System.TimeSpan value.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?(\\d\u002B\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$"
+          },
+          "extent": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "oldestAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "newestSeal": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "newestSealAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "waiting": {
+                "type": "integer"
+              },
+              "oldestWaitingAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "waiting"
+            ]
+          }
+        },
+        "required": [
+          "sealed"
+        ]
+      },
+      "module": "AuditTrail",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "auditTrail.status"
+        ]
+      },
+      "readOnly": true
+    }
+  },
+  "endpoints": {
+    "auditTrail.export": {
+      "verb": "GET",
+      "route": "/audit-trail/export",
+      "params": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The entries from this time on; required."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The entries before this time, at most 366 days after from; required."
+          },
+          "resource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entries of one resource type, such as invoices."
+          },
+          "resourceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of one record of the resource; needs resource."
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entries of one person, by their id."
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entries of one operation, or with a trailing dot of every operation that begins with it."
+          },
+          "outcome": {
+            "enum": [
+              "Succeeded",
+              "Failed",
+              "Denied",
+              null
+            ],
+            "description": "The entries with one outcome: Succeeded, Failed or Denied."
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entries of one trace, by its id."
+          }
+        }
+      },
+      "bindings": {
+        "from": {
+          "in": "query",
+          "name": "From"
+        },
+        "before": {
+          "in": "query",
+          "name": "Before"
+        },
+        "resource": {
+          "in": "query",
+          "name": "Resource"
+        },
+        "resourceId": {
+          "in": "query",
+          "name": "ResourceId"
+        },
+        "userId": {
+          "in": "query",
+          "name": "UserId"
+        },
+        "action": {
+          "in": "query",
+          "name": "Action"
+        },
+        "outcome": {
+          "in": "query",
+          "name": "Outcome"
+        },
+        "traceId": {
+          "in": "query",
+          "name": "TraceId"
+        }
+      },
+      "file": true,
+      "module": "AuditTrail",
+      "errors": {
+        "audit_trail.invalid_filter": {
+          "kind": "validation"
+        },
+        "audit_trail.invalid_range": {
+          "kind": "validation"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "auditTrail.export"
+        ]
+      },
+      "readOnly": true
+    }
+  },
+  "capabilities": {
+    "modules": {
+      "AuditTrail": {
+        "features": []
+      }
+    },
+    "permissions": [
+      {
+        "permission": "auditTrail.export",
+        "resource": "auditTrail",
+        "verb": "export"
+      },
+      {
+        "permission": "auditTrail.get",
+        "resource": "auditTrail",
+        "verb": "get"
+      },
+      {
+        "permission": "auditTrail.list",
+        "resource": "auditTrail",
+        "verb": "list"
+      },
+      {
+        "permission": "auditTrail.status",
+        "resource": "auditTrail",
+        "verb": "status"
+      }
+    ],
+    "permissionSets": [
+      {
+        "id": "auditTrail:operate",
+        "module": "AuditTrail",
+        "name": "operate",
+        "label": "Look at and export the audit trail",
+        "description": "Search the audit trail, read an entry, and take a range of entries away as a file. Each is recorded.",
+        "permissions": [
+          "auditTrail.export",
+          "auditTrail.get",
+          "auditTrail.list",
+          "auditTrail.status"
+        ]
+      },
+      {
+        "id": "auditTrail:read",
+        "module": "AuditTrail",
+        "name": "read",
+        "label": "Look at the audit trail",
+        "description": "Search the audit trail, and read an entry with the values that were changed. Changes nothing; each look is recorded.",
+        "permissions": [
+          "auditTrail.get",
+          "auditTrail.list",
+          "auditTrail.status"
+        ]
+      }
+    ]
+  }
+}

@@ -79,7 +79,7 @@ public static partial class AuditTrailModule {
         Add("action", filter.Action);
         Add("outcome", filter.Outcome?.ToString());
         Add("traceId", filter.TraceId);
-        if (filter.IncludeReads) Add("includeReads", "true");
+        if (filter.IncludeReads is true) Add("includeReads", "true");
 
         void Add(string name, string? value) {
             if (value is not null) audit.AddDetail(name, value);

@@ -2,10 +2,10 @@ import {StrictMode} from "react"
 import {createRoot} from "react-dom/client"
 import {QueryClient, QueryClientProvider} from "@tanstack/react-query"
 import {RouterProvider} from "@tanstack/react-router"
-import {createContributionRegistry, place} from "@swimmesberger/elarion-contributions"
+import {contribute, createContributionRegistry, place} from "@swimmesberger/elarion-contributions"
 import {ContributionProvider} from "@swimmesberger/elarion-contributions/react"
 import {moduleMounts} from "@swimmesberger/elarion-contributions/tanstack-router"
-import {shellNavigation} from "@swimmesberger/elarion-ui-headless/react"
+import {operationsSection, shellNavigation, shellNavigationSections} from "@swimmesberger/elarion-ui-headless/react"
 import {loadCapabilities} from "@/platform/session"
 import {ShellRoot} from "@/platform/ShellRoot"
 import {manifests, router} from "./app"
@@ -25,7 +25,12 @@ prefersDark.addEventListener("change", applyColorScheme)
 // The placements are this application's say over the modules' items (ADR-0216): the packaged TimeTracking module ranks
 // its item last; Billing puts it between Clients and Invoices, where time is booked, without editing the module.
 const caps = await loadCapabilities()
-const registry = createContributionRegistry(manifests, caps, {
+// The section of the operator modules is the application's to place; it holds the pages on jobs and the audit trail.
+const shellManifest = {
+  name: "Shell",
+  contributes: [contribute(shellNavigationSections, [{...operationsSection, order: 100}])],
+}
+const registry = createContributionRegistry([...manifests, shellManifest], caps, {
   mounts: moduleMounts(router),
   placements: [place(shellNavigation, {"time-tracking.time": {order: 15}})],
 })
