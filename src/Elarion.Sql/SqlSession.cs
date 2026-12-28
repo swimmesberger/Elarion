@@ -64,6 +64,9 @@ internal sealed class SqlSession(
     // level deep.
     private int _nestingDepth;
 
+    // The units of work that are open and began in a scope without a database (ISqlDatabase.HasDataSource).
+    private int _unitsWithoutDatabase;
+
     /// <inheritdoc />
     public DbTransaction? CurrentTransaction { get; private set; }
 
@@ -87,6 +90,14 @@ internal sealed class SqlSession(
     public DbConnection Connection {
         get {
             var dataSource = database.GetDataSource();
+            // The unit of work has no transaction this statement could be part of, and its handler would take it for one.
+            if (_unitsWithoutDatabase > 0)
+                throw new InvalidOperationException(
+                    "The unit of work began in no tenant or in the system scope, where the scope has no database, and the "
+                    + "scope entered a tenant since: a statement in that tenant's store would not be part of the unit of "
+                    + "work. Enter the tenant before the command is sent, or do the tenant's work in a scope of its own "
+                    + "(ITenantLoop does).");
+
             if (_connection is null) {
                 _dataSource = dataSource;
                 _connection = dataSource.CreateConnection();
@@ -189,7 +200,18 @@ internal sealed class SqlSession(
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// In a scope without a database (<see cref="ISqlDatabase.HasDataSource"/>) the unit of work holds no transaction
+    /// (ADR-0160): a command that works on the catalog runs, whose statements commit on their own, and a statement on this
+    /// session is refused as it is without a unit of work.
+    /// </remarks>
     public async ValueTask<IUnitOfWorkScope> BeginAsync(UnitOfWorkOptions options, CancellationToken ct) {
+        if (!database.HasDataSource) {
+            ct.ThrowIfCancellationRequested();
+            _unitsWithoutDatabase++;
+            return new ScopeWithoutDatabase(this);
+        }
+
         var connection = await OpenAsync(ct).ConfigureAwait(false);
 
         if (CurrentTransaction is { } ambient) {
@@ -430,6 +452,43 @@ internal sealed class SqlSession(
             finally {
                 if (!_completed) await session.EndAsync(transaction, false, CancellationToken.None).ConfigureAwait(false);
             }
+        }
+    }
+
+    /// <summary>
+    /// The unit of work of a scope that has no database: there is no transaction, so nothing to commit, to roll back or to
+    /// run again. Until it is disposed the session refuses every statement, also after the scope entered a tenant.
+    /// </summary>
+    private sealed class ScopeWithoutDatabase(SqlSession session) : IUnitOfWorkScope {
+        private bool _disposed;
+
+        public bool OwnsTransaction => false;
+
+        public bool RollsBack => false;
+
+        // A participant that holds back a write must not lose it silently: its flush asks for the database and is refused.
+        public ValueTask CommitAsync(CancellationToken ct) {
+            return session.FlushAsync(ct);
+        }
+
+        public ValueTask RollbackAsync(CancellationToken ct) {
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask CreateSavepointAsync(string name, CancellationToken ct) {
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask RollbackToSavepointAsync(string name, CancellationToken ct) {
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync() {
+            if (_disposed) return ValueTask.CompletedTask;
+
+            _disposed = true;
+            session._unitsWithoutDatabase--;
+            return ValueTask.CompletedTask;
         }
     }
 

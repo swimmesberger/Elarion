@@ -82,6 +82,12 @@ active or not current has nowhere to run: it throws `TenantStoreUnavailableExcep
 worked in one tenant and then enters another is refused with `TenantScopeViolationException`: a scope is one
 tenant's.
 
+A command sent in no tenant or in the system scope still runs, so an operator without a tenant can work on what the
+catalog holds, such as devices. Its unit of work has no database and holds no transaction: what the command writes on the
+catalog commits statement by statement, as in a tenant, and `ISqlSession` refuses every statement, also after the command
+entered a tenant itself. Such a command cannot be previewed, because nothing would be rolled back. To change a tenant's
+data from there, enter the tenant before you send the command, or use a scope per tenant (`ITenantLoop`).
+
 ## 3. Data that belongs to no tenant
 
 What cannot belong to one tenant goes in the catalog: which tenants a login may enter, a usage figure an

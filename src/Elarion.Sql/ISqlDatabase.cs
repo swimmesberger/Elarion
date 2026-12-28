@@ -22,6 +22,18 @@ public interface ISqlDatabase {
     DbDataSource GetDataSource();
 
     /// <summary>
+    /// Whether the current scope has a database. A database that routes per scope answers <see langword="false"/> for a
+    /// scope it has none for, as a store per tenant does in no tenant and in the system scope:
+    /// <see cref="GetDataSource"/> refuses there, and a unit of work begins without a transaction, so a command that works
+    /// on the <see cref="ISqlCatalogSession"/> alone runs.
+    /// </summary>
+    /// <remarks>
+    /// Only the absence of a database counts. One the scope names and may not use (a tenant that is unknown or suspended)
+    /// is there, and refused by <see cref="GetDataSource"/>, also at the beginning of a unit of work.
+    /// </remarks>
+    bool HasDataSource => true;
+
+    /// <summary>
     /// What tells the sessions of this database which statements of a batch are complete, so that a <see cref="SqlBatch"/>
     /// is sent in one round trip; <see langword="null"/> runs its statements one after another. The registrations of a
     /// provider's package set it; a database of your own names the provider's

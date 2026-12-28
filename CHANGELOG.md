@@ -3302,6 +3302,13 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **Under a store per tenant, a command in no tenant runs when it needs no tenant's store** (`Elarion.Sql`,
+  `Elarion.Sql.Tenancy`, ADR-0160). Every command begins a unit of work, which asked for a tenant's database first: an operator
+  without a tenant could not block a device or cancel a job of the application, although neither is in a tenant's store. The unit of
+  work of such a command now holds no transaction. A statement on `ISqlSession` is refused as before, also after the command entered a
+  tenant itself, and a preview is refused with `preview.unsupported`. An `ISqlDatabase` of your own that routes per scope may
+  answer `HasDataSource`; the default is `true`. See
+  [Tenant stores](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores).
 - **`CREATE INDEX CONCURRENTLY` in a migration no longer ends one of two nodes that start together**
   (`Elarion.Sql.PostgreSql`). A node that waited for the migration lock did so in one statement, whose snapshot the index build of
   the other node waits for: PostgreSQL ended one of the two with "deadlock detected", and that node did not start. A waiting node now
