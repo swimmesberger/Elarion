@@ -31,13 +31,14 @@ internal sealed class MailTablesMigration : ICodeMigration {
     public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(context);
         // Most applications have no tenant, and a unique index takes nulls for different values. The condition on the state is what
-        // frees the key of a mail that did not arrive.
+        // frees the key of a mail that did not arrive. The service's id is not unique here: an id that a service gives twice must not keep a
+        // mail it took from ending, for the mail would be sent again.
         const string indexes =
             """
             CREATE UNIQUE INDEX ux_elarion_mails_once_key ON elarion_mails (coalesce(tenant_id, ''), once_key)
                 WHERE once_key IS NOT NULL AND state NOT IN ('Failed', 'Expired', 'Bounced', 'Cancelled');
             CREATE UNIQUE INDEX ux_elarion_mails_again_of ON elarion_mails (again_of) WHERE again_of IS NOT NULL;
-            CREATE UNIQUE INDEX ux_elarion_mails_service_mail ON elarion_mails (service_mail_id, service, service_account)
+            CREATE INDEX ix_elarion_mails_service_mail ON elarion_mails (service_mail_id, service, service_account)
                 WHERE service_mail_id IS NOT NULL;
             CREATE INDEX ix_elarion_mails_state ON elarion_mails (state, id);
             CREATE INDEX ix_elarion_mails_recipient ON elarion_mails (lower(recipient), id);

@@ -69,7 +69,7 @@ class Relay(http.server.BaseHTTPRequestHandler):
         mail = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         with open(sys.argv[2], "w") as taken:
             json.dump({"path": self.path, "key": self.headers["Idempotency-Key"], "authorization": self.headers["Authorization"], "mail": mail}, taken)
-        self.answer(202, {"id": "relay-1", "status": "queued"})
+        self.answer(202, {"id": "relay-" + self.headers["Idempotency-Key"], "status": "queued"})
     def do_GET(self):
         self.answer(200, {"id": self.path.rsplit("/", 1)[1], "status": "providerAccepted"})
     def log_message(self, *args):

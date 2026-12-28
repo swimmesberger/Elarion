@@ -40,6 +40,9 @@ internal sealed class MailServiceStandIn(FakeTimeProvider clock, bool isRelay) :
     /// <summary>The mail a person at the relay sent in place of another one.</summary>
     public Dictionary<string, string> SentAgainAs { get; } = [];
 
+    /// <summary>The id it gives to every mail, as a broken service would.</summary>
+    public string? OnlyId { get; set; }
+
     /// <summary>What goes wrong with every call until a test takes it away.</summary>
     public Fault? Always { get; set; }
 
@@ -98,7 +101,7 @@ internal sealed class MailServiceStandIn(FakeTimeProvider clock, bool isRelay) :
         if (isRelay && DateTimeOffset.Parse(request.Text("expires_at")!, CultureInfo.InvariantCulture) <= clock.GetUtcNow())
             return Error(422, "invalid_expiry", "expires_at is over");
 
-        var taken = Guid.NewGuid().ToString();
+        var taken = OnlyId ?? Guid.NewGuid().ToString();
         _keys[request.Key!] = (taken, request.Body, clock.GetUtcNow());
         Taken[taken] = request;
         Status.TryAdd(taken, isRelay ? "queued" : "sent");

@@ -136,6 +136,21 @@ public abstract class MailSendScenarios {
 
     // ---- One mail, whatever happens ---------------------------------------------------------------
 
+    [Fact]
+    public async Task AServiceThatGivesTwoMailsTheSameId_GetsEachOnce() {
+        await using var test = await StartAsync(new MailTestSetup());
+        test.Service.OnlyId = "the-only-one";
+        var first = await test.SendAsync();
+        var second = await test.SendAsync(MailTestHost.Invoice("18"));
+
+        await test.RunAsync();
+        await test.RunAsync();
+
+        Assert.Equal([first.ToString("D"), second.ToString("D")], test.Service.Sends.Select(static request => request.Key).Order());
+        Assert.Equal(MailState.Accepted, await test.StateAsync(first));
+        Assert.Equal(MailState.Accepted, await test.StateAsync(second));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
