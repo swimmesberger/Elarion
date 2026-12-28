@@ -1,5 +1,6 @@
 using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.Queues;
+using Elarion.CommitNotices;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -24,7 +25,7 @@ internal abstract class MailCall(Guid mailId, string key) {
 
         var until = services.GetRequiredService<TimeProvider>().GetUtcNow() + rest.Time;
         await services.GetRequiredService<IQueueControl>().HoldKeyAsync(queue, Key, until, rest.Said, ct).ConfigureAwait(false);
-        services.GetRequiredService<MailNotice>().AfterCommit(services.GetRequiredService<ISqlSession>(),
+        services.GetRequiredService<CommitNotice>().AfterCommit(services.GetRequiredService<ISqlSession>(),
             () => services.GetRequiredService<MailRestLog>().Rests(rest.Account, rest.Reason, rest.Said, until));
     }
 

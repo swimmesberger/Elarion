@@ -3,6 +3,7 @@ using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Protection;
 using Elarion.Abstractions.Queues;
 using Elarion.AmbientTenant;
+using Elarion.CommitNotices;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -17,7 +18,7 @@ namespace Elarion.Mail;
 internal sealed class MailRecords(
     ISqlSession session,
     TimeProvider time,
-    MailNotice notice,
+    CommitNotice notice,
     IServiceProvider services,
     ILogger<MailRecords> logger) {
     // Not every column: the content of a mail is large.

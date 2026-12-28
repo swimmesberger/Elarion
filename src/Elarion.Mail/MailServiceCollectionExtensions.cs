@@ -1,6 +1,7 @@
 using System.Net;
 using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.Queues;
+using Elarion.CommitNotices;
 using Elarion.Mail;
 using Elarion.Mail.Migrations;
 using Elarion.Mail.Operations;
@@ -76,7 +77,7 @@ public static class MailServiceCollectionExtensions {
         services.AddSingleton<MailRestLog>();
         services.AddSingleton<IMailTestSupport, MailTestSupport>();
         services.TryAddScoped<IMailAccounts, ConfiguredMailAccounts>();
-        services.AddScoped<MailNotice>();
+        services.AddScoped<CommitNotice>();
         services.AddScoped<MailRecords>();
         services.AddScoped<Mailer>();
         services.TryAddScoped<IMailer>(static provider => provider.GetRequiredService<Mailer>());
