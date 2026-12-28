@@ -62,7 +62,8 @@ public sealed record ToolSelection {
         ArgumentException.ThrowIfNullOrEmpty(owner);
         foreach (var module in Modules)
             if (!declarations.Modules.Contains(module, StringComparer.Ordinal))
-                return $"{owner} names the module '{module}', which the application does not compose.";
+                return $"{owner} names the module '{module}', which the application does not compose. An opt-in module of a "
+                    + $"package is composed when the host names it: [assembly: OptInModules(\"{module}\")].";
 
         foreach (var tag in Tags)
             if (!declarations.Operations.Any(operation => operation.Tags.Contains(tag, StringComparer.Ordinal)))

@@ -2135,7 +2135,7 @@ minor releases may include breaking changes.
   longer has its operations, permissions, client event and page by the reference alone. **What to do:** name the modules the
   application uses on the host's assembly, `[assembly: OptInModules("Jobs", "Devices", "DeviceUpdates")]`. A host that names their
   permission sets (`ElarionPermissionSets.Jobs`) does not compile without the line; one that only calls the operations gets
-  `404`. Jobs, devices and device updates work without the module, so a host that switched it off with `SwitchableModules` and
+  `404`; and one whose MCP tools or agents name the module does not start, with a message that says so. Jobs, devices and device updates work without the module, so a host that switched it off with `SwitchableModules` and
   `Modules:Jobs:Enabled` removes both. `[AppModule("Name", OptIn = true)]` declares such a module of your own package. A wrong
   name is `ELMOD036`, and `composition` lists what the host could name as `availableModules`. See
   [Opt-in modules](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules).

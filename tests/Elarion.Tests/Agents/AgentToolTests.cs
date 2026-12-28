@@ -171,6 +171,6 @@ public sealed class AgentToolTests {
             .BuildServiceProvider();
 
         AgentsStartCheck.Check(services).Should()
-            .Be("The tool selection of agent 'helper' names the module 'Note', which the application does not compose.");
+            .StartWith("The tool selection of agent 'helper' names the module 'Note', which the application does not compose.");
     }
 }
