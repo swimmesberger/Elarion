@@ -56,7 +56,8 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
     [InlineData("rolls back and fails")]
     public async Task Spec0126_FR011_AHandlerWithoutATransaction_EndsItsMessageInOneItOpens(string ending) {
         await using var test = await fixture.StartAsync(start: false);
-        List<long> left = [];
+        // The message may be gone before the handler has counted, so the test waits for the count too.
+        var left = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
         test.Script.Behavior = async call => {
             if (call.Attempt > 1) return Result.Success();
             await using (var unit = await call.Services.GetRequiredService<IUnitOfWork>().BeginAsync(default, call.Token)) {
@@ -66,14 +67,14 @@ public sealed class QueueSliceTests(QueueFixture fixture) : IClassFixture<QueueF
                 else await unit.RollbackAsync(call.Token);
             }
 
-            left.Add(await test.CountAsync("running"));
+            left.SetResult(await test.CountAsync("running"));
             return ending == "rolls back and fails" ? AppError.Internal("later") : Result.Success();
         };
         await test.SendAsync(new FirstMessage("own", 1));
         await test.StartWorkerAsync();
         await test.EmptyAsync();
 
-        Assert.Equal([ending == "commits" ? 0L : 1L], left);
+        Assert.Equal(ending == "commits" ? 0 : 1, await left.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct));
         Assert.Equal(ending == "commits" ? 1 : 0, await test.Host.CountBusinessRowsAsync("own"));
         Assert.Equal(ending == "rolls back and fails" ? 2 : 1, test.Script.Calls.Count);
     }
