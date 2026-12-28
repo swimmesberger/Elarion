@@ -3206,6 +3206,10 @@ minor releases may include breaking changes.
   each end of a message now renews the lease too, and a node starts nothing while another one misses its renewals, until
   that one renewed or had the file to itself for a second. So the other nodes pause for a moment after a process died. What
   a handler wrote in its transaction still took effect at most once. PostgreSQL was not affected.
+- **On SQLite, nodes that share a journal's consumers no longer take each other's slices while both live**
+  (`Elarion.Journals`). It had the same cause as in the queue: calls were rolled back and ran again, and the entries after
+  them ran one by one for a while. A node now lets one that misses its renewals have the file here too. PostgreSQL was not
+  affected.
 - **Many downloads at once no longer block each other on the connection pool** (`Elarion.Blobs.PostgreSql`). Outside a unit
   of work, `OpenReadAsync` read the metadata on the scope's SQL session, which kept that connection, and then waited for a
   second one for the content. As many downloads at once as the pool has connections waited for each other until Npgsql

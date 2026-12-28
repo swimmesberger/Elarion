@@ -413,7 +413,9 @@ The journal was built on 2026-12-26 ([spec 0113](../../specs/0113-journals.md)).
 - **When entry after entry fails, the consumer waits** before each next one, from the third on. It does not stop for good,
   and `AppError.RetryAfter` says how long when the handler knows.
 - **SQLite uses the inbox and the step too.** Numbering in the append would have been a second way to do the same thing.
-
+- **On SQLite the nodes of a journal take turns too.** A node whose calls follow each other wrote 58 times in a row, for 13
+  seconds beside a lease of two, and the other node lost its slices though it lived. Renewing the lease along with each
+  write did not help there, as the other node got to write nothing. The journal shares the turns of the queue's workers.
 
 ## What moving the events answered
 

@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **Update**: [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) says why the nodes of a journal take turns on SQLite as those of a queue do
 * **Update**: [ADR-0275](decisions/0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) says why whatever a queue's worker writes on SQLite renews its lease, and why a node starts nothing while another worker misses its renewals: the renewal alone came too late beside handlers that write one after the other
 
 ## 2026-12-27
