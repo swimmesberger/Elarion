@@ -11,6 +11,8 @@ export interface GenerateModuleClientSourceOptions {
   /** The generated Zod schemas file and fetch client, which say which optional blocks this schema has. */
   schemasSource: string
   clientSource: string
+  /** The file with the client of the module's HTTP endpoints; undefined for a module that has none. */
+  httpClientFileName: string | undefined
 }
 
 // The blocks of rpc-schemas.ts the headless package reads, each written only when the schema has an entry for it.
@@ -34,6 +36,7 @@ export function generateModuleClientSource(options: GenerateModuleClientSourceOp
   const blocks = OPTIONAL_BLOCKS.filter(([, constant]) => options.schemasSource.includes(`export const ${constant}`))
   const hasDecisions = options.clientSource.includes('export function decisionQuestion')
   const clientImports = ['createRpcClient', ...(hasDecisions ? ['decisionQuestion'] : []), 'queriesInvalidatedBy', 'rpcMethodInfo']
+  const http = options.httpClientFileName
   const schemaImports = [...blocks.map(([, constant]) => constant), 'rpcParamsSchemas'].sort()
 
   return [
@@ -45,8 +48,9 @@ export function generateModuleClientSource(options: GenerateModuleClientSourceOp
     "// it calls this module's operations and no other, on whichever host composes the module. Private to the UI",
     '// package: its entry never exports it.',
     "import { useMemo } from 'react'",
-    "import { defineElarionClient, type ElarionClient } from '@swimmesberger/elarion-ui-headless'",
+    `import { defineElarionClient, ${http === undefined ? '' : 'httpBaseUrl, '}type ElarionClient } from '@swimmesberger/elarion-ui-headless'`,
     "import { useShell, type ShellTransport } from '@swimmesberger/elarion-ui-headless/react'",
+    ...(http === undefined ? [] : [`import { createHttpClient, type HttpClient } from '${moduleSpecifier(http)}'`]),
     `import { ${clientImports.join(', ')} } from '${moduleSpecifier(options.clientFileName)}'`,
     `import { ${schemaImports.join(', ')} } from '${moduleSpecifier(options.schemasFileName)}'`,
     `import type { RpcMethods } from '${moduleSpecifier(options.typesFileName)}'`,
@@ -73,6 +77,19 @@ export function generateModuleClientSource(options: GenerateModuleClientSourceOp
     `  return useMemo(() => create${name}Client(transport), [transport])`,
     '}',
     '',
+    ...(http === undefined ? [] : [
+      "/** The client of the module's HTTP endpoints, which are no operations, over a shell's transport. */",
+      `export function create${name}HttpClient(transport: ShellTransport): HttpClient {`,
+      '  return createHttpClient({ baseUrl: httpBaseUrl(transport), headers: transport.headers, fetch: transport.fetch })',
+      '}',
+      '',
+      "/** The client of the module's HTTP endpoints; the same object as long as the shell's transport is the same. */",
+      `export function use${name}HttpClient(): HttpClient {`,
+      '  const { transport } = useShell()',
+      `  return useMemo(() => create${name}HttpClient(transport), [transport])`,
+      '}',
+      '',
+    ]),
   ].join('\n')
 }
 

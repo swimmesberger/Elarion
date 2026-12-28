@@ -446,6 +446,8 @@ describe("module-relative paths (spec 0050)", () => {
     expect(resolveModulePath("~/", "/hours/")).toBe("/hours")
     expect(resolveModulePath("~/entries", "/hours/")).toBe("/hours/entries")
     expect(resolveModulePath("~/", "/")).toBe("/")
+    expect(resolveModulePath("~/?day=1", "/hours/")).toBe("/hours?day=1")
+    expect(resolveModulePath("~/?day=1", "/")).toBe("/?day=1")
     expect(resolveModulePath("~/entries", "/")).toBe("/entries")
   })
 

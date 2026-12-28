@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {afterEach, describe, expect, it, vi} from "vitest"
 import {act, cleanup, render, renderHook, screen, waitFor} from "@testing-library/react"
-import {QueryClient, QueryClientProvider} from "@tanstack/react-query"
+import {focusManager, QueryClient, QueryClientProvider} from "@tanstack/react-query"
 import {
   RouterProvider,
   createMemoryHistory,
@@ -252,6 +252,21 @@ describe("useList", () => {
     await waitFor(() => expect(calls.length).toBe(before + 1))
     act(() => events.emit("clients.changed"))
     expect(calls.length).toBe(before + 1)
+  })
+
+  it("queries when the window gets the focus again, and not where every read leaves a trace", async () => {
+    for (const [requeryOnFocus, expected] of [[undefined, 2], [false, 1]] as const) {
+      const {client, calls} = fakeClient()
+      const {wrapper} = harness()
+      const {result, unmount} = renderHook(() => useList(client, "invoices.list", {requeryOnFocus}), {wrapper})
+      await waitFor(() => expect(result.current.isPending).toBe(false))
+      focusManager.setFocused(false)
+      act(() => focusManager.setFocused(true))
+      await waitFor(() => expect(result.current.isFetching).toBe(false))
+      expect(calls).toHaveLength(expected)
+      focusManager.setFocused(undefined)
+      unmount()
+    }
   })
 
   it("queries again on the events of the shell's createElarionEvents", async () => {

@@ -88,6 +88,11 @@ export interface ShellTransport {
    * served at it plus `/` and the operation name.
    */
   readonly rpcUrl: string
+  /**
+   * What the routes of the host's other HTTP endpoints are appended to, such as a file a module exports
+   * (`https://api.example.com`). What stands before the `/rpc` of {@link rpcUrl} when omitted, else its origin.
+   */
+  readonly httpUrl?: string
   /** Headers for every call: credentials, trace propagation. */
   readonly headers?: () => HeadersInit | Promise<HeadersInit>
   readonly fetch?: typeof fetch

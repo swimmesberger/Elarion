@@ -66,6 +66,7 @@ export {
   type StandardSchemaLike,
 } from "./schema.js"
 export {isId, isTraceId} from "./ids.js"
+export {httpBaseUrl, type TransportUrls} from "./transport.js"
 export {createLabels, defaultLabels, errorLabelKeys, type LabelOptions, type LabelParams, type Labels} from "./labels.js"
 export {clientEventSource, decideCall, refusalText, type ClientEvents, type ClientEventSource} from "./gating.js"
 export {
@@ -84,12 +85,14 @@ export {
   addDays,
   addMonths,
   calendarMonth,
+  instantToWallTime,
   isIsoDate,
   isoDate,
   localDateOrder,
   monthTitle,
   parseLocalDate,
   todayIso,
+  wallTimeToInstant,
   weekdayNames,
   weekdayOf,
   weekStart,

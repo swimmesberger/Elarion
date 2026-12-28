@@ -24,7 +24,9 @@ minor releases may include breaking changes.
   resource, and `RecordLink` renders the link on any other module's page; `shellRelatedLinks` and `RelatedLinks` do the same for what else
   exists about a record or a trace. `useShellSearch(text)` asks the search providers of all modules, and the Jobs, Devices and
   DeviceUpdates packages find their records by exact ids. `operationsSection` is the navigation section of the operator modules and
-  `navigationTree` groups the items by section. The generator writes `create<Module>Client(transport)` beside the hook. See
+  `navigationTree` groups the items by section. The generator writes `create<Module>Client(transport)` beside the hook, and for a module
+  with HTTP endpoints `use<Module>HttpClient()`; `transport.httpUrl` of the shell says where they are when that is not beside `/rpc`.
+  `useList` takes `requeryOnFocus: false`, and `wallTimeToInstant` and `instantToWallTime` serve a `datetime-local` input. See
   [Links from record to record](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages#links-from-record-to-record).
 - **Client commands** (new package `Elarion.ClientCommands`, spec 0144, ADR-0293). Tell one client, such as a kiosk or an edge agent, to
   do something once, also when it is away now. `[ClientCommand("kiosk.update", Expires = "12h")]` on a record declares it, and
@@ -3328,6 +3330,8 @@ minor releases may include breaking changes.
   device's id under the resource `devices.commands`, so neither the device's entries nor the command's had it. It now names the command, with
   the device as its parent; the detail `commandId` is gone.
 - **Under a store per tenant, a call in no tenant is recorded in the audit trail** (`Elarion.Auditing.PostgreSql`, ADR-0318). The
+- **A module's start page with a query has one address** (`@swimmesberger/elarion-contributions`). `~/?day=1` resolved to `/hours/?day=1`
+  where `~/` resolves to `/hours`; it is `/hours?day=1` now.
   trail had no store to write to: a command without a transaction, such as `jobs.retryMany`, did its work and then answered with an
   error. Such a call is now recorded in the tenant catalog, in `elarion_catalog_audit_log`, where retention and sealing run too; the
   migration streams `Elarion.Auditing.Catalog` and, in a host that seals, `Elarion.Auditing.Sealing.Catalog` add the tables. A host

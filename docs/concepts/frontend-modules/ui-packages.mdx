@@ -126,7 +126,7 @@ there; `createRouterNavigation(router)` reads them from the router
 | `notify` | A notification: `success`, `error`, `info` or `warning`, a title and a description. |
 | `confirm` | A question; resolves `true` when the person confirms. |
 | `labels` | `t(key, params)`, the locale, the time zone, `formatNumber`, `formatDate`, `formatDateTime`, `formatRelativeTime`, `formatMoney`. |
-| `transport` | The RPC URL, headers and `fetch`, for a module's own generated client. |
+| `transport` | The RPC URL, headers and `fetch`, for a module's own generated client. `httpUrl` says where the host's other HTTP endpoints are, when that is not what stands before the `/rpc` of the RPC URL. |
 | `events` | Optional [client events](/docs/capabilities/events/client-events): the application's `createElarionEvents(…)`, as it is or its `$client`. One stream serves the modules' subscriptions and the application's own; a list queries again on the topics it names, and a module page such as the Jobs page follows its changes. Without it, pages read again after their own changes. |
 | `ErrorBoundary` | The boundary a module wraps its page in. |
 
@@ -288,6 +288,9 @@ function InvoicesTable() {
   `"keyset"` sends `after`/`before` and reads the cursors of `Page`; `"none"` takes the whole result as one page,
   with `rows: (result) => result.invoices` when the rows are not in `items`. A page size stays within the
   method's `size` limits.
+- **When it reads again.** On the client events of `requeryOn`, after `refetch()`, and as TanStack Query does by default when the
+  window gets the focus or the network is back. `requeryOnFocus: false` leaves the last two out, for a method whose reads leave a
+  trace, such as `auditTrail.list`.
 - **Sorting.** A column is sortable when its sort key (its id by default) is one of the method's sort keys. A
   header click goes from the key's declared direction to the other and back to the method's default; shift adds
   a level, up to the method's maximum. The header carries `aria-sort`.
@@ -396,8 +399,8 @@ open in a sheet at the bottom of the screen instead of a popover.
 
 `Sheet` is the panel at an edge of the screen (`side`: `top`, `right`, `bottom`, `left`) that the pickers open in on
 a phone; a module uses it for panels of its own. The parsing is in the headless package for an application's own
-controls: `parseDuration`, `formatDuration`, `parseLocalDate`, `weekStart`, `calendarMonth`, and `useListSearch` for
-the search state.
+controls: `parseDuration`, `formatDuration`, `parseLocalDate`, `weekStart`, `calendarMonth`, `wallTimeToInstant` and
+`instantToWallTime` for a `datetime-local` input in the shell's time zone, and `useListSearch` for the search state.
 
 ### Decisions and previews
 

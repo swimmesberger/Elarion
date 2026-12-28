@@ -42,6 +42,24 @@ describe('--framework elarion-ui', () => {
     expect([frameworkAdapterFileName, frameworkAdapterSource]).not.toContain(undefined)
   })
 
+  it('binds the module\'s HTTP endpoints too, where it has any', async () => {
+    const schema = plainSchema('Notes')
+    const withEndpoint: RpcSchema = {
+      ...schema,
+      endpoints: {'notes.export': {verb: 'GET', route: '/notes/export', module: 'Notes', params: {type: 'object'}, file: true, readOnly: true}},
+    }
+    const generated = generateRpcClientFiles(withEndpoint, {framework: 'elarion-ui'})
+
+    const source = generated.frameworkAdapterSource as string
+    expect(source).toContain('export function createNotesHttpClient(transport: ShellTransport): HttpClient {')
+    expect(source).toContain('export function useNotesHttpClient(): HttpClient {')
+    expect(source).toContain('baseUrl: httpBaseUrl(transport)')
+    expect(typeCheck({...packageStubs(), ...files(generated), 'http-client.ts': generated.httpClientSource as string})).toEqual([])
+    expect(generateRpcClientFiles(withEndpoint, {framework: 'elarion-ui', importExtension: 'ts'}).frameworkAdapterSource)
+      .toContain("from './http-client.ts'")
+    expect(generateRpcClientFiles(schema, {framework: 'elarion-ui'}).frameworkAdapterSource).not.toMatch(/HttpClient|httpBaseUrl/)
+  })
+
   it('refuses a schema that names no module', () => {
     const {module: _, ...host} = plainSchema('Notes')
     expect(() => generateRpcClientFiles(host, {framework: 'elarion-ui'})).toThrow(/this schema names no module/)
@@ -145,6 +163,7 @@ function packageStubs(): Record<string, string> {
       '  call: unknown; methodInfo: object; paramsSchemas?: object; invalidatedBy?: unknown; sortKeys?: object',
       '  maxSortLevels?: object; limits?: object; presets?: object; decisionQuestion?: unknown',
       '}): ElarionClient<M>',
+      'export declare function httpBaseUrl(transport: { readonly rpcUrl: string; readonly httpUrl?: string }): string',
       '',
     ].join('\n'),
     [`${headless}/index.js`]: 'export const defineElarionClient = (binding) => ({...binding})\n',

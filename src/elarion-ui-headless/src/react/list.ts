@@ -41,6 +41,11 @@ export interface UseListOptions<Row, Result> extends ListConfigOptions {
   readonly requeryOn?: readonly string[]
   /** The source of those events; the shell's when omitted. */
   readonly events?: ClientEvents
+  /**
+   * False reads a page only when the person does something: not when the window gets the focus again, nor after the network
+   * was gone. For a list whose reads leave a trace, such as an audit trail's.
+   */
+  readonly requeryOnFocus?: boolean
   /** False holds the query. */
   readonly enabled?: boolean
 }
@@ -102,6 +107,7 @@ export function useList<M extends MethodMap<M>, K extends MethodName<M>, Row = D
     queryFn: ({signal}) => client.call(method, params as never, {signal}),
     placeholderData: keepPreviousData,
     enabled: options.enabled ?? true,
+    ...(options.requeryOnFocus === false ? {refetchOnWindowFocus: false, refetchOnReconnect: false} : {}),
   })
 
   const select = options.rows
