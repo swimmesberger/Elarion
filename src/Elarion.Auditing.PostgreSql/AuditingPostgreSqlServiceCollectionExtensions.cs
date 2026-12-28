@@ -48,6 +48,8 @@ public static class AuditingPostgreSqlServiceCollectionExtensions {
 
         StoreDatabase.AddStream(services, AuditMigrations.Stream);
         services.AddCodeMigration<AuditLogTableMigration>();
+        services.AddCodeMigration<AuditLogTenantMigration>();
+        services.AddCodeMigration<AuditLogTenantIndexMigration>();
         return services;
     }
 

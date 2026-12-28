@@ -2025,6 +2025,15 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A record of the audit trail names its tenant** (`Elarion.Abstractions`, `Elarion`, `Elarion.Auditing.PostgreSql`, spec 0164,
+  ADR-0318). `AuditRecord.TenantId` is the tenant in force when the record was made, and `null` in no tenant and in the system
+  scope; records from before keep none. The migration stream `Elarion.Auditing` adds the column `tenant_id` and two indexes, by
+  tenant and by trace id. The indexes are built without holding up a write, so the first start after the update takes longer on a
+  large trail. An audit seal covers the tenant from now on; seals made before verify as they did. **What to do:** nothing in a
+  host that does not seal. In one that does, pause a scheduled verification while the update is deployed: a node of the build
+  before does not know the new seals and calls them altered. `AuditTrailVerification.TenantNotCovered` counts the records whose
+  tenant such a node left out of a seal. See
+  [What a record contains](https://elarion.wimmesberger.dev/docs/concepts/auditing#what-a-record-contains).
 - **The operations on workflow runs are the module `Workflows`** (`Elarion.Workflows`, `Elarion.Jobs`, spec 0165, ADR-0317)
   **[BREAKING]**. They were a part of the module `Jobs`. Their names stay (`workflows.runs.*`). **What to do:** name the module,
   `[assembly: OptInModules("Jobs", "Workflows")]`, and grant its sets: `ElarionPermissionSets.Jobs` no longer holds a permission on

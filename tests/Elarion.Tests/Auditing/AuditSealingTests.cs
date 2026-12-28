@@ -271,6 +271,77 @@ public sealed class AuditSealingTests(AuditTrailFixture fixture) : IClassFixture
         broken.Finding.Should().Contain("key 'first'");
     }
 
+    // Spec 0164, FR-003. The digest and the signature were computed outside this code, from the description of layout 1 and the
+    // key "first": seals that applications made with an earlier build have these bytes.
+    private const string SealedUnderLayout1 =
+        """
+        INSERT INTO elarion_audit_log (id, occurred_at_utc, action, module, user_id, resource_type, resource_id,
+            parent_resource_type, parent_resource_id, outcome, error_kind, correlation_id, changes, details, seal_no)
+        VALUES ('0196a000-0000-7000-8000-000000000001', '2026-06-01T08:00:00.123456Z', 'properties.update', 'Properties', 'user-1',
+                'properties', '42', 'portfolios', '7', 'Succeeded', NULL, '4bf92f3577b34da6a3ce929d0e0e4736',
+                '[{"entity":"Property","property":"Straße","oldValue":"A","newValue":"B"}]', '{"note":"x"}', 1),
+               ('0196a000-0000-7000-8000-000000000002', '2026-06-01T08:00:05Z', 'imports.run', NULL, NULL,
+                NULL, NULL, NULL, NULL, 'Failed', 'Conflict', NULL, NULL, NULL, 1);
+        INSERT INTO elarion_audit_seals (seal_no, kind, sealed_at_utc, record_count, last_occurred_at_utc, records_digest,
+            purged_through, key_id, previous_signature, signature)
+        VALUES (1, 'seal', '2026-06-01T08:01:00Z', 2, '2026-06-01T08:00:05Z',
+                '\x27665cbf26b64b01e0e391facdccd69cf322f48b18ea397db3ef3cb32a602cfb', NULL, 'first', NULL,
+                '\x5d08ffdcb7349e6cd77c314ab04c69731127b2d9f1f021d2a1cf40f7c7c519c8');
+        """;
+
+    [Fact]
+    public async Task Spec0164_FR003_ASealOfTheLayoutBefore_VerifiesAsBefore_AndNewSealsFollowIt() {
+        await using var host = await SealedHostAsync();
+        await ExecuteAsync(host, SealedUnderLayout1);
+
+        var before = await VerifyAsync(host);
+        await RecordAsync(host, 3);
+        await SealAsync(host);
+        var after = await VerifyAsync(host);
+
+        before.Finding.Should().BeNull();
+        before.SealedRecords.Should().Be(2);
+        after.Finding.Should().BeNull();
+        after.Seals.Should().Be(2);
+        after.SealedRecords.Should().Be(5);
+    }
+
+    [Fact]
+    public async Task Spec0164_FR003_AChangedTenant_IsFound_UnderTheNewLayout() {
+        await using var host = await SealedHostAsync();
+        await RecordAsync(host, 2, tenant: "north");
+        await SealAsync(host);
+        (await VerifyAsync(host)).Intact.Should().BeTrue();
+
+        await ExecuteAsync(host, "UPDATE elarion_audit_log SET tenant_id = 'south' WHERE resource_id = '1'");
+
+        var verification = await VerifyAsync(host);
+        verification.Intact.Should().BeFalse();
+        verification.Finding.Should().Be("A record of seal 1 was changed.");
+    }
+
+    [Fact]
+    public async Task Spec0164_FR003_ATenantUnderTheLayoutBefore_IsCounted_AndNotCalledAltered() {
+        // What a node of the build before leaves while a deployment runs: it seals a record that a node of the new build wrote.
+        await using var host = await SealedHostAsync();
+        await ExecuteAsync(host, SealedUnderLayout1);
+        await ExecuteAsync(host, "UPDATE elarion_audit_log SET tenant_id = 'north' WHERE action = 'imports.run'");
+
+        var verification = await VerifyAsync(host);
+
+        verification.Intact.Should().BeTrue();
+        verification.TenantNotCovered.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Spec0164_FR003_AVerificationOfNewSealsAlone_CountsNoUncoveredTenant() {
+        await using var host = await SealedHostAsync();
+        await RecordAsync(host, 2, tenant: "north");
+        await SealAsync(host);
+
+        (await VerifyAsync(host)).TenantNotCovered.Should().Be(0);
+    }
+
     [Fact]
     public async Task ATrailThatIsNotSealed_KeepsItsTableAsItWas() {
         var host = await fixture.GetHostAsync(StoreHost.Sql);
@@ -334,13 +405,15 @@ public sealed class AuditSealingTests(AuditTrailFixture fixture) : IClassFixture
         });
     }
 
-    private static async Task RecordAsync(StoreTestHost host, int count, DateTimeOffset? occurredAt = null) {
+    private static async Task RecordAsync(StoreTestHost host, int count, DateTimeOffset? occurredAt = null,
+        string? tenant = null) {
         await using var scope = host.CreateScope();
         var trail = scope.Get<IAuditTrail>();
         for (var i = 0; i < count; i++)
             await trail.RecordDetachedAsync(new AuditRecord {
                 Id = Guid.CreateVersion7(), OccurredAt = occurredAt ?? DateTimeOffset.UtcNow,
-                Action = "properties.update", Module = "Properties", UserId = "user-1", ResourceType = "properties",
+                Action = "properties.update", Module = "Properties", UserId = "user-1", TenantId = tenant,
+                ResourceType = "properties",
                 ResourceId = i.ToString(), Outcome = AuditOutcome.Succeeded
             }, Ct);
     }

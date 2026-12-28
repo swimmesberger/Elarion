@@ -11,6 +11,16 @@
           "kind": "code",
           "version": "1",
           "name": "AuditLogTableMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "AuditLogTenantMigration"
+        },
+        {
+          "kind": "code",
+          "version": "3",
+          "name": "AuditLogTenantIndexMigration"
         }
       ]
     },
@@ -330,6 +340,11 @@
         },
         {
           "name": "details",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "tenant_id",
           "type": "text",
           "nullable": true
         }

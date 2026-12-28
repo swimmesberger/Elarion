@@ -201,7 +201,7 @@ audited this way. An application's own handlers keep the default, so a missing t
 
 The trail writes one row of `elarion_audit_log` per audited invocation on the request's SQL session, so in a host
 whose contexts are enlisted in the session the record commits with what the handler wrote through them, and an
-EF-free host gets the same trail. Its table is not part of your EF Core model: it is version 1 of the migration stream
+EF-free host gets the same trail. Its table is not part of your EF Core model: it is made by the migration stream
 `Elarion.Auditing` (history `elarion_audit_schema_history`), and a table an earlier EF Core model created is taken over
 with its records. The trail never reads the table (only [verification](#verifying) of a sealed trail does); your audit
 screens read it with a statement or a record of your own.
@@ -278,6 +278,7 @@ One append-only row per audited invocation, with the searchable facts as structu
 | --- | --- |
 | `Action` / `Module` | The handler's wire name (`properties.update`) — resolved at compile time exactly like the RPC schema name, so audit records and the exported schema agree. |
 | `UserId` | The actor from `ICurrentUser` (`null` for anonymous/system callers). |
+| `TenantId` | The [tenant](/docs/capabilities/multi-tenancy) in force when the record was made; `null` in no tenant, in the system scope, and on a record from before the trail kept it. |
 | `ResourceType` / `ResourceId` | What was acted on, from `IAuditScope.SetResource` or `SetResourceId` (the type falling back to `[Auditable(Resource = …)]`, then to the operation's resource). |
 | `ParentResourceType` / `ParentResourceId` | Optional aggregate reference — "fire extinguisher X **on property Y**" — so the record surfaces on the parent's audit view without joining domain tables. |
 | `Outcome` / `ErrorKind` | `Succeeded`, `Failed`, or `Denied` (unauthorized/forbidden), plus the error kind. |
@@ -439,7 +440,8 @@ if (!verification.Intact)
 
 It finds a sealed record that was changed, removed or added, and a seal that was changed, forged or removed. It also
 answers how many seals and records it checked, how many records are not sealed yet (`UnsealedRecords`; a number that
-keeps growing means sealing does not run) and the newest seal (`Head`). It reads the whole trail, so call it from a
+keeps growing means sealing does not run), the newest seal (`Head`), and `TenantNotCovered`: the records whose tenant their
+seal does not cover, because a node of a build from before the trail kept tenants sealed them while a deployment ran. It reads the whole trail, so call it from a
 maintenance operation or a [job with a schedule](/docs/capabilities/schedules-and-timers), not on a request a user waits for. It is
 scoped: under a store per tenant it verifies the tenant in scope.
 

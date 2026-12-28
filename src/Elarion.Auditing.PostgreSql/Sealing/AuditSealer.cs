@@ -53,7 +53,7 @@ internal sealed class AuditSealer(
                      UPDATE {AuditLogRow.Table} AS log SET seal_no = {number}
                      WHERE log.id IN (
                          SELECT id FROM {AuditLogRow.Table} WHERE seal_no IS NULL ORDER BY id LIMIT {batchSize})
-                     RETURNING log.id, log.occurred_at_utc, log.action, log.module, log.user_id, log.resource_type,
+                     RETURNING log.id, log.occurred_at_utc, log.action, log.module, log.user_id, log.tenant_id, log.resource_type,
                                log.resource_id, log.parent_resource_type, log.parent_resource_id, log.outcome,
                                log.error_kind, log.correlation_id, log.changes, log.details
                      """,
@@ -68,7 +68,7 @@ internal sealed class AuditSealer(
                 SealedAtUtc = AuditSealContent.AsStored(timeProvider.GetUtcNow()),
                 RecordCount = records.Count,
                 LastOccurredAtUtc = records.Max(static record => record.OccurredAtUtc),
-                RecordsDigest = AuditSealContent.Digest(records),
+                RecordsDigest = AuditSealContent.Digest(records, AuditSealContent.Current),
                 KeyId = signer.KeyId,
                 PreviousSignature = head?.Signature,
                 Signature = []
@@ -155,7 +155,8 @@ internal sealed class AuditSealer(
     }
 
     private async ValueTask<AuditSealRow> SignAsync(AuditSealRow entry, CancellationToken cancellationToken) {
-        var signature = await signer.SignAsync(AuditSealContent.Signed(entry), cancellationToken).ConfigureAwait(false);
+        var signature = await signer
+            .SignAsync(AuditSealContent.Signed(entry, AuditSealContent.Current), cancellationToken).ConfigureAwait(false);
         return entry with { Signature = signature };
     }
 }

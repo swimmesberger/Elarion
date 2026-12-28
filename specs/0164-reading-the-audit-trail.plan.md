@@ -66,10 +66,12 @@ per index. The timings of inserts varied fivefold between runs on a machine othe
 
 ### `Elarion.Auditing.PostgreSql`
 
-- Stream version 2: `tenant_id character varying(128)`; `ix_elarion_audit_log_tenant (tenant_id, occurred_at_utc) WHERE
-  tenant_id IS NOT NULL`; `ix_elarion_audit_log_trace (correlation_id) WHERE correlation_id IS NOT NULL`. Built
-  with `CREATE INDEX CONCURRENTLY`, because the table can be large; the migration session knows such statements, and
-  whether it does for a code migration is the first thing to check.
+- Stream version 2, in a transaction: `tenant_id text`, as the other stores keep a tenant. Version 3, outside a transaction:
+  `ix_elarion_audit_log_tenant (tenant_id, occurred_at_utc) WHERE tenant_id IS NOT NULL` and `ix_elarion_audit_log_trace
+  (correlation_id) WHERE correlation_id IS NOT NULL`, built with `CREATE INDEX CONCURRENTLY`, because the table can be large and
+  every audited command writes to it. Two versions, because the runner tries a step again after a lock conflict only when it is
+  transactional. Version 3 drops what a build that was cut off left, an index that is not valid, before it builds. A node that
+  waited for the migration lock kept such a build from ending; the lock is polled since.
 - A catalog stream `Elarion.Auditing.Catalog` with `elarion_catalog_audit_log` and, in a host that seals,
   `elarion_catalog_audit_seals`, registered when the host keeps a store per tenant (`JobsOwnStoreTables` is the model).
   `AuditLogRow` and `AuditSealRow` get their table name from a small `AuditTables`, as `JobTables` does.

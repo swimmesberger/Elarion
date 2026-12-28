@@ -66,3 +66,55 @@ internal sealed class AuditLogTableMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 2 of the audit stream (ADR-0318): the tenant a record was made in. Records from before keep none, since nothing
+/// says which it was.
+/// </summary>
+internal sealed class AuditLogTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Add the tenant to the audit log";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(
+            "ALTER TABLE elarion_audit_log ADD COLUMN IF NOT EXISTS tenant_id text;", cancellationToken);
+    }
+}
+
+/// <summary>
+/// Version 3 of the audit stream (ADR-0318): the indexes a tenant's newest records and the records of a trace are found by.
+/// Built outside a transaction and without holding up a write, because a trail can hold years of records and every audited
+/// command writes to it.
+/// </summary>
+internal sealed class AuditLogTenantIndexMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "3";
+
+    /// <inheritdoc />
+    public string Description => "Index the audit log by tenant and by trace";
+
+    /// <inheritdoc />
+    public bool UseTransaction => false;
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        // A build that was cut off leaves an index that is not valid and that IF NOT EXISTS would keep, so the step drops what
+        // an earlier run left.
+        return context.ExecuteSqlAsync(
+            """
+            DROP INDEX CONCURRENTLY IF EXISTS ix_elarion_audit_log_tenant;
+            CREATE INDEX CONCURRENTLY ix_elarion_audit_log_tenant
+                ON elarion_audit_log (tenant_id, occurred_at_utc) WHERE tenant_id IS NOT NULL;
+            DROP INDEX CONCURRENTLY IF EXISTS ix_elarion_audit_log_trace;
+            CREATE INDEX CONCURRENTLY ix_elarion_audit_log_trace
+                ON elarion_audit_log (correlation_id) WHERE correlation_id IS NOT NULL;
+            """,
+            cancellationToken);
+    }
+}
