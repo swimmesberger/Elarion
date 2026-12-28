@@ -422,9 +422,25 @@ attributes, and validation metadata for `[ValidationRoot]` types. See [Validatio
 | Id | Severity | Meaning | Fix |
 | --- | --- | --- | --- |
 | ELVAL001 | Error | A handler's request type carries validation attributes but its response type does not implement `IResultFailureFactory<T>`, so the validation check cannot short-circuit and would be silently skipped (mirrors `ELAUTH001`). | Return `Result<T>` or `Result` from the handler so the validation decorator can short-circuit to `AppError.Validation`. |
-| ELVAL002 | Error | A handler's request type, or a `[ValidationRoot]` type, carries validation attributes but the compilation does not reference `Elarion.Validation`; the constraints would be exported to every schema surface but **not enforced** at runtime, and no metadata would exist for the root. A declared capability is never skipped silently ([ADR-0152](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0152-one-composition-entry-and-generation-on-reference.md)). | Reference `Elarion.Validation` (the host registers it without a call), or remove the validation attributes. |
+| ELVAL002 | Error | A handler's request type, a `[ValidationRoot]` type, or the record that is the value of a `[Setting]`, carries validation attributes but the compilation does not reference `Elarion.Validation`; the constraints would be exported to every schema surface but **not enforced** at runtime, and no metadata would exist for the root. A declared capability is never skipped silently ([ADR-0152](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0152-one-composition-entry-and-generation-on-reference.md)). | Reference `Elarion.Validation` (the host registers it without a call), or remove the validation attributes. |
 | ELVAL003 | Warning | (.NET 11) A handler's request graph has an `AsyncValidationAttribute` or an `IAsyncValidatableObject`; it is enforced, but in the validation decorator, before the handler's transaction — a lookup there is a time-of-check/time-of-use race. | Move database or service checks into the handler and return `AppError.Validation`/`AppError.Conflict`; suppress `ELVAL003` only when the check reads no shared state. |
-| ELVAL004 | Error | A `[ValidationRoot]` type carries validation attributes but lies outside the namespace of every module, so no module registers validation metadata for it and it could never be validated. | Move the type into the namespace of the module that validates it. |
+| ELVAL004 | Error | A `[ValidationRoot]` type, or the record that is the value of a `[Setting]`, carries validation attributes but the type, or the container that declares the setting, lies outside the namespace of every module, so no module registers validation metadata for it and it could never be validated. | Move the type, or the container of the setting, into the namespace of the module that validates it. |
+
+## ELSDEF — Settings
+
+[Setting declarations](/docs/concepts/settings#declaring-settings).
+
+| Id | Severity | Meaning | Fix |
+| --- | --- | --- | --- |
+| ELSDEF001 | Error | A `[SettingDefinitions]` container is not a top-level `static partial` class, so its members cannot be generated. | Declare it `static partial`, outside every other type. |
+| ELSDEF002 | Error | A `[Setting]` member is no `static partial` get-only property of type `SettingDefinition<T>`. | Write `public static partial SettingDefinition<int> Retries { get; }`. |
+| ELSDEF003 | Error | A setting key is blank, starts or ends with `:`, has an empty segment, or has white space around it. | Give the setting a key such as `mail:retries`. |
+| ELSDEF004 | Error | Two settings of the assembly have one key; keys are compared without case, as configuration keys are. | Rename one of them. |
+| ELSDEF005 | Error | A secret setting declares a default, which would put a secret into the source. | Remove the default; store the value, or pin it in the deployment. |
+| ELSDEF006 | Error | A setting is `Pinnable` and does not allow the global scope, the only one a deployment can pin. | Add the global scope, or remove `Pinnable`. |
+| ELSDEF007 | Error | A default is no value of the setting's type, both `Default` and `DefaultFactory` are given, or the factory is no static parameterless method that returns the type. | Give one default of the type. |
+| ELSDEF008 | Error | A `FallbackConfigurationKey` is blank or malformed, or the setting does not allow the global scope. | Name a configuration key, on a setting with the global scope. |
+| ELSDEF009 | Error | A constant default breaks a [limit](/docs/concepts/settings#limits) of the setting: the value in force would be one that no write may set. | Change the default or the limit. |
 
 ## ELREQ — Self-typed request markers
 

@@ -52,11 +52,45 @@ public static partial class AppSettings {
 | `FallbackConfigurationKey` | A deployment-configuration key read **below** the stored value (global scope only): stored, else configured there, else the default. Never refuses a write. |
 | `Default` / `DefaultFactory` | A constant for scalars, or a static factory (lazy, once) for records. |
 | `Description` | Text for admin tooling. |
+| `OperatorEditable` | `false` for a setting that only its module's own operation changes; the settings page shows it and does not offer it. Default: `true`. |
 
 Build-time diagnostics: `ELSDEF001` invalid container (must be a top-level `static partial` class), `ELSDEF002`
 invalid member, `ELSDEF003` invalid key, `ELSDEF004` duplicate key, `ELSDEF005` secret with a default,
 `ELSDEF006` pinnable without the global scope, `ELSDEF007` invalid default, `ELSDEF008` blank or malformed
-`FallbackConfigurationKey`, or one on a setting without the global scope.
+`FallbackConfigurationKey`, or one on a setting without the global scope, `ELSDEF009` a constant default that breaks a
+limit of the setting.
+
+### Limits
+
+The property may carry the standard validation attributes. They are the limits of the value:
+
+```csharp
+[Setting("mail:retries", Default = 5, Description = "How often a mail is tried again.")]
+[Range(0, 20)]
+public static partial SettingDefinition<int> Retries { get; }
+
+[Setting("mail:smtp")]
+public static partial SettingDefinition<SmtpSettings?> Smtp { get; }
+
+public sealed record SmtpSettings {
+    [Required, StringLength(200)] public required string Host { get; init; }
+    [Range(1, 65535)] public int Port { get; init; } = 25;
+}
+```
+
+Every write through `ISettingsManager` checks them before it stores anything, whoever makes it: `SetAsync`,
+`SetJsonAsync` and `ApplyAsync` refuse a value that breaks one with a validation error, `settings.invalid_value`
+(`SettingErrorCodes.InvalidValue`), whose `ValidationErrorData.FieldErrors` has a message per rule under the setting's
+key, or under the key and the member (`mail:smtp.port`, `mail:mirrors[1].port` for a list). `CheckAsync` answers the same
+refusal without writing.
+
+A value that is stored or deployed already is read as it is, whatever the limits say: tightening a range stops no host
+from starting. `DescribeAsync` marks such a value with `IsOutOfLimits`.
+
+The limits of a record's members are checked by the host's `IRequestValidator`
+([Validation](/docs/concepts/validation)), so the container of such a setting lies in the namespace of a module
+(`ELVAL004`) and the application references `Elarion.Validation` (`ELVAL002`). A host that has the setting without the
+check refuses to start.
 
 Register the definitions on the host. The generator emits `ElarionSettingDefinitions.All` in every assembly that
 references Elarion, aggregating this assembly and the public containers of referenced module
@@ -144,11 +178,19 @@ value type or a `DescribeAsync` call. Two shorthands read `Source`:
   stored value exists underneath the pin, because that value is ignored. `SetAsync` returns `Result<SettingWrite>` (the new version);
 `ResetAsync` removes the stored value so the setting reverts to its default. Failures are `AppError`s with a stable
 code ([ADR-0080](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0080-errors-are-a-declared-contract-with-a-stable-code.md))
-and a `SettingWriteFailure(Key)` payload: `settings.pinned` (`SettingErrorCodes.Pinned`, a `BusinessRule` — the
+and, but for a value that is refused by its [limits](#limits), a `SettingWriteFailure(Key)` payload: `settings.pinned` (`SettingErrorCodes.Pinned`, a `BusinessRule` — the
 stored value would be ignored) and `settings.concurrency_conflict` (`SettingErrorCodes.ConcurrencyConflict`, a
 `Conflict`). A handler that returns them declares them, so the schema and the generated client type them:
 `[ProducesError(SettingErrorCodes.Pinned, ErrorKind.BusinessRule, typeof(SettingWriteFailure))]`. Concurrency is opt-in: an unconditional write is
-last-write-wins; pass `expectedVersion` for optimistic concurrency.
+last-write-wins; pass `expectedVersion` for optimistic concurrency, 0 for "nothing is stored yet".
+
+`SetJsonAsync(definition, json)` writes a value given as JSON, for a caller that knows a setting only by its key, such as
+a settings page of your own: the text is read as the definition's type, and a member that is missing or wrong is named
+in the refusal as for a request. Look the definition up with `ISettingDefinitionCatalog.TryGet`.
+
+Inside an [audited](/docs/concepts/auditing) operation each write adds a change to the operation's record: the setting's
+key, the value that was in force before, and the one after. The record of a secret says that it was set, replaced or
+removed, and holds no value.
 
 ### Saving a form of settings
 
@@ -162,7 +204,8 @@ var applied = await settings.ApplyAsync(new SettingChanges()
 if (!applied.IsSuccess) return applied.Error;
 ```
 
-Every change is checked before any is written. A setting that deployment configuration pins to the value the form
+Every change is checked before any is written, its [limits](#limits) included, and one failure names every value that
+breaks one. A setting that deployment configuration pins to the value the form
 sends is skipped: the form may show it read-only and send it back. A form that would change or reset a pinned
 setting is refused as a whole, writing nothing, with one `settings.pinned` failure (a `BusinessRule`) whose message
 names each such key and the environment variable that pins it (`app:title`, `app__title`) and whose payload,
@@ -339,11 +382,18 @@ process, and the manager already is the per-request read.
 IReadOnlyList<SettingDescription> all = await settings.DescribeAsync(cancellationToken: ct);
 ```
 
-Each entry has `Key`, `ValueType`, `Scope`, `AllowedScopes`, `IsSecret`, `IsPinnable`, `IsPinned`, `HasValue`,
+Each entry has `Key`, `Module` (the module that declares it), `ValueType`, `Field`, `Scope`, `AllowedScopes`, `IsSecret`, `IsPinnable`, `IsPinned`, `HasValue`,
 `Source` (`Default`, `ConfigurationFallback`, `Store` or `Configuration`), `ValueJson` (never for secrets), `Version` (usable as
-`expectedVersion`), `IsUnreadable` / `UnreadableReason` (a stored entry that cannot be decrypted or is not a valid
-value of its type) and `Description`. Elarion ships
+`expectedVersion`), `ChangedAt` (when the stored value was written), `ConfigurationKey` / `EnvironmentVariable` (where a
+deployment's value comes from), `IsOperatorEditable`, `IsOutOfLimits`, `IsUnreadable` / `UnreadableReason` (a stored or
+deployed value that cannot be decrypted or is not a valid value of its type) and `Description`. Elarion ships
 no handlers for it; map it to whatever your host exposes.
+
+`Field` (`Elarion.Fields.ValueField`) says what a form asks for: the `Kind` of the value (`Text`, `Integer`, `Decimal`,
+`Boolean`, `Choice`, `Date`, `Time`, `DateTime`, `Duration`, `Record` or `Json`), whether a value is required, the limits
+of the declaration, the choices of an enum or an `[AllowedValues]`, and the members of a record one level deep, each with
+its JSON name and its `[Description]`. It is made from the type's JSON metadata, so it works in an application published
+with native AOT. `ValueFields.Describe(type, serialization, limits)` makes one for a value of your own.
 
 ## Watching for changes
 

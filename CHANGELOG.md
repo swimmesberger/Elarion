@@ -9,6 +9,14 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A setting states its limits, and describes itself for a form** (`Elarion.Abstractions`, `Elarion`, `Elarion.Settings`, spec 0163).
+  `[Range(0, 20)]` and the other validation attributes on a `[Setting]` property, and on the members of a record value, are checked by every
+  write (see Changed). `SettingDescription` has a `Field` (`Elarion.Fields.ValueField`: the kind of the value, its limits, its choices and
+  a record's members), `Module`, `ChangedAt`, `ConfigurationKey`, `EnvironmentVariable` and `IsOutOfLimits`. New are
+  `ISettingsManager.SetJsonAsync`, for a caller that knows a setting by its key, `CheckAsync`, and `[Setting(OperatorEditable = false)]`
+  for a setting that only its module's own operation changes. A write inside an audited operation adds its change to the operation's
+  record; a secret's says that it was set, replaced or removed, and holds no value. See
+  [Limits](https://elarion.wimmesberger.dev/docs/concepts/settings#limits).
 - **The audit trail can be read** (`Elarion.Auditing.PostgreSql`, `Elarion.Abstractions`, spec 0164, ADR-0318). The new
   [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules) `AuditTrail` has the operations
   `auditTrail.list`, `get` and `status`, which find the entries of a record, a person, a time or a trace, show the changed values and say
@@ -2045,6 +2053,15 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **The validation attributes of a setting are enforced** (`Elarion.Settings`, `Elarion.Generators`, spec 0163) **[BREAKING]**. An
+  attribute such as `[Range]` on a `[Setting]` property, or on a member of the record that is its value, had no effect. Every write
+  through `ISettingsManager` is now refused a value that breaks one (`settings.invalid_value`). A value that is stored or deployed is read
+  as before. **What to do:** return the refusal of a write as you return `settings.pinned`, and declare the code with
+  `[ProducesError(SettingErrorCodes.InvalidValue, ErrorKind.Validation)]`. A constant default that breaks its own limit is the new
+  build error `ELSDEF009`. A setting whose record has attributes on its members lies in the namespace of a module (`ELVAL004`), and
+  the application references `Elarion.Validation` (`ELVAL002`). An `ISettingsManager` of your own implements `SetJsonAsync` and
+  `CheckAsync`. The version 0 given to `ResetAsync` expects that nothing is stored; it was a conflict in every case. See
+  [Limits](https://elarion.wimmesberger.dev/docs/concepts/settings#limits).
 - **A search provider gets a context** (`@swimmesberger/elarion-ui-headless`, spec 0164, ADR-0317) **[BREAKING]**. `SearchProvider.search` takes
   `(text, { signal, transport, can })` instead of `(text, signal)`, and a hit may name its module and params, so its path is relative to where
   the application mounted the module. Write `search: (text, { signal }) => …` where you used the signal. The navigation items of the Jobs,

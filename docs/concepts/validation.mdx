@@ -272,7 +272,8 @@ var errors = await validator.ValidateAsync(typeof(ProductRow), row, cancellation
 
 A package that defines its own kind of validated type marks its attribute class instead: a type that carries an
 attribute whose class is marked `[ValidationRoot]` is a root too. `[SpreadsheetRecord]` is marked this way, so every
-spreadsheet record with validation attributes gets its module's metadata without a marker of its own.
+spreadsheet record with validation attributes gets its module's metadata without a marker of its own. The record that is
+the value of a [setting](/docs/concepts/settings#limits) needs none either.
 
 `ValidateAsync` answers "valid" for a type it holds no metadata for, and metadata exists only while the module is
 enabled, so code that validates outside the pipeline asks `IRequestValidator.HasMetadata(type)` first and fails when

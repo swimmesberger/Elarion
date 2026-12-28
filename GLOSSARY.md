@@ -562,6 +562,11 @@ A type the validator checks as a whole: a handler request, or a type marked `[Va
 outside a handler request. Its module's generated metadata covers it and everything reachable from it.
 _Avoid_: validated type, validation target
 
+**Value field**:
+What a form asks for to get a value whose type it does not know, such as a setting: the kind of the value, the limits its
+declaration states, its choices, and the members of a record (`ValueField`).
+_Avoid_: form schema, input descriptor, setting metadata
+
 **Omitted member**:
 A request member the caller did not send at all, as opposed to one sent as `null`. A nullable member that is omitted
 binds `null` unless the request requires its presence (`[PresenceRequired]`).

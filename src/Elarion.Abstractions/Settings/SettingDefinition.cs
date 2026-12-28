@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Elarion.Abstractions.Serialization;
 
 namespace Elarion.Abstractions.Settings;
@@ -18,6 +19,21 @@ public sealed class SettingDefinitionOptions {
 
     /// <summary>The deployment-configuration key consulted below the stored value, if any.</summary>
     public string? FallbackConfigurationKey { get; init; }
+
+    /// <summary>Whether the operations of the module <c>Settings</c> may change the setting.</summary>
+    public bool IsOperatorEditable { get; init; } = true;
+
+    /// <summary>Whether the declared type takes <c>null</c>: <c>SettingDefinition&lt;string?&gt;</c>.</summary>
+    public bool IsNullable { get; init; }
+
+    /// <summary>The validation attributes of the declaration: the limits of the value.</summary>
+    public IReadOnlyList<ValidationAttribute>? Limits { get; init; }
+
+    /// <summary>
+    /// The record whose members have limits of their own: the value's type, or the type of its items for a list;
+    /// <see langword="null"/> when no member has one.
+    /// </summary>
+    public Type? LimitedRecord { get; init; }
 }
 
 /// <summary>
@@ -42,6 +58,10 @@ public abstract class SettingDefinition {
         FallbackConfigurationKey = string.IsNullOrWhiteSpace(options.FallbackConfigurationKey)
             ? null
             : options.FallbackConfigurationKey;
+        IsOperatorEditable = options.IsOperatorEditable;
+        IsNullable = options.IsNullable || Nullable.GetUnderlyingType(valueType) is not null;
+        Limits = options.Limits is { Count: > 0 } limits ? [.. limits] : [];
+        LimitedRecord = options.LimitedRecord;
     }
 
     /// <summary>The hierarchical key.</summary>
@@ -68,6 +88,27 @@ public abstract class SettingDefinition {
     /// </summary>
     public string? FallbackConfigurationKey { get; }
 
+    /// <summary>
+    /// Whether the operations of the module <c>Settings</c> may change the setting. See
+    /// <see cref="SettingAttribute.OperatorEditable"/>.
+    /// </summary>
+    public bool IsOperatorEditable { get; }
+
+    /// <summary>Whether the declared type takes <c>null</c>.</summary>
+    public bool IsNullable { get; }
+
+    /// <summary>
+    /// The limits of the value, as the validation attributes of the declaration; empty without one. Every write checks them,
+    /// and a value that is stored or deployed already is read whatever they say.
+    /// </summary>
+    public IReadOnlyList<ValidationAttribute> Limits { get; }
+
+    /// <summary>
+    /// The record whose members have limits of their own (<see cref="ValueType"/>, or the type of its items for a list), or
+    /// <see langword="null"/>. An <c>IRequestValidator</c> checks them.
+    /// </summary>
+    public Type? LimitedRecord { get; }
+
     /// <summary>Whether deployment configuration can change the effective value (a pin or a fallback).</summary>
     public bool ReadsDeploymentConfiguration => IsPinnable || FallbackConfigurationKey is not null;
 
@@ -92,6 +133,13 @@ public abstract class SettingDefinition {
     /// serializer options. <paramref name="reason"/> describes the problem (never the value) when it is not.
     /// </summary>
     public abstract bool TryValidateJson(string json, IElarionJsonSerialization serialization, out string? reason);
+
+    /// <summary>
+    /// Reads <paramref name="json"/> as <see cref="ValueType"/>. <paramref name="reason"/> describes the problem (never the
+    /// value) when the text is not a valid value of the type.
+    /// </summary>
+    public abstract bool TryReadJson(
+        string json, IElarionJsonSerialization serialization, out object? value, out string? reason);
 
     /// <summary>
     /// Reads <paramref name="json"/> as <see cref="ValueType"/> and writes it back through the canonical serializer
@@ -161,14 +209,21 @@ public sealed class SettingDefinition<T> : SettingDefinition {
 
     /// <inheritdoc />
     public override bool TryValidateJson(string json, IElarionJsonSerialization serialization, out string? reason) {
+        return TryReadJson(json, serialization, out _, out reason);
+    }
+
+    /// <inheritdoc />
+    public override bool TryReadJson(
+        string json, IElarionJsonSerialization serialization, out object? value, out string? reason) {
         ArgumentNullException.ThrowIfNull(json);
         ArgumentNullException.ThrowIfNull(serialization);
         try {
-            _ = System.Text.Json.JsonSerializer.Deserialize(json, serialization.GetTypeInfo<T>());
+            value = System.Text.Json.JsonSerializer.Deserialize(json, serialization.GetTypeInfo<T>());
             reason = null;
             return true;
         }
         catch (System.Text.Json.JsonException ex) {
+            value = null;
             reason = $"not a valid {typeof(T).Name}: {ex.GetType().Name} at {ex.Path ?? "$"}";
             return false;
         }

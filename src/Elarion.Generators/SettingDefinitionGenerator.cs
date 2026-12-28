@@ -23,6 +23,7 @@ public sealed class SettingDefinitionGenerator : IIncrementalGenerator {
     private const string OptionsFqn = "global::Elarion.Abstractions.Settings.SettingDefinitionOptions";
     private const string ListFqn = "global::System.Collections.Generic.IReadOnlyList<" + DefinitionFqn + ">";
     private const string ModuleDefinitionsFqn = "global::Elarion.Abstractions.Settings.ModuleSettingDefinitions";
+    private const string ValidationAttributeFqn = "global::System.ComponentModel.DataAnnotations.ValidationAttribute";
     private const string AddSingletonFqn =
         "global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton";
 
@@ -116,6 +117,11 @@ public sealed class SettingDefinitionGenerator : IIncrementalGenerator {
             if (setting.Description is not null) sb.Append($", Description = {Literal(setting.Description)}");
             if (setting.FallbackConfigurationKey is not null)
                 sb.Append($", FallbackConfigurationKey = {Literal(setting.FallbackConfigurationKey)}");
+            if (!setting.IsOperatorEditable) sb.Append(", IsOperatorEditable = false");
+            if (setting.IsNullable) sb.Append(", IsNullable = true");
+            if (!setting.Limits.IsEmpty)
+                sb.Append($", Limits = new {ValidationAttributeFqn}[] {{ {string.Join(", ", setting.Limits)} }}");
+            if (setting.LimitedRecordFqn is not null) sb.Append($", LimitedRecord = typeof({setting.LimitedRecordFqn})");
             sb.Append(" }");
             if (setting.DefaultExpression is not null) sb.Append($", {setting.DefaultExpression}");
             else if (setting.DefaultFactory is not null) sb.Append($", static () => {setting.DefaultFactory}()");

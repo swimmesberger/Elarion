@@ -40,8 +40,17 @@ public interface ISettingsManager {
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Checks a value against the limits the definition states, its validation attributes and those of a record's members,
+    /// without writing it. Answers the refusal a write of the value would get (<see cref="SettingErrorCodes.InvalidValue"/>,
+    /// with a message per rule under the setting's key), or <see langword="null"/>.
+    /// </summary>
+    ValueTask<AppError?> CheckAsync<T>(
+        SettingDefinition<T> definition, T value, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Writes the value to the store (protected at rest for a secret definition). Refused with a
-    /// <see cref="SettingErrorCodes.Pinned"/> failure while deployment configuration pins the definition.
+    /// <see cref="SettingErrorCodes.Pinned"/> failure while deployment configuration pins the definition, and with
+    /// <see cref="SettingErrorCodes.InvalidValue"/> when the value breaks a limit the definition states.
     /// </summary>
     ValueTask<Result<SettingWrite>> SetAsync<T>(
         SettingDefinition<T> definition,
@@ -51,8 +60,21 @@ public interface ISettingsManager {
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Writes a value given as JSON, for a caller that knows the setting only by its key, such as a settings page. The text
+    /// is read as the definition's type and refused with <see cref="SettingErrorCodes.InvalidValue"/> when it is none, when
+    /// it is <c>null</c> and the declared type takes none, and wherever <see cref="SetAsync{T}"/> refuses.
+    /// </summary>
+    ValueTask<Result<SettingWrite>> SetJsonAsync(
+        SettingDefinition definition,
+        string json,
+        SettingsScope? scope = null,
+        int? expectedVersion = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Removes the stored value so the setting reverts to its default. The success value is whether an entry was
-    /// removed. Refused like <see cref="SetAsync{T}"/> while the definition is pinned.
+    /// removed. Refused like <see cref="SetAsync{T}"/> while the definition is pinned. An <paramref name="expectedVersion"/>
+    /// of 0 expects that nothing is stored.
     /// </summary>
     ValueTask<Result<bool>> ResetAsync(
         SettingDefinition definition,
@@ -65,7 +87,8 @@ public interface ISettingsManager {
     /// <see cref="SettingChanges.Set{T}"/> of a definition pinned in the scope to the same value (under the equality
     /// of its type) is skipped; a set to another value, or a <see cref="SettingChanges.Reset{T}"/>, of a pinned
     /// definition refuses the whole change, writing nothing, with one <see cref="SettingErrorCodes.Pinned"/> failure
-    /// that names every such key and its environment variable (data: <see cref="SettingChangesFailure"/>). Otherwise
+    /// that names every such key and its environment variable (data: <see cref="SettingChangesFailure"/>). Values that break
+    /// a limit refuse the whole change too, with one <see cref="SettingErrorCodes.InvalidValue"/> failure. Otherwise
     /// the changes are written in order through <see cref="SetAsync{T}"/> and <see cref="ResetAsync"/>, unconditionally.
     /// </summary>
     ValueTask<Result<SettingChangesApplied>> ApplyAsync(

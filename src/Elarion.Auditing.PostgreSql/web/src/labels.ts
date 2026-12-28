@@ -84,6 +84,9 @@ export const labels = {
   "auditTrail.changes.Added": "Created",
   "auditTrail.changes.Modified": "Changed",
   "auditTrail.changes.Deleted": "Deleted",
+  "auditTrail.changes.withoutValue.Added": "Set; the value is not recorded",
+  "auditTrail.changes.withoutValue.Modified": "Replaced; the value is not recorded",
+  "auditTrail.changes.withoutValue.Deleted": "Removed",
   "auditTrail.details": "Details",
 
   "auditTrail.seal": "Seal",

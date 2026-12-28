@@ -34,6 +34,10 @@ namespace Elarion.Generators;
 /// <c>ELVAL004</c>.
 /// </para>
 /// <para>
+/// So is a record that is the value of a <c>[Setting]</c>, whose limits every write of the setting checks: of the module
+/// that declares the setting.
+/// </para>
+/// <para>
 /// Generation is conditional on the compilation referencing <c>Elarion.Validation</c>. When validatable request
 /// types exist without that reference, the attributes would be documented in the exported schemas but silently
 /// unenforced — reported as <c>ELVAL002</c> so it is a visible choice; likewise for a validatable
@@ -94,8 +98,8 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
     private static readonly DiagnosticDescriptor RootOutsideModulesDescriptor = new(
         "ELVAL004",
         "Validation root is not in any module",
-        "Validation root '{0}' carries validation attributes but lies outside the namespace of every module, so no "
-        + "module registers validation metadata for it; move it into the namespace of the module that validates it",
+        "'{0}' carries validation attributes, but {1} lies outside the namespace of every module, so no "
+        + "module registers validation metadata for it; move {1} into the namespace of the module that validates it",
         "Elarion.Abstractions.Validation",
         DiagnosticSeverity.Error,
         true);
@@ -127,6 +131,7 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
     private static class TrackingNames {
         public const string Candidates = "ValidationCandidates";
         public const string Roots = "ValidationRoots";
+        public const string SettingContainers = "ValidationSettingContainers";
         public const string Resolvers = "ValidationResolvers";
         public const string Combined = "ValidationCombined";
     }
@@ -178,6 +183,23 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
                 .ToEquatableArray())
             .WithTrackingName(TrackingNames.Roots);
 
+        // And the records that are the value of a setting, by the container that declares it.
+        var settingContainers = context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                SettingDefinitionDiscovery.DefinitionsAttributeMetadataName,
+                static (node, _) => node is ClassDeclarationSyntax,
+                static (ctx, _) => ctx.TargetSymbol is INamedTypeSymbol type
+                    ? ModuleScanner.BuildMetadataName(type)
+                    : null)
+            .Where(static name => name is not null)
+            .Collect()
+            .Select(static (names, _) => names
+                .Select(static name => name!)
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(static name => name, StringComparer.Ordinal)
+                .ToEquatableArray())
+            .WithTrackingName(TrackingNames.SettingContainers);
+
         var modules = ModuleProviders.CollectModules(context);
         var trigger = ModuleProviders.GenerationEnabled(context);
 
@@ -188,10 +210,13 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
         // so emission stays cached when no model changed.
         var model = handlerCandidates
             .Combine(validationRoots)
+            .Combine(settingContainers)
             .Combine(modules)
             .Combine(context.CompilationProvider)
-            .Select(static (source, ct) => BuildModel(
-                source.Left.Left.Left, source.Left.Left.Right, source.Left.Right, source.Right, ct))
+            .Select(static (source, ct) => {
+                var ((((handlers, roots), settings), modules), compilation) = source;
+                return BuildModel(handlers, roots, settings, modules, compilation, ct);
+            })
             .WithTrackingName(TrackingNames.Resolvers);
 
         var combined = model.Combine(trigger).WithTrackingName(TrackingNames.Combined);
@@ -212,10 +237,11 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
     private static ValidationModel BuildModel(
         EquatableArray<string> candidates,
         EquatableArray<string> validationRoots,
+        EquatableArray<string> settingContainers,
         EquatableArray<ModuleScanner.Module> modules,
         Compilation compilation,
         CancellationToken ct) {
-        if (candidates.IsEmpty && validationRoots.IsEmpty)
+        if (candidates.IsEmpty && validationRoots.IsEmpty && settingContainers.IsEmpty)
             return ValidationModel.Empty;
 
         var hasElarionValidation =
@@ -291,7 +317,7 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
             var module = ModuleScanner.FindBest(rootSymbol.ContainingNamespace?.ToDisplayString() ?? "", modules);
             if (module is null)
                 diagnostics.Add(DiagnosticInfo.Create(
-                    RootOutsideModulesDescriptor, LocationInfo.From(rootSymbol), rootFqn));
+                    RootOutsideModulesDescriptor, LocationInfo.From(rootSymbol), rootFqn, "the type"));
 
             if (!hasElarionValidation)
                 diagnostics.Add(DiagnosticInfo.Create(
@@ -301,6 +327,32 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
                 continue;
 
             AddRoot(moduleRoots, module, rootSymbol);
+        }
+
+        // The records of settings last, for the same reason.
+        foreach (var metadataName in settingContainers) {
+            ct.ThrowIfCancellationRequested();
+            if (compilation.Assembly.GetTypeByMetadataName(metadataName) is not { } container)
+                continue;
+
+            var module = ModuleScanner.FindBest(container.ContainingNamespace?.ToDisplayString() ?? "", modules);
+            foreach (var valueType in SettingDefinitionDiscovery.ValueTypes(container)) {
+                if (SettingDefinitionDiscovery.FindLimitedRecord(valueType, walkContext) is not { } record)
+                    continue;
+
+                var recordFqn = record.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                if (module is null)
+                    diagnostics.Add(DiagnosticInfo.Create(
+                        RootOutsideModulesDescriptor, LocationInfo.From(container), recordFqn,
+                        $"the setting container '{container.Name}'"));
+
+                if (!hasElarionValidation)
+                    diagnostics.Add(DiagnosticInfo.Create(
+                        RootValidationNotEnforcedDescriptor, LocationInfo.From(container), recordFqn));
+
+                if (module is not null && hasElarionValidation)
+                    AddRoot(moduleRoots, module, record);
+            }
         }
 
         if (moduleRoots.Count == 0)

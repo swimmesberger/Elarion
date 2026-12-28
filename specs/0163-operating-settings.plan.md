@@ -1,7 +1,7 @@
 ---
 type: Plan
 title: "Plan 0163: operating settings"
-description: "How spec 0163 is built: a described field generated beside each setting definition, limits checked in SettingsManager, a write by key and JSON, the audit change added by the manager, an opt-in module in Elarion.Settings with three operations, and its UI package; with the choices made, the test seams, the slices and every file outside this plan that changes."
+description: "How spec 0163 is built: a field described from each setting's type and declaration, limits checked in SettingsManager, a write by key and JSON, the audit change added by the manager, an opt-in module in Elarion.Settings with three operations, and its UI package; with the choices made, the test seams, the slices and every file outside this plan that changes."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-28T19:00:00Z }
 status: stable
 ---
@@ -24,16 +24,22 @@ Needs the opt-in module of [plan 0165](0165-operating-workflows.plan.md), slice 
    validation attribute, which has no effect today.
 3. **A limit is no reason to refuse a stored or a deployed value on reading.** A host that does not start or a handler
    that throws because somebody tightened a range is worse than a value out of range. The list marks it.
-4. **The field is generated, not computed at run time.** The JSON schema export reflects and runs at build time only
-   (`OperationSchemaExporter`), so it cannot serve an application published with native AOT. *Instead:* put the settings
-   into `rpc-schema.json` and let the page read it. The page would then know the settings of the build and not those of
-   the modules that are on, and every application's schema would hold its settings.
+4. **The field is made at run time from the type's JSON metadata.** The metadata System.Text.Json generates has the names,
+   the required members, the nullability, and through its attribute providers the validation attributes and descriptions,
+   also in an application published with native AOT (tried before this was chosen). *Instead:* a field generated beside
+   the definition, as this plan first had it. The generator would have to guess what only the JSON options know, such as
+   the naming policy, a converter of the application or how an enum is written, and a second user of the field, the value
+   of a workflow's signal, would need the same code in a second generator. *Or:* put the settings into `rpc-schema.json`
+   and let the page read it. The page would then know the settings of the build and not those of the modules that are on,
+   and every application's schema would hold its settings.
 5. **`OperatorEditable = false` and no permission per setting.** An application that guards a setting with an operation
    of its own must not have that guard passed by the general one. One flag says it. A permission name on the setting
    would be a second way to authorize, beside the operation's.
 6. **The manager adds the change to the audit scope.** Then `settings.set` and an application's own operation record the
    same thing (FR-026), and the rule for secrets is in one place. `IAuditScope` is in Abstractions; the manager gets it
-   optionally and does nothing while the scope is not active.
+   optionally and does nothing while the scope is not active. A secret's change has no values, and its kind says what
+   happened: `Added` for set, `Modified` for replaced, `Deleted` for removed. A detail named `secret` would hold one
+   setting of an operation that changes several.
 7. **In a tenant of a shared store reading is refused too.** The jobs module lets a tenant look at queues; a queue's
    length is harmless, and an application's settings are not the tenant's to see.
 8. **Global scope only.** The list has no scope argument. Adding one later is a member more on the requests.
@@ -45,31 +51,36 @@ Needs the opt-in module of [plan 0165](0165-operating-workflows.plan.md), slice 
 ### `Elarion.Abstractions`
 
 - `SettingAttribute.OperatorEditable` (default true), carried to `SettingDefinition.IsOperatorEditable`.
-- `SettingDefinition.Field` of the new type `ValueField`: kind, required, minimum, maximum, minimum and maximum length,
-  pattern, choices, and members for a record value (name, JSON name, description, field). Data only, and not named after
-  settings, because the value of a workflow's signal is described by the same type (plan 0165).
 - `SettingDefinition.Limits`: the validation attributes of the declaration, as instances the generator constructs with
-  `AttributeArgumentRendering`, which the validation generator uses already.
+  `AttributeArgumentRendering`, which the validation generator uses already. `LimitedRecord`: the record whose members
+  have limits, the value's type or that of a list's items. `IsNullable`: whether the declared type takes `null`.
 - `[Setting]` properties may carry `ValidationAttribute`s. A `[Setting]` whose constant default breaks its own limits is a
-  build error, in the diagnostics range of the settings generator.
+  build error, `ELSDEF009`.
+
+### `Elarion`
+
+- `ValueField` in `Elarion.Fields`: kind, required, minimum, maximum, minimum and maximum length, decimal places, pattern,
+  choices, and members for a record value. Data only, and not named after settings, because the value of a workflow's
+  signal is described by the same type (plan 0165). `ValueFields.Describe` makes it: choices are the members of an enum as
+  the JSON options write them, or the values of `[AllowedValues]`.
 
 ### `Elarion.Generators`
 
-- `SettingDefinitionGenerator` reads the attributes of the property and, for a record value, of its members, and emits
-  `Field` and `Limits`. The record type becomes a root of `ValidationResolverGenerator`, as a `[ValidationRoot]` type is.
-- Choices: the names of an enum as the JSON options write them, and `[AllowedValues]`.
+- `SettingDefinitionGenerator` reads the attributes of the property and emits `Limits`, `LimitedRecord` and the rest. The
+  record type becomes a root of `ValidationResolverGenerator` for the module of the container, as a `[ValidationRoot]`
+  type is one of its own.
 
 ### `Elarion.Settings`
 
-- `ISettingsManager.SetJsonAsync(SettingDefinition, string json, scope, expectedVersion, ct)`: canonicalizes with
-  `TryCanonicalizeJson`, checks, writes. The typed `SetAsync<T>` and `ApplyAsync` go through the same check. A record's
+- `ISettingsManager.SetJsonAsync(SettingDefinition, string json, scope, expectedVersion, ct)`: reads the text as the type,
+  names a missing or wrong member as a request's refusal does (`RequestBodyRefusal`), checks, writes. The typed `SetAsync<T>` and `ApplyAsync` go through the same check. A record's
   members are checked by `IRequestValidator`; a host that declares such a setting without a validator is refused at start,
   with the sentence a handler's gets.
 - `ResetAsync` checks nothing beyond today.
-- `SettingDescription` gets `Module`, `Field`, `ChangedAt`, `EnvironmentVariable`, `ConfigurationKey`, `OutOfLimits` and
+- `SettingDescription` gets `Module`, `Field`, `ChangedAt`, `EnvironmentVariable`, `ConfigurationKey`, `IsOutOfLimits` and
   `IsOperatorEditable`. `ModuleSettingDefinitions` has the module's name.
-- The audit change: field = key, from and to = the canonical JSON; for a secret, from and to are `null` and the detail
-  `secret` is `set`, `replaced` or `removed`.
+- The audit change: field = key, from and to = the canonical JSON; for a secret, from and to are `null` and the change's
+  kind says that it was set, replaced or removed, which the audit page shows in words.
 - `Operations/SettingsModule.cs` (`[AppModule("Settings", OptIn = true)]`), `ListSettings`, `SetSetting`, `ResetSetting`,
   `SettingsOperationErrors`. `[Auditable(RequiresTrail = false)]` on the two that change, with
   `IAuditScope.SetResource("settings", key)`.
@@ -90,7 +101,7 @@ application's settings use the label keys `settings.<key>.label` and `.descripti
 ## Test seams
 
 - `SettingsManager` against the in-memory store: limits for every writer, secrets, the audit change.
-- The generator: snapshot of a container with every kind of field, and the build error for a default.
+- The generator: the declaration's attributes on the definition, the record as a validation root, and the build error for a default.
 - The operations over the generated pipeline with an authorization seed, on PostgreSQL for the version, the store per
   tenant and FR-023 with two hosts on one database.
 - `tests/Elarion.AotHost` names the module and its smoke script lists and sets a setting (FR-015).

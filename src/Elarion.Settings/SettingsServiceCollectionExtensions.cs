@@ -54,6 +54,10 @@ public static class SettingsServiceCollectionExtensions {
         // The pin check needs only the catalog and IConfiguration, so it is singleton-safe.
         services.TryAddSingleton<ISettingPins, SettingPins>();
 
+        // What a form asks for, made once per declaration.
+        services.TryAddSingleton<SettingFields>();
+        services.TryAddScoped<SettingLimits>();
+
         // Scoped: the store may be scoped (EF Core), and the manager resolves the current request's ICurrentUser.
         services.TryAddScoped<ISettingResolver, SettingResolver>();
         services.TryAddScoped<ISettingsManager, SettingsManager>();

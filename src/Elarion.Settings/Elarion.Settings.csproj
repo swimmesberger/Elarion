@@ -6,11 +6,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
-  </ItemGroup>
-
-  <ItemGroup>
-    <InternalsVisibleTo Include="Elarion.Settings.Configuration"/>
-    <InternalsVisibleTo Include="Elarion.Tests"/>
+    <!-- The description of a value for a form, and what the module Settings needs of a host (spec 0163). -->
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
   </ItemGroup>
 
   <ItemGroup>

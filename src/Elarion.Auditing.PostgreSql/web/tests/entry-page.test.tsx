@@ -34,6 +34,17 @@ describe("an entry", () => {
     expect(server.of(GET)).toHaveLength(1)
   })
 
+  it("says what happened to a value that is not recorded, such as a secret", async () => {
+    show(entry({}, {
+      changes: (["Added", "Modified", "Deleted"] as const)
+        .map((kind) => ({entity: "Setting", entityId: null, property: "mail:apiKey", oldValue: null, newValue: null, kind})),
+    }))
+
+    const rows = within(await screen.findByRole("table", {name: "Changes"})).getAllByRole("row").slice(1)
+    expect(rows.map((row) => within(row).getAllByRole("cell").at(-1)!.textContent))
+      .toEqual(["Set; the value is not recorded", "Replaced; the value is not recorded", "Removed"])
+  })
+
   it("says that no recorded change does not mean that nothing changed", async () => {
     show(entry({changeCount: 0}))
     expect(await screen.findByText(/^No changed values were recorded/)).toBeTruthy()

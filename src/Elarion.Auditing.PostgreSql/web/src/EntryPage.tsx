@@ -128,7 +128,12 @@ function Changes({changes}: { readonly changes: readonly TrailChange[] }) {
                 </TableCell>
                 <TableCell>{change.property === "" ? labels.t(`auditTrail.changes.${change.kind}`) : fieldName(labels, change)}</TableCell>
                 <TableCell className="max-w-sm whitespace-normal">{value(change.oldValue)}</TableCell>
-                <TableCell className="max-w-sm whitespace-normal">{value(change.newValue)}</TableCell>
+                <TableCell className="max-w-sm whitespace-normal">
+                  {change.property !== "" && !has(change.oldValue) && !has(change.newValue)
+                    // A change that keeps its values to itself, such as a secret's, still says what happened.
+                    ? <span className="text-muted-foreground">{labels.t(`auditTrail.changes.withoutValue.${change.kind}`)}</span>
+                    : value(change.newValue)}
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>

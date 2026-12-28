@@ -107,7 +107,7 @@ internal sealed class SettingResolver : ISettingResolver {
                 return Unreadable(definition, scope, stored, reason);
 
             return new ResolvedSetting(definition, scope, SettingSource.Store, false, json, stored.Version,
-                requiresReprotection);
+                requiresReprotection, ChangedAt: stored.UpdatedOnUtc);
         }
         catch (SettingProtectionException ex) when (bulk) {
             return Unreadable(definition, scope, stored, ex.Message);
@@ -117,7 +117,7 @@ internal sealed class SettingResolver : ISettingResolver {
     private static ResolvedSetting Unreadable(
         SettingDefinition definition, SettingsScope scope, SettingEntry stored, string? reason) {
         return new ResolvedSetting(definition, scope, SettingSource.Store, false, null, stored.Version,
-            IsUnreadable: true, UnreadableReason: reason);
+            IsUnreadable: true, UnreadableReason: reason, ChangedAt: stored.UpdatedOnUtc);
     }
 
     private static void EnsureScope(SettingDefinition definition, SettingsScope scope) {

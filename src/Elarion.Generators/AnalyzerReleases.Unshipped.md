@@ -192,6 +192,7 @@
  ELSDEF006  | Elarion.Abstractions.Settings      | Error    | Pinnable setting must allow the global scope
  ELSDEF007  | Elarion.Abstractions.Settings      | Error    | Invalid setting default
  ELSDEF008  | Elarion.Abstractions.Settings      | Error    | Invalid fallback configuration key
+ ELSDEF009  | Elarion.Abstractions.Settings      | Error    | Setting default breaks a limit of the setting
  ELRPC014   | Elarion.Operations                 | Warning  | A written resource is read by no query
  ELRPC015   | Elarion.Operations                 | Warning  | [Reads] or [Writes] does not match the request kind
  ELRPC016   | Elarion.Operations                 | Error    | Handler request or response type is in no JSON context

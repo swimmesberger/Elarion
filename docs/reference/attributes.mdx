@@ -1620,7 +1620,7 @@ See [Feature flags](/docs/concepts/feature-flags).
 ### `[SettingDefinitions]` and `[Setting]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** `[SettingDefinitions]` on a top-level `static partial` class; `[Setting("key")]` on a `static partial` get-only property of type `SettingDefinition<T>` inside it
-- **Triggers:** the settings-definition generator implements each property as a `SettingDefinition<T>` built from the attribute and adds a per-class `All` list; the container is published in the Elarion manifest. Diagnostics `ELSDEF001`–`ELSDEF008` (invalid container or member, invalid key, duplicate key, secret with a default, pinnable without the global scope, invalid default, invalid fallback configuration key).
+- **Triggers:** the settings-definition generator implements each property as a `SettingDefinition<T>` built from the attribute and adds a per-class `All` list; the container is published in the Elarion manifest. The validation attributes of the property, and of the members of a record value, are the limits every write checks. Diagnostics `ELSDEF001`–`ELSDEF009` (invalid container or member, invalid key, duplicate key, secret with a default, pinnable without the global scope, invalid default, invalid fallback configuration key, default that breaks a limit).
 
 | `[Setting]` parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -1630,6 +1630,7 @@ See [Feature flags](/docs/concepts/feature-flags).
 | `Pinnable` | `bool` (init) | `false` | Deployment configuration may pin the value. Requires the global scope. |
 | `FallbackConfigurationKey` | `string?` (init) | `null` | A deployment-configuration key read below the stored value: stored, else configured there, else the default. Never refuses a write. Requires the global scope. |
 | `Description` | `string?` (init) | `null` | Text for admin tooling. |
+| `OperatorEditable` | `bool` (init) | `true` | `false` for a setting that only its module's own operation changes: the settings page shows it and does not offer it. |
 | `Default` | `object?` (init) | none | A constant default for scalar settings. |
 | `DefaultFactory` | `string?` (init) | none | `nameof` a static parameterless method returning the value type (lazy, once). Exclusive with `Default`. |
 
