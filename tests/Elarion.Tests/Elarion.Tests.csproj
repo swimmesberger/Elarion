@@ -13,6 +13,8 @@
     </PackageReference>
     <PackageReference Include="EFCore.NamingConventions"/>
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL"/>
+    <!-- Accounts that stay on EF Core use Microsoft's stores (spec 0152, FR-013). -->
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore"/>
     <PackageReference Include="Microsoft.AspNetCore.DataProtection.EntityFrameworkCore"/>
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite"/>
     <PackageReference Include="Testcontainers.Azurite"/>
@@ -45,6 +47,7 @@
     <None Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest"/>
     <!-- Workbooks saved by other applications, which the spreadsheet reader tests read from the output directory. -->
     <None Include="Spreadsheets/Fixtures/**" CopyToOutputDirectory="PreserveNewest"/>
+    <None Include="Identity/*.sql" CopyToOutputDirectory="PreserveNewest"/>
     <None Include="../device-protocol/vectors.json" Link="device-protocol/vectors.json" CopyToOutputDirectory="PreserveNewest"/>
     <None Include="../device-protocol/releases.json" Link="device-protocol/releases.json" CopyToOutputDirectory="PreserveNewest"/>
     <!-- The timeout-tag cases the generated TypeScript client is tested with; ClientTagAnalyzerTests reads the same. -->
@@ -177,10 +180,7 @@
     <ProjectReference Include="../../src/Elarion.Testing.PostgreSql/Elarion.Testing.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Typst/Elarion.Typst.csproj"/>
     <ProjectReference Include="../../src/Elarion.Validation/Elarion.Validation.csproj"/>
-    <ProjectReference Include="../../src/Elarion.AspNetCore.Identity/Elarion.AspNetCore.Identity.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.ProxyIdentity/Elarion.AspNetCore.ProxyIdentity.csproj"/>
-    <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.Identity/Elarion.EntityFrameworkCore.Identity.csproj"/>
-    <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.Identity.Generators/Elarion.EntityFrameworkCore.Identity.Generators.csproj"/>
   </ItemGroup>
   <!-- A NuGet consumer gets these targets from the package's buildTransitive folder; a project reference does not, so
        the test host imports them itself. They bundle the pinned Typst binary and copy the test package to

@@ -90,11 +90,8 @@ A host whose modules do not inject it needs none, and Elarion registers none by 
 
 ### Over ASP.NET Core Identity
 
-A host on [ASP.NET Core Identity](/docs/capabilities/identity) registers the directory over its Identity tables. On
-Elarion.Sql, register it after the [stores](/docs/capabilities/identity#on-the-sql-session):
-
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
+A host on [ASP.NET Core Identity](/docs/capabilities/identity) registers the directory over its Identity tables, after the
+[stores](/docs/capabilities/identity#on-the-sql-session):
 
 ```csharp
 services.AddElarionPostgreSqlIdentityPeopleDirectory();
@@ -103,24 +100,9 @@ services.AddElarionPostgreSqlIdentityPeopleDirectory();
 services.AddElarionPostgreSqlIdentityPeopleDirectory(new SqlStatement($"coalesce(display_name, user_name)"));
 ```
 
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-services.AddElarionIdentityPeopleDirectory<AppDbContext, ApplicationUser, ApplicationRole, Guid>();
-
-// Or name people by another column than the user name:
-services.AddElarionIdentityPeopleDirectory<AppDbContext, ApplicationUser, ApplicationRole, Guid>(
-    user => user.DisplayName ?? user.UserName);
-```
-
-</Tab>
-</DataAccessTabs>
-
 A person is a user, named by its user name or by what you pass; a group is a role, identified by the role's id and
-named by its name; a person's groups are its roles. It reads through the scope's session or context, so it sees the
-tenant's store under a [store per tenant](/docs/capabilities/tenant-stores), and on EF Core also the host's query
-filters on users and roles under [rows per tenant](/docs/capabilities/multi-tenancy). Each member runs one statement,
+named by its name; a person's groups are its roles. It reads through the scope's session, so it sees the
+tenant's store under a [store per tenant](/docs/capabilities/tenant-stores). Each member runs one statement,
 two for `GroupsOfAsync`, however many ids it is given. A directory the host registered first is kept.
 
 Accounts in the [catalog](/docs/capabilities/tenant-stores) belong to no tenant, and a directory over them would name the people

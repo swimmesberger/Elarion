@@ -21,14 +21,12 @@ public sealed class AdapterSurfaceTests {
         "Elarion.EntityFrameworkCore",
         "Elarion.EntityFrameworkCore.BulkOperations",
         "Elarion.EntityFrameworkCore.Design",
-        "Elarion.EntityFrameworkCore.Identity",
         "Elarion.EntityFrameworkCore.UnitOfWork",
         "Elarion.Migrations.EntityFrameworkCore",
     ];
 
     private static readonly string[] Generators = [
         "Elarion.EntityFrameworkCore.Generators",
-        "Elarion.EntityFrameworkCore.Identity.Generators",
     ];
 
     [Fact]

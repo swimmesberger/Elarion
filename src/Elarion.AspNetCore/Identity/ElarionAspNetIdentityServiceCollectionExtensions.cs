@@ -25,8 +25,8 @@ public static class ElarionAspNetIdentityServiceCollectionExtensions {
     /// </summary>
     /// <remarks>
     /// The stores are added to the builder it returns: <c>AddElarionPostgreSqlStores</c> of <c>Elarion.Identity.PostgreSql</c>
-    /// keeps the accounts on the SQL session. On EF Core, <c>Elarion.AspNetCore.Identity</c> has an overload that takes the
-    /// <c>DbContext</c> and adds its stores.
+    /// keeps the accounts on the SQL session. An application whose accounts stay on EF Core adds Microsoft's stores,
+    /// <c>AddEntityFrameworkStores&lt;TContext&gt;()</c>, and maps their tables itself.
     /// <para>
     /// ASP.NET Core marks <c>AddIdentity</c>, which this calls, as unsupported when trimmed, so a host published with Native AOT
     /// registers the parts instead: <c>AddIdentityCore</c> with <c>AddRoles</c>, <c>AddSignInManager</c> and

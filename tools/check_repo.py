@@ -71,8 +71,6 @@ EF_CORE = {
     "Elarion.Authorization.EntityFrameworkCore": "the adapter: row rules over entities",
     "Elarion.Migrations.EntityFrameworkCore": "the adapter: EF Core migrations as steps of the plan, the way off them",
     "Elarion.EntityFrameworkCore.BulkOperations": "the bulk verbs, which need nothing of Elarion",
-    "Elarion.EntityFrameworkCore.Identity": "Identity's model on EF Core, until its stores on the session replace it",
-    "Elarion.AspNetCore.Identity": "registers Identity's EF Core stores, until the session's replace them",
     "Elarion.Auditing.EntityFrameworkCore": "change capture, until it is removed",
     "Elarion.EntityFrameworkCore.Design": "slim Designer files, until they are removed",
 }

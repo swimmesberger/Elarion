@@ -69,26 +69,6 @@ Elarion.EntityFrameworkCore.GenerateDbSetsAttribute.Scopes { get; } : System.Col
 Elarion.EntityFrameworkCore.GenerateDbSetsAttribute.ctor(System.String[] scopes)
 Elarion.EntityFrameworkCore.GenerateElarionTenantScopingAttribute : class
 Elarion.EntityFrameworkCore.GenerateElarionTenantScopingAttribute.ctor()
-Elarion.EntityFrameworkCore.Identity.GenerateElarionIdentityAttribute<TUser, TRole, TKey> : class
-Elarion.EntityFrameworkCore.Identity.GenerateElarionIdentityAttribute<TUser, TRole, TKey>.Schema { get; set; } : System.String
-Elarion.EntityFrameworkCore.Identity.GenerateElarionIdentityAttribute<TUser, TRole, TKey>.SnakeCase { get; set; } : System.Boolean
-Elarion.EntityFrameworkCore.Identity.GenerateElarionIdentityAttribute<TUser, TRole, TKey>.TablePrefix { get; set; } : System.String
-Elarion.EntityFrameworkCore.Identity.GenerateElarionIdentityAttribute<TUser, TRole, TKey>.ctor()
-Elarion.EntityFrameworkCore.Identity.IdentityModelBuilderExtensions : static class
-Elarion.EntityFrameworkCore.Identity.IdentityModelBuilderExtensions.ApplyElarionIdentity<TUser, TRole, TKey>(Microsoft.EntityFrameworkCore.ModelBuilder modelBuilder, System.String schema, System.String tablePrefix, System.Boolean snakeCase) : Microsoft.EntityFrameworkCore.ModelBuilder
-Elarion.EntityFrameworkCore.Identity.IdentityPeopleDirectory<TDbContext, TUser, TRole, TKey> : class
-Elarion.EntityFrameworkCore.Identity.IdentityPeopleDirectory<TDbContext, TUser, TRole, TKey>.FindGroupsAsync(System.Collections.Generic.IReadOnlyCollection<System.String> ids, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyDictionary<System.String, Elarion.Abstractions.Identity.DirectoryGroup>>
-Elarion.EntityFrameworkCore.Identity.IdentityPeopleDirectory<TDbContext, TUser, TRole, TKey>.FindPeopleAsync(System.Collections.Generic.IReadOnlyCollection<System.String> ids, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyDictionary<System.String, Elarion.Abstractions.Identity.DirectoryPerson>>
-Elarion.EntityFrameworkCore.Identity.IdentityPeopleDirectory<TDbContext, TUser, TRole, TKey>.GroupsOfAsync(System.Collections.Generic.IReadOnlyCollection<System.String> personIds, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyDictionary<System.String, System.Collections.Generic.IReadOnlyList<System.String>>>
-Elarion.EntityFrameworkCore.Identity.IdentityPeopleDirectory<TDbContext, TUser, TRole, TKey>.ctor(TDbContext dbContext, Elarion.EntityFrameworkCore.Identity.IdentityPeopleDirectoryOptions<TUser> options)
-Elarion.EntityFrameworkCore.Identity.IdentityPeopleDirectoryOptions<TUser> : class
-Elarion.EntityFrameworkCore.Identity.IdentityPeopleDirectoryOptions<TUser>.Name { get; set; } : System.Linq.Expressions.Expression<System.Func<TUser, System.String>>
-Elarion.EntityFrameworkCore.Identity.IdentityPeopleDirectoryOptions<TUser>.ctor()
-Elarion.EntityFrameworkCore.Identity.IdentityPrincipalDirectory<TDbContext, TRole, TKey> : class
-Elarion.EntityFrameworkCore.Identity.IdentityPrincipalDirectory<TDbContext, TRole, TKey>.Claims { get; } : System.Linq.IQueryable<Elarion.Abstractions.Authorization.PrincipalClaim<TKey>>
-Elarion.EntityFrameworkCore.Identity.IdentityPrincipalDirectory<TDbContext, TRole, TKey>.Grants { get; } : Elarion.Abstractions.Authorization.IPermissionGrants
-Elarion.EntityFrameworkCore.Identity.IdentityPrincipalDirectory<TDbContext, TRole, TKey>.Roles { get; } : System.Linq.IQueryable<Elarion.Abstractions.Authorization.PrincipalRole<TKey>>
-Elarion.EntityFrameworkCore.Identity.IdentityPrincipalDirectory<TDbContext, TRole, TKey>.ctor(TDbContext dbContext, Elarion.Abstractions.Authorization.IPermissionGrants grants)
 Elarion.EntityFrameworkCore.JsonMember : static class
 Elarion.EntityFrameworkCore.JsonMember.Boolean(System.String json, System.String member) : System.Nullable<System.Boolean>
 Elarion.EntityFrameworkCore.JsonMember.Date(System.String json, System.String member) : System.Nullable<System.DateOnly>
@@ -161,10 +141,6 @@ Microsoft.Extensions.DependencyInjection.DbContextServiceCollectionExtensions.Ad
 Microsoft.Extensions.DependencyInjection.DbContextServiceCollectionExtensions.AddElarionDbContextProvider(Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<Microsoft.EntityFrameworkCore.DbContextOptionsBuilder, System.Data.Common.DbConnection> configure) : Microsoft.Extensions.DependencyInjection.IServiceCollection
 Microsoft.Extensions.DependencyInjection.EntityFrameworkCreateScriptsServiceCollectionExtensions : static class
 Microsoft.Extensions.DependencyInjection.EntityFrameworkCreateScriptsServiceCollectionExtensions.AddEntityFrameworkCreateScripts(Microsoft.Extensions.DependencyInjection.IServiceCollection services) : Microsoft.Extensions.DependencyInjection.IServiceCollection
-Microsoft.Extensions.DependencyInjection.IdentityPeopleDirectoryServiceCollectionExtensions : static class
-Microsoft.Extensions.DependencyInjection.IdentityPeopleDirectoryServiceCollectionExtensions.AddElarionIdentityPeopleDirectory<TDbContext, TUser, TRole, TKey>(Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Linq.Expressions.Expression<System.Func<TUser, System.String>> name) : Microsoft.Extensions.DependencyInjection.IServiceCollection
-Microsoft.Extensions.DependencyInjection.IdentityPrincipalDirectoryServiceCollectionExtensions : static class
-Microsoft.Extensions.DependencyInjection.IdentityPrincipalDirectoryServiceCollectionExtensions.AddElarionIdentityPrincipalDirectory<TDbContext, TRole, TKey>(Microsoft.Extensions.DependencyInjection.IServiceCollection services) : Microsoft.Extensions.DependencyInjection.IServiceCollection
 Microsoft.Extensions.DependencyInjection.ResourceAuthorizationServiceCollectionExtensions : static class
 Microsoft.Extensions.DependencyInjection.ResourceAuthorizationServiceCollectionExtensions.AddElarionResourceFilterCheck<TDbContext, TEntity, TKey>(Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Linq.Expressions.Expression<System.Func<TEntity, TKey>> key, System.Func<System.Linq.IQueryable<TEntity>, System.Linq.IQueryable<TEntity>> rows) : Microsoft.Extensions.DependencyInjection.IServiceCollection
 Microsoft.Extensions.DependencyInjection.ResourceAuthorizationServiceCollectionExtensions.AddElarionResourceGrantFilters<TDbContext>(Microsoft.Extensions.DependencyInjection.IServiceCollection services) : Microsoft.Extensions.DependencyInjection.IServiceCollection
@@ -179,7 +155,6 @@ diagnostic ELEFC002
 diagnostic ELEFC003
 diagnostic ELEFC004
 diagnostic ELEFC005
-diagnostic ELIDN001
 diagnostic ELKEY001
 diagnostic ELKEY002
 diagnostic ELKEY003

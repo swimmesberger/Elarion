@@ -1284,17 +1284,6 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice> {
 | --- | --- | --- | --- |
 | `scopes` | `params string[]` (ctor) → `Scopes` (`IReadOnlyList<string>`) | empty | Optional context scopes generated for this class. Omit scopes to include every `[EntityConfiguration]`; a scoped class includes only configurations whose scopes intersect. |
 
-### `[GenerateElarionIdentity<TUser, TRole, TKey>]`
-
-- **Package:** `Elarion.EntityFrameworkCore.Identity` · **Applies to:** class (generic attribute; `TUser : IdentityUser<TKey>`, `TRole : IdentityRole<TKey>`, `TKey : IEquatable<TKey>`)
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the seven Identity `DbSet`s and applies the self-contained snake_case Identity model (keys, composite keys, indexes, table/column names) through the EF generator's per-feature model-config seam — **no** `IdentityDbContext` inheritance and **no** `EFCore.NamingConventions` dependency. The web-free Identity *model*; the host wiring is `AddElarionIdentity` in `Elarion.AspNetCore.Identity`. Requires `[GenerateDbSets]` (else `ELIDN001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `Schema` | `string?` (init) | `null` | The schema for all seven Identity tables, or `null` for the provider's default schema. |
-| `TablePrefix` | `string?` (init) | `null` | Optional prefix prepended verbatim to every Identity table name (e.g. `"auth_"` → `auth_users`). Because Identity spans seven tables, the prefix is the table-name override — there is no per-table name parameter. |
-
 ### `[GenerateElarionTenantScoping]`
 
 - **Package:** `Elarion.EntityFrameworkCore` · **Applies to:** class

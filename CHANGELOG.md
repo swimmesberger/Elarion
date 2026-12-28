@@ -52,7 +52,7 @@ minor releases may include breaking changes.
   `AspNet*` tables in place with `AspNetTables = AspNetIdentityTables.Rename`; no row is copied. The people directory over them is
   `AddElarionPostgreSqlIdentityPeopleDirectory`, and `ISqlPrincipalDirectory<TKey>` is the principal directory of the SQL tier. The stores
   work with Native AOT; ASP.NET Core's `AddIdentity` does not, so a native host registers its parts, as the page shows.
-  `AddElarionIdentity` with a `DbContext` is unchanged; `ElarionIdentityOptions` is now in the assembly `Elarion.AspNetCore`. A hand-written `ISqlRecord<TSelf>` has three more members to
+  `ElarionIdentityOptions` is now in the assembly `Elarion.AspNetCore`. A hand-written `ISqlRecord<TSelf>` has three more members to
   implement. See [Identity on the SQL session](https://elarion.wimmesberger.dev/docs/capabilities/identity#on-the-sql-session).
 - **Open connections and streams end with their sign-in** (`Elarion.Abstractions`, `Elarion`, `Elarion.Sql`, `Elarion.Connections`,
   `Elarion.ClientEvents.AspNetCore`, `Elarion.AspNetCore`, `Elarion.Grpc`, `Elarion.AppPasswords`, `Elarion.Devices`, spec 0141, ADR-0290).
@@ -1098,7 +1098,7 @@ minor releases may include breaking changes.
   A host that references the package and names a PostgreSQL database gets it in place of the file-system store. With
   more than one node, a session's turns and the answers to its approvals must reach the same node: route by session, or
   run agents on one node.
-- **The people directory** (`Elarion.Abstractions`, `Elarion`, `Elarion.EntityFrameworkCore.Identity`, `Elarion.Testing`,
+- **The people directory** (`Elarion.Abstractions`, `Elarion`, `Elarion.Identity.PostgreSql`, `Elarion.Testing`,
   ADR-0204, spec 0053). A packaged module knew people only by id: Elarion answered a principal's roles and claims, not
   its name or its groups, so every module that shows people declared a required port of its own for them, and one that
   asked for groups one person at a time asked once per row. `IPeopleDirectory` (`Elarion.Abstractions.Identity`)
@@ -1109,8 +1109,8 @@ minor releases may include breaking changes.
   that injects it through a constructor, so a host that composes such a module and registers no directory refuses to
   start, `Module Budgets requires IPeopleDirectory, and no implementation is registered.`, and the composition
   document lists it under the module. Elarion registers none by default.
-  `AddElarionIdentityPeopleDirectory<TDbContext, TUser, TRole, TKey>(name?)` registers one over the Identity tables
-  (users are people, named by user name or a selector; roles are groups), and `InMemoryPeopleDirectory` is one a
+  `AddElarionPostgreSqlIdentityPeopleDirectory(name?)` registers one over the Identity tables on the SQL session
+  (users are people, named by user name or an expression; roles are groups), and `InMemoryPeopleDirectory` is one a
   module's tests fill by hand.
 - **The application's public base URL** (`Elarion.Abstractions`, `Elarion`, `Elarion.AspNetCore`, ADR-0205, spec 0054).
   A module knew its own path but not the address clients reach the application at, so one that shows a client's base
@@ -2596,15 +2596,14 @@ minor releases may include breaking changes.
   unit of work (a command, by default) to deliver an event with its writes or not at all. New
   `AddElarionInMemoryEventBus()` overloads register both planes without naming a context.
 - **BREAKING: the SQL tier's permission gates decide by the host's grants** (`Elarion.Abstractions`, `Elarion`,
-  `Elarion.EntityFrameworkCore.Generators`, `Elarion.EntityFrameworkCore.Identity`, ADR-0217, spec 0064 FR-013 and
+  `Elarion.EntityFrameworkCore.Generators`, ADR-0217, spec 0064 FR-013 and
   FR-014). `QueryAuthorizers.WhenPermission` and `[ResourceFilter].BypassPermission` read only the permission claim, so
   a role granted a permission by `Grant(role, …)` was refused by the filter that the gate let call. They now ask the new
   `ICurrentUser.HoldsPermission`, which the default current user answers by the grants, permission sets expanded, and
   the permission claims, as the default checker does. Their inverse, and `IPrincipalDirectory.HoldersOf`, list the
   members of the roles the grants give the permission to besides the claim holders, and every principal when every
   authenticated caller is granted it (`HoldersOf` then throws). What to change: `IPrincipalDirectory<TKey>` has a new
-  member, `Grants`; a directory of your own returns the registered `IPermissionGrants` (inject it, or pass it to
-  `IdentityPrincipalDirectory`). `WhenPermission`'s `claimType` parameter, `HoldersOf`'s `claimType` parameter and
+  member, `Grants`; a directory of your own returns the registered `IPermissionGrants` (inject it). `WhenPermission`'s `claimType` parameter, `HoldersOf`'s `claimType` parameter and
   `[ResourceFilter].PermissionClaimType` are removed: the claim type is the host's `AuthorizationOptions.PermissionClaimType`.
   An `ICurrentUser` of your own that is not `ClaimsPrincipalCurrentUser` holds a caller to the permission claims only,
   unless it implements `HoldsPermission`.
@@ -3200,6 +3199,21 @@ minor releases may include breaking changes.
   | `UseUnenforcedElarionLocks()` on a test's options | nothing: test a handler that locks on PostgreSQL or on a SQLite file |
 
   `LockRowAsync` and `LockRowsAsync` stay: they lock a row through the entity's query filters.
+- **Elarion's EF Core model of ASP.NET Core Identity** (`Elarion.EntityFrameworkCore.Identity` and `Elarion.AspNetCore.Identity`, both
+  packages; spec 0152, ADR-0303) **[BREAKING]**. **Read this before the next `dotnet ef migrations add`**: the seven account tables leave
+  the context's model, so EF Core writes a `DropTable` for each of them, and running that migration deletes the accounts. End EF Core's
+  migrations in the same change, delete those calls, or keep the tables mapped yourself.
+
+  | Before | Now |
+  | --- | --- |
+  | `AddElarionIdentity<TUser, TRole, TDbContext>()` | `AddElarionIdentity<TUser, TRole>().AddElarionPostgreSqlStores<TUser, TRole, TKey>()` (`Elarion.Identity.PostgreSql`), which [takes over the tables](https://elarion.wimmesberger.dev/docs/capabilities/identity#moving-from-ef-core) and copies nothing |
+  | the same, with accounts that stay on EF Core | `AddElarionIdentity<TUser, TRole>().AddEntityFrameworkStores<TDbContext>()`, Microsoft's package |
+  | `[GenerateElarionIdentity<…>]`, `ApplyElarionIdentity<…>()` | nothing on the SQL session; on EF Core [this mapping of your own](https://elarion.wimmesberger.dev/docs/capabilities/entity-framework#accounts-of-aspnet-core-identity), which gives the tables the same names |
+  | `AddElarionIdentityPeopleDirectory<…>()` | `AddElarionPostgreSqlIdentityPeopleDirectory()`; on EF Core an `IPeopleDirectory` of your own |
+  | `AddElarionIdentityPrincipalDirectory<…>()`, `IdentityPrincipalDirectory` | `AddElarionPostgreSqlIdentityPrincipalDirectory<TKey>()`; on EF Core an [`IPrincipalDirectory<TKey>` of your own](https://elarion.wimmesberger.dev/docs/concepts/resource-authorization#the-principal-directory) |
+
+  The tables of the old model are taken over in every shape it had: `Guid`, `string` and numbered keys, a schema, a prefix, and the
+  `AspNet*` names of `SnakeCase = false`. The diagnostic `ELIDN001` is gone.
 - **The in-memory integration bus no longer follows a transaction outside the SQL session** (`Elarion.Messaging.InMemory`, spec 0152,
   ADR-0303) **[BREAKING]** for a host that named a context. Put that context on the session first, with `UseDbContext<T>` in place of
   `AddDbContext<T>`: an event published in a transaction of a context off the session is now delivered at once, also when that transaction

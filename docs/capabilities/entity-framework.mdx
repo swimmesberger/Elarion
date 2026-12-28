@@ -216,18 +216,15 @@ start. A **new** database fails from then on: the stream creates the table first
 once finds it there. Replace your migrations with a baseline script that leaves the table out, which
 `dotnet run -- db dump --adopted` [writes](/docs/capabilities/migrations#starting-a-new-database-from-a-baseline-script).
 
-What stays in your context is what is EF Core's own. [Identity](/docs/capabilities/identity)'s tables are part of it when the
-accounts are [on EF Core](/docs/capabilities/identity#on-ef-core): put `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the `[GenerateDbSets]` context, and the generated
-`ConfigureElarion` applies them after your entity configurations, so `OnModelCreating` stays one call (the hand-written
-equivalent is `modelBuilder.ApplyElarionIdentity<TUser, TRole, TKey>()`; use one or the other).
-`[GenerateElarionTenantScoping]` adds the tenant query filter the same way. Change capture for
+What stays in your context is what is EF Core's own.
+`[GenerateElarionTenantScoping]` adds the tenant query filter to the generated `ConfigureElarion`. Change capture for
 [`[Audited]` entities](/docs/concepts/auditing) is an interceptor on your context
 (`AddElarionAuditChangeCapture<TDbContext>()`); the record it feeds is written by the audit trail. The grants keep a
 read mapping on your context, `ApplyElarionResourceGrants()`, for the `[ResourceFilter] Shared` rule; it is excluded
 from your migrations.
 
 ```csharp
-[GenerateDbSets, GenerateElarionIdentity<AppUser, AppRole, Guid>]
+[GenerateDbSets]
 public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
     protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
 }
@@ -284,6 +281,89 @@ convention on the context: a module's names are those of its migrations, so the 
 - **A host that forgets the provider does not start.** A host that composes a context needing the host's provider
   without `UseDbContextProvider` refuses to start with a sentence that names the context; outside the composition
   entry, resolving the context throws.
+
+## Accounts of ASP.NET Core Identity
+
+Accounts belong [on the SQL session](/docs/capabilities/identity). An application that keeps them in its context, on SQLite or
+until they move, uses Microsoft's EF Core stores behind Elarion's registration:
+
+```csharp title="Program.cs"
+builder.Services
+    .AddElarionIdentity<ApplicationUser, ApplicationRole>()
+    .AddEntityFrameworkStores<AppDbContext>();   // package Microsoft.AspNetCore.Identity.EntityFrameworkCore
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection)));
+```
+
+The context is on the session, so a user a handler creates commits and rolls back with the handler's other writes. The stores
+need the seven tables mapped. This mapping gives them the names Elarion's own model gave them until 0.5.2, so a database of
+that time needs no change, and the accounts can still
+[move without a copy](/docs/capabilities/identity#moving-from-ef-core) later:
+
+```csharp
+public sealed class ApplicationUser : IdentityUser<Guid>;
+public sealed class ApplicationRole : IdentityRole<Guid>;
+
+public static class AccountTables {
+    public static void MapAccounts(this ModelBuilder model) {
+        model.Entity<ApplicationUser>(user => {
+            Map(user, "users", typeof(IdentityUser<Guid>));
+            user.Property(row => row.Id).ValueGeneratedOnAdd();
+            user.Property(row => row.UserName).HasMaxLength(256);
+            user.Property(row => row.NormalizedUserName).HasMaxLength(256);
+            user.Property(row => row.Email).HasMaxLength(256);
+            user.Property(row => row.NormalizedEmail).HasMaxLength(256);
+            user.Property(row => row.ConcurrencyStamp).IsConcurrencyToken();
+            user.HasIndex(row => row.NormalizedUserName, "ix_users_normalized_user_name").IsUnique();
+            user.HasIndex(row => row.NormalizedEmail, "ix_users_normalized_email");
+        });
+        model.Entity<ApplicationRole>(role => {
+            Map(role, "roles", typeof(IdentityRole<Guid>));
+            role.Property(row => row.Id).ValueGeneratedOnAdd();
+            role.Property(row => row.Name).HasMaxLength(256);
+            role.Property(row => row.NormalizedName).HasMaxLength(256);
+            role.Property(row => row.ConcurrencyStamp).IsConcurrencyToken();
+            role.HasIndex(row => row.NormalizedName, "ix_roles_normalized_name").IsUnique();
+        });
+        model.Entity<IdentityUserClaim<Guid>>(claim => {
+            Map(claim, "user_claims", typeof(IdentityUserClaim<Guid>));
+            claim.HasOne<ApplicationUser>().WithMany().HasForeignKey(row => row.UserId);
+        });
+        model.Entity<IdentityUserLogin<Guid>>(login => {
+            Map(login, "user_logins", typeof(IdentityUserLogin<Guid>));
+            login.HasKey(row => new { row.LoginProvider, row.ProviderKey });
+            login.HasOne<ApplicationUser>().WithMany().HasForeignKey(row => row.UserId);
+        });
+        model.Entity<IdentityUserToken<Guid>>(token => {
+            Map(token, "user_tokens", typeof(IdentityUserToken<Guid>));
+            token.HasKey(row => new { row.UserId, row.LoginProvider, row.Name });
+            token.HasOne<ApplicationUser>().WithMany().HasForeignKey(row => row.UserId);
+        });
+        model.Entity<IdentityRoleClaim<Guid>>(claim => {
+            Map(claim, "role_claims", typeof(IdentityRoleClaim<Guid>));
+            claim.HasOne<ApplicationRole>().WithMany().HasForeignKey(row => row.RoleId);
+        });
+        model.Entity<IdentityUserRole<Guid>>(member => {
+            Map(member, "user_roles", typeof(IdentityUserRole<Guid>));
+            member.HasKey(row => new { row.UserId, row.RoleId });
+            member.HasOne<ApplicationUser>().WithMany().HasForeignKey(row => row.UserId);
+            member.HasOne<ApplicationRole>().WithMany().HasForeignKey(row => row.RoleId);
+        });
+
+        // Identity's own columns only: a column the application added to its user type keeps its name.
+        static void Map(EntityTypeBuilder entity, string table, Type identity) {
+            entity.ToTable(table);
+            foreach (var property in identity.GetProperties())
+                entity.Property(property.Name).HasColumnName(JsonNamingPolicy.SnakeCaseLower.ConvertName(property.Name));
+        }
+    }
+}
+```
+
+Call `modelBuilder.MapAccounts()` in `OnModelCreating`. A context that had `[GenerateElarionIdentity]` had `DbSet`s as well: add
+the ones you use (`public DbSet<ApplicationUser> Users => Set<ApplicationUser>();`). The registration of the
+[people directory](/docs/capabilities/people-directory#your-own) is then your own class over these entities.
 
 ## Row locks
 

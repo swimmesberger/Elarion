@@ -18,8 +18,8 @@ namespace Elarion.Abstractions.Authorization;
 /// </para>
 /// <para>
 /// Both members return composable queries over the store the consumer queries, so they join into the consumer's
-/// statement and are never materialized here. <c>Elarion.EntityFrameworkCore.Identity</c> ships the directory over the
-/// ASP.NET Core Identity tables, which mirrors Identity's default claims principal.
+/// statement and are never materialized here. An application writes it over its own mapping of roles and claims; the
+/// directory over ASP.NET Core Identity's tables on the SQL session is <c>ISqlPrincipalDirectory</c>'s.
 /// </para>
 /// </remarks>
 /// <typeparam name="TKey">The principal id type, as the rows store it (an owner column, a membership table).</typeparam>

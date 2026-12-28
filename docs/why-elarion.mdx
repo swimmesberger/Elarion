@@ -101,9 +101,8 @@ Composition keeps your type yours and lets capabilities stack. It is a through-l
 
 - A row is your own `partial` record. `[SqlRecord]` composes its mapper and its key statements onto it — no
   base entity class, no repository in front of it.
-- With EF Core, your `DbContext` is a plain `DbContext`: entities are composed in through `[EntityConfiguration]` and
-  `[GenerateDbSets]`, and ASP.NET Core Identity through `[GenerateElarionIdentity<…>]`, which emits the Identity
-  `DbSet`s and model configuration onto your context **instead of inheriting `IdentityDbContext`**.
+- ASP.NET Core Identity takes your own user and role records: a property you add is a column, and no base context or
+  store class of the framework is in the way.
 - Cross-cutting behavior wraps a handler through the [decorator pipeline](/docs/concepts/decorator-pipelines),
   not a handler base class.
 - Modules are composed by namespace + `[AppModule]`, not a module base type.

@@ -842,34 +842,43 @@ var readers = await db.QueryValuesAsync<Guid>(
 </Tab>
 <Tab value="EF Core">
 
+Elarion ships no directory over an EF Core model: write one over your mapping of roles and claims. Over the tables of
+[ASP.NET Core Identity](/docs/capabilities/entity-framework#accounts-of-aspnet-core-identity) it is:
+
 ```csharp
-// ASP.NET Core Identity tables: user_roles, user_claims and the role_claims of a principal's roles.
-services.AddElarionIdentityPrincipalDirectory<AppDbContext, ApplicationRole, Guid>();
+public sealed class AccountDirectory(AppDbContext db, IPermissionGrants grants) : IPrincipalDirectory<Guid> {
+    public IQueryable<PrincipalRole<Guid>> Roles =>
+        from member in db.Set<IdentityUserRole<Guid>>()
+        join role in db.Set<ApplicationRole>() on member.RoleId equals role.Id
+        select new PrincipalRole<Guid> { PrincipalId = member.UserId, Role = role.Name! };
+
+    public IQueryable<PrincipalClaim<Guid>> Claims =>
+        db.Set<IdentityUserClaim<Guid>>()
+            .Select(claim => new PrincipalClaim<Guid> {
+                PrincipalId = claim.UserId, Type = claim.ClaimType!, Value = claim.ClaimValue!
+            })
+            .Concat(
+                from member in db.Set<IdentityUserRole<Guid>>()
+                join claim in db.Set<IdentityRoleClaim<Guid>>() on member.RoleId equals claim.RoleId
+                select new PrincipalClaim<Guid> {
+                    PrincipalId = member.UserId, Type = claim.ClaimType!, Value = claim.ClaimValue!
+                });
+
+    public IPermissionGrants Grants => grants;
+}
+
+services.AddScoped<IPrincipalDirectory<Guid>, AccountDirectory>();
 ```
 
 </Tab>
 </DataAccessTabs>
 
 <Callout type="warn">
-  **The directory must agree with the principal your host builds.** The Identity-backed directory mirrors Identity's
-  default claims factory. If the host adds a role or a claim at sign-in or per request — an instance owner who is made
-  an administrator on every request — register your own directory that adds the same fact, or those principals are
-  missing from the answer:
-
-  ```csharp
-  public sealed class AppPrincipalDirectory(AppDbContext db, IPermissionGrants grants) : IPrincipalDirectory<Guid> {
-      private readonly IdentityPrincipalDirectory<AppDbContext, ApplicationRole, Guid> _stored = new(db, grants);
-
-      public IQueryable<PrincipalRole<Guid>> Roles => _stored.Roles.Concat(
-          db.Users.Where(u => u.IsOwner).Select(u => new PrincipalRole<Guid> { PrincipalId = u.Id, Role = "Admin" }));
-
-      public IQueryable<PrincipalClaim<Guid>> Claims => _stored.Claims;
-
-      public IPermissionGrants Grants => _stored.Grants;
-  }
-
-  services.AddScoped<IPrincipalDirectory<Guid>, AppPrincipalDirectory>();   // kept: the default is a TryAdd
-  ```
+  **The directory must agree with the principal your host builds.** The directories above mirror Identity's
+  default claims factory. If the host adds a role or a claim at sign-in or per request, for example an instance owner who
+  is made an administrator on every request, add the same fact to the directory, or those principals are missing from the
+  answer. On the SQL session, register an `ISqlPrincipalDirectory<TKey>` of your own before the default, with a
+  `UNION ALL` over the default's `SELECT`; on EF Core, `Concat` the extra rows to `Roles` or `Claims`.
 
   Pin the agreement with a test that builds a principal the way the host does and compares its roles and claims with
   the directory. The forward filter stays the authority: a principal the inverse lists is still checked when it reads

@@ -1,21 +1,16 @@
 ---
 title: ASP.NET Core Identity
-description: Optional ASP.NET Core Identity integration, with the accounts on the SQL session and no EF Core, or on a plain DbContext without IdentityDbContext inheritance.
+description: Optional ASP.NET Core Identity integration, with the accounts on the SQL session and no EF Core.
 ---
 
 ASP.NET Core Identity keeps an application's accounts: passwords, roles, claims, external logins, second factors and
 passkeys. Elarion wires it to the [current user](/docs/capabilities/current-user) and to
-[authorization](/docs/concepts/authorization), and has two places for the accounts:
+[authorization](/docs/concepts/authorization), and `Elarion.Identity.PostgreSql` keeps the accounts on the
+[SQL session](/docs/concepts/persistence-and-transactions), without EF Core. Accounts that an application has in EF Core
+[move there](#moving-from-ef-core) without copying a row, or [stay where they are](#on-ef-core). Identity is one authentication
+provider among many: authorization does not depend on it.
 
-| Your accounts live | Packages | Section |
-| --- | --- | --- |
-| on the SQL session, without EF Core | `Elarion.Identity.PostgreSql`, `Elarion.AspNetCore` | [On the SQL session](#on-the-sql-session) |
-| in an EF Core `DbContext` | `Elarion.EntityFrameworkCore.Identity`, `Elarion.AspNetCore.Identity` | [On EF Core](#on-ef-core) |
-
-Both have the same tables, so an application can [move from EF Core](#moving-from-ef-core) without copying an account. Identity
-is one authentication provider among many: authorization depends on none of these packages.
-
-`AddElarionIdentity` does the same on both:
+`AddElarionIdentity`, which is in `Elarion.AspNetCore`, wires the host:
 
 - it registers `AddIdentity<TUser, TRole>()` with the default token providers,
 - maps [`ICurrentUser`](/docs/capabilities/current-user) to the Identity claim types (`NameIdentifier`/`Email`/`Role`, overridable),
@@ -27,9 +22,6 @@ Cookie/authentication policy (`ConfigureApplicationCookie`, login endpoints, `Us
 host's job: Elarion wires Identity and authorization, not your sign-in UX.
 
 ## Wiring
-
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
 
 Declare the user and the role as records of the application, and register the stores over them:
 
@@ -55,23 +47,7 @@ builder.Services.AddElarionMigrations();
 builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 ```
 
-</Tab>
-<Tab value="EF Core">
-
-Add the Identity model to the context, as [On EF Core](#on-ef-core) shows, and name the context in the registration:
-
-```csharp
-// Program.cs — before AddElarion, so its claim mapping and authorization options are the ones that hold.
-builder.Services.AddElarionIdentity<ApplicationUser, ApplicationRole, AppDbContext>();
-builder.AddElarion(elarion => elarion
-    .UsePostgreSql(connectionString)
-    .UseDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection)));
-```
-
-</Tab>
-</DataAccessTabs>
-
-A host that signs users in elsewhere needs neither: see [Proxy identity](/docs/capabilities/proxy-identity) and
+A host that signs users in elsewhere needs none of this: see [Proxy identity](/docs/capabilities/proxy-identity) and
 [Current user](/docs/capabilities/current-user).
 
 ## On the SQL session
@@ -138,17 +114,21 @@ which tenants a login may enter. Accounts of several tenants as rows of one tabl
 The new stores read what the EF Core stores wrote: password hashes, second factors, recovery codes, external logins and
 passkeys stay valid.
 
-**From Elarion's EF Core model** (`[GenerateElarionIdentity]` or `ApplyElarionIdentity`, with snake_case names), the tables are
+**From the EF Core model Elarion shipped until 0.5.2** (`[GenerateElarionIdentity]` or `ApplyElarionIdentity`), the tables are
 taken over as they are:
 
 1. Turn the user and role into records as above. A `Schema` or `TablePrefix` of the attribute goes into the options and the
-   records.
+   records. A model with `SnakeCase = false` has the stock names: read on below.
 2. Replace `AddElarionIdentity<TUser, TRole, TDbContext>()` with the registration above.
-3. Remove `[GenerateElarionIdentity]` from the context. If EF Core migrations created the tables, **delete the `DropTable` calls**
-   from the next migration it scaffolds.
+3. Remove `[GenerateElarionIdentity]` from the context.
 
 At the next start the stream finds the tables, adds `user_passkeys`, and checks the columns and the type of the ids. Nothing is
 copied. Columns of your own keep working when their names are the record's; name another one with `[SqlColumn]`.
+
+<Callout type="warn">
+  The seven tables are no longer part of the context's model, so the next `dotnet ef migrations add` writes a `DropTable` for
+  each of them, and running it deletes the accounts. End EF Core's migrations in the same change, or delete those calls.
+</Callout>
 
 **From a stock `IdentityDbContext`** (`AspNetUsers`, …) do the same, and choose what happens to the tables. Until you do, the host
 does not start:
@@ -195,72 +175,9 @@ the passkey ceremony) is untested there, and Microsoft does not promise it.
 
 ## On EF Core
 
-EF Core's side is split across two packages:
-
-- **`Elarion.EntityFrameworkCore.Identity`** — the web-free Identity *model*: the `[GenerateElarionIdentity]`
-  marker and the `ApplyElarionIdentity` helper. It depends only on EF Core + the Identity stores package, so
-  the project that owns your `DbContext` can model Identity **without** referencing the ASP.NET shared framework.
-- **`Elarion.AspNetCore.Identity`** — the host *wiring*: `AddElarionIdentity`, the Identity
-  [`ICurrentUser`](/docs/capabilities/current-user) claim mapping, and the transport-neutral authorizer. This
-  one pulls in ASP.NET Core.
-
-The distinguishing trait is **composition over inheritance**: your
-application `DbContext` stays a plain `DbContext` and *composes* the Identity model, rather than deriving from
-`IdentityDbContext`.
-
-<Callout type="info">
-In a layered solution, reference `Elarion.EntityFrameworkCore.Identity` from the **persistence/application**
-project (where the `DbContext` and `[GenerateElarionIdentity]` live) and `Elarion.AspNetCore.Identity` from
-the **web host** (where `AddElarionIdentity` runs). The data layer composes the Identity model with no
-web-framework dependency. In a single-project host, reference both.
-</Callout>
-
-`AddElarionIdentity<TUser, TRole, TDbContext>` registers what the overload without a context does, and
-`AddEntityFrameworkStores<TDbContext>()`.
-
-### The context composes Identity
-
-`AddEntityFrameworkStores` only needs the Identity entities mapped — it does **not** require
-`IdentityDbContext`. Annotate a plain `[GenerateDbSets]` context (the `[GenerateElarionIdentity]` marker and
-its generator come from `Elarion.EntityFrameworkCore.Identity`, so this assembly needs no web dependency):
-
-```csharp
-[GenerateDbSets]
-[GenerateElarionIdentity<ApplicationUser, ApplicationRole, Guid>(SnakeCase = true)]
-public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
-}
-
-public sealed class ApplicationUser : IdentityUser<Guid>;
-public sealed class ApplicationRole : IdentityRole<Guid>;
-```
-
-The bundled generator emits the seven Identity `DbSet`s (`db.Users`, `db.Roles`, `db.UserClaims`, …) and
-applies the full Identity model configuration — keys, composite keys, unique normalized indexes,
-relationships, max-lengths — through the EF generator's **per-feature** model-configuration seam (one seam per
-`[GenerateElarion…]` feature, so Identity composes with settings, blob storage, and any other feature
-on the same context). The neutral `OnEntitiesConfigured` seam stays reserved for **your** hand-written model
-configuration — implement it for a global query filter or extra mapping without colliding with Identity. So the
-single `ConfigureElarion(modelBuilder)` call configures **both** your domain entities (from
-`[EntityConfiguration]`) and Identity, with no `<TUser, TRole, TKey>` repeated at the call site and no
-`IdentityDbContext` in the hierarchy. (Requires `[GenerateDbSets]` on the same context, else `ELIDN001`.)
-
-### snake_case
-
-`SnakeCase = true` (the default) makes the generated Identity model use snake_case **table, column, and
-index** names directly — `users`, `roles`, `user_claims`, `normalized_user_name`,
-`ix_users_normalized_user_name`, … — instead of the ASP.NET `AspNet*` PascalCase defaults. It is
-self-contained: no `EFCore.NamingConventions` dependency, and the names match what that convention would
-produce, so an app already using it for domain tables sees a consistent schema. Set `SnakeCase = false` to
-keep the Identity defaults.
-
-Two more knobs place and name the tables: `Schema` puts all seven Identity tables in a non-default schema,
-and `TablePrefix` prepends a verbatim prefix to every Identity table name (e.g. `TablePrefix = "auth_"` →
-`auth_users`, `auth_roles`, …). Because Identity spans seven tables, the prefix *is* the table-name
-override — there are no per-table name parameters — and the snake_case index names incorporate the prefixed
-table name. The underlying primitive,
-`modelBuilder.ApplyElarionIdentity<TUser, TRole, TKey>(schema, tablePrefix, snakeCase)`
-(also in `Elarion.EntityFrameworkCore.Identity`), is public for advanced hosts that prefer to call it directly.
+Elarion has no EF Core model of the accounts and no EF Core stores. An application whose accounts stay in its `DbContext` uses
+Microsoft's stores behind the same `AddElarionIdentity`, and maps the seven tables itself. On SQLite this is the way to keep
+accounts. [Accounts of ASP.NET Core Identity](/docs/capabilities/entity-framework#accounts-of-aspnet-core-identity) shows both.
 
 ## What stays in your app
 
@@ -285,9 +202,7 @@ public sealed class RoleSeeder(IPermissionCatalog catalog, RoleManager<Applicati
 
 ## Names and groups for modules
 
-`AddElarionPostgreSqlIdentityPeopleDirectory()` on the SQL session, or
-`AddElarionIdentityPeopleDirectory<TDbContext, TUser, TRole, TKey>()` on EF Core, registers the
-[people directory](/docs/capabilities/people-directory) over the Identity tables: users are people, named by their user
+`AddElarionPostgreSqlIdentityPeopleDirectory()` registers the [people directory](/docs/capabilities/people-directory) over the Identity tables: users are people, named by their user
 name or another column, and roles are their groups. A module that shows people or gives something to a group then needs
 nothing else from the host.
 
