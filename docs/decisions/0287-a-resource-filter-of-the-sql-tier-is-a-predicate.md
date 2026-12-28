@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0287: A resource filter of the SQL tier is a predicate the statement splices"
 description: "One [ResourceFilter<T>] declares a resource rule on both data paths, and the type decides which generator completes it. Over a [SqlRecord] the rule is data that one runtime class makes a SqlStatement predicate of: the list query splices it, the point check runs it for one key and Denies complements it. Further grants and scopes are named members: methods that answer a predicate on the SQL tier, QueryAuthorizers rules on EF Core. The principals of a row are not derived on the SQL tier."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-27T21:40:00Z }
-status: draft
+status: stable
 ---
 # ADR-0287: A resource filter of the SQL tier is a predicate the statement splices
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-27
 - Related: [ADR-0095](0095-one-resource-rule-for-list-point-check-and-complement.md) (one rule for the list and the point
   check, on EF Core), [ADR-0145](0145-framework-stores-are-written-once-against-the-sql-session.md) (the grants table on the

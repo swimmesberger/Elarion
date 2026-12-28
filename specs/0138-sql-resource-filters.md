@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0138: Resource filters on the SQL tier"
 description: "[ResourceFilter<T>] declares which rows a caller may see or change on both data paths; over a [SqlRecord] the list query splices the rule as a predicate and [RequireResource] asks the same rule about one record."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-27T21:30:00Z }
-status: draft
+status: stable
 ---
 # Spec 0138: Resource filters on the SQL tier
 

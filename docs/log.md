@@ -1,8 +1,12 @@
 # Update log
 
+## 2026-12-28
+
+* **Update**: approved [spec 0138](../specs/0138-sql-resource-filters.md) and accepted [ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md)
+
 ## 2026-12-27
 
-* **Creation**: the draft [spec 0138](../specs/0138-sql-resource-filters.md) with its plan and the proposed [ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md): a resource filter over a SQL record, because an application on the SQL session wrote the list predicate and the point check by hand. One `[ResourceFilter<T>]` serves both data paths, and its `Allow` and `Require` work on EF Core too; an attribute of the SQL tier's own was built first and rejected. Built, waiting for approval. [SQL tier](sql-tier.md) and the published page [Resource authorization](concepts/resource-authorization.mdx) say so
+* **Creation**: the draft [spec 0138](../specs/0138-sql-resource-filters.md) with its plan and the proposed [ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md): a resource filter over a SQL record, because an application on the SQL session wrote the list predicate and the point check by hand. One `[ResourceFilter<T>]` serves both data paths, and its `Allow` and `Require` work on EF Core too; an attribute of the SQL tier's own was built first and rejected. [SQL tier](sql-tier.md) and the published page [Resource authorization](concepts/resource-authorization.mdx) say so
 * **Creation**: the draft [spec 0139](../specs/0139-identity-on-the-sql-session.md) with its plan and the proposed [ADR-0288](decisions/0288-identity-has-stores-on-the-sql-session.md): ASP.NET Core Identity on the SQL session, because an application had to add EF Core for the Identity tables alone
 * **Update**: ADR-0251 says what a read in batches costs as built, about 40 ns a row over one stream, in [the decision](decisions/0251-a-query-is-read-in-batches-through-a-cursor-in-the-callers-transaction.md)
 * **Update**: spec 0091 is built, so its [plan](../specs/0091-insert-from-a-query-and-a-streamed-copy-in.plan.md) is stable and says where the build differs; [ADR-0250](decisions/0250-a-sql-record-inserts-the-rows-of-a-query-by-column-name.md) binds the tenant as a value, and [ADR-0251](decisions/0251-a-query-is-read-in-batches-through-a-cursor-in-the-callers-transaction.md) no longer waits for its first tests
