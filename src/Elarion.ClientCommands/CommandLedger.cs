@@ -76,6 +76,11 @@ internal interface ICommandLayer {
     /// <summary>The key of a principal's messages, which go out one after the other; no two principals share one.</summary>
     string KeyOf(CommandPrincipal principal);
 
+    /// <summary>The name a principal takes messages by, which an operator of the queue reads; no two principals share one.</summary>
+    string TakerOf(CommandPrincipal principal) {
+        return KeyOf(principal);
+    }
+
     /// <summary>
     /// A command was added, sent, begun or ended, in the transaction of <paramref name="session"/> if one is open.
     /// </summary>

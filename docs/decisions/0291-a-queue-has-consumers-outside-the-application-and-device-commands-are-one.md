@@ -11,6 +11,8 @@ status: stable
 - Date: 2026-12-27
 - Related: [spec 0142](../../specs/0142-queue-consumers-outside-the-application.md),
   [ADR-0282](0282-a-client-call-reaches-a-connection-on-any-node-and-is-never-kept.md) (client calls)
+- Amended by: [ADR-0293](0293-client-commands-are-a-block-and-devices-keep-what-speaks-of-a-device.md): the record of a command is kept by the
+  block of client commands
 - Amends: [ADR-0280](0280-a-device-is-told-by-rows-over-one-address.md): commands stand on the queue, and its rejection of jobs no longer
   speaks against that. And [ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md): a message can
   expire, and its consumer can be outside the application

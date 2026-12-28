@@ -1,10 +1,11 @@
 using System.Diagnostics;
 using AwesomeAssertions;
+using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
+using Elarion.ClientCommands;
 using Elarion.Devices;
-using Elarion.Devices.PostgreSql;
 using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
@@ -38,13 +39,13 @@ public sealed class DeviceCommandQueueTests(PostgreSqlDevicesFixture fixture) : 
         await caller.TakeAsync(device.Id);
         var sent = (await MessagesAsync(host)).Single(message => message.Id == first);
         sent.TakenBy.Should().Be(device.Id);
-        sent.TakenUntil.Should().Be((await caller.Commands.FindAsync(first, Ct))!.ExpiresAt + DeviceCommandEntry.Grace);
+        sent.TakenUntil.Should().Be((await caller.Commands.FindAsync(first, Ct))!.ExpiresAt + LedgerCommand.Grace);
 
-        await caller.ReportAsync(device.Id, Outcome(first, DeviceCommandState.Running));
+        await caller.ReportAsync(device.Id, Outcome(first, ClientCommandState.Running));
         (await MessagesAsync(host)).Single(message => message.Id == first).TakenUntil
-            .Should().Be(caller.Now + TimeSpan.FromMinutes(10) + DeviceCommandEntry.Grace, "it has the time it may run");
+            .Should().Be(caller.Now + TimeSpan.FromMinutes(10) + LedgerCommand.Grace, "it has the time it may run");
 
-        await caller.ReportAsync(device.Id, Outcome(first, DeviceCommandState.Failed, error: "stuck"));
+        await caller.ReportAsync(device.Id, Outcome(first, ClientCommandState.Failed, error: "stuck"));
         (await MessagesAsync(host)).Should().ContainSingle("the record keeps the outcome, and no dead message holds the next one back")
             .Which.State.Should().Be(MessageState.Waiting);
     }
@@ -57,9 +58,9 @@ public sealed class DeviceCommandQueueTests(PostgreSqlDevicesFixture fixture) : 
         var command = await caller.SendAsync(device.Id, new OpenValve());
         var control = caller.Services.GetRequiredService<IQueueControl>();
 
-        await control.PauseAsync(DeviceCommandMessages.Name, "maintenance", Ct);
+        await control.PauseAsync(DeviceCommandLayer.QueueName, "maintenance", Ct);
         (await caller.TakeAsync(device.Id)).Command.Should().BeNull();
-        await control.ResumeAsync(DeviceCommandMessages.Name, Ct);
+        await control.ResumeAsync(DeviceCommandLayer.QueueName, Ct);
 
         (await caller.TakeAsync(device.Id)).Command!.Id.Should().Be(command);
     }
@@ -74,17 +75,17 @@ public sealed class DeviceCommandQueueTests(PostgreSqlDevicesFixture fixture) : 
 
         (await caller.Services.GetRequiredService<IQueueStore>().CancelAsync(command, Ct)).Should().Be(MessageChange.Made);
 
-        (await caller.StateAsync(command)).Should().Be(DeviceCommandState.Cancelled);
+        (await caller.StateAsync(command)).Should().Be(ClientCommandState.Cancelled);
         host.Services.GetRequiredService<PublishedEvents>().All.Select(static item => item.Event).OfType<DeviceCommandEnded>()
-            .Should().ContainSingle().Which.State.Should().Be(DeviceCommandState.Cancelled);
+            .Should().ContainSingle().Which.State.Should().Be(ClientCommandState.Cancelled);
     }
 
     // The answer reached the device, and what noted that it was sent did not commit.
     [Theory]
-    [InlineData(DeviceCommandState.Running)]
-    [InlineData(DeviceCommandState.Succeeded)]
-    [InlineData(DeviceCommandState.Failed)]
-    public async Task Spec0142_FR024_WhatADeviceReportsOfACommandWhoseSendWasRolledBack_Counts(DeviceCommandState reported) {
+    [InlineData(ClientCommandState.Running)]
+    [InlineData(ClientCommandState.Succeeded)]
+    [InlineData(ClientCommandState.Failed)]
+    public async Task Spec0142_FR024_WhatADeviceReportsOfACommandWhoseSendWasRolledBack_Counts(ClientCommandState reported) {
         var host = await fixture.GetHostAsync(StoreHost.Sql);
         await using var caller = new DeviceCaller(host.Services);
         var device = await caller.ConfiguredAsync();
@@ -96,11 +97,11 @@ public sealed class DeviceCommandQueueTests(PostgreSqlDevicesFixture fixture) : 
             await unitOfWork.RollbackAsync(Ct);
         }
 
-        (await caller.StateAsync(command)).Should().Be(DeviceCommandState.Waiting);
-        await caller.ReportAsync(device.Id, Outcome(command, reported, error: reported == DeviceCommandState.Failed ? "stuck" : null));
+        (await caller.StateAsync(command)).Should().Be(ClientCommandState.Waiting);
+        await caller.ReportAsync(device.Id, Outcome(command, reported, error: reported == ClientCommandState.Failed ? "stuck" : null));
 
         (await caller.StateAsync(command)).Should().Be(reported);
-        if (reported != DeviceCommandState.Running) (await caller.TakeAsync(device.Id)).Command!.Id.Should().Be(next);
+        if (reported != ClientCommandState.Running) (await caller.TakeAsync(device.Id)).Command!.Id.Should().Be(next);
         else (await caller.Commands.FindAsync(command, Ct))!.SentAt.Should().Be(caller.Now);
     }
 
@@ -126,7 +127,7 @@ public sealed class DeviceCommandQueueTests(PostgreSqlDevicesFixture fixture) : 
 
         var sent = await second;
         (await caller.TakeAsync(device.Id)).Command!.Id.Should().Be(first);
-        await caller.ReportAsync(device.Id, Outcome(first, DeviceCommandState.Succeeded));
+        await caller.ReportAsync(device.Id, Outcome(first, ClientCommandState.Succeeded));
         (await caller.TakeAsync(device.Id)).Command!.Id.Should().Be(sent);
     }
 
@@ -151,7 +152,7 @@ public sealed class DeviceCommandQueueTests(PostgreSqlDevicesFixture fixture) : 
         }
 
         (await host.ScalarAsync<long>(
-                "SELECT count(*) FROM elarion_device_commands c JOIN elarion_queue_messages m ON m.id = c.id AND m.state = 'waiting'"))
+                "SELECT count(*) FROM elarion_client_commands c JOIN elarion_queue_messages m ON m.id = c.id AND m.state = 'waiting'"))
             .Should().Be(5000);
     }
 
@@ -166,7 +167,7 @@ public sealed class DeviceCommandQueueTests(PostgreSqlDevicesFixture fixture) : 
         using (system.Services.GetRequiredService<ITenantContext>().SystemScope()) command = await system.SendAsync(device.Id, new OpenValve());
 
         (await acme.TakeAsync(device.Id)).Command!.Id.Should().Be(command);
-        await acme.ReportAsync(device.Id, Outcome(command, DeviceCommandState.Succeeded));
+        await acme.ReportAsync(device.Id, Outcome(command, ClientCommandState.Succeeded));
         host.Services.GetRequiredService<PublishedEvents>().All.Where(static item => item.Event is DeviceCommandEnded)
             .Should().ContainSingle().Which.Tenant.Should().Be("acme");
     }
@@ -234,7 +235,7 @@ public sealed class DeviceCommandQueueTests(PostgreSqlDevicesFixture fixture) : 
             await cancel.Should().ThrowAsync<TenantScopeViolationException>();
         }
 
-        (await acme.StateAsync(command)).Should().Be(DeviceCommandState.Waiting);
+        (await acme.StateAsync(command)).Should().Be(ClientCommandState.Waiting);
     }
 
     [Fact]
@@ -254,8 +255,8 @@ public sealed class DeviceCommandQueueTests(PostgreSqlDevicesFixture fixture) : 
         await unitOfWork.CommitAsync(Ct);
 
         (await cancel).IsSuccess.Should().BeFalse("the send took it out before");
-        (await caller.StateAsync(waiting)).Should().Be(DeviceCommandState.Cancelled);
-        (await caller.StateAsync(newest)).Should().Be(DeviceCommandState.Waiting);
+        (await caller.StateAsync(waiting)).Should().Be(ClientCommandState.Cancelled);
+        (await caller.StateAsync(newest)).Should().Be(ClientCommandState.Waiting);
     }
 
     // The queue finds such a command a moment after its commit, and nothing tells the link.
@@ -307,7 +308,7 @@ public sealed class DeviceCommandQueueTests(PostgreSqlDevicesFixture fixture) : 
         var started = Stopwatch.StartNew();
         await worker.StartAsync(Ct);
         try {
-            await Eventually(async () => await caller.StateAsync(command) == DeviceCommandState.Expired);
+            await Eventually(async () => await caller.StateAsync(command) == ClientCommandState.Expired);
         }
         finally {
             await worker.StopAsync(CancellationToken.None);
@@ -318,6 +319,6 @@ public sealed class DeviceCommandQueueTests(PostgreSqlDevicesFixture fixture) : 
 
     private static async Task<IReadOnlyList<MessageInfo>> MessagesAsync(StoreTestHost host) {
         await using var scope = host.CreateScope();
-        return await scope.Get<IQueueStore>().ListAsync(new MessageFilter { Names = [DeviceCommandMessages.Name] }, Ct);
+        return await scope.Get<IQueueStore>().ListAsync(new MessageFilter { Names = [DeviceCommandLayer.QueueName] }, Ct);
     }
 }

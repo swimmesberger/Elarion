@@ -968,8 +968,8 @@ only its versions: the one wanted, the one applied and the one that failed (ADR-
 _Avoid_: settings (which belong to people and the application), desired properties, shadow
 
 **Device command**:
-Something a device is to do once: a row with a name, arguments and an expiry that ends as `Succeeded`, `Failed`, `Expired` or
-`Cancelled` (ADR-0280). While it is open, a message with the same id carries it, whose outside consumer is the device (ADR-0291).
+Something a device is to do once (ADR-0280). It follows the rules of a client command and is kept beside those, but it is for one device
+of the registry and one kind, and is sent through `IDeviceCommands` (ADR-0293).
 _Avoid_: job (which any worker may run), message (which only carries it), downlink
 
 **Device protocol**:
