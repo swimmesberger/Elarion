@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Resilience;
 using Elarion.Jobs;
 using Elarion.Queues;
@@ -292,6 +293,31 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
         (await RetryInAsync(host, "acme", acme.Id)).Should().Be(JobRetryOutcome.Waiting);
     }
 
+    // ADR-0294. Without a unit of work the call has one of its own, which a refusal rolls back. What the caller has not saved
+    // is not written in it: the context would hold the row for saved, and no later save would write it.
+    [Fact]
+    public async Task Spec0068_FR042_ARetryRefusedInTheSystemScope_KeepsTheCallersUnsavedRows() {
+        var host = await HostAsync(StoreHost.EntityFrameworkCore, static services => {
+            services.AddSingleton<ITenantResolver, NoTenantResolver>();
+            services.AddElarionTenantScoping();
+        });
+        var key = Tag();
+        var failed = await EnqueueInAsync(host, "acme", new KeepJob(Tag(), key));
+        await StoredJobs.EndAsync(host, failed.Id, "failed");
+        await EnqueueInAsync(host, "acme", new KeepJob(Tag(), key), new JobOptions { Delay = TimeSpan.FromHours(1) });
+        var unsaved = Tag();
+
+        await using (var scope = host.CreateScope()) {
+            using var system = scope.Get<ITenantContext>().SystemScope();
+            var context = scope.Get<StoreHostDbContext>();
+            context.DemoRows.Add(new StoreDemoRow { Id = unsaved, Tag = unsaved });
+            (await scope.Get<IJobs>().RetryAsync(failed.Id, Ct)).Should().Be(JobRetryOutcome.NewerWaits);
+            await context.SaveChangesAsync(Ct);
+        }
+
+        (await host.CountBusinessRowsAsync(unsaved)).Should().Be(1);
+    }
+
     // FR-051 on one database that several tenants share: called in a tenant, a failed job of another tenant or of none
     // does not exist and does not wait again; called in no tenant or in the system scope, every job of the store does.
     [Theory]
@@ -311,6 +337,8 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
         if (Sees(owner, caller)) {
             outcome.Should().Be(JobRetryOutcome.Waiting);
             (await host.GetAsync(job.Id)).State.Should().Be(JobState.Waiting);
+            (await host.ValueAsync<string>($"SELECT coalesce(tenant_id, '') FROM elarion_queue_messages WHERE id = {job.Id}"))
+                .Should().Be(owner ?? "", "it runs in its own tenant, whoever retries it");
         }
         else {
             outcome.Should().Be(JobRetryOutcome.NotFound);

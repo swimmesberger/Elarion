@@ -19,6 +19,11 @@ namespace Elarion.Abstractions.MultiTenancy;
 /// <b>Unresolved fails closed.</b> A <see langword="null"/> <see cref="TenantId"/> outside a system scope
 /// matches no rows on read and throws on write, rather than silently reading or writing tenant-less data.
 /// </para>
+/// <para>
+/// <b>The innermost scope wins.</b> <see cref="Scope"/> inside <see cref="SystemScope"/> is work of that one tenant, and
+/// <see cref="SystemScope"/> inside <see cref="Scope"/> spans every tenant. Disposing a handle ends its own scope only, so
+/// what was in force around it holds again.
+/// </para>
 /// </remarks>
 public interface ITenantContext {
     /// <summary>
@@ -29,14 +34,15 @@ public interface ITenantContext {
     string? TenantId { get; }
 
     /// <summary>
-    /// Whether the scope is currently declared to span every tenant. See <see cref="SystemScope"/>.
+    /// Whether the scope is currently declared to span every tenant: the scope entered last is a
+    /// <see cref="SystemScope"/>, not a tenant entered inside one.
     /// </summary>
     bool IsSystemScope { get; }
 
     /// <summary>
     /// Declares that the work inside spans <b>every</b> tenant: read filters are satisfied unconditionally and
-    /// writes are not stamped or checked. Disposing the returned handle restores the previous state, and nested
-    /// scopes are honoured.
+    /// writes are not stamped or checked. A <see cref="Scope"/> entered inside it is work of that tenant alone until it is
+    /// disposed. Disposing the returned handle restores the previous state.
     /// </summary>
     /// <remarks>
     /// This exists so "spans all tenants" is something a reviewer can <i>see</i>. Without it the only way out of
@@ -65,12 +71,17 @@ public interface ITenantContext {
     IDisposable SystemScope();
 
     /// <summary>
-    /// Enters <paramref name="tenantId"/> explicitly, overriding whatever the resolver would produce. This is
-    /// the entry point for asynchronous resolution (resolve first, then enter the scope) and for a worker that
-    /// processes one tenant at a time. Disposing the returned handle restores the previous tenant.
+    /// Enters <paramref name="tenantId"/> explicitly, overriding whatever the resolver would produce and a
+    /// <see cref="SystemScope"/> around it. This is the entry point for asynchronous resolution (resolve first, then
+    /// enter the scope) and for a worker that processes one tenant at a time. Disposing the returned handle restores what
+    /// was in force before: the previous tenant, or the system scope.
     /// </summary>
+    /// <remarks>
+    /// An EF Core context stamps and checks a row when it saves, so save what belongs to the scope around before entering
+    /// a tenant, and what belongs to the tenant before leaving it.
+    /// </remarks>
     /// <param name="tenantId">The tenant to enter. Must not be empty.</param>
-    /// <returns>A handle that restores the previous tenant when disposed.</returns>
+    /// <returns>A handle that restores the previous scope state when disposed.</returns>
     /// <exception cref="System.ArgumentException"><paramref name="tenantId"/> is empty or whitespace.</exception>
     IDisposable Scope(string tenantId);
 }

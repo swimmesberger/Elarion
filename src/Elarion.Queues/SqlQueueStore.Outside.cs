@@ -185,6 +185,7 @@ internal sealed partial class SqlQueueStore {
     internal async ValueTask<Result> EndTakenAsync(QueueHandlerDescriptor? of, Guid id, string takenBy, AppError? error, CancellationToken ct) {
         ArgumentException.ThrowIfNullOrWhiteSpace(takenBy);
         await using var store = QueueStoreCall.Open(services);
+        await TenantLabel.SaveCallersRowsAsync(store.Services, ct).ConfigureAwait(false);
         await using var alone = await OwnUnitAsync(store, ct).ConfigureAwait(false);
         var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
         var which = Taken(store, sql, of, id, takenBy);

@@ -811,7 +811,7 @@ the Vite dev server and proxy the operations to the host.
 - **On the SQL tier, keep rows per tenant with `[SqlTenantScoped]`, never with a `WHERE tenant_id` copied into each
   query.** Mark the record (`tenant_id`, or `[SqlTenantScoped(Column = "workspace")]`), leave the tenant property unset
   on insert, and let the generated statements scope, stamp and refuse; a statement without a tenant throws, so work
-  across tenants enters `tenant.SystemScope()` or each `tenant.Scope(id)`. List the tenant's rows with
+  across tenants enters `tenant.SystemScope()` or each `tenant.Scope(id)`; the one entered last is in force. List the tenant's rows with
   `db.FindManyAsync(Project.TenantRows, orderBy, ct)`, page `Project.TenantRows.Select(db)`, and replace them with
   `DeleteManyAsync(Project.TenantRows, ct)` plus `InsertManyAsync(rows, ct)` in the unit of work (refused in the system
   scope). Any other hand-written statement over the table binds

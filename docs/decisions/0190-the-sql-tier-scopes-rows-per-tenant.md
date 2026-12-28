@@ -50,6 +50,8 @@ cascades and `TRUNCATE` are outside policies, a policy can read a setting with `
    container; `AsSqlSession(connection, transaction, tenant)` takes it as an argument; the one-shot sessions of
    `ISqlDatabase` have none. `ISqlStatementSession.TenantContext` exposes it. The system scope wins over a tenant, as on
    the EF tier.
+   *Amended 2026-12-28:* it wins over the tenant it was declared in, not over one entered inside it with `Scope(id)`: the
+   scope entered last is in force ([ADR-0294](0294-the-innermost-tenant-scope-wins.md)).
 3. **Every generated statement of a scoped record is scoped.** A statement that names rows by key (find, exists, delete,
    partial update, rows and children by keys, update and delete of many rows, archive and restore) carries
    `AND tenant_id = @tenant_id` and binds the current tenant. A statement that sends a row (insert, insert many, COPY,

@@ -132,6 +132,26 @@ public sealed class HybridHandlerCacheTenantTests {
         factoryCalls.Should().Be(2);
     }
 
+    // ADR-0294
+    [Fact]
+    public async Task ATenantEnteredInsideTheSystemScope_ReadsAndEvictsItsOwnEntries() {
+        await using var provider = CreateProvider(new MutableCurrentUser());
+        await ReadAsync(provider, InTenant(TenantA), HandlerCacheScope.Global, static () => "for-a");
+        await ReadAsync(provider, InTenant(TenantB), HandlerCacheScope.Global, static () => "for-b");
+
+        (await ReadAsync(provider, Inside, HandlerCacheScope.Global, static () => "unused")).Should().Be("for-a");
+        await InvalidateAsync(provider, Inside, HandlerCacheScope.Global);
+
+        (await ReadAsync(provider, InTenant(TenantA), HandlerCacheScope.Global, static () => "again")).Should().Be("again");
+        (await ReadAsync(provider, InTenant(TenantB), HandlerCacheScope.Global, static () => "unused")).Should().Be("for-b");
+
+        // The scopes end with the DI scope they were entered in.
+        static IDisposable? Inside(ITenantContext tenant) {
+            tenant.SystemScope();
+            return tenant.Scope(TenantA);
+        }
+    }
+
     [Fact]
     public async Task TenantInvalidation_EvictsSystemScopeEntries() {
         await using var provider = CreateProvider(new MutableCurrentUser());

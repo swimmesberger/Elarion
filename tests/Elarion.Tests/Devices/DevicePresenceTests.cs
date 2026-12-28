@@ -500,7 +500,8 @@ internal sealed class PublishedEvents {
             where TEvent : IIntegrationEvent {
             session.CurrentTransaction.Should().NotBeNull("an event is published in a unit of work");
             if (published.Failing) throw new InvalidOperationException("The bus is not there.");
-            published._events.Enqueue((tenant.TenantId, @event));
+            // As the buses do: an event of the system scope belongs to no tenant.
+            published._events.Enqueue((tenant.IsSystemScope ? null : tenant.TenantId, @event));
             return ValueTask.CompletedTask;
         }
     }

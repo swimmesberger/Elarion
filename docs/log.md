@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **Decision**: accepted [ADR-0294](decisions/0294-the-innermost-tenant-scope-wins.md): a tenant entered inside the system scope is that tenant's work. It amends [ADR-0075](decisions/0075-ambient-tenant-scoping.md) and [ADR-0190](decisions/0190-the-sql-tier-scopes-rows-per-tenant.md), because a job retried, a workflow signalled or a command cancelled from the system scope lost its tenant; [multi-tenancy](capabilities/multi-tenancy.mdx) states the rule
 * **Update**: approved [spec 0143](../specs/0143-principals-of-a-row-on-the-sql-session.md) and accepted [ADR-0292](decisions/0292-a-sql-resource-rule-is-also-read-for-a-principal.md)
 * **Creation**: the draft [spec 0143](../specs/0143-principals-of-a-row-on-the-sql-session.md) with its plan and the proposed [ADR-0292](decisions/0292-a-sql-resource-rule-is-also-read-for-a-principal.md), which amends [ADR-0287](decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md): a resource filter over a SQL record also answers who may access a row, because the principal directory now exists in SQL
 * **Decision**: accepted [ADR-0288](decisions/0288-identity-has-stores-on-the-sql-session.md) and [ADR-0289](decisions/0289-many-rows-are-upserted-in-one-set-based-write.md) and approved [spec 0139](../specs/0139-identity-on-the-sql-session.md) and [spec 0140](../specs/0140-upsert-many-rows-on-the-sql-session.md); both features are built

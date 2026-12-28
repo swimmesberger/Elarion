@@ -76,6 +76,7 @@ internal sealed class DeviceCommandService(
             Name = declared.Name, Arguments = arguments, State = DeviceCommandState.Waiting, RunsFor = declared.RunsFor,
             CreatedAt = now, ExpiresAt = now + expires
         };
+        await TenantLabel.SaveCallersRowsAsync(services, cancellationToken).ConfigureAwait(false);
         using var inTenant = TenantLabel.Enter(services, device.TenantId);
         return await store.AddCommandAsync(entry, declared.Replace, cancellationToken).ConfigureAwait(false)
             ? entry.Id
@@ -126,6 +127,7 @@ internal sealed class DeviceCommandService(
         var command = await FindEntryAsync(commandId, cancellationToken).ConfigureAwait(false);
         if (command is null) return DeviceErrors.CommandNotFound;
 
+        await TenantLabel.SaveCallersRowsAsync(services, cancellationToken).ConfigureAwait(false);
         using var inTenant = TenantLabel.Enter(services, command.TenantId);
         var cancelled = await store.CancelCommandAsync(commandId, cancellationToken).ConfigureAwait(false);
         return cancelled is null ? DeviceErrors.CommandSent : cancelled.ToCommand();

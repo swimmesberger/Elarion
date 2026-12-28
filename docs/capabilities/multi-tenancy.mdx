@@ -393,6 +393,22 @@ foreach (var tenantId in await LoadActiveTenantsAsync(ct)) {
 }
 ```
 
+**The innermost scope wins.** `Scope(id)` inside `SystemScope()` is work of that one tenant, for reads, writes, events, jobs
+and cached results, and `SystemScope()` inside `Scope(id)` spans every tenant. Disposing the handle ends that scope, and
+what was in force around it holds again:
+
+```csharp
+using var _ = tenant.SystemScope();
+foreach (var tenantId in await FindTenantsOverQuotaAsync(ct)) {     // reads every tenant
+    using var __ = tenant.Scope(tenantId);
+    await ArchiveOldestAsync(ct);                                   // this tenant only
+}
+```
+
+EF Core stamps and checks a row when it is saved: call `SaveChangesAsync` before you enter a tenant and before you leave
+it. A call such as `IJobs.RetryAsync` enters the tenant of what it works on by itself. Made in the system scope, it
+writes what the context has not saved first, when you opened a unit of work; without one, save before the call.
+
 ## Resolving the tenant
 
 `ITenantResolver` produces the id. The shipped `ClaimsTenantResolver` reads a claim (`"tenant"` by
