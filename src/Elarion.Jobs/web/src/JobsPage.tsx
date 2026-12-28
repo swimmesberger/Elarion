@@ -79,7 +79,7 @@ export function JobsPage({address = {}}: { readonly address?: JobsAddress }) {
       />
       <Sections current="jobs"/>
       <FilterForm opened={opened} onApply={(next) => list.setFilter("filter", next)}/>
-      <ManyAtOnce filter={filter}/>
+      <ManyAtOnce key={JSON.stringify(filter)} filter={filter}/>
       <DataTable list={list} columns={columns} label={labels.t("jobs.table.label")} empty={labels.t("jobs.table.empty")}/>
     </section>
   )

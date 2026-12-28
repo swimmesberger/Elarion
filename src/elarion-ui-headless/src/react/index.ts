@@ -11,6 +11,13 @@ export {
   type UseCommandFormOptions,
   type UseCommandOptions,
 } from "./command.js"
+export {
+  useChangeMany,
+  type ChangedMany,
+  type ChangeManyHandle,
+  type ChangeManyMethod,
+  type UseChangeManyOptions,
+} from "./change-many.js"
 export {FOLLOW_DELAY_MS, useFollow, type FollowOptions} from "./follow.js"
 export {useCanCall} from "./gating.js"
 export {useNow} from "./now.js"

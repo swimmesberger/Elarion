@@ -6,12 +6,12 @@ import {useState} from "react"
 import {useQuery} from "@tanstack/react-query"
 import {RefreshCw} from "lucide-react"
 import {Button, CopyButton, Fact, Facts, PageHeader, Progress, QueryState, RelatedLinks, cn} from "@swimmesberger/elarion-ui"
-import type {ErrorView} from "@swimmesberger/elarion-ui-headless"
+import {formatTimeSpan, type ErrorView} from "@swimmesberger/elarion-ui-headless"
 import {RecordLink, ShellLink, useCommand, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {useJobsClient} from "./generated/module-client.js"
 import type {JobRow, JobsMethods} from "./types.js"
 import {useFollowJob} from "./follow.js"
-import {durationText, formatJson, progressText} from "./format.js"
+import {formatJson, progressText} from "./format.js"
 import {Modules} from "./generated/vocabulary.js"
 import {JobsError, jobsErrorText} from "./JobsError.js"
 import {JobTime} from "./JobTime.js"
@@ -127,13 +127,13 @@ function Postponement({postponement}: { readonly postponement: JobRow["postponem
   const labels = useLabels()
   if (postponement === null || postponement === undefined) return <>{labels.t("jobs.detail.postponement.none")}</>
   const {count, limit, reason} = postponement
-  const total = durationText(labels, postponement.total)
+  const total = formatTimeSpan(postponement.total, labels)
   return (
     <div className="flex flex-col gap-1">
       <span>
         {limit === null || limit === undefined
           ? labels.t("jobs.detail.postponement.total", {total, count})
-          : labels.t("jobs.detail.postponement.limited", {total, limit: durationText(labels, limit), count})}
+          : labels.t("jobs.detail.postponement.limited", {total, limit: formatTimeSpan(limit, labels), count})}
       </span>
       {reason !== null && reason !== undefined && <span className="whitespace-pre-wrap text-muted-foreground">{reason}</span>}
     </div>

@@ -1,6 +1,7 @@
 // Lengths of time as people type them, and as a request carries them. A duration is held in whole minutes; a member
 // whose schema is a .NET TimeSpan carries it as TimeSpan text ("01:30:00", "1.02:00:00"), an integer member as the
 // number of minutes. Which one a member is follows from its schema (spec 0045, FR-012).
+import type {Labels} from "./labels.js"
 import {memberSchema, type StandardSchemaLike} from "./schema.js"
 
 /** Options of {@link parseDuration}. */
@@ -117,6 +118,26 @@ export function timeSpanSeconds(text: string): number | undefined {
   if (match === null) return undefined
   const seconds = Number(match[2] ?? 0) * 86400 + Number(match[3]) * 3600 + Number(match[4]) * 60 + Number(`${match[5]}.${match[6] ?? 0}`)
   return match[1] === "-" ? -seconds : seconds
+}
+
+const LENGTHS = [["day", 86400], ["hour", 3600], ["minute", 60], ["second", 1]] as const
+
+/**
+ * .NET TimeSpan text in the reader's language, its largest unit and the one below: "2 hr 30 min", or "2 hours 30 minutes" with
+ * `unitDisplay` "long". Less than a second reads as none, and a text that is no TimeSpan stays as it is.
+ */
+export function formatTimeSpan(text: string, labels: Labels, unitDisplay: "short" | "long" = "short"): string {
+  const seconds = timeSpanSeconds(text)
+  if (seconds === undefined) return text
+  let rest = Math.floor(Math.abs(seconds))
+  const amounts = LENGTHS.map(([unit, length]) => {
+    const amount = Math.floor(rest / length)
+    rest %= length
+    return {unit, amount}
+  })
+  const first = amounts.findIndex(({amount}) => amount !== 0)
+  const shown = first < 0 ? amounts.slice(-1) : amounts.slice(first, first + 2).filter(({amount}) => amount !== 0)
+  return shown.map(({unit, amount}) => labels.formatNumber(amount, {style: "unit", unit, unitDisplay})).join(" ")
 }
 
 /** How a member carries a duration: whole minutes, or .NET TimeSpan text. */

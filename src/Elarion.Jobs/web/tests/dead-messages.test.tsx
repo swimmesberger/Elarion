@@ -53,18 +53,21 @@ describe("the dead messages", () => {
       "jobs.deadMessages.retryMany": (params) => params.countOnly === true ? many : {...many, retried: 40},
     })
     const view = renderPage(<DeadMessagesPage/>, {fetch: server.fetch})
-    const all = await screen.findByRole("button", {name: "Send all again"})
-    expect(all).toHaveProperty("disabled", true)
+    expect(await screen.findByRole("button", {name: "Send all again"})).toHaveProperty("disabled", true)
 
     await userEvent.type(screen.getByLabelText("Name"), "event:orders.mail")
     await userEvent.click(screen.getByRole("button", {name: "Apply"}))
-    await userEvent.click(all)
+    await userEvent.click(screen.getByRole("button", {name: "Send all again"}))
 
     expect((await screen.findByRole("status")).textContent).toContain("Sent again: 40.")
     expect(view.confirms[0].confirmLabel).toBe("Send 40 again")
     const filter = {name: "event:orders.mail"}
     expect(server.of("jobs.deadMessages.list").at(-1)?.params.filter).toEqual(filter)
     expect(server.of("jobs.deadMessages.retryMany").map((call) => call.params)).toEqual([{filter, countOnly: true}, {filter}])
+
+    await userEvent.clear(screen.getByLabelText("Name"))
+    await userEvent.click(screen.getByRole("button", {name: "Apply"}))
+    expect(screen.queryByText(/^Sent again: 40/)).toBeNull()
   })
 
   it("Spec0122 FR-011: offers no change to a caller who only reads, and is the first page of one who reads nothing else", async () => {

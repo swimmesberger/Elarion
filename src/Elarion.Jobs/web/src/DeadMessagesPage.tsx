@@ -5,9 +5,9 @@ import {useState, type FormEvent} from "react"
 import {useQuery} from "@tanstack/react-query"
 import {Button, DataTable, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Field, Input, PageHeader, Skeleton, defineColumns} from "@swimmesberger/elarion-ui"
 import {classifyError, type ErrorView} from "@swimmesberger/elarion-ui-headless"
-import {useCanCall, useCommand, useLabels, useList, useShell} from "@swimmesberger/elarion-ui-headless/react"
+import {useCanCall, useChangeMany, useCommand, useLabels, useList, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {useJobsClient} from "./generated/module-client.js"
-import type {DeadMessageFilter, DeadMessageRow, JobsMethods} from "./types.js"
+import type {DeadMessageFilter, DeadMessageRow} from "./types.js"
 import {formatJson, shorten} from "./format.js"
 import {JobsError} from "./JobsError.js"
 import {Forbidden, Refresh} from "./QueuesPage.js"
@@ -104,7 +104,7 @@ function DeadMessages() {
       />
       <Sections current="deadMessages"/>
       <FilterForm onApply={(next) => list.setFilter("filter", next)}/>
-      <RetryAll filter={filter} onStart={start} onOutcome={setOutcome} onError={setError}/>
+      <RetryAll key={JSON.stringify(filter)} filter={filter} onStart={start}/>
       {outcome !== undefined && <p role="status" className="mb-3 text-sm">{outcome}</p>}
       <JobsError compact error={error} className="mb-3"/>
       <DataTable list={list} columns={columns} label={labels.t("jobs.deadMessages.title")} empty={labels.t("jobs.deadMessages.empty")}/>
@@ -145,63 +145,43 @@ function FilterForm({onApply}: { readonly onApply: (filter: DeadMessageFilter | 
 }
 
 // Counts first and asks, as the change of many jobs does; a filter is needed, since the operation refuses an empty one.
-function RetryAll({filter, onStart, onOutcome, onError}: {
-  readonly filter: DeadMessageFilter | undefined
-  readonly onStart: () => void
-  readonly onOutcome: (text: string) => void
-  readonly onError: (failure: ErrorView) => void
-}) {
-  const client = useJobsClient()
+function RetryAll({filter, onStart}: { readonly filter: DeadMessageFilter | undefined; readonly onStart: () => void }) {
   const labels = useLabels()
-  const shell = useShell()
-  const retryMany = useCommand(client, "jobs.deadMessages.retryMany", {notifyErrors: false})
-  const [counting, setCounting] = useState(false)
-  const [next, setNext] = useState<{ readonly filter: DeadMessageFilter; readonly after: string } | undefined>(undefined)
-  if (!retryMany.allowed.allowed) return null
-  // Only for the filter it belongs to: another one starts from its newest message.
-  const after = next !== undefined && next.filter === filter ? next.after : undefined
-
-  async function run(chosen: DeadMessageFilter) {
-    onStart()
-    setCounting(true)
-    let counted: JobsMethods["jobs.deadMessages.retryMany"]["result"]
-    try {
-      counted = await client.call("jobs.deadMessages.retryMany", {filter: chosen, after, countOnly: true})
-    } catch (failure) {
-      onError(classifyError(failure))
-      return
-    } finally {
-      setCounting(false)
-    }
-    if (counted.matched === 0) {
-      setNext(undefined)
-      onOutcome(labels.t("jobs.deadMessages.retryMany.nothing"))
-      return
-    }
-    const count = labels.formatNumber(counted.matched)
-    const confirmed = await shell.confirm({
+  const {allowed, isPending, foundNothing, error, result, goOn, run} = useChangeMany(useJobsClient(), "jobs.deadMessages.retryMany", {
+    question: ({count, more}) => ({
       title: labels.t("jobs.deadMessages.retryMany.confirm.title"),
-      description: labels.t(counted.more ? "jobs.deadMessages.retryMany.confirm.descriptionMore" : "jobs.deadMessages.retryMany.confirm.description", {count}),
+      description: labels.t(more ? "jobs.deadMessages.retryMany.confirm.descriptionMore" : "jobs.deadMessages.retryMany.confirm.description", {count}),
       confirmLabel: labels.t("jobs.deadMessages.retryMany.confirm.action", {count}),
-    })
-    if (!confirmed) return
-    const done = await retryMany.submit({filter: chosen, after})
-    if (done.status === "failed") onError(done.error)
-    if (done.status !== "succeeded") return
-    const {retried, anotherWaits, notDead, more, next: goOn} = done.result
-    setNext(more && goOn !== null && goOn !== undefined ? {filter: chosen, after: goOn} : undefined)
-    onOutcome(labels.t("jobs.deadMessages.retryMany.result", {
-      retried: labels.formatNumber(retried), anotherWaits: labels.formatNumber(anotherWaits), notDead: labels.formatNumber(notDead),
-    }))
+    }),
+  })
+  if (!allowed.allowed) return null
+  const start = (change: () => Promise<void>) => () => {
+    onStart()
+    void change()
   }
-
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-3">
-      <Button size="sm" variant="secondary" disabled={filter === undefined || counting || retryMany.isPending}
-              onClick={() => filter !== undefined && void run(filter)}>
-        {labels.t(after === undefined ? "jobs.deadMessages.retryMany.open" : "jobs.deadMessages.retryMany.goOn")}
-      </Button>
-      {filter === undefined && <span className="text-sm text-muted-foreground">{labels.t("jobs.deadMessages.retryMany.needsFilter")}</span>}
+    <div className="mb-4 flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button size="sm" variant="secondary" disabled={filter === undefined || isPending}
+                onClick={start(async () => {
+                  if (filter !== undefined) await run({filter})
+                })}>
+          {labels.t("jobs.deadMessages.retryMany.open")}
+        </Button>
+        {goOn !== undefined && (
+          <Button size="sm" variant="outline" disabled={isPending} onClick={start(goOn)}>{labels.t("jobs.deadMessages.retryMany.goOn")}</Button>
+        )}
+        {filter === undefined && <span className="text-sm text-muted-foreground">{labels.t("jobs.deadMessages.retryMany.needsFilter")}</span>}
+      </div>
+      {foundNothing && <p role="status" className="text-sm">{labels.t("jobs.deadMessages.retryMany.nothing")}</p>}
+      {result !== undefined && (
+        <p role="status" className="text-sm">
+          {labels.t("jobs.deadMessages.retryMany.result", {
+            retried: labels.formatNumber(result.retried), anotherWaits: labels.formatNumber(result.anotherWaits), notDead: labels.formatNumber(result.notDead),
+          })}
+        </p>
+      )}
+      <JobsError compact error={error}/>
     </div>
   )
 }

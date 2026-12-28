@@ -508,6 +508,26 @@ buttons, and `requiredText`. A module that asks through `useShell().confirm` can
 state itself. `onConfirm` is the action, and `confirmDisabled` holds the confirm button back until the controls in
 `request.content` are filled in.
 
+### A change of every record of a filter
+
+An operation that changes many records takes the filter of the list, `after` and `countOnly`, and answers `matched`, `more` and
+`next`, as `jobs.retryMany` does. `useChangeMany` calls it in three steps: it counts, asks with the number through the shell's
+`confirm`, and changes after a yes.
+
+```tsx
+const retryAll = useChangeMany(client, "jobs.retryMany", {
+  question: ({ count, more }) => ({ title: more ? `Retry the first ${count} jobs?` : `Retry ${count} jobs?` }),
+})
+
+<Button disabled={filter === undefined || retryAll.isPending} onClick={() => void retryAll.run({ filter })}>Retry all</Button>
+{retryAll.foundNothing && <p role="status">No job of the filter can be retried.</p>}
+{retryAll.goOn && <Button onClick={() => void retryAll.goOn()}>Go on with the next jobs</Button>}
+<ErrorState compact error={retryAll.error} />
+```
+
+`result` is the answer with its counts. `goOn` is there while more records match, counts again and asks again. Give the component that
+shows them the filter as its `key`, so that a new filter forgets the change of the one before.
+
 ## Errors
 
 `<ErrorState error={…} onRetry={…}>` shows an error by its kind (the error's `kind`, else its HTTP status): validation, not
@@ -571,7 +591,8 @@ of what the person did a `role`: `alert` is heard at once, `status` at the next 
 `RelativeTime` shows how long ago something was, or how long it is until then, in the shell's locale, and stays right
 while the page is open. The exact time stands beside it, because a tooltip cannot be reached with a finger or a keyboard;
 `exact={false}` leaves it out where the page shows it elsewhere. For a text of your own, `useNow()` gives the current time
-to `labels.formatRelativeTime(value, now)`.
+to `labels.formatRelativeTime(value, now)`, and `formatTimeSpan("7.00:00:00", labels, "long")` writes the text of a .NET `TimeSpan`
+as "7 days".
 
 `Facts` lists labelled values, one `Fact` each: the labels in one column, the values in the next, and on a phone each value
 below its label. `Progress` is a named bar; `value={null}` says that something runs and nobody knows how far it is.

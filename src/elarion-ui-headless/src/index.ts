@@ -87,6 +87,7 @@ export {
   durationMinutes,
   durationValue,
   formatDuration,
+  formatTimeSpan,
   fromTimeSpan,
   parseDuration,
   parseTimeSpan,
