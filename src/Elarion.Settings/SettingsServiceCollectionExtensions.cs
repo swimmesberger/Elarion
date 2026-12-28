@@ -33,6 +33,7 @@ public static class SettingsServiceCollectionExtensions {
         if (options is null) {
             options = new SettingsOptions();
             services.AddSingleton(options);
+            services.ConfigureElarionJson(static json => json.TypeInfoResolvers.Add(SettingsJsonContext.Default));
         }
 
         configure?.Invoke(options);

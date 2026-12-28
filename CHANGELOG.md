@@ -3344,6 +3344,9 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A refused settings write answers its error over HTTP** (`Elarion.Settings`). A handler that returned the error of a pinned setting or of a
+  version conflict from `ISettingsManager` answered 500 in a host without reflection-based JSON, because nothing had the metadata of the
+  error's data, `SettingWriteFailure`. The package brings it now; a line for it in a JSON context of your own can go.
 - **A device's audit entries include its cancelled commands** (`Elarion.Devices`, spec 0164). The entry of `devices.commands.cancel` had the
   device's id under the resource `devices.commands`, so neither the device's entries nor the command's had it. It now names the command, with
   the device as its parent; the detail `commandId` is gone.
