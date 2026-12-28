@@ -22,9 +22,9 @@ public static class NodeHintTelemetry {
         static () => Nodes.Keys.Select(Measure).OfType<int>().Select(static value => new Measurement<int>(value)),
         "{node}", "Whether the node hears the hints of the others");
 
-    /// <summary>Counts the hints that could not be sent for a minute and were dropped.</summary>
+    /// <summary>Counts the hints that were dropped: not sent for a minute, or too many waited.</summary>
     public static readonly Counter<long> Dropped = MeterInstance.CreateCounter<long>(
-        "elarion.hints.dropped", "{hint}", "Hints that could not be sent for a minute");
+        "elarion.hints.dropped", "{hint}", "Hints that were dropped, because they could not be sent for a minute or too many waited");
 
     /// <summary>What <see cref="Listening"/> says of <paramref name="node"/>, or nothing when it has no listener and so need not hear.</summary>
     internal static int? Measure(PostgreSqlHints node) {

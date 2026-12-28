@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-29
+
+* **Update**: [ADR-0300](decisions/0300-the-nodes-of-a-host-share-one-channel.md) says what a node does with a hint that is not out in time: it tells its own listeners. Found by the review of the finished build
+
 ## 2026-12-28
 
 * **Update**: [spec 0150](../specs/0150-cached-answers-are-coherent-across-nodes.md) is built: its plan has what was measured, [Work that runs later](concepts/background-work.mdx) sends whoever drops something from memory to a [hint](capabilities/node-hints.mdx), and the website's own pages no longer advertise a second level of the cache

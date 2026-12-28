@@ -97,7 +97,7 @@ Whether a scope wants a current answer is `ICacheFreshness` in `Elarion.Abstract
 - A default eviction that no query of the host caches does nothing: `ReachesOtherNodes` is `false`.
 - `Interrupted` is never called, so the cache is never off.
 - **The check** (FR-035): the data source puts ` elarion:{scope}:{node id}` behind the application name, whose own part is cut so that all of it fits into 63 bytes. The question is one `SELECT DISTINCT application_name FROM pg_stat_activity` for the database and the
-  scope, without the node's own mark. When another node has gone since the last question, the listeners get `Listening`, which is what they get when a connection is back: the cache empties itself, the settings are read again, and the pages query again. A node shows up while it has a
+  scope, without the node's own mark. A node that two answers in a row name is the mistake the log warns about, so two deployments within a minute are none. When another node has gone since the last question, also while a third one stays, the listeners get `Listening`, which is what they get when a connection is back: the cache empties itself, the settings are read again, and the pages query again. A node shows up while it has a
   connection open, and Npgsql closes one that nobody has used for five minutes. A data source that the application handed over has no mark, and then there is no check; the page says so.
 
 ### Hints on PostgreSQL
@@ -106,12 +106,12 @@ All of this is for a host with `Elarion:SeveralNodes`.
 
 
 - **Order** (ADR-0300, point 2): the pending set gets a list beside it. One send at a time stays, 50 per statement; PostgreSQL delivers the notifications of one transaction in their order.
-- **Retry** (FR-015): the batch that failed stays in front and is sent again with a growing delay, for a minute. At 10,000 waiting texts the oldest go, with a warning.
+- **Retry** (FR-015): the batch that failed stays in front and is sent again with a growing delay, for a minute. At 10,000 waiting texts the oldest go, with one warning until nothing waits any more.
 - **What cannot be sent** (FR-015): a text with a NUL character or half a surrogate pair, or of 8,000 bytes, throws when it is handed over, as a channel name that is too long does today. PostgreSQL refuses the whole statement for one such text.
 - **Stopping** (FR-015): `DisposeAsync` sends what waits for up to 2 seconds. Today it clears it, which was right for wake-ups.
 - **Name** (FR-031): the channel's name gets the schema of the connection string's `Search Path` behind it, shortened to a hash where it would pass 63 bytes. Without a `Search Path` it stays as it is.
 - **Connection** (FR-031): `Elarion:Hints:ConnectionString` for listening. Sending goes over the host's data source, which works through a pooler.
-- **A new channel** (FR-016): `LISTEN` on the live connection, by interrupting the wait. `Listening` is called for the new listener only. The same way serves `CatchUpAsync`.
+- **A new channel** (FR-016): `LISTEN` on the live connection, by interrupting the wait. It has the same limits as every other statement there, because a connection that is dead without an error may show here first. `Listening` is called for the new listener only. The same way serves `CatchUpAsync`.
 - **Hearing** (FR-013): after `LISTEN` the node sends itself a text with a random id on `elarion_nodes`, over a connection of the data source and never over the listening one, and calls `Listening` when it arrives. No arrival within 5 seconds counts as a
   failure of the connection. The probe after 7 quiet seconds is a `SELECT 1` with a command timeout of 5. Npgsql waits 2 seconds more for its attempt to cancel (measured: 17.0 s with a wait of 10), which makes 14; `Cancellation Timeout=-1` on the connection would save them and needs a data source of its own.
 - **Catching up** (FR-009): one `SELECT 1` on the listening connection. Callers that arrive while one is running wait for the *next*, never for the one that has already been sent, because it may have passed their commit. No answer within 2 seconds calls
@@ -170,6 +170,8 @@ one generated file would miss the others. On a server that renders pages the val
 - **`SettingsChangeHint` is public**, with the channel and `Write(scope, key)`: a settings store of the application's own has to tell of its changes, which `ISettingsChangePublisher` was for.
 - **On several nodes a settings watcher is called on a thread of its own**, because its callback is the application's and would hold up the hints of the whole node, the evictions among them. On one node the write calls it, as before.
 - **SC-001 is measured with the third slice**, on every host the scenarios of the cache run on: 1,000 rounds between two nodes on PostgreSQL, 50 on the others.
+- **The review of the finished build found cases in which a node did not know what it had missed**, and each has a test now: a `LISTEN` on a connection that was dead without an error waited 30 seconds, a hint that was not
+  out after 2 seconds left the old result on the node of its own command, and a listener that came while the last one left was told that it hears. `SendAfterCommit` went out at once inside a `TransactionScope`.
 - **The website's own pages advertised the second level of the cache** (`website/app`), which the list of pages below did not name.
 
 ### Measured

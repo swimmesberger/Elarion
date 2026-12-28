@@ -36,8 +36,12 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
     internal const string EchoChannel = "elarion_nodes";
 
     private const int MaxPerStatement = 50;
-    private const int MaxWaiting = 10_000;
+    internal const int MaxWaiting = 10_000;
     private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(10);
+
+    private const string WhatIsLost =
+        "Another node may answer from old cached results until they expire, and does not hear of a changed setting or of the client "
+        + "events that were published meanwhile.";
 
     private readonly NpgsqlDataSource _dataSource;
     private readonly NpgsqlDataSource? _direct;
@@ -56,7 +60,7 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
     private readonly ConcurrentDictionary<Task, bool> _underWay = new();
     private Task _sending = Task.CompletedTask;
     private bool _sendRunning;
-    private long _dropped;
+    private bool _isFullSaid;
     private long _statements;
     private long _sent;
 
@@ -64,7 +68,7 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
     private readonly HashSet<string> _listened = new(StringComparer.Ordinal);
     private CancellationTokenSource? _loopStop;
     private CancellationTokenSource _wake = new();
-    private TaskCompletionSource<bool>? _asked;
+    private Question? _asked;
     private Task _listening = Task.CompletedTask;
     // Which time the node hears, counted from 1, or 0 while it does not: a subscription compares it with what it was told.
     private long _hearing;
@@ -130,7 +134,7 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
     /// <inheritdoc />
     public Task SendAsync(string channel, string text, Task<bool>? commit = null) {
         NodeHint.Check(channel, text);
-        if (commit is null) return OutAsync(Enqueue(channel, text));
+        if (commit is null) return OutAsync(channel, text);
 
         var sending = FollowAsync(channel, text, commit);
         _underWay[sending] = true;
@@ -172,9 +176,13 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
             ObjectDisposedException.ThrowIf(_disposed, this);
             _subscriptions.Add(subscription);
             if (_loopStop is null) {
-                var loopStop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
-                _loopStop = loopStop;
-                _listening = Start(() => ListenLoopAsync(loopStop.Token));
+                _loopStop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                var (before, stop) = (_listening, _loopStop.Token);
+                _listening = Start(async () => {
+                    // After the loop of the listeners before: as it ends it takes back what a loop has noted, and that would be this one's.
+                    await before.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                    await ListenLoopAsync(stop).ConfigureAwait(false);
+                });
             }
             else if (!_listened.Contains(subscription.WireName)) {
                 wake = _wake;
@@ -189,30 +197,37 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
 
     /// <inheritdoc />
     public async ValueTask<bool> CatchUpAsync(CancellationToken cancellationToken = default) {
-        var started = Stopwatch.GetTimestamp();
-        try {
-            if (!_underWay.IsEmpty)
-                await Task.WhenAll(_underWay.Keys).WaitAsync(_timings.CallerTimeout, cancellationToken).ConfigureAwait(false);
+        // Another command's commit that takes long is no reason not to hear what is out already.
+        var isComplete = _underWay.IsEmpty
+                         || await EndsAsync(Task.WhenAll(_underWay.Keys), _timings.CallerTimeout, cancellationToken).ConfigureAwait(false);
 
-            TaskCompletionSource<bool> asked;
-            CancellationTokenSource? wake = null;
-            lock (_gate) {
-                // Nothing listens here, so there is nothing to have missed.
-                if (_subscriptions.Count == 0) return true;
-                if (_hearing == 0) return false;
+        Question asked;
+        CancellationTokenSource? wake = null;
+        lock (_gate) {
+            // Nothing listens here, so there is nothing to have missed.
+            if (_subscriptions.Count == 0) return isComplete;
+            if (_hearing == 0) return false;
 
-                // Never the question that is on its way: it may have passed the commit this caller is about.
-                if (_asked is null) {
-                    _asked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    wake = _wake;
-                }
-
-                asked = _asked;
+            // Never the question that is on its way: it may have passed the commit this caller is about.
+            if (_asked is null) {
+                _asked = new Question();
+                wake = _wake;
             }
 
-            wake?.Cancel();
-            var left = _timings.CallerTimeout - Stopwatch.GetElapsedTime(started);
-            return await asked.Task.WaitAsync(left > TimeSpan.Zero ? left : TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
+            asked = _asked;
+        }
+
+        wake?.Cancel();
+        // The loop answers in time, and has said that the node does not hear when it answers no. The limit is for a loop that a
+        // listener holds up.
+        return await EndsAsync(asked.Answer, 2 * _timings.CallerTimeout, cancellationToken).ConfigureAwait(false)
+               && await asked.Answer.ConfigureAwait(false) && isComplete;
+    }
+
+    private static async Task<bool> EndsAsync(Task task, TimeSpan limit, CancellationToken cancellationToken) {
+        try {
+            await task.WaitAsync(limit, cancellationToken).ConfigureAwait(false);
+            return true;
         }
         catch (TimeoutException) {
             return false;
@@ -278,6 +293,19 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
     // Sending.
 
     private Waiting Enqueue(string channel, string text) {
+        var waiting = Enqueue(channel, text, out var isFull, out var isSaid);
+        if (!isFull) return waiting;
+
+        NodeHintTelemetry.Dropped.Add(1);
+        if (!isSaid)
+            _logger.LogWarning(
+                "{Count} hints wait to be sent, and the oldest are dropped for new ones: this node sends more than the database takes, or "
+                + "the database is away. " + WhatIsLost, MaxWaiting);
+        return waiting;
+    }
+
+    private Waiting Enqueue(string channel, string text, out bool isFull, out bool isSaid) {
+        (isFull, isSaid) = (false, true);
         lock (_gate) {
             if (_disposed) return Waiting.Nowhere;
 
@@ -288,12 +316,13 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
                 return same;
             }
 
-            if (_waiting.Count == MaxWaiting) {
-                // The database is away and the host goes on: the oldest are the first that would be given up anyway.
+            // More than that when a statement failed meanwhile and its hints wait again.
+            if (_waiting.Count >= MaxWaiting) {
+                // The oldest are the first that would be given up anyway. Said once until nothing waits any more.
+                (isFull, isSaid, _isFullSaid) = (true, _isFullSaid, true);
                 _waitingByHint.Remove(_waiting[0].Hint);
-                _waiting[0].Out.TrySetResult();
+                _waiting[0].Out.TrySetResult(false);
                 _waiting.RemoveAt(0);
-                _dropped++;
             }
 
             var waiting = new Waiting(hint);
@@ -309,11 +338,19 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
     }
 
     private async Task FollowAsync(string channel, string text, Task<bool> commit) {
-        if (await commit.ConfigureAwait(false)) await OutAsync(Enqueue(channel, text)).ConfigureAwait(false);
+        if (await commit.ConfigureAwait(false)) await OutAsync(channel, text).ConfigureAwait(false);
     }
 
-    private async Task OutAsync(Waiting waiting) {
-        await waiting.Out.Task.WaitAsync(_timings.CallerTimeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    private async Task OutAsync(string channel, string text) {
+        try {
+            if (await Enqueue(channel, text).Out.Task.WaitAsync(_timings.CallerTimeout).ConfigureAwait(false)) return;
+        }
+        catch (TimeoutException) {
+            // It is tried again all the same.
+        }
+
+        // The other nodes hear it later or not at all. Whoever sent it goes on now, and must find this node as if it had (FR-001).
+        TellReceived(WireName(channel), text);
     }
 
     private async Task SendLoopAsync() {
@@ -322,10 +359,10 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
             Waiting[] batch;
             lock (_gate) {
                 if (_waiting.Count == 0 || _stop.IsCancellationRequested) {
-                    foreach (var left in _waiting) left.Out.TrySetResult();
+                    foreach (var left in _waiting) left.Out.TrySetResult(false);
                     _waiting.Clear();
                     _waitingByHint.Clear();
-                    _sendRunning = false;
+                    (_sendRunning, _isFullSaid) = (false, false);
                     return;
                 }
 
@@ -337,7 +374,7 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
 
             try {
                 await SendAsync(batch).ConfigureAwait(false);
-                foreach (var waiting in batch) waiting.Out.TrySetResult();
+                foreach (var waiting in batch) waiting.Out.TrySetResult(true);
                 delay = _timings.InitialRetryDelay;
                 continue;
             }
@@ -346,7 +383,7 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
             }
             catch (Exception) {
                 // Stopping: what was not sent is dropped.
-                foreach (var waiting in batch) waiting.Out.TrySetResult();
+                foreach (var waiting in batch) waiting.Out.TrySetResult(false);
                 continue;
             }
 
@@ -365,18 +402,16 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
 
     // In front again, so that the order stays, except what has been tried for long enough.
     private void PutBack(Waiting[] batch, Exception failure) {
-        long dropped;
+        int dropped;
         lock (_gate) {
             _waiting.InsertRange(0, batch);
-            var before = _waiting.Count;
-            _waiting.RemoveAll(waiting => {
+            dropped = _waiting.RemoveAll(waiting => {
                 if (Stopwatch.GetElapsedTime(waiting.Since) < _timings.RetryFor) return false;
 
                 _waitingByHint.Remove(waiting.Hint);
-                waiting.Out.TrySetResult();
+                waiting.Out.TrySetResult(false);
                 return true;
             });
-            (dropped, _dropped) = (_dropped + before - _waiting.Count, 0);
         }
 
         if (dropped == 0) {
@@ -385,10 +420,7 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
         }
 
         NodeHintTelemetry.Dropped.Add(dropped);
-        _logger.LogWarning(failure,
-            "{Count} hint(s) could not be sent for {Time} and are dropped. Another node may answer from old cached results until they "
-            + "expire, and does not hear of a changed setting or of the client events that were published meanwhile.", dropped,
-            _timings.RetryFor);
+        _logger.LogWarning(failure, "{Count} hint(s) could not be sent for {Time} and are dropped. " + WhatIsLost, dropped, _timings.RetryFor);
     }
 
     private async Task PauseAsync(TimeSpan delay) {
@@ -444,11 +476,11 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
     private async Task ListenAsync(bool wasInterrupted, CancellationToken stop) {
         var echo = Guid.CreateVersion7().ToString("N");
         var isHeard = false;
-        TaskCompletionSource<bool>? asked = null;
+        Question? asked = null;
         await using var connection = await (_direct ?? _dataSource).OpenConnectionAsync(stop).ConfigureAwait(false);
         connection.Notification += OnNotification;
         try {
-            await AddChannelsAsync([WireName(EchoChannel), .. NewChannels()]).ConfigureAwait(false);
+            await AddChannelsAsync([WireName(EchoChannel), .. NewChannels()], Timeout.InfiniteTimeSpan).ConfigureAwait(false);
             await HearItselfAsync().ConfigureAwait(false);
             lock (_gate) {
                 _processId = connection.ProcessID;
@@ -466,13 +498,13 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
                 }
 
                 if (NewChannels() is { Length: > 0 } added) {
-                    await AddChannelsAsync(added).ConfigureAwait(false);
+                    await AddChannelsAsync(added, Patience()).ConfigureAwait(false);
                     TellAll();
                 }
 
                 if (asked is not null) {
-                    await ProbeAsync().ConfigureAwait(false);
-                    asked.TrySetResult(true);
+                    await AskAsync("SELECT 1", Patience()).ConfigureAwait(false);
+                    asked.End(true);
                     continue;
                 }
 
@@ -481,7 +513,7 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
                     // Its end would otherwise run what follows inside the Cancel of whoever interrupted it.
                     if (!await connection.WaitAsync(_timings.QuietInterval, either.Token)
                             .ConfigureAwait(ConfigureAwaitOptions.ForceYielding))
-                        await ProbeAsync().ConfigureAwait(false);
+                        await AskAsync("SELECT 1", _timings.CallerTimeout).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!stop.IsCancellationRequested && wake.IsCancellationRequested) {
                     // Somebody wants something: the connection is as it was, and nothing is lost.
@@ -490,16 +522,21 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
         }
         finally {
             connection.Notification -= OnNotification;
-            TaskCompletionSource<bool>? next;
             lock (_gate) {
                 _listened.Clear();
                 _processId = 0;
-                (next, _asked) = (_asked, null);
             }
 
             Hearing(false);
-            asked?.TrySetResult(false);
-            next?.TrySetResult(false);
+            asked?.End(false);
+        }
+
+        // What is left of the time in which those who asked get an answer: they may have waited for the statement before.
+        TimeSpan Patience() {
+            if (asked is null) return _timings.CallerTimeout;
+
+            var left = _timings.CallerTimeout - Stopwatch.GetElapsedTime(asked.Since);
+            return left > TimeSpan.Zero ? left : TimeSpan.Zero;
         }
 
         string[] NewChannels() {
@@ -507,11 +544,9 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
                 return [.. _subscriptions.Select(static s => s.WireName).Where(name => !_listened.Contains(name)).Distinct(StringComparer.Ordinal)];
         }
 
-        async Task AddChannelsAsync(string[] names) {
-            await using var listen = connection.CreateCommand();
-            listen.CommandText = string.Join("; ", names.Select(static name =>
-                "LISTEN \"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\""));
-            await listen.ExecuteNonQueryAsync(stop).ConfigureAwait(false);
+        async Task AddChannelsAsync(string[] names, TimeSpan patience) {
+            await AskAsync(string.Join("; ", names.Select(static name =>
+                "LISTEN \"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"")), patience).ConfigureAwait(false);
             lock (_gate) _listened.UnionWith(names);
         }
 
@@ -529,17 +564,19 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
             }
         }
 
-        async Task ProbeAsync() {
-            await using var probe = connection.CreateCommand();
-            probe.CommandText = "SELECT 1";
-            probe.CommandTimeout = (int)Math.Ceiling(_timings.ProbeTimeout.TotalSeconds);
-            var answer = probe.ExecuteNonQueryAsync(stop);
+        // Every statement on this connection: one that is dead without an error shows here, whatever it was asked.
+        async Task AskAsync(string sql, TimeSpan patience) {
+            await using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.CommandTimeout = (int)Math.Ceiling(_timings.ProbeTimeout.TotalSeconds);
+            var answer = command.ExecuteNonQueryAsync(stop);
             try {
-                await answer.WaitAsync(_timings.CallerTimeout, CancellationToken.None).ConfigureAwait(false);
+                await answer.WaitAsync(patience, CancellationToken.None).ConfigureAwait(false);
             }
             catch (TimeoutException) when (!answer.IsCompleted) {
                 // Nobody knows what it has missed until the answer is there, or the command's own timeout ends the connection.
                 Hearing(false);
+                asked?.End(false);
                 await answer.ConfigureAwait(false);
                 Hearing(true);
             }
@@ -551,15 +588,26 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
                 return;
             }
 
-            Subscription[] told;
-            lock (_gate) told = [.. _subscriptions.Where(s => string.Equals(s.WireName, args.Channel, StringComparison.Ordinal))];
-            foreach (var subscription in told) subscription.TellReceived(args.Payload);
+            TellReceived(args.Channel, args.Payload);
         }
     }
 
+    private void TellReceived(string wireName, string text) {
+        Subscription[] told;
+        lock (_gate) told = [.. _subscriptions.Where(s => string.Equals(s.WireName, wireName, StringComparison.Ordinal))];
+        foreach (var subscription in told) subscription.TellReceived(text);
+    }
+
     private void Hearing(bool hears) {
-        lock (_gate) _hearing = hears ? ++_hearings : 0;
+        Question? asked = null;
+        lock (_gate) {
+            _hearing = hears ? ++_hearings : 0;
+            if (!hears) (asked, _asked) = (_asked, null);
+        }
+
         TellAll();
+        // After the listeners: whoever goes on with this answer finds a cache that knows it as well.
+        asked?.End(false);
     }
 
     private void TellAll() {
@@ -570,16 +618,22 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
 
     private async ValueTask UnsubscribeAsync(Subscription subscription) {
         CancellationTokenSource? stop;
+        Question? asked;
         Task listening;
         lock (_gate) {
             if (!_subscriptions.Remove(subscription) || _subscriptions.Count > 0) return;
 
-            // The last listener: the loop ends and closes its connection; the next listener starts a new one.
-            stop = _loopStop;
-            _loopStop = null;
+            // The last listener: the loop ends and closes its connection; the next listener starts a new one, and must not be told
+            // meanwhile that it hears, because of what this loop heard.
+            (stop, _loopStop) = (_loopStop, null);
+            (asked, _asked) = (_asked, null);
+            _listened.Clear();
+            _hearing = 0;
             listening = _listening;
         }
 
+        // Nothing listens any more, so there is nothing to have missed.
+        asked?.End(true);
         if (stop is null) return;
 
         await stop.CancelAsync().ConfigureAwait(false);
@@ -608,13 +662,26 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
 
         public long Since { get; set; } = Stopwatch.GetTimestamp();
 
-        /// <summary>Ends when the text was sent or given up.</summary>
-        public TaskCompletionSource Out { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        /// <summary>Ends when the text was sent, with <see langword="false"/> when it was given up.</summary>
+        public TaskCompletionSource<bool> Out { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         private static Waiting Ended() {
             var waiting = new Waiting(default);
-            waiting.Out.SetResult();
+            waiting.Out.SetResult(false);
             return waiting;
+        }
+    }
+
+    /// <summary>Whether the node has heard everything so far, for all who asked since the question before was sent.</summary>
+    private sealed class Question {
+        private readonly TaskCompletionSource<bool> _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public long Since { get; } = Stopwatch.GetTimestamp();
+
+        public Task<bool> Answer => _answer.Task;
+
+        public void End(bool hasHeard) {
+            _answer.TrySetResult(hasHeard);
         }
     }
 

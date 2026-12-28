@@ -140,7 +140,8 @@ public sealed class RateCards : INodeHintListener, IAsyncDisposable {
 
 - **`Received`, `Listening` and `Interrupted` must not block.** They run where the hint arrives, and the next hint waits for them. `Listening` can be called at
   any time, also twice in a row.
-- **The sender hears its own hints** like every other node, once.
+- **The sender hears its own hints** like every other node, as a rule once. A hint of a commit that is not out within two seconds is told to the
+  listeners of its own node at once, and they may hear it again later: the command goes on, and its own node must not answer what it just changed.
 - **Every node hears the hints in the order of the commits**, whatever channel they are on.
 - **A text may come from another version** of the application, because two run side by side during a deployment. Ignore what you cannot read.
 
@@ -150,7 +151,8 @@ one node. `false` means that the node does not hear at the moment, so what it ke
 ## When a node does not hear
 
 A node of several asks its listening connection after seven quiet seconds, so it knows within 15 that it is dead. It then says so in the log, once per interruption, and
-connects again. A hint that could not be sent is tried again for a minute, and dropped with a warning after it. A node that stops first sends what waits, for up to two seconds.
+connects again. A hint that could not be sent is tried again for a minute, and dropped with a warning after it. When more than 10,000 wait, the oldest go, with a warning as well.
+A node that stops first sends what waits, for up to two seconds.
 
 At the start a node sends itself a hint. When that does not come back within five seconds, the log names `Elarion:Hints:ConnectionString`: the usual reason is a pooler in transaction mode.
 

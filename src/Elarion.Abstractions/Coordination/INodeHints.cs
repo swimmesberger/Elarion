@@ -37,8 +37,8 @@ public interface INodeHints {
     void Send(string channel, string text);
 
     /// <summary>
-    /// Sends as <see cref="Send"/> does. The task ends when the text has left this node, and after two seconds at the latest;
-    /// it is then tried again all the same. The task does not fail.
+    /// Sends as <see cref="Send"/> does. The task ends when the text has left this node, and after two seconds at the latest: it is then
+    /// tried again all the same, and this node's own listeners have been told, who may hear it twice. The task does not fail.
     /// </summary>
     /// <param name="channel">The channel.</param>
     /// <param name="text">What changed.</param>
@@ -66,8 +66,9 @@ public interface INodeHints {
     /// </summary>
     /// <param name="cancellationToken">Cancels the wait of this caller.</param>
     /// <returns>
-    /// <see langword="false"/> when the node does not hear the others at the moment, or got no answer within two seconds: it
-    /// then knows nothing about what it may have missed.
+    /// <see langword="false"/> when the node does not hear the others at the moment, or got no answer in time, about two seconds: it
+    /// then knows nothing about what it may have missed, and its listeners have been told so. Also when a commit that is under way
+    /// does not end in that time.
     /// </returns>
     ValueTask<bool> CatchUpAsync(CancellationToken cancellationToken = default);
 }

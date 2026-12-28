@@ -224,6 +224,19 @@ public abstract partial class CachedAnswersTests : IAsyncLifetime {
         There.Probe.Reads.Should().Be(reads);
     }
 
+    // A thousand pages query again after one event: the first of them runs the handler, for all.
+    [Fact]
+    public async Task Spec0150_FR010_ManyWhoAskForACurrentAnswer_AfterAChange_RunTheHandlerOnce() {
+        await There.QueryAsync(Id);
+        (await Here.SendAsync(new RenameCacheNote.Command(Id, "new"))).IsSuccess.Should().BeTrue();
+        var reads = There.Probe.Reads;
+
+        (await Task.WhenAll(Enumerable.Range(0, 1000).Select(_ => Task.Run(() => There.QueryCurrentAsync(Id), Ct))))
+            .Should().OnlyContain(static name => name == "new");
+
+        There.Probe.Reads.Should().Be(reads + 1);
+    }
+
     [Fact]
     public async Task Spec0150_FR032_WorkThatIsNoRequest_GetsACurrentAnswer_WithoutAskingForIt() {
         for (var round = 1; round <= 100; round++) {

@@ -7,6 +7,7 @@ using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Elarion.Tests.Migrations;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -132,13 +133,113 @@ public sealed class PostgreSqlNodeHintsTests(PostgreSqlMigrationsFixture fixture
 
         network.IsSilent = true;
         (await node.Hints.CatchUpAsync(Ct)).Should().BeFalse();
-        await Wait.UntilAsync(() => log.Interruptions == 1);
+        // Whoever gets this answer goes on, so the cache must know by then that it may have missed something.
+        log.Interruptions.Should().Be(1);
         (await node.Hints.CatchUpAsync(Ct)).Should().BeFalse();
         node.PostgreSql.IsHearing.Should().BeFalse();
         network.IsSilent = false;
 
         await HeardAsync(log, 2);
         (await node.Hints.CatchUpAsync(Ct)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Spec0150_FR013_AConnectionThatIsDeadWithoutAnError_IsNoticed_WhenNobodyAsks() {
+        await using var network = new CountingForwarder(_database);
+        var node = Node(Quick, network.ConnectionString);
+        var log = new HintLog();
+        await using var _ = node.Hints.Listen("one", log);
+        await HeardAsync(log, 1);
+
+        network.IsSilent = true;
+
+        await Wait.UntilAsync(() => log.Interruptions == 1);
+        node.PostgreSql.IsHearing.Should().BeFalse();
+        network.IsSilent = false;
+        await HeardAsync(log, 2);
+    }
+
+    // A page that subscribes first after the connection has died: its LISTEN is what waits then, and not the question of a quiet node.
+    [Fact]
+    public async Task Spec0150_FR013_AConnectionThatIsDeadWithoutAnError_IsNoticed_ByAFurtherListener() {
+        await using var network = new CountingForwarder(_database);
+        var node = Node(Quick with { QuietInterval = TimeSpan.FromMinutes(5) }, network.ConnectionString);
+        var (log, further) = (new HintLog(), new HintLog());
+        await using var _ = node.Hints.Listen("one", log);
+        await HeardAsync(log, 1);
+
+        network.IsSilent = true;
+        await using var __ = node.Hints.Listen("two", further);
+
+        await Wait.UntilAsync(() => log.Interruptions == 1);
+        (await node.Hints.CatchUpAsync(Ct)).Should().BeFalse();
+        further.Listenings.Should().Be(0);
+        network.IsSilent = false;
+        await HeardAsync(log, 2);
+        await HeardAsync(further, 1);
+    }
+
+    [Fact]
+    public async Task Spec0150_FR016_AListenerThatComesWhileTheLastOneLeaves_IsHeard() {
+        var node = Node();
+        for (var round = 0; round < 30; round++) {
+            var log = new HintLog();
+            var leaving = node.Hints.Listen("one", new HintLog());
+            if (round % 2 == 0) await Wait.UntilAsync(() => node.PostgreSql.IsHearing);
+            var left = leaving.DisposeAsync();
+            await using var _ = node.Hints.Listen("one", log);
+            await left;
+            await HeardAsync(log, 1);
+
+            await node.Hints.SendAsync("one", "a");
+            (await node.Hints.CatchUpAsync(Ct)).Should().BeTrue();
+            log.Heard.Should().Equal("a");
+            log.Interruptions.Should().Be(0);
+        }
+    }
+
+    // The loop of the listener that left still runs when the next one comes, and what it takes back as it ends is not the other's.
+    [Fact]
+    public async Task Spec0150_FR016_AListenerThatComesWhileTheLoopOfTheLastOneIsHeldUp_GoesOnHearing() {
+        var node = Node();
+        using var held = new HeldListener();
+        var leaving = node.Hints.Listen("one", held);
+        await Wait.UntilAsync(() => node.PostgreSql.IsHearing);
+        node.Hints.Send("one", "a");
+        await Wait.UntilAsync(() => held.IsHeld);
+
+        var left = leaving.DisposeAsync();
+        var log = new HintLog();
+        await using var _ = node.Hints.Listen("two", log);
+        await Task.Delay(500, Ct);
+        held.Release();
+        await left;
+
+        await HeardAsync(log, 1);
+        (await node.Hints.CatchUpAsync(Ct)).Should().BeTrue();
+        log.Interruptions.Should().Be(0);
+    }
+
+    private sealed class HeldListener : INodeHintListener, IDisposable {
+        private readonly ManualResetEventSlim _released = new();
+
+        public volatile bool IsHeld;
+
+        public void Received(string text) {
+            IsHeld = true;
+            _released.Wait(TimeSpan.FromSeconds(30));
+        }
+
+        public void Listening() {
+        }
+
+        public void Release() {
+            _released.Set();
+        }
+
+        public void Dispose() {
+            _released.Dispose();
+        }
     }
 
     [Fact]
@@ -203,6 +304,29 @@ public sealed class PostgreSqlNodeHintsTests(PostgreSqlMigrationsFixture fixture
         ofSecond.Heard.Should().BeEmpty();
     }
 
+    // The same database and no schema: only the setting tells the two apart.
+    [Fact]
+    public async Task Spec0150_FR031_TwoApplicationsWithAScopeOfTheirOwn_DoNotHearEachOther() {
+        var (first, same, second) = (InScope("first"), InScope("first"), InScope("second"));
+        var (ofSame, ofSecond) = (new HintLog(), new HintLog());
+        await using var _ = same.Hints.Listen("one", ofSame);
+        await using var __ = second.Hints.Listen("one", ofSecond);
+        await HeardAsync(ofSame, 1);
+        await HeardAsync(ofSecond, 1);
+
+        await first.Hints.SendAsync("one", "a");
+        (await same.Hints.CatchUpAsync(Ct)).Should().BeTrue();
+        (await second.Hints.CatchUpAsync(Ct)).Should().BeTrue();
+
+        ofSame.Heard.Should().Equal("a");
+        ofSecond.Heard.Should().BeEmpty();
+
+        HintNode InScope(string scope) {
+            return Node(configure: services => services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
+                .AddInMemoryCollection([KeyValuePair.Create<string, string?>("Elarion:Hints:Scope", scope)]).Build()));
+        }
+    }
+
     // Nodes of the version before this one use the plain name (FR-030).
     [Fact]
     public async Task Spec0150_FR030_WithoutASchema_TheChannelIsTheOneOfTheVersionBefore() {
@@ -252,6 +376,50 @@ public sealed class PostgreSqlNodeHintsTests(PostgreSqlMigrationsFixture fixture
         await Wait.UntilAsync(() => sender.Logs.Has(LogLevel.Warning, "are dropped"));
         sender.Logs.Entries.Single(static entry => entry.Level == LogLevel.Warning).Message.Should().StartWith("2 hint(s)");
         PostgreSqlHintTimings.Default.RetryFor.Should().Be(TimeSpan.FromMinutes(1));
+    }
+
+    // The command has committed and is answered: its own node must not go on answering what it has evicted.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Spec0150_FR001_AHintThatIsNotOutInTime_IsHeardByItsOwnNodeAllTheSame(bool isDropped) {
+        await using var network = new CountingForwarder(_database);
+        var timings = Quick with { RetryFor = isDropped ? TimeSpan.FromMilliseconds(100) : TimeSpan.FromMinutes(1) };
+        // It listens past the network that fails, so it counts as hearing.
+        var node = Node(timings, network.ConnectionString, configure: services =>
+            services.AddElarionNodeHints(options => options.ConnectionString = _database));
+        var log = new HintLog();
+        await using var _ = node.Hints.Listen("one", log);
+        await HeardAsync(log, 1);
+
+        if (isDropped) network.IsAway = true;
+        else network.IsSilent = true;
+        await node.Hints.SendAsync("one", "a", Task.FromResult(true));
+
+        log.Heard.Should().Equal("a");
+        (await node.Hints.CatchUpAsync(Ct)).Should().BeTrue();
+        log.Interruptions.Should().Be(0);
+        network.IsSilent = false;
+    }
+
+    [Fact]
+    public async Task Spec0150_FR015_WhenTooManyHintsWait_TheOldestGo_AndTheLogSaysSoOnce() {
+        await using var network = new CountingForwarder(_database);
+        var (sender, hearer) = (Node(Quick, network.ConnectionString), Node());
+        var log = new HintLog();
+        await using var _ = hearer.Hints.Listen("one", log);
+        await HeardAsync(log, 1);
+        network.IsAway = true;
+
+        for (var i = 0; i < PostgreSqlHints.MaxWaiting + 500; i++) sender.Hints.Send("one", i.ToString());
+        sender.Logs.Entries.Where(static entry => entry.Level == LogLevel.Warning).Should().ContainSingle()
+            .Which.Message.Should().Contain("10000 hints wait");
+        network.IsAway = false;
+
+        await Wait.UntilAsync(() => log.Heard.Contains((PostgreSqlHints.MaxWaiting + 499).ToString()), TimeSpan.FromSeconds(60));
+        // One statement was perhaps on its way when they became too many.
+        log.Heard.Count.Should().BeInRange(PostgreSqlHints.MaxWaiting, PostgreSqlHints.MaxWaiting + 50);
+        sender.Logs.Entries.Count(static entry => entry.Level == LogLevel.Warning).Should().Be(1);
     }
 
     [Theory]

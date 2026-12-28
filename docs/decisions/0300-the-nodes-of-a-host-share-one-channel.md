@@ -61,6 +61,7 @@ notices. For a queue that costs one polling interval. An eviction or a settings 
    the question. When there is no answer within 2 seconds, the node counts as not hearing until there is one, so nobody waits for a dead connection twice.
 
 7. **A failed send is tried again for a minute**, then dropped with a warning. Today one broken pooled connection loses a hint. A node that stops sends what waits first, for up to 2 seconds, because every deployment stops every node.
+   A command does not wait longer than 2 seconds for its hint. When it is not out by then, the node tells its own listeners directly, so that the command's own node never answers what it has changed; they may hear the text a second time. The other nodes hear it when it is out.
 
 8. **Where the commit and the channel are not in one database, the hint follows the commit.** That is so under a store per tenant, where the nodes listen on the catalog, and for a channel
    that is not PostgreSQL. The command answers when the hint is out, so whoever asks another node after the answer is not faster than the hint. The channel says itself whether it can be part of a transaction, so nothing is written to PostgreSQL for a host that replaced it.
