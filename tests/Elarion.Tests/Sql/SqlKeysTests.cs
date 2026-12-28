@@ -73,7 +73,12 @@ public sealed class SqlKeysTests {
 
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
-        allocated.Should().Be(0, "the list and the array binders read the keys from a pooled array (ADR-0179)");
+        // Zero expected, but the runtime empties the shared pool in a garbage collection when memory is short, and the
+        // next binding then fills it again with one array. A tenth of an array per binding absorbs that without letting
+        // a new array for each binding (8,000 bytes) pass.
+        var bytesPerBinding = allocated / (iterations * 2d);
+        bytesPerBinding.Should().BeLessThan(values.Count * sizeof(long) / 10d,
+            "the list and the array binders read the keys from a pooled array (ADR-0179)");
         statement.Sum.Should().Be((iterations + 1) * 2 * 500_500L);
     }
 
