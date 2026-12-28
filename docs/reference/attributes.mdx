@@ -1202,25 +1202,27 @@ Operation requirements are class attributes the handler-registration generator r
 
 ### `[ResourceFilter<TEntity>]`
 
-- **Package:** `Elarion.Abstractions` · **Applies to:** class (generic attribute, `where TEntity : class`)
-- **Triggers:** the data-level **list filter** (Leg B). Declared on a dedicated partial class (the entity stays clean, like `[Keyset<T>]`); the EF Core generator completes it as an `IQueryAuthorizer<TEntity>` whose predicate composes the rules as `AND(scope rules) AND OR(grant rules)` and pushes it into SQL via `source.WhereAuthorized(authorizer, currentUser)` **before** paging. Diagnostics `ELRES001`–`ELRES005`.
+- **Package:** `Elarion.Abstractions` · **Applies to:** class (partial, top-level)
+- **Triggers:** declares which rows of a type a caller may access, on a dedicated partial class ([ADR-0287](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0287-a-resource-filter-of-the-sql-tier-is-a-predicate.md)). A row meets every scope and at least one grant. The type decides who completes the class. Over a `[SqlRecord]`, the SQL generator adds the predicates `Allows(user, operation, alias)` and `Denies(…)`, which a statement splices, and the module registers the point check of `[RequireResource(typeof(TEntity))]`. Over an EF Core entity, the class is an `IQueryAuthorizer<TEntity>` that a query applies with `source.WhereAuthorized(authorizer, currentUser)` **before** paging. Diagnostics `ELSQL080` (SQL record), `ELRES001`–`ELRES006` (EF Core), `ELMOD007`.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `TEntity` | type parameter (`where TEntity : class`) | required | The entity being authorized. |
-| `OwnerProperty` | `string?` (init) | `null` | A **grant** (OR): the row is visible when this column equals the caller's `UserId`. Type Guid/string/int/long. |
-| `TenantProperty` | `string?` (init) | `null` | A **scope** (AND): every visible row's column must equal the caller's tenant claim. Type Guid/string/int/long. |
+| `TEntity` | type parameter | required | The `[SqlRecord]`, of the same project, or the EF Core entity. |
+| `OwnerProperty` | `string?` (init) | `null` | A **grant**: the column equals the caller's `UserId`. Type `Guid`, `string`, `int` or `long`; on Elarion.Sql also a type whose converter stores one of these. |
+| `TenantProperty` | `string?` (init) | `null` | A **scope**: the column equals the caller's tenant claim. The same types. |
 | `TenantClaimType` | `string` (init) | `"tenant"` | The claim type the tenant value is read from. |
-| `Shared` | `bool` (init) | `false` | A **grant** (OR): a correlated `EXISTS` over the resource-grants table for the caller's user **or any of their roles**, for the operation `WhereAuthorized` asks (defaults to `Read`). Makes the filter a **scoped service** (no static `Specification`); requires `ResourceTypeName` (else `ELRES005`) and a reference to `Elarion.Authorization.EntityFrameworkCore`. |
-| `ResourceTypeName` | `string?` (init) | `null` | The resource-type discriminator stored in the grants table (e.g. `"Contact"`), used by the `Shared` `EXISTS`. |
-| `IdProperty` | `string` (init) | `"Id"` | The entity key property whose stringified value matches the grant's resource id. Type Guid/string/int/long. |
-| `BypassPermission` | `string?` (init) | `null` | A permission (`"{resource}.{verb}"`) whose holders see every row of their scope: the owner and grant rules are lifted, the `TenantProperty` scope still applies (unrestricted only without one). A caller holds it by the host's grants, permission sets expanded, or a permission claim (`ICurrentUser.HoldsPermission`). |
-| `BypassRole` | `string?` (init) | `null` | A role whose members see every row of their scope, with the same rules as `BypassPermission`; with both set, either one bypasses. |
-| `Register` | `bool` (init) | `true` | Whether the host bootstrapper registers the filter as `IQueryAuthorizer<TEntity>`. Set `false` on a **building block** of a composed rule and register the composition; two registered filters for one entity are `ELMOD007`. |
+| `Shared` | `bool` (init) | `false` | A **grant**: a share in the resource-grants table for the caller's user id **or any of their roles**, for the operation asked. Needs `Elarion.Authorization.PostgreSql` for a SQL record. On EF Core it needs `Elarion.Authorization.EntityFrameworkCore` and `ResourceTypeName` (else `ELRES005`), makes the filter a **scoped service** (no static `Specification`), and `WhereAuthorized` asks for `Read` by default. |
+| `ResourceTypeName` | `string?` (init) | `null` | The discriminator the shares are recorded under (e.g. `"Contact"`). Unset, it is the full type name on Elarion.Sql. |
+| `IdProperty` | `string?` (init) | the `[SqlKey]`, or `Id` on EF Core | The property an id names a row by; its text is a share's resource id. Required for a composite `[SqlKey]`, unless the filter is neither registered nor shared. |
+| `BypassPermission` | `string?` (init) | `null` | A permission (`"{resource}.{verb}"`) whose holders need no grant; the scopes still apply. A caller holds it by the host's grants, permission sets expanded, or a permission claim (`ICurrentUser.HoldsPermission`). |
+| `BypassRole` | `string?` (init) | `null` | A role whose members need no grant. With both set, either one bypasses. |
+| `Allow` | `string[]` (init) | `[]` | Further **grants**: names of static members of the class. On Elarion.Sql a `static SqlStatement` method that takes a `SqlResourceRequest<TEntity>`; on EF Core a property or field typed `IQueryAuthorizer<TEntity>`. See [Rules the properties do not express](/docs/concepts/resource-authorization#rules-the-properties-do-not-express). |
+| `Require` | `string[]` (init) | `[]` | Further **scopes**: members of the same shape, which hold for a bypass too. |
+| `Register` | `bool` (init) | `true` | Whether the module registers the filter: as the record's point check, or as `IQueryAuthorizer<TEntity>`. Set `false` on a **building block** of another rule; two registered filters for one type are `ELMOD007`. |
 
 <Callout type="info">
-  Consume the filter by injecting `IQueryAuthorizer<TEntity>` (the form that works for `Shared`). A field-only
-  filter (`OwnerProperty`/`TenantProperty`, no `Shared`) is stateless, so the generator *also* exposes a static
+  On EF Core, consume the filter by injecting `IQueryAuthorizer<TEntity>` (the form that works for `Shared`). A field-only
+  filter (no `Shared`) is stateless, so the generator *also* exposes a static
   `Specification` singleton. Both are auto-registered as `IQueryAuthorizer<TEntity>`, module-feature-gated — with
   `TryAdd`, so an `IQueryAuthorizer<TEntity>` the application registers itself (a composed rule) is the one that
   resolves.

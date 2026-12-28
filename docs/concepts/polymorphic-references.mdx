@@ -167,7 +167,9 @@ public void Configure(EntityTypeBuilder<Note> note) {
 `num_nonnulls` is PostgreSQL's; another provider spells the CHECK as a sum of
 `CASE WHEN column IS NULL THEN 0 ELSE 1 END`. Querying needs no helper — "the notes of contact X" is
 `WHERE contact_id = @contactId`, or `db.Notes.Where(n => n.ContactId == id)` — and a `(kind, id)` value the API exposes
-maps to one of those predicates in the application, which owns that vocabulary. On EF Core the nullable pointer works
+maps to one of those predicates in the application, which owns that vocabulary. Notes that are visible when their contact is
+take the contact's rule: on Elarion.Sql in an `Allow` method of the
+[note's filter](/docs/concepts/resource-authorization#rules-the-properties-do-not-express). On EF Core the nullable pointer works
 directly with
 [`WhereAuthorizedVia`](/docs/concepts/resource-authorization#data-that-belongs-to-a-resource):
 `db.Notes.WhereAuthorizedVia(n => n.ContactId, db.Contacts, c => (Guid?)c.Id, contactAccess, user)`.

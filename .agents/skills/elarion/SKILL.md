@@ -655,8 +655,13 @@ the Vite dev server and proxy the operations to the host.
 - **Row visibility is declared once.** `[ResourceFilter<T>]` (with `BypassPermission` for admins — it lifts owner and
   sharing rules, never the tenant scope) filters lists;
   data that belongs to a record (notes, files) uses `WhereAuthorizedVia(...)` on its owner's filter; extra rules are
-  composed with `QueryAuthorizers.AnyOf/AllOf`; a hidden record's point check is
+  static members of the filter class named in `Allow` (grants) and `Require` (scopes, which a bypass does not lift):
+  an `IQueryAuthorizer<T>` made with `QueryAuthorizers` on EF Core; a hidden record's point check is
   `[RequireResource(..., DenyAs = ResourceDenial.NotFound)]` — never a hand-copied visibility predicate per table.
+  Over a `[SqlRecord]` the same attribute gives a predicate: splice
+  `ContactAccess.Allows(user, ResourceOperation.Read)` into every list statement (nothing adds it for you); the point
+  check of `[RequireResource]` is registered with the module. `Allow` and `Require` name methods there,
+  `static SqlStatement Name(SqlResourceRequest<T> request)`.
 - **The UI reads requirements from the contract.** The schema exports each method's `requires`, `readOnly` and
   `[ClientTag]` hints; gate actions with `canCall(rpcMethodInfo[method], capabilities)` instead of repeating
   permission names at call sites (pass `{ params }` for a member-scoped permission).

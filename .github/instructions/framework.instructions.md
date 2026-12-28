@@ -201,7 +201,9 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   interpolation binds values; only explicit trusted identifier fragments are verbatim. The only predicate the
   generator writes is a record's key, with its version when it has one (the key statements, ADR-0137), a set of
   keys or of a declared `[SqlForeignKey]`'s values (rows and children by keys, ADR-0157), and an archive's own
-  `archived_at` in its purge (ADR-0155); any other predicate, a join or a set-based statement stays hand-written. No
+  `archived_at` in its purge (ADR-0155). A resource filter over a record (`[ResourceFilter]`, ADR-0287) is data the generator writes
+  and `SqlResourceRule` makes a predicate of, spliced by the application; it fails closed, qualifies every column, and its
+  point check runs the same predicate. Any other predicate, a join or a set-based statement stays hand-written. No
   navigation properties or lazy loading: children are a second statement and a grouping. The set-based moves into an archive table take the caller's predicate as written, and the insert from a query (ADR-0250) the caller's query, between the record's column lists. Use real bulk COPY for
   bulk throughput rather than growing convenience batch APIs into a second bulk subsystem. A statement batch
   (`db.CreateBatch()`, ADR-0263) is for a handful of different statements that do not need each other's answers, never

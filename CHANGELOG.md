@@ -9,6 +9,22 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Resource filters on the SQL tier** (`Elarion.Sql`, `Elarion.Authorization.PostgreSql`, `Elarion.Generators`, ADR-0287,
+  spec 0138). `[ResourceFilter<Contact>]`, until now for EF Core entities, declares which rows of a `[SqlRecord]` a caller may
+  access: owner, tenant claim, shares, a bypass permission or role, and further grants (`Allow`) and scopes (`Require`) as
+  static methods that answer a `SqlStatement`. A list splices `ContactAccess.Allows(user, operation)`, and
+  `[RequireResource(typeof(Contact))]` runs the same predicate for one key, registered with the module. `Denies` answers the
+  hidden rows. An anonymous caller and one without the tenant claim get nothing. The build reports `ELSQL080`, and
+  `ELMOD007` for two registered filters of one record. `ResourceGrantSql.SharedWith` is the share lookup for a statement of
+  your own. A keyed `IResourceAuthorizer` written by hand for such a record can go. A filter over a type that is a `[SqlRecord]`
+  is no `IQueryAuthorizer<T>` any more; for an EF Core query, map a type without `[SqlRecord]`. See
+  [Resource authorization](https://elarion.wimmesberger.dev/docs/concepts/resource-authorization#on-elarionsql).
+- **Further rules in a `[ResourceFilter]` on EF Core** (`Elarion.Abstractions`, `Elarion.EntityFrameworkCore`, ADR-0287). `Allow`
+  (grants) and `Require` (scopes, which a bypass does not lift) name static members of the filter class typed
+  `IQueryAuthorizer<T>`, made with `QueryAuthorizers`. The list, the point check and "who may see this record" follow them, so a
+  composed rule no longer needs a second class and a registration. A name that is no such member is `ELRES006`. `IdProperty` is
+  now nullable; unset, it is still `Id` for an entity. See
+  [Rules the properties do not express](https://elarion.wimmesberger.dev/docs/concepts/resource-authorization#rules-the-properties-do-not-express).
 - **ASP.NET Core Identity without EF Core** (`Elarion.Identity.PostgreSql`, new; `Elarion.Sql`, `Elarion.AspNetCore`, ADR-0288, spec
   0139). `AddElarionIdentity<TUser, TRole>().AddElarionPostgreSqlStores<TUser, TRole, TKey>()` keeps users, roles, claims, external
   logins, tokens, second factors, lockout and passkeys on the SQL session, so they commit with the handler's other writes. The user and
