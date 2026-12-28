@@ -238,8 +238,10 @@ the consumer's private queue.
   `.MeterName` to the host's [telemetry](/docs/capabilities/telemetry).
 - **Nodes:** the keys of a journal are divided into 16 slices per consumer, and the nodes share the slices. A node that
   stops hands its slices over at once. Those of a node that died go to the others when its lease ends, after 30 seconds
-  unless `Elarion:Journals:LeaseDuration` says otherwise. On PostgreSQL, a node that cannot renew its lease cancels the
-  tokens of its running calls when nine tenths of it are over, before another node may take them over. A node that dies soon after every start gets none.
+  unless `Elarion:Journals:LeaseDuration` says otherwise. A node that dies soon after every start gets none. On PostgreSQL, a
+  node that cannot renew its lease cancels the tokens of its running calls when nine tenths of it are over, before another
+  node may take them over. On SQLite the other processes start no call while one misses its renewals, until it renewed or
+  had the file to itself for a second: one of them alone could keep the file for longer than a lease.
 - **Polling:** an append wakes the consumers of every node. Besides, each node looks once a second with one statement for
   all consumers, however many there are.
 - **Scale:** a journal is for one to ten nodes on one PostgreSQL. Beyond that tier use a log such as Kafka beside Elarion.
