@@ -484,8 +484,6 @@ minor releases may include breaking changes.
   warning where a plain `ICommand` is sent alone, or is a workflow step or its undo, while the handler the build sees
   answers a value: the send finds no handler and throws at run time. What to write instead: declare the response
   (`ICommand<Command, Response>`), or name both type arguments. It fails a build under `TreatWarningsAsErrors`.
-- **`AddElarionPostgreSqlClientEvents()` without a connection string** (`Elarion.ClientEvents.PostgreSql`): the
-  fan-out across nodes on the host's own `NpgsqlDataSource`.
 - **Durable objects: the runtime** (`Elarion.DurableObjects`, new; `Elarion.Abstractions`): a class marked
   `[DurableObject("name")]` keeps a small state per key, and its calls run one at a time across nodes, each in the
   caller's transaction or one of its own, saving the state when the method succeeds and undoing everything when it
@@ -528,7 +526,7 @@ minor releases may include breaking changes.
   whose input needs a value). Advances and steps are spans under the trace that started the run, and runs, advances
   and steps are counted (`WorkflowTelemetry`, source and meter `Elarion.Workflows`). See
   [Workflows](https://elarion.wimmesberger.dev/docs/capabilities/workflows).
-- **Client events per tenant** (`Elarion.Abstractions`, `Elarion.ClientEvents`, `Elarion.ClientEvents.PostgreSql`,
+- **Client events per tenant** (`Elarion.Abstractions`, `Elarion.ClientEvents`,
   `Elarion.Generators`, ADR-0240, spec 0085). `[PerTenant]` on an `IClientEvent` contract (or `PerTenant()` on the
   topic options) cuts its topic per tenant: a subscriber receives what was published for its tenant
   (`ClientEventScope.Tenant(id)`), or for no tenant (`ClientEventScope.NoTenant`) when it is in none, and the server
@@ -1521,12 +1519,9 @@ minor releases may include breaking changes.
   tenant, as the outbox delivers, so under a store per tenant a consumer reads and writes the tenant's store; before,
   it ran without a tenant and was refused there. A system scope is not carried. See
   [In-memory integration bus](https://elarion.wimmesberger.dev/docs/capabilities/events/backends#in-memory-integration-bus).
-- **Settings change notifications from a tenant store** (`Elarion.Settings.PostgreSql`, ADR-0166, spec 0037). Under a
-  store per tenant, give `AddElarionPostgreSqlSettingsChanges` the catalog's connection string: a setting written in a
-  tenant's store is announced on the catalog once the write's unit of work commits, so the matching watches fire on
-  every node; a rolled-back write is never announced. Before, no node heard it. A write on the catalog's session,
-  which is the request's on a host with one database, keeps its `NOTIFY` inside the transaction. The store's change
-  notifier is now scoped. See
+- **Settings change notifications from a tenant store** (`Elarion.Settings.Sql`, ADR-0166, spec 0037). A setting written in a
+  tenant's store is told on the catalog once the write's unit of work commits, so the matching watches fire on
+  every node; a rolled-back write is never told. Before, no node heard it. See
   [Settings changes across nodes](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#settings-changes-across-nodes).
 - **Actor snapshots under a store per tenant** (`Elarion.Actors.PostgreSql`, ADR-0166, spec 0037). The
   `Elarion.Actors` stream belongs to the catalog's set of steps and the snapshot store opens its sessions on the
@@ -1991,9 +1986,8 @@ minor releases may include breaking changes.
 - **`Elarion.Settings.Sql`** (ADR-0145, spec 0018): the durable settings store (`AddElarionSqlSettings()`), written
   once against the SQL session on PostgreSQL and SQLite, so it works in an EF Core host and in an EF-free host alike.
   Its migration stream `Elarion.Settings` (`elarion_settings_schema_history`) creates `elarion_settings` where it is
-  missing. A write inside the unit of work commits with the handler's writes; its in-process change notification
-  follows the session's transaction (announced after commit, dropped on rollback and on a rollback to a savepoint
-  taken before the write). `ISqlSettingsChangeNotifier` is the seam a backend-aware change source replaces. See
+  missing. A write inside the unit of work commits with the handler's writes, and the watches hear of it with that
+  commit (never on rollback, nor after a rollback to a savepoint taken before the write). See
   [Settings](https://elarion.wimmesberger.dev/docs/concepts/settings#the-database-store).
 - **`Elarion.WebPush.Sql`** (ADR-0145, spec 0018): the durable Web Push stores (`AddElarionSqlWebPush()`) for push
   subscriptions and the VAPID key pair, written once against the SQL session on PostgreSQL and SQLite, so they work in
@@ -2059,6 +2053,17 @@ minor releases may include breaking changes.
     the nodes tell each other. `IClientEventLocalDelivery` is gone too.
 
   Nodes of the old and the new version hear each other's events during a deployment. See [Client events](https://elarion.wimmesberger.dev/docs/capabilities/events/client-events#several-nodes).
+- **A changed setting reaches every node without a package of its own** (`Elarion.Settings`, `Elarion.Settings.Sql`, ADR-0300, spec 0150) **[BREAKING]**. With
+  `Elarion:SeveralNodes` a write fires the watches of all nodes over the channel they share, with its commit and only then. The node that wrote has heard it when the
+  unit of work ends. A watcher that throws no longer keeps the others from being called, and the warning at the start of every host with the SQL store is gone. **What to do:**
+  - **Remove the package `Elarion.Settings.PostgreSql`** and the call `AddElarionPostgreSqlSettingsChanges`, and set `Elarion:SeveralNodes` on a host of several nodes.
+    `PostgreSqlSettingsChangeOptions` has no successor: two applications in schemas of their own do not hear each other, and `Elarion:Hints:Scope` separates others.
+  - **In an `ISettingsStore` of your own** replace `ISettingsChangePublisher.Publish(scope, key)` with
+    `ICommitHints.SendAsync(SettingsChangeHint.Channel, SettingsChangeHint.Write(scope, key), ct)`, or with `INodeHints` when the store is no part of the unit of work.
+  - **Instead of an `IEfCoreSettingsChangeNotifier` or `ISqlSettingsChangeNotifier` of your own** register an [`INodeHints`](https://elarion.wimmesberger.dev/docs/capabilities/node-hints#replace-the-channel).
+
+  Nodes of the old and the new version hear each other's changes during a deployment. See
+  [When a change is told](https://elarion.wimmesberger.dev/docs/concepts/settings#when-a-change-is-told).
 - **`ISqlHints` is `INodeHints`** (`Elarion.Abstractions.Coordination`, ADR-0300) **[BREAKING]** for an application that used the seam. It is always registered,
   also without PostgreSQL. `Send(channel, text)` replaces `ISqlHints.Send`; `SendAsync` waits until the hint is out. `ISqlHintListener` is
   `INodeHintListener` and may also hear `Interrupted`. New beside it: `ICommitHints` sends a hint with the commit, and `CatchUpAsync` says
@@ -2465,9 +2470,6 @@ minor releases may include breaking changes.
   events })` accepts the result of `createElarionEvents(…)` as it is or its `$client` (`ClientEvents`,
   `clientEventSource`), and so does `useList`'s `events`; `ShellTransport.eventsUrl`, which nothing read, is removed.
   What users must do: delete `eventsUrl` from the transport and pass the events client as `events`.
-- **`Elarion.ClientEvents.PostgreSql` registers itself** on a host that names PostgreSQL, on the host's own data
-  source (the catalog's under a store per tenant); a host that registered a broadcaster of its own keeps it. Calling
-  `AddElarionPostgreSqlClientEvents` again now replaces the options and the broadcaster: the last call wins.
 - **The build describes a job's saved state** (`Elarion.Generators`): the type of every `IJobContext.SaveAsync<T>` and
   `LoadAsync<T>` in a module joins the module's JSON metadata, so no `JsonSerializerContext` is written for it. A `T`
   that is a type parameter is `ELJOB014`; a shape the generator leaves to a context is `ELRPC016` at the call.
@@ -2929,8 +2931,7 @@ minor releases may include breaking changes.
   supersedes ADR-0135). The generated entry, on `IHostApplicationBuilder`, composes the modules, builds the one handler
   dispatcher that JSON-RPC, MCP and the session operation share, registers the kernel services of the host and of every
   referenced Elarion assembly, and calls the default of every package the host references: a package that registers
-  something publishes an `IElarionPackageDefaults`, so referencing `Elarion.Validation`, `Elarion.Caching`
-  (`.PostgreSql`), `Elarion.Resilience`, `Elarion.Messaging.Outbox`, `Elarion.Idempotency.PostgreSql`,
+  something publishes an `IElarionPackageDefaults`, so referencing `Elarion.Validation`, `Elarion.Resilience`, `Elarion.Messaging.Outbox`, `Elarion.Idempotency.PostgreSql`,
   `Elarion.Auditing.PostgreSql`, `Elarion.Actors.PostgreSql`, `Elarion.AspNetCore`, `Elarion.AspNetCore.Mcp` or
   `Elarion.AspNetCore.OpenApi` is the registration, where it matters only when a composed module uses the capability
   or the host names PostgreSQL. The host names its database (`UsePostgreSql`, `UseSqlite`, or `UseInMemory()` for the
@@ -3060,13 +3061,10 @@ minor releases may include breaking changes.
   are internal now; the package no longer references EF Core.
 - **BREAKING: the settings store is written once against the SQL session; `Elarion.Settings.EntityFrameworkCore` is
   gone** (ADR-0145, spec 0018). The store writes on the scope's SQL session, on PostgreSQL or SQLite, and its table
-  comes from the migration stream `Elarion.Settings`. Its commit-gated change notification is a participant of the
-  session instead of an EF Core transaction interceptor, so it follows the unit of work whichever way the handler
-  wrote. Removed, without an alias: the packages `Elarion.Settings.EntityFrameworkCore` and its bundled generator,
+  comes from the migration stream `Elarion.Settings`. The watches hear of a change with the commit of the session, so whichever way the
+  handler wrote. Removed, without an alias: the packages `Elarion.Settings.EntityFrameworkCore` and its bundled generator,
   `[GenerateElarionSettings]`, `UseElarionSettings()`, `AddElarionSettingsEntityFrameworkCore<TDbContext>()`,
-  `EfCoreSettingsStore<TDbContext>`, the `Setting` entity, `IEfCoreSettingsChangeNotifier` (now
-  `ISqlSettingsChangeNotifier`, which takes the write's `ISqlSession`) and `ELSET001`. `Elarion.Settings.PostgreSql`
-  depends on `Elarion.Settings.Sql` instead of EF Core and issues `pg_notify` on the write's session.
+  `EfCoreSettingsStore<TDbContext>`, the `Setting` entity, `IEfCoreSettingsChangeNotifier` and `ELSET001`.
 - **BREAKING: the Web Push stores are written once against the SQL session; `Elarion.WebPush.EntityFrameworkCore` is
   gone** (ADR-0145, spec 0018). The subscription store writes on the scope's SQL session, so a subscribe commits with
   the handler's writes whichever way the handler wrote, and the VAPID key store on a session of its own, on PostgreSQL

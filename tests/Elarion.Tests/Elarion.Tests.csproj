@@ -122,7 +122,6 @@
     <ProjectReference Include="../../src/Elarion.Settings/Elarion.Settings.csproj"/>
     <ProjectReference Include="../../src/Elarion.Settings.Sql/Elarion.Settings.Sql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Settings.Configuration/Elarion.Settings.Configuration.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Settings.PostgreSql/Elarion.Settings.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Settings.DataProtection/Elarion.Settings.DataProtection.csproj"/>
     <ProjectReference Include="../../src/Elarion.DataProtection/Elarion.DataProtection.csproj"/>
     <ProjectReference Include="../../src/Elarion.DataProtection.PostgreSql/Elarion.DataProtection.PostgreSql.csproj"/>

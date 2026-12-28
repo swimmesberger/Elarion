@@ -384,10 +384,9 @@ builder.Services.AddElarionPostgreSqlBlobStore(options => options.ContentRowSize
 ### One shared connection pool
 
 `AddElarionPostgreSql` registers one `NpgsqlDataSource` for the host (a source the host registered first wins), and
-the session, every enlisted context, the migrations and the blob stores draw from it. What *does* multiply pools is the
-company blobs keep: `AddElarionPostgreSqlSettingsChanges(connectionString)` builds a source for itself, and so does a context registered with `AddDbContext` and a connection string of
-its own. Each extra source is a second pool against one database, sized independently and counted separately against
-`max_connections`.
+the session, every enlisted context, the migrations and the blob stores draw from it. What *does* multiply pools is a context registered with
+`AddDbContext` and a connection string of its own. Each extra source is a second pool against one database, sized independently and counted
+separately against `max_connections`.
 
 Build one data source, register it, and hand it explicitly to everything that would otherwise pool for itself:
 
@@ -406,7 +405,7 @@ builder.Services.AddElarionPostgreSqlBlobLifecycle();
 builder.Services.AddElarionPostgreSqlStagedUploads();
 
 // This would build a pool of its own from a connection string — pass the shared source instead.
-builder.Services.AddElarionPostgreSqlSettingsChanges(dataSource);
+builder.Services.AddDbContext<ReportingDbContext>(options => options.UseNpgsql(dataSource));
 ```
 
 Sharing is **not** uniform across the packages, so read the registration you are calling:
@@ -414,7 +413,7 @@ Sharing is **not** uniform across the packages, so read the registration you are
 | Registration | Connection-string form | How it shares the host's pool |
 | --- | --- | --- |
 | `AddElarionPostgreSql` (the SQL session) | `TryAddSingleton`s an `NpgsqlDataSource` built from the string | Automatically — a source the host registered first wins, because `TryAdd` does not overwrite it. |
-| `AddElarionPostgreSqlSettingsChanges` | Calls `NpgsqlDataSource.Create(connectionString)` inside its factory | Only through the explicit `NpgsqlDataSource` overload; the string form never consults DI. |
+| `AddDbContext` with `UseNpgsql` | Builds a source of its own from the string | Only when you hand `UseNpgsql` the `NpgsqlDataSource`. |
 | `AddElarionPostgreSql*Blob*` / `*StagedUploads` | No connection argument at all | Always — they draw from the SQL session's data source. |
 
 The `NpgsqlDataSource`/options overloads all **borrow** the source you pass and never dispose it, which is

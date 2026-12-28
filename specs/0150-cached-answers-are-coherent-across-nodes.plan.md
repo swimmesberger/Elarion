@@ -167,6 +167,8 @@ one generated file would miss the others. On a server that renders pages the val
 - **The generated client asks with the cache mode `no-cache`**, so with `max-age=0`, and not with `reload`: see "What was tried first". A command that failed counts as well, because one that timed out may have changed something.
 - **`CacheFreshness` is what a transport puts into its `DispatchScopeContext`**, and the scope of a dispatched call without one takes what the node has. So gRPC, MCP and connections needed no change, and a scope that no transport opened wants a current
   answer without anybody saying so. The tool call of an agent says so itself: it is dispatched, but it is work of the host.
+- **`SettingsChangeHint` is public**, with the channel and `Write(scope, key)`: a settings store of the application's own has to tell of its changes, which `ISettingsChangePublisher` was for.
+- **On several nodes a settings watcher is called on a thread of its own**, because its callback is the application's and would hold up the hints of the whole node, the evictions among them. On one node the write calls it, as before.
 - **SC-001 is measured with the third slice**, on every host the scenarios of the cache run on: 1,000 rounds between two nodes on PostgreSQL, 50 on the others.
 
 ## Slices

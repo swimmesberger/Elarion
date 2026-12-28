@@ -23,6 +23,7 @@ What the setting changes:
 | A [job or message](/docs/capabilities/queues) this node cannot start at once | waits for a free place | wakes another node within milliseconds |
 | A [client call](/docs/capabilities/connections#on-several-nodes) to a client that is not connected here | is answered `client.not_connected` at once | asks the other nodes |
 | A command that changes what a [cached query](/docs/capabilities/caching) answers | evicts it in the process | evicts it on every node, with its commit |
+| A changed [setting](/docs/concepts/settings#on-several-nodes) | fires the watches of the process | fires those of every node, with its commit |
 | A [client event](/docs/capabilities/events/client-events) | reaches the browsers of the process | reaches those of every node, after the evictions of the commits before it |
 | A [client command](/docs/capabilities/connections/client-commands), a change to a [device](/docs/capabilities/devices), a [sign-in](/docs/capabilities/open-sign-ins) that was withdrawn | reaches the connections of the process | reaches those of every node |
 

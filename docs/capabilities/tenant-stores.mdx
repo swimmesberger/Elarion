@@ -286,21 +286,14 @@ another tenant or erasing this one is refused.
 
 ## Settings changes across nodes
 
-The [PostgreSQL change source](/docs/concepts/settings#multi-node-change-notification-postgresql-listennotify) listens on one database,
-so under a store per tenant give it the catalog's connection string:
-
-```csharp
-services.AddElarionPostgreSqlSettingsChanges(catalogConnectionString);
-```
-
-A setting written in a tenant's store is then announced on the catalog once the write's unit of work commits, and every
-node's watches of that scope and key fire; a rolled-back write is never announced. The announcement follows the commit
-instead of being part of it, so a node that stops between the two loses it, as it would lose an in-process one. A write
-on the catalog's own session, which is the request's on a host with one database, keeps its `NOTIFY` inside the
+On a host with [several nodes](/docs/capabilities/node-hints) each node listens on one database, the catalog, for all tenants. A setting that is
+written in a tenant's store is told there right after its unit of work has committed, and every node's
+[watches](/docs/concepts/settings#when-a-change-is-told) of that scope and key fire; a rolled-back write is never told. The message follows the
+commit instead of being part of it, so a node that is killed between the two loses it. A write on the catalog's own session keeps it inside the
 transaction.
 
 A watch has no tenant: it fires when any tenant writes the scope and key it watches, and the watcher reads the value in
-its own tenant's scope. One listen connection per node covers every tenant.
+its own tenant's scope.
 
 ## Connections on PostgreSQL
 

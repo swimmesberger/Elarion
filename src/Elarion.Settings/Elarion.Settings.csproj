@@ -1,16 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Runtime-changeable settings for Elarion: declared setting definitions resolved through one layered resolver, a swappable key/value store with in-process change notification (the sink side) and an AOT-clean typed accessor (the consuming side), supporting global and per-user scopes, secrets protected at rest, and deployment-configuration pinning.</Description>
+    <Description>Runtime-changeable settings for Elarion: declared setting definitions resolved through one layered resolver, a swappable key/value store whose changes reach the watchers of every node (the sink side) and an AOT-clean typed accessor (the consuming side), supporting global and per-user scopes, secrets protected at rest, and deployment-configuration pinning.</Description>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
-  </ItemGroup>
-
-  <ItemGroup>
-    <InternalsVisibleTo Include="Elarion.Settings.Configuration"/>
-    <InternalsVisibleTo Include="Elarion.Tests"/>
+    <!-- A changed setting is a hint to every node, and its channel is the core's (ADR-0300). -->
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
   </ItemGroup>
 
   <ItemGroup>

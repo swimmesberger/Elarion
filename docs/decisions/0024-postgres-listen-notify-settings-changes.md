@@ -8,8 +8,7 @@ superseded_by: 0300
 # ADR-0024: Cross-instance settings change notification over PostgreSQL LISTEN/NOTIFY
 
 > Superseded: a settings change is a hint on the one channel between the nodes, without a listener and a package of its own
-> ([ADR-0300](0300-the-nodes-of-a-host-share-one-channel.md)). Until [spec 0150](../../specs/0150-cached-answers-are-coherent-across-nodes.md) is built, the package still works
-> as described here.
+> ([ADR-0300](0300-the-nodes-of-a-host-share-one-channel.md)).
 
 - Status: Superseded by [ADR-0300](0300-the-nodes-of-a-host-share-one-channel.md)
 - Date: 2026-07-02

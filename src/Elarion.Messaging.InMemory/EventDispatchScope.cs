@@ -21,7 +21,7 @@ namespace Elarion.Messaging.InMemory;
 /// own report is the only one.
 /// </para>
 /// <para>
-/// Savepoints of the session are tracked by name, as <c>SettingsChangeDispatch</c> tracks them; a savepoint the buffer
+/// Savepoints of the session are tracked by name, as the session tracks them for its hints; a savepoint the buffer
 /// never saw was created before it enlisted, so everything it holds from the transaction was published after it. The
 /// EF Core interceptor callbacks carry no savepoint name, so a context's own savepoints form a LIFO stack.
 /// </para>
