@@ -26,7 +26,7 @@ public sealed class OneReaderFeedTests(FeedFixture fixture) : IClassFixture<Feed
         using var closed = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         // Each symbol on every node, and one page per symbol that changes the node all the time.
         var pages = FeedNode.Symbols.SelectMany(symbol => (Page[])[
-            .. nodes.Select(node => new Page(symbol, [node])), new Page(symbol, nodes) { StaysFor = TimeSpan.FromMilliseconds(150) }
+            .. nodes.Select(node => new Page(symbol, [node])), new Page(symbol, nodes) { MovesAfter = 2 }
         ]).ToArray();
         var reading = Task.WhenAll(pages.Select(page => page.ReadAsync(closed.Token)));
 
@@ -43,7 +43,9 @@ public sealed class OneReaderFeedTests(FeedFixture fixture) : IClassFixture<Feed
             return [.. written[symbol].SelectMany(static entry => entry.Ticks).Select(static tick => tick.Seq).Order()];
         }
 
-        await Wait.UntilAsync(() => Task.FromResult(pages.All(page => page.Seen.LastOrDefault() == ValuesOf(page.Symbol)[^1] || page.StoodAt(holder))));
+        await Wait.UntilAsync(() => pages.All(page => page.Seen.LastOrDefault() == ValuesOf(page.Symbol)[^1] || page.StoodAt(holder)),
+            describe: () => string.Join("; ", pages.Where(page => !page.StoodAt(holder)).Select(page =>
+                $"{page.Symbol} {(page.MovesAfter is null ? "stays" : "moves")}: {page.Seen.Count} of {ValuesOf(page.Symbol).Length}, last {page.Seen.LastOrDefault()} of {ValuesOf(page.Symbol)[^1]}")));
         await closed.CancelAsync();
         await reading;
 
@@ -91,7 +93,8 @@ internal sealed class FeedNode(StoreTestHost host) : IAsyncDisposable {
     private static readonly TimeSpan Slot = TimeSpan.FromMilliseconds(50);
     private readonly CancellationTokenSource _alive = new();
     private readonly CancellationTokenSource _feeds = new();
-    private Task _work = Task.CompletedTask;
+    private Task _renewing = Task.CompletedTask;
+    private Task _feeding = Task.CompletedTask;
 
     public StoreTestHost Host => host;
     public ConcurrentQueue<QuoteTicks> Appended { get; } = new();
@@ -101,7 +104,8 @@ internal sealed class FeedNode(StoreTestHost host) : IAsyncDisposable {
 
     public async Task StartAsync() {
         await Worker.StartAsync(CancellationToken.None);
-        _work = Task.WhenAll(Task.Run(RenewAsync), Task.Run(FeedAsync));
+        _renewing = Task.Run(RenewAsync);
+        _feeding = Task.Run(FeedAsync);
     }
 
     // The heartbeat of the lease, without the release at the end that a killed process does not get to.
@@ -147,15 +151,17 @@ internal sealed class FeedNode(StoreTestHost host) : IAsyncDisposable {
         }
     }
 
+    /// <summary>Ends the reading of the source; the last entry is committed then.</summary>
     public async Task StopFeedAsync() {
         await _feeds.CancelAsync();
+        await _feeding;
     }
 
     /// <summary>Ends the process as a crash does: nothing is released, and its pages lose their connection.</summary>
     public async Task KillAsync() {
         Worker.Crash();
         await _alive.CancelAsync();
-        await _work;
+        await Task.WhenAll(_renewing, _feeding);
     }
 
     public async ValueTask DisposeAsync() {
@@ -173,8 +179,8 @@ internal sealed class Page(string symbol, FeedNode[] nodes) {
     public string Symbol => symbol;
     public IReadOnlyCollection<long> Seen => _seen;
 
-    /// <summary>How long it stays at a node; for ever when not set.</summary>
-    public TimeSpan StaysFor { get; init; } = Timeout.InfiniteTimeSpan;
+    /// <summary>After how many entries it goes to the next node; never when not set. A time would keep a slow machine from any entry.</summary>
+    public int? MovesAfter { get; init; }
 
     /// <summary>Whether it only knows the node.</summary>
     public bool StoodAt(FeedNode node) {
@@ -191,15 +197,16 @@ internal sealed class Page(string symbol, FeedNode[] nodes) {
             }
 
             using var connection = CancellationTokenSource.CreateLinkedTokenSource(closed, node.Alive);
-            connection.CancelAfter(StaysFor);
             try {
                 await using var scope = node.Host.Services.CreateAsyncScope();
                 var entries = await scope.ServiceProvider.GetRequiredService<IJournalReader<QuoteTicks>>()
                     .ReadAsync(new JournalReadOptions { Key = symbol, After = after, Start = JournalStart.Beginning }, connection.Token);
                 Assert.True(entries.IsSuccess, entries.IsSuccess ? null : entries.Error.Message);
+                var read = 0;
                 await foreach (var entry in entries.Value.WithCancellation(connection.Token)) {
                     after = entry.Number;
                     foreach (var tick in entry.Value?.Ticks ?? []) _seen.Enqueue(tick.Seq);
+                    if (++read == MovesAfter) break;
                 }
             }
             catch (OperationCanceledException) when (connection.IsCancellationRequested) {
