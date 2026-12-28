@@ -737,10 +737,39 @@ inverse there is no caller, so the same fact comes from an `IPrincipalDirectory<
 the **effective** claims (a role's claims listed for each member) of every principal, and the host's grants
 (`Grants`), which say which roles hold a permission.
 
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+The same facts are an `ISqlPrincipalDirectory<TKey>`: `Roles` and `Claims` are `SELECT`s to use as derived tables, with
+the columns `principal_id` and `role`, or `principal_id`, `type` and `value`. A host that adds facts of its own registers
+one with a `UNION ALL`.
+
+```csharp
+// The tables of Identity on the SQL session: user_roles, user_claims and the role_claims of a principal's roles.
+services.AddElarionPostgreSqlIdentityPrincipalDirectory<Guid>();
+
+// The members of a workspace that hold contacts.read as a claim, their own or a role's.
+var readers = await db.QueryValuesAsync<Guid>(
+    $"""
+     SELECT m.user_id FROM workspace_members m
+     WHERE m.workspace_id = {workspaceId} AND EXISTS (
+         SELECT 1 FROM ({principals.Claims}) held
+         WHERE held.principal_id = m.user_id AND held.type = 'permission' AND held.value = 'contacts.read')
+     """, ct);
+```
+
+The rules above, `WhereAuthorizedFor` and the helpers below are LINQ and take the `IPrincipalDirectory<TKey>` of EF Core.
+
+</Tab>
+<Tab value="EF Core">
+
 ```csharp
 // ASP.NET Core Identity tables: user_roles, user_claims and the role_claims of a principal's roles.
 services.AddElarionIdentityPrincipalDirectory<AppDbContext, ApplicationRole, Guid>();
 ```
+
+</Tab>
+</DataAccessTabs>
 
 <Callout type="warn">
   **The directory must agree with the principal your host builds.** The Identity-backed directory mirrors Identity's

@@ -731,7 +731,10 @@ showed it, because the one application on the tier uses lower-case names.
 - **A login in several tenants.** Partly decided in
   [ADR-0160](decisions/0160-a-store-per-tenant-on-the-sql-tier.md): the catalog records which tenants a login may
   enter, and app passwords and device identity live in the catalog. Where the login itself lives (the Identity
-  tables) stays the application's choice, a stream of either set.
+  tables) stays the application's choice, a stream of either set. Since
+  [ADR-0288](decisions/0288-identity-has-stores-on-the-sql-session.md) the tables have stores on the SQL session, whose option
+  `Store` is that choice: the tenant's set by default, the catalog for one login that enters several tenants. The people
+  directory and the principal directory over the tables refuse the catalog, which knows the people of every tenant.
 - **The delivery of events in many stores.** Decided for the outbox, and kept by the job store that replaced it, in
   [ADR-0164](decisions/0164-the-framework-s-background-work-runs-in-every-store.md): one polling loop per node, whose
   cycle visits every tenant store the node serves, a few at a time, and drains each. A wake-up by notification, per

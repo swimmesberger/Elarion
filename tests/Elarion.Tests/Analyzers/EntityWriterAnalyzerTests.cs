@@ -57,6 +57,9 @@ public sealed class EntityWriterAnalyzerTests {
             [WrittenBy("Companies")]
             public sealed record Level(int Id) : ISqlKeyConflictRecord<Level>, ISqlUpsertableRecord<Level> {
                 public static ISqlRowMapper<Level> SqlMapper => throw new NotSupportedException();
+                public static SqlStatement Table => throw new NotSupportedException();
+                public static SqlStatement Select => throw new NotSupportedException();
+                public static System.Collections.Generic.IReadOnlyList<SqlMappedColumn> MappedColumns => [];
                 public static string InsertCommandText => "";
                 public static string? InsertReturningCommandText => null;
                 public static void BindInsertParameters(System.Data.Common.DbCommand command, Level row) { }
@@ -65,6 +68,9 @@ public sealed class EntityWriterAnalyzerTests {
             }
             public sealed record Movement(int Id) : ISqlRecord<Movement> {
                 public static ISqlRowMapper<Movement> SqlMapper => throw new NotSupportedException();
+                public static SqlStatement Table => throw new NotSupportedException();
+                public static SqlStatement Select => throw new NotSupportedException();
+                public static System.Collections.Generic.IReadOnlyList<SqlMappedColumn> MappedColumns => [];
                 public static string InsertCommandText => "";
                 public static string? InsertReturningCommandText => null;
                 public static void BindInsertParameters(System.Data.Common.DbCommand command, Movement row) { }

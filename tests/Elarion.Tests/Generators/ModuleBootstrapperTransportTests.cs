@@ -2329,6 +2329,9 @@ public sealed class ModuleBootstrapperTransportTests {
 
             ACCESS sealed class Note : ISqlRecord<Note> {
                 public static ISqlRowMapper<Note> SqlMapper => throw new NotSupportedException();
+                public static SqlStatement Table => throw new NotSupportedException();
+                public static SqlStatement Select => throw new NotSupportedException();
+                public static System.Collections.Generic.IReadOnlyList<SqlMappedColumn> MappedColumns => [];
                 public static string InsertCommandText => "";
                 public static string InsertReturningCommandText => null;
                 public static void BindInsertParameters(System.Data.Common.DbCommand command, Note row) { }

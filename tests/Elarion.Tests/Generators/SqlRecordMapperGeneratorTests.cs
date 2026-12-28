@@ -90,6 +90,37 @@ public sealed class SqlRecordMapperGeneratorTests {
     }
 
     [Fact]
+    public void SqlRecord_ListsItsMappedColumns_WithTheInheritedOnesFirst() {
+        var result = Generate(
+            """
+            namespace Sample.Domain {
+                public abstract class Account {
+                    public virtual System.Guid Id { get; set; }
+                    public string? Stamp { get; set; }
+                }
+
+                [Elarion.Sql.SqlRecord("accounts")]
+                public sealed partial class Customer : Account {
+                    [Elarion.Sql.SqlKey] public override System.Guid Id { get; set; }
+                    [Elarion.Sql.SqlGenerated] public long Number { get; set; }
+                    [Elarion.Sql.SqlVersion] public int Version { get; set; }
+                }
+            }
+            """);
+
+        NoErrors(result);
+        GetGenerated(result, "Sample_Domain_Customer.SqlRecord.g.cs").ReplaceLineEndings("\n").Should().Contain(
+            """
+            global::Elarion.Sql.ISqlRecord<Customer>.MappedColumns => new global::Elarion.Sql.SqlMappedColumn[] {
+                    new("id", isKey: true, isGenerated: false, isVersion: false),
+                    new("stamp", isKey: false, isGenerated: false, isVersion: false),
+                    new("number", isKey: false, isGenerated: true, isVersion: false),
+                    new("version", isKey: false, isGenerated: false, isVersion: true),
+                };
+            """.ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
     public void SqlRecord_ForPostgreSql_BindsTheBareNamesNpgsqlTakesAsWritten() {
         var result = Generate(OrderSource, NpgsqlAssemblyAttribute);
 

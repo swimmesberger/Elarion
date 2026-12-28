@@ -702,6 +702,12 @@ the Vite dev server and proxy the operations to the host.
   `unitOfWork.RunEachInTransactionAsync(ids, work, logger, ct)`, not a loop of your own.
   `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`; Identity's tables come from
   `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the context.
+- **ASP.NET Core Identity needs no EF Core.** On the SQL session, declare `[SqlRecord("users")] public sealed partial class
+  ApplicationUser : IdentityUser<Guid>` with `[SqlKey] public override Guid Id { get; set; }` (the role likewise on `roles`), and call
+  `services.AddElarionIdentity<ApplicationUser, ApplicationRole>().AddElarionPostgreSqlStores<ApplicationUser, ApplicationRole, Guid>()`
+  (`Elarion.Identity.PostgreSql`). Its migration stream creates the tables; a property of yours is a column you add in a migration.
+  `UserManager.Users` is not supported: query the record. A handler that signs in answers a wrong password with a successful
+  `Result`, because a failed one rolls the lockout count back.
 - **The framework's stores are written on the SQL session and are not in your model.** The idempotency
   keys, the audit trail and the actor snapshots (registered by the composition entry when their package is
   referenced), the job store, the resource grants
