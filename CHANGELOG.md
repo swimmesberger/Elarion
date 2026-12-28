@@ -39,6 +39,12 @@ minor releases may include breaking changes.
   leak. **A key ring you configured with `PersistKeysTo…` is taken over**: keep that call for one release, and
   `SetApplicationName` for good. A host without `AddElarion` calls `AddElarionPostgreSqlKeyRing(configuration)`. See
   [Key Ring](https://elarion.wimmesberger.dev/docs/capabilities/key-ring).
+- **One transaction per item on the SQL session** (`Elarion.Sql`, spec 0015, ADR-0142).
+  `unitOfWork.RunEachInTransactionAsync(ids, work, logger, ct)` on the injected `IUnitOfWork` runs the work once per item,
+  each in its own transaction, as the method on a `DbContext` does: `true` commits, `false` skips, an exception rolls back
+  that item only and is logged with it, a cancellation ends the run, and the result has the counts. Use it in place of a
+  hand-written loop over `BeginAsync` and `CommitAsync` in a `[NoTransaction]` job. See
+  [One transaction per item](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#one-transaction-per-item).
 - **Queues** (`Elarion.Queues`, new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0275, spec
   0126). `[Queue("media.make-thumbnail")]` on a record makes it a message: `IQueue<T>.EnqueueAsync` sends it in the
   caller's transaction, and its one handler, an `IHandler<T>` or an `IHandler<Batch<T>>`, takes it in a transaction that
@@ -1950,6 +1956,10 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **Breaking: `EachInTransactionResult` is in the namespace `Elarion.Sql`** (package `Elarion.Sql`; before
+  `Elarion.EntityFrameworkCore.UnitOfWork`), because the unit of work's `RunEachInTransactionAsync` answers with it too.
+  Code that names the type adds `using Elarion.Sql;`; code that writes `var` changes nothing. The method on a `DbContext`
+  stays where it was.
 - **Jobs run on the queues** (`Elarion.Jobs`, `Elarion.Queues`, `Elarion.Abstractions`, ADR-0275) **[BREAKING]** for an
   application that runs a build of `main` from before this change; no release had jobs. Handlers, `[Job]`, `IJobs`,
   `ISchedules`, the operations and the page stay as they are.
@@ -3185,6 +3195,10 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **`RunEachInTransactionAsync` no longer commits what a failed item left in another context**
+  (`Elarion.EntityFrameworkCore.UnitOfWork`). It cleared only the change tracker of the context it was called on, while the
+  commit saves every context on the session, so an unsaved change of a failed item in a second context was stored with the
+  next item. It now clears every context on the session after each item.
 - **Many downloads at once no longer block each other on the connection pool** (`Elarion.Blobs.PostgreSql`). Outside a unit
   of work, `OpenReadAsync` read the metadata on the scope's SQL session, which kept that connection, and then waited for a
   second one for the content. As many downloads at once as the pool has connections waited for each other until Npgsql

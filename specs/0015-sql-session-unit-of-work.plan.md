@@ -64,7 +64,9 @@ before anything opened it; EF Core opens and closes it around its own commands o
 | Story 2, FR-002, FR-006 | the same classes: `TwoContextTypes_ShareTheSessionsTransaction`, `AContextResolvedInsideAnOpenTransaction_JoinsIt` |
 | Story 3, FR-005 | `TheContextsTransactionInterceptors_ObserveWhatTheSessionDid`; `EfCoreAuditTrailIntegrationTests` on the session (the commit failure now staged on the unit of work) |
 | Story 4, FR-008 | `RunEachInTransaction_OnAnEnlistedContext_CommitsEachItemWithTheSessionsWrites` |
-| Story 5, FR-007 | `DbContextSessionRegistrationTests` |
+| Story 4, FR-015 | `RunEachInTransaction_AFailedItem_LeavesNothingInAnotherContextForTheNextItemToSave`, `RunEachInTransaction_ARetriedItem_StartsFromWhatIsCommitted`, `RunEachInTransaction_OnTheUnitOfWork_CommitsAContextsWritesWithTheItem` |
+| Items on the session, FR-013, FR-014 | `SqlRunEachInTransactionTests` (abstract), run by `PostgreSqlRunEachInTransactionTests` and `SqliteRunEachInTransactionTests`; `RunEachInTransactionIntegrationTests` for the method on a context |
+| Story 6, FR-007 | `DbContextSessionRegistrationTests` |
 | FR-001 | `SqlPostgreSqlServiceCollectionExtensionsTests`: the session is the unit of work and the enlistment, and replaces the in-memory unit of work in either order |
 | FR-009 | `ConcurrencyFailureClassifierTests`: one context, two contexts, EF Core on SQLite |
 | FR-010 | the `DbContextGenerator` and store generator snapshot tests, renamed |
