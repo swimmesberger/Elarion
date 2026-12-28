@@ -9,6 +9,11 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **`db dump --adopted`** (`Elarion.Migrations`, `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`, spec 0152, ADR-0303) writes the baseline
+  script of an application whose own steps created a table that a store's stream takes over today: the settings or the accounts that EF
+  Core migrations made. On such an application a new database failed with "already exists", and so did a baseline script that `db dump`
+  wrote. The new script leaves those tables out and adds the application's own columns to them. See
+  [Tables a store took over](https://elarion.wimmesberger.dev/docs/reference/commands#tables-a-store-took-over).
 - **Client commands** (new package `Elarion.ClientCommands`, spec 0144, ADR-0293). Tell one client, such as a kiosk or an edge agent, to
   do something once, also when it is away now. `[ClientCommand("kiosk.update", Expires = "12h")]` on a record declares it, and
   `IClientCommands.SendAsync(principalId, command)` stores it in the caller's transaction. The client gets its commands one at a time in the
@@ -2026,6 +2031,10 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **`db dump` and `db snapshot` refuse a `--database` that has a migration history** (`Elarion.Migrations`, spec 0152) **[BREAKING]**.
+  The option asks for an empty database. On one where the plan had run, nothing ran again: `db dump` wrote a script of what was there,
+  and `db snapshot` recorded tables without their stream. Both now end with exit code 1. A pipeline that passes the same database each
+  time creates it anew, or leaves the option out where the role may create a database.
 - **A tenant entered inside the system scope is that tenant's work** (`Elarion`, `Elarion.Abstractions`, ADR-0294) **[BREAKING]**.
   `ITenantContext.Scope(id)` inside `SystemScope()` used to change nothing: queries, a bulk delete of EF Core included, still
   spanned every tenant, and events and jobs belonged to none. Now the scope entered last is in force until its handle is

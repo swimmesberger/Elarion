@@ -212,7 +212,9 @@ the [actor snapshots](/docs/concepts/actors/state-and-placement#durable-state-wi
 
 If your EF migrations created one of those tables, delete its `DropTable` from the next migration EF scaffolds after
 you remove the attribute or the call that mapped it; the store's stream takes the table and its rows over at the next
-start.
+start. A **new** database fails from then on: the stream creates the table first, and the EF migration that created it
+once finds it there. Replace your migrations with a baseline script that leaves the table out, which
+`dotnet run -- db dump --adopted` [writes](/docs/capabilities/migrations#starting-a-new-database-from-a-baseline-script).
 
 What stays in your context is what is EF Core's own. [Identity](/docs/capabilities/identity)'s tables are part of it when the
 accounts are [on EF Core](/docs/capabilities/identity#on-ef-core): put `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the `[GenerateDbSets]` context, and the generated

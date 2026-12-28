@@ -958,7 +958,15 @@ SQLite it dumps in process.
 ```bash
 dotnet run -- db dump                       # the application's stream
 dotnet run -- db dump --stream Contacts     # a module's stream
+dotnet run -- db dump --adopted             # without the tables a store's stream took over
 ```
+
+**When a store took a table over**, use `--adopted`. A [store of the framework](#module-migration-streams) that finds
+its table in the database, made by an older step of yours such as an EF Core migration, keeps the table and its rows.
+A new database goes another way: the store's stream runs first and creates the table, and your old step then fails with
+"already exists". So does a baseline script that holds the table. `db dump --adopted` leaves those tables out and adds
+your own columns to them ([how it finds them](/docs/reference/commands#tables-a-store-took-over)). Indexes, constraints
+and triggers of your own on these tables you add to the script by hand; the command says so.
 
 By hand, from a database the plan migrated, the same dump is:
 
@@ -1008,7 +1016,8 @@ An application that runs its EF Core migrations through the plan can stop, witho
 and without converting a migration:
 
 1. Write a baseline script with the version of the **last EF migration**, with `db dump` or from a database the
-   plan migrated (`B20260901000300__baseline.sql` after `20260901000300_RequireSlug`).
+   plan migrated (`B20260901000300__baseline.sql` after `20260901000300_RequireSlug`). When the EF migrations created a
+   table that a store of the framework has taken over (the settings, the accounts), it is `db dump --adopted`.
 2. Remove `AddEntityFrameworkMigrations<TContext>()` from `AddElarionMigrations`, and with it the migrations and
    the model snapshot if nothing else needs them.
 3. Write every later schema change as a SQL script with a later version.

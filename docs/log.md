@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **Update**: [the migration plan](capabilities/migrations.mdx), [the commands](reference/commands.mdx) and [EF Core](capabilities/entity-framework.mdx) say that a new database fails while an application's own step creates a table a store's stream creates too, and that `db dump --adopted` writes the baseline script for it
 * **Update**: the [glossary](../GLOSSARY.md), the [architecture page](architecture.md), the agent instructions and the samples say what [ADR-0303](decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) decided, and the records it amends name it; a repository check and a test of the public surface hold the list
 * **Update**: extended the approved [spec 0152](../specs/0152-ef-core-is-an-adapter.md) with the maintainer's consent: a list resets what the contexts track before its first item (FR-005), and `db dump` can leave out the tables a stream of the framework creates and refuses a database with a history (FR-023). Without them a list can work on stale rows, and an application whose own migrations created such a table cannot make a new database
 * **Decision**: the removals of [ADR-0303](decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) come in one release, without a release that has both sides before it; the [plan](../specs/0152-ef-core-is-an-adapter.plan.md) makes the next release wait for all nine slices, and the upgrade from 0.5.2 one change
