@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs the published Elarion.AotHost binary against a PostgreSQL and calls it as its clients do: people behind a proxy that
 # forwards a JWT, scripts and machines with API tokens, a device with its own, uploads and downloads of blobs, messages of a
-# queue, also for a consumer outside the application, commands for a client, entries of a journal, accounts with a password. It proves that the packages the
-# host combines work without a JIT compiler and without reflection:
+# queue, also for a consumer outside the application, commands for a client, entries of a journal, accounts with a password, and a cached
+# query on two nodes. It proves that the packages the host combines work without a JIT compiler and without reflection:
 #
 #   dotnet publish tests/Elarion.AotHost -c Release -r linux-x64 -o artifacts/aot-host
 #   ConnectionStrings__Default="Host=localhost;Username=postgres;Password=postgres" \
@@ -17,6 +17,7 @@ binary=${1:?usage: aot-smoke.sh <path to the published Elarion.AotHost>}
 : "${ConnectionStrings__Default:?set ConnectionStrings__Default to an empty PostgreSQL database}"
 port=${PORT:-5241}
 keys_port=${KEYS_PORT:-5242}
+other_port=${OTHER_PORT:-5243}
 base="http://127.0.0.1:$port"
 issuer="https://proxy.test"
 work=$(mktemp -d)
@@ -79,6 +80,8 @@ if "$binary" key-ring new-master-key >"$work/piped" 2>/dev/null; then fail "a ma
 "$binary" key-ring new-master-key --output "$work/other-master-key" >/dev/null || fail "no second master key was made"
 Elarion__KeyRing__MasterKey=$(cat "$work/master-key")
 export Elarion__KeyRing__MasterKey
+# One of several nodes, so that what they tell each other goes over the channel in the database; the second starts below.
+export Elarion__SeveralNodes=true
 env 'Logging__LogLevel__Microsoft.AspNetCore=Warning' "$binary" >"$log" 2>&1 &
 host=$!
 pids+=("$host")
@@ -456,6 +459,37 @@ equal "the right password of a locked account" LockedOut "$(json .outcome)"
 page='{"items":[{"id":"0199a1c4-0000-7000-8000-000000000001","name":"North"}],"page":2,"size":1,"total":3,"hasNext":true,"hasPrevious":true}'
 call 200 POST /pages/echo "${person[@]}" "${as_json[@]}" --data "{\"page\":$page}"
 equal "the page" "$(jq -cS . <<<"$page")" "$(jq -cS . "$work/body")"
+
+# A cached query (spec 0150): the answer is read once, and again when the command that changes it has committed, on this node and on a
+# second one that kept it as well. That one is asked for a current answer, which waits for everything that was committed before.
+price() { # price CENTS [ADDRESS] [curl options...]: sets $reading, which run of the handler the answer comes from
+  local cents=$1 address=${2:-$base}
+  shift; [[ $# -gt 0 ]] && shift
+  curl -fsS "$address/prices/tea" -o "$work/body" "${person[@]}" "$@" || fail "the price at $address"
+  equal "the price at $address" "$cents" "$(json .cents)"
+  reading=$(json .reading)
+}
+set_price() { call 204 POST /prices "${person[@]}" "${as_json[@]}" --data "{\"item\":\"tea\",\"cents\":$1}"; }
+set_price 300
+price 300; first=$reading
+price 300; equal "the kept answer" "$first" "$reading"
+set_price 350
+price 350; [[ $reading != "$first" ]] || fail "the changed price comes from the old answer"
+other="http://127.0.0.1:$other_port"
+env 'Logging__LogLevel__Microsoft.AspNetCore=Warning' ASPNETCORE_URLS="$other" "$binary" >"$work/other.log" 2>&1 &
+second=$!
+pids+=("$second")
+for _ in $(seq 1 100); do curl -fsS "$other/healthz" >/dev/null 2>&1 && break; sleep 0.2; done
+for _ in $(seq 1 50); do # the first answer is kept once the node hears the others
+  price 350 "$other"; first=$reading
+  price 350 "$other"; [[ $reading == "$first" ]] && break
+  sleep 0.1
+done
+equal "the answer the other node keeps" "$first" "$reading"
+set_price 400
+price 400 "$other" -H 'Cache-Control: no-cache'
+kill "$second" && wait "$second" || fail "the second node did not stop cleanly: $(tail -5 "$work/other.log")"
+if grep -E '^(fail|crit):|Exception' "$work/other.log" >&2; then fail "the second node logged an error"; fi
 
 # The rate limit of an operation: whoever tries codes is refused after twenty calls, before the request is read.
 for _ in $(seq 1 21); do

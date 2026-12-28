@@ -4,7 +4,7 @@
        service accounts and their schemes, devices and theirs, the client event a page follows them with, a durable object with
        an alarm, the job store, proxy identity, the accounts of ASP.NET Core Identity on the SQL session, the key ring in the database,
        and the queues and journals, which carry the devices' events, together in one
-       host as an application composes them. CI
+       host as an application composes them, and a cached query with what its nodes tell each other. CI
        publishes it, fails on a trimming or AOT warning, and runs aot-smoke.sh against the binary and a PostgreSQL. It is no
        sample: it shows nobody how to build an application, it proves that these packages work in a native one. -->
   <PropertyGroup>
