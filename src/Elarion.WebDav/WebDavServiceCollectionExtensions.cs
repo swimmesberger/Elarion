@@ -1,4 +1,6 @@
+using Elarion.ConfigurationSections;
 using Elarion.WebDav;
+using Elarion.WebDav.PostgreSql;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -10,33 +12,26 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>Registers the WebDAV core (ADR-0111).</summary>
 public static class WebDavServiceCollectionExtensions {
     /// <summary>
-    /// Registers the <see cref="DavDispatcher"/> and binds <see cref="WebDavOptions"/> from <paramref name="configuration"/>,
-    /// conventionally the <see cref="WebDavOptions.SectionName"/> section, then applies <paramref name="configure"/>; the
-    /// options are validated when the host starts. Binding is source-generated, so it is trimming- and NativeAOT-safe.
-    /// Safe to call repeatedly.
+    /// Registers the <see cref="DavDispatcher"/> with <see cref="WebDavOptions"/>, which it reads from the
+    /// <see cref="WebDavOptions.SectionName"/> section of the host's configuration and validates when the host starts.
+    /// Binding is source-generated, so it is trimming- and NativeAOT-safe. Safe to call repeatedly.
     /// </summary>
     /// <remarks>
-    /// Registers no store: published collections are durable, so a silent in-memory default would lose them on restart.
-    /// Add <c>AddElarionPostgreSqlWebDav()</c> (production) or
-    /// <see cref="AddElarionInMemoryDavStore"/> (tests, development). A protocol package (<c>AddElarionCalDav</c>) calls
-    /// this method itself.
+    /// <c>AddElarionCalDav</c> and <c>AddElarionCardDav</c> call this method themselves. The store of the published
+    /// collections comes with the first source that publishes (<c>AddElarionCalDavSource</c>, <c>AddElarionCardDavSource</c>).
     /// </remarks>
     /// <param name="services">The service collection.</param>
-    /// <param name="configuration">The section holding the <see cref="WebDavOptions"/> keys, or <see langword="null"/>.</param>
-    /// <param name="configure">Adjusts the options after binding.</param>
+    /// <param name="configure">The options from code. The section of the host's configuration wins over them.</param>
     /// <example>
     /// <code>
     /// // appsettings.json: { "WebDav": { "Prefix": "/dav", "JournalRetention": "60.00:00:00" } }
-    /// builder.Services.AddElarionWebDav(builder.Configuration.GetSection(WebDavOptions.SectionName));
+    /// builder.Services.AddElarionWebDav(options => options.MaxJournalRowsPerCollection = 5_000);
     /// </code>
     /// </example>
-    public static IServiceCollection AddElarionWebDav(this IServiceCollection services, IConfiguration? configuration = null,
-        Action<WebDavOptions>? configure = null) {
+    public static IServiceCollection AddElarionWebDav(this IServiceCollection services, Action<WebDavOptions>? configure = null) {
         ArgumentNullException.ThrowIfNull(services);
-        var builder = services.AddOptions<WebDavOptions>();
-        if (configuration is not null) builder.Configure(options => configuration.Bind(options));
-        if (configure is not null) builder.Configure(configure);
-        builder.ValidateOnStart();
+        SectionOptions.Add<WebDavOptions>(services, WebDavOptions.SectionName, static (options, section) => section.Bind(options), configure);
+        services.AddOptions<WebDavOptions>().ValidateOnStart();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<WebDavOptions>, WebDavOptionsValidator>());
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<DavDispatcher>();
@@ -44,14 +39,14 @@ public static class WebDavServiceCollectionExtensions {
     }
 
     /// <summary>
-    /// Registers the <see cref="InMemoryDavCollectionStore"/>, replacing any other store: tests and single-node
-    /// development only, because the published collections vanish on restart and no transaction is joined.
+    /// Registers the <see cref="InMemoryDavCollectionStore"/>, replacing any other store and its tables: tests and
+    /// single-node development only, because the published collections vanish on restart and no transaction is joined.
     /// </summary>
     /// <param name="services">The service collection.</param>
     public static IServiceCollection AddElarionInMemoryDavStore(this IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton(TimeProvider.System);
-        services.RemoveAll<IDavCollectionStore>();
+        PublishedCollections.RemoveStore(services);
         services.AddSingleton<IDavCollectionStore, InMemoryDavCollectionStore>();
         return services;
     }

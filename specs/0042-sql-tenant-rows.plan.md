@@ -32,10 +32,13 @@ How [spec 0042](0042-sql-tenant-rows.md) is built. The decision and its rejected
   system scope. Tests: `SqlTenantRowsGeneratorTests` (texts, quoting, compile, `ELSQL011`), `SqlTenantRowsTests` on
   SQLite and PostgreSQL (two tenants, order, `Select`, the replace in a unit of work, system scope and no tenant), and
   `PostgreSqlTenantRowPolicyTests` under row-level security.
-- Not verified by a test: an EF Core context enlisted in the session under `EnforceTenantRows()` (the session sets the
-  tenant in `PrepareStatement(Async)`, as for its own statements) and the reset of the setting before a pooled
-  connection returns. The generator's incremental cache with a scoped record is held by
-  `SqlTenantRowsGeneratorTests` since 2026-12-10.
+- A connection a pooler shares (FR-020): built (2026-12-29, ADR-0321). `SqlTenantRowsSetting` sets the tenant only where
+  `pg_backend_pid()` is the process that answered the login, which the PostgreSQL package reads from Npgsql, and throws
+  otherwise; `ServerSession` asks the same for the migration's connection, before its lock, and for the check at the start.
+  Tests: `PostgreSqlTenantRowPoolerTests` with the relay `TransactionPooler` in place of the pooler, and
+  `TenantRowsMultiplexingTests`.
+- Not verified by a test: the reset of the setting before a pooled connection returns. The generator's incremental cache with
+  a scoped record is held by `SqlTenantRowsGeneratorTests` since 2026-12-10.
 
 ## Declaration and runtime scoping (FR-001 to FR-009, FR-016)
 
@@ -64,7 +67,7 @@ column. `Resolve` of a fixed-text statement already scans its relations (`SqlRel
 of these tables and a text that does not contain the column as a word is `ELSQL068`. `CheckUnique` gets one call that
 compares a mapped constraint's snapshot columns with the tenant column (`ELSQL067`).
 
-## Row-level security (FR-012 to FR-014)
+## Row-level security (FR-012 to FR-014, FR-020)
 
 | Project | Change |
 |---|---|

@@ -23,8 +23,11 @@ public sealed class JournalRestTests(JournalFixture fixture) : IClassFixture<Jou
         services.AddElarionNodeHints(static options => options.SeveralNodes = false);
     }
 
-    private async Task<JournalNode> RestingAsync(TimeSpan? lease = null) {
-        var node = await fixture.StartAsync(start: false, services: OneNode);
+    private async Task<JournalNode> RestingAsync(TimeSpan? lease = null, Action<IServiceCollection>? services = null) {
+        var node = await fixture.StartAsync(start: false, services: collection => {
+            OneNode(collection);
+            services?.Invoke(collection);
+        });
         node.Options.LeaseDuration = lease ?? node.Options.LeaseDuration;
         node.Options.LongestRest = TimeSpan.FromMinutes(10);
         await node.StartAsync();
@@ -111,6 +114,18 @@ public sealed class JournalRestTests(JournalFixture fixture) : IClassFixture<Jou
 
         await GotAsync(node, "again", 4);
         Assert.Equal([1, 1, 1, 2], node.Got("order-paid", "again"));
+        await node.DoneAsync("order-paid");
+    }
+
+    [Fact]
+    public async Task Spec0161_FR018_AnEntryThisBuildCannotRead_IsReadAgainWhenItsTimeComes_AndTheOnesBehindItFollow() {
+        var unread = 2;
+        await using var node = await RestingAsync(services: collection => TwoBuilds.CannotRead<OrderPaid>(collection,
+            paid => paid.Number == 1 && Interlocked.Decrement(ref unread) >= 0));
+        await node.AppendAsync(JournalNode.Paid("unread", 2));
+
+        await GotAsync(node, "unread", 2);
+        Assert.Equal([1, 2], node.Got("order-paid", "unread"));
         await node.DoneAsync("order-paid");
     }
 

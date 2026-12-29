@@ -273,11 +273,24 @@ _Avoid_: driver, backend (except in "feature-flag backend"), adapter (which name
 A package next to core that an application adds only when it uses it; core never depends on it.
 _Avoid_: plugin, extension package, add-on
 
+**Battery**:
+A capability an application picks by name and can do without: jobs, web push, agents. It is the unit of a package: one battery
+is one package, split only for a dependency its other users should not get or for a referencer that must not get the rest. What every
+application is built from (modules, handlers and their pipeline, events, the SQL session, role leases) is core and no battery
+(ADR-0305).
+_Avoid_: feature package, plugin, integration
+
 **Package default**:
 The registration a package publishes for the composition entry to call (`IElarionPackageDefaults`): what a host
-gets because it references the package, where it matters only when a composed module uses the capability or the host
-names a database (ADR-0152).
+gets without a call of its own (ADR-0152). The reference makes it available, and a **capability use** registers it
+(ADR-0306).
 _Avoid_: auto-registration, convention (which names a generator convention), package module
+
+**Capability use**:
+The recorded fact that something needs a capability (`ElarionCapabilityUse`): a composed module, a kernel service or a class of the host,
+by a declaration such as `[Auditable]` or by a constructor that takes the capability's contract, or the host itself, by saying so.
+The package defaults read it, and so does the refusal of a host with a gap.
+_Avoid_: capability requirement, dependency (which is a package or module reference)
 
 **Protocol package**:
 A package that defines a wire format and its dispatcher without binding a wire (`Elarion.JsonRpc`,
@@ -964,7 +977,7 @@ _Avoid_: column encryptor, cipher, setting value protector (the settings seam)
 **Key ring**:
 The keys ASP.NET Core Data Protection encrypts with, and their revocations. It protects secret settings, protected
 columns, device keys, the VAPID private key and sign-in cookies. Whoever loses it loses them (ADR-0227).
-`Elarion.DataProtection.PostgreSql` keeps it in the application's database, under the master key (ADR-0261).
+`Elarion.DataProtection` keeps it in the application's database, under the master key (ADR-0261).
 _Avoid_: key store, keychain, DataProtection keys
 
 **Master key**:
@@ -1415,7 +1428,7 @@ one assertion (ADR-0151).
 _Avoid_: load test, stress test, parallel test helper
 
 **Test fixture**:
-`ElarionTestFixture` in `Elarion.Testing.Sql`: an application's host started against a test database it leased and
+`ElarionTestFixture` in `Elarion.Testing`: an application's host started against a test database it leased and
 migrated, shared by the tests of a class, with a clean state per test — a test scope, or a reset for a test whose
 code commits (ADR-0154).
 _Avoid_: test host (the application's host inside it), test harness, database fixture, test server (which supplies
@@ -1786,7 +1799,7 @@ it splices into a statement as the column's name, never as a parameter, and is t
 _Avoid_: column constant (that is the mapper's `const string`), column name string, column reference, field
 
 **Database commands**:
-The commands `Elarion.Migrations` adds to the application command line: `db migrate`, `db status`, `db snapshot`,
+The commands `Elarion.Sql` adds to the application command line: `db migrate`, `db status`, `db snapshot`,
 `db dump`, `db reset`, `db seed` and `migration add`. They live in the application, not in a tool outside it
 (ADR-0150).
 _Avoid_: CLI tool, dotnet tool, migration tool, design-time tool
@@ -1794,7 +1807,7 @@ _Avoid_: CLI tool, dotnet tool, migration tool, design-time tool
 **Application command line**:
 The commands an application answers with `dotnet run --` (or its published executable) once its host calls
 `builder.RunElarionCommandAsync(args)` before it builds: `composition` from Elarion core, the database commands from
-`Elarion.Migrations`, and any `IElarionCommand` a package registers. Other arguments start the application (ADR-0163).
+`Elarion.Sql`, and any `IElarionCommand` a package registers. Other arguments start the application (ADR-0163).
 _Avoid_: CLI, dotnet tool, command-line tool, console commands
 
 **Required data**:

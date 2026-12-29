@@ -56,7 +56,7 @@ public sealed class PostgreSqlWebPushMigrationStreamTests(PostgreSqlMigrationsFi
         var connectionString = await CreateDatabaseAsync();
         await using var host = BuildHost(connectionString);
 
-        var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        var applied = WebPushSteps.In(await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct));
 
         applied.Select(result => (result.Step.Stream, result.Step.Version, result.Outcome))
             .Should().BeEquivalentTo([
@@ -120,7 +120,7 @@ public sealed class PostgreSqlWebPushMigrationStreamTests(PostgreSqlMigrationsFi
         }
 
         await using var host = BuildHost(connectionString);
-        var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        var applied = WebPushSteps.In(await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct));
 
         applied.Should().HaveCount(2, "the subscriptions and the key pair are a stream each");
         foreach (var index in Indexes)
@@ -167,7 +167,7 @@ public sealed class SqliteWebPushMigrationStreamTests(SqliteMigrationsFixture fi
         var connectionString = fixture.CreateConnectionString();
         await using var host = BuildHost(connectionString);
 
-        var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        var applied = WebPushSteps.In(await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct));
 
         applied.Select(result => (result.Step.Stream, result.Step.Version, result.Outcome))
             .Should().BeEquivalentTo([
@@ -226,7 +226,7 @@ public sealed class SqliteWebPushMigrationStreamTests(SqliteMigrationsFixture fi
         }
 
         await using var host = BuildHost(connectionString);
-        var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        var applied = WebPushSteps.In(await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct));
 
         applied.Should().HaveCount(2, "the subscriptions and the key pair are a stream each");
         await using var scope = host.CreateAsyncScope();
@@ -237,5 +237,12 @@ public sealed class SqliteWebPushMigrationStreamTests(SqliteMigrationsFixture fi
         (await store.UpsertAsync(taken with { LastSeenAt = DateTimeOffset.UtcNow }, Ct)).Should().BeTrue();
         (await ScalarAsync(connectionString, "SELECT count(*) FROM elarion_push_subscriptions")).Should().Be(1L);
         (await host.GetRequiredService<IVapidKeyProvider>().GetAsync(Ct)).Should().Be(legacy);
+    }
+}
+
+file static class WebPushSteps {
+    /// <summary>The steps of the streams of Web Push, without those of the queues, which a push is a message of.</summary>
+    public static List<MigrationStepResult> In(IReadOnlyList<MigrationStepResult> applied) {
+        return [.. applied.Where(static result => result.Step.Stream?.StartsWith("Elarion.WebPush", StringComparison.Ordinal) == true)];
     }
 }

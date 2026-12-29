@@ -20,7 +20,6 @@
          key ring, which rests in the database; outside Development the host names its master key (Elarion:KeyRing:MasterKey). -->
     <ProjectReference Include="..\..\..\src\Elarion.Webhooks\Elarion.Webhooks.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.DataProtection\Elarion.DataProtection.csproj"/>
-    <ProjectReference Include="..\..\..\src\Elarion.DataProtection.PostgreSql\Elarion.DataProtection.PostgreSql.csproj"/>
     <!-- The durable bus of the integration events (ADR-0275): a publish appends to a journal in the command's transaction,
          and each consumer gets the event on its own. -->
     <ProjectReference Include="..\..\..\src\Elarion.Messaging.Journals\Elarion.Messaging.Journals.csproj"/>
@@ -31,7 +30,7 @@
     <ProjectReference Include="..\..\..\src\Elarion.Workflows\Elarion.Workflows.csproj"/>
     <!-- Client events: the stream the Jobs page follows (jobs.changed). -->
     <ProjectReference Include="..\..\..\src\Elarion.ClientEvents.AspNetCore\Elarion.ClientEvents.AspNetCore.csproj"/>
-    <ProjectReference Include="..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Sql\Elarion.Sql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Resilience\Elarion.Resilience.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Validation\Elarion.Validation.csproj"/>

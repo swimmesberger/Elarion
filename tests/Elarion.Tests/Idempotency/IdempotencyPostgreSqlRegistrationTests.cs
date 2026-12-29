@@ -35,6 +35,19 @@ public sealed class IdempotencyPostgreSqlRegistrationTests {
     }
 
     [Fact]
+    public void Spec0155_FR009_TheHostsOptionsHold_AfterTheDefaultAsBefore() {
+        var services = new ServiceCollection();
+        services.AddElarionPostgreSqlIdempotency();
+
+        services.AddElarionPostgreSqlIdempotency(options => options.PollingInterval = TimeSpan.FromMinutes(5));
+        services.AddElarionPostgreSqlIdempotency();
+
+        using var provider = services.BuildServiceProvider();
+        provider.GetServices<IdempotencyPurgeOptions>().Should().ContainSingle()
+            .Which.PollingInterval.Should().Be(TimeSpan.FromMinutes(5));
+    }
+
+    [Fact]
     public void AddElarionPostgreSqlIdempotency_RegistersItsMigrationStreamAndTableStep_Once() {
         var services = new ServiceCollection();
 

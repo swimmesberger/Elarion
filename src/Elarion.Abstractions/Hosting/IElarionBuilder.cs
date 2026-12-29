@@ -34,10 +34,26 @@ public interface IElarionBuilder {
     void UseDatabase(ElarionDatabase database);
 
     /// <summary>
-    /// Whether a composed module uses <paramref name="capability"/>: one of its handlers declares it, or the framework
-    /// attaches it by default. Read by a package's default registration after the modules are composed.
+    /// Whether something in the application uses <paramref name="capability"/> (ADR-0306): a type of a composed module,
+    /// switched on or off, a kernel service or a class of the host declares it or injects a contract of it, or the host
+    /// stated it with <see cref="DeclareUse"/>. Read by a package's default registration after the modules are composed.
     /// </summary>
     bool Uses(ElarionCapability capability);
+
+    /// <summary>
+    /// States a use the build cannot see: a parameter of a minimal API or of a middleware, a class of a library the host
+    /// registers by hand, a service asked for by name. The package that provides <paramref name="capability"/> registers its
+    /// default as for any other use, and the host is refused when nothing provides it.
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// builder.AddElarion(elarion => {
+    ///     elarion.UsePostgreSql(connectionString);
+    ///     elarion.DeclareUse(ElarionCapability.Jobs);   // app.MapPost("/import", (IJobs jobs) => …)
+    /// });
+    /// </code>
+    /// </example>
+    void DeclareUse(ElarionCapability capability);
 
     /// <summary>
     /// The one instance of <typeparamref name="TOptions"/> for this composition, created on first use. A

@@ -44,12 +44,12 @@ internal sealed class QueueTestSupport(IServiceProvider services, QueueCatalog c
         ArgumentNullException.ThrowIfNull(scopes);
         if (only is { Count: 0 }) return [];
 
-        if (services.GetService<QueueWorker>() is not null)
+        var options = services.GetRequiredService<IOptionsMonitor<QueuesOptions>>();
+        if (options.CurrentValue.RunWorker)
             throw new InvalidOperationException(
                 "The due messages cannot run on the test: the host runs its own queue worker, which would race the test for them. Set "
                 + "Elarion:Queues:RunWorker to false in the host under test (QueuesOptions.RunWorker).");
 
-        var options = services.GetRequiredService<IOptionsMonitor<QueuesOptions>>();
         var logger = services.GetService<ILogger<QueueWorker>>() ?? NullLogger<QueueWorker>.Instance;
         var store = await StoreAsync(scopes, options, logger, only, ct).ConfigureAwait(false);
         var roles = new WorkerRoles(services.GetService<IRoleLeaseRegistry>());

@@ -1,12 +1,29 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Test support for Elarion applications, referenced by an application's test project only: InMemoryPeopleDirectory holds the people and groups a module's test host names (ADR-0204), and ConcurrentCalls sends a command, or runs any call, many times at once, each in its own scope and released together, and returns every result, so a test can state what concurrent writers get ("exactly one succeeds, the others conflict") against a real database (ADR-0151), and ElarionGrantSnapshot compares the effective permissions of every role the host grants to with a committed file (ADR-0217). ElarionHostProcess starts the published host as a process of its own, waits for its health, calls its operations and runs its commands, and TestIdentityProxy signs people in as a reverse proxy does.</Description>
+    <Description>Test support for Elarion applications, referenced by an application's test project only: InMemoryPeopleDirectory holds the people and groups a module's test host names (ADR-0204), and ConcurrentCalls sends a command, or runs any call, many times at once, each in its own scope and released together, and returns every result, so a test can state what concurrent writers get ("exactly one succeeds, the others conflict") against a real database (ADR-0151), and ElarionGrantSnapshot compares the effective permissions of every role the host grants to with a committed file (ADR-0217). A test fixture on the SQL session (ADR-0154) starts the host against a migrated database per parallel test worker, with a clean state per test and a log that reports the same statement run many times, and a test lists and runs the host's jobs by its clock; Elarion.Testing.PostgreSql adds the server in a container. Simulated client connections and a framed TCP client stand in for devices (ADR-0053), also outside of tests. ElarionHostProcess starts the published host as a process of its own, waits for its health, calls its operations and runs its commands, and TestIdentityProxy signs people in as a reverse proxy does.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <ProjectReference Include="..\Elarion.Connections\Elarion.Connections.csproj"/>
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- ElarionTestJobs.AdvanceAsync moves the host's clock (spec 0069, FR-031). -->
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- What the scope says when a request is sent as a command and is none. -->
+    <Compile Include="..\Shared\PlainCommandHint\**\*.cs" LinkBase="PlainCommandHint"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
 
 </Project>

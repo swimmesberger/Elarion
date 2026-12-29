@@ -41,15 +41,18 @@ internal sealed class ElarionBuilder(
 
     /// <inheritdoc />
     public bool Uses(ElarionCapability capability) {
-        foreach (var descriptor in Services) {
-            if (descriptor.IsKeyedService)
-                continue;
+        return ElarionCapabilityUses.Of(Services).Any(use => use.Capability == capability);
+    }
 
-            if (descriptor.ImplementationInstance is ElarionCapabilityUse use && use.Capability == capability)
-                return true;
-        }
+    /// <inheritdoc />
+    public void DeclareUse(ElarionCapability capability) {
+        if (!Enum.IsDefined(capability))
+            throw new ArgumentOutOfRangeException(nameof(capability), capability, "This is no capability.");
 
-        return false;
+        // A service like the uses the build records, so that one list says what the application uses.
+        Services.AddSingleton(new ElarionCapabilityUse {
+            Capability = capability, Module = ElarionCapabilityUse.Host, Handler = nameof(DeclareUse)
+        });
     }
 
     /// <inheritdoc />

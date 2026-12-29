@@ -115,6 +115,7 @@ public static class SqliteTenantStoreServiceCollectionExtensions {
         string? catalogConnectionString,
         string? directory,
         Action<TenantStoreOptions>? configure) {
+        services.AddElarionTenantScoping();
         if (catalogConnectionString is null) {
             services.TryAddSingleton<DbDataSource>(static _ => throw new InvalidOperationException(
                 "The host keeps a store per tenant on SQLite without the tenant catalog's connection string."));

@@ -24,7 +24,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// scope (ADR-0142), and the <see cref="IMigrationDatabaseFactory"/> the neutral <c>AddElarionMigrations</c>
 /// resolves. An EF Core context joins the same session with <c>AddElarionDbContext</c>, so swapping databases is a
 /// one-line change here. Keeps <c>Elarion.Sql</c> and
-/// <c>Elarion.Migrations</c> free of any Npgsql reference (ADR-0058).
+/// <c>Elarion.Sql</c> free of any Npgsql reference (ADR-0058).
 /// </summary>
 public static class SqlPostgreSqlServiceCollectionExtensions {
     /// <summary>
@@ -191,8 +191,9 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
     }
 
     internal static IServiceCollection AddPostgreSqlTenantRows(this IServiceCollection services) {
-        services.TryAddSingleton(SqlTenantRowsSetting.Instance);
-        // A login that skips row-level security (a superuser, BYPASSRLS) is said at startup (ADR-0190).
+        services.TryAddSingleton(new SqlTenantRowsSetting(static connection => ((NpgsqlConnection)connection).ProcessID));
+        // A login that skips row-level security (a superuser, BYPASSRLS) is said at startup (ADR-0190), and so is a
+        // connection that does not lead to a session of its own (ADR-0321).
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, TenantRowsLoginCheck>(sp =>
             new TenantRowsLoginCheck(
                 sp.GetRequiredService<NpgsqlDataSource>(),

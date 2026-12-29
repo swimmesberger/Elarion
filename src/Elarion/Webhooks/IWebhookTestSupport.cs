@@ -3,7 +3,7 @@ using System.ComponentModel;
 namespace Elarion.Webhooks;
 
 /// <summary>
-/// What the package <c>Elarion.Testing.Sql</c> asks the outgoing webhooks for (spec 0159), so it references none. Not for an application, whose
+/// What the package <c>Elarion.Testing</c> asks the outgoing webhooks for (spec 0159), so it references none. Not for an application, whose
 /// tests use <c>ElarionTestFixture.Webhooks</c>.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]

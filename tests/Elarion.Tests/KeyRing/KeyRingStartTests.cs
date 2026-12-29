@@ -3,7 +3,9 @@ using Elarion.Abstractions.Hosting;
 using Elarion.DataProtection.PostgreSql;
 using Elarion.Hosting;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.Infrastructure;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.AspNetCore.DataProtection.XmlEncryption;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -59,14 +61,49 @@ public sealed class KeyRingStartTests {
     }
 
     [Fact]
-    public async Task Spec0100_FR032_OnSqlite_AHostOutsideDevelopment_IsRefused_AndToldWhatToUse() {
-        using var production = SqliteHost(Environments.Production);
-        using var development = SqliteHost(Environments.Development);
+    public async Task Spec0100_FR032_OnSqlite_AMasterKeyIsRefused_AndToldWhatToUse_AndWithoutOneTheKeyRingStaysWhereItWas() {
+        using var refused = SqliteHost(Environments.Production, Key);
+        using var production = SqliteHost(Environments.Production, null);
+        using var development = SqliteHost(Environments.Development, null);
 
-        (await FluentActions.Invoking(() => production.StartAsync(Ct)).Should().ThrowAsync<InvalidOperationException>())
-            .WithMessage("*this host runs on SQLite*PersistKeysToFileSystem*");
-        await development.StartAsync(Ct);
-        await development.StopAsync(Ct);
+        (await FluentActions.Invoking(() => refused.StartAsync(Ct)).Should().ThrowAsync<InvalidOperationException>())
+            .WithMessage("*Elarion:KeyRing:MasterKey is set*this host runs on SQLite*PersistKeysToFileSystem*");
+        foreach (var host in new[] { production, development }) {
+            await host.StartAsync(Ct);
+            host.Services.GetService<SqlKeyRingStore>().Should().BeNull();
+            await host.StopAsync(Ct);
+        }
+    }
+
+    [Fact]
+    public async Task AKeyRingTheHostPutElsewhere_StaysThere_UntilAMasterKeyIsSet() {
+        using var directory = new TemporaryDirectory();
+        var settings = new KeyRingNodeSettings(NoServer) {
+            ApplyMigrations = false,
+            Configure = services => services.AddDataProtection().PersistKeysToFileSystem(directory.Info)
+        };
+
+        await using var kept = KeyRingNode.Build(settings);
+        await using var moved = KeyRingNode.Build(settings with { MasterKey = Key });
+
+        kept.Get<IOptions<KeyManagementOptions>>().Value.Should().Match<KeyManagementOptions>(static options =>
+            options.XmlRepository is FileSystemXmlRepository && options.XmlEncryptor == null);
+        kept.Get<IApplicationDiscriminator>().Discriminator.Should().Be(KeyRingApplicationName.ContentRoot(kept.Get<IHostEnvironment>()),
+            "what the key ring protected before the package came still opens");
+        moved.Get<IOptions<KeyManagementOptions>>().Value.XmlRepository.Should().BeOfType<SqlKeyRingRepository>();
+        moved.Get<IApplicationDiscriminator>().Discriminator.Should().Be(KeyRingApplicationName.Unset);
+    }
+
+    [Fact]
+    public async Task AHostThatAsksForTheKeyRingByTheCall_NeedsAMasterKey_WhereverItsKeyRingWas() {
+        using var directory = new TemporaryDirectory();
+
+        var refusal = await KeyRingNode.RefusalAsync(new KeyRingNodeSettings(NoServer) {
+            WithAddElarion = false, ApplyMigrations = false,
+            Configure = services => services.AddDataProtection().PersistKeysToFileSystem(directory.Info)
+        }, Ct);
+
+        refusal.Should().Contain("Elarion:KeyRing:MasterKey is not set");
     }
 
     [Fact]
@@ -99,8 +136,9 @@ public sealed class KeyRingStartTests {
         options.PreviousMasterKey.Should().Be("only in code");
     }
 
-    private static IHost SqliteHost(string environment) {
+    private static IHost SqliteHost(string environment, string? masterKey) {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = environment });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Elarion:KeyRing:MasterKey"] = masterKey });
         Compose(builder, static elarion => elarion.UseSqlite("Data Source=:memory:"));
         return builder.Build();
     }

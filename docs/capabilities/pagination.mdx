@@ -40,16 +40,16 @@ says when its hits only resemble what was typed: see [Search](/docs/capabilities
 
 <Callout type="info">
   The `Page<T>` and `OffsetPage<T>` envelopes and the `IKeysetPageRequest`/`IOffsetPageRequest` contracts live in
-  `Elarion.Abstractions.Paging`. `Elarion.Paging` holds what every list shares and depends on no provider: the grammar
-  of a requested sort (`SortKeySet`), the cursor codec and `PageSize`. The calls that run a page come with the data
-  access; reference its package in the project that owns your records and the handlers:
+  `Elarion.Abstractions.Paging`. `Elarion.Sql`, namespace `Elarion.Paging`, holds what every list shares and depends on no
+  provider: the grammar of a requested sort (`SortKeySet`), the cursor codec and `PageSize`. The calls that run a page come
+  with the data access; reference its package in the project that owns your records and the handlers:
 
   ```xml
   <PackageReference Include="Elarion.Sql" Version="0.5.2" />
   ```
 
-  `Elarion.Sql` pages a hand-written statement (`QueryKeysetPageAsync`, `QueryOffsetPageAsync`) and brings
-  `Elarion.Paging` along. A list over an EF Core context is [on that page](/docs/capabilities/entity-framework#pages-of-a-query).
+  `Elarion.Sql` pages a hand-written statement (`QueryKeysetPageAsync`, `QueryOffsetPageAsync`). A list over an EF Core
+  context is [on that page](/docs/capabilities/entity-framework#pages-of-a-query).
 </Callout>
 
 ## Keyset pagination

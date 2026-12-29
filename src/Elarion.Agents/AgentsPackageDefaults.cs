@@ -18,8 +18,15 @@ public sealed class AgentsPackageDefaults : IElarionPackageDefaults {
     /// not call it.</remarks>
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
+        if (!elarion.Uses(ElarionCapability.Agents))
+            return;
+
         var options = elarion.Options<AgentsOptions>();
         elarion.Services.AddElarionAgents(options, elarion.Environment.ContentRootPath);
-        elarion.CheckAtStart(services => AgentsStartCheck.Check(services));
+        // What an agent lacks matters only where the module runs.
+        elarion.CheckAtStart(static services =>
+            services.GetServices<ElarionCapabilityUse>().Any(static use => use is { Capability: ElarionCapability.Agents, IsRequired: true })
+                ? AgentsStartCheck.Check(services)
+                : null);
     }
 }

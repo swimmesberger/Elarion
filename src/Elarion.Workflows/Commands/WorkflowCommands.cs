@@ -38,7 +38,7 @@ internal sealed class WorkflowCommands : IElarionCommand {
         Elarion workflow commands (dotnet run -- workflows <command>):
           workflows check [--json]       replays every open run against this build, up to its last recorded step,
                                          sending no step and writing nothing; lists the runs that would stall (a step
-                                         asked for where the record has another, or an answer that no longer reads) or
+                                         asked for where the record has another, or an input or answer that does not read) or
                                          fail, with workflow, key, run and step, and every stored workflow name this
                                          build does not know; exit 1 when it lists a run, a run of an unknown name is
                                          open, or a store cannot be read; --json writes the same as one JSON document
@@ -238,7 +238,7 @@ internal static class WorkflowCheckText {
             await output.WriteLineAsync().ConfigureAwait(false);
         }
 
-        var stall = store.Runs.Count(static run => run.Cause is WorkflowCheckCause.StepsDiffer or WorkflowCheckCause.AnswerUnreadable);
+        var stall = store.Runs.Count(static run => run.Cause != WorkflowCheckCause.Fails);
         var fail = store.Runs.Count - stall;
         if (stall > 0)
             await output.WriteLineAsync(

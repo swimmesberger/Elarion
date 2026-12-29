@@ -373,7 +373,7 @@ connections it serves from. The setting has no effect there: connect the host to
 
 ## Tests
 
-`TenantStoreTestFixture` in `Elarion.Testing.Sql` leases a catalog per parallel test worker and keeps the declared
+`TenantStoreTestFixture` in `Elarion.Testing` leases a catalog per parallel test worker and keeps the declared
 tenants' stores beside it, each emptied between tests that commit; see
 [A store per tenant](/docs/capabilities/testing#a-store-per-tenant) on the testing page. Leave the pooler's connection
 string out of the test configuration: the tests' stores are on the test server.

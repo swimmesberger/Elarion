@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Elarion.Abstractions.Serialization;
 
 namespace Elarion.DurableObjects;
 
@@ -23,11 +24,11 @@ internal static class DurableObjectState {
             return JsonSerializer.Deserialize(text, info)
                    ?? throw new JsonException("The stored state is the JSON null.");
         }
-        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException) {
+        catch (Exception ex) {
+            var safe = UnreadablePayloadException.Of(ex, typeof(TState), info.Options);
             throw new InvalidOperationException(
-                $"The durable object '{name}' with key '{key}' holds a state this code cannot read as "
-                + $"'{typeof(TState).FullName}': {ex.Message} The object is left as it is; change the state type so it reads "
-                + "the stored state, or repair the row.", ex);
+                $"The durable object '{name}' with key '{key}' holds a state this code cannot read. {safe.Message} The object is left as it is; "
+                + "change the state type so it reads the stored state, or repair the row.", safe);
         }
     }
 

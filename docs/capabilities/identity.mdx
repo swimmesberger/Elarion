@@ -5,7 +5,7 @@ description: Optional ASP.NET Core Identity integration, with the accounts on th
 
 ASP.NET Core Identity keeps an application's accounts: passwords, roles, claims, external logins, second factors and
 passkeys. Elarion wires it to the [current user](/docs/capabilities/current-user) and to
-[authorization](/docs/concepts/authorization), and `Elarion.Identity.PostgreSql` keeps the accounts on the
+[authorization](/docs/concepts/authorization), and `Elarion.Identity` keeps the accounts on the
 [SQL session](/docs/concepts/persistence-and-transactions), without EF Core. Accounts that an application has in EF Core
 [move there](#moving-from-ef-core) without copying a row, or [stay where they are](#on-ef-core). Identity is one authentication
 provider among many: authorization does not depend on it.
@@ -202,7 +202,8 @@ builder.Services
 app.MapGroup("/account").MapIdentityApi<ApplicationUser>();   // the browser signs in with /account/login?useCookies=true
 ```
 
-A host that sets up Identity itself calls `services.AddElarionIdentityMails()`. An `IEmailSender` you registered stays. Without
+A host that sets up Identity itself calls `services.AddElarionIdentityMails()`. Call either before `builder.AddElarion(…)`, which registers
+the mailer for what sends mails. An `IEmailSender` you registered stays. Without
 `Elarion.Mail` no mail is sent, as with Identity alone, and the log says so.
 
 ## What stays in your app

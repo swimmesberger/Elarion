@@ -1,7 +1,6 @@
 using AwesomeAssertions;
 using Elarion.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.EntityFrameworkCore;
@@ -83,7 +82,7 @@ public sealed class ClientAssignedGuidKeyTests(PostgreSqlClientAssignedKeyFixtur
 /// still runs (and these tests skip) on machines without Docker.
 /// </summary>
 public sealed class PostgreSqlClientAssignedKeyFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
+    private PostgreSqlTestDatabases? _databases;
 
     /// <summary>Gets a value indicating whether the container started and the schema is ready.</summary>
     public bool IsAvailable { get; private set; }
@@ -94,11 +93,9 @@ public sealed class PostgreSqlClientAssignedKeyFixture : IAsyncLifetime {
     private string _connectionString = "";
 
     public async ValueTask InitializeAsync() {
-        PostgreSqlContainer container;
         try {
             // Build() validates the Docker endpoint, so it must run inside the guard too.
-            container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
         }
         catch (Exception ex) {
             // The only expected failure here is Docker being unavailable; surface it as a skip.
@@ -106,15 +103,14 @@ public sealed class PostgreSqlClientAssignedKeyFixture : IAsyncLifetime {
             return;
         }
 
-        _container = container;
-        _connectionString = container.GetConnectionString();
+        _connectionString = await _databases.CreateAsync();
         await using var context = CreateContext();
         await context.Database.EnsureCreatedAsync();
         IsAvailable = true;
     }
 
     public async ValueTask DisposeAsync() {
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 
     /// <summary>Creates a fresh context bound to the container, so each test owns its own change tracker.</summary>

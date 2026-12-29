@@ -196,7 +196,9 @@ An object that implements `IDurableAlarm` has one alarm. `self.SetAlarm(time)` r
 - **Its changes take effect exactly once.** The alarm is a message named `{object}.alarm`, retried and taken
   over after a crash as any message of a [queue](/docs/capabilities/queues#handling) is. An alarm that failed for good is
   a [dead message](/docs/capabilities/queues#dead-messages) that an operator can send again; `AlarmAt` then answers
-  nothing, and a new `SetAlarm` starts with a fresh number of attempts.
+  nothing, and a new `SetAlarm` starts with a fresh number of attempts. An alarm whose object's state this build cannot read
+  uses up no attempt and [waits for a node that can](/docs/capabilities/queues#a-message-this-build-cannot-read), for an hour at
+  most.
 - **Moving it costs nothing extra.** The time is kept in the object's row; the message only wakes it, and is
   written only when the alarm comes earlier than the message.
 - **All alarms wait in one queue,** `durable-objects.alarms`, whose limits, priority and pause are those of

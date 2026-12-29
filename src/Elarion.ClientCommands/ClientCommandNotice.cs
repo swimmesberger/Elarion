@@ -1,5 +1,4 @@
 using System.Data.Common;
-using Elarion.Coordination;
 using Elarion.Sql;
 
 namespace Elarion.ClientCommands;
@@ -19,15 +18,6 @@ internal sealed class ClientCommandNotice(ClientCommandWakes wakes) : ISqlSessio
     private readonly List<(string Name, int Mark)> _savepoints = [];
     private bool _enlisted;
     private bool _isCommitting;
-
-    /// <summary>
-    /// Wakes somebody now, for a change that was written without a transaction of the session, and once more when a
-    /// <see cref="System.Transactions.TransactionScope"/> around it ends.
-    /// </summary>
-    public static void WakeNow<T>(T state, Action<T> wake) {
-        wake(state);
-        AmbientCommit.Afterwards(state, wake);
-    }
 
     public void AfterCommit(ISqlSessionEnlistment session, string? key, LedgerCommand? ended) {
         if (!_enlisted) {

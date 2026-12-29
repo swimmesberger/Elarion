@@ -1,4 +1,5 @@
 using Elarion.Abstractions;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Paging;
@@ -14,6 +15,7 @@ namespace Elarion.Mail.Operations;
 /// What the module's operations read, limited to the caller's tenant when it is in one (FR-049). Newest first is by id: it is minted when
 /// the mail is enqueued, and the primary key serves a list without a filter.
 /// </summary>
+[UsesCapability(ElarionCapability.Mail)]
 internal sealed class MailBrowser(ISqlSession session, MailRecords records, IQueueStore queue, IQueueControl control, IServiceProvider services) {
     private static readonly SqlSortMap<MailListRow> NewestFirst = SqlSortMap<MailListRow>
         .CreateBuilder("newest", MailListRow.SortBy.Id, SortDirection.Descending)

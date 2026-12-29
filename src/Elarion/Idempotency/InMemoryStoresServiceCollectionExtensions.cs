@@ -19,13 +19,26 @@ public static class InMemoryStoresServiceCollectionExtensions {
     public static IServiceCollection AddElarionInMemoryStores(this IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(services);
 
-        services.AddElarionIdempotency();
-        services.TryAddSingleton<IIdempotencyStore, InMemoryIdempotencyStore>();
+        services.AddElarionInMemoryIdempotencyStore();
         // The in-memory unit of work's advisory locks are shared by every scope of the host (ADR-0156).
         services.TryAddSingleton<InMemoryAdvisoryLocks>();
         // So is its warning that it commits nothing: logged once per host, not once per request.
         services.TryAddSingleton<InMemoryUnitOfWorkWarning>();
         services.TryAddScoped<IUnitOfWork, InMemoryUnitOfWork>();
+        return services;
+    }
+
+    /// <summary>
+    /// Adds the idempotency store in process memory alone, unless the host registered one: the inbox of a bus that keeps its events in
+    /// memory too, whatever the unit of work is.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <returns>The service collection for chaining.</returns>
+    public static IServiceCollection AddElarionInMemoryIdempotencyStore(this IServiceCollection services) {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.AddElarionIdempotency();
+        services.TryAddSingleton<IIdempotencyStore, InMemoryIdempotencyStore>();
         return services;
     }
 }

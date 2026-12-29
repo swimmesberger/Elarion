@@ -437,7 +437,7 @@ function isRetryableStatus(status: number): boolean {
  * idempotency key is still in progress, and a command that lost to a concurrent one ("concurrency.contended",
  * "concurrency.locked"). Final: every answer the server decided (validation, not found, conflict, among them
  * "concurrency.conflict", which asks to reload first, forbidden, unauthorized, business rule, a decision to make), a
- * params or protocol error, and a call the caller aborted. An error mapError wrapped is judged by its `cause`.
+ * params, result or protocol error, and a call the caller aborted. An error mapError wrapped is judged by its `cause`.
  */
 export function isRetryable(error: unknown): boolean {
   for (let current = error, depth = 0; current !== undefined && current !== null && depth < 8; depth++) {
@@ -446,7 +446,8 @@ export function isRetryable(error: unknown): boolean {
     if (current instanceof RpcError) {
       return current.code === 'internal' || rpcRetryableCodes.has(current.code) || isRetryableStatus(current.status)
     }
-    if (current instanceof RpcProtocolError || current instanceof RpcParamsValidationError) return false
+    if (current instanceof RpcProtocolError || current instanceof RpcParamsValidationError
+      || current instanceof RpcResultValidationError) return false
     if (current instanceof Error && current.name === 'AbortError') return false
     // fetch rejects a network failure with a TypeError ("Failed to fetch", "fetch failed", "Load failed",
     // "NetworkError when attempting to fetch resource.").
@@ -488,9 +489,35 @@ export class RpcParamsValidationError extends Error {
   }
 }
 
+// Thrown when a call succeeded and its answer does not have the shape this client was generated for: a known member is
+// missing or has another type, or no case of a union fits. What only a newer server sends (an unknown enum value, kind or
+// member) passes and is no error. A command was carried out. `cause` carries the underlying Zod error with the
+// structured issues.
+export class RpcResultValidationError extends Error {
+  readonly method: RpcMethod
+  // Whether the operation only reads, so calling it again repeats nothing.
+  readonly readOnly: boolean
+  // The issue messages keyed by the path in the answer, as RpcParamsValidationError.fieldErrors writes it.
+  readonly fieldErrors: Record<string, string[]>
+
+  constructor(method: RpcMethod, readOnly: boolean, cause: unknown) {
+    const fieldErrors = issueFieldErrors(cause, closestIssues)
+    const detail = Object.entries(fieldErrors).slice(0, 3).map(([path, messages]) => `${path || 'the answer'}: ${messages.join(', ')}`)
+    super(`The answer of ${JSON.stringify(method)} does not have the shape this client expects`
+      + (detail.length > 0 ? `: ${detail.join('; ')}` : '.'), { cause })
+    this.name = 'RpcResultValidationError'
+    this.method = method
+    this.readOnly = readOnly
+    this.fieldErrors = fieldErrors
+  }
+}
+
 // Groups Zod issues (v3 and v4 share the `issues: { path, message }[]` shape) by field path: member
 // names join with ".", array indexes become "[i]" — the notation of the server's field-error keys.
-function issueFieldErrors(cause: unknown): Record<string, string[]> {
+function issueFieldErrors(
+  cause: unknown,
+  read: (issues: readonly ValidationIssue[]) => readonly ValidationIssue[] = (issues) => issues
+): Record<string, string[]> {
   const issues = (cause as { issues?: unknown } | null | undefined)?.issues
   if (!Array.isArray(issues)) {
     return {}
@@ -498,7 +525,7 @@ function issueFieldErrors(cause: unknown): Record<string, string[]> {
 
   // A Map, then Object.fromEntries: a field named like an Object.prototype member stays an own key.
   const fieldErrors = new Map<string, string[]>()
-  for (const issue of issues as readonly { path?: readonly PropertyKey[]; message?: unknown }[]) {
+  for (const issue of read(issues as readonly ValidationIssue[])) {
     let key = ''
     for (const segment of issue.path ?? []) {
       key += typeof segment === 'number' ? `[${segment}]` : key === '' ? String(segment) : `.${String(segment)}`
@@ -512,6 +539,32 @@ function issueFieldErrors(cause: unknown): Record<string, string[]> {
   }
 
   return Object.fromEntries(fieldErrors)
+}
+
+interface ValidationIssue {
+  readonly path?: readonly PropertyKey[]
+  readonly message?: unknown
+  readonly code?: string
+  // The issues of each case of a union: Zod 4 with paths below the union, Zod 3 with whole ones.
+  readonly errors?: readonly (readonly ValidationIssue[])[]
+  readonly unionErrors?: readonly { readonly issues: readonly ValidationIssue[] }[]
+}
+
+// A union that nothing fits says "Invalid input" and no more. The issues of the case that comes closest name the member: the
+// one with the fewest, without the cases of another kind.
+const otherCase: ReadonlySet<string | undefined> = new Set(['invalid_literal', 'invalid_value', 'unrecognized_keys'])
+
+function closestIssues(issues: readonly ValidationIssue[]): ValidationIssue[] {
+  return issues.flatMap((issue) => {
+    const path = issue.path ?? []
+    const cases = issue.unionErrors?.map((error) => error.issues)
+      ?? issue.errors?.map((own) => own.map((inner) => ({ ...inner, path: [...path, ...(inner.path ?? [])] })))
+      ?? []
+    const closest = cases
+      .filter((own) => !own.some((inner) => otherCase.has(inner.code) || (inner.code === 'custom' && inner.path?.length === path.length)))
+      .sort((one, other) => one.length - other.length)[0]
+    return closest === undefined ? [issue] : closestIssues(closest)
+  })
 }
 
 // The client as a tree of calls: `rpc.invoices.create(params)` for `client.call('invoices.create', params)`.
@@ -643,7 +696,11 @@ export function createRpcClient(options: RpcClientOptions = {}): RpcClient {
       return transformed as RpcResult<M>
     }
 
-    return rpcResultSchemas[method].parse(transformed) as RpcResult<M>
+    try {
+      return rpcResultSchemas[method].parse(transformed) as RpcResult<M>
+    } catch (error) {
+      throw new RpcResultValidationError(method, rpcMethodInfo[method]?.readOnly === true, error)
+    }
   }
 
   const client: RpcClient = {

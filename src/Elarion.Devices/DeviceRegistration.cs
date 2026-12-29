@@ -36,6 +36,7 @@ internal static class DeviceRegistration {
         services.RemoveAll<IDeviceCredentials>();
         services.AddSingleton<IDeviceCredentials, DeviceCredentialService>();
         services.RemoveAll<IDeviceStore>();
+        services.RemoveAll<IDeviceNotes>();
         services.RemoveAll<IDeviceCredentialStore>();
         services.RemoveAll<IDevicePresenceStore>();
         services.RemoveAll<IDeviceOpenWorkStore>();

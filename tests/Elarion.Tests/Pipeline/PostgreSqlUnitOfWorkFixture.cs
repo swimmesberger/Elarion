@@ -1,6 +1,5 @@
 using Elarion.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.Pipeline;
@@ -12,7 +11,7 @@ namespace Elarion.Tests.Pipeline;
 /// unavailable, mirroring the idempotency/settings fixtures.
 /// </summary>
 public sealed class PostgreSqlUnitOfWorkFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
+    private PostgreSqlTestDatabases? _databases;
 
     public bool IsAvailable { get; private set; }
 
@@ -23,18 +22,15 @@ public sealed class PostgreSqlUnitOfWorkFixture : IAsyncLifetime {
     private SqlSessionTestHost<UnitOfWorkDbContext>? _host;
 
     public async ValueTask InitializeAsync() {
-        PostgreSqlContainer container;
         try {
-            container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
         }
         catch (Exception ex) {
             SkipReason = $"PostgreSQL Testcontainer unavailable (Docker required): {ex.Message}";
             return;
         }
 
-        _container = container;
-        ConnectionString = container.GetConnectionString();
+        ConnectionString = await _databases.CreateAsync();
         await using var context = CreateContext();
         await context.Database.EnsureCreatedAsync();
         _host = new SqlSessionTestHost<UnitOfWorkDbContext>(ConnectionString);
@@ -43,7 +39,7 @@ public sealed class PostgreSqlUnitOfWorkFixture : IAsyncLifetime {
 
     public async ValueTask DisposeAsync() {
         if (_host is not null) await _host.DisposeAsync();
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 
     /// <summary>A request scope with its SQL session, its unit of work (the same session) and the context on it.</summary>

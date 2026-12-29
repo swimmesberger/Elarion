@@ -72,7 +72,8 @@ internal sealed class ClientConnectionRegistry(
             throw new InvalidOperationException(
                 $"A connection with id '{normalized.ConnectionId}' is already registered. Connection ids are unique per node by contract — a duplicate registration is an adapter bug, not a race to tolerate.");
 
-        if (!registration.State.TryRegister(initial, normalized)) {
+        registration.Held = registration.State.TryRegister(initial, normalized);
+        if (registration.Held is null) {
             _connections.TryRemove(new KeyValuePair<string, Registration>(normalized.ConnectionId, registration));
             throw new InvalidOperationException(
                 $"Connection adapter '{connection.GetType().FullName}' changed its identity snapshot before registration could normalize it.");
@@ -124,7 +125,7 @@ internal sealed class ClientConnectionRegistry(
         ClientConnection final;
         Task notification;
         lock (registration.Gate) {
-            registration.State.Unregister();
+            registration.Held?.End();
             if (!_connections.TryRemove(
                     new KeyValuePair<string, Registration>(connectionId, registration)))
                 return;
@@ -204,7 +205,7 @@ internal sealed class ClientConnectionRegistry(
                 return (ClientConnectionPromotionStatus.AlreadyAuthenticated, Task.CompletedTask);
 
             var current = CreatePromotedSnapshot(previous, identity);
-            if (!registration.State.TryPromote(previous, current))
+            if (registration.Held?.TryPromote(previous, current) != true)
                 return (_connections.TryGetValue(connectionId, out live) && ReferenceEquals(live, registration)
                     ? ClientConnectionPromotionStatus.AlreadyAuthenticated
                     : ClientConnectionPromotionStatus.ConnectionNotFound, Task.CompletedTask);
@@ -489,6 +490,10 @@ internal sealed class ClientConnectionRegistry(
         }
 
         public ClientConnectionState State { get; } = state;
+
+        /// <summary>What changes <see cref="State"/>, from the moment the connection is registered.</summary>
+        public ClientConnectionState.Registration? Held { get; set; }
+
         public Lock Gate { get; } = new();
 
         public Task EnqueueNotification(Func<Task> notify) {

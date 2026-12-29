@@ -304,6 +304,36 @@ public sealed class ModuleBootstrapperTransportTests {
         generated.Should().Contain(".MapGet(\"invoices\",");
     }
 
+    // A module compiled before RecordUses existed records its uses in its default services, as one that is on.
+    [Fact]
+    public void Spec0155_FR007_AModuleOfAnEarlierVersion_IsStillComposed_WithoutTheCallItDoesNotKnow() {
+        const string siblings =
+            """
+
+            namespace Sample.Billing {
+                public static class BillingModuleElarionModuleServices {
+                    public static void ConfigureDefaultServices(Microsoft.Extensions.DependencyInjection.IServiceCollection services) { }
+                }
+            }
+
+            namespace Sample.Shipping {
+                public static class ShippingModuleElarionModuleServices {
+                    public static void ConfigureDefaultServices(Microsoft.Extensions.DependencyInjection.IServiceCollection services) { }
+                    public static void RecordUses(Microsoft.Extensions.DependencyInjection.IServiceCollection services, bool isSwitchedOff) { }
+                }
+            }
+            """;
+
+        var generated = RunGenerator(Host("Shipping"), [CompileToImage(ModulesSource + siblings, "Sample.Modules")], out var output);
+
+        generated.Should().Contain("global::Sample.Billing.BillingModuleElarionModuleServices.ConfigureDefaultServices(services);");
+        generated.Should().NotContain("BillingModuleElarionModuleServices.RecordUses(");
+        generated.Should().Contain("global::Sample.Shipping.ShippingModuleElarionModuleServices.RecordUses(services, ");
+        output.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .Should().BeEmpty();
+    }
+
     // Spec 0079 (ADR-0235): every generated route attaches its handler's error contract, so OpenAPI lists the statuses it
     // maps to; a handler the operation wire serves declares the same codes on its REST route as on the operation, and its
     // route carries no client contract, since the client calls the operation.

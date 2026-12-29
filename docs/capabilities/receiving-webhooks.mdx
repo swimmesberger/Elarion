@@ -44,7 +44,8 @@ sender does not have to call again for that.
 dotnet add package Elarion.WebhookReceivers.AspNetCore
 ```
 
-A host that names PostgreSQL in `builder.AddElarion(…)` needs no line of code: `app.MapElarion()` maps the URLs of the receivers. One that registers
+A host that names PostgreSQL in `builder.AddElarion(…)` needs no line of code: a module with a receiver registers the package, and
+`app.MapElarion()` maps the URLs of the receivers. One that registers
 its database itself calls `services.AddElarionWebhookReceivers(configuration)` too. At least one node has to run
 [the worker of the queues](/docs/reference/configuration#queues).
 

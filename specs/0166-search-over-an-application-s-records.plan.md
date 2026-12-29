@@ -67,7 +67,7 @@ CREATE INDEX ix_clients_search ON clients USING gin (search gin_trgm_ops);
     tenants' sources and the module roles too. `EnableVectors()` is the same call for a host's own builder.
   - After the migrations at start the host's data source calls `ReloadTypesAsync()`, whether or not this host applied a step, because
     another one may have. It costs each start one more read of the type catalog. A tenant's source reloads after that tenant's migration.
-- **`Elarion.Migrations`**: `MigrationStream.RunsFirst`; `MigrationStreamSet.Order` takes those streams first, in their own order.
+- **`Elarion.Sql`**, namespace `Elarion.Migrations`: `MigrationStream.RunsFirst`; `MigrationStreamSet.Order` takes those streams first, in their own order.
 - **`Elarion.Sql.Generators`**: an error for `vector` and `halfvec` on another type than `float[]`, where `[SqlColumn(TypeName)]` is read.
   It takes the next free number, `ELSQL081` today. `MapSchemaType` maps both types to `float[]` with the type name set; today such a
   column is `ELSQL029`. The generated statements need no change: the type name already reaches parameters and the copy.

@@ -4,8 +4,23 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    paths: &code
+      # Everything but the texts nothing here builds or tests: check.yml checks those. Two of them are read here, the
+      # table of pinned versions by a test and the skill, which the Elarion package carries.
+      - '**'
+      - '!*.md'
+      - '!docs/**'
+      - 'docs/reference/packages.mdx'
+      - '!specs/**'
+      - '!website/**'
+      - '!.github/instructions/**'
+      - '!.github/copilot-instructions.md'
+      - '!.claude/**'
+      - '!.agents/**'
+      - '.agents/skills/elarion/**'
   # Every pull request, whatever it targets: in a stack only the bottom one targets main.
   pull_request:
+    paths: *code
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -58,10 +73,15 @@ jobs:
         run: dotnet build Elarion.slnx --configuration Release --no-restore
 
       - name: Test
+        # Not on main: publish.yml runs the same tests on the same commit there, before it publishes anything.
+        if: github.event_name != 'push'
+        env:
+          # In memory: SQLite waits for the disk on every commit, and no test here is about a machine that loses power.
+          TMPDIR: /dev/shm
         # --output Detailed streams per-test progress, so a hang shows exactly which tests completed
         # before the silence instead of the job dying with an empty log at the timeout. Deliberately NOT
         # --xunit-info: that flag reproducibly kills the MTP run midway (exit 137, truncated counts).
-        run: dotnet test --project tests/Elarion.Tests/Elarion.Tests.csproj --configuration Release --no-build --framework net11.0 --output Detailed --report-xunit-trx --report-xunit-trx-filename elarion-results.trx
+        run: dotnet test --project tests/Elarion.Tests/Elarion.Tests.csproj --configuration Release --no-build --framework net11.0 --output Detailed
 
       - name: Pack
         # -warnaserror: a packaging warning (a NU5xxx, or the Web SDK's warning about packing a sample) fails the job
@@ -73,13 +93,6 @@ jobs:
         with:
           name: nuget-packages
           path: artifacts/nuget/*
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: dotnet-test-results
-          path: tests/**/TestResults/*.trx
 
   module-template:
     # The elarion-module template (ADR-0163): the module it creates builds against the packages the .NET job packed and
@@ -407,64 +420,6 @@ jobs:
         env:
           ConnectionStrings__Default: Host=localhost;Username=postgres;Password=postgres
         run: tests/Elarion.AotHost/aot-smoke.sh artifacts/aot-host/Elarion.AotHost
-
-  firmware:
-    name: Firmware
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    permissions:
-      contents: read
-
-    # The example of a device in C (spec 0132): its protocol part against the vectors the server is tested with, its builds for
-    # two chips, and all of it in Espressif's emulator against the sample's server. The image has ESP-IDF, the compilers and
-    # the emulator.
-    env:
-      IDF_IMAGE: espressif/idf:v6.1
-      FIRMWARE: samples/EdgeTelemetry/firmware
-
-    steps:
-      - uses: actions/checkout@v7.0.1
-
-      - name: Play the test vectors
-        run: |
-          docker run --rm -v "$PWD:$PWD" -w "$PWD/$FIRMWARE/test" "$IDF_IMAGE" \
-            bash -ec 'idf.py --preview set-target linux; idf.py build; ./build/device_test.elf'
-
-      - name: Build for the ESP32 and the ESP32-C3
-        run: |
-          for target in esp32 esp32c3; do
-            docker run --rm -v "$PWD:$PWD" -w "$PWD/$FIRMWARE" "$IDF_IMAGE" \
-              idf.py -B "build-$target" -D "SDKCONFIG=build-$target/sdkconfig" -D "IDF_TARGET=$target" build
-          done
-
-      - name: Build for the emulator
-        # The container writes as root, and the next steps need a folder of their own beside it.
-        run: |
-          mkdir -p artifacts/firmware
-          docker run --rm -v "$PWD:$PWD" -w "$PWD" "$IDF_IMAGE" "$FIRMWARE/emulator/build.sh" artifacts/firmware
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v6.1.0
-        with:
-          dotnet-version: 11.0.x
-          dotnet-quality: ga
-
-      - name: Publish the server
-        run: |
-          dotnet publish samples/EdgeTelemetry/EdgeTelemetry.Api --configuration Release --runtime linux-x64 \
-            --output artifacts/edge-telemetry
-
-      - name: Run the firmware in the emulator
-        env:
-          ConnectionStrings__Telemetry: Host=localhost;Port=5433;Username=postgres;Password=postgres
-        run: |
-          docker run -d --name timescale -e POSTGRES_PASSWORD=postgres -p 5433:5432 timescale/timescaledb:latest-pg17
-          timeout 60 bash -c 'until docker exec timescale pg_isready -h localhost -U postgres; do sleep 1; done'
-          # The emulator runs in the image and works on a copy of the flash in this folder.
-          export TMPDIR="$PWD/artifacts/emulator"
-          mkdir -p "$TMPDIR"
-          export QEMU="docker run --rm -i --network host -v $TMPDIR:$TMPDIR $IDF_IMAGE qemu-system-xtensa"
-          "$FIRMWARE/emulator/run.sh" artifacts/edge-telemetry/EdgeTelemetry.Api artifacts/firmware
 
   npm:
     name: npm

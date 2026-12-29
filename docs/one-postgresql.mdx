@@ -25,11 +25,11 @@ runs, for as long as that is enough.** The defaults are built for one to ten nod
 | Cached results that no node goes on answering when they are old | Redis | [Handler caching](/docs/capabilities/caching) in the memory of each node, evicted with the commit | `Elarion` |
 | Live updates in browsers on every node | Redis pub/sub | [Client events](/docs/capabilities/events/client-events) over `LISTEN/NOTIFY` | `Elarion.ClientEvents` |
 | Tell one client to do something once, also when it is away now | An MQTT broker | [Client commands](/docs/capabilities/connections/client-commands) | `Elarion.ClientCommands` |
-| Settings that change at run time | A configuration service | [Runtime settings](/docs/concepts/settings) | `Elarion.Settings.Sql` |
-| Encryption keys all nodes share | A shared directory | [The key ring](/docs/capabilities/key-ring), encrypted under a master key | `Elarion.DataProtection.PostgreSql` |
-| One node that does a job for all | ZooKeeper, etcd | [Role leases](/docs/capabilities/coordination) | `Elarion.Coordination.PostgreSql` |
-| A command that is safe to send twice | Keys in Redis | [Idempotency](/docs/concepts/idempotency) | `Elarion.Idempotency.PostgreSql` |
-| Who did what | A log archive | [The audit trail](/docs/concepts/auditing) | `Elarion.Auditing.PostgreSql` |
+| Settings that change at run time | A configuration service | [Runtime settings](/docs/concepts/settings) | `Elarion.Settings` |
+| Encryption keys all nodes share | A shared directory | [The key ring](/docs/capabilities/key-ring), encrypted under a master key | `Elarion.DataProtection` |
+| One node that does a job for all | ZooKeeper, etcd | [Role leases](/docs/capabilities/coordination) | `Elarion.Sql.PostgreSql` |
+| A command that is safe to send twice | Keys in Redis | [Idempotency](/docs/concepts/idempotency) | `Elarion.Sql.PostgreSql` |
+| Who did what | A log archive | [The audit trail](/docs/concepts/auditing) | `Elarion.Auditing` |
 | Time series, vectors, maps | A specialized database | [PostgreSQL extensions](/docs/capabilities/postgres-extensions) | none, a recipe |
 
 Take only what you use. Reference the package and name the database once; the package's tables come with the application's

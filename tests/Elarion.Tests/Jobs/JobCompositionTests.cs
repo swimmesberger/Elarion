@@ -168,11 +168,14 @@ public sealed class JobCompositionTests {
         var uses = builder.Services
             .Where(static descriptor => descriptor.ServiceType == typeof(Elarion.Abstractions.Hosting.ElarionCapabilityUse))
             .Select(static descriptor => (Elarion.Abstractions.Hosting.ElarionCapabilityUse)descriptor.ImplementationInstance!)
-            .Where(static use => use.Module == "Jobs" && use.Capability == Elarion.Abstractions.Hosting.ElarionCapability.Jobs)
+            .Where(static use => use.Module == "Jobs" && use.Capability is Elarion.Abstractions.Hosting.ElarionCapability.Jobs
+                or Elarion.Abstractions.Hosting.ElarionCapability.Queues)
+            .Select(static use => use.Handler)
+            .Distinct()
             .ToList();
 
         handlers.Should().Contain([nameof(ListQueuesHandler), nameof(PauseQueueHandler), nameof(ResumeQueueHandler)]);
-        uses.Select(static use => use.Handler).Should().BeEquivalentTo(handlers, "one use of the job store per operation");
+        uses.Should().BeEquivalentTo(handlers, "each operation uses the jobs, or the queues they are messages of");
     }
 
     [Fact]
@@ -211,7 +214,9 @@ public sealed class JobCompositionTests {
     // The module Jobs as a host's generated composition composes it: gated by its switch, which the host names.
     private static void ComposeJobsModule(Elarion.Abstractions.Hosting.IElarionBuilder elarion) {
         Elarion.Modules.ModuleSwitches.EnsureStartable(elarion.Configuration, [new Elarion.Modules.ModuleSwitch { Name = "Jobs", IsSwitchable = true }]);
-        if (Elarion.Modules.ModuleSwitches.IsEnabled(elarion.Configuration, "Jobs"))
+        var isEnabled = Elarion.Modules.ModuleSwitches.IsEnabled(elarion.Configuration, "Jobs");
+        Elarion.Jobs.Operations.JobsModuleElarionModuleServices.RecordUses(elarion.Services, !isEnabled);
+        if (isEnabled)
             Elarion.Jobs.Operations.JobsModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services);
     }
 
@@ -285,9 +290,12 @@ public sealed class JobCompositionTests {
 
     private static Action<IServiceCollection> Module(string source, string moduleType) {
         var assembly = Compiled.GetOrAdd(moduleType, _ => CompileAndLoad(source, moduleType));
-        var configure = assembly.GetType(moduleType + "ElarionModuleServices")!
-            .GetMethod("ConfigureDefaultServices", BindingFlags.Public | BindingFlags.Static)!;
-        return services => configure.Invoke(null, [services]);
+        var module = assembly.GetType(moduleType + "ElarionModuleServices")!;
+        // What the generated composition calls for a module that is switched on.
+        return services => {
+            module.GetMethod("RecordUses", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, [services, false]);
+            module.GetMethod("ConfigureDefaultServices", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, [services]);
+        };
     }
 
     private static Assembly CompileAndLoad(string source, string name) {

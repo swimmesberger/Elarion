@@ -155,6 +155,19 @@ public sealed class QueueRestTests(QueueFixture fixture) : IClassFixture<QueueFi
     }
 
     [Fact]
+    public async Task Spec0161_FR016_AMessageThisBuildCannotRead_IsReadAgainWhenItsTimeComes() {
+        var reads = 0;
+        await using var test = await RestingAsync(services: collection => TwoBuilds.CannotRead<SingleMessage>(collection,
+            _ => Interlocked.Increment(ref reads) == 1));
+        await test.SendAsync(new SingleMessage("unread", 1));
+
+        await RanAsync(test, "unread");
+        await test.EmptyAsync();
+        Assert.Equal(2, reads);
+        Assert.Equal([1], test.Script.Calls.Select(static call => call.Attempt));
+    }
+
+    [Fact]
     public async Task APausedQueue_GoesOnWhenItIsResumed() {
         await using var test = await RestingAsync();
         await ControlAsync(test, static control => control.PauseAsync(Single, ct: Ct));

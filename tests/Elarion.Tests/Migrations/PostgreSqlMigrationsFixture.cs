@@ -1,31 +1,26 @@
 using Elarion.Tests.Infrastructure;
-using Npgsql;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.Migrations;
 
 /// <summary>
-/// Docker-gated PostgreSQL fixture for the migration runner integration tests: starts a real PostgreSQL
-/// container when Docker is available and skips (never fails) when not. Each test gets its own database
+/// Docker-gated PostgreSQL fixture for the migration runner integration tests: a real PostgreSQL server
+/// when Docker is available; skips (never fails) when not. Each test gets its own database
 /// so scenarios never see each other's schema or history.
 /// </summary>
 public sealed class PostgreSqlMigrationsFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
-    private int _databaseCounter;
+    private PostgreSqlTestDatabases? _databases;
 
     public bool IsAvailable { get; private set; }
 
     public string SkipReason { get; private set; } = "";
 
     /// <summary>The container's id, for running the server's own client tools in it (<c>docker exec</c>).</summary>
-    public string ContainerId => _container!.Id;
+    public string ContainerId => _databases!.Container.Id;
 
     public async ValueTask InitializeAsync() {
         try {
-            var container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
-            _container = container;
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
             IsAvailable = true;
         }
         catch (Exception ex) {
@@ -34,22 +29,12 @@ public sealed class PostgreSqlMigrationsFixture : IAsyncLifetime {
     }
 
     public async ValueTask DisposeAsync() {
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 
     /// <summary>Creates a fresh database and returns a connection string targeting it.</summary>
-    public async Task<string> CreateDatabaseAsync(CancellationToken cancellationToken) {
-        var name = $"mig_test_{Interlocked.Increment(ref _databaseCounter)}";
-        await using var connection = new NpgsqlConnection(_container!.GetConnectionString());
-        await connection.OpenAsync(cancellationToken);
-        await using var command = new NpgsqlCommand($"CREATE DATABASE {name}", connection) {
-            // CREATE DATABASE copies the template and waits on a checkpoint, which outlasts the default 30 s on an
-            // engine busy with the rest of the suite.
-            CommandTimeout = 120
-        };
-        await command.ExecuteNonQueryAsync(cancellationToken);
-
-        return new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = name }.ConnectionString;
+    public Task<string> CreateDatabaseAsync(CancellationToken cancellationToken) {
+        return _databases!.CreateAsync(cancellationToken);
     }
 
     /// <summary>

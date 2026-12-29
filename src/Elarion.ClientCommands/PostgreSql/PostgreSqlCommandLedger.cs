@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
@@ -13,7 +14,8 @@ namespace Elarion.ClientCommands.PostgreSql;
 /// A command is a record here and a message of the queue with the same id (ADR-0291). Each change goes to the message first,
 /// then to the record, in one transaction: the queue ends messages in that order too, so the two never wait for each other.
 /// </remarks>
-internal sealed class PostgreSqlCommandLedger<TLayer>(
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class PostgreSqlCommandLedger<TLayer>(
     TLayer layer,
     ISqlSession session,
     IQueueStore queue,

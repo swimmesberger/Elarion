@@ -21,10 +21,9 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Elarion.Blobs.PostgreSql/Elarion.Blobs.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Blobs.AspNetCore/Elarion.Blobs.AspNetCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.AppPasswords.PostgreSql/Elarion.AppPasswords.PostgreSql.csproj"/>
+    <ProjectReference Include="../../src/Elarion.AppPasswords/Elarion.AppPasswords.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords.AspNetCore/Elarion.AppPasswords.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.DataProtection/Elarion.DataProtection.csproj"/>
-    <ProjectReference Include="../../src/Elarion.DataProtection.PostgreSql/Elarion.DataProtection.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Devices/Elarion.Devices.csproj"/>
     <ProjectReference Include="../../src/Elarion.Devices.AspNetCore/Elarion.Devices.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Devices.Client/Elarion.Devices.Client.csproj"/>
@@ -34,8 +33,8 @@
     <ProjectReference Include="../../src/Elarion.RateLimiting/Elarion.RateLimiting.csproj"/>
     <ProjectReference Include="../../src/Elarion.ClientEvents.AspNetCore/Elarion.ClientEvents.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Jobs/Elarion.Jobs.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Identity.PostgreSql/Elarion.Identity.PostgreSql.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Idempotency.PostgreSql/Elarion.Idempotency.PostgreSql.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Identity/Elarion.Identity.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Sql.PostgreSql/Elarion.Sql.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.ProxyIdentity/Elarion.AspNetCore.ProxyIdentity.csproj"/>
     <ProjectReference Include="../../src/Elarion.Journals/Elarion.Journals.csproj"/>
     <ProjectReference Include="../../src/Elarion.Mail/Elarion.Mail.csproj"/>
@@ -49,8 +48,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Elarion/Elarion.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore/Elarion.AspNetCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Sql.PostgreSql/Elarion.Sql.PostgreSql.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Migrations/Elarion.Migrations.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Sql/Elarion.Sql.csproj"/>
   </ItemGroup>
 
   <!-- Building from source, the generators are referenced as analyzers; from NuGet they ship inside the Elarion and Elarion.Sql

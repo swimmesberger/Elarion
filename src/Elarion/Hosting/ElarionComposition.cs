@@ -10,6 +10,7 @@ using Elarion.Abstractions.DurableObjects;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Mail;
+using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Workflows;
 using Elarion.Abstractions.Pipeline;
@@ -196,52 +197,75 @@ public static class ElarionComposition {
     }
 
     /// <summary>The service each capability needs, and what the host does when it is missing.</summary>
-    internal static (Type Service, string Remedy)? ProviderOf(ElarionCapability capability) {
+    internal static (string Contract, string Remedy)? ProviderOf(ElarionCapability capability) {
         return capability switch {
-            ElarionCapability.Validation => (typeof(IRequestValidator), "reference Elarion.Validation"),
-            ElarionCapability.Resilience => (typeof(IResiliencePipelineRunner), "reference Elarion.Resilience"),
-            ElarionCapability.Idempotency => (typeof(IIdempotencyStore),
-                "reference Elarion.Idempotency.PostgreSql, or call UseInMemory()"),
+            ElarionCapability.Validation => (Name<IRequestValidator>(), "reference Elarion.Validation"),
+            ElarionCapability.Resilience => (Name<IResiliencePipelineRunner>(), "reference Elarion.Resilience"),
+            ElarionCapability.Idempotency => (Name<IIdempotencyStore>(),
+                "run the host on PostgreSQL (UsePostgreSql), or call UseInMemory()"),
             // With the durable bus no inbox is needed; ElarionHostRequirements asks for that first.
-            ElarionCapability.EventConsumers => (typeof(IIdempotencyStore),
+            ElarionCapability.EventConsumers => (Name<IIdempotencyStore>(),
                 "reference Elarion.Messaging.Journals and name a SQL database for durable events, or give the host's "
-                + "other event bus an inbox: reference Elarion.Idempotency.PostgreSql, or call UseInMemory()"),
-            ElarionCapability.Auditing => (typeof(IAuditTrail), "reference Elarion.Auditing.PostgreSql"),
-            ElarionCapability.FeatureFlags => (typeof(IFeatureFlagService), "declare the flag in a composed module"),
-            ElarionCapability.Transactions => (typeof(IUnitOfWork),
+                + "other event bus an inbox: run it on PostgreSQL (UsePostgreSql), or call UseInMemory()"),
+            ElarionCapability.Auditing => (Name<IAuditTrail>(), "reference Elarion.Auditing, and run the host on PostgreSQL (UsePostgreSql)"),
+            ElarionCapability.FeatureFlags => (Name<IFeatureFlagService>(), "declare the flag in a composed module"),
+            ElarionCapability.Transactions => (Name<IUnitOfWork>(),
                 "name the database with UsePostgreSql, UseSqlite or UseInMemory"),
-            ElarionCapability.ProtectedColumns => (typeof(IColumnProtector),
+            ElarionCapability.ProtectedColumns => (Name<IColumnProtector>(),
                 "reference Elarion.DataProtection, or register an IColumnProtector"),
             // Elarion.Jobs registers its store only on a SQL database (ADR-0221): without either, a job is refused.
-            ElarionCapability.Jobs => (typeof(IJobs),
+            ElarionCapability.Jobs => (Name<IJobs>(),
                 "reference Elarion.Jobs, and name a SQL database with UsePostgreSql or UseSqlite"),
-            ElarionCapability.Queues => (typeof(IQueueStore),
+            ElarionCapability.Queues => (Name<IQueueStore>(),
                 "reference Elarion.Queues, and name a SQL database with UsePostgreSql or UseSqlite"),
-            ElarionCapability.Journals => (typeof(IJournalStore),
+            ElarionCapability.Journals => (Name<IJournalStore>(),
                 "reference Elarion.Journals, and name a SQL database with UsePostgreSql or UseSqlite"),
             // Elarion.Workflows registers IWorkflows only on a SQL database, on the job store (spec 0083, FR-002).
-            ElarionCapability.Workflows => (typeof(IWorkflows),
+            ElarionCapability.Workflows => (Name<IWorkflows>(),
                 "reference Elarion.Workflows, and name a SQL database with UsePostgreSql or UseSqlite"),
             // Elarion.DurableObjects registers IDurableObjects on PostgreSQL only (spec 0074, FR-028).
-            ElarionCapability.DurableObjects => (typeof(IDurableObjects),
+            ElarionCapability.DurableObjects => (Name<IDurableObjects>(),
                 "reference Elarion.DurableObjects, and run the host on PostgreSQL (UsePostgreSql)"),
-            ElarionCapability.RateLimiting => (typeof(IOperationRateLimiter),
+            ElarionCapability.RateLimiting => (Name<IOperationRateLimiter>(),
                 "reference Elarion.RateLimiting, and register each policy with AddElarionRateLimit"),
             // Elarion.ClientCommands registers IClientCommands on PostgreSQL only (spec 0144, FR-021).
-            ElarionCapability.ClientCommands => (typeof(IClientCommands),
+            ElarionCapability.ClientCommands => (Name<IClientCommands>(),
                 "reference Elarion.ClientCommands, and run the host on PostgreSQL (UsePostgreSql); a test host calls "
                 + "AddElarionInMemoryClientCommands()"),
+            ElarionCapability.ClientCalls => (Name<IClientCalls>(),
+                "reference Elarion.Connections"),
+            ElarionCapability.IntegrationEvents => (Name<IIntegrationEventBus>(),
+                "reference Elarion.Messaging.Journals, and name a SQL database with UsePostgreSql or UseSqlite; a host without "
+                + "one calls AddElarionInMemoryEventBus()"),
+            ElarionCapability.ResourceGrants => (Name<IResourceGrantStore>(),
+                "run the host on PostgreSQL (UsePostgreSql)"),
+            // The contracts of packages this one does not reference.
+            ElarionCapability.Agents => ("Elarion.Agents.AgentSessions", "reference Elarion.Agents"),
+            ElarionCapability.Settings => ("Elarion.Settings.ISettingsManager",
+                "reference Elarion.Settings, and name the database with UsePostgreSql, UseSqlite or UseInMemory"),
+            ElarionCapability.AppPasswords => ("Elarion.AppPasswords.IAppPasswords",
+                "reference Elarion.AppPasswords, and run the host on PostgreSQL (UsePostgreSql); a test host calls "
+                + "AddElarionAppPasswords() and AddElarionInMemoryAppPasswordStore()"),
+            ElarionCapability.Devices => ("Elarion.Devices.IDevices",
+                "reference Elarion.Devices, and run the host on PostgreSQL (UsePostgreSql); a test host calls "
+                + "AddElarionInMemoryDevices()"),
+            ElarionCapability.DeviceUpdates => ("Elarion.Devices.Updates.IDeviceReleases",
+                "reference Elarion.Devices.Updates, and run the host on PostgreSQL (UsePostgreSql)"),
             // Elarion.Mail registers IMailer on a SQL database (spec 0158, FR-056).
-            ElarionCapability.Mail => (typeof(IMailer),
+            ElarionCapability.Mail => (Name<IMailer>(),
                 "reference Elarion.Mail, and run the host on PostgreSQL or SQLite (UsePostgreSql, UseSqlite)"),
             // Elarion.Webhooks registers IWebhookPublisher on PostgreSQL only (spec 0159, FR-038).
-            ElarionCapability.Webhooks => (typeof(IWebhookPublisher),
+            ElarionCapability.Webhooks => (Name<IWebhookPublisher>(),
                 "reference Elarion.Webhooks, and run the host on PostgreSQL (UsePostgreSql); it does not run on SQLite"),
             // Elarion.WebhookReceivers.AspNetCore registers IWebhookReceivers on PostgreSQL only (spec 0160, FR-020).
-            ElarionCapability.WebhookReceivers => (typeof(IWebhookReceivers),
+            ElarionCapability.WebhookReceivers => (Name<IWebhookReceivers>(),
                 "reference Elarion.WebhookReceivers.AspNetCore, and run the host on PostgreSQL (UsePostgreSql); it does not run on SQLite"),
             _ => null
         };
+
+        static string Name<TContract>() {
+            return typeof(TContract).FullName!;
+        }
     }
 
     internal static string Describe(ElarionCapability capability) {
@@ -261,6 +285,8 @@ public static class ElarionComposition {
             ElarionCapability.DurableObjects => "is a durable object",
             ElarionCapability.RateLimiting => "names a rate limit policy ([RateLimit])",
             ElarionCapability.ClientCommands => "is a client command",
+            ElarionCapability.Settings => "declares settings",
+            ElarionCapability.ResourceGrants => "reads shares ([ResourceFilter(Shared = true)])",
             ElarionCapability.Mail => "sends mails",
             ElarionCapability.Webhooks => "sends webhooks",
             ElarionCapability.WebhookReceivers => "receives webhooks",

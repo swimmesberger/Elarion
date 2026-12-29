@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Devices;
 
 /// <summary>
@@ -13,6 +15,7 @@ namespace Elarion.Devices;
 /// link.Start(version);
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.Devices)]
 public interface IDeviceLinks {
     /// <summary>
     /// Makes this the one link of the device: an older one, on whichever node, is told through
@@ -20,6 +23,12 @@ public interface IDeviceLinks {
     /// </summary>
     ValueTask<IDeviceLink> OpenAsync(DeviceIdentity device, IDeviceLinkTarget target,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Whether the device can be served now. Under a store per tenant its tenant can be suspended or the store behind: tell the
+    /// device to come back, not that something it did failed.
+    /// </summary>
+    ValueTask<bool> CanServeAsync(DeviceIdentity device, CancellationToken cancellationToken = default);
 }
 
 /// <summary>The open link of a device. Dispose it when the connection ends.</summary>

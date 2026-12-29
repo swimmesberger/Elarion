@@ -19,7 +19,7 @@ public sealed class SettingsDataProtectionPackageDefaults : IElarionPackageDefau
     /// <summary>The sentence the host refuses to start with when the key ring is not persisted.</summary>
     internal const string UnpersistedKeyRing =
         "Secret settings need a persisted Data Protection key ring outside Development: "
-        + "reference Elarion.DataProtection.PostgreSql, or call PersistKeysToFileSystem "
+        + "reference Elarion.DataProtection on a host with PostgreSQL, or call PersistKeysToFileSystem "
         + "or another PersistKeysTo… on AddDataProtection(); Data Protection's fallback keeps the keys on this machine, "
         + "or in memory in a container, and every secret setting is lost with them.";
 

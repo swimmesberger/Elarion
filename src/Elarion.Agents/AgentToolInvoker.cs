@@ -64,7 +64,11 @@ public sealed record AgentToolReply {
     /// <summary>The success value or the error's data as JSON, when there is one.</summary>
     public JsonElement? Data { get; init; }
 
-    internal static AgentToolReply Error(string code, string message, JsonNode? data = null) {
+    /// <summary>The reply of a call that failed, for an agent runtime that refuses a call before it runs.</summary>
+    /// <param name="code">The error's code.</param>
+    /// <param name="message">What the model reads.</param>
+    /// <param name="data">The error's data, or <see langword="null"/>.</param>
+    public static AgentToolReply Error(string code, string message, JsonNode? data = null) {
         var error = new JsonObject { ["code"] = code, ["message"] = message };
         if (data is not null)
             error["data"] = data;

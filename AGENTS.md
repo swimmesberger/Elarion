@@ -137,6 +137,10 @@ instead of weakening a guarantee silently. What SQLite does support must be corr
 - `Elarion.Abstractions` holds implementation-neutral contracts: interfaces, attributes, markers, and data
   records. It has no runtime-integration dependencies. Concrete behavior, defaults, pipeline decorators, and
   telemetry live in dependency-light `Elarion` core or an opt-in sibling (ADR-0034).
+- A package is a battery with its store, or one of core; it is split only for a dependency or a referencer that others
+  should not carry, and "it is a store" is neither (ADR-0305). No package opens its internals to another one. A reference
+  makes a default available and a use registers it, so a referenced package alone brings no table, worker or connection
+  (ADR-0306).
 - `Elarion` core remains dependency-light and transport-neutral: it depends on Abstractions and
   `Microsoft.Extensions.*` abstractions, not ASP.NET, EF, a protocol package, or a concrete third-party
   runtime provider. Heavy defaults belong in opt-in siblings; keep their seam in Abstractions and their
@@ -175,6 +179,10 @@ instead of weakening a guarantee silently. What SQLite does support must be corr
   it; when its name is what hides it, rename it in the same change. A feature for one kind of thing (a device, an agent, a job) is
   built from the general blocks and keeps only what is its own. A new block's ADR names the closest existing ones and says what
   each cannot do; "it is called differently" is no reason.
+- A new battery comes in when a second real application needs it (ADR-0307). Its ADR describes both needs without naming an
+  application, says what each of the closest existing blocks cannot do, and names the package ADR-0305 gives it. The maintainer can
+  admit one for a single application; the ADR then says why. Until 1.0 no package promises anything about its shape: change
+  what a better design needs, and write the changelog entry for a reader who has only the old code and the compiler's error.
 - Remove, do not deprecate. A replaced attribute, type, option or diagnostic is deleted in the change that replaces
   it. `CHANGELOG.md` names what went and what to write instead, and the published page shows the new form: a person
   or an agent migrates from those. No `[Obsolete]` stub, transitional warning or compatibility switch stays behind

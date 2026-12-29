@@ -44,8 +44,8 @@ public sealed class CompositionEntryTests {
     [Theory]
     [InlineData(ElarionCapability.Validation, "validates its request", "IRequestValidator", "reference Elarion.Validation")]
     [InlineData(ElarionCapability.Resilience, "is [Resilient]", "IResiliencePipelineRunner", "reference Elarion.Resilience")]
-    [InlineData(ElarionCapability.Idempotency, "is idempotent", "IIdempotencyStore", "reference Elarion.Idempotency.PostgreSql")]
-    [InlineData(ElarionCapability.Auditing, "is [Auditable]", "IAuditTrail", "reference Elarion.Auditing.PostgreSql")]
+    [InlineData(ElarionCapability.Idempotency, "is idempotent", "IIdempotencyStore", "run the host on PostgreSQL (UsePostgreSql)")]
+    [InlineData(ElarionCapability.Auditing, "is [Auditable]", "IAuditTrail", "reference Elarion.Auditing,")]
     [InlineData(ElarionCapability.RateLimiting, "names a rate limit policy ([RateLimit])", "IOperationRateLimiter", "reference Elarion.RateLimiting")]
     [InlineData(ElarionCapability.ClientCommands, "is a client command", "IClientCommands", "reference Elarion.ClientCommands")]
     [InlineData(ElarionCapability.Mail, "sends mails", "IMailer", "reference Elarion.Mail")]
@@ -61,7 +61,7 @@ public sealed class CompositionEntryTests {
         var act = () => builder.Build();
 
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage($"The host cannot start:*Handler PlaceOrder of module Orders {description}, and no {service} is registered: {remedy}*");
+            .WithMessage($"The host cannot start:*PlaceOrder of module Orders {description}, and no {service} is registered: {remedy}*");
     }
 
     [Fact]

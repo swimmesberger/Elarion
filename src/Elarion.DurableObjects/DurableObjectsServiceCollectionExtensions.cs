@@ -3,7 +3,6 @@ using Elarion.Abstractions.Queues;
 using Elarion.DurableObjects;
 using Elarion.DurableObjects.Migrations;
 using Elarion.Sql.Stores;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 // A registration extension lives in the namespace of the type it extends (ADR-0189).
@@ -15,23 +14,21 @@ public static class DurableObjectsServiceCollectionExtensions {
     /// <summary>
     /// Registers <see cref="IDurableObjects"/> on the scope's SQL session, the consumers of the objects' alarms, and the
     /// migration stream that creates <c>elarion_durable_objects</c>. A host on PostgreSQL that references
-    /// <c>Elarion.DurableObjects</c> gets this from the composition entry.
+    /// <c>Elarion.DurableObjects</c> gets this from the composition entry as soon as something uses durable objects.
     /// </summary>
     /// <param name="services">The service collection.</param>
-    /// <param name="configuration">The host's configuration, passed on to the queues when this registers them.</param>
     /// <returns>The same service collection for chaining.</returns>
     /// <remarks>
     /// The objects are the <see cref="DurableObjectDescriptor"/> singletons the build registers with each module. An alarm
-    /// is a message (spec 0074, FR-026): the queues are registered here when the host has not registered them itself. The
-    /// store keeps its table on PostgreSQL only (FR-028); its migration refuses another database by name.
+    /// is a message (spec 0074, FR-026), so this registers the queues too. An <see cref="IDurableObjects"/> of its own that
+    /// the host registered before stays, and this adds nothing beside it. The store keeps its table on PostgreSQL only (FR-028); its migration refuses another database by name.
     /// </remarks>
-    public static IServiceCollection AddElarionDurableObjects(this IServiceCollection services,
-        IConfiguration? configuration = null) {
+    public static IServiceCollection AddElarionDurableObjects(this IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(services);
-        // An alarm is a message: a host that registered the queues itself, with its own options, keeps them.
-        if (services.All(static descriptor => descriptor.ServiceType != typeof(IQueueStore)))
-            services.AddElarionQueues(configuration);
+        if (services.Any(static d => d.ServiceType == typeof(IDurableObjects)) && services.All(static d => d.ServiceType != typeof(DurableObjectRuntime)))
+            return services;
 
+        services.AddElarionQueues();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(static sp => new DurableObjectCatalog(sp.GetServices<DurableObjectDescriptor>()));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IQueueHandlerSource, DurableObjectCatalog>(

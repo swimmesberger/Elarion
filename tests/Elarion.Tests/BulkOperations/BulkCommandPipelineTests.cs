@@ -29,14 +29,14 @@ public sealed class BulkSessionStateFixture : IAsyncLifetime {
     /// <summary>The connection string of the role the policy applies to.</summary>
     public string RoleConnectionString { get; private set; } = "";
 
-    /// <summary>The container's superuser, which row-level security never applies to.</summary>
+    /// <summary>The server's superuser, which row-level security never applies to.</summary>
     public string OwnerConnectionString => _database.ConnectionString;
 
     public async ValueTask InitializeAsync() {
         await _database.InitializeAsync();
         if (!_database.IsAvailable) return;
 
-        // A password of this fixture's own, for a role that lives only in this fixture's container.
+        // A password of this fixture's own, for a role that no other fixture makes.
         var password = Guid.NewGuid().ToString("N");
         await using var connection = new NpgsqlConnection(_database.ConnectionString);
         await connection.OpenAsync();

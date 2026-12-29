@@ -170,6 +170,11 @@ public static class PostgreSqlElarionBuilderExtensions {
     /// one per statement. Row-level security does not apply to a superuser or a login with <c>BYPASSRLS</c>; the host
     /// warns at startup (<c>TenantRowsLoginSkipsPolicies</c>) when its login is one.
     /// </para>
+    /// <para>
+    /// The tenant is a setting of the database session, so the connection string names the PostgreSQL server itself. Behind
+    /// a connection pooler such as PgBouncer, or another proxy that answers the login itself, the SQL session and <c>db
+    /// migrate</c> throw before they set a tenant, and a host with <c>Multiplexing</c> on does not start (ADR-0321).
+    /// </para>
     /// <para>SQLite has no row-level security: calling this on a host that names another database throws.</para>
     /// </remarks>
     /// <param name="elarion">The composition, which names PostgreSQL.</param>
@@ -192,6 +197,14 @@ public static class PostgreSqlElarionBuilderExtensions {
                 "generated statements and the ELSQL068 check of fixed-text statements are the guard.");
 
         elarion.Services.AddPostgreSqlTenantRows();
+        // Npgsql's own multiplexing does within the driver what a pooler does in front of the server: outside a transaction
+        // each statement takes any connection. A host without a connection string is refused for that first.
+        elarion.CheckAtStart(services =>
+            elarion.Database.ConnectionString is not null
+            && new NpgsqlConnectionStringBuilder(services.GetRequiredService<NpgsqlDataSource>().ConnectionString).Multiplexing
+                ? "EnforceTenantRows sets the tenant for a database session, and the connection string turns on " +
+                  "Multiplexing, which runs each statement in any session: remove Multiplexing from it."
+                : null);
         return elarion;
     }
 }
