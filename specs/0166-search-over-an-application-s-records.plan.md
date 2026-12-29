@@ -267,7 +267,10 @@ It is somewhat faster on long texts and does not find what people type; ADR-0319
   read worked with the resolver, as a native binary too; without it, reading failed. A source connected before `CREATE EXTENSION`
   failed until `ReloadTypesAsync()`.
 - `ts_headline` returned `<img src=x onerror=alert(1)// Müller` with the tag intact.
-- **Not run:** PostgreSQL 16; PgBouncer; the call as a native binary; the other search extensions, whose column in ADR-0319 is from their
+- **PostgreSQL 16** ran the tests of the finished search on 2026-12-29: 50 of 51 passed. The other one uses `SET EXPRESSION`, which came with
+  PostgreSQL 17; the page says to drop the column and add it again there.
+- **A native binary,** `Elarion.AotHost`, searched records, found similar words and ordered by a vector column (`aot-smoke.sh`).
+- **Not run:** PgBouncer; the other search extensions, whose column in ADR-0319 is from their
   documentation; a host that also calls `UseVector()` of the `Pgvector` package; `matchedParts` in a browser (it ran in Node).
 
 ## The published page: `docs/capabilities/search.mdx`
