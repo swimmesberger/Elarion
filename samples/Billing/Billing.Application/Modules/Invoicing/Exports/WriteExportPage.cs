@@ -53,7 +53,7 @@ public sealed partial class WriteExportPage(ISqlSession db, IJobContext job)
     // Invoice ids are version 7, so their order is the order they were created in, and the last id of a page is where the
     // next one starts.
     [SqlQuery("""
-        SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at
+        SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at, mail_id
         FROM invoices
         WHERE client_id = @clientId AND created_at >= @from AND created_at < @to AND id > @after
         ORDER BY id

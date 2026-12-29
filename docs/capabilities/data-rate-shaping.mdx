@@ -124,7 +124,7 @@ The contract:
 ## Composition: the actor telemetry path
 
 The recommended owner is the actor that already serializes the hot state
-(the [write-behind and live-telemetry use cases](/docs/concepts/actors#when-not-to-use-an-actor)): it
+(the [second use of an actor](/docs/concepts/actors#when-not-to-use-an-actor)): it
 constructs both helpers as activation state, `Add`s/`Post`s from its turns, and disposes them in
 `OnDeactivateAsync` — one sample stream, two shaped consumers:
 

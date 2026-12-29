@@ -10,12 +10,12 @@ namespace Elarion.Abstractions.ClientEvents;
 /// <remarks>
 /// The semantics are deliberately the proven Rx ones, minus backpressure (client events stay a hot
 /// at-most-once stream): <see cref="OnSubscribedAsync"/> is the <c>BehaviorSubject</c>-style greeting with
-/// the producer in control — fetch the current value (a normal request/reply turn on the owning actor) and
+/// the producer in control — fetch the current value (from this node's actor or a row) and
 /// emit it to the sink, or don't; <see cref="OnInterestChangedAsync"/> is <c>RefCount</c> with a disconnect
 /// delay — <see langword="true"/> on the first subscriber of a (topic, scope), <see langword="false"/> only
 /// after the last one leaves <b>and</b> the linger elapses, so a browser reload never bounces an upstream
-/// connection. Callbacks run on the node holding the subscription (see <see cref="IClientEventInterest"/>
-/// for why that is the producer's node in the recommended topology), off the subscribe path — a slow
+/// connection. Callbacks run on the node holding the subscription, and interest is that node's alone (see
+/// <see cref="IClientEventInterest"/>), off the subscribe path — a slow
 /// observer never delays the stream, and a thrown exception is logged, never surfaced to the client.
 /// </remarks>
 public interface IClientEventSubscriptionObserver {

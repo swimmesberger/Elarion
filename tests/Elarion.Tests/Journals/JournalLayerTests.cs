@@ -47,41 +47,6 @@ public sealed class JournalLayerTests(JournalSqliteFixture fixture) : IClassFixt
     }
 
     [Fact]
-    public async Task Spec0125_FR006_ALayer_SaysTheRoleOfAnEntry_AndOneItCannotRead_HoldsNobodyUp() {
-        ConcurrentQueue<string> got = new();
-        MutableRoleLease lease = new() { Role = "plant" };
-        await using var node = await fixture.StartAsync(services: services => {
-            services.AddSingleton<IRoleLeaseRegistry>(new FakeRoleLeaseRegistry(lease));
-            services.AddSingleton(new JournalDescriptor { Name = "layer.roles" });
-            services.AddSingleton(new JournalConsumerDescriptor {
-                Name = "layer-roles", Journal = "layer.roles", Start = JournalStart.Beginning, BatchSize = 50,
-                RoleOf = static (_, entry) => entry.Body switch {
-                    "bad" => throw new FormatException("unreadable"),
-                    _ when entry.Body.StartsWith("plant", StringComparison.Ordinal) => "plant",
-                    _ => null
-                },
-                OpenAsync = static (_, entries, _) => new ValueTask<object>(entries),
-                DispatchAsync = (_, request, _) => {
-                    foreach (var entry in (IReadOnlyList<StoredEntry>)request) got.Enqueue(entry.Body);
-                    return new ValueTask<AppError?>((AppError?)null);
-                }
-            });
-        });
-        await using (var scope = node.Host.CreateScope())
-            await scope.Get<IJournalStore>().AppendAsync("layer.roles", [
-                .. new[] { ("a", "plant 1"), ("b", "any 1"), (null, "plant 0"), ("a", "plant 2"), ("c", "bad"), ("b", "any 2"), ("a", "plant 3") }
-                    .Select(static entry => new NewEntry { Id = Guid.CreateVersion7(), Name = "any", Key = entry.Item1, Body = entry.Item2 })
-            ], Ct);
-        await node.WaitAsync(async () => await node.InfoAsync("layer-roles") is { End: 7, Behind: 0, Waiting: 4, Dead: 0 });
-        Assert.Equal(["any 1", "any 2", "bad"], got.Order());
-
-        lease.IsHeld = true;
-        await node.DoneAsync("layer-roles");
-        Assert.Equal(["plant 1", "plant 2", "plant 3"], got.Where(static body => body.StartsWith("plant", StringComparison.Ordinal) && body != "plant 0"));
-        Assert.Equal(7, got.Count);
-    }
-
-    [Fact]
     public async Task Spec0113_FR029_ACall_IsASpanUnderTheAppend_AndEntriesAndDistanceAreMetrics() {
         using var source = new ActivitySource($"journal-test-{Guid.NewGuid():N}");
         using var spans = new ActivityCollector(JournalTelemetry.ActivitySourceName, source.Name);

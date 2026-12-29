@@ -243,8 +243,8 @@ hold.
 
 Code that serves no caller sends through `IHandlerSender` and its handlers run, with nothing to call first: an admitted
 operation and a stream operation at every step; **event consumers** of both forms; **jobs**, **schedules**,
-**workflows**, **durable objects**, **node timers**, **actors** (every turn, whoever activated the actor) and **actor
-event relays**; [after-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit) and the content of
+**workflows**, **durable objects**, **node timers** and **actors** (every turn, whoever activated the
+actor); [after-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit) and the content of
 a [streamed file](/docs/capabilities/transports/http-endpoints); and application code the framework runs by itself: the
 flush of a write-behind buffer, the publish of a conflater and the write of a staged batch
 ([data-rate shaping](/docs/capabilities/data-rate-shaping)), a client-event subscription observer, a connection
@@ -268,8 +268,9 @@ app.MapPost("/orders/{id:guid}/approve", async (Guid id, IOperationSender sender
 
 Request code that takes `IHandlerSender`, `IHandler<,>` or `IStreamHandler<,>` serves its caller unchecked, so the build
 warns with [`ELAUTH021`](/docs/reference/diagnostics) at a route handler, a controller, a middleware and the delegate of
-a delegate route. A route that checks its caller itself, such as a webhook that verifies a signature, suppresses the
-warning with its reason and sends through `IHandlerSender`. A test sends as a caller with `SendAsync` and as the
+a delegate route. A route that checks its caller itself, such as one that verifies a signature, suppresses the
+warning with its reason and sends through `IHandlerSender`; for webhooks there are
+[receivers](/docs/capabilities/receiving-webhooks), which need no route. A test sends as a caller with `SendAsync` and as the
 application with [`SendAsApplicationAsync`](/docs/capabilities/testing).
 
 Three limits follow, by design:

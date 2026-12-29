@@ -115,8 +115,8 @@ simplest shape whose correctness contract fits:
     Use a connection for interactive-rate client input, device links, or server-to-client request/reply.
   </Card>
   <Card title="Live in-memory consistency" href="/docs/concepts/actors">
-    Default to the database. Reach for an actor only when a live resource, ephemeral hot state, or a
-    decide-once coordinator is genuinely the consistency unit.
+    Default to the database. Reach for an actor only to guard a live resource, or hot values that may be
+    lost, in one process.
   </Card>
   <Card title="One instance owns a role" href="/docs/capabilities/coordination">
     Use a PostgreSQL role lease for a handful of coarse leader roles—not as a per-record distributed lock.

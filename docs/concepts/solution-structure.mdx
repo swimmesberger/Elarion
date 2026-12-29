@@ -62,7 +62,7 @@ outside every module. The shared kernel exists **because** modules are boundarie
 | --- | --- | --- |
 | Pure data or a value: no behavior, no DI | the **shared kernel** (`Domain`) | a `Money` value type, the `Client` SQL record, an enum |
 | How the database is shaped | the application's **migration scripts** (`Migrations`), checked by the schema snapshot | `V1__create_schema.sql` |
-| An intent-only **mechanism**: you care only *what*, the impl is swappable, no domain data you query | a **port** (in the application) + adapter (`Infrastructure`), wired by the host | `IEmailSender`, `IBlobStore` |
+| An intent-only **mechanism**: you care only *what*, the impl is swappable, no domain data you query | a **port** (in the application) + adapter (`Infrastructure`), wired by the host | `ICollectionsAgency`; Elarion's own `IMailer` and `IBlobStore` |
 | **Behavior**: logic, a DI participant, perhaps endpoints | a **module** | a feature; the audit capability |
 | …used by one area, and the application can run without it | a module the host names **switchable** | `Invoicing` |
 | …a foundation every module assumes is present, always on | a **foundation module** (always on) | recording an audit event |
@@ -117,7 +117,7 @@ src/
         InvoicingModule.cs     [AppModule("Invoicing")]
         Handlers/ …
         web/                   its UI package @myapp/invoicing
-  MyApp.Infrastructure/      ← intent-only mechanism adapters: IEmailSender (SMTP), external clients
+  MyApp.Infrastructure/      ← intent-only mechanism adapters: the clients of other systems' APIs
   MyApp.Api/                 ← host: builder.AddElarion(…), UsePostgreSql + connection, AddElarionMigrations
     elarion-sql-schema.json    the schema snapshot, written by `db snapshot`
   MyApp.Web/                 ← the web application: the shell, and one route line per module's UI package
@@ -209,7 +209,7 @@ A record and a script never cross the module boundary, for two reasons:
 
 <Callout type="info">
   `Infrastructure` is **not** where the database lives. It holds only intent-only mechanism adapters (the
-  SMTP `IEmailSender`, external API clients): the things you depend on by intent ("send an email") and
+  clients of other systems' APIs): the things you depend on by intent ("hand this over to the agency") and
   could swap without changing your application's meaning. The database, which you depend on by specifics,
   is application logic and stays in the application.
 </Callout>
@@ -290,7 +290,7 @@ files and moving its tables into the new schema. Stage 3 adds a boundary enforce
   SQL session, the scripts and the schema snapshot.
 - The runnable [`samples/Billing`](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing)
   app follows this layout: the shared SQL records (`[SqlRecord]`) in `Billing.Application.Domain`, the schema as
-  migration scripts in `Billing.Application/Migrations`, and the SMTP adapter in `Billing.Infrastructure`.
+  migration scripts in `Billing.Application/Migrations`, and the adapters of a collections agency and an OCR engine in `Billing.Infrastructure`.
   Its Clients and Invoicing modules keep their UI packages in `Billing.Application/Modules/*/web`, and its
   `suite/time-tracking` is a packaged module at stage 4.
   [`samples/TimeTracking`](https://github.com/swimmesberger/Elarion/tree/main/samples/TimeTracking) shows modules

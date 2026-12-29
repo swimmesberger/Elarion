@@ -6,8 +6,7 @@ namespace Elarion.Generators;
 
 /// <summary>
 /// The name the deliveries of an integration-event consumer are stored under (spec 0104, FR-006, FR-007): the one its
-/// <c>[ConsumeEvent]</c> declares, or one made of the declaration, with its former names. Shared by the consumers on
-/// services and handlers and by those on actors.
+/// <c>[ConsumeEvent]</c> declares, or one made of the declaration, with its former names.
 /// </summary>
 internal static class EventConsumerNames {
     private const int MaxLength = 128;

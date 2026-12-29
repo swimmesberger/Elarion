@@ -105,83 +105,6 @@ public sealed class ActorRegistrationGeneratorTests {
     }
 
     [Fact]
-    public void GenerateActors_SingleHome_FlowsIntoTheRegistrationOptions() {
-        var source = CreateSource(
-            """
-            namespace Sample.Orders {
-                [Elarion.Actors.Actor(Placement = Elarion.Actors.ActorPlacementMode.SingleHome)]
-                public sealed class CoordinatorActor {
-                    public System.Threading.Tasks.Task Run(System.Threading.CancellationToken cancellationToken) =>
-                        System.Threading.Tasks.Task.CompletedTask;
-                }
-
-                [Elarion.Actors.Actor]
-                public sealed class RoamingActor {
-                    public System.Threading.Tasks.Task Run(System.Threading.CancellationToken cancellationToken) =>
-                        System.Threading.Tasks.Task.CompletedTask;
-                }
-            }
-            """);
-
-        var result = Generate(source);
-        var generated = AllGenerated(result);
-
-        generated.Should().Contain("Name = \"Coordinator\"");
-        generated.Should().Contain("Placement = global::Elarion.Actors.ActorPlacementMode.SingleHome");
-        generated.Should().Contain("Placement = global::Elarion.Actors.ActorPlacementMode.Local");
-    }
-
-    [Fact]
-    public void GenerateActors_VirtualShards_FlowsIntoTheRegistrationOptions() {
-        var source = CreateSource(
-            """
-            namespace Sample.Orders {
-                [Elarion.Actors.Actor(Placement = Elarion.Actors.ActorPlacementMode.VirtualShards)]
-                public sealed class ShardedActor {
-                    public ShardedActor(Elarion.Actors.IActorContext<string> context) { }
-
-                    public System.Threading.Tasks.Task Run() =>
-                        System.Threading.Tasks.Task.CompletedTask;
-                }
-            }
-            """);
-
-        var result = Generate(source);
-        var generated = AllGenerated(result);
-
-        generated.Should().Contain("Placement = global::Elarion.Actors.ActorPlacementMode.VirtualShards");
-    }
-
-    [Fact]
-    public void GenerateActors_VirtualShardedConsumer_EmitsRoleAffinityResolver() {
-        var source = CreateSource(
-            """
-            namespace Sample.Orders {
-                public sealed record OrderChanged(System.Guid OrderId)
-                    : Elarion.Abstractions.Messaging.IIntegrationEvent;
-
-                [Elarion.Actors.Actor(Placement = Elarion.Actors.ActorPlacementMode.VirtualShards)]
-                public sealed class OrderActor {
-                    public OrderActor(Elarion.Actors.IActorContext<System.Guid> context) { }
-
-                    [Elarion.Abstractions.Messaging.ConsumeEvent]
-                    public System.Threading.Tasks.Task OnChanged(OrderChanged e) =>
-                        System.Threading.Tasks.Task.CompletedTask;
-                }
-            }
-            """);
-
-        var result = Generate(source);
-        var generated = AllGenerated(result);
-
-        result.Diagnostics.Should().NotContain(d => d.Id == "ELACT014");
-        generated.Should().Contain("ResolveDeliveryRole = static (serviceProvider, @event) =>");
-        generated.Should().Contain(
-            "resolver.Resolve(\"Order\", ((global::Sample.Orders.OrderChanged)@event).OrderId.ToString() ?? string.Empty).Role");
-        generated.Should().Contain("ConsumerId = \"global::Sample.Orders.Order_OnChanged_EventRelay\"");
-    }
-
-    [Fact]
     public void GenerateActors_StreamMethod_EmitsDeferredFacadeAndSynchronousWorkItem() {
         // ADR-0052: an IAsyncEnumerable<T> actor method becomes a facade stream — the attach turn is
         // deferred until enumeration via ActorStreams.Defer, and the work item invokes synchronously.
@@ -236,88 +159,6 @@ public sealed class ActorRegistrationGeneratorTests {
 
         result.Diagnostics.Any(d => d.Id == "ELACT012" && d.Severity == DiagnosticSeverity.Error)
             .Should().BeTrue();
-    }
-
-    [Fact]
-    public void GenerateActors_ConsumeEventOnStreamMethod_EmitsDiagnostic() {
-        var source = CreateSource(
-            """
-            namespace Sample.Orders {
-                public sealed record OrderShipped(System.Guid OrderId) : Elarion.Abstractions.Messaging.IIntegrationEvent;
-
-                [Elarion.Actors.Actor]
-                public sealed class TickerActor {
-                    private System.Collections.Generic.IAsyncEnumerable<int> _stream = null!;
-
-                    [Elarion.Abstractions.Messaging.ConsumeEvent]
-                    public System.Collections.Generic.IAsyncEnumerable<int> Watch(OrderShipped e) => _stream;
-                }
-            }
-            """);
-
-        var result = Generate(source, allowedDiagnosticIds: ["ELACT012"]);
-
-        result.Diagnostics.Any(d => d.Id == "ELACT012" && d.Severity == DiagnosticSeverity.Error)
-            .Should().BeTrue();
-    }
-
-    [Fact]
-    public void GenerateActors_ActorStateParameter_EmitsFactoryBoundActivator() {
-        var source = CreateSource(
-            """
-            namespace Sample.Orders {
-                public sealed record FulfillmentState {
-                    public required string Stage { get; init; }
-                }
-
-                [Elarion.Actors.Actor]
-                public sealed class OrderFulfillmentActor {
-                    public OrderFulfillmentActor(
-                        Elarion.Actors.IActorContext<System.Guid> context,
-                        Elarion.Actors.IActorState<FulfillmentState> state) { }
-
-                    public System.Threading.Tasks.Task Ship(System.Threading.CancellationToken cancellationToken) =>
-                        System.Threading.Tasks.Task.CompletedTask;
-                }
-            }
-            """);
-
-        var result = Generate(source);
-        var generated = AllGenerated(result);
-
-        // The state parameter is created through ActorStateFactory bound to this activation's
-        // identity (ADR-0047), never resolved from DI like an ordinary service.
-        generated.Should().Contain(
-            "Activator = static (serviceProvider, context) => new global::Sample.Orders.OrderFulfillmentActor(context, "
-            + "global::Elarion.Actors.ActorStateFactory.Create<global::Sample.Orders.FulfillmentState, global::System.Guid>(serviceProvider, context))");
-        generated.Should().NotContain("GetRequiredService<global::Elarion.Actors.IActorState");
-    }
-
-    [Fact]
-    public void GenerateActors_SingletonActorState_BindsTheSingletonKey() {
-        var source = CreateSource(
-            """
-            namespace Sample.Orders {
-                public sealed record GaugeState {
-                    public required int Value { get; init; }
-                }
-
-                [Elarion.Actors.Actor]
-                public sealed class GaugeActor {
-                    public GaugeActor(Elarion.Actors.IActorState<GaugeState> state) { }
-
-                    public System.Threading.Tasks.Task Bump(System.Threading.CancellationToken cancellationToken) =>
-                        System.Threading.Tasks.Task.CompletedTask;
-                }
-            }
-            """);
-
-        var result = Generate(source);
-        var generated = AllGenerated(result);
-
-        generated.Should().Contain(
-            "Activator = static (serviceProvider, context) => new global::Sample.Orders.GaugeActor("
-            + "global::Elarion.Actors.ActorStateFactory.Create<global::Sample.Orders.GaugeState, global::Elarion.Actors.ActorSingletonKey>(serviceProvider, context))");
     }
 
     [Fact]
@@ -456,212 +297,63 @@ public sealed class ActorRegistrationGeneratorTests {
             .Should().BeTrue();
     }
 
-    [Fact]
-    public void GenerateActors_ConsumeEventOnActorMethod_EmitsInboxDedupedRelay() {
+    [Theory]
+    [InlineData("", "[Elarion.Abstractions.Messaging.ConsumeEvent]", "record")]
+    [InlineData("[Elarion.Abstractions.Messaging.ConsumeEvent]", "", "class")]
+    [InlineData("[Elarion.Abstractions.Messaging.ConsumeEvent]", "", "record")]
+    public void Spec0157_FR005_AnActorThatIsARecord_OrConsumesAsAClass_FailsTheBuildToo(string onType, string onMethod, string kind) {
         var source = CreateSource(
-            """
-            namespace Sample.Orders {
-                public sealed record OrderShipped(System.Guid OrderId) : Elarion.Abstractions.Messaging.IIntegrationEvent;
+            $$"""
+              namespace Sample.Orders {
+                  public sealed record OrderShipped(System.Guid OrderId) : Elarion.Abstractions.Messaging.IIntegrationEvent;
 
-                [Elarion.Actors.Actor]
-                public sealed class OrderFulfillmentActor {
-                    public OrderFulfillmentActor(Elarion.Actors.IActorContext<System.Guid> context) { }
+                  [Elarion.Actors.Actor]
+                  {{onType}}
+                  public sealed {{kind}} OrderFulfillmentActor(Elarion.Actors.IActorContext<System.Guid> context) {
+                      {{onMethod}}
+                      public System.Threading.Tasks.Task OnShipped(OrderShipped e) => System.Threading.Tasks.Task.CompletedTask;
+                  }
+              }
+              """);
 
-                    [Elarion.Abstractions.Messaging.ConsumeEvent]
-                    public System.Threading.Tasks.Task OnShipped(OrderShipped e) =>
-                        System.Threading.Tasks.Task.CompletedTask;
-                }
-            }
-            """);
+        var result = Generate(source, allowedDiagnosticIds: ["ELACT014"]);
 
-        var result = Generate(source);
-        var generated = AllGenerated(result);
-
-        result.Diagnostics.Should().NotContain(d =>
-            d.Id == "ELACT007" || d.Id == "ELACT008" || d.Id == "ELACT009" || d.Id == "ELACT010"
-            || d.Id == "ELACT011" || d.Id == "ELEVT001" || d.Id == "ELEVT005");
-
-        // The relay resolves the facade by the inferred key and calls the method through the public facade.
-        generated.Should().Contain("class OrderFulfillment_OnShipped_EventRelay");
-        generated.Should().Contain(
-            "_actors.GetByKey<global::Sample.Orders.IOrderFulfillment, global::System.Guid>(request.OrderId)");
-        generated.Should().Contain("await facade.OnShipped(request).ConfigureAwait(false)");
-
-        // The reused handler-registration emit attaches the Consumer-scoped inbox, and the module wires the
-        // integration subscription.
-        generated.Should().Contain("global::Elarion.Pipeline.IdempotencyDecorator<global::Sample.Orders.OrderShipped");
-        generated.Should().Contain("global::Elarion.Abstractions.Messaging.EventPlane.Integration");
-        generated.Should()
-            .Contain(
-                "OrderFulfillment_OnShipped_EventRelayRegistration.AddOrderFulfillment_OnShipped_EventRelay(services)");
-        // Spec 0104: its deliveries are stored under the actor's method, and no transaction is held open around the turn.
-        generated.Should().Contain("Name = \"events.Sample.Orders.OrderFulfillmentActor.OnShipped\"");
-        generated.Should().NotContain("TransactionDecorator");
-        // Spec 0088, FR-018: the delivery to the relay resolves the relay, and records no standing.
-        generated.Should().Contain("serviceProvider.GetRequiredKeyedService<").And.NotContain("ApplicationCall");
+        result.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("ELACT014");
     }
 
-    [Fact]
-    public void GenerateActors_ConsumeEventOnSingletonActor_ResolvesWithoutKey() {
-        var source = CreateSource(
-            """
-            namespace Sample.Orders {
-                public sealed record OrderShipped(System.Guid OrderId) : Elarion.Abstractions.Messaging.IIntegrationEvent;
+    [Theory]
+    [InlineData("public System.Threading.Tasks.Task OnShipped(OrderShipped e) => System.Threading.Tasks.Task.CompletedTask;")]
+    [InlineData("public System.Collections.Generic.IAsyncEnumerable<int> OnShipped(OrderShipped e) => null!;")]
+    [InlineData("internal System.Threading.Tasks.Task OnShipped(OrderShipped e) => System.Threading.Tasks.Task.CompletedTask;")]
+    [InlineData("public static System.Threading.Tasks.Task OnShipped(OrderShipped e) => System.Threading.Tasks.Task.CompletedTask;")]
+    public void Spec0157_FR005_AnActorThatConsumesAnEvent_FailsTheBuild(string method) {
+        foreach (var plane in new[] { "IIntegrationEvent", "IDomainEvent" }) {
+            var source = CreateSource(
+                $$"""
+                  namespace Sample.Orders {
+                      public sealed record OrderShipped(System.Guid OrderId) : Elarion.Abstractions.Messaging.{{plane}};
 
-                [Elarion.Actors.Actor]
-                public sealed class OrderFulfillmentActor {
-                    [Elarion.Abstractions.Messaging.ConsumeEvent]
-                    public System.Threading.Tasks.Task OnShipped(OrderShipped e, System.Threading.CancellationToken ct) =>
-                        System.Threading.Tasks.Task.CompletedTask;
-                }
-            }
-            """);
+                      [Elarion.Actors.Actor]
+                      public sealed class OrderFulfillmentActor(Elarion.Actors.IActorContext<System.Guid> context) {
+                          public System.Threading.Tasks.Task Refresh() => System.Threading.Tasks.Task.CompletedTask;
 
-        var result = Generate(source);
-        var generated = AllGenerated(result);
+                          [Elarion.Abstractions.Messaging.ConsumeEvent]
+                          {{method}}
+                      }
+                  }
+                  """);
 
-        generated.Should().Contain("_actors.Get<global::Sample.Orders.IOrderFulfillment>()");
-        generated.Should().Contain("await facade.OnShipped(request, cancellationToken).ConfigureAwait(false)");
-    }
+            var result = Generate(source, allowedDiagnosticIds: ["ELACT014"]);
 
-    [Fact]
-    public void GenerateActors_ConsumeEventAmbiguousKey_EmitsDiagnostic() {
-        var source = CreateSource(
-            """
-            namespace Sample.Orders {
-                public sealed record OrderShipped(System.Guid OrderId, System.Guid CustomerId)
-                    : Elarion.Abstractions.Messaging.IIntegrationEvent;
-
-                [Elarion.Actors.Actor]
-                public sealed class OrderFulfillmentActor {
-                    public OrderFulfillmentActor(Elarion.Actors.IActorContext<System.Guid> context) { }
-
-                    [Elarion.Abstractions.Messaging.ConsumeEvent]
-                    public System.Threading.Tasks.Task OnShipped(OrderShipped e) =>
-                        System.Threading.Tasks.Task.CompletedTask;
-                }
-            }
-            """);
-
-        var result = Generate(source, allowedDiagnosticIds: ["ELACT008"]);
-
-        result.Diagnostics.Any(d => d.Id == "ELACT008" && d.Severity == DiagnosticSeverity.Error)
-            .Should().BeTrue();
-    }
-
-    [Fact]
-    public void GenerateActors_ConsumeEventActorKeyDisambiguates_EmitsRelay() {
-        var source = CreateSource(
-            """
-            namespace Sample.Orders {
-                public sealed record OrderShipped(System.Guid OrderId, System.Guid CustomerId)
-                    : Elarion.Abstractions.Messaging.IIntegrationEvent;
-
-                [Elarion.Actors.Actor]
-                public sealed class OrderFulfillmentActor {
-                    public OrderFulfillmentActor(Elarion.Actors.IActorContext<System.Guid> context) { }
-
-                    [Elarion.Abstractions.Messaging.ConsumeEvent]
-                    [Elarion.Actors.ActorKey(nameof(OrderShipped.OrderId))]
-                    public System.Threading.Tasks.Task OnShipped(OrderShipped e) =>
-                        System.Threading.Tasks.Task.CompletedTask;
-                }
-            }
-            """);
-
-        var result = Generate(source);
-
-        AllGenerated(result).Should().Contain(
-            "_actors.GetByKey<global::Sample.Orders.IOrderFulfillment, global::System.Guid>(request.OrderId)");
-    }
-
-    [Fact]
-    public void GenerateActors_ConsumeEventOnNonPublicMethod_EmitsDiagnostic() {
-        var source = CreateSource(
-            """
-            namespace Sample.Orders {
-                public sealed record OrderShipped(System.Guid OrderId) : Elarion.Abstractions.Messaging.IIntegrationEvent;
-
-                [Elarion.Actors.Actor]
-                public sealed class OrderFulfillmentActor {
-                    public OrderFulfillmentActor(Elarion.Actors.IActorContext<System.Guid> context) { }
-
-                    [Elarion.Abstractions.Messaging.ConsumeEvent]
-                    internal System.Threading.Tasks.Task OnShipped(OrderShipped e) =>
-                        System.Threading.Tasks.Task.CompletedTask;
-                }
-            }
-            """);
-
-        var result = Generate(source, allowedDiagnosticIds: ["ELACT009"]);
-
-        result.Diagnostics.Any(d => d.Id == "ELACT009" && d.Severity == DiagnosticSeverity.Error)
-            .Should().BeTrue();
-    }
-
-    [Fact]
-    public void GenerateActors_ConsumeEventDomainEvent_EmitsDiagnostic() {
-        var source = CreateSource(
-            """
-            namespace Sample.Orders {
-                public sealed record OrderShipped(System.Guid OrderId) : Elarion.Abstractions.Messaging.IDomainEvent;
-
-                [Elarion.Actors.Actor]
-                public sealed class OrderFulfillmentActor {
-                    public OrderFulfillmentActor(Elarion.Actors.IActorContext<System.Guid> context) { }
-
-                    [Elarion.Abstractions.Messaging.ConsumeEvent]
-                    public System.Threading.Tasks.Task OnShipped(OrderShipped e) =>
-                        System.Threading.Tasks.Task.CompletedTask;
-                }
-            }
-            """);
-
-        var result = Generate(source, allowedDiagnosticIds: ["ELACT010"]);
-
-        result.Diagnostics.Any(d => d.Id == "ELACT010" && d.Severity == DiagnosticSeverity.Error)
-            .Should().BeTrue();
-    }
-
-    [Fact]
-    public void GenerateActors_TwoActorsConsumeSameEvent_BothRelaysResolveByKey() {
-        // Two actors consuming one event no longer collide: each relay is registered and resolved keyed by
-        // its own FQN, so both actors receive the event (ADR-0046 — replaces the former ELACT011).
-        var source = CreateSource(
-            """
-            namespace Sample.Orders {
-                public sealed record OrderShipped(System.Guid OrderId) : Elarion.Abstractions.Messaging.IIntegrationEvent;
-
-                [Elarion.Actors.Actor]
-                public sealed class InventoryActor {
-                    public InventoryActor(Elarion.Actors.IActorContext<System.Guid> context) { }
-
-                    [Elarion.Abstractions.Messaging.ConsumeEvent]
-                    public System.Threading.Tasks.Task OnShipped(OrderShipped e) =>
-                        System.Threading.Tasks.Task.CompletedTask;
-                }
-
-                [Elarion.Actors.Actor]
-                public sealed class ShippingActor {
-                    public ShippingActor(Elarion.Actors.IActorContext<System.Guid> context) { }
-
-                    [Elarion.Abstractions.Messaging.ConsumeEvent]
-                    public System.Threading.Tasks.Task OnShipped(OrderShipped e) =>
-                        System.Threading.Tasks.Task.CompletedTask;
-                }
-            }
-            """);
-
-        var result = Generate(source);
-        var generated = AllGenerated(result);
-
-        result.Diagnostics.Should().NotContain(d => d.Id == "ELACT011");
-        generated.Should().Contain("class Inventory_OnShipped_EventRelay");
-        generated.Should().Contain("class Shipping_OnShipped_EventRelay");
-        generated.Should().Contain(
-            "GetRequiredKeyedService<global::Elarion.Abstractions.IHandler<global::Sample.Orders.OrderShipped, global::Elarion.Abstractions.Result<global::Elarion.Abstractions.Results.Unit>>>(\"global::Sample.Orders.Inventory_OnShipped_EventRelay\")");
-        generated.Should().Contain(
-            "GetRequiredKeyedService<global::Elarion.Abstractions.IHandler<global::Sample.Orders.OrderShipped, global::Elarion.Abstractions.Result<global::Elarion.Abstractions.Results.Unit>>>(\"global::Sample.Orders.Shipping_OnShipped_EventRelay\")");
+            // One answer, and not the general one, which asks for a [Service].
+            var diagnostic = result.Diagnostics.Should().ContainSingle().Subject;
+            diagnostic.Id.Should().Be("ELACT014");
+            diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
+            diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Should()
+                .Contain("OrderFulfillmentActor.OnShipped").And.Contain("one node").And.Contain("a row").And.Contain("a durable object")
+                .And.NotContain("[Service]");
+            AllGenerated(result).Should().Contain("Refresh(").And.NotContain("EventSubscriptionDescriptor");
+        }
     }
 
     [Fact]
@@ -669,18 +361,12 @@ public sealed class ActorRegistrationGeneratorTests {
         var source = CreateSource(
             """
             namespace Sample.Orders {
-                public sealed record OrderShipped(System.Guid OrderId) : Elarion.Abstractions.Messaging.IIntegrationEvent;
-
                 [Elarion.Actors.Actor]
                 public sealed class OrderFulfillmentActor {
                     public OrderFulfillmentActor(Elarion.Actors.IActorContext<System.Guid> context) { }
 
                     public System.Threading.Tasks.Task<int> Count() =>
                         System.Threading.Tasks.Task.FromResult(0);
-
-                    [Elarion.Abstractions.Messaging.ConsumeEvent]
-                    public System.Threading.Tasks.Task OnShipped(OrderShipped e) =>
-                        System.Threading.Tasks.Task.CompletedTask;
                 }
             }
             """);

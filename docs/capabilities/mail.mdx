@@ -1,0 +1,381 @@
+---
+title: Mail
+description: "Send mails in the transaction of a command, over Resend or a relay of your own: each once, tried again while the service is away, with a record of what became of it."
+icon: Mail
+---
+
+`Elarion.Mail` sends the mails of an application. A module enqueues a mail in its own transaction, and the package does
+the rest: it calls the mail service, tries again while that is away, and follows the mail until it is known whether it
+arrived.
+
+```csharp
+public sealed class SendInvoice(ISqlSession db, IMailer mailer) : IHandler<SendInvoice.Command, Guid> {
+    public sealed record Command(Guid InvoiceId) : ICommand;
+
+    public async ValueTask<Result<Guid>> HandleAsync(Command command, CancellationToken ct) {
+        if (await db.FindAsync(Invoice.ByKey(command.InvoiceId), ct) is not { } invoice) return AppError.NotFound("No such invoice.");
+
+        var mail = await mailer.EnqueueAsync(new OutgoingMail {
+            To = invoice.CustomerEmail, Subject = $"Invoice {invoice.Number}", Text = InvoiceText.For(invoice),
+            Attachments = [invoice.ToPdf()]
+        }, new MailSendOptions { OnceKey = $"invoice/{invoice.Id}" }, ct);
+        if (!mail.IsSuccess) return mail.Error;          // no valid address, or too large
+
+        await db.UpdateAsync(Invoice.ByKey(invoice.Id), Invoice.Set.MailId(mail.Value.Id), ct);
+        return mail.Value.Id;
+    }
+}
+```
+
+If the handler fails, no mail is sent. If it commits, the mail is sent once, also when the process stops the next moment.
+
+## Setting it up
+
+Reference `Elarion.Mail`. A host composed with `builder.AddElarion(…)` on PostgreSQL or SQLite then has `IMailer`, and any
+other calls `services.AddElarionMail(configuration)`. The [migration plan](/docs/capabilities/migrations) creates the
+tables. The rest is configuration:
+
+```json
+{ "Elarion": { "Mail": { "Service": "Resend", "ApiKey": "…", "From": "Acme <billing@acme.example>" } } }
+```
+
+The service is an HTTP API. Two kinds are built in:
+
+| | `Resend` | `Relay` |
+| --- | --- | --- |
+| What it is | [Resend](https://resend.com) | a relay of your own that takes [the same request](#what-a-relay-has-to-do) |
+| Needs | `ApiKey`, `From` | `BaseAddress`, `ApiKey` |
+| The sender | `From`, whose domain is verified there | the relay's own |
+| Remembers the key of a mail | 24 hours | for good |
+| The best news it has | `Delivered`: the recipient's mail server took it | `Sent`: its own mail server took it |
+
+`Capture` keeps the mails and sends none. A host in Development does that when no service is set, and writes the text of
+each mail into its log, so a developer can follow the link in it. **Any other host without a service does not start.** So
+does one whose account is not complete.
+
+The API key belongs into the secrets of the host. With Resend, a key that may only send cannot read what became of a
+mail: use one with full access, let Resend [tell you](#resend-tells-you), or set `Receipts` to `None`, and every mail stays
+`Accepted`.
+
+## What a mail is
+
+`OutgoingMail` has one recipient. A mail to three people is three mails, each with its own fate. It needs a `Subject` and
+a `Text`, an `Html` part, or both.
+
+| Member | |
+| --- | --- |
+| `ReplyTo` | Where an answer goes, unless the account says it. |
+| `Attachments` | Up to 5 files, each an `ElarionFile` with a name. |
+| `InlineImages` | Up to 10 PNG, JPEG, GIF or WebP images that the HTML part shows as `<img src="cid:logo">`. |
+| `Unsubscribe` | The `https` URL that a mail program calls when the person presses its [unsubscribe button](#unsubscribing). |
+| `Confidential` | Stores the content [encrypted](#confidential-mails), for links and codes that must not be read by others. |
+
+`EnqueueAsync` refuses what a service would refuse later: an address that is none, a line break in the subject, more than
+256 KiB of text and HTML, more than 15 MB of files. The error is a validation error with a code of `MailErrorCodes`, and
+nothing is stored.
+
+**What is sent is fixed at that moment**, with the sender. If the invoice, the file or the configured sender changes
+while the mail waits, the mail stays as it was.
+
+`MailSendOptions` has three members:
+
+- **`DueAt`** sends the mail later. `CancelAsync(id)` takes it back until then.
+- **`ExpiresAt`** is when it is worth nothing any more, such as the code for a sign-in. Without it a mail expires after six
+  days, which is also the longest.
+- **`OnceKey`** makes the enqueue repeatable. As long as a mail with the key waits, was sent or may have been sent,
+  another enqueue stores nothing and answers that mail with `EnqueuedMailOutcome.AlreadyEnqueued`. When the mail failed,
+  expired, bounced or was cancelled, the key is free: the user corrects the address, sends the command again, and a new
+  mail goes out.
+
+## What became of it
+
+`mailer.FindAsync([id])` answers the state of a mail.
+
+| State | |
+| --- | --- |
+| `Waiting` | It is not due yet, or the service is away and the mail is tried again. |
+| `Accepted` | The service has it. |
+| `Sent` | The service passed it on. |
+| `Delivered` | The recipient's mail server took it. Whether the person sees it, nobody knows. |
+| `Bounced` | The recipient's mail server sent it back. |
+| `Failed` | The service refused it, or was not reached in twenty attempts within about three days. |
+| `Expired` | It was not sent in time. |
+| `Uncertain` | It may have been sent, and [nobody can know](#when-nobody-can-know). |
+| `Cancelled`, `Captured` | It was taken back, or kept without being sent. |
+
+**"Accepted" is not "sent"**, so the package asks the service again: after ten seconds, a minute, five minutes, and at
+last every six hours, for eight days at most. The state only moves forward, so old news changes nothing.
+
+When a mail did not arrive, `MailUndelivered` is published in the same transaction, once per mail. Consume it where the
+application has something to do:
+
+```csharp
+[ConsumeEvent]
+public sealed class InvoiceMailFailed(Invoices invoices) : IHandler<MailUndelivered> {
+    public async ValueTask<Result> HandleAsync(MailUndelivered e, CancellationToken ct) {
+        await invoices.MarkAsNotDeliveredAsync(e.MailId, e.State, e.FailureCode, ct);
+        return Result.Success();
+    }
+}
+```
+
+The event goes to every module, so look for your own mail and answer a success when there is none. The
+[bus](/docs/capabilities/events/backends) of the host delivers it.
+
+<Callout>
+  Asking ends with `Delivered`. It sees neither a bounce that comes a day later nor a person who marks the mail as spam. If
+  you need either, let Resend tell you.
+</Callout>
+
+### Resend tells you
+
+Instead of asking, the application can take Resend's webhooks. It learns of each change within seconds, also of a late bounce
+and of a complaint, and the API key needs no right to read. Three steps:
+
+1. Reference `Elarion.WebhookReceivers.AspNetCore`. It needs PostgreSQL and a host that Resend can reach.
+2. Add a webhook at Resend with the URL `https://your.host/webhooks/resend` and all events that start with `email.`. Resend
+   shows its secret, `whsec_…`.
+3. Set both:
+
+```json
+{ "Elarion": {
+  "Mail": { "Receipts": "Webhook" },
+  "WebhookReceivers": { "resend": { "Secrets": [ "whsec_…" ] } }
+} }
+```
+
+A host that has the first setting and takes no webhooks does not start. One in Development without a `Service` captures its mails
+and needs none of this. You write no receiver and no handler: `Elarion.Mail`
+declares `resend`, and [Receiving webhooks](/docs/capabilities/receiving-webhooks) says how it is checked. The states and the
+events are the same as before, and there is one more:
+
+```csharp
+[ConsumeEvent]
+public sealed class EndNewsletter(Subscriptions subscriptions) : IHandler<MailComplained> {
+    public async ValueTask<Result> HandleAsync(MailComplained e, CancellationToken ct) {
+        await subscriptions.EndForMailAsync(e.MailId, ct);
+        return Result.Success();
+    }
+}
+```
+
+`MailComplained` is published once per mail, when the recipient marked it as spam. The mail stays `Delivered`. Send that
+person no more of the same kind: mail services close accounts with many complaints. Without webhooks the event never comes.
+
+- **The application may be away.** Resend repeats a webhook for about a day, and the package takes each once. One that was
+  missed for longer can be sent again in Resend's dashboard. After eight days without final news, the mail keeps its last
+  state, and `mail.get` says that nobody told more.
+- **Another application with the same Resend account** gets the webhooks of all mails. News of a mail that is not yours is ignored.
+- **`mail.sendAgain` still asks Resend** whether the mail went out in the meantime, so with a key that may only send it is
+  refused with `mail.receipt_unknown`.
+
+## When the service has trouble
+
+You write nothing for this, but it helps to know what you will see.
+
+- **It is away, or answers with a `5xx`.** Its mails wait. One call after a pause finds out whether it is back, and the
+  others follow. A mail is tried twenty times within about three days, so a weekend loses nothing.
+- **It refuses the API key.** All mails of the account wait, and one call is made every five minutes. None fails. When the
+  key is right again, they go out.
+- **It says that too much was sent.** They wait as long as it asks for, an hour at most.
+- **It refuses one mail.** That mail is `Failed` with the service's own code, and the others go on.
+
+The log has a warning when an account begins to wait, with the reason, and the metric `elarion.mail.holds` counts it. A
+mail that somebody waits for in front of the screen, which is what [confidential](#confidential-mails) ones are, does not
+stand behind a thousand invoices: they have a line of their own.
+
+### When nobody can know
+
+A call can end without an answer: the line was cut, or the process died. The service may have the mail or not. The package
+then calls again with the same key, and the service answers for the first call instead of sending a second mail.
+
+That works as long as the service remembers the key. A relay does so for good. Resend does for a day, so after 23 hours
+without an answer the package stops: the mail is `Uncertain`, and it **never sends such a mail again** by itself. A person
+gets one mail or none, never two.
+
+The same happens when the account changes while a mail is in doubt, because another account knows nothing of its key. An
+account is the service, the address and the name. Without a name, a new API key is a new account, so give it one before you
+replace the key:
+
+```json
+{ "Elarion": { "Mail": { "Service": "Resend", "Account": "acme", "ApiKey": "…", "From": "billing@acme.example" } } }
+```
+
+## Looking at the mails, and helping
+
+A host with the package has the module `Mail`: operations for a page, a script or an agent of the people who run the application.
+Nobody may call them until the host grants a permission:
+
+```csharp
+builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
+    .Grant("support", ElarionPermissionSets.Mail.Read)        // look, change nothing
+    .Grant("operator", ElarionPermissionSets.Mail.Operate))); // look, send again, settle, cancel
+```
+
+| Operation | What it does | In `Read` |
+| --- | --- | --- |
+| `mail.list` | Lists the mails, newest first, a page at a time, by state, recipient and time: why each did not arrive, and what a waiting one waits for. | yes |
+| `mail.get` | Answers one mail with its text, the names of its files, and where the mail service has it. | yes |
+| `mail.sendAgain` | Sends a mail again that is `Failed`, `Expired` or `Bounced`. | |
+| `mail.settle` | Says of an `Uncertain` mail whether it was sent. | |
+| `mail.cancel` | Cancels a mail that waits. | |
+
+- **Sending again** makes a new mail with the same content, a key of its own and six days. It is refused when the mail service says that the
+  mail went out in the meantime, or does not say (`mail.sent_meanwhile`, `mail.receipt_unknown`). A mail is sent again once: a second click, or a
+  second person, gets the mail that exists.
+- **An uncertain mail** is not sent again before somebody found out what became of it, from the list of the mail service or from the recipient.
+  `mail.settle` with `wasSent: false` makes it `Failed`, and then `mail.sendAgain` works.
+- **A confidential mail** is shown without its subject and text, and cannot be sent again: its content is gone, and the link in it is most
+  likely too old. The person asks for a new one.
+- `mail.get` answers the HTML part as text. Show it in an `<iframe sandbox>` without scripts, for it is not yours.
+
+A caller in a tenant sees that tenant's mails. What somebody changed is in the [audit trail](/docs/concepts/auditing) of a host that has one.
+To have none of these operations, name the module [switchable](/docs/concepts/modules#switching-a-module-off) and set
+`Modules:Mail:Enabled` to `false`; the mails are sent as before.
+
+## Confidential mails
+
+A link that resets a password, or a code for a sign-in, must not be readable in the database:
+
+```csharp
+await mailer.EnqueueAsync(new OutgoingMail {
+    To = user.Email, Subject = "Set a new password", Text = $"Open {link}. It is valid for an hour.", Confidential = true
+}, new MailSendOptions { ExpiresAt = time.GetUtcNow().AddHours(1) }, ct);
+```
+
+Subject, text and HTML are a [protected column](/docs/capabilities/protected-columns) while the mail waits and are deleted
+as soon as a service took it or it ended. The host needs a column protector (`Elarion.DataProtection`); without one the
+enqueue is refused with `mail.no_protection`. A confidential mail has no files and no unsubscribe URL.
+
+[ASP.NET Core Identity](/docs/capabilities/identity#the-mails-of-identity) needs none of this: `AddElarionIdentity` sends its links and
+codes this way.
+
+The other mails are stored as they are, with their recipient, for `KeepDays` (30). Their files go as soon as the mail
+arrived or cannot be sent again.
+
+## Unsubscribing
+
+Set `Unsubscribe` for a newsletter or a reminder, and the mail program of the recipient shows a button for it. Large mail
+services ask for it (RFC 8058). The button sends a `POST` to your URL with the body `List-Unsubscribe=One-Click`, without a
+sign-in and without a cookie. So the URL needs a token that only you could have made, and an endpoint that takes the form,
+does what it says and answers `200`:
+
+```csharp
+app.MapPost("/unsubscribe", async (string token, Subscriptions subscriptions, CancellationToken ct) =>
+    await subscriptions.EndAsync(token, ct) ? Results.Ok() : Results.NotFound()).AllowAnonymous().DisableAntiforgery();
+```
+
+A person who follows the link in the text comes with a `GET`. Show them a page with a button; do not unsubscribe them, for
+programs that check links follow it as well.
+
+## In tests
+
+Set `Elarion:Mail:Service` to `Capture` and turn the host's worker off. The
+[fixture](/docs/capabilities/testing#the-mails) then has the mails:
+
+```csharp
+await host.Queues.RunDueAsync();
+
+var mail = (await host.Mail.ListAsync()).Should().ContainSingle().Which;
+mail.State.Should().Be(MailState.Captured);
+mail.Content.Subject.Should().Be("Set a new password");
+await browser.OpenAsync(mail.Links.Single());
+```
+
+`host.Mail.AnswerNext(MailTestAnswer.Bounced())` says what the service answers next, so a test can see what the
+application does with a mail that did not arrive. `Refused(code)`, `Complained()` and `NoAnswer()` are the others.
+
+## One instance for several tenants
+
+Most applications have no tenants in them, and nothing here asks for one. Where one instance serves several, each can have
+an account of its own. Register an `IMailAccounts` that answers the account for the scope:
+
+```csharp
+public sealed class TenantMailAccounts(TenantSettings settings, IColumnProtector protector) : IMailAccounts {
+    public async ValueTask<MailAccount?> GetAsync(CancellationToken ct) {
+        var mail = await settings.FindMailAsync(ct);                           // a row of the tenant
+        return mail is null ? null : new MailAccount {
+            Service = MailService.Resend, Name = mail.Id.ToString(), From = mail.From,
+            ApiKey = protector.Unprotect($"mail.api_key/{mail.Id}", mail.ApiKey).Plaintext
+        };
+    }
+}
+
+services.AddScoped<IMailAccounts, TenantMailAccounts>();
+```
+
+It is asked at the enqueue and again before each call, and its accounts need a name that stays. A tenant without an account
+gets `mail.no_account`. An account that is away delays no other. With a
+[store per tenant](/docs/capabilities/tenant-stores) the mails are in the store of their tenant.
+
+Accounts whose `Receipts` are `Webhook` need the setting `Elarion:Mail:Receipts` as well, for it gives the host the URL. When each
+tenant has an account of its own at Resend, each has its own secret and URL, `/webhooks/resend/{account}`: an
+[`IWebhookSources`](/docs/capabilities/receiving-webhooks#several-accounts-at-one-sender) answers the secret and the tenant.
+
+## Another way to send
+
+A host that sends over SMTP, or through a service with another API, registers an `IMailTransport`. The queue, the record,
+the retries and the tests stay as they are:
+
+```csharp
+public sealed class SmtpTransport(IOptions<SmtpOptions> options) : IMailTransport {
+    public TimeSpan? KeyLifetime => TimeSpan.Zero;         // SMTP knows no key, so a mail in doubt is not sent again
+
+    public async ValueTask<MailSendResult> SendAsync(MailAccount account, MailToSend mail, CancellationToken ct) {
+        using var client = new SmtpClient();               // MailKit
+        try {
+            await client.ConnectAsync(options.Value.Host, options.Value.Port, cancellationToken: ct);
+        }
+        catch (Exception ex) when (ex is IOException or SocketException) {
+            return MailSendResult.NotReached(ex.Message);  // it certainly does not have the mail
+        }
+
+        try {
+            await client.SendAsync(ToMessage(mail), ct);
+            return MailSendResult.Taken(MailReceipt.Final(MailState.Sent));
+        }
+        catch (SmtpCommandException ex) when ((int)ex.StatusCode >= 500) {
+            return MailSendResult.Refused($"smtp_{(int)ex.StatusCode}", ex.Message);
+        }
+        catch (Exception ex) when (ex is IOException or SmtpProtocolException) {
+            return MailSendResult.NoAnswer(ex.Message);    // it may have it
+        }
+    }
+}
+
+builder.Services.AddSingleton<IMailTransport, SmtpTransport>();
+```
+
+Say honestly what you know. `NoAnswer` for a mail that certainly did not go out loses it, and `NotReached` for one that may
+have gone out sends it twice. A host with a transport of its own needs no `Service`.
+
+## What a relay has to do
+
+`Relay` works with every service that does the following. It is Resend's request shape with a key that does not expire.
+
+- `POST {BaseAddress}/emails` takes a bearer token and the members `to`, `subject`, `reply_to`, `text`, `html`,
+  `attachments` (`filename`, `content` in Base64, `content_type`, `content_id`), `headers` with `List-Unsubscribe` and
+  `List-Unsubscribe-Post`, and `expires_at`, up to seven days ahead. A body can have 24 MiB. The relay sets the sender.
+- It requires the header `Idempotency-Key`, keeps it for good, and looks it up **before it checks anything else**. The same
+  key with the same body gets the receipt of the first call. With another body it gets a `409` with the code
+  `invalid_idempotent_request`.
+- It answers a `2xx` with a receipt once it has stored the mail. Every refusal is JSON with a `code` and a `message`.
+- `GET {BaseAddress}/emails/{id}` answers the receipt: `id`, `status`, and `failure_code` when it has one. The status is
+  `queued`, `submitting`, `providerAccepted`, `failed`, `expired`, or `uncertain` when the relay does not know itself.
+
+## Settings
+
+| Key under `Elarion:Mail` | Default | Meaning |
+| --- | --- | --- |
+| `Service` | `Capture` in Development, none elsewhere | `Resend`, `Relay` or `Capture`. |
+| `BaseAddress` | Resend's | The address of a relay, which may have a path. |
+| `ApiKey` | none | The key of the service. |
+| `Account` | a digest of the key | The name of the account; set it before you replace the key. |
+| `From`, `ReplyTo` | none | The sender, `Acme <billing@acme.example>`, and where an answer goes. |
+| `Receipts` | `Poll` | `Poll` asks the service, `Webhook` lets [Resend tell](#resend-tells-you), `None` is for a key that may only send. |
+| `KeepDays` | `30` | How long a mail is kept after it was enqueued. |
+
+A changed value applies to the next mail, without a restart. Only `Webhook` needs one, for the host then has one more URL. The mails wait in the queue `mail.send` and their receipts in
+`mail.follow`; at least one node has to run [the worker of the queues](/docs/reference/configuration#queues). Why it is
+built this way is in
+[ADR-0311](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0311-a-mail-is-a-record-and-a-message-and-its-id-is-the-key.md).

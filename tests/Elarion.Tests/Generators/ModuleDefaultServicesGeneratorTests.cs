@@ -240,7 +240,8 @@ public sealed class ModuleDefaultServicesGeneratorTests {
                     GetStatus request, System.Threading.CancellationToken ct) => default;
             }
 
-            public sealed class StandingActor(Elarion.Actors.IActorState<Standing> state);
+            [Elarion.Abstractions.DurableObjects.DurableObject("standing")]
+            public sealed class CustomerStanding(Elarion.Abstractions.DurableObjects.IDurableObjectContext<string, Standing> self);
         }
         """;
 

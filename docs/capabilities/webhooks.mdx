@@ -1,0 +1,232 @@
+---
+title: Sending webhooks
+description: "Tell the servers of other companies what happened in your application: declared events, endpoints that users enter, signed requests, retries for three days, and no way into your own network."
+icon: Webhook
+---
+
+A customer wants their own system to hear when an invoice was paid. With `Elarion.Webhooks` a module declares that event for the
+outside and publishes it. Users enter the URL of their server and choose the events. The package sends each one, signed, and tries
+again until the server took it. To take the webhooks of others, see [Receiving webhooks](/docs/capabilities/receiving-webhooks).
+
+```csharp
+// The contract with the outside: only what a customer may know.
+[WebhookEvent("invoice.paid", Description = "An invoice was paid in full.")]
+[RequirePermission("invoices", "list")]                     // asked when somebody chooses the event for an endpoint
+public sealed record InvoicePaidWebhook : IWebhookEvent {
+    public required Guid InvoiceId { get; init; }
+    public required string Number { get; init; }
+    public required DateTimeOffset PaidAt { get; init; }
+}
+
+[ConsumeEvent]
+public sealed class PublishInvoicePaid(IWebhookPublisher webhooks) : IHandler<InvoicePaid> {
+    public async ValueTask<Result> HandleAsync(InvoicePaid e, CancellationToken ct) {
+        await webhooks.PublishAsync(new InvoicePaidWebhook { InvoiceId = e.InvoiceId, Number = e.Number, PaidAt = e.PaidAt }, ct);
+        return Result.Success();
+    }
+}
+```
+
+`PublishAsync` writes the event in the caller's transaction. If that rolls back, nobody gets it. If it commits, every endpoint that
+chose `invoice.paid` gets it, also when the process stops the next moment. Without such an endpoint nothing is written, so a module
+publishes without asking whether somebody listens. A command can call it as well as a consumer.
+
+A server gets this:
+
+```http
+POST /hooks/acme HTTP/1.1
+Content-Type: application/json
+User-Agent: Webhooks/1.0
+webhook-id: 0193f2c4-7a31-7c55-9d0e-6b1f4f0a2b11
+webhook-timestamp: 1798477200
+webhook-signature: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
+
+{"type":"invoice.paid","timestamp":"2026-12-28T17:00:00Z","data":{"invoiceId":"…","number":"2026-0117","paidAt":"…"}}
+```
+
+That is the format of [Standard Webhooks](https://www.standardwebhooks.com), for which there are libraries in most languages.
+
+## Setting it up
+
+```bash
+dotnet add package Elarion.Webhooks
+dotnet add package Elarion.DataProtection
+dotnet add package Elarion.DataProtection.PostgreSql
+```
+
+A host composed with `builder.AddElarion(…)` that names PostgreSQL needs no line of code. The
+[migration plan](/docs/capabilities/migrations) creates the tables. The two other packages encrypt the secrets of the endpoints and keep
+the [key ring](/docs/capabilities/key-ring) they are encrypted with in the database; outside Development the key ring needs its master
+key. Any other host calls `services.AddElarionWebhooks(configuration)` and registers an `IColumnProtector`.
+
+Then say who may enter an endpoint. Nobody may until you do:
+
+```csharp
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString).UseAuthorization(grants => grants
+    .Grant("support", ElarionPermissionSets.Webhooks.Read)        // look, change nothing
+    .Grant("admin", ElarionPermissionSets.Webhooks.Operate)));    // look, create, change, test, send again
+```
+
+<Callout>
+  Webhooks need PostgreSQL. A host on SQLite whose modules publish one does not start, and says why.
+</Callout>
+
+## Declaring an event
+
+- **The record is a contract with people you cannot ask to change.** Adding a member is safe; renaming or removing one breaks them. So it is a
+  type of its own, never your integration event sent as it is. The build refuses a type that is both (`ELWHK004`).
+- **The name** has parts of letters, digits and `_`, separated by dots: `invoice.paid`. It never changes.
+- **`[RequirePermission]`**, `[RequireRole]`, `[RequireClaim]` or `[RequirePolicy]` on the record say
+  [who may let the event out](#who-may-let-an-event-out).
+- **The body** has at most 64 KB. A larger one is an error at the publish. Send ids, and let the receiver ask your API for the rest.
+- **A new event reaches nobody** until somebody chooses it. There is no word for "all events", so a deployment sends no customer something
+  they did not ask for.
+
+The events of a module that is [switched off](/docs/concepts/modules#switching-a-module-off) are not offered and not sent.
+
+## Endpoints
+
+The module `Webhooks` has the operations for a page, a script or an agent of the people who run the application.
+
+| Operation | What it does | In `Read` |
+| --- | --- | --- |
+| `webhooks.eventTypes.list` | Lists the event types, and says of each whether the caller may choose it. | yes |
+| `webhooks.endpoints.list`, `.get` | Answer the endpoints: URL, event types, whether each is on, since when it fails, until when it rests. | yes |
+| `webhooks.endpoints.create` | Creates one and answers its secret, once. | |
+| `webhooks.endpoints.update` | Changes the URL, the description and the event types. What waits goes to the new URL. | |
+| `webhooks.endpoints.enable`, `.disable` | Switch it on and off. | |
+| `webhooks.endpoints.delete` | Deletes it with the record of what it got. | |
+| `webhooks.endpoints.rotateSecret` | Gives it a new secret and answers that, once. | |
+| `webhooks.endpoints.test` | Sends `webhook.test` at once and answers what the server did. | |
+| `webhooks.endpoints.replay` | Sends again what never arrived since a time. | |
+| `webhooks.deliveries.list`, `.get` | Answer what was sent: state, attempts, last status, next attempt. | yes |
+| `webhooks.deliveries.replay` | Sends one delivery again. | |
+
+- **The secret** is made by the server and stored [encrypted](/docs/capabilities/protected-columns). Only the call that made it answers it, so a
+  page shows it with a button to copy it. After `rotateSecret` each request has a signature with both secrets for 24 hours, so a receiver has a
+  day to change. The two operations that answer a secret are not offered over MCP, where a model would read it.
+- **A test** works while the endpoint is off, rests or has a thousand events waiting. It changes nothing about it.
+- There are at most **20 endpoints**, unless the host sets another number.
+- What somebody changed is in the [audit trail](/docs/concepts/auditing) of a host that has one, with the name of the server and never the whole
+  URL, for many receivers keep a secret in it.
+
+### Who may let an event out
+
+The permission of an operation says who may manage endpoints. It does not say that this person may read invoices, and an endpoint that gets
+`invoice.paid` reads them. So whoever creates an endpoint, changes it, switches it on, changes its secret or sends something again has to meet
+the requirements on **all** of its event types. Otherwise the call is refused with `webhooks.event_type_forbidden`.
+
+Switching off, testing and deleting let nothing out, so they ask for no more than their own permission. `webhooks.deliveries.get` answers the
+body of an event only to somebody who meets its requirements, and the rest of the record to everybody with the permission of the operation.
+
+## When a server has trouble
+
+Only a `2xx` within 15 seconds counts. A redirect is not followed. Everything else is tried again, ten times in all: at once and after about
+5 seconds, 5 minutes, 30 minutes, 2, 5, 10, 14, 20 and 24 hours. A server that is down for a weekend loses nothing.
+
+- **An endpoint gets one request at a time**, from the whole application.
+- **A server that is away rests**: five seconds at first, then twice as long each time, up to five minutes, or as long as its `Retry-After` says.
+  While it rests, none of its events uses up an attempt. One that takes longer than two seconds rests three times as long as it took.
+- **`429` uses up no attempt.** The event waits as long as the server asks for, an hour at most.
+- **The other endpoints notice nothing.** The calls have places of their own (`MaxConcurrentDeliveries`), so a server that hangs takes none from
+  your other queues either.
+- **An endpoint that is gone is switched off**: at once when its server answers `410`, and otherwise after five days of failures without a
+  success. The application is told once, so it can tell the owner:
+
+```csharp
+[ConsumeEvent]
+public sealed class TellOwnerOfEndpoint(IMailer mailer) : IHandler<WebhookEndpointDisabled> {
+    public async ValueTask<Result> HandleAsync(WebhookEndpointDisabled e, CancellationToken ct) {
+        var mail = await mailer.EnqueueAsync(new OutgoingMail {
+            To = "integrations@acme.example", Subject = "A webhook endpoint was switched off", Text = $"{e.Url} did not take our events ({e.Reason})."
+        }, ct: ct);
+        return mail.IsSuccess ? Result.Success() : mail.Error;
+    }
+}
+```
+
+What an endpoint missed while it was off is recorded as `Skipped`. When it is on again, `webhooks.endpoints.replay` with a time sends what is
+`Failed` or `Skipped` since then, a thousand events in one call, and answers how many are left. It never sends again what arrived once.
+`webhooks.deliveries.replay` does that, for one event at a time. A replay has the same id and the same body as the first attempt.
+
+Events and deliveries are kept for 30 days (`KeepDays`).
+
+### What the record says
+
+A delivery is `Waiting`, `Delivered`, `Failed` or `Skipped`. It names the status of the last answer, or why there was none:
+
+| Problem | What to look at |
+| --- | --- |
+| `Address` | The name does not exist, or its address is [not public](#no-way-into-your-network). A user cannot tell the two apart; the log of the host can. |
+| `Connection` | The server refused or cut the connection. |
+| `Certificate` | The certificate is not valid for the name, has run out, or its issuer is unknown. Most often the server does not send its **intermediate certificate**, which a browser would fetch by itself. |
+| `Time` | No answer within 15 seconds. |
+
+What the server wrote in its answer is not stored, logged or shown. The endpoint of an attacker would otherwise be a window into your network.
+
+## No way into your network
+
+Somebody who may enter a URL lets your server call it, from inside your network. So the package calls public servers only:
+
+- A URL is `https` on port 443 and names its server, not an address.
+- No connection is made to an address that is private, loopback, link-local, shared or reserved, also written as IPv6. If one of the addresses of
+  a name is refused, the call fails.
+- The address that was checked is the one that is called, in every attempt. A name that was public yesterday and answers `127.0.0.1` today is not
+  called.
+- Nothing else is called on the way: no redirect, and no URL that the certificate of the server names.
+
+**Receivers inside your own network** are called when you name their network. Name the smallest one, for whoever may create an endpoint then
+reaches every server in it:
+
+```json
+{ "Elarion": { "Webhooks": { "AllowedNetworks": [ "10.20.4.0/24" ], "AllowedPorts": [ 443, 8443 ] } } }
+```
+
+<Callout type="warn">
+  Three things the package cannot know. **With a proxy** (`Proxy`) the proxy resolves the names and decides which addresses are called, so the proxy
+  has to refuse your network. **Machines of your own with a public address** are public to it: protect them with a firewall. And **a host that has
+  IPv6 only** and reaches the rest of the world through NAT64 needs a proxy, for a NAT64 address can hide a private one.
+</Callout>
+
+## What to tell your receivers
+
+- Check the signature with a library of Standard Webhooks and the secret `whsec_…`, on the body as it came, before reading it. The library also
+  refuses a request that is older than five minutes.
+- Answer `2xx` at once and work afterwards. After 15 seconds the request counts as failed and comes again.
+- Remember `webhook-id`, and answer `2xx` for one you had. An event comes **at least once**: when your answer is lost, it comes again under the
+  same id.
+- Do not rely on the order. An event that failed comes after later ones. Compare `timestamp`, or ask the API for the present state.
+- Answer `410` when you want no more.
+
+## In tests
+
+The [fixture](/docs/capabilities/testing#the-webhook-events) lists what the application published, as a receiver gets it. No endpoint is needed:
+
+```csharp
+var paid = (await host.Webhooks.ListAsync("invoice.paid")).Should().ContainSingle().Which;
+paid.Data.GetProperty("number").GetString().Should().Be("2026-0117");
+```
+
+## One instance for several tenants
+
+Most applications have no tenants in them, and nothing here asks for one. Where one instance serves several, an endpoint belongs to the tenant of
+the caller who created it, and gets only the events that are published in that tenant. What is published in no tenant goes to the endpoints of no
+tenant. A caller in a tenant sees and changes that tenant's endpoints only, and the limit of 20 counts for each. With a
+[store per tenant](/docs/capabilities/tenant-stores) the endpoints and their events are in the store of their tenant, and a call in no tenant is
+refused with `webhooks.tenant_required`.
+
+## Settings
+
+| Key under `Elarion:Webhooks` | Default | Meaning |
+| --- | --- | --- |
+| `MaxEndpoints` | `20` | How many endpoints there may be; for each tenant, where one instance serves several. |
+| `KeepDays` | `30` | How long an event and its deliveries are kept, and can be sent again. |
+| `MaxConcurrentDeliveries` | `16` | How many calls a node makes at the same time. |
+| `AllowedNetworks` | none | Networks that are called although they are not public. |
+| `AllowedPorts` | `443` | The ports a URL may have. |
+| `AllowHttp` | `false` | Whether a URL may be `http`. Only a host in Development starts with it. |
+| `Proxy` | none | The proxy that makes the calls. |
+
+They are read when the host starts. The events wait in the queue `webhooks.deliver`; at least one node has to run
+[the worker of the queues](/docs/reference/configuration#queues). Why it is built this way is in
+[ADR-0312](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0312-an-outgoing-webhook-is-a-declared-event-and-a-message-per-endpoint.md).

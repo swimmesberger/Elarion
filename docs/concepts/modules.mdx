@@ -41,7 +41,7 @@ public static partial class ClientsModule {
 ```
 
 The module needs no JSON code for its contract types: the generators write the metadata of its handlers' requests
-and responses, its events, its actors' state and its `[SqlJson]` properties into `ClientsModuleElarionJsonMetadata`.
+and responses, its events and its `[SqlJson]` properties into `ClientsModuleElarionJsonMetadata`.
 A `JsonSerializerContext` under the module's namespace, for a shape the generator does not describe, is the module's
 too. The generated registration contributes both to the canonical JSON options, so the module class names neither.
 See [serialization](/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
@@ -397,7 +397,7 @@ Both a foundation module and the *platform* (the host/runtime) are "always there
 The difference is **domain-awareness**:
 
 - The **platform** provides domain-**blind** *mechanisms* — the DI container, the transports, the database
-  *connection*, and the adapters behind intent-only ports (SMTP for `IEmailSender`). It never knows your
+  *connection*, and the adapters behind intent-only ports (the client of a collections agency's API). It never knows your
   domain, and the same platform serves any application. It is the ground your application stands on.
 - A **foundation module** is domain-**aware** application *behavior* you wrote — your application's load-bearing
   foundation. It *consumes* platform capabilities (audit injects `ICurrentUser`); application always builds on the

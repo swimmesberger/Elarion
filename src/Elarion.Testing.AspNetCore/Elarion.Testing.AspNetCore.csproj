@@ -21,4 +21,9 @@
     <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The signature of a webhook a test sends (spec 0160, FR-019). -->
+    <Compile Include="..\Shared\WebhookSignatures\**\*.cs" LinkBase="WebhookSignatures"/>
+  </ItemGroup>
+
 </Project>

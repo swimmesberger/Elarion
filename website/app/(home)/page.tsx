@@ -434,13 +434,13 @@ const capabilityGroups: CapabilityGroup[] = [
       },
       {
         name: 'Actors',
-        desc: 'Mailbox-serialized live state with generated typed facades; use only when a row is not the answer.',
+        desc: 'Live memory or a live resource of one process, one call at a time, behind a generated typed facade.',
         tag: '[Actor]',
         href: '/docs/concepts/actors',
       },
       {
         name: 'Role leases',
-        desc: 'Elect one instance for a coarse role and proxy holder-owned HTTP routes when needed.',
+        desc: 'Elect one instance for a coarse role on PostgreSQL, and send it work as messages and jobs.',
         tag: 'IRoleLease',
         href: '/docs/capabilities/coordination',
       },

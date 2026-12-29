@@ -28,11 +28,8 @@
  ELACT004   | Elarion.Generators                 | Error    | Ambiguous actor key
  ELACT005   | Elarion.Generators                 | Error    | Invalid actor constructor
  ELACT006   | Elarion.Generators                 | Warning  | ConfigureAwait(false) inside a [Reentrant] actor
- ELACT008   | Elarion.Generators                 | Error    | Actor event-consumer key cannot be resolved
- ELACT009   | Elarion.Generators                 | Error    | Actor [ConsumeEvent] method must be public
- ELACT010   | Elarion.Generators                 | Error    | Actor [ConsumeEvent] method must take one integration event
  ELACT012   | Elarion.Generators                 | Error    | Invalid actor stream method
- ELACT013   | Elarion.Generators                 | Error    | Virtual-sharded actor must be keyed
+ ELACT014   | Elarion.Generators                 | Error    | An actor cannot consume an event
  ELEVT001   | Elarion.Generators                 | Error    | Event consumer must be declared on a [Service] class
  ELEVT002   | Elarion.Generators                 | Error    | Invalid event consumer signature
  ELEVT003   | Elarion.Generators                 | Warning  | Event consumer is not in any module
@@ -261,3 +258,11 @@ ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a
  ELJRN005   | Elarion.Generators                 | Error    | A type that derives from a journal is no entry of it
  ELCALL001  | Elarion.Generators                 | Error    | [ClientCall] cannot be used
  ELCMD001   | Elarion.Generators                 | Error    | [ClientCommand] cannot be used
+ ELWHK001   | Elarion.Abstractions.Webhooks      | Error    | Webhook event cannot be used
+ ELWHK002   | Elarion.Abstractions.Webhooks      | Error    | Two webhook events share a name
+ ELWHK003   | Elarion.Abstractions.Webhooks      | Warning  | Webhook event is not in any module
+ ELWHK004   | Elarion.Abstractions.Webhooks      | Error    | A webhook event is a type of its own
+ ELWHK010   | Elarion.Abstractions.Webhooks      | Error    | The name of a webhook receiver cannot be used
+ ELWHK011   | Elarion.Abstractions.Webhooks      | Error    | Webhook receiver cannot be used
+ ELWHK012   | Elarion.Abstractions.Webhooks      | Error    | The scheme of a webhook receiver cannot be used
+ ELWHK013   | Elarion.Abstractions.Webhooks      | Warning  | Webhook receiver takes nothing

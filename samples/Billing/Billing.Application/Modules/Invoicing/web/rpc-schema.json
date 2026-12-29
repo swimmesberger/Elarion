@@ -519,8 +519,20 @@
       "result": {
         "type": "object",
         "properties": {
-          "status": {
-            "type": "string"
+          "mail": {
+            "enum": [
+              "Waiting",
+              "Accepted",
+              "Sent",
+              "Delivered",
+              "Bounced",
+              "Failed",
+              "Expired",
+              "Uncertain",
+              "Cancelled",
+              "Captured",
+              null
+            ]
           },
           "sentAt": {
             "type": [
@@ -529,10 +541,7 @@
             ],
             "format": "date-time"
           }
-        },
-        "required": [
-          "status"
-        ]
+        }
       },
       "module": "Invoicing",
       "errors": {

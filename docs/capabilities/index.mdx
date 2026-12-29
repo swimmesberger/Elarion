@@ -76,6 +76,15 @@ wire the runtime in your host.
   <Card title="Domain & integration events" href="/docs/capabilities/events">
     In-process domain events and after-commit integration events, kept in a journal and delivered to each consumer on its own.
   </Card>
+  <Card title="Mail" href="/docs/capabilities/mail">
+    Send mails in a command's transaction, over Resend or a relay of your own: each once, with a record of what became of it.
+  </Card>
+  <Card title="Sending webhooks" href="/docs/capabilities/webhooks">
+    Tell the servers of other companies what happened: declared events, signed requests, retries for three days, and no way into your network.
+  </Card>
+  <Card title="Receiving webhooks" href="/docs/capabilities/receiving-webhooks">
+    Take the calls of a payment service or a shop: one record and one handler, the signature checked, each taken once and handled from a queue.
+  </Card>
   <Card title="Client events" href="/docs/capabilities/events/client-events">
     At-most-once, latest-wins hints that tell browsers when to re-query authoritative state.
   </Card>
@@ -83,7 +92,7 @@ wire the runtime in your host.
     Hot sequenced broadcasts with replay, visible gaps, and resumable SSE delivery.
   </Card>
   <Card title="Coordination & role leases" href="/docs/capabilities/coordination">
-    Elect one instance for a coarse application role and route holder-owned HTTP work to it.
+    Elect one instance for a coarse application role, and send it work as messages and jobs.
   </Card>
   <Card title="Client connections" href="/docs/capabilities/connections">
     Long-lived bidirectional links (device gateways, interactive clients) over a transport-neutral kernel.
@@ -106,7 +115,7 @@ wire the runtime in your host.
     Elarion.Sql: generated row mapping, statements by key and injection-safe SQL, NativeAOT included.
   </Card>
   <Card title="Multi-tenancy" href="/docs/capabilities/multi-tenancy">
-    Ambient per-tenant isolation — a predicate on reads and a stamp on writes from one marker on the record.
+    For one instance that serves many tenants — a predicate on reads and a stamp on writes from one marker on the record. An instance per tenant needs none of it.
   </Card>
   <Card title="Pagination" href="/docs/capabilities/pagination">
     Transport-neutral keyset and offset paging that produces a `Page<T>` or an `OffsetPage<T>`.
