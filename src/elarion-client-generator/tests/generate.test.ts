@@ -178,7 +178,9 @@ describe('RPC client generator', () => {
     expect(generated.typesSource).toContain('tags: string[]')
     expect(generated.typesSource).toContain('status: ("Open" | "Closed") | null\n')
     expect(generated.schemasSource).toContain('maybe: z.number().nullish(),')
-    expect(generated.schemasSource).toContain('state: z.enum(["Open", "Closed"]).nullish(),')
+    expect(generated.schemasSource).toContain('status: z.enum(["Open", "Closed"]).nullable(),')
+    // An answer takes any value of the enum's JSON type (spec 0162); its type names the known ones.
+    expect(generated.schemasSource).toContain('state: z.custom<"Open" | "Closed">((value) => typeof value === \'string\').nullish(),')
     expect(generated.schemasSource).toContain('export const rpcParamsSchemas = {')
     expect(generated.schemasSource).toContain('export type RpcParamsSchemas = typeof rpcParamsSchemas')
     expect(generated.schemasSource).toContain('id: z.string().uuid(),')
@@ -293,8 +295,9 @@ describe('RPC client generator', () => {
     expect(generated.typesSource).toMatch(/history: \(\{[\s\S]+\| null \| undefined\)\[\]/)
     expect(generated.schemasSource).toContain('filter: z.union([z.number().int(), z.string()]).nullable(),')
     // Object cases are strict, like the server's structural classifier: a payload carrying another case's
-    // properties matches no case instead of being stripped into the first one.
-    expect(generated.schemasSource).toMatch(/result: z\.union\(\[z\.strictObject\(\{\n\s+name: z\.string\(\),\n\s+stock: z\.number\(\)\.int\(\),\n\s+\}\), z\.strictObject\(\{\n\s+reason: z\.number\(\)\.int\(\),\n\s+retired: z\.boolean\(\)\.optional\(\),\n\s+\}\)\]\)\.nullish\(\)\.optional\(\),/)
+    // properties matches no case instead of being stripped into the first one. An answer tries the same cases again,
+    // open, so a member only a newer server knows passes (spec 0162).
+    expect(generated.schemasSource).toMatch(/result: z\.union\(\[z\.strictObject\(\{\n\s+name: z\.string\(\),\n\s+stock: z\.number\(\),\n\s+\}\), z\.strictObject\(\{\n\s+reason: z\.number\(\),\n\s+retired: z\.boolean\(\)\.optional\(\),\n\s+\}\), z\.object\(\{\n\s+name: z\.string\(\),\n\s+stock: z\.number\(\),\n\s+\}\)\.passthrough\(\)\.refine\(hasNoneOf\(\["reason","retired"\]\)\), z\.object\(\{\n\s+reason: z\.number\(\),\n\s+retired: z\.boolean\(\)\.optional\(\),\n\s+\}\)\.passthrough\(\)\.refine\(hasNoneOf\(\["name","stock"\]\)\)\]\)\.nullish\(\)\.optional\(\),/)
     expect(generated.schemasSource).not.toContain('z.unknown()')
   })
 
@@ -319,8 +322,10 @@ describe('RPC client generator', () => {
 
     // The duplicate collapses and the null-only alternative only makes the union nullable.
     expect(generated.typesSource).toMatch(/"products\.find": \{\n\s+params: \{\n\s+\}\n\s+result: \{\n\s+name: string\n\s+\}/)
-    expect(generated.schemasSource).toContain('z.strictObject({')
+    // One case is left, so there is nothing to tell apart: a plain object.
+    expect(generated.schemasSource).toContain('"products.find": z.object({')
     expect(generated.schemasSource).not.toContain('z.union(')
+    expect(generated.schemasSource).not.toContain('z.strictObject(')
   })
 
   it('types a member reached twice the same where the server references its first schema', () => {
@@ -525,7 +530,8 @@ describe('RPC client generator', () => {
     expect(generated.schemasSource).toContain('tags: z.array(z.string().min(1)).min(1).max(10),')
     // Constraints apply to the inner type; the null wrapper stays outermost (.nullable(): note is a required member).
     expect(generated.schemasSource).toContain('note: z.string().min(1).max(20).nullable(),')
-    expect(generated.schemasSource).toContain('"constraints.check": z.number().int().gte(1),')
+    // An answer carries none: the server may have widened a limit since (spec 0162).
+    expect(generated.schemasSource).toContain('"constraints.check": z.number(),')
     // The plain TypeScript types are intentionally unchanged by constraints.
     expect(generated.typesSource).toContain('name: string')
     expect(generated.typesSource).toContain('age: number')
@@ -4948,19 +4954,218 @@ describe('a polymorphic record as a discriminated union (spec 0087)', () => {
   })
 })
 
+describe('answers of a newer server (spec 0162)', () => {
+  const found = {properties: {name: {type: 'string'}, stock: {type: 'integer'}}, required: ['name', 'stock']}
+  const missing = {properties: {reason: {type: 'integer'}}, required: ['reason']}
+  // Told apart by a value and by a member further in, and one case whose members another one has all.
+  const settled = {
+    properties: {state: {enum: ['Settled']}, detail: {type: 'object', properties: {at: {type: 'string'}}, required: ['at']}},
+    required: ['state', 'detail'],
+  }
+  const failed = {
+    properties: {
+      state: {enum: ['Failed', 'Rejected']},
+      detail: {type: 'object', properties: {at: {type: 'string'}, why: {type: 'string'}}, required: ['at', 'why']},
+    },
+    required: ['state', 'detail'],
+  }
+  const named = {properties: {name: {type: 'string'}}, required: ['name']}
+  const payment = {
+    type: 'object',
+    required: ['kind'],
+    anyOf: [
+      {properties: {kind: {const: 'paid'}, at: {type: 'string', format: 'date-time'}}, required: ['kind', 'at']},
+      {properties: {kind: {const: 'sent'}}, required: ['kind']},
+    ],
+  }
+  const invoice: JsonSchema = {
+    type: 'object',
+    properties: {
+      id: {type: 'integer', minimum: 1},
+      title: {type: 'string', minLength: 1, maxLength: 5, pattern: '^[A-Z]'},
+      site: {type: 'string', format: 'uri'},
+      status: {enum: ['Draft', 'Paid']},
+      priority: {type: 'integer', enum: [1, 2]},
+      previous: {enum: ['Draft', 'Paid', null]},
+      tags: {type: 'array', items: {type: 'string', maxLength: 3}, maxItems: 1},
+      payment,
+      lookup: {type: 'object', anyOf: [found, missing]} as unknown as JsonSchema,
+      outcome: {type: 'object', anyOf: [settled, failed]} as unknown as JsonSchema,
+      item: {type: 'object', anyOf: [named, found]} as unknown as JsonSchema,
+      totals: {type: 'object', additionalProperties: {type: 'integer'}},
+      extra: {},
+    },
+    required: ['id', 'title', 'site', 'status', 'priority', 'tags', 'payment', 'lookup', 'outcome', 'item', 'totals', 'extra'],
+  }
+  const schema: RpcSchema = {
+    methods: {
+      'invoices.list': {
+        params: {type: 'object', properties: {status: {enum: ['Draft', 'Paid']}, title: {type: 'string', maxLength: 5}}, required: ['status']},
+        result: {type: 'object', properties: {items: {type: 'array', items: invoice}}, required: ['items']},
+        readOnly: true,
+      },
+      'invoices.issue': {
+        params: {type: 'object', properties: {}},
+        result: invoice,
+        errors: {'invoices.locked': {kind: 'conflict', data: {type: 'object', properties: {by: {enum: ['User', 'System']}}, required: ['by']}}},
+      },
+    },
+    events: {'invoices.changed': {payload: {type: 'object', properties: {status: {enum: ['Draft', 'Paid']}}, required: ['status']}}},
+  }
+  const valid = {
+    id: 7, title: 'Rent', site: 'https://example.org', status: 'Draft', priority: 1, tags: ['a'], payment: {kind: 'sent'},
+    lookup: {name: 'x', stock: 1}, outcome: {state: 'Settled', detail: {at: 'noon'}}, item: {name: 'x'}, totals: {a: 1}, extra: null,
+  }
+
+  // What the answer of a newer server may look like, and what is broken whoever sent it.
+  const passes: [string, Record<string, unknown>][] = [
+    ['as the client knows it', {}],
+    ['an enum value it does not know', {status: 'Overdue'}],
+    ['a number of an enum it does not know', {priority: 3}],
+    ['a nullable enum with a value it does not know', {previous: 'Overdue'}],
+    ['a kind it does not know', {payment: {kind: 'refunded', amount: 3}}],
+    ['a member it does not know in a known kind', {payment: {kind: 'paid', at: '2026-12-28', by: 'card'}}],
+    ['a member it does not know in a case without a discriminator', {lookup: {name: 'x', stock: 1, place: 'B4'}}],
+    ['a member it does not know', {currency: 'EUR'}],
+    ['a text that is longer than it knows and breaks its pattern', {title: 'a longer title'}],
+    ['a text in another format', {site: 'example.org'}],
+    ['a number out of its range, and no whole one', {id: 0.5}],
+    ['a list longer than it knows, with a longer text', {tags: ['longer', 'b']}],
+    ['a value it does not know in a case without a discriminator', {outcome: {state: 'Lost', detail: {at: 'noon', why: 'late'}}}],
+    ['a dictionary of more entries, and of none', {totals: {a: 1, b: 2}, extra: {any: [1]}}],
+  ]
+  const fails: [string, Record<string, unknown>][] = [
+    ['a missing member', {title: undefined}],
+    ['a missing enum', {status: undefined}],
+    ['a member of another type', {id: '7'}],
+    ['an enum of another type', {status: 3}],
+    ['a number enum of another type', {priority: 'High'}],
+    ['a known kind without a member', {payment: {kind: 'paid'}}],
+    ['a kind of another type', {payment: {kind: 5}}],
+    ['no kind', {payment: {}}],
+    ['no case of a union without a discriminator', {lookup: {place: 'B4'}}],
+    ['a member of another type in a case whose other members are a case of their own', {item: {name: 'x', stock: '7'}}],
+    ['a dictionary that is none', {totals: 'x'}],
+    ['a dictionary with a value of another type', {totals: {a: 'x'}}],
+    ['a missing dictionary', {totals: undefined}],
+    ['a missing member of any type', {extra: undefined}],
+  ]
+
+  for (const zod of ['zod', 'zod/v3']) {
+    it(`FR-001 to FR-003, FR-007: passes what only a newer server sends and refuses a broken answer, with ${zod}`, async () => {
+      const schemas = await importGeneratedSchemas(generateRpcClientFiles(schema).schemasSource, zod)
+      const list = schemas.rpcResultSchemas['invoices.list']
+
+      for (const [what, change] of passes) {
+        expect(list.safeParse({items: [valid, {...valid, ...change}]}).success, what).toBe(true)
+      }
+      for (const [what, change] of fails) {
+        expect(list.safeParse({items: [valid, {...valid, ...change}]}).success, what).toBe(false)
+      }
+      const parsed = list.safeParse({items: [{...valid, status: 'Overdue', payment: {kind: 'refunded', amount: 3}, lookup: {name: 'x', stock: 1, place: 'B4'}}]})
+      expect(parsed.data).toMatchObject({items: [{status: 'Overdue', payment: {kind: 'refunded', amount: 3}, lookup: {name: 'x', stock: 1, place: 'B4'}}]})
+      // The values tell the cases apart as well, so nothing a case knows is taken for something new and left out.
+      const outcome = {state: 'Failed', detail: {at: 'noon', why: 'late'}}
+      expect(list.safeParse({items: [{...valid, outcome}]}).data).toMatchObject({items: [{outcome}]})
+      expect(schemas.rpcEventPayloadSchemas['invoices.changed'].safeParse({status: 'Overdue'}).success).toBe(true)
+      expect(schemas.rpcErrorDataSchemas['invoices.issue']['invoices.locked'].safeParse({by: 'Robot'}).success).toBe(true)
+    })
+
+    it(`FR-004: refuses params with a value it does not know or that break a limit, with ${zod}`, async () => {
+      const {rpcParamsSchemas} = await importGeneratedSchemas(generateRpcClientFiles(schema).schemasSource, zod)
+      const params = rpcParamsSchemas['invoices.list']
+
+      expect(params.safeParse({status: 'Draft', title: 'Rent'}).success).toBe(true)
+      expect(params.safeParse({status: 'Overdue'}).success).toBe(false)
+      expect(params.safeParse({status: 'Draft', title: 'a longer title'}).success).toBe(false)
+    })
+  }
+
+  it('FR-005: names the known values only, so a complete switch and a complete table compile without a branch for others', () => {
+    const usage = [
+      "import type { RpcMethods } from './rpc-types.js'",
+      "import { rpcResultSchemas } from './rpc-schemas.js'",
+      "import type { z } from 'zod'",
+      "type Invoice = RpcMethods['invoices.list']['result']['items'][number]",
+      "const labels: Record<Invoice['status'], string> = { Draft: 'Draft', Paid: 'Paid' }",
+      "export const label = (invoice: Invoice): string => labels[invoice.status] ?? invoice.status",
+      'export function kind(payment: Invoice[\'payment\']): string {',
+      '  switch (payment.kind) {',
+      "    case 'paid': return payment.at",
+      "    case 'sent': return 'sent'",
+      // As the published page shows it: the compiler goes on checking the known kinds, a newer one has something to show.
+      '    default: return otherKind(payment)',
+      '  }',
+      '}',
+      'const otherKind = (payment: never): string => String((payment as { kind: unknown }).kind)',
+      "export type Parsed = z.infer<typeof rpcResultSchemas['invoices.list']>['items'][number]",
+      "export const parsed = (invoice: Parsed): string => labels[invoice.status]",
+      "export const parsedKind: (payment: Parsed['payment']) => string = kind",
+    ].join('\n')
+
+    expect(typeCheck({...generatedSources(schema), ...tanstackStartStub(), 'usage.ts': usage},
+      {exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true})).toEqual([])
+  }, 120_000)
+
+  it('FR-006: throws RpcResultValidationError with the operation, what is wrong and the Zod error as its cause', async () => {
+    const client = await importGeneratedClient(generateRpcClientFiles(schema))
+    const answering = (result: unknown) => client.createRpcClient({fetch: async () => jsonResponse(result)})
+
+    const query = await answering({items: [{...valid, title: undefined}]}).call('invoices.list', {status: 'Draft'}).catch((error: unknown) => error)
+    expect(query).toBeInstanceOf(client.RpcResultValidationError)
+    expect(query).toMatchObject({name: 'RpcResultValidationError', method: 'invoices.list', readOnly: true})
+    expect((query as Error).message).toContain('The answer of "invoices.list" does not have the shape this client expects: items[0].title: ')
+    expect((query as { cause?: { issues?: unknown[] } }).cause?.issues).toHaveLength(1)
+    expect(client.isRetryable(query)).toBe(false)
+
+    // Inside a union the member is named as well, and not only the union.
+    const inUnion = await answering({...valid, payment: {kind: 'paid'}, lookup: {name: 'x'}, item: {name: 'x', stock: '7'}})
+      .call('invoices.issue', {}).catch((error: unknown) => error)
+    expect(Object.keys((inUnion as { fieldErrors: object }).fieldErrors)).toEqual(['payment.at', 'lookup.stock', 'item.stock'])
+
+    const command = await answering({}).call('invoices.issue', {}).catch((error: unknown) => error)
+    expect(command).toMatchObject({name: 'RpcResultValidationError', method: 'invoices.issue', readOnly: false})
+    await expect(answering({items: [{...valid, status: 'Overdue'}]}).call('invoices.list', {status: 'Draft'}))
+      .resolves.toMatchObject({items: [{status: 'Overdue'}]})
+  })
+})
+
 interface ZodLikeSchema {
-  safeParse(value: unknown): { success: boolean }
+  safeParse(value: unknown): { success: boolean; data?: unknown }
+}
+
+interface GeneratedSchemas {
+  rpcParamsSchemas: Record<string, ZodLikeSchema>
+  rpcResultSchemas: Record<string, ZodLikeSchema>
+  rpcEventPayloadSchemas: Record<string, ZodLikeSchema>
+  rpcErrorDataSchemas: Record<string, Record<string, ZodLikeSchema>>
+}
+
+// Writes the transpiled client beside its schemas and the package's own zod, so an answer goes through the real schemas.
+async function importGeneratedClient(generated: { clientSource: string; schemasSource: string }): Promise<GeneratedClientModule & {
+  RpcResultValidationError: new (...args: never[]) => Error
+}> {
+  const dir = writeGeneratedSchemas(generated.schemasSource, 'zod')
+  writeFileSync(join(dir, 'rpc-client.js'), ts.transpileModule(generated.clientSource, {
+    compilerOptions: {module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022},
+  }).outputText, 'utf-8')
+  return await import(pathToFileURL(join(dir, 'rpc-client.js')).href)
 }
 
 // Transpiles a generated rpc-schemas.ts and imports it with the package's own zod, so its schemas parse for real. Its
 // `import type` lines are erased; zod is found the way typeCheck finds it, hoisted by the npm workspace.
-async function importGeneratedSchemas(source: string): Promise<{ rpcParamsSchemas: Record<string, ZodLikeSchema> }> {
+// `zod` names the entry they import: zod/v3 is the older of the two versions the client supports.
+async function importGeneratedSchemas(source: string, zod = 'zod'): Promise<GeneratedSchemas> {
+  return await import(pathToFileURL(join(writeGeneratedSchemas(source, zod), 'rpc-schemas.js')).href) as GeneratedSchemas
+}
+
+function writeGeneratedSchemas(source: string, zod: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'elarion-rpc-zod-'))
   mkdirSync(join(dir, 'node_modules'), {recursive: true})
   symlinkSync(dirname(createRequire(import.meta.url).resolve('zod/package.json')), join(dir, 'node_modules', 'zod'), 'dir')
   writeFileSync(join(dir, 'package.json'), JSON.stringify({type: 'module'}), 'utf-8')
-  writeFileSync(join(dir, 'rpc-schemas.js'), ts.transpileModule(source, {
+  writeFileSync(join(dir, 'rpc-schemas.js'), ts.transpileModule(source.replace("from 'zod'", `from '${zod}'`), {
     compilerOptions: {module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022},
   }).outputText, 'utf-8')
-  return await import(pathToFileURL(join(dir, 'rpc-schemas.js')).href) as { rpcParamsSchemas: Record<string, ZodLikeSchema> }
+  return dir
 }
