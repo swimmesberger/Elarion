@@ -622,8 +622,12 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
         });
         // Held until both nodes are full: a place that frees while a node claims is given again at once.
         var round = 1;
+        var held = 0;
         Script.Default = async call => {
-            await Script.GateAsync($"round{round}", call.Token);
+            var gate = Script.GateAsync($"round{round}", call.Token);
+            // Counted at its gate, not when it is called: one that came here after the release would wait for the next round.
+            Interlocked.Increment(ref held);
+            await gate;
             return Result.Success();
         };
         for (var index = 0; index < 70; index++) {
@@ -635,9 +639,9 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
         for (var claim = 1; claim <= 4; claim++) {
             await host.Worker.PollOnceAsync(Ct);
             await peer.Worker.PollOnceAsync(Ct);
-            await Wait.UntilAsync(() => Script.Calls.Count == claim * 24, describe: Diagnostics);
+            await Wait.UntilAsync(() => Volatile.Read(ref held) == claim * 24, describe: Diagnostics);
             Script.Release($"round{round++}");
-            await Wait.UntilAsync(() => host.Worker.RunningCount + peer.Worker.RunningCount == 0);
+            await Wait.UntilAsync(() => host.Worker.RunningCount + peer.Worker.RunningCount == 0, describe: Diagnostics);
         }
 
         Script.Calls.CountBy(static call => call.Command.Tag).Should().BeEquivalentTo(

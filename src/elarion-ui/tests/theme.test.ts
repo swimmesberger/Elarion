@@ -36,6 +36,12 @@ function contrast(one: Rgb, other: Rgb): number {
   return (light + 0.05) / (dark + 0.05)
 }
 
+// The browser draws the icon of a date field, a scroll bar and the list of a select itself, by the colour scheme.
+it.each([[":root", "light"], [".dark", "dark"]])("the browser draws its own parts of %s for a %s page", (selector, scheme) => {
+  const block = css.slice(css.indexOf(`  ${selector} {`))
+  expect(block.slice(0, block.indexOf("\n  }"))).toContain(`color-scheme: ${scheme};`)
+})
+
 describe.each([":root", ".dark"])("the tones of %s", (selector) => {
   it.each(["success", "warning"])("--%s can be read on the page, on a card and on its own tint", (name) => {
     const tone = token(selector, name)

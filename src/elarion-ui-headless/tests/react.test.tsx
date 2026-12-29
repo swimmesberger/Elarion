@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {afterEach, describe, expect, it, vi} from "vitest"
 import {act, cleanup, render, renderHook, screen, waitFor} from "@testing-library/react"
-import {QueryClient, QueryClientProvider} from "@tanstack/react-query"
+import {focusManager, QueryClient, QueryClientProvider} from "@tanstack/react-query"
 import {
   RouterProvider,
   createMemoryHistory,
@@ -23,6 +23,7 @@ import {
   useCommand,
   useCommandForm,
   useList,
+  useListFilter,
   useListSearch,
   useShell,
   type Shell,
@@ -254,6 +255,21 @@ describe("useList", () => {
     expect(calls.length).toBe(before + 1)
   })
 
+  it("queries when the window gets the focus again, and not where every read leaves a trace", async () => {
+    for (const [requeryOnFocus, expected] of [[undefined, 2], [false, 1]] as const) {
+      const {client, calls} = fakeClient()
+      const {wrapper} = harness()
+      const {result, unmount} = renderHook(() => useList(client, "invoices.list", {requeryOnFocus}), {wrapper})
+      await waitFor(() => expect(result.current.isPending).toBe(false))
+      focusManager.setFocused(false)
+      act(() => focusManager.setFocused(true))
+      await waitFor(() => expect(result.current.isFetching).toBe(false))
+      expect(calls).toHaveLength(expected)
+      focusManager.setFocused(undefined)
+      unmount()
+    }
+  })
+
   it("queries again on the events of the shell's createElarionEvents", async () => {
     const {client, calls} = fakeClient()
     const events = fakeEvents()
@@ -395,6 +411,31 @@ describe("useCommandForm", () => {
     const outcome = await act(() => result.current.submit())
     expect(outcome?.status).toBe("succeeded")
     expect(result.current.values).toEqual({number: "", amountCents: 0})
+  })
+})
+
+describe("useListFilter", () => {
+  it("follows the address from the first page, and reads nothing again for the same filter", async () => {
+    const {client, calls} = fakeClient()
+    const {wrapper} = harness()
+    const {result, rerender} = renderHook(({filter}: { filter: { status: string } | undefined }) => {
+      const list = useList(client, "invoices.list", {initial: {filters: {filter}}})
+      useListFilter(list, "filter", filter)
+      return list
+    }, {wrapper, initialProps: {filter: {status: "open"} as { status: string } | undefined}})
+    await waitFor(() => expect(result.current.isPending).toBe(false))
+    act(() => result.current.next())
+    await waitFor(() => expect(calls.at(-1)?.params).toMatchObject({page: 2, filter: {status: "open"}}))
+    const before = calls.length
+
+    rerender({filter: {status: "open"}})
+    expect(calls).toHaveLength(before)
+
+    rerender({filter: {status: "paid"}})
+    await waitFor(() => expect(calls.at(-1)?.params).toMatchObject({page: 1, filter: {status: "paid"}}))
+    rerender({filter: undefined})
+    await waitFor(() => expect((calls.at(-1)?.params as { filter?: unknown }).filter).toBeUndefined())
+    expect(calls).toHaveLength(before + 2)
   })
 })
 

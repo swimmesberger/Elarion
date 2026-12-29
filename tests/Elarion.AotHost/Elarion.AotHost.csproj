@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Elarion.Blobs.PostgreSql/Elarion.Blobs.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Blobs.AspNetCore/Elarion.Blobs.AspNetCore.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Auditing/Elarion.Auditing.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords/Elarion.AppPasswords.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords.AspNetCore/Elarion.AppPasswords.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.DataProtection/Elarion.DataProtection.csproj"/>
@@ -40,6 +41,8 @@
     <ProjectReference Include="../../src/Elarion.Mail/Elarion.Mail.csproj"/>
     <ProjectReference Include="../../src/Elarion.Messaging.Journals/Elarion.Messaging.Journals.csproj"/>
     <ProjectReference Include="../../src/Elarion.Queues/Elarion.Queues.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Settings/Elarion.Settings.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Validation/Elarion.Validation.csproj"/>
     <ProjectReference Include="../../src/Elarion.WebhookReceivers.AspNetCore/Elarion.WebhookReceivers.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Webhooks/Elarion.Webhooks.csproj"/>
   </ItemGroup>

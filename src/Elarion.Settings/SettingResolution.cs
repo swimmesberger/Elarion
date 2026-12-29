@@ -1,6 +1,10 @@
+using System.Text.Json.Serialization;
+using Elarion.Fields;
+
 namespace Elarion.Settings;
 
-/// <summary>The layer an effective setting value came from.</summary>
+/// <summary>The layer an effective setting value came from. Written to JSON by its member name.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<SettingSource>))]
 public enum SettingSource {
     /// <summary>The definition's declared default (or <c>default(T)</c> when it declares none).</summary>
     Default,
@@ -40,6 +44,7 @@ public enum SettingSource {
 /// <see cref="ValueJson"/> is <see langword="null"/>.
 /// </param>
 /// <param name="UnreadableReason">Why the entry is unreadable; never contains the stored value.</param>
+/// <param name="ChangedAt">When the store entry was last written, when the value came from the store.</param>
 public readonly record struct ResolvedSetting(
     SettingDefinition Definition,
     SettingsScope Scope,
@@ -49,7 +54,8 @@ public readonly record struct ResolvedSetting(
     int? Version,
     bool RequiresReprotection = false,
     bool IsUnreadable = false,
-    string? UnreadableReason = null) {
+    string? UnreadableReason = null,
+    DateTimeOffset? ChangedAt = null) {
     /// <summary>Whether an effective value exists (a stored/pinned value, or a declared default).</summary>
     public bool HasValue => !IsUnreadable && (Source != SettingSource.Default || Definition.HasDefault);
 }
@@ -62,8 +68,20 @@ public sealed record SettingDescription {
     /// <summary>The hierarchical key.</summary>
     public required string Key { get; init; }
 
+    /// <summary>The module that declares the setting; <see langword="null"/> for one of the application itself.</summary>
+    public string? Module { get; init; }
+
     /// <summary>The CLR type of the value.</summary>
     public required Type ValueType { get; init; }
+
+    /// <summary>What a form asks for: the kind of the value, its limits, its choices and a record's members.</summary>
+    public required ValueField Field { get; init; }
+
+    /// <summary>
+    /// Whether the operations of the module <c>Settings</c> may change the setting
+    /// (<see cref="SettingAttribute.OperatorEditable"/>).
+    /// </summary>
+    public required bool IsOperatorEditable { get; init; }
 
     /// <summary>The scope that was described.</summary>
     public required SettingsScope Scope { get; init; }
@@ -95,6 +113,24 @@ public sealed record SettingDescription {
     /// <summary>The store entry's version, usable as <c>expectedVersion</c> for an optimistic write.</summary>
     public int? Version { get; init; }
 
+    /// <summary>When the stored value was last written; <see langword="null"/> when none is in force.</summary>
+    public DateTimeOffset? ChangedAt { get; init; }
+
+    /// <summary>
+    /// The deployment-configuration key the value in force comes from (<see cref="SettingSource.Configuration"/>,
+    /// <see cref="SettingSource.ConfigurationFallback"/>); otherwise <see langword="null"/>.
+    /// </summary>
+    public string? ConfigurationKey { get; init; }
+
+    /// <summary>The environment variable of <see cref="ConfigurationKey"/>.</summary>
+    public string? EnvironmentVariable => ConfigurationKey is { } key ? SettingChanges.EnvironmentVariableOf(key) : null;
+
+    /// <summary>
+    /// Whether the value in force breaks a limit the declaration states: it was stored before the limit, or the deployment
+    /// set it. It stays in force; only a write is refused.
+    /// </summary>
+    public bool IsOutOfLimits { get; init; }
+
     /// <summary>
     /// Whether the stored entry could not be read: a secret that cannot be unprotected (for example its key ring
     /// is gone) or a value that is not valid for the definition's type. The entry is ignored by every consumer
@@ -118,6 +154,12 @@ public sealed record SettingDescription {
 public static class SettingErrorCodes {
     /// <summary>Deployment configuration pins the definition, so a stored value would be ignored.</summary>
     public const string Pinned = "settings.pinned";
+
+    /// <summary>
+    /// The value breaks a limit the declaration states, or is no value of the setting's type. The error is a validation error
+    /// with a message per rule, under the setting's key, or the key and the member: <c>mail:smtp.port</c>.
+    /// </summary>
+    public const string InvalidValue = "settings.invalid_value";
 
     /// <summary>The expected version did not match the stored version (a lost optimistic race).</summary>
     public const string ConcurrencyConflict = "settings.concurrency_conflict";

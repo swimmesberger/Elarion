@@ -3,7 +3,6 @@ export const labels = {
   "deviceUpdates.nav.updates": "Device updates",
   "deviceUpdates.title": "Device updates",
   "deviceUpdates.description": "New software for the devices: the releases your build signed, and who has them.",
-  "deviceUpdates.refresh": "Refresh",
   "deviceUpdates.none": "–",
   "deviceUpdates.cancel": "Cancel",
 

@@ -1,6 +1,5 @@
 // Small parts the list and the device's page share.
-import {RefreshCw} from "lucide-react"
-import {Badge, Button, cn, ErrorState, RelativeTime, type ErrorStateProps} from "@swimmesberger/elarion-ui"
+import {Badge, ErrorState, RelativeTime, type ErrorStateProps} from "@swimmesberger/elarion-ui"
 import {classifyError} from "@swimmesberger/elarion-ui-headless"
 import {useLabels} from "@swimmesberger/elarion-ui-headless/react"
 import type {Device, SentCommand} from "./types.js"
@@ -37,17 +36,6 @@ export function DeviceTime({value, exact}: { readonly value: string | null | und
   return value === null || value === undefined ? <>{labels.t("devices.none")}</> : <RelativeTime value={value} exact={exact ?? true}/>
 }
 
-/** Reads the page again: the way to it in a host without client events. */
-export function Refresh({fetching, onClick}: { readonly fetching: boolean; readonly onClick: () => void }) {
-  const labels = useLabels()
-  return (
-    <Button type="button" variant="outline" size="sm" onClick={onClick} disabled={fetching}>
-      <RefreshCw aria-hidden className={cn(fetching && "animate-spin")}/>
-      {labels.t("devices.refresh")}
-    </Button>
-  )
-}
-
 const CODES: Readonly<Record<string, string>> = {
   "device.not_found": "devices.error.notFound",
   "device.state": "devices.error.state",
@@ -69,11 +57,6 @@ export function isMissing(error: unknown): boolean {
 /** Elarion's error state with the module's text for the module's codes. */
 export function DevicesError({error, ...props}: Omit<ErrorStateProps, "message">) {
   return <ErrorState error={error} message={error === undefined || error === null ? undefined : devicesErrorText(error)} {...props}/>
-}
-
-/** A value as indented JSON. */
-export function Json({value, label}: { readonly value: unknown; readonly label?: string }) {
-  return <pre aria-label={label} className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">{JSON.stringify(value, null, 2)}</pre>
 }
 
 /** Whether an optional value is there. */

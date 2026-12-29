@@ -18,6 +18,30 @@ internal static class AuditSealMigrations {
         DependsOn = [AuditMigrations.Stream.Name],
         Scopes = [new MigrationStreamScope(typeof(AuditSealMigrations).Assembly, typeof(AuditSealMigrations).Namespace)]
     };
+
+    /// <summary>What sealing adds to the trail <paramref name="log"/>, with the chain <paramref name="seals"/>.</summary>
+    public static string Tables(string log, string seals) {
+        return $"""
+                ALTER TABLE {log} ADD COLUMN IF NOT EXISTS seal_no bigint;
+                CREATE INDEX IF NOT EXISTS ix_{log}_unsealed
+                    ON {log} (id) WHERE seal_no IS NULL;
+                CREATE INDEX IF NOT EXISTS ix_{log}_seal
+                    ON {log} (seal_no) WHERE seal_no IS NOT NULL;
+                CREATE TABLE IF NOT EXISTS {seals} (
+                    seal_no bigint NOT NULL,
+                    kind character varying(8) NOT NULL,
+                    sealed_at_utc timestamp with time zone NOT NULL,
+                    record_count bigint NOT NULL,
+                    last_occurred_at_utc timestamp with time zone,
+                    records_digest bytea,
+                    purged_through bigint,
+                    key_id character varying(128) NOT NULL,
+                    previous_signature bytea,
+                    signature bytea NOT NULL,
+                    CONSTRAINT pk_{seals} PRIMARY KEY (seal_no)
+                );
+                """;
+    }
 }
 
 /// <summary>
@@ -38,26 +62,6 @@ internal sealed class AuditSealTableMigration : ICodeMigration {
         StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The sealing of the Elarion audit trail",
             "its statements are written for PostgreSQL");
         return context.ExecuteSqlAsync(
-            """
-            ALTER TABLE elarion_audit_log ADD COLUMN IF NOT EXISTS seal_no bigint;
-            CREATE INDEX IF NOT EXISTS ix_elarion_audit_log_unsealed
-                ON elarion_audit_log (id) WHERE seal_no IS NULL;
-            CREATE INDEX IF NOT EXISTS ix_elarion_audit_log_seal
-                ON elarion_audit_log (seal_no) WHERE seal_no IS NOT NULL;
-            CREATE TABLE IF NOT EXISTS elarion_audit_seals (
-                seal_no bigint NOT NULL,
-                kind character varying(8) NOT NULL,
-                sealed_at_utc timestamp with time zone NOT NULL,
-                record_count bigint NOT NULL,
-                last_occurred_at_utc timestamp with time zone,
-                records_digest bytea,
-                purged_through bigint,
-                key_id character varying(128) NOT NULL,
-                previous_signature bytea,
-                signature bytea NOT NULL,
-                CONSTRAINT pk_elarion_audit_seals PRIMARY KEY (seal_no)
-            );
-            """,
-            cancellationToken);
+            AuditSealMigrations.Tables("elarion_audit_log", "elarion_audit_seals"), cancellationToken);
     }
 }

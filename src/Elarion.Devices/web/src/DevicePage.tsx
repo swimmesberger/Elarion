@@ -2,19 +2,19 @@
 // of its configuration, its commands and its history. Each part shows to a caller who may read it.
 import {Suspense, useCallback, useRef, useState} from "react"
 import {useQuery} from "@tanstack/react-query"
-import {Alert, Fact, Facts, PageHeader, QueryState} from "@swimmesberger/elarion-ui"
+import {Alert, Fact, Facts, JsonBlock, PageHeader, QueryState, RefreshButton, RelatedLinks} from "@swimmesberger/elarion-ui"
 import {ShellLink, useCanCall, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {useDevicesClient} from "./generated/module-client.js"
 import type {DeviceConfiguration, DeviceDetails} from "./types.js"
 import {CommandList} from "./CommandList.js"
 import {DeviceActions} from "./DeviceActions.js"
-import {READ_EVERY_MS, useDeviceEvents, useFollowDevice, useReadDevice} from "./follow.js"
+import {READ_EVERY_MS, useFollowDevice, useIsFollowing, useReadDevice} from "./follow.js"
 import {Modules} from "./generated/vocabulary.js"
 import {HistoryList} from "./HistoryList.js"
 import {useKindContributions, useKindName} from "./kinds.js"
 import {hasPaired, PairingDialog, type OpenCode} from "./PairingDialog.js"
 import {Part} from "./Part.js"
-import {devicesErrorText, DeviceTime, has, isMissing, Json, PresenceBadge, Refresh, StateBadge} from "./parts.js"
+import {devicesErrorText, DeviceTime, has, isMissing, PresenceBadge, StateBadge} from "./parts.js"
 
 /** How often a device is read while a code is open, in a host that cannot tell the page that it paired. */
 const PAIRING_READ_MS = 3_000
@@ -24,13 +24,13 @@ export function DevicePage({deviceId}: { readonly deviceId: string }) {
   const labels = useLabels()
   const [pairing, setPairing] = useState(false)
   const [issued, setIssued] = useState<OpenCode | undefined>(undefined)
-  const events = useDeviceEvents()
+  const isFollowing = useIsFollowing()
   const params = {id: deviceId}
   const query = useQuery({
     queryKey: ["devices.get", params],
     queryFn: ({signal}) => client.call("devices.get", params, {signal}),
     // Only while the code can still be used.
-    refetchInterval: ({state}) => pairing && events === undefined && issued !== undefined && isMissing(state.error) === false
+    refetchInterval: ({state}) => pairing && !isFollowing && issued !== undefined && isMissing(state.error) === false
       && !hasPaired(issued, state.data?.device) && Date.parse(issued.code.expiresAt) > Date.now() ? PAIRING_READ_MS : READ_EVERY_MS,
   })
   useFollowDevice(deviceId, pairing && issued !== undefined && !hasPaired(issued, query.data?.device))
@@ -53,7 +53,7 @@ export function DevicePage({deviceId}: { readonly deviceId: string }) {
         description={<span className="font-mono text-xs wrap-anywhere">{deviceId}</span>}
         actions={
           <>
-            <Refresh fetching={query.isFetching} onClick={() => void read()}/>
+            <RefreshButton fetching={query.isFetching} onClick={() => void read()}/>
             {device !== undefined && <DeviceActions device={device} onPair={() => setPairing(true)}/>}
           </>
         }
@@ -62,6 +62,7 @@ export function DevicePage({deviceId}: { readonly deviceId: string }) {
         {(details) => (
           <div className="flex flex-col gap-6">
             <DeviceNotes details={details}/>
+            <RelatedLinks resource="devices" id={deviceId}/>
             <Overview details={details}/>
             {has(details.configuration) && <Configuration configuration={details.configuration}/>}
             <Status details={details}/>
@@ -175,11 +176,11 @@ function Status({details}: { readonly details: DeviceDetails }) {
 }
 
 function StatusMembers({status}: { readonly status: unknown }) {
-  if (typeof status !== "object" || status === null || Array.isArray(status)) return <Json value={status}/>
+  if (typeof status !== "object" || status === null || Array.isArray(status)) return <JsonBlock value={status}/>
   return (
     <Facts>
       {Object.entries(status).map(([member, value]) => (
-        <Fact key={member} label={member}>{typeof value === "object" && value !== null ? <Json value={value}/> : String(value)}</Fact>
+        <Fact key={member} label={member}>{typeof value === "object" && value !== null ? <JsonBlock value={value}/> : String(value)}</Fact>
       ))}
     </Facts>
   )

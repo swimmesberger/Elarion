@@ -82,7 +82,7 @@ export interface Command<P, R> {
   commit(): Promise<CommandOutcome<R>>
   /** Drops the preview without applying it. */
   discardPreview(): void
-  /** Removes a field's server message, once the person changed the field. */
+  /** Removes a field's server messages and those of what is below it, once the person changed the field. */
   clearFieldError(path: string): void
   /** Back to idle. */
   reset(): void
@@ -218,9 +218,9 @@ export function createCommand<P, R>(options: CommandOptions<P, R>): Command<P, R
       if (snapshot.preview !== undefined) set({status: "idle", preview: undefined})
     },
     clearFieldError(path) {
-      if (!Object.prototype.hasOwnProperty.call(snapshot.fieldErrors, path)) return
-      const {[path]: _removed, ...rest} = snapshot.fieldErrors
-      set({fieldErrors: rest})
+      const messages = Object.entries(snapshot.fieldErrors)
+      const rest = messages.filter(([at]) => at !== path && !isBelow(at, path))
+      if (rest.length < messages.length) set({fieldErrors: Object.fromEntries(rest)})
     },
     reset() {
       run++
@@ -233,6 +233,11 @@ export function createCommand<P, R>(options: CommandOptions<P, R>): Command<P, R
 }
 
 const CANCEL = Symbol("cancel")
+
+/** Whether the path `at` names a member or an item of what is at `path`. */
+export function isBelow(at: string, path: string): boolean {
+  return at.startsWith(path) && (at[path.length] === "." || at[path.length] === "[")
+}
 
 function readDecisions(params: unknown): readonly DecisionInput[] | undefined {
   const decisions = (params as { decisions?: readonly DecisionInput[] | null } | null)?.decisions

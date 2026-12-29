@@ -90,12 +90,8 @@ public sealed class PreviewDecorator<TRequest, TResponse, TOutcome>(
     private async ValueTask<TResponse> PreviewOrCommitAsync(
         TRequest request, bool preview, string? expected, CancellationToken ct) {
         // Fail closed: a unit of work whose rollback does nothing would commit what the caller was told is a preview.
-        if (unitOfWork is not { SupportsRollback: true }) {
-            RecordOutcome("unsupported");
-            return TResponse.Failure(AppError.Internal(
-                "This command cannot be previewed: the host has no unit of work that can roll back.",
-                ErrorCodes.PreviewUnsupported));
-        }
+        if (unitOfWork is not { SupportsRollback: true })
+            return Unsupported("the host has no unit of work that can roll back");
 
         // A concurrency failure of this decorator's own unit of work (its begin, or the commit of an unchanged outcome)
         // is answered as the other owners of a command's unit of work answer it (ADR-0138); a failure inside the
@@ -107,6 +103,10 @@ public sealed class PreviewDecorator<TRequest, TResponse, TOutcome>(
         UnitOfWorkFailureAnswer<TResponse> answer;
         try {
             await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
+            // The host can roll back and this scope cannot: a store per tenant, in no tenant.
+            if (!scope.RollsBack)
+                return Unsupported("the caller is in no tenant, where the unit of work has no database to roll back");
+
             ownsTransaction = scope.OwnsTransaction;
             return await RunAsync(unitOfWork, scope, request, preview, expected, afterCommitMark, ct)
                 .ConfigureAwait(false);
@@ -118,6 +118,12 @@ public sealed class PreviewDecorator<TRequest, TResponse, TOutcome>(
         afterCommit?.DiscardTo(afterCommitMark);
         UnitOfWorkFailureAnswers.Report(answer, loggerFactory);
         return answer.Failure;
+    }
+
+    private static TResponse Unsupported(string why) {
+        RecordOutcome("unsupported");
+        return TResponse.Failure(AppError.Internal(
+            $"This command cannot be previewed: {why}.", ErrorCodes.PreviewUnsupported));
     }
 
     private HandlerMetadata Handler =>

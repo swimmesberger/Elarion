@@ -53,7 +53,9 @@ one colour, for text and icons on the page, on a card and on a light tint of its
 there. `Badge` has a variant for each, and `text-success` or `bg-warning/10` are Tailwind utilities for your own parts.
 
 An application already themed for shadcn/ui keeps its stylesheet: the names are the same. Dark mode is the
-`.dark` class on an ancestor, as in shadcn/ui.
+`.dark` class on an ancestor, as in shadcn/ui. Put it on the root element: `theme.css` sets `color-scheme` with it, and the browser
+draws the page's scroll bars, the icon of a date field and the like by that. A stylesheet of your own in place of `theme.css` sets
+`color-scheme: dark` under `.dark` itself.
 
 ## Bind the generated client
 
@@ -126,7 +128,7 @@ there; `createRouterNavigation(router)` reads them from the router
 | `notify` | A notification: `success`, `error`, `info` or `warning`, a title and a description. |
 | `confirm` | A question; resolves `true` when the person confirms. |
 | `labels` | `t(key, params)`, the locale, the time zone, `formatNumber`, `formatDate`, `formatDateTime`, `formatRelativeTime`, `formatMoney`. |
-| `transport` | The RPC URL, headers and `fetch`, for a module's own generated client. |
+| `transport` | The RPC URL, headers and `fetch`, for a module's own generated client. `httpUrl` says where the host's other HTTP endpoints are, when that is not what stands before the `/rpc` of the RPC URL. |
 | `events` | Optional [client events](/docs/capabilities/events/client-events): the application's `createElarionEvents(…)`, as it is or its `$client`. One stream serves the modules' subscriptions and the application's own; a list queries again on the topics it names, and a module page such as the Jobs page follows its changes. Without it, pages read again after their own changes. |
 | `ErrorBoundary` | The boundary a module wraps its page in. |
 
@@ -141,7 +143,9 @@ every application's shell. The application's shell renders them as it likes.
 | `shellNavigationSections` | `label` |
 | `shellSettingsSections` | `label`, `description`, `icon`, `component` |
 | `shellDashboardWidgets` | `label`, `size` (`small`, `medium`, `large`), `component` |
-| `shellSearchProviders` | `label`, `search(text, signal)` returning hits with `id`, `title`, `description`, `to`, `icon` |
+| `shellSearchProviders` | `label`, `search(text, context)` returning hits with `id`, `title`, `description`, `to`, `module`, `params`, `icon` |
+| `shellRecordPages` | `resource`, `to` with `$id` |
+| `shellRelatedLinks` | `label`, `icon`, `to` with placeholders, `needs` |
 | `shellQuickActions` | `label`, `icon`, `to` or `run`, `shortcut` |
 
 ```ts title="Modules/Invoicing/web/src/index.ts"
@@ -156,6 +160,99 @@ contribute(shellNavigation, [{
 `phoneTabs(items, max)` picks a phone's tabs from the visible items by rank. An icon is any component that takes
 `className` and `aria-hidden`. Points that a module declares for its own places keep payloads their owner defines
 (see [Frontend modules](/docs/concepts/frontend-modules)).
+
+### The section of the operator modules
+
+The navigation items of the [operator modules](/docs/concepts/modules#opt-in-modules) name one section, `operationsSection`. Contribute it
+from your shell, where you want it and under the name you want:
+
+```ts
+import { operationsSection, shellNavigationSections } from "@swimmesberger/elarion-ui-headless/react"
+
+contribute(shellNavigationSections, [{ ...operationsSection, order: 100 }]) // the label "Operations"
+```
+
+`navigationTree(items, sections)` gives the items at the top and each section with its items. An item whose section nobody
+contributed is at the top, and a section without a visible item is left out:
+
+```tsx
+const { top, groups } = navigationTree(useContributions(shellNavigation), useContributions(shellNavigationSections))
+```
+
+### Links from record to record
+
+A page often holds the id of a record that belongs to another module: an audit entry has the id of an invoice, a rollout the ids of
+devices. Two extension points lead from one to the other, and no module spells another's path.
+
+**A record page** shows one record of a resource. The module that owns the resource says which page it is, and `RecordLink`
+renders a link where such a page exists that the person may open, and the text otherwise:
+
+```tsx
+contribute(shellRecordPages, [
+  { id: "invoicing.invoice", resource: "invoices", to: "~/$id", when: { permission: Permissions.invoices.get } },
+])
+
+<RecordLink resource={entry.resource} id={entry.resourceId}>{entry.resourceId}</RecordLink>
+```
+
+The resource is the one the operations name, the part of `invoices.get` before the last dot, which is also what an
+[audit entry](/docs/concepts/auditing) holds.
+
+**A related link** leads to what a module has about any record or trace, such as its audit entries. Place `RelatedLinks` on a detail page
+with what the page knows, and it shows each link of which every need is met:
+
+```tsx
+import { RelatedLinks } from "@swimmesberger/elarion-ui"
+
+<RelatedLinks resource="invoices" id={invoice.id} />
+```
+
+It takes `resource` and `id`, `traceId`, and `at`, a time. A module contributes a link with the placeholders `$resource`, `$id`, `$trace`,
+`$from` and `$before` in its address; the last two are an hour before `at` and a day after it:
+
+```ts
+contribute(shellRelatedLinks, [{
+  id: "shipping.of-record", label: "shipping.related", to: "~/?resource=$resource&id=$id", needs: ["resource", "id"],
+  when: { permission: Permissions.shipments.list },
+}])
+```
+
+The values reach the page as text: `createRouterNavigation` keeps an id of digits a string in the address. In the route's
+`validateSearch`, read a value a person typed into the address with `String(value)`, because TanStack Router parses `?id=42` as a number.
+Both components render without links in an application without contributions.
+
+### Search over all modules
+
+`useShellSearch(text)` asks every module's search provider once typing pauses, and answers their hits in groups. A newer text aborts the
+calls of the one before, and a provider that fails has an `error` in its group while the others' hits show:
+
+```tsx
+const { groups, isSearching } = useShellSearch(text)
+
+groups.map((group) => (
+  <section key={group.id} aria-label={labels.t(group.label)}>
+    {group.hits.map((hit) => <ShellLink key={hit.id} {...searchTarget(hit)}>{hit.title}</ShellLink>)}
+  </section>
+))
+```
+
+A provider is a function of the text and a `context` with the `signal`, the shell's `transport` for the module's client, its
+`labels` for the words of a hit, and `can(permission)`. Its hits name the module and a path relative to its routes, as `ShellLink` does:
+
+```ts title="Modules/Invoicing/web/src/search.ts"
+import { isId, unlessMissing } from "@swimmesberger/elarion-ui-headless"
+import type { SearchContext, SearchResult } from "@swimmesberger/elarion-ui-headless/react"
+import { createInvoicingClient } from "./generated/module-client.js"
+
+export async function searchInvoices(text: string, { signal, transport }: SearchContext): Promise<readonly SearchResult[]> {
+  if (!isId(text)) return []
+  const found = await unlessMissing(createInvoicingClient(transport).call("invoices.get", { id: text }, { signal }))
+  return found === undefined ? [] : [{ id: text, title: found.number, to: "~/$id", module: Modules.Invoicing, params: { id: text } }]
+}
+```
+
+A provider answers nothing for a text that cannot be one of its records, without a call: `isId` tells a UUID and `isTraceId` a trace id.
+`unlessMissing` turns the server's "not found" into `undefined`. The operator modules find their records by exact ids and keys.
 
 ## Lists
 
@@ -193,6 +290,11 @@ function InvoicesTable() {
   `"keyset"` sends `after`/`before` and reads the cursors of `Page`; `"none"` takes the whole result as one page,
   with `rows: (result) => result.invoices` when the rows are not in `items`. A page size stays within the
   method's `size` limits.
+- **When it reads again.** On the client events of `requeryOn`, after `refetch()`, and as TanStack Query does by default when the
+  window gets the focus or the network is back. `requeryOnFocus: false` leaves the last two out, for a method whose reads leave a
+  trace, such as `auditTrail.list`.
+- **A filter in the page's address.** `useListFilter(list, "filter", filter)` starts the list again at its first page when the
+  filter the page made of its address changes, by a link or the browser's back button. Give the list the same filter as `initial`.
 - **Sorting.** A column is sortable when its sort key (its id by default) is one of the method's sort keys. A
   header click goes from the key's declared direction to the other and back to the method's default; shift adds
   a level, up to the method's maximum. The header carries `aria-sort`.
@@ -222,6 +324,30 @@ const query = useQuery({ queryKey: ["invoices.get", { id }], queryFn: () => api.
 
 `<PresetChips>` and `<Pager>` render parts of the same handle on their own, and the handle's state (`list.page`,
 `list.selection`, `list.toggleSort`, `list.setFilter`) is there for controls of the page's own.
+
+### Following a client event
+
+`requeryOn` reads a list again after each event. `useFollow` is for a page whose module has a
+[client event](/docs/capabilities/events/client-events) that says what changed: it reads again only for what the page shows.
+
+```tsx
+import { useCanCall, useFollow } from "@swimmesberger/elarion-ui-headless/react"
+
+const queryClient = useQueryClient()
+useFollow("invoices.changed", {
+  schema: rpcEventPayloadSchemas["invoices.changed"],
+  allowed: useCanCall(client, "invoices.get").allowed,
+  concerns: (change) => change.id === id,
+  read: () => queryClient.invalidateQueries({ queryKey: ["invoices.get", { id }] }),
+})
+```
+
+- **It reads once for a burst.** The events of half a second are one read, and a read ends before the next one starts.
+- **It reads at once after a reconnect,** since an event may have been lost.
+- **An event with `readAgain: true`** names nothing and always leads to a read. `jobs.changed` and `workflows.changed` send one when
+  more changed than they tell one by one.
+- **`allowed`** is the permission of the topic. Without it, or in a host without client events, the page subscribes to nothing, so give
+  it a button that reads again.
 
 ## Commands and forms
 
@@ -268,6 +394,31 @@ description and the error; spread them on an `Input`, a `SelectTrigger`, a `Segm
 A screen reader hears the error when it appears, and the description stays beside it. `required` marks the field; the
 page checks it.
 
+### A value described by the server
+
+Some forms are not known when the page is written: a setting of any module, a signal of any workflow. The server then sends a
+[value field](/docs/concepts/settings#describing-settings-for-an-admin-ui) with the kind of the value, its limits, its choices and a
+record's members. `ValueFormField` renders the control for it, and `valueFieldSchema` is the schema the form checks against:
+
+```tsx
+const form = useCommandForm(command, {
+  schema: valueFieldSchema("value", field),           // in place of the request schema's own `value`, which takes any JSON
+  initialValues: { value: setting.value },
+  toParams: (values) => ({ key: setting.key, version: setting.version, value: valueToSend(field, values.value) }),
+})
+
+<CommandForm form={form}>
+  <ValueFormField field={field} name="value" label="New value" labelPrefix="settings.mail:smtp" />
+</CommandForm>
+```
+
+A record gets one control per member, and a structure deeper than that a JSON text. `labelPrefix` is where the application's
+words are looked up: `<prefix>.<member>.label`, `<prefix>.<member>.description` and `<prefix>.choice.<name>`; without one the field
+shows the declared names. `secret` renders a [secret](#secrets). `formatValue` and `valueLimits` write a value and its limits as
+text. The texts have the keys `elarion.value.*`.
+
+`useCommandForm` takes `schema` and `toParams` for any form that holds other values than the request.
+
 ### Pickers
 
 `ComboboxField` picks one record among many. Over a list method it sends the typed text in the params member that
@@ -302,8 +453,8 @@ open in a sheet at the bottom of the screen instead of a popover.
 
 `Sheet` is the panel at an edge of the screen (`side`: `top`, `right`, `bottom`, `left`) that the pickers open in on
 a phone; a module uses it for panels of its own. The parsing is in the headless package for an application's own
-controls: `parseDuration`, `formatDuration`, `parseLocalDate`, `weekStart`, `calendarMonth`, and `useListSearch` for
-the search state.
+controls: `parseDuration`, `formatDuration`, `parseLocalDate`, `weekStart`, `calendarMonth`, `wallTimeToInstant` and
+`instantToWallTime` for a `datetime-local` input in the shell's time zone, and `useListSearch` for the search state.
 
 ### Decisions and previews
 
@@ -361,6 +512,28 @@ buttons, and `requiredText`. A module that asks through `useShell().confirm` can
 `<ConfirmDialog open onOpenChange request onConfirm>` is the same dialog as an element, for a page that keeps the open
 state itself. `onConfirm` is the action, and `confirmDisabled` holds the confirm button back until the controls in
 `request.content` are filled in.
+
+### A change of every record of a filter
+
+An operation that changes many records takes the filter of the list, `after` and `countOnly`, and answers `matched`, `more` and
+`next`, as `jobs.retryMany` does. `useChangeMany` calls it in three steps: it counts, asks with the number through the shell's
+`confirm`, and changes after a yes.
+
+```tsx
+const retryAll = useChangeMany(client, "jobs.retryMany", {
+  question: ({ count, isOne, more }) => ({
+    title: more ? `Retry the first ${count} jobs?` : isOne ? "Retry this job?" : `Retry ${count} jobs?`,
+  }),
+})
+
+<Button disabled={filter === undefined || retryAll.isPending} onClick={() => void retryAll.run({ filter })}>Retry all</Button>
+{retryAll.foundNothing && <p role="status">No job of the filter can be retried.</p>}
+{retryAll.goOn && <Button onClick={() => void retryAll.goOn()}>Go on with the next jobs</Button>}
+<ErrorState compact error={retryAll.error} />
+```
+
+`result` is the answer with its counts. `goOn` is there while more records match, counts again and asks again. Give the component that
+shows them the filter as its `key`, so that a new filter forgets the change of the one before.
 
 ## Errors
 
@@ -425,7 +598,8 @@ of what the person did a `role`: `alert` is heard at once, `status` at the next 
 `RelativeTime` shows how long ago something was, or how long it is until then, in the shell's locale, and stays right
 while the page is open. The exact time stands beside it, because a tooltip cannot be reached with a finger or a keyboard;
 `exact={false}` leaves it out where the page shows it elsewhere. For a text of your own, `useNow()` gives the current time
-to `labels.formatRelativeTime(value, now)`.
+to `labels.formatRelativeTime(value, now)`, and `formatTimeSpan("7.00:00:00", labels, "long")` writes the text of a .NET `TimeSpan`
+as "7 days".
 
 `Facts` lists labelled values, one `Fact` each: the labels in one column, the values in the next, and on a phone each value
 below its label. `Progress` is a named bar; `value={null}` says that something runs and nobody knows how far it is.
@@ -438,6 +612,9 @@ below its label. `Progress` is a named bar; `value={null}` says that something r
   <Fact label="Progress"><Progress value={job.percent} aria-label="Progress of the job" /></Fact>
 </Facts>
 ```
+
+`<JsonBlock value={job.command} aria-label="Command" />` shows a stored JSON value indented, and `shorten(message)` makes one short
+line of a long text.
 
 ## Page headers
 
@@ -457,6 +634,9 @@ wrap on a phone, and a title without a place to break breaks anywhere.
 ```
 
 It does not name the browser's tab: the title there belongs to the application, whose router sets it per route.
+
+`<RefreshButton fetching={list.isFetching} onClick={list.refetch} />` among the actions reads the page again. A page that
+[follows a client event](#following-a-client-event) keeps it for hosts without client events.
 
 ## Copying and choosing
 

@@ -17,6 +17,7 @@ using Elarion.Devices.PostgreSql;
 using Elarion.Hosting;
 using Elarion.Modules;
 using Elarion.Tests.Authorization;
+using Elarion.Tests.Hosting;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Microsoft.Extensions.Configuration;
@@ -175,13 +176,16 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
         page.Items.Should().ContainSingle().Which.Arguments.GetProperty("percent").GetInt32().Should().Be(7);
         (await OkAsync<CancelDeviceCommand, SentDeviceCommand>(host, new CancelDeviceCommand { CommandId = command })).State
             .Should().Be(ClientCommandState.Cancelled);
-        _trail.Records.Should().ContainSingle(static record => record.Outcome == AuditOutcome.Succeeded)
-            .Which.ResourceId.Should().Be(device.Id);
+        // The command is what was changed, and its device the parent: a device's entries hold what was done to its commands.
+        var entry = _trail.Records.Should().ContainSingle(static record => record.Outcome == AuditOutcome.Succeeded).Subject;
+        (entry.ResourceType, entry.ResourceId).Should().Be(("devices.commands", command.ToString()));
+        (entry.ParentResourceType, entry.ParentResourceId).Should().Be(("devices", device.Id));
 
         var sent = await caller.SendAsync(device.Id, new OpenValve());
         await caller.TakeAsync(device.Id);
         (await ErrorAsync<CancelDeviceCommand, SentDeviceCommand>(host, new CancelDeviceCommand { CommandId = sent }))
             .Should().Be(DeviceErrorCodes.CommandSent);
+        _trail.Records.Should().Contain(record => record.Outcome != AuditOutcome.Succeeded && record.ResourceId == sent.ToString());
         (await CallAsync<CancelDeviceCommand, SentDeviceCommand>(host, new CancelDeviceCommand { CommandId = sent }, Viewer))
             .Error.Kind.Should().Be(ErrorKind.Forbidden);
     }
@@ -283,7 +287,8 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
         if (withStore) await start.Should().NotThrowAsync();
         else
             (await start.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
-                .Contain("of module Devices").And.Contain("no IDevices is registered: reference Elarion.Devices, and run the host on PostgreSQL");
+                .Contain("Module Devices needs IDevices, and none is registered: reference Elarion.Devices, and run the host on PostgreSQL")
+                .And.Contain("or take \"Devices\" out of [assembly: OptInModules]");
     }
 
     // Spec 0155, FR-001, FR-005: PostgreSQL is all the module needs, switched off or not.
@@ -350,6 +355,7 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
     private static void Compose(HostApplicationBuilder builder, Action<IElarionBuilder>? use = null) {
         ElarionComposition.Compose(builder, use ?? (static elarion => elarion.UseInMemory()), static elarion => {
             ModuleSwitches.EnsureStartable(elarion.Configuration, [new ModuleSwitch { Name = "Devices", IsSwitchable = true }]);
+            elarion.NameModules("Devices");
             var isEnabled = ModuleSwitches.IsEnabled(elarion.Configuration, "Devices");
             DevicesModuleElarionModuleServices.RecordUses(elarion.Services, !isEnabled);
             if (isEnabled) DevicesModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services);

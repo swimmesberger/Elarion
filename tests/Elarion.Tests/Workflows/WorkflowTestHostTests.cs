@@ -277,10 +277,8 @@ public abstract class WorkflowTestHostScenarios {
 
     [Fact]
     public async Task Spec0083_FR042_UnderAStorePerTenant_AnOperationOnRunsInNoTenant_IsRefused_AndInTheTenantAnswers() {
-        await using var host = await StartAsync(new TenantWorkflowsHost(this, static services => {
-            JobOperationsTests.ComposeModule(services, new RecordingAuditTrail());
-            Elarion.Workflows.JobsModulePartElarionModuleServices.ConfigureDefaultServices(services);
-        }));
+        await using var host = await StartAsync(new TenantWorkflowsHost(this, static services =>
+            WorkflowOperationsTests.ComposeModules(services, new RecordingAuditTrail())));
         var tag = Tag();
         WorkflowScripts.On(tag, static async (input, run) => {
             var step = await run.StepAsync("read", new ReadStep(input.Tag));
@@ -307,6 +305,30 @@ public abstract class WorkflowTestHostScenarios {
         inSystemScope.Error.Code.Should().Be(WorkflowOperationErrors.TenantRequired);
         inAcme.IsSuccess.Should().BeTrue(inAcme.IsSuccess ? null : inAcme.Error.Message);
         inAcme.Value.Items.Should().ContainSingle().Which.Id.Should().Be(start.RunId);
+
+        // Spec 0165, FR-023 and FR-024.
+        var many = await host.RunInScopeAsync((services, ct) => services
+            .GetRequiredService<IHandler<CancelRuns, Result<CancelledRuns>>>()
+            .HandleAsync(new CancelRuns { Filter = new WorkflowRunFilter { Key = "stack:7" }, Undo = false }, ct).AsTask(), cancellationToken: Ct);
+        var retried = await host.RunInScopeAsync((services, ct) => services
+            .GetRequiredService<IHandler<RetryRun, Result<RepairedRun>>>()
+            .HandleAsync(new RetryRun { Id = start.RunId }, ct).AsTask(), cancellationToken: Ct);
+        var previewed = await host.RunInScopeAsync((services, ct) => services
+            .GetRequiredService<IHandler<RetryRun, Result<RepairedRun>>>()
+            .HandleAsync(new RetryRun { Id = start.RunId, Preview = true }, ct).AsTask(), cancellationToken: Ct);
+        var workflows = await host.RunInScopeAsync((services, ct) => WorkflowsAsync(services, ct), cancellationToken: Ct);
+        var inTenant = await host.RunInScopeAsync("acme", (services, ct) => WorkflowsAsync(services, ct), cancellationToken: Ct);
+        many.Error.Code.Should().Be(WorkflowOperationErrors.TenantRequired);
+        retried.Error.Code.Should().Be(WorkflowOperationErrors.TenantRequired);
+        previewed.Error.Code.Should().Be(ErrorCodes.PreviewUnsupported, "there is no database to roll a preview back in");
+        workflows.Value.Workflows.Select(static w => w.Name).Should().Contain(WorkflowTestRegistration.Scripted);
+        workflows.Value.Workflows.Should().OnlyContain(static w => w.Runs == null && w.IsKnown);
+        inTenant.Value.Workflows.Single(static w => w.Name == WorkflowTestRegistration.Scripted).Runs!.Open.Should().Be(0);
+
+        static Task<Result<WorkflowList>> WorkflowsAsync(IServiceProvider services, CancellationToken ct) {
+            return services.GetRequiredService<IHandler<ListWorkflows, Result<WorkflowList>>>()
+                .HandleAsync(new ListWorkflows(), ct).AsTask();
+        }
 
         static Task<Result<WorkflowRunPage>> ListAsync(IServiceProvider services, CancellationToken ct) {
             return services.GetRequiredService<IHandler<ListRuns, Result<WorkflowRunPage>>>()

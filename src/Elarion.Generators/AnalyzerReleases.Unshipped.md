@@ -85,6 +85,8 @@
  ELMOD033   | Elarion.Modules                    | Warning  | Code under no module writes an entity a module owns the writes of
  ELMOD034   | Elarion.Modules                    | Warning  | [WrittenBy] names no writer
  ELMOD035   | Elarion.Modules                    | Warning  | A module completes a relation name at run time
+ ELMOD036   | Elarion.Modules                    | Error    | [OptInModules] names no opt-in module
+ ELMOD037   | Elarion.Modules                    | Error    | A module cannot be opt-in
  ELAPI001   | Elarion.Modules                    | Error    | Module API interface must be partial
  ELAPI002   | Elarion.Modules                    | Error    | Module API interface must be top-level
  ELAPI003   | Elarion.Modules                    | Warning  | Module API interface is not in any module
@@ -189,6 +191,7 @@
  ELSDEF006  | Elarion.Abstractions.Settings      | Error    | Pinnable setting must allow the global scope
  ELSDEF007  | Elarion.Abstractions.Settings      | Error    | Invalid setting default
  ELSDEF008  | Elarion.Abstractions.Settings      | Error    | Invalid fallback configuration key
+ ELSDEF009  | Elarion.Abstractions.Settings      | Error    | Setting default breaks a limit of the setting
  ELRPC014   | Elarion.Operations                 | Warning  | A written resource is read by no query
  ELRPC015   | Elarion.Operations                 | Warning  | [Reads] or [Writes] does not match the request kind
  ELRPC016   | Elarion.Operations                 | Error    | Handler request or response type is in no JSON context

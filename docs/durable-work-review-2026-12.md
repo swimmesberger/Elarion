@@ -182,6 +182,12 @@ and cuts against the direction of fewer packages, so it is not proposed.
 composed" exists as a state today. If it does, small; if not, it is a change to the composition entry and needs an
 ADR. Measure what the Jobs module adds to the native binary before deciding.
 
+**Done (2026-12-28).** The state did not exist, so it became a decision
+([ADR-0317](decisions/0317-a-battery-s-operator-module-is-opt-in.md)): `Jobs`, `Workflows`, `Devices`, `DeviceUpdates`, `Settings`,
+`AuditTrail` and `Mail` serve nothing until the host names them in `[assembly: OptInModules]`. The operations on runs left the Jobs module for one of
+their own. What the module added to a native binary was not measured. The UI package's files are still copied for a host that does not name the
+module, and the export of the schema says so.
+
 ## 7. The claim's ceiling: say it where an application reads it
 
 **Correction.** The first version of this review said the claim was not measured. It is. Plan 0068 measured it with

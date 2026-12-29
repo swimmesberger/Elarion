@@ -190,17 +190,24 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
         var rootNamespace = ModuleProviders.RootNamespace(context);
 
         var staticInput = permissions.Combine(roles).Combine(modules).Combine(manifests).Combine(rootNamespace)
-            .Combine(permissionSets).Combine(trigger)
+            .Combine(permissionSets).Combine(trigger).Combine(HostOptIns.Collect(context))
             .WithTrackingName(TrackingNames.Static);
         context.RegisterSourceOutput(staticInput, static (spc, source) => {
-            var ((((((permissionGuards, roleGuards), moduleList), manifestList), ns), setCarriers), hasTrigger) =
+            var (((((((permissionGuards, roleGuards), moduleList), manifestList), ns), setCarriers), hasTrigger), optIns) =
                 source;
             if (!hasTrigger)
                 return;
 
+            // What a host may grant is what it composes: naming the sets of a module it did not opt into does not compile.
+            manifestList = optIns.Compose(manifestList, OwnModules(moduleList));
+
             EmitStatic(spc, permissionGuards, roleGuards, moduleList, manifestList, ns);
             EmitPermissionSetsStatic(spc, setCarriers, moduleList, manifestList, ns);
         });
+    }
+
+    private static IEnumerable<string> OwnModules(EquatableArray<ModuleScanner.Module> modules) {
+        return modules.Where(static module => !module.IsPart).Select(static module => module.Name);
     }
 
     // --- Runtime catalog (per-module DI) ---

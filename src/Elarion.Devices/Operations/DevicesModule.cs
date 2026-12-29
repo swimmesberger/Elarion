@@ -28,19 +28,20 @@ namespace Elarion.Devices.Operations;
 /// recorded with the device it named.
 /// </para>
 /// <para>
-/// A host switches the module off as one unit by naming it switchable (<c>[assembly: SwitchableModules("Devices")]</c>) and
-/// setting <c>Modules:Devices:Enabled</c> to <see langword="false"/>: the operations and the client event are gone, and
-/// <see cref="IDevices"/> works as before.
+/// A host has the module when it names it (<c>[assembly: OptInModules("Devices")]</c>, ADR-0317). Without that line there are
+/// no operations, no permissions and no client event, and <see cref="IDevices"/>, the devices' link and their commands work.
 /// </para>
 /// </remarks>
 /// <example>
 /// <code>
+/// [assembly: OptInModules("Devices")]
+///
 /// builder.AddElarion(elarion =&gt; elarion.UseAuthorization(grants =&gt; grants
 ///     .Grant("support", ElarionPermissionSets.Devices.Read)
 ///     .Grant("operator", ElarionPermissionSets.Devices.Operate)));
 /// </code>
 /// </example>
-[AppModule("Devices")]
+[AppModule("Devices", OptIn = true)]
 [PermissionSet("read", "Look at devices",
     Description = "List the devices, and read one with its status, its history and its commands. Changes nothing.",
     Permissions = [DevicesModule.List, DevicesModule.Get, DevicesModule.History, DevicesModule.Kinds, DevicesModule.ListCommands])]

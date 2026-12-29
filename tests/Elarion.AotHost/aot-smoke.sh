@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Runs the published Elarion.AotHost binary against a PostgreSQL and calls it as its clients do: people behind a proxy that
 # forwards a JWT, scripts and machines with API tokens, a device with its own, uploads and downloads of blobs, messages of a
-# queue, also for a consumer outside the application, commands for a client, entries of a journal, accounts with a
-# password, a cached query on two nodes, a mail to a relay the script plays, a webhook to a server it plays, and one from a
-# shop, a search field and embeddings. It proves that the packages the host combines work without a JIT compiler and without
-# reflection:
+# queue, also for a consumer outside the application, commands for a client, entries of a journal, accounts with a password, a
+# cached query on two nodes, settings changed while it runs, a mail to a relay the script plays, a webhook to a server it plays,
+# one from a shop, a search field and embeddings, and the audit trail of all of it, read and taken away as a file. It proves that
+# the packages the host combines work without a JIT compiler and without reflection:
 #
 #   dotnet publish tests/Elarion.AotHost -c Release -r linux-x64 -o artifacts/aot-host
 #   ConnectionStrings__Default="Host=localhost;Username=postgres;Password=postgres" \
@@ -187,6 +187,8 @@ call 401 GET /whoami -H "X-Proxy-Token: $(jwt ada aot-host 3600 "$work/other.pem
 call 401 GET /whoami
 call 200 GET /session "${person[@]}"
 equal "the session's identity" ada@example.com "$(json .sections.proxyIdentity.email)"
+# The host references Elarion.Jobs and does not name its module (ADR-0317).
+call 404 POST /rpc/jobs.list "${person[@]}" "${as_json[@]}" --data '{}'
 
 # An API token of that person, over each way a client sends one, and refused ones.
 call 200 POST /tokens "${person[@]}" "${as_json[@]}" --data '{"name":"Laptop"}'
@@ -515,6 +517,41 @@ done
 call 200 POST /members/sign-in "${person[@]}" "${as_json[@]}" --data "$account"
 equal "the right password of a locked account" LockedOut "$(json .outcome)"
 
+# What was done to the device, from the audit trail: the list, one entry, and the file of the day.
+call 200 POST /rpc/auditTrail.list "${person[@]}" "${as_json[@]}" --data '{"filter":{"action":"devices.block","outcome":"Succeeded"}}'
+equal "who blocked the device" "[\"ada\",\"$device_id\"]" "$(jq -c '.items[-1] | [.userId, .resourceId]' "$work/body")"
+entry=$(json '.items[-1].id')
+call 200 POST /rpc/auditTrail.get "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$entry" '{id: $id}')"
+equal "the entry" "[\"$entry\",\"NotSealed\"]" "$(jq -c '[.item.id, .seal.state]' "$work/body")"
+day=$(jq -rn '"from=\(now - 86400 | todate)&before=\(now + 86400 | todate)"')
+call 200 GET "/audit-trail/export?$day&action=devices.block" "${person[@]}"
+equal "the type of the export" 'text/csv; charset=utf-8' "$(header Content-Type)"
+[[ $(header Content-Disposition) == *'audit-trail-'*'.csv'* ]] || fail "the name of the export: $(header Content-Disposition)"
+grep -q "^$entry,.*,devices.block,Devices,ada,,devices,$device_id," "$work/body" || fail "the export: $(cat "$work/body")"
+call 400 GET "/audit-trail/export?action=devices.block" "${person[@]}"
+equal "an export without a time" audit_trail.invalid_range "$(json .code)"
+
+# The settings: described for a form from the metadata of their types, checked, changed for who saw the latest version, and
+# in the audit trail.
+call 200 POST /rpc/settings.list "${person[@]}" "${as_json[@]}" --data '{"search":"NOTES:"}'
+equal "the settings" \
+  '[["notes:copies","Notes","Integer","1","9",2,"Default"],["notes:paper","Notes","Record",null,null,null,"Default"]]' \
+  "$(jq -c '[.settings[] | [.key, .module, .field.kind, .field.minimum, .field.maximum, .value, .source]]' "$work/body")"
+equal "the members of the record" \
+  '[["tray",true,20,"As the printer names it."],["gramsPerSquareMetre",false,null,null]]' \
+  "$(jq -c '[.settings[1].field.members[] | [.name, .isRequired, .maxLength, .description]]' "$work/body")"
+call 200 POST /rpc/settings.set "${person[@]}" "${as_json[@]}" --data '{"key":"notes:copies","value":3,"version":0}'
+equal "the setting" '[3,"Store",1]' "$(jq -c '[.value, .source, .version]' "$work/body")"
+call 409 POST /rpc/settings.set "${person[@]}" "${as_json[@]}" --data '{"key":"notes:copies","value":4,"version":0}'
+call 400 POST /rpc/settings.set "${person[@]}" "${as_json[@]}" --data '{"key":"notes:copies","value":10,"version":1}'
+equal "a value over the limit" '["settings.invalid_value",["value"]]' "$(jq -c '[.code, (.errors | keys)]' "$work/body")"
+call 400 POST /rpc/settings.set "${person[@]}" "${as_json[@]}" \
+  --data '{"key":"notes:paper","value":{"tray":"A tray with a very long name"},"version":0}'
+equal "a member over its limit" '["value.tray"]' "$(jq -c '.errors | keys' "$work/body")"
+call 200 POST /rpc/settings.reset "${person[@]}" "${as_json[@]}" --data '{"key":"notes:copies","version":1}'
+equal "the setting after the reset" '[2,"Default",0]' "$(jq -c '[.value, .source, .version]' "$work/body")"
+call 200 POST /rpc/auditTrail.list "${person[@]}" "${as_json[@]}" --data '{"filter":{"action":"settings.set","outcome":"Succeeded"}}'
+equal "who changed the setting" '["ada","notes:copies"]' "$(jq -c '.items[-1] | [.userId, .resourceId]' "$work/body")"
 # A mail: stored protected with the command, sent once whatever was asked twice, and its receipt read until it is final.
 invitation='{"to":"grace@example.com","link":"https://aot.test/join?code=4711"}'
 call 200 POST /invitations "${person[@]}" "${as_json[@]}" --data "$invitation"

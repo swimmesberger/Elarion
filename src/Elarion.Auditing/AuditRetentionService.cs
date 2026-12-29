@@ -1,6 +1,5 @@
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Sql;
-using Elarion.StoreLoop;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -17,8 +16,8 @@ namespace Elarion.Auditing.PostgreSql;
 /// </summary>
 /// <remarks>
 /// Under a store per tenant the audit trail lives in each tenant store (ADR-0160), and the purge runs in every tenant
-/// store the node serves through the loop across stores (<see cref="IStoreLoop"/>, ADR-0164); on a host with one
-/// database it runs once.
+/// store the node serves through the loop across stores (<see cref="IStoreLoop"/>, ADR-0164), and in the application's
+/// own store, where the calls in no tenant are recorded (spec 0164); on a host with one database it runs once.
 /// </remarks>
 internal sealed class AuditRetentionService(
     IServiceScopeFactory scopeFactory,
@@ -26,7 +25,8 @@ internal sealed class AuditRetentionService(
     TimeProvider timeProvider,
     ILogger<AuditRetentionService> logger,
     IStoreLoop? stores = null,
-    AuditSealer? sealer = null) : BackgroundService {
+    AuditSealer? sealer = null,
+    AuditOwnStoreTables? ownTables = null) : BackgroundService {
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         if (options.RetainFor is not { } retainFor) return;
@@ -35,7 +35,7 @@ internal sealed class AuditRetentionService(
 
         while (!stoppingToken.IsCancellationRequested) {
             try {
-                await EveryStore.RunAsync(stores, scopeFactory,
+                await AuditStores.RunInEachAsync(stores, ownTables, scopeFactory,
                     async (scopes, ct) => await PurgeAsync(scopes, retainFor, ct).ConfigureAwait(false),
                     logger, "Audit-log retention purge", stoppingToken).ConfigureAwait(false);
             }
@@ -61,9 +61,9 @@ internal sealed class AuditRetentionService(
         if (sealer is not null) return await sealer.PurgeAsync(scopes, cutoff, ct).ConfigureAwait(false);
 
         await using var scope = scopes.CreateAsyncScope();
-        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var (session, tables) = scope.ServiceProvider.GetRequiredService<AuditStores>().Current();
         var purged = await session
-            .ExecuteAsync($"DELETE FROM {AuditLogRow.Table} WHERE occurred_at_utc < {cutoff}", ct)
+            .ExecuteAsync($"DELETE FROM {tables.Log} WHERE occurred_at_utc < {cutoff}", ct)
             .ConfigureAwait(false);
         if (purged > 0) logger.LogInformation("Audit-log retention purge deleted {Count} expired record(s).", purged);
         return purged;

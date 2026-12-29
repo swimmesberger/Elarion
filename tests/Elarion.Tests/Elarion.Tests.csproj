@@ -118,6 +118,10 @@
     <ProjectReference Include="../Elarion.AotHost/Elarion.AotHost.csproj"
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all"/>
+    <!-- The host the schemas of the operator pages are compared with, loaded by the export tool. -->
+    <ProjectReference Include="../Elarion.OperatorHost/Elarion.OperatorHost.csproj"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
     <ProjectReference Include="../../src/Elarion.Settings/Elarion.Settings.csproj"/>
     <ProjectReference Include="../../src/Elarion.Settings.DataProtection/Elarion.Settings.DataProtection.csproj"/>
     <ProjectReference Include="../../src/Elarion.DataProtection/Elarion.DataProtection.csproj"/>

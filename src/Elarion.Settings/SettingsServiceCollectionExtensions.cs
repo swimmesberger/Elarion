@@ -36,6 +36,7 @@ public static class SettingsServiceCollectionExtensions {
         if (options is null) {
             options = new SettingsOptions();
             services.AddSingleton(options);
+            services.ConfigureElarionJson(static json => json.TypeInfoResolvers.Add(SettingsJsonContext.Default));
         }
 
         configure?.Invoke(options);
@@ -52,6 +53,10 @@ public static class SettingsServiceCollectionExtensions {
 
         // The pin check needs only the catalog and IConfiguration, so it is singleton-safe.
         services.TryAddSingleton<ISettingPins, SettingPins>();
+
+        // What a form asks for, made once per declaration.
+        services.TryAddSingleton<SettingFields>();
+        services.TryAddScoped<SettingLimits>();
 
         // Scoped: the store may be scoped (EF Core), and the manager resolves the current request's ICurrentUser.
         services.TryAddScoped<ISettingResolver, SettingResolver>();

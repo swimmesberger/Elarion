@@ -13,7 +13,7 @@ namespace Elarion.Tests.Generators;
 /// injected types, the order and start check the host bootstrapper emits from them, and the switchable modules the
 /// host names. Each referenced assembly is compiled to an image with the generators its own build runs.
 /// </summary>
-public sealed class ModuleModelGeneratorTests {
+public sealed partial class ModuleModelGeneratorTests {
     private const string PricingContract =
         """
         [assembly: Elarion.Abstractions.Modules.ModuleContracts("Pricing")]

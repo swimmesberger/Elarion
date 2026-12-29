@@ -20,15 +20,27 @@ internal sealed class DeviceLinkCalls(IElarionJsonSerialization json, Func<strin
     private const int MethodNotFound = -32601;
 
     private readonly ConnectionPendingRequests<long, JsonElement> _out = new();
-    // Whoever waits for it goes in the order in which it came.
-    private readonly SemaphoreSlim _turn = new(1, 1);
+    // Whoever waits for it goes in the order in which it came. The answer to the first hello has it first.
+    private readonly SemaphoreSlim _turn = new(0, 1);
     private long _lastId;
     private int _count;
     private volatile bool _open;
+    private bool _begun;
 
-    /// <summary>The device's hello was answered: it takes calls from now on.</summary>
+    /// <summary>
+    /// The device's hello is about to be answered: calls are taken from now on, and wait for <see cref="Begin"/>. Whoever hears of the
+    /// answer may ask at once.
+    /// </summary>
     public void Open() {
         _open = true;
+    }
+
+    /// <summary>The hello was answered, or could not be: the calls that wait go on. A device may say hello again.</summary>
+    public void Begin() {
+        if (_begun) return;
+
+        _begun = true;
+        _turn.Release();
     }
 
     /// <summary>The link ended.</summary>

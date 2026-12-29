@@ -13,7 +13,7 @@ namespace Elarion.Jobs;
 /// (ADR-0275, point 12), and tells who wants to know: the package that enqueued it for a parent, the client events and the
 /// metrics.
 /// </summary>
-internal sealed class JobEndings(JobCatalog catalog, JobEnds ends, JobChangeFeed changes, IElarionJsonSerialization json, TimeProvider time) {
+internal sealed class JobEndings(JobCatalog catalog, JobParents parents, JobChangeFeed changes, IElarionJsonSerialization json, TimeProvider time) {
     /// <summary>The message of a job ended.</summary>
     /// <param name="services">The services of the scope whose transaction ends the message, in the job's tenant.</param>
     /// <param name="end">The end.</param>
@@ -41,13 +41,14 @@ internal sealed class JobEndings(JobCatalog catalog, JobEnds ends, JobChangeFeed
                  postponed_reason = {postponed?.Reason}{Reported(call)}
              WHERE id = {end.Id} AND (state = {JobStates.Open} OR holds_key)
              """);
-        if (ends.Any || changes.IsActive) {
+        if (parents.Any || changes.IsActive) {
             var row = await store.Session.QueryFirstOrDefaultAsync<JobChangeRow>($"{update} RETURNING {JobChangeRow.Columns}", ct)
                 .ConfigureAwait(false);
             if (row is null) return;
 
-            if (ends.Tells(row.ParentId))
-                await ends.TellAsync(services, new JobEnd(row.Id, row.Name, row.ParentId!.Value, JobStates.Parse(state), error,
+            var parent = JobRow.JobParentOf(row.ParentResource, row.ParentId);
+            if (parents.Of(parent) is { } observer)
+                await observer.EndedAsync(services, new JobEnd(row.Id, row.Name, parent!.Id, JobStates.Parse(state), error,
                     state == JobStates.Succeeded ? AnswerOf(job, call) : null), ct).ConfigureAwait(false);
             store.Changed(JobChange.Of(row, JobStates.Parse(state), store.Key));
         }

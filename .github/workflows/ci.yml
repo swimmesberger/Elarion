@@ -57,14 +57,16 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Build the UI packages Elarion.Jobs, Elarion.Devices and Elarion.Devices.Updates carry
-        # Each carries its module's UI package in its NuGet package (ADR-0215), and its build takes the UI package's
+      - name: Build the UI packages of the operator modules
+        # A package with a page carries it in its NuGet package (ADR-0215), and its build takes the UI package's
         # dist/, so the npm side is built first: the Elarion npm packages they link, then the UI packages themselves.
         run: |
           npm ci
           npm run build --workspace src/elarion-client-generator --workspace src/elarion-contributions \
             --workspace src/elarion-ui-headless --workspace src/elarion-ui --workspace src/Elarion.Jobs/web \
-            --workspace src/Elarion.Devices/web --workspace src/Elarion.Devices.Updates/web
+            --workspace src/Elarion.Devices/web --workspace src/Elarion.Devices.Updates/web \
+            --workspace src/Elarion.Auditing/web --workspace src/Elarion.Settings/web \
+            --workspace src/Elarion.Workflows/web
 
       - name: Restore
         run: dotnet restore Elarion.slnx

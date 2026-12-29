@@ -17,7 +17,10 @@ public sealed class SettingsPackageDefaults : IElarionPackageDefaults {
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
         // Without a database the store would be memory by accident; UseInMemory() says it is meant.
-        if (elarion.Uses(ElarionCapability.Settings) && elarion.Database is not null)
-            elarion.Services.AddElarionSettings();
+        if (!elarion.Uses(ElarionCapability.Settings) || elarion.Database is null) return;
+
+        elarion.Services.AddElarionSettings();
+        // The module Settings names what it changed in the audit entry of the call, on a host without a trail too.
+        elarion.Services.AddElarionAuditing();
     }
 }

@@ -419,7 +419,8 @@ const rpc = createRpcApi({
 
 The client of a [module's UI package](/docs/concepts/frontend-modules/packaged-ui-modules#its-own-client) runs over the
 transport of the shell that composes the module. Generate it from the module's schema with `--framework elarion-ui`, and
-`module-client.ts` holds the hook that binds it for `@swimmesberger/elarion-ui-headless`:
+`module-client.ts` holds the hook that binds it for `@swimmesberger/elarion-ui-headless`, and `createInvoicingClient(transport)`
+for code that is no component:
 
 ```bash
 npx elarion-client-generator --schema rpc-schema.json --out src/generated --framework elarion-ui

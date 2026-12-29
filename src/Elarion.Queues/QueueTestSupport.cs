@@ -59,20 +59,20 @@ internal sealed class QueueTestSupport(IServiceProvider services, QueueCatalog c
         try {
             while (true) {
                 ct.ThrowIfCancellationRequested();
-                if (await NextAsync(store, options.CurrentValue, roles.Held(), ct).ConfigureAwait(false) is not { } messages) {
+                if (await NextAsync(store, options.CurrentValue, roles.Held(), ct).ConfigureAwait(false) is not var (messages, lease)) {
                     // By the test's clock, as the worker's rounds would.
                     if (await store.EndOverAsync().ConfigureAwait(false) > 0 || await store.FreeBlockedAsync().ConfigureAwait(false) > 0) continue;
                     return reports;
                 }
 
                 if (reports.Count >= maxCalls) {
-                    await store.GiveBackAsync(store.Lease, messages, TimeSpan.Zero, null).ConfigureAwait(false);
+                    await store.GiveBackAsync(lease, messages, TimeSpan.Zero, null).ConfigureAwait(false);
                     throw new InvalidOperationException(
                         $"After {maxCalls} calls the message '{messages[0].Name}' of the queue '{messages[0].Queue}' is still due. Does its handler send the same message again?");
                 }
 
                 var before = reports.Count;
-                await runner.RunAsync(store, store.Lease, catalog.Find(messages[0].Name)!, messages).ConfigureAwait(false);
+                await runner.RunAsync(store, lease, catalog.Find(messages[0].Name)!, messages).ConfigureAwait(false);
                 if (ended is not null)
                     foreach (var call in reports[before..])
                         await ended(call).ConfigureAwait(false);
@@ -83,8 +83,8 @@ internal sealed class QueueTestSupport(IServiceProvider services, QueueCatalog c
         }
     }
 
-    private async Task<IReadOnlyList<MessageRow>?> NextAsync(QueueStoreWorker store, QueuesOptions options, IReadOnlyCollection<string> roles,
-        CancellationToken ct) {
+    private async Task<(IReadOnlyList<MessageRow> Messages, WorkerLease Lease)?> NextAsync(QueueStoreWorker store, QueuesOptions options,
+        IReadOnlyCollection<string> roles, CancellationToken ct) {
         if (catalog.Queues.Count == 0) return null;
 
         var due = await store.DueAsync([.. catalog.Queues.Select(static queue => queue.Name)], roles, ct).ConfigureAwait(false);
@@ -94,8 +94,8 @@ internal sealed class QueueTestSupport(IServiceProvider services, QueueCatalog c
                 var queue = catalog.Queue(name)!;
                 foreach (var losses in new[] { Losses.None, Losses.One, Losses.More }) {
                     var batch = losses == Losses.None ? queue.BatchSize : 1;
-                    var (messages, _) = await store.ClaimAsync(queue, losses, 1, batch, roles, ct).ConfigureAwait(false);
-                    if (messages.Count > 0) return messages;
+                    var (messages, _, lease) = await store.ClaimAsync(queue, losses, 1, batch, roles, ct).ConfigureAwait(false);
+                    if (messages.Count > 0) return (messages, lease);
                 }
 
                 names.Remove(name); // At a limit across nodes, or with another message of the key that runs.

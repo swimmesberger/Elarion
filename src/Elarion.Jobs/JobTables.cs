@@ -35,7 +35,7 @@ internal sealed class JobTables {
         return new SqlStatement(
             $"""
              INSERT INTO {Jobs} (id, name, job_key, queue, role, command, state, enqueued_on_utc, enqueued_by, tenant_id, parent_id,
-                 planned_for, schedule_name)
+                 parent_resource, trace_id, planned_for, schedule_name)
              VALUES {values}
              """);
     }
@@ -44,7 +44,8 @@ internal sealed class JobTables {
         return new SqlStatement(
             $"""
              ({row.Id}, {row.Name}, {row.JobKey}, {row.Queue}, {row.Role}, {row.Command}, {row.State}, {row.EnqueuedOnUtc},
-                 {row.EnqueuedBy}, {row.TenantId}, {row.ParentId}, {row.PlannedFor}, {row.ScheduleName})
+                 {row.EnqueuedBy}, {row.TenantId}, {row.ParentId}, {row.ParentResource}, {row.TraceId}, {row.PlannedFor},
+                 {row.ScheduleName})
              """);
     }
 }

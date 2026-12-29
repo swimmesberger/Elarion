@@ -97,7 +97,7 @@ The packages of a module mirror Elarion's own package shape, so one mental model
 |---|---|---|---|
 | `Acme.TimeTracking.Contract` | every type that crosses the module's boundary: module contracts, integration events, the IDs and value types they carry, the module's extension points and required ports | `Elarion.Abstractions` | `Elarion.Abstractions`, the shared kernel, upstream contracts |
 | `Acme.TimeTracking` | the module: `[AppModule]`, handlers, domain model, persistence, jobs, consumers | `Elarion` (core) | its contract, Elarion core and one persistence tier, upstream contracts |
-| `Acme.TimeTracking.<Technology>` | a provider for a technology the module needs (an export format, an outside API), only when the host should be able to choose it or leave it out | the provider packages (`Elarion.Idempotency.PostgreSql`) | the module |
+| `Acme.TimeTracking.<Technology>` | a provider for a technology the module needs (an export format, an outside API), only when the host should be able to choose it or leave it out | the provider packages (`Elarion.Sql.PostgreSql`) | the module |
 | `Acme.TimeTracking.Testing` | fakes of its module contracts, for the tests of downstream modules and applications | | its contract |
 | `@acme/time-tracking` | the UI module: manifest, routes, components, labels, the client of its own operations | `@swimmesberger/elarion-contributions` | peers only (section 8.1) |
 

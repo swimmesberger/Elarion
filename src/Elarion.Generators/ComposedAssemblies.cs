@@ -21,8 +21,11 @@ internal sealed record ComposedAssemblies(ComposedAssemblies.Assembly Applicatio
         Contracts
     }
 
-    /// <summary>An assembly in one role for one module; an assembly that declares two modules is listed twice.</summary>
-    internal sealed record ModuleAssembly(Assembly Assembly, string Module, Role Role);
+    /// <summary>
+    /// An assembly in one role for one module; an assembly that declares two modules is listed twice.
+    /// <paramref name="IsOptIn"/>: it declares the module as opt-in (ADR-0317).
+    /// </summary>
+    internal sealed record ModuleAssembly(Assembly Assembly, string Module, Role Role, bool IsOptIn = false);
 
     private const string InformationalVersionAttribute = "System.Reflection.AssemblyInformationalVersionAttribute";
 
@@ -41,6 +44,21 @@ internal sealed record ComposedAssemblies(ComposedAssemblies.Assembly Applicatio
                 yield return entry.Assembly;
     }
 
+    /// <summary>These assemblies without the declarations of the opt-in modules the host does not name.</summary>
+    public ComposedAssemblies Compose(HostOptIns optIns) {
+        return this with {
+            References = References.Where(entry => optIns.Composes(entry.Module, entry.IsOptIn)).ToEquatableArray()
+        };
+    }
+
+    /// <summary>The opt-in modules the host references and does not name, with the assembly that declares each, by name.</summary>
+    public IReadOnlyList<ModuleAssembly> Available(HostOptIns optIns) {
+        return References.Where(entry => !optIns.Composes(entry.Module, entry.IsOptIn))
+            .OrderBy(static entry => entry.Module, StringComparer.Ordinal)
+            .ThenBy(static entry => entry.Assembly.Name, StringComparer.Ordinal)
+            .ToList();
+    }
+
     private static ComposedAssemblies Read(Compilation compilation, CancellationToken ct) {
         var references = new List<ModuleAssembly>();
         foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols) {
@@ -53,7 +71,8 @@ internal sealed record ComposedAssemblies(ComposedAssemblies.Assembly Applicatio
 
             var role = named is null ? Role.Declares : Role.Part;
             foreach (var module in ModuleMembership.ImplementationModulesOf(assembly))
-                references.Add(new ModuleAssembly(Describe(assembly), module, role));
+                references.Add(new ModuleAssembly(
+                    Describe(assembly), module, role, ModuleMembership.IsOptIn(assembly, module)));
         }
 
         references.Sort(static (a, b) => {

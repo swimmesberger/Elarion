@@ -8,7 +8,9 @@ optional with sensible defaults.
 
 ## Modules
 
-A module the host names in `[assembly: SwitchableModules]` is enabled by default. Disable one by name:
+Which modules of its packages a host has is decided at build time, with
+[`[assembly: OptInModules]`](/docs/concepts/modules#opt-in-modules), not here. A module the host names in
+`[assembly: SwitchableModules]` is enabled by default. Disable one by name:
 
 ```json
 {

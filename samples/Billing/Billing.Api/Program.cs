@@ -31,7 +31,8 @@ builder.Services.AddElarionPostgreSqlSearch();
 // the webhooks that tell the servers of other companies of a payment, with the key ring their secrets are encrypted with,
 // the job store with its worker for the morning's overdue run, the receipt scans and the exports, the workflow store of
 // the invoices' dunning runs, the durable objects of the clients' dunning, the audit trail of the [Auditable] handlers
-// (CreateClient, CreateInvoice), the client events the Jobs page follows, the resilience runtime and the generated policies,
+// (CreateClient, CreateInvoice), the settings the modules declare (DunningSettings), whose values live in the database, so
+// every node reads the same, the client events the Jobs page follows, the resilience runtime and the generated policies,
 // the validator, and every module's and assembly's services. The cache of the [Cacheable] queries comes with the framework.
 // A deployment of several nodes sets Elarion:SeveralNodes, and nothing here changes: a job's change on the node that runs
 // it then reaches the Jobs page open on any node, and a command evicts the cached queries on every node.
@@ -58,8 +59,12 @@ builder.AddElarion(elarion => elarion
         .GrantAll("admin")
         .Grant("employee", ElarionPermissionSets.TimeTracking.BookTime)
         .Grant("lead", ElarionPermissionSets.TimeTracking.BookTime, ElarionPermissionSets.TimeTracking.PlanTasks)
-        .Grant("support", ElarionPermissionSets.Jobs.Read, ElarionPermissionSets.Mail.Read, ElarionPermissionSets.Webhooks.Read)
-        .Grant("operator", ElarionPermissionSets.Jobs.Operate, ElarionPermissionSets.Mail.Operate)));
+        .Grant("support", ElarionPermissionSets.Jobs.Read, ElarionPermissionSets.Workflows.Read, ElarionPermissionSets.Mail.Read,
+            ElarionPermissionSets.Webhooks.Read)
+        .Grant("operator", ElarionPermissionSets.Jobs.Operate, ElarionPermissionSets.Workflows.Operate, ElarionPermissionSets.Mail.Operate,
+            ElarionPermissionSets.Settings.Operate)
+        // Who may read what everybody did is no matter of operating: a role of its own.
+        .Grant("auditor", ElarionPermissionSets.AuditTrail.Operate)));
 
 // Infrastructure capabilities behind the Invoicing module's ports: the collections agency and the OCR engine.
 // (The account-standing credit policy is a Core [ModuleContract] with a Core-internal [Service] impl, so it self-registers.)
@@ -80,7 +85,9 @@ builder.Services.AddAuthorization();
 // query is sent with the QUERY method, which the browser preflights.
 const string DevCorsPolicy = "dev-frontend";
 builder.Services.AddCors(o => o.AddPolicy(DevCorsPolicy, p =>
-    p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
+    p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()
+        // The name of a file the browser fetches, such as the export of the audit trail.
+        .WithExposedHeaders("Content-Disposition")));
 
 // Telemetry: every Elarion source and meter ("Elarion.*") plus the database signals (Npgsql command spans,
 // Npgsql meters) and structured logs, so the Aspire dashboard shows the whole story over OTLP:
