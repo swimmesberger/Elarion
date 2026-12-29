@@ -133,10 +133,8 @@ public async Task RegisteringADevice_DeliversTheEvent() {
 `ResetAsync` empties every table of the database except the plan's history tables, restarts their identities, and
 runs every repeatable step of the plan again, so the [required data](/docs/capabilities/migrations#required-data)
 is back. On PostgreSQL it is one `TRUNCATE … RESTART IDENTITY` over all of them; on SQLite a `DELETE` per table with
-the foreign keys deferred. When the host writes to these tables at the same moment, at its start for example, the reset
-waits for it, and begins again if the two block each other. `RunInScopeAsync(work, user)` runs code in a scope whose
-writes commit, to arrange data for such a test or read what it wrote, and `SeedAsync` loads the
-[seed data](/docs/capabilities/migrations#seed-data).
+the foreign keys deferred. `RunInScopeAsync(work, user)` runs code in a scope whose writes commit, to arrange data for
+such a test or read what it wrote, and `SeedAsync` loads the [seed data](/docs/capabilities/migrations#seed-data).
 
 The fixture remembers that a test committed, and the next test scope starts from a reset, so the two kinds of test
 mix in one class in any order.

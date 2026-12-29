@@ -231,14 +231,14 @@ public abstract class ElarionTestFixtureScenarios {
         host.Statements.Repeated(atLeast: 7).Should().BeEmpty();
     }
 
-    private protected async Task<Host> StartAsync(string? pool = null, string kept = "notes") {
+    private async Task<Host> StartAsync(string? pool = null, string kept = "notes") {
         var host = new Host(this, pool ?? "pool-" + Guid.CreateVersion7().ToString("N"), redirect: true, kept);
         await host.InitializeAsync();
         Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
         return host;
     }
 
-    private protected async Task<long> CountAsync(Host host, string sql) {
+    private async Task<long> CountAsync(Host host, string sql) {
         await using var connection = CreateConnection(host.Database.ConnectionString);
         await connection.OpenAsync(TestToken);
         await using var command = connection.CreateCommand();
@@ -247,7 +247,7 @@ public abstract class ElarionTestFixtureScenarios {
     }
 
     /// <summary>A host built by hand: the provider, the plan, a required data and a seed, redirected to the test database.</summary>
-    private protected sealed class Host(ElarionTestFixtureScenarios scenarios, string pool, bool redirect, string kept = "notes")
+    private sealed class Host(ElarionTestFixtureScenarios scenarios, string pool, bool redirect, string kept = "notes")
         : ElarionTestFixture(scenarios.Server) {
         private ServiceProvider? _provider;
 
