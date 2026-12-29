@@ -506,6 +506,8 @@ public sealed class ModuleServiceRegistrationGeneratorTests {
             "[assembly: global::System.Reflection.AssemblyMetadata(\"Elarion.Manifest.AssemblyServices.v1\", \"global::Sample.Composition.ElarionAssemblyServices\")]");
         assembly.Should().Contain("namespace Sample.Composition;");
         assembly.Should().Contain("AddResiliencePolicies(services);", "the resilience generator fills the hook");
+        assembly.Should().Contain("AddCacheTags(services);", "the handler generator fills the hook");
+        assembly.Should().Contain("new global::Elarion.Abstractions.Caching.HandlerCacheTags()", "an assembly that caches nothing says so");
     }
 
     [Fact]

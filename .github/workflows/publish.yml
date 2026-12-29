@@ -10,6 +10,19 @@ on:
         type: string
   push:
     branches: [main]
+    # As in ci.yml, whose .NET job leaves the tests of a push to this workflow.
+    paths:
+      - '**'
+      - '!*.md'
+      - '!docs/**'
+      - 'docs/reference/packages.mdx'
+      - '!specs/**'
+      - '!website/**'
+      - '!.github/instructions/**'
+      - '!.github/copilot-instructions.md'
+      - '!.claude/**'
+      - '!.agents/**'
+      - '.agents/skills/elarion/**'
   release:
     types: [published]
 
@@ -106,7 +119,10 @@ jobs:
         run: dotnet build Elarion.slnx --configuration Release --no-restore /p:Version=${{ steps.version.outputs.version }}
 
       - name: Test
-        run: dotnet test --project tests/Elarion.Tests/Elarion.Tests.csproj --configuration Release --no-build --framework net11.0 --report-xunit-trx --report-xunit-trx-filename elarion-results.trx
+        # The only run of the tests for a push to main; nothing below publishes when it fails. In memory as in ci.yml.
+        env:
+          TMPDIR: /dev/shm
+        run: dotnet test --project tests/Elarion.Tests/Elarion.Tests.csproj --configuration Release --no-build --framework net11.0 --output Detailed
 
       - name: Pack
         run: dotnet pack Elarion.slnx --configuration Release --no-build --output artifacts/nuget /p:PackageVersion=${{ steps.version.outputs.version }}

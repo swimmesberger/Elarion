@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Substitution;
@@ -22,6 +23,10 @@ namespace Elarion.Jobs;
 /// The node keeps a copy of a store's schedule rows and reads them again only when a time is due by the copy, so a poll in which
 /// none is sends no statement. A pause or a run that another node made is seen at the next time that comes due. A time that
 /// waits for a run under another key is read again at every poll, so the node sees that run end.
+/// </para>
+/// <para>
+/// Where several nodes run, the rows are read before a time that is due is handled, so that nine of ten see without a transaction
+/// that it is. The only node goes straight to <see cref="ScheduleStep"/> (ADR-0322), which reads the row as it is in any case.
 /// </para>
 /// <para>
 /// Every node does this. <see cref="ScheduleStep"/> locks the schedule's row, so one of them handles a time and the others see
@@ -51,6 +56,7 @@ internal sealed class JobUpkeep : BackgroundService {
     private readonly TimeProvider _time;
     private readonly ILogger<JobUpkeep> _logger;
     private readonly IConcurrencyFailureClassifier[] _classifiers;
+    private readonly INodeHints _hints;
     private readonly IStoreLoop? _storeLoop;
     private readonly JobStoreKind _kind;
     private readonly JobStoreKind? _own;
@@ -59,7 +65,7 @@ internal sealed class JobUpkeep : BackgroundService {
 
     public JobUpkeep(IServiceScopeFactory scopes, JobCatalog catalog, JobRetryPolicies policies, IOptionsMonitor<JobsOptions> options,
         IOptionsMonitor<QueuesOptions> queues, TimeProvider time, ILogger<JobUpkeep> logger,
-        IEnumerable<IConcurrencyFailureClassifier> classifiers, IStoreLoop? stores = null, IVariableSource? variables = null,
+        IEnumerable<IConcurrencyFailureClassifier> classifiers, INodeHints hints, IStoreLoop? stores = null, IVariableSource? variables = null,
         JobsOwnStoreTables? ownTables = null) {
         _scopes = scopes;
         _catalog = catalog;
@@ -69,6 +75,7 @@ internal sealed class JobUpkeep : BackgroundService {
         _time = time;
         _logger = logger;
         _classifiers = [.. classifiers];
+        _hints = hints;
         _storeLoop = stores;
         _schedules = new JobScheduleSet(catalog, variables ?? EmptyVariables.Instance, logger);
         _kind = new JobStoreKind(catalog.All, stores is null ? null : false);
@@ -161,18 +168,24 @@ internal sealed class JobUpkeep : BackgroundService {
         var known = _stores.GetOrAdd(store.Key, static _ => new StoreSchedules());
         var fresh = known.Rows is null;
         known.Rows ??= await ReadAsync(store, ct).ConfigureAwait(false);
-        if (!Decisions(known).Any(static decision => decision.Writes || decision.Action == ScheduleAction.Wait)) return [];
+        var due = Decisions(known).Where(static decision => decision.Writes || decision.Action == ScheduleAction.Wait).ToList();
+        if (due.Count == 0) return [];
 
-        // Due by the copy: the rows as they are now decide.
-        if (!fresh) known.Rows = await ReadAsync(store, ct).ConfigureAwait(false);
+        // Due by the copy: the rows as they are now decide, and the step reads those of a schedule it handles.
+        if (!fresh && (_hints.ReachesOtherNodes || due.Exists(static decision => decision.Action == ScheduleAction.Wait)))
+            known.Rows = await ReadAsync(store, ct).ConfigureAwait(false);
         List<Guid> enqueued = [];
+        var overtaken = false;
         foreach (var decision in Decisions(known).Where(static decision => decision.Writes).ToList()) {
             var name = decision.Schedule.Job.Name;
             try {
                 await using var step = scopes.CreateAsyncScope();
                 await using var on = JobStores.Open(step.ServiceProvider, own, noTenant: true);
                 await using var unit = await on.Services.GetRequiredService<IUnitOfWork>().BeginAsync(StepUnit, ct).ConfigureAwait(false);
-                if (await ScheduleStep.RunAsync(on, decision.Schedule, Knows, now, ct).ConfigureAwait(false) is not { } done) continue;
+                if (await ScheduleStep.RunAsync(on, decision.Schedule, Knows, now, ct).ConfigureAwait(false) is not { } done) {
+                    overtaken = true;
+                    continue;
+                }
 
                 await unit.CommitAsync(ct).ConfigureAwait(false);
                 foreach (var row in done.Rows) known.Rows[row.Name] = row;
@@ -190,6 +203,8 @@ internal sealed class JobUpkeep : BackgroundService {
             }
         }
 
+        // Another writer was here, so the copy is old.
+        if (overtaken) known.Rows = null;
         if (enqueued.Count > 0) _logger.LogDebug("The schedules enqueued {Count} job(s).", enqueued.Count);
         return enqueued;
 

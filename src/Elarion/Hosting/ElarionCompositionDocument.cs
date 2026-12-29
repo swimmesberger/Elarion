@@ -147,7 +147,7 @@ public static class ElarionCompositionDocument {
                      .OrderBy(static r => r.Capability.ToString(), StringComparer.Ordinal)) {
             json.WriteStartObject();
             json.WriteString("capability", requirement.Capability.ToString());
-            json.WriteString("service", Display(requirement.Service));
+            json.WriteString("service", requirement.ServiceFullName);
             WriteStrings(json, "handlers", requirement.Handlers);
             json.WriteBoolean("provided", requirement.IsProvided);
             json.WriteEndObject();

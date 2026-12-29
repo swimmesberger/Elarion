@@ -9,8 +9,6 @@
     <ProjectReference Include="..\Elarion.Blobs\Elarion.Blobs.csproj"/>
     <!-- The stores are written once against the SQL session (ADR-0145); their rows are generated [SqlRecord] mappers. -->
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
-    <!-- Their tables are steps of the host's migration plan, in streams of their own (ADR-0143). -->
-    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
   </ItemGroup>
 
   <ItemGroup>

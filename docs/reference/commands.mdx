@@ -7,7 +7,7 @@ The commands run inside the application
 ([ADR-0150](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md),
 [ADR-0163](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0163-module-tooling.md)).
 Elarion core provides the entry and the `composition` command, `Elarion.AspNetCore` the command `health`, and
-`Elarion.Migrations` adds the database commands (`db …`, `migration add`) when the host calls `AddElarionMigrations`. The host enables them with one line after its
+`Elarion.Sql` adds the database commands (`db …`, `migration add`) when the host calls `AddElarionMigrations`. The host enables them with one line after its
 registrations and before it builds:
 
 ```csharp
@@ -455,7 +455,7 @@ shows the text output and how a pipeline uses it.
 
 ## key-ring
 
-`Elarion.DataProtection.PostgreSql` adds these for a host that keeps its [key ring](/docs/capabilities/key-ring) in the
+`Elarion.DataProtection` adds these for a host that keeps its [key ring](/docs/capabilities/key-ring) in the
 database. They start no hosted service. No output but that of `new-master-key` contains a master key; the others name ids.
 
 ```bash

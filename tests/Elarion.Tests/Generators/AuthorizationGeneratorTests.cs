@@ -302,7 +302,7 @@ public sealed class AuthorizationGeneratorTests {
         limit.Should().BeGreaterThan(generated.IndexOf("new global::Elarion.Pipeline.AuditDecorator<", StringComparison.Ordinal),
             "a refused call leaves no audit record");
         limit.Should().BeLessThan(generated.IndexOf("new global::Elarion.Pipeline.ObservabilityDecorator<", StringComparison.Ordinal));
-        GetGenerated(result, "AppHandlerExtensions.g.cs").Should().Contain("ElarionCapability.RateLimiting")
+        GetGenerated(result, "Sample_App_AppModuleElarionModuleServices.HandlerUses.g.cs").Should().Contain("ElarionCapability.RateLimiting")
             .And.Contain("Detail = \"ping\"");
     }
 

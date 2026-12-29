@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
+using Elarion.Abstractions.Hosting;
 using Elarion.Identity;
 using Elarion.MultiTenancy;
 
@@ -20,6 +21,7 @@ namespace Elarion.Devices;
 /// known ones, so verification timing does not leak which ids exist. The host allows device keys with
 /// <see cref="DeviceOptions.AllowDeviceKeys"/>.
 /// </remarks>
+[UsesCapability(ElarionCapability.Devices)]
 public sealed class HmacChallengeVerifier(
     IDeviceCredentials credentials,
     ClaimsCurrentUserOptions? user = null,

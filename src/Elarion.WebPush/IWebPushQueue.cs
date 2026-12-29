@@ -6,7 +6,7 @@ namespace Elarion.WebPush;
 /// tried again alone. Use <see cref="IWebPushSender"/> to send at once and learn the outcome.
 /// </summary>
 /// <remarks>
-/// <c>AddElarionSqlWebPush()</c> (Elarion.WebPush.Sql) registers the durable queue. <c>AddElarionWebPush()</c> alone, with its
+/// <c>AddElarionSqlWebPush()</c> registers the durable queue. <c>AddElarionWebPush()</c> alone, with its
 /// in-memory stores, sends within the call and tries nothing again.
 /// </remarks>
 /// <example>

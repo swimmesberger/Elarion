@@ -54,11 +54,11 @@ public sealed class WebhookReceiverGeneratorTests {
             .And.Contain("Module = \"Billing\",")
             .And.Contain("Type = typeof(global::Sample.Billing.PaymentWebhook),")
             .And.Contain("Scheme = new global::Sample.Billing.Scheme(),")
-            .And.Contain("Body = received.Body,")
-            .And.Contain("ElarionCapability.WebhookReceivers, Module = \"Billing\"");
+            .And.Contain("Body = received.Body,");
         Generated(result).Should()
             .Contain("global::Sample.Billing.BillingWebhookReceiverExtensions.AddBillingWebhookReceivers(services);")
             .And.Contain("        AddWebhookReceivers(services);")
+            .And.Contain("ElarionCapability.WebhookReceivers, Module = \"Billing\", Handler = \"PaymentWebhook\", IsModuleSwitchedOff = isSwitchedOff")
             .And.Contain("\"webhooks.payments\"")
             .And.Contain("\"webhooks.old-payments\"")
             .And.Contain("JsonTypeInfo<global::Sample.Billing.PaymentWebhook>");

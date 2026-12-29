@@ -1,4 +1,5 @@
 using Elarion.Abstractions;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Paging;
 using Elarion.Abstractions.Queues;
@@ -10,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion.Webhooks.Operations;
 
 /// <summary>What the module's operations read, limited to the caller's tenant when it is in one (FR-035).</summary>
+[UsesCapability(ElarionCapability.Webhooks)]
 internal sealed class WebhookBrowser(ISqlSession session, WebhookEndpoints endpoints, IQueueStore queue, IQueueControl control, IServiceProvider services) {
     private static readonly SqlSortMap<WebhookEndpointRow> NewestEndpoints = SqlSortMap<WebhookEndpointRow>
         .CreateBuilder("newest", WebhookEndpointRow.SortBy.Id, SortDirection.Descending)

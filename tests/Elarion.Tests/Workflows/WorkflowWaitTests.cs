@@ -214,7 +214,7 @@ public abstract class WorkflowWaitTests(IJobStoreFixture fixture) : JobStoreTest
             await Wait.UntilAsync(async () => await host.ValueAsync<long>(
                     $"""
                      SELECT count(*) FROM pg_stat_activity
-                     WHERE wait_event_type = {"Lock"} AND query LIKE {BeforeTheNextLock.Statement + "%"}
+                     WHERE datname = current_database() AND wait_event_type = {"Lock"} AND query LIKE {BeforeTheNextLock.Statement + "%"}
                      """) > 0,
                 null, () => "the advance's end did not wait for the sender's lock on the run");
             await work.CommitAsync(Ct);

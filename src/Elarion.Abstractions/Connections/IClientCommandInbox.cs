@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Connections;
 
 /// <summary>
@@ -17,6 +19,7 @@ namespace Elarion.Abstractions.Connections;
 /// one program; <c>SingleConnectionPerPrincipal</c> of the endpoint keeps one connection per node.
 /// </para>
 /// </remarks>
+[UsesCapability(ElarionCapability.ClientCommands)]
 public interface IClientCommandInbox {
     /// <summary>
     /// The command that is next for the principal, or null. It is noted as <see cref="ClientCommandState.Sent"/> in the

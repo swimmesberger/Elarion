@@ -1,15 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>AOT-native SQL row mapping and the SQL session, the way to data in Elarion (ADR-0058, ADR-0303): [SqlRecord] generates an explicit ISqlRowMapper contract per row type (ordinal-cached typed reads, typed parameter binding, table/column constants) plus injection-safe SQL interpolation. No reflection, no call-site interception, no silent fallback — if it builds, it maps.</Description>
+    <Description>The way to data in Elarion (ADR-0058, ADR-0303), without a provider: [SqlRecord] generates an explicit row mapper per record (ADR-0058), the scoped SQL session with injection-safe SQL interpolation, offset and keyset paging, the migration plan with the db commands (ADR-0143, ADR-0150), and a store per tenant (ADR-0160). No reflection and no call-site interception. Pair it with Elarion.Sql.PostgreSql or Elarion.Sql.Sqlite.</Description>
     <IsAotCompatible>true</IsAotCompatible>
+    <!-- The rule against spliced text is for the callers of the types that build statements, which are here. -->
+    <NoWarn>$(NoWarn);ELSQL042</NoWarn>
   </PropertyGroup>
-
-  <ItemGroup>
-    <!-- The generated AddElarionSqlMappers registers a hosted service that installs the canonical JSON
-         accessor for self-mapping [SqlJson] rows (ADR-0058) — so a JSON-column host needs no extra
-         wiring. AOT-compatible. Justified: convention-over-configuration for the self-mapping happy path. -->
-  </ItemGroup>
 
   <ItemGroup>
     <!-- Contracts only: the canonical JSON accessor ([SqlJson] rides IElarionJsonSerialization, ADR-0023). -->
@@ -17,18 +13,18 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Paging on the session (spec 0031, ADR-0158) has its sort grammar, cursor codec and page size rule from
-         Elarion.Paging, which is provider-neutral and depends on Abstractions only. -->
-    <ProjectReference Include="../Elarion.Paging/Elarion.Paging.csproj"/>
+    <!-- A hint waits for a TransactionScope here as it does in a scope without a SQL session (ADR-0300). -->
+    <Compile Include="..\Shared\NodeHints\AmbientCommit.cs" LinkBase="NodeHints"/>
   </ItemGroup>
 
   <!-- Bundle the row-mapper source generator's analyzer into this package (single home, like Elarion core's
-       bundled generators). Shipping the generator inside the package that declares [SqlRecord] makes the
+       bundled generators), and run it on the records of this package's own stores. Shipping the generator inside the package that declares [SqlRecord] makes the
        reference self-sufficient: it runs in every assembly that has the package in its restore graph. ReferenceOutputAssembly=false
        keeps the generator off the runtime surface; PrivateAssets=all keeps it from becoming a downstream
        package dependency. -->
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all"/>
   </ItemGroup>
@@ -54,13 +50,16 @@
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="Elarion.Sql.PostgreSql"/>
-    <InternalsVisibleTo Include="Elarion.Sql.Tenancy"/>
-    <!-- The job worker's claim sends its statements in one round trip (ADR-0260), in the form the tier runs them. -->
-    <InternalsVisibleTo Include="Elarion.Jobs"/>
-    <!-- The Identity stores compose their writes over the application's own user and role records (ADR-0288). -->
-    <InternalsVisibleTo Include="Elarion.Identity.PostgreSql"/>
     <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The database commands (ADR-0150) build service providers of their own from the application's registrations:
+         one for the configured database, one redirected to a throwaway database for db snapshot and db dump. -->
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection"/>
+    <!-- The parsing of the command line, shared with the other packages that add commands. -->
+    <Compile Include="..\Shared\Commands\**\*.cs" LinkBase="Commands"/>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
   </ItemGroup>
 
 </Project>

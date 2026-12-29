@@ -10,14 +10,13 @@ using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Services;
 using Npgsql;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.SqlMapping;
 
 /// <summary>Docker-gated PostgreSQL fixture for spec 0103: creates the tables of the batch tests once.</summary>
 public sealed class PostgreSqlBatchFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
+    private PostgreSqlTestDatabases? _databases;
     private NpgsqlDataSource? _dataSource;
 
     public bool IsAvailable { get; private set; }
@@ -30,10 +29,8 @@ public sealed class PostgreSqlBatchFixture : IAsyncLifetime {
 
     public async ValueTask InitializeAsync() {
         try {
-            var container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
-            _container = container;
-            ConnectionString = container.GetConnectionString();
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
+            ConnectionString = await _databases.CreateAsync();
             _dataSource = NpgsqlDataSource.Create(ConnectionString);
             await using var command = _dataSource.CreateCommand(
                 SqlBatchTests.Schema
@@ -48,7 +45,7 @@ public sealed class PostgreSqlBatchFixture : IAsyncLifetime {
 
     public async ValueTask DisposeAsync() {
         if (_dataSource is not null) await _dataSource.DisposeAsync();
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 }
 

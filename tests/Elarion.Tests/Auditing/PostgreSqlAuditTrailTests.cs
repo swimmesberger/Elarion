@@ -203,6 +203,19 @@ public sealed class PostgreSqlAuditTrailTests(AuditTrailFixture fixture) : IClas
             .Which.ImplementationType.Should().Be<AuditRetentionService>();
     }
 
+    [Fact]
+    public void Spec0155_FR009_TheHostsRetentionHolds_AfterTheDefaultAsBefore() {
+        var services = new ServiceCollection();
+        services.AddElarionPostgreSqlAuditing();
+        services.AddElarionPostgreSqlAuditing(options => options.RetainFor = TimeSpan.FromDays(90));
+        services.AddElarionPostgreSqlAuditing();
+
+        services.Where(descriptor => descriptor.ServiceType == typeof(AuditRetentionOptions)).Should().ContainSingle()
+            .Which.ImplementationInstance.Should().BeOfType<AuditRetentionOptions>()
+            .Which.RetainFor.Should().Be(TimeSpan.FromDays(90));
+        services.Should().ContainSingle(descriptor => descriptor.ServiceType == typeof(IHostedService));
+    }
+
     private sealed class RecordingParticipant(IAuditScope audit, string entityId) : ISqlSessionParticipant {
         private bool _written;
 

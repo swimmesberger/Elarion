@@ -141,21 +141,26 @@ public sealed class SettingDefinitionGenerator : IIncrementalGenerator {
         SourceProductionContext spc,
         EquatableArray<SettingDefinitionDiscovery.Container> containers,
         EquatableArray<ModuleScanner.Module> modules) {
-        var byModule = new Dictionary<ModuleScanner.Module, List<string>>();
+        var byModule = new Dictionary<ModuleScanner.Module, List<SettingDefinitionDiscovery.Container>>();
         foreach (var container in containers) {
             if (container.Settings.IsEmpty || ModuleScanner.FindBest(container.Namespace, modules) is not { } module)
                 continue;
 
             if (!byModule.TryGetValue(module, out var list)) byModule[module] = list = [];
-            list.Add(container.Fqn);
+            list.Add(container);
         }
 
         foreach (var pair in byModule.OrderBy(static p => p.Key.Name, StringComparer.Ordinal)) {
-            var spread = string.Join(", ", pair.Value.Select(static fqn => $".. {fqn}.All"));
+            var spread = string.Join(", ", pair.Value.Select(static container => $".. {container.Fqn}.All"));
             ModuleDefaultsEmitter.EmitFiller(
                 spc, pair.Key.Namespace, pair.Key.TypeName, ModuleDefaultsEmitter.AddSettingDefinitionsMethod,
                 "SettingDefinitions",
                 $"{AddSingletonFqn}(services, new {ModuleDefinitionsFqn}({Literal(pair.Key.Name)}, [{spread}]));");
+            // A declared setting is a use of the settings subsystem (ADR-0306).
+            ModuleDefaultsEmitter.EmitUses(
+                spc, pair.Key.Namespace, pair.Key.TypeName, ModuleDefaultsEmitter.RecordSettingUsesMethod, "SettingUses",
+                pair.Value.Select(container =>
+                    CapabilityUseEmission.OfModule("Settings", pair.Key.Name, container.Name)));
         }
     }
 

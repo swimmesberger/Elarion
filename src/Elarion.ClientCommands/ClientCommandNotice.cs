@@ -6,7 +6,10 @@ namespace Elarion.ClientCommands;
 /// <summary>
 /// Once the transaction that changed commands is committed, wakes who watches for them and measures those that ended.
 /// </summary>
-/// <remarks>A wake too many costs one look, so a rollback to a savepoint drops none; what it undid is not measured.</remarks>
+/// <remarks>
+/// A wake too many costs one look, so a rollback to a savepoint drops none, and a commit that failed wakes as well: it may have
+/// reached the database. What was undone is not measured.
+/// </remarks>
 internal sealed class ClientCommandNotice(ClientCommandWakes wakes) : ISqlSessionParticipant {
     private readonly HashSet<string> _keys = new(StringComparer.Ordinal);
     private readonly List<LedgerCommand> _ended = [];
@@ -14,6 +17,7 @@ internal sealed class ClientCommandNotice(ClientCommandWakes wakes) : ISqlSessio
     // How many had ended when each savepoint was created, the oldest first.
     private readonly List<(string Name, int Mark)> _savepoints = [];
     private bool _enlisted;
+    private bool _isCommitting;
 
     public void AfterCommit(ISqlSessionEnlistment session, string? key, LedgerCommand? ended) {
         if (!_enlisted) {
@@ -33,15 +37,18 @@ internal sealed class ClientCommandNotice(ClientCommandWakes wakes) : ISqlSessio
 
     /// <inheritdoc />
     public ValueTask FlushAsync(CancellationToken cancellationToken) {
+        _isCommitting = true;
         return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc />
     public ValueTask LeaveAsync(bool committed, CancellationToken cancellationToken) {
-        if (committed) {
-            foreach (var command in _ended) ClientCommandTelemetry.RecordEnded(command);
-            foreach (var key in _keys) wakes.Send(key);
-        }
+        if (committed)
+            foreach (var command in _ended)
+                ClientCommandTelemetry.RecordEnded(command);
+        if (committed || _isCommitting)
+            foreach (var key in _keys)
+                wakes.Send(key);
 
         Clear();
         return ValueTask.CompletedTask;
@@ -72,5 +79,6 @@ internal sealed class ClientCommandNotice(ClientCommandWakes wakes) : ISqlSessio
         _keys.Clear();
         _ended.Clear();
         _savepoints.Clear();
+        _isCommitting = false;
     }
 }

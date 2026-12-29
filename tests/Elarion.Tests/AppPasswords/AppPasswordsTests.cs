@@ -219,14 +219,14 @@ public sealed class AppPasswordsTests {
             ["AppPasswords:MaxPerUser"] = "20",
             ["AppPasswords:LastUseInterval"] = "00:05:00",
         }).Build();
-        var services = new ServiceCollection()
-            .AddElarionAppPasswords(configuration.GetSection(AppPasswordOptions.SectionName))
+        var services = new ServiceCollection().AddSingleton<IConfiguration>(configuration)
+            .AddElarionAppPasswords(static options => options.MaxPerUser = 5)
             .BuildServiceProvider();
 
         var options = services.GetRequiredService<IOptions<AppPasswordOptions>>().Value;
 
         options.SecretPrefix.Should().Be("myapp_");
-        options.MaxPerUser.Should().Be(20);
+        options.MaxPerUser.Should().Be(20, "configuration wins over code");
         options.LastUseInterval.Should().Be(TimeSpan.FromMinutes(5));
     }
 

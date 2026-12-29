@@ -30,6 +30,12 @@ public enum WebOperation {
 
     /// <summary>A create followed by the delete of the created row: two requests, so the delete has a row.</summary>
     CreateDelete,
+
+    /// <summary>A get whose answer is cached: every call but the first is answered from memory.</summary>
+    GetCached,
+
+    /// <summary>The same update as <see cref="Update"/>, of a row whose get is cached, so its commit evicts.</summary>
+    UpdateCached,
 }
 
 public sealed record CreateRequest(string Name, decimal Price, int Stock);

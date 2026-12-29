@@ -24,7 +24,7 @@
   <!-- Paging over IQueryable (ToKeysetPageAsync, ToOffsetPageAsync) counts and reads through EF Core, so it lives here
        over the provider-neutral paging primitives, which the SQL tier shares (ADR-0158). -->
   <ItemGroup>
-    <ProjectReference Include="..\Elarion.Paging\Elarion.Paging.csproj"/>
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
   </ItemGroup>
 
   <!-- Bundle the EF Core source generator's analyzer into this marker package. Shipping the generator

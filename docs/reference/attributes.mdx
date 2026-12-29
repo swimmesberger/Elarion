@@ -22,7 +22,7 @@ behavior behind each attribute see the linked capability or concept page.
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | `string` (ctor) | required | Unique module name; used for the switch key `Modules:{Name}:Enabled`, the assembly attributes below, and logging. |
-| `Schema` | `string?` (named) | `null` | The schema that holds the module's data, a plain identifier (`"time_tracking"`). It gives the module a [migration stream](/docs/capabilities/migrations#module-migration-streams) of its own: its own versions and its history in that schema. The generated `AddElarion` registers the stream with `AddElarionMigrationStream`, outside the module's switch, when the host references `Elarion.Migrations`. `null` keeps the module's steps in the application's stream. |
+| `Schema` | `string?` (named) | `null` | The schema that holds the module's data, a plain identifier (`"time_tracking"`). It gives the module a [migration stream](/docs/capabilities/migrations#module-migration-streams) of its own: its own versions and its history in that schema. The generated `AddElarion` registers the stream with `AddElarionMigrationStream`, outside the module's switch. `null` keeps the module's steps in the application's stream. |
 | `Database` | `ElarionDatabaseKind` (named) | not set | The database the module's stores and migration stream are written for. A host on another SQL database refuses to start before it migrates; a host on `UseInMemory()` is not refused. Not set makes no claim. A module written for several databases declares a part per database with `[ModuleDatabasePart]` instead ([A module for more than one database](/docs/concepts/modules#a-module-for-more-than-one-database)). |
 
 The class may optionally implement convention-based statics: `ConfigureServices(IServiceCollection, IConfiguration)`, `MapEndpoints(IEndpointRouteBuilder)`, and `ConfigureEndpointGroup(IEndpointRouteBuilder)`. It declares no JSON hook: the `JsonSerializerContext` classes under the module's namespace are the module's ([serialization](/docs/capabilities/serialization#a-modules-json-contexts)).
@@ -771,13 +771,13 @@ scope ([tenant isolation](/docs/capabilities/caching#tenant-isolation)).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `tags` | `params string[]` (ctor) → `Tags` | the operation's resources | Logical cache tags to invalidate after a successful handler result; without them the operation's resources (its name's prefix and `[Writes]`). |
+| `tags` | `params string[]` (ctor) → `Tags` | the operation's resources | Logical cache tags to evict when the command commits; without them the operation's resources (its name's prefix and `[Writes]`). |
 | `Scope` | `HandlerCacheScope` (init) | `Global` | `Global` evicts the globally shared entries **and** every user's `CurrentUser`-scoped entries for the tags (safe over-invalidation — the mutating caller is usually not the user whose cached read must be evicted); `CurrentUser` clears only the invoking user's entries. |
 
 <Callout type="warn">
-  **Runtime:** the cache itself was extracted out of Elarion core ([ADR-0017](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0017-dependency-light-core.md)). `[Cacheable]`/`[CacheInvalidate]`
-  now **require** the `Elarion.Caching` package: referencing it is enough, because `builder.AddElarion(…)` registers the
-  `HybridCache`-backed `IHandlerCache` when a composed handler caches. Without it the host refuses to start.
+  **Several nodes:** the results are in the memory of each node. A host with more than one process on its database,
+  a worker beside the web application included, sets `Elarion:SeveralNodes`; otherwise the other nodes answer an
+  evicted result until its duration has passed. See [Several nodes](/docs/capabilities/caching#several-nodes).
 </Callout>
 
 See [Caching](/docs/capabilities/caching).
@@ -937,8 +937,8 @@ See [Feature flags](/docs/capabilities/feature-flags).
 
 <Callout type="info">
   The `[Idempotent]` attribute, seams, decorator, and in-memory default store live in `Elarion.Abstractions`/`Elarion`;
-  the durable PostgreSQL key store ships in `Elarion.Idempotency.PostgreSql`
-  (registered by `builder.AddElarion(…)` when the host names PostgreSQL), on the SQL session, with or without EF
+  the durable PostgreSQL key store ships in `Elarion.Sql.PostgreSql`
+  (registered by `builder.AddElarion(…)` when a handler is idempotent and the host names PostgreSQL), on the SQL session, with or without EF
   Core; its table comes from the store's own migration stream. Without a database, `UseInMemory()` registers the
   in-memory store; nothing registers it as a side effect.
 </Callout>
@@ -1242,7 +1242,7 @@ Operation requirements are class attributes the handler-registration generator r
 | `OwnerProperty` | `string?` (init) | `null` | A **grant**: the column equals the caller's `UserId`. Type `Guid`, `string`, `int` or `long`; on Elarion.Sql also a type whose converter stores one of these. |
 | `TenantProperty` | `string?` (init) | `null` | A **scope**: the column equals the caller's tenant claim. The same types. |
 | `TenantClaimType` | `string` (init) | `"tenant"` | The claim type the tenant value is read from. |
-| `Shared` | `bool` (init) | `false` | A **grant**: a share in the resource-grants table for the caller's user id **or any of their roles**, for the operation asked. Needs `Elarion.Authorization.PostgreSql` for a SQL record. On EF Core it needs `Elarion.Authorization.EntityFrameworkCore` and `ResourceTypeName` (else `ELRES005`), makes the filter a **scoped service** (no static `Specification`), and `WhereAuthorized` asks for `Read` by default. |
+| `Shared` | `bool` (init) | `false` | A **grant**: a share in the resource-grants table for the caller's user id **or any of their roles**, for the operation asked. On EF Core it needs `Elarion.Authorization.EntityFrameworkCore` and `ResourceTypeName` (else `ELRES005`), makes the filter a **scoped service** (no static `Specification`), and `WhereAuthorized` asks for `Read` by default. |
 | `ResourceTypeName` | `string?` (init) | `null` | The discriminator the shares are recorded under (e.g. `"Contact"`). Unset, it is the full type name on Elarion.Sql. |
 | `IdProperty` | `string?` (init) | the `[SqlKey]`, or `Id` on EF Core | The property an id names a row by; its text is a share's resource id. Required for a composite `[SqlKey]`, unless the filter is neither registered nor shared. |
 | `BypassPermission` | `string?` (init) | `null` | A permission (`"{resource}.{verb}"`) whose holders need no grant; the scopes still apply. A caller holds it by the host's grants, permission sets expanded, or a permission claim (`ICurrentUser.HoldsPermission`). |
@@ -1575,6 +1575,18 @@ public sealed record InvoiceChanged : IClientEvent { /* … */ }
 ```
 
 See [Client events](/docs/capabilities/events/client-events#per-tenant-topics).
+
+### `[PublishedOnEveryNode]`
+
+- **Package:** `Elarion.Abstractions` (ClientEvents) · **Applies to:** class (single, not inherited)
+- **Triggers:** says that every node publishes the events of this `IClientEvent` contract itself, each for its own subscribers, as with live values that each node reads from the same feed. An event stays on the node that published it, where it otherwise goes to all nodes of a host with `Elarion:SeveralNodes`. On one node it changes nothing. The options form is `PublishedOnEveryNode()`.
+
+```csharp
+[PublishedOnEveryNode]   // each node reads the feed
+public sealed record QuoteChanged : IClientEvent { /* … */ }
+```
+
+See [Live values on every node](/docs/capabilities/events/streams#live-values-on-every-node).
 
 ### `[SubscriptionObserver<TObserver>]`
 

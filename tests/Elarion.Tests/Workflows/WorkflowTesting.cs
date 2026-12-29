@@ -187,9 +187,9 @@ internal static class WorkflowTestRegistration {
             if (!drain) options.LeaseDuration = TimeSpan.FromSeconds(2);
             options.PollingInterval = TimeSpan.FromMilliseconds(50);
             options.RetryDelay = static _ => RetryDelay;
+            if (drain) options.RunWorker = false;
         });
         services.AddElarionWorkflows();
-        if (drain) services.RemoveAll<QueueWorker>();
 
         services.AddSingleton(script);
         services.ConfigureElarionJson(static options => options.TypeInfoResolvers.Add(WorkflowTestsJsonContext.Default));

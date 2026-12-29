@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Elarion.Abstractions.Jobs;
 using Elarion.Queues;
 
@@ -9,9 +10,11 @@ namespace Elarion.Jobs;
 /// (<see cref="MessageRun"/>); this adds what only a job has.
 /// </summary>
 /// <remarks>
-/// Every handler the job's handler calls in process shares the scope and so sees the same job.
+/// Every handler the job's handler calls in process shares the scope and so sees the same job. For the package of the job
+/// store; a handler injects <see cref="IJobContext"/>.
 /// </remarks>
-internal sealed class JobRun : IJobContext, IResponseSink {
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class JobRun : IJobContext, IResponseSink {
     private object? _command;
     private MessageRun? _message;
     private IJobRunStore? _store;
@@ -28,12 +31,9 @@ internal sealed class JobRun : IJobContext, IResponseSink {
     /// <inheritdoc />
     public DateTimeOffset? PlannedFor { get; private set; }
 
-    /// <summary>
-    /// The schedule whose job this scope runs in a tenant's store, or <see langword="null"/> (spec 0069, FR-023). Such a
-    /// job runs once per tenant already, so the loop across tenants, which is resolved from this scope, refuses to start
-    /// in it. A job in the application's own store is not marked.
-    /// </summary>
-    public string? ScheduleInTenant { get; set; }
+    /// <inheritdoc />
+    /// <remarks>A job in the application's own store is not marked.</remarks>
+    public string? ScheduledInEveryStore { get; set; }
 
     /// <summary>Whether someone may wait for the handler's answer (<see cref="IJobStore"/>).</summary>
     public bool ExpectsAnswer { get; private set; }
@@ -41,11 +41,7 @@ internal sealed class JobRun : IJobContext, IResponseSink {
     /// <summary>The response of the dispatched command, once its handler succeeded and somebody may wait for it.</summary>
     public object? Answer { get; private set; }
 
-    /// <summary>
-    /// The type of the command the scope's job runs, by which the <see cref="JobCatalog"/> names its job;
-    /// <see langword="null"/> outside a job. For the framework's own code that must know which job runs, such as the
-    /// hand-out of tenancy, which runs only in a job of the application's own store (spec 0070, FR-013).
-    /// </summary>
+    /// <inheritdoc />
     public Type? CommandType => _command?.GetType();
 
     /// <summary>Starts the run of a job in the scope of its message.</summary>
@@ -104,7 +100,8 @@ internal sealed class JobRun : IJobContext, IResponseSink {
 }
 
 /// <summary>Where the run of a job keeps its progress and its state: the job's record.</summary>
-internal interface IJobRunStore {
+[EditorBrowsable(EditorBrowsableState.Never)]
+public interface IJobRunStore {
     /// <summary>Keeps a progress report, now or a little later.</summary>
     ValueTask ReportAsync(int? percent, string? text, CancellationToken ct);
 

@@ -7,7 +7,6 @@ using Elarion.Tests.Infrastructure;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.Protection;
@@ -190,24 +189,23 @@ public sealed class SqliteProtectedColumnSqlTests : ProtectedColumnSqlTests, IDi
 
 /// <summary>Docker-gated PostgreSQL with the protected-columns table.</summary>
 public sealed class PostgreSqlProtectedColumnFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
+    private PostgreSqlTestDatabases? _databases;
     private ServiceProvider? _services;
 
     public bool IsAvailable { get; private set; }
 
     public string SkipReason { get; private set; } = "";
 
-    public string ConnectionString => _container?.GetConnectionString() ?? throw new InvalidOperationException("Fixture unavailable.");
+    public string ConnectionString { get; private set; } = "";
 
     public NpgsqlDataSource DataSource =>
         _services?.GetRequiredService<NpgsqlDataSource>() ?? throw new InvalidOperationException("Fixture unavailable.");
 
     public async ValueTask InitializeAsync() {
         try {
-            var container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
-            _container = container;
-            await using (var setup = NpgsqlDataSource.Create(container.GetConnectionString())) {
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
+            ConnectionString = await _databases.CreateAsync();
+            await using (var setup = NpgsqlDataSource.Create(ConnectionString)) {
                 await using var command = setup.CreateCommand(
                     """
                     CREATE TABLE protected_upstreams (
@@ -222,7 +220,7 @@ public sealed class PostgreSqlProtectedColumnFixture : IAsyncLifetime {
 
             var services = new ServiceCollection();
             services.AddLogging();
-            services.AddElarionPostgreSql(container.GetConnectionString());
+            services.AddElarionPostgreSql(ConnectionString);
             _services = services.BuildServiceProvider();
             IsAvailable = true;
         }
@@ -233,7 +231,7 @@ public sealed class PostgreSqlProtectedColumnFixture : IAsyncLifetime {
 
     public async ValueTask DisposeAsync() {
         if (_services is not null) await _services.DisposeAsync();
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 }
 

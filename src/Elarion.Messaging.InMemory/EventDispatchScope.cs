@@ -18,7 +18,7 @@ namespace Elarion.Messaging.InMemory;
 /// once.
 /// </para>
 /// <para>
-/// Savepoints are tracked by name, as <c>SettingsChangeDispatch</c> tracks them; a savepoint the buffer never saw was
+/// Savepoints are tracked by name, as the session tracks them for its hints; a savepoint the buffer never saw was
 /// created before it enlisted, so everything it holds from the transaction was published after it.
 /// </para>
 /// <para>It is an internal implementation detail of the in-memory integration tier, not a public seam.</para>

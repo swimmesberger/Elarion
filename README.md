@@ -129,11 +129,11 @@ public package, grouped by capability, with the reason to add each one.
 
 | Family                      | Start with                                         | Add when needed                                                                                                     |
 |-----------------------------|----------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|
-| Application model           | `Elarion`                                          | `Validation`, `Resilience`, caching, and feature-flag providers                                                     |
+| Application model           | `Elarion`                                          | `Validation`, `Resilience`, and feature-flag providers                                                              |
 | Hosting and transports      | `Elarion.AspNetCore`                               | OpenAPI, MCP, schema generation, Identity, `Elarion.Grpc` for unary/server-streaming mapping, or a custom transport |
-| Data access                 | `Elarion.Sql`, `Elarion.Migrations`                | PostgreSQL or SQLite access with generated row mappers, and the migration plan (SQL + code steps)                   |
+| Data access                 | `Elarion.Sql`                                      | PostgreSQL or SQLite access with generated row mappers, and the migration plan (SQL + code steps)                  |
 | An application on EF Core   | `Elarion.EntityFrameworkCore.UnitOfWork`           | An adapter with a closed list of features: its context joins the SQL session while it [moves off EF Core](https://elarion.wimmesberger.dev/docs/capabilities/moving-from-ef-core/) |
-| Events and live clients     | `Elarion.Queues`, `Elarion.Journals`, `Elarion.Jobs`, `Elarion.Messaging.Journals`, `Elarion.ClientEvents`, `Elarion.ClientCommands` | PostgreSQL fan-out and SSE transport; `Elarion.WebPush` to notify users whose app is closed; `Elarion.Mail`; `Elarion.Webhooks` and `Elarion.WebhookReceivers.AspNetCore` |
+| Events and live clients     | `Elarion.Queues`, `Elarion.Journals`, `Elarion.Jobs`, `Elarion.Messaging.Journals`, `Elarion.ClientEvents`, `Elarion.ClientCommands` | SSE transport; `Elarion.WebPush` to notify users whose app is closed; `Elarion.Mail`; `Elarion.Webhooks` and `Elarion.WebhookReceivers.AspNetCore` |
 | Live state and device links | `Elarion.Actors`, `Elarion.Connections`            | WebSocket/TCP adapters, simulation, and device identity                                                             |
 | Blob storage                | `Elarion.Blobs`                                    | PostgreSQL or Azure storage plus direct HTTP or tus upload transports                                               |
 | PDF documents               | `Elarion.Typst`                                    | Typst templates rendered by a pinned CLI the build bundles into each executable                                    |
@@ -142,8 +142,7 @@ public package, grouped by capability, with the reason to add each one.
 | Contacts                    | `Elarion.Contacts`                                 | `.vcf` imports of any vCard version with every contact and located error, and vCard 3.0 or 4.0 exports             |
 | Web UI in the executable    | `Elarion.AspNetCore.WebUi`                         | The built web application inside the host's Native AOT executable: compressed at build time, one file to deploy     |
 | Runtime settings            | `Elarion.Settings`                                 | Database persistence on PostgreSQL or SQLite, configuration reload, and PostgreSQL cross-node notifications         |
-| Testing                     | `Elarion.Testing`                                  | The concurrent test call: a command sent many times at once, every result returned in order                         |
-| SQL test fixture            | `Elarion.Testing.Sql`, `.PostgreSql`               | A migrated database per test worker, the host started on it, a rolled-back scope or a reset per test                 |
+| Testing                     | `Elarion.Testing`, `.PostgreSql`                   | A migrated database per test worker, the host started on it, a clean state per test, and a command sent many times at once |
 | Frontend tooling            | `@swimmesberger/elarion-client-generator`  | Typed frontend contributions and framework bindings; `@swimmesberger/elarion-pwa` to install as an app, `@swimmesberger/elarion-webpush` for browser push |
 
 Package names follow capability boundaries: neutral contracts and runtimes do not pull provider or host

@@ -10,7 +10,7 @@ namespace Elarion.Settings;
 /// Default <see cref="ISettingsManager"/> over the <see cref="ISettingResolver"/>, the
 /// <see cref="ISettingsStore"/> and an <see cref="ISettingsChangeSource"/>. Registered scoped so it observes the
 /// current request's <c>ICurrentUser</c>; the user is resolved lazily through <see cref="IServiceProvider"/>
-/// (mirroring <c>HybridHandlerCache</c>) so global-only usage does not require an <c>ICurrentUser</c> registration.
+/// (as the handler cache does) so global-only usage does not require an <c>ICurrentUser</c> registration.
 /// </summary>
 internal sealed class SettingsManager(
     ISettingDefinitionCatalog catalog,

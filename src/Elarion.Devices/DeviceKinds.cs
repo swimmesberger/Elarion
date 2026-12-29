@@ -1,21 +1,24 @@
 using System.Collections.Frozen;
+using System.ComponentModel;
 using Elarion.Scheduling;
 using Microsoft.Extensions.Configuration;
 
 namespace Elarion.Devices;
 
 /// <summary>The kinds the application's modules declare, under what the host's configuration says about them.</summary>
-internal sealed class DeviceKinds {
+/// <remarks>For the packages beside <c>Elarion.Devices</c>, such as the one that serves the device protocol.</remarks>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class DeviceKinds {
     /// <summary>The configuration section with one section per kind.</summary>
     public const string Section = "Elarion:Devices:Kinds";
 
-    private static readonly TimeSpan ShortestLimit = TimeSpan.FromMinutes(1);
+    internal static readonly TimeSpan ShortestLimit = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan LongestLimit = TimeSpan.FromDays(90);
 
     private readonly FrozenDictionary<string, DeviceKindDescriptor> _declared;
     private readonly FrozenDictionary<string, TimeSpan> _limits;
 
-    public DeviceKinds(IEnumerable<DeviceKindDescriptor> declared, IConfiguration? configuration = null) {
+    internal DeviceKinds(IEnumerable<DeviceKindDescriptor> declared, IConfiguration? configuration = null) {
         var kinds = new Dictionary<string, DeviceKindDescriptor>(StringComparer.Ordinal);
         var limits = new Dictionary<string, TimeSpan>(StringComparer.Ordinal);
         foreach (var kind in declared) {
@@ -40,14 +43,15 @@ internal sealed class DeviceKinds {
     }
 
     /// <summary>The kinds that have a limit.</summary>
-    public IReadOnlyList<DeviceSilenceLimit> Limits { get; }
+    internal IReadOnlyList<DeviceSilenceLimit> Limits { get; }
 
     /// <summary>The names of <see cref="Limits"/>.</summary>
-    public string[] LimitedKinds { get; }
+    internal string[] LimitedKinds { get; }
 
     /// <summary>The kinds the application declares, by name.</summary>
     public IEnumerable<DeviceKindDescriptor> Declared => _declared.Values.OrderBy(static kind => kind.Name, StringComparer.Ordinal);
 
+    /// <summary>The declaration of a kind, or <see langword="null"/> when no module declares it.</summary>
     public DeviceKindDescriptor? Find(string kind) {
         return _declared.GetValueOrDefault(kind);
     }
@@ -63,7 +67,7 @@ internal sealed class DeviceKinds {
     }
 
     /// <summary>Whether a device is there (ADR-0270): the mark in its row decides, never the clock of the one who asks.</summary>
-    public DevicePresence PresenceOf(DeviceEntry device) {
+    internal DevicePresence PresenceOf(DeviceEntry device) {
         if (device.State != DeviceState.Active || device.Status is not { } status || !_limits.ContainsKey(device.Kind))
             return DevicePresence.Unknown;
         if (status.OfflineSince is not null) return DevicePresence.Offline;

@@ -16,7 +16,6 @@ release when it reports, a few first and then a number at once
 ## Wiring
 
 ```csharp
-builder.Services.AddElarionPostgreSqlDevices();
 builder.Services.AddElarionDeviceUpdates(options =>
     options.PublicKeys.Add(File.ReadAllText("release-key.pub.pem")));
 

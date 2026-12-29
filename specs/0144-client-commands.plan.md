@@ -66,7 +66,9 @@ References `Elarion.Queues`, `Elarion.Sql` and `Elarion.Migrations`. Its migrati
 - **`WatchAsync`** holds a waiter that hints wake. Each look is `TakeAsync` in a scope and a unit of work of its own, in the tenant the
   caller had. It looks again after a second when the next command is blocked (`ComesSoon` of today), after a failure with a growing
   pause of up to 30 seconds, and in a round every 30 seconds, which asks for all watched keys in one statement per store and does not
-  run while nobody watches. Hints and rounds are read before the first look, so none is lost between the two.
+  run while nobody watches. Hints and rounds are read before the first look, so none is lost between the two. The only node of a host
+  makes its round every 5 minutes, and what waits behind a paused queue makes its watcher look every 30 seconds by itself
+  ([ADR-0322](../docs/decisions/0322-what-only-several-nodes-need-rests-on-one.md)).
 - **Deleting ended commands** once an hour and per layer, in each store.
 - **Registration.** The package default registers client commands when the host names PostgreSQL and has no other implementation. A host with
   devices references the package through them, and gets the consumer of a queue that stays empty: no statement more, because the worker
@@ -114,6 +116,10 @@ References `Elarion.Queues`, `Elarion.Sql` and `Elarion.Migrations`. Its migrati
 | A configuration and a command that commit between the statements of the look, and while the command it saw expires | FR-027 |
 | `Elarion.AotHost` sends, takes and reports | FR-020 |
 | `DeviceLinkLoadRunner` before and after, with the counts of round trips and statements | SC-004, SC-005 |
+
+**SC-004, measured on 2026-12-29** as SC-003 of [plan 0142](0142-queue-consumers-outside-the-application.plan.md) was: 5,000 commands are
+sent in 2.6 to 2.8 s, as before this spec; half arrive within 0.19 s and the last within 0.4 s, in six runs. The criterion asked for 1.3 s
+of sending, the time from before spec 0142, whose plan says why it is longer now.
 
 Tests of internals change with them: the list of migrations (the stream `Elarion.Devices.Work` has one version), the columns of the
 table, the names of internal types.

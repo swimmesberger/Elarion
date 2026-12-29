@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Journals;
 
 /// <summary>What an operator sees of the consumers of the journals, and does to them (ADR-0275).</summary>
@@ -7,6 +9,7 @@ namespace Elarion.Abstractions.Journals;
 /// consumer's private queue (<see cref="JournalConsumerInfo.PrivateQueue"/>), where <see cref="Queues.IQueueControl"/> and
 /// <see cref="Queues.IQueueStore"/> find it.
 /// </remarks>
+[UsesCapability(ElarionCapability.Journals)]
 public interface IJournalControl {
     /// <summary>Every consumer the store knows, by journal and name.</summary>
     ValueTask<IReadOnlyList<JournalConsumerInfo>> ListAsync(CancellationToken ct = default);

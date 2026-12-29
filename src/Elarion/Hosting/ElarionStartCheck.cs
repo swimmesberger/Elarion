@@ -48,6 +48,10 @@ internal sealed class ElarionStartCheck(
         var capabilities = requirements
             .Where(static r => r is { Kind: ElarionHostRequirementKind.Capability, IsProvided: false })
             .GroupBy(static r => r.Capability!.Value);
+        // The operations of the module Jobs also inject the queues and the workflows; without its store one sentence says it.
+        var operatesJobs = requirements.Any(static r => r is {
+            Kind: ElarionHostRequirementKind.Capability, IsProvided: false, Capability: ElarionCapability.Jobs, Module: JobsModule
+        });
         foreach (var group in capabilities) {
             if (group.Key == ElarionCapability.Transactions && database is null)
                 continue;
@@ -62,30 +66,20 @@ internal sealed class ElarionStartCheck(
                 continue;
             }
 
-            var first = group.First();
-            var more = group.Sum(static r => r.Handlers.Count) - 1;
-            // A protected column's use names the type that injects the protector, a handler or a service; a workflow's its class.
-            var kind = group.Key switch {
-                ElarionCapability.ProtectedColumns => "Type",
-                ElarionCapability.Workflows or ElarionCapability.DurableObjects => "Class",
-                _ => "Handler"
-            };
-            gaps.Add(
-                $"{kind} {first.Handlers[0]} of module {first.Module}{(more > 0 ? $" (and {more} more)" : string.Empty)} "
-                + $"{ElarionComposition.Describe(group.Key)}, and no {first.Service.Name} is registered: {first.Remedy}.");
+            var uses = group.Where(requirement => !(operatesJobs && requirement.Module == JobsModule)).ToList();
+            if (uses.Count == 0)
+                continue;
+
+            var more = uses.Sum(static r => r.Handlers.Count) - 1;
+            gaps.Add($"{Who(uses[0].FirstUse!, more)}, and no {uses[0].Service} is registered: {uses[0].Remedy}.");
         }
 
         foreach (var port in requirements.Where(r => r is { Kind: ElarionHostRequirementKind.RequiredPort, IsProvided: false }
-                                                     && !(withoutPart.Contains(r.Module) && !r.Service.IsVisible)))
+                                                     && !(withoutPart.Contains(r.Module) && !r.IsServiceVisible)))
             gaps.Add(port.Implementations.Count == 0
-                ? $"Module {port.Module} requires {port.Service.Name}, and no implementation is registered."
-                : $"Module {port.Module} requires exactly one {port.Service.Name}, and {port.Implementations.Count} "
+                ? $"Module {port.Module} requires {port.Service}, and no implementation is registered."
+                : $"Module {port.Module} requires exactly one {port.Service}, and {port.Implementations.Count} "
                   + $"implementations are registered: {string.Join(", ", port.Implementations)}.");
-
-        // A module that declares settings needs the settings subsystem (spec 0057), said once per module.
-        foreach (var settings in requirements.Where(static r => r is { Kind: ElarionHostRequirementKind.Settings, IsProvided: false })
-                     .OrderBy(static r => r.Module, StringComparer.Ordinal))
-            gaps.Add($"Module {settings.Module} declares settings, and the settings subsystem is not registered: {settings.Remedy}.");
 
         // Two composed jobs with one name or former name (ADR-0221): a stored job of it would run with either.
         var jobs = services
@@ -115,6 +109,28 @@ internal sealed class ElarionStartCheck(
                 .ToList()));
 
         return gaps;
+    }
+
+    // The first use of a capability without its provider, as the subject and verb of a sentence: a type of a module, a type
+    // outside every module, or the host's own statement.
+    private static string Who(ElarionCapabilityUse use, int more) {
+        var others = more > 0 ? $" (and {more} more)" : string.Empty;
+        var isHost = use.Module == ElarionCapabilityUse.Host;
+        if (isHost && use is { Contract: null, Handler: nameof(IElarionBuilder.DeclareUse) })
+            return $"The host{others} states that it uses {use.Capability} (DeclareUse)";
+
+        var kind = use switch {
+            { Contract: not null } or { Capability: ElarionCapability.ProtectedColumns } => "Type",
+            {
+                Capability: ElarionCapability.Workflows or ElarionCapability.DurableObjects or ElarionCapability.Settings
+                or ElarionCapability.ResourceGrants or ElarionCapability.ClientCommands or ElarionCapability.Devices
+            } => "Class",
+            _ => "Handler"
+        };
+        var does = use.Contract is { } contract ? $"injects {ElarionHostRequirements.NameOf(contract)}" : ElarionComposition.Describe(use.Capability);
+        return isHost
+            ? $"The host: {char.ToLowerInvariant(kind[0])}{kind[1..]} {use.Handler}{others} {does}"
+            : $"{kind} {use.Handler} of module {use.Module}{others} {does}";
     }
 
     // A durable object on a host that is not on PostgreSQL (spec 0074, FR-028): Elarion.DurableObjects registers nothing
@@ -192,29 +208,23 @@ internal sealed class ElarionStartCheck(
     // a sentence of their own, which names the module and its two ways out, since switching it off is one.
     private static void JobStoreGaps(IServiceCollection services, List<ElarionHostRequirement> requirements, List<string> gaps) {
         var provider = requirements[0];
-        var uses = requirements
-            .SelectMany(requirement => requirement.Handlers
-                .Select(handler => (requirement.Module, Handler: handler, Job: JobNameOf(services, requirement.Module, handler))))
-            .ToList();
-        var others = uses.Where(static use => !IsOperation(use)).ToList();
+        var others = requirements.Where(static requirement => requirement.Module != JobsModule).ToList();
         if (others.Count > 0) {
-            var (module, handler, job) = others[0];
-            var describe = job is null ? ElarionComposition.Describe(ElarionCapability.Jobs) : $"is the job '{job}'";
-            gaps.Add(
-                $"Handler {handler} of module {module}{(others.Count > 1 ? $" (and {others.Count - 1} more)" : string.Empty)} "
-                + $"{describe}, and no {provider.Service.Name} is registered: {provider.Remedy}.");
+            var use = others[0].FirstUse!;
+            var more = others.Sum(static requirement => requirement.Handlers.Count) - 1;
+            var job = use.Contract is null ? JobNameOf(services, use.Module, use.Handler) : null;
+            var who = job is null
+                ? Who(use, more)
+                : $"Handler {use.Handler} of module {use.Module}{(more > 0 ? $" (and {more} more)" : string.Empty)} is the job '{job}'";
+            gaps.Add($"{who}, and no {provider.Service} is registered: {provider.Remedy}.");
         }
 
-        if (uses.Any(IsOperation))
+        if (others.Count < requirements.Count)
             gaps.Add(
                 $"Module {JobsModule} operates the job store, which Elarion.Jobs registers only on a SQL database, and no "
-                + $"{provider.Service.Name} is registered: name a SQL database with UsePostgreSql or UseSqlite, or switch the "
+                + $"{provider.Service} is registered: name a SQL database with UsePostgreSql or UseSqlite, or switch the "
                 + $"module off by naming it in [assembly: SwitchableModules(\"{JobsModule}\")] and setting "
                 + $"Modules:{JobsModule}:Enabled to false.");
-
-        static bool IsOperation((string Module, string Handler, string? Job) use) {
-            return use.Job is null && string.Equals(use.Module, JobsModule, StringComparison.Ordinal);
-        }
     }
 
     private static string? JobNameOf(IServiceCollection services, string module, string handler) {

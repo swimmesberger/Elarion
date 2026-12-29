@@ -21,12 +21,25 @@ public sealed class WebhookRegistrationTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public void Spec0159_FR038_AHostOnPostgreSql_HasThePublisher_ByReferencingThePackage() {
+    public void Spec0159_FR038_AHostOnPostgreSql_HasThePublisher_WhenSomethingSendsWebhooks() {
         var builder = Compose(ElarionDatabaseKind.PostgreSql, uses: true);
         Assert.Single(builder.Services, static service => service.ServiceType == typeof(IWebhookPublisher));
         Assert.Contains(builder.Services, static service => service.ServiceType == typeof(QueueWorker));
         // The secret of an endpoint needs it, and no module of the application has to say so.
         Assert.Contains(builder.Services, static service => service.ServiceType == typeof(IColumnProtector));
+
+        var unused = Compose(ElarionDatabaseKind.PostgreSql, uses: false);
+        Assert.DoesNotContain(unused.Services, static service => service.ServiceType == typeof(IWebhookPublisher) || service.ServiceType == typeof(QueueWorker));
+    }
+
+    [Fact]
+    public void Spec0155_FR013_WhatTheHostSetInCode_AndItsSettings_BothCount() {
+        var builder = Compose(ElarionDatabaseKind.PostgreSql, uses: true, configure: static builder => {
+            builder.Configuration.AddInMemoryCollection([KeyValuePair.Create("Elarion:Webhooks:KeepDays", (string?)"7")]);
+            builder.Services.AddElarionWebhooks(configure: static options => options.MaxEndpoints = 50);
+        });
+        var options = Assert.Single(builder.Services, static service => service.ServiceType == typeof(WebhooksOptions)).ImplementationInstance as WebhooksOptions;
+        Assert.Equal((50, 7), (options!.MaxEndpoints, options.KeepDays));
     }
 
     [Theory]
@@ -107,15 +120,21 @@ public sealed class WebhookRegistrationTests {
         Assert.Single(provider.GetServices<IHostedService>().OfType<WebhookUpkeep>());
     }
 
-    private static HostApplicationBuilder Compose(ElarionDatabaseKind kind, bool uses, bool hasOperations = false) {
+    private static HostApplicationBuilder Compose(ElarionDatabaseKind kind, bool uses, bool hasOperations = false,
+        Action<HostApplicationBuilder>? configure = null) {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
         builder.Services.AddLogging();
+        configure?.Invoke(builder);
         ElarionComposition.Compose(builder, elarion => elarion.UseDatabase(new ElarionDatabase {
             Kind = kind, ConnectionString = kind == ElarionDatabaseKind.InMemory ? null : "Data Source=unused"
         }), elarion => {
             if (uses)
                 elarion.Services.AddSingleton(new ElarionCapabilityUse { Capability = ElarionCapability.Webhooks, Module = "Billing", Handler = "PublishInvoicePaid" });
-            if (hasOperations) WebhooksModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services);
+            if (hasOperations) {
+                WebhooksModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services);
+                WebhooksModuleElarionModuleServices.RecordUses(elarion.Services, false);
+            }
+
             WebhooksPackageDefaults.Register(elarion);
             DataProtectionPackageDefaults.Register(elarion);
         }, static (services, _) => services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = false }));

@@ -1,6 +1,7 @@
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.AppPasswords;
+using Elarion.ConfigurationSections;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -12,37 +13,32 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>Registers app passwords and service accounts (ADR-0111, ADR-0256).</summary>
 public static class AppPasswordServiceCollectionExtensions {
     /// <summary>
-    /// Registers <see cref="IAppPasswords"/> and <see cref="IServiceAccounts"/> (scoped) and binds
-    /// <see cref="AppPasswordOptions"/> from
-    /// <paramref name="configuration"/>, conventionally the <see cref="AppPasswordOptions.SectionName"/> section, then
-    /// applies <paramref name="configure"/>; the options are validated when the host starts. Binding is source-generated,
-    /// so it is trimming- and NativeAOT-safe. Safe to call repeatedly.
+    /// Registers <see cref="IAppPasswords"/> and <see cref="IServiceAccounts"/> (scoped). The options are validated when the host
+    /// starts. Safe to call repeatedly.
     /// </summary>
     /// <remarks>
     /// Registers no store: app passwords are durable credentials, so a silent in-memory default would lose them on
-    /// restart. Add <c>AddElarionPostgreSqlAppPasswords()</c> (production, <c>Elarion.AppPasswords.PostgreSql</c>),
+    /// restart. Add <c>AddElarionPostgreSqlAppPasswords()</c> (production),
     /// <see cref="AddElarionInMemoryAppPasswordStore"/> (tests, development) or an <see cref="IAppPasswordStore"/> of
     /// your own. Resolving <see cref="IAppPasswords"/> without a store throws, and so does <see cref="IServiceAccounts"/>
     /// without an <see cref="IServiceAccountStore"/>, which the first two bring.
     /// </remarks>
     /// <param name="services">The service collection.</param>
-    /// <param name="configuration">The section holding the <see cref="AppPasswordOptions"/> keys, or <see langword="null"/>.</param>
-    /// <param name="configure">Adjusts the options after binding.</param>
+    /// <param name="configure">
+    /// The options from code. The section <see cref="AppPasswordOptions.SectionName"/> of the host's configuration wins over them.
+    /// </param>
     /// <example>
     /// <code>
-    /// // appsettings.json: { "AppPasswords": { "SecretPrefix": "myapp_", "MaxPerUser": 20 } }
-    /// builder.Services.AddElarionAppPasswords(builder.Configuration.GetSection(AppPasswordOptions.SectionName));
+    /// // appsettings.json: { "AppPasswords": { "MaxPerUser": 20 } }
+    /// builder.Services.AddElarionAppPasswords(options => options.SecretPrefix = "myapp_");
     /// </code>
     /// </example>
-    public static IServiceCollection AddElarionAppPasswords(
-        this IServiceCollection services, IConfiguration? configuration = null,
-        Action<AppPasswordOptions>? configure = null) {
+    public static IServiceCollection AddElarionAppPasswords(this IServiceCollection services, Action<AppPasswordOptions>? configure = null) {
         ArgumentNullException.ThrowIfNull(services);
 
-        var builder = services.AddOptions<AppPasswordOptions>();
-        if (configuration is not null) builder.Configure(options => configuration.Bind(options));
-        if (configure is not null) builder.Configure(configure);
-        builder.ValidateOnStart();
+        // Bound by the configuration-binding source generator, so it is trimming- and NativeAOT-safe.
+        SectionOptions.Add<AppPasswordOptions>(services, AppPasswordOptions.SectionName, static (options, section) => section.Bind(options), configure);
+        services.AddOptions<AppPasswordOptions>().ValidateOnStart();
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IValidateOptions<AppPasswordOptions>, AppPasswordOptionsValidator>());
 
@@ -50,7 +46,7 @@ public static class AppPasswordServiceCollectionExtensions {
         services.TryAddScoped<IAppPasswords>(provider => new AppPasswordService(
             provider.GetService<IAppPasswordStore>() ?? throw new InvalidOperationException(
                 "No IAppPasswordStore is registered. Call AddElarionPostgreSqlAppPasswords() "
-                + "(Elarion.AppPasswords.PostgreSql), AddElarionInMemoryAppPasswordStore() for tests, or "
+                + "on a host with PostgreSQL, AddElarionInMemoryAppPasswordStore() for tests, or "
                 + "register an IAppPasswordStore of your own."),
             provider.GetRequiredService<IOptions<AppPasswordOptions>>(),
             provider.GetRequiredService<TimeProvider>(),
@@ -59,7 +55,7 @@ public static class AppPasswordServiceCollectionExtensions {
         services.TryAddScoped<IServiceAccounts>(provider => new ServiceAccountService(
             provider.GetService<IServiceAccountStore>() ?? throw new InvalidOperationException(
                 "No IServiceAccountStore is registered. Call AddElarionPostgreSqlAppPasswords() "
-                + "(Elarion.AppPasswords.PostgreSql), AddElarionInMemoryAppPasswordStore() for tests, or "
+                + "on a host with PostgreSQL, AddElarionInMemoryAppPasswordStore() for tests, or "
                 + "register an IServiceAccountStore beside your own IAppPasswordStore."),
             provider.GetRequiredService<TimeProvider>(),
             provider.GetService<IOpenSignIns>()));

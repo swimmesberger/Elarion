@@ -33,7 +33,7 @@ public sealed class TenantLoopScopeTests {
         await using var provider = Provider();
         await using var scope = provider.CreateAsyncScope();
         var job = scope.ServiceProvider.GetRequiredService<JobRun>();
-        job.ScheduleInTenant = Schedule;
+        job.ScheduledInEveryStore = Schedule;
         var catalog = new ListingCatalog();
         var loop = new TenantLoop(scope.ServiceProvider, catalog, job, null);
 
@@ -50,7 +50,7 @@ public sealed class TenantLoopScopeTests {
         // it did. The mark is the job's scope's now: a scope of its own is not that job's run.
         await using var provider = Provider();
         await using var jobScope = provider.CreateAsyncScope();
-        jobScope.ServiceProvider.GetRequiredService<JobRun>().ScheduleInTenant = Schedule;
+        jobScope.ServiceProvider.GetRequiredService<JobRun>().ScheduledInEveryStore = Schedule;
         var catalog = new ListingCatalog();
 
         var results = await Task.Run(async () => {

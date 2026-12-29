@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion.Journals;
 
 /// <summary>
-/// What the package <c>Elarion.Testing.Sql</c> asks the journals for (spec 0113, FR-030), so it references no journal. Not
+/// What the package <c>Elarion.Testing</c> asks the journals for (spec 0113, FR-030), so it references no journal. Not
 /// for an application, whose tests use <c>ElarionTestFixture.Journals</c>.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]

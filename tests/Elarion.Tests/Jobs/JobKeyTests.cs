@@ -8,6 +8,7 @@ using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Elarion.Tests.Jobs;
@@ -159,7 +160,7 @@ public abstract class JobKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(f
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Elarion:Queues:ByName:reports:PerNode"] = "1" })
             .Build();
-        var host = await RunningHostAsync(configure: services => services.AddElarionQueues(configuration));
+        var host = await RunningHostAsync(configure: services => services.AddSingleton<IConfiguration>(configuration));
         var tags = Enumerable.Range(0, 3).Select(_ => Tag()).ToArray();
         foreach (var tag in tags)
             Script.On(tag, async call => {
@@ -191,18 +192,32 @@ public abstract class JobKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(f
     }
 
     [Fact]
-    public void Spec0068_FR026_RunWorkerFalse_RegistersNoWorker_FromCodeOrConfiguration() {
-        var fromCode = new ServiceCollection().AddElarionQueues(configure: o => o.RunWorker = false).AddElarionJobs();
+    public void Spec0068_FR026_RunWorkerFalse_FromCodeOrConfiguration_WhateverTheOrderOfTheCalls() {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Elarion:Queues:RunWorker"] = "false" })
             .Build();
-        var fromConfiguration = new ServiceCollection().AddElarionJobs(configuration);
-        var running = new ServiceCollection().AddElarionJobs();
 
-        fromCode.Should().NotContain(d => d.ServiceType == typeof(QueueWorker));
-        fromConfiguration.Should().NotContain(d => d.ServiceType == typeof(QueueWorker));
-        fromCode.Should().Contain(d => d.ServiceType == typeof(IJobs));
-        running.Should().Contain(d => d.ServiceType == typeof(QueueWorker));
+        RunsWorker(static s => s.AddElarionJobs()).Should().BeTrue();
+        RunsWorker(static s => s.AddElarionQueues(static o => o.RunWorker = false).AddElarionJobs()).Should().BeFalse();
+        RunsWorker(static s => s.AddElarionJobs().AddElarionQueues(static o => o.RunWorker = false)).Should().BeFalse();
+        RunsWorker(s => s.AddSingleton<IConfiguration>(configuration).AddElarionJobs()).Should().BeFalse();
+        RunsWorker(s => s.AddElarionJobs().AddElarionQueues(static o => o.RunWorker = true).AddSingleton<IConfiguration>(configuration))
+            .Should().BeFalse("configuration wins over code");
+
+        static bool RunsWorker(Func<IServiceCollection, IServiceCollection> add) {
+            using var provider = add(new ServiceCollection()).BuildServiceProvider();
+            return provider.GetRequiredService<IOptions<QueuesOptions>>().Value.RunWorker;
+        }
+    }
+
+    [Fact]
+    public async Task Spec0068_FR026_ANodeThatRunsNoWorker_StartsItsHostedService_WhichStaysIdle() {
+        var host = await HostAsync(configure: static services => services.AddElarionQueues(static o => o.RunWorker = false));
+
+        await host.Worker.StartAsync(TestContext.Current.CancellationToken);
+
+        host.Worker.ExecuteTask.Should().BeNull();
+        host.Worker.Polls.Should().Be(0);
     }
 
     [Fact]

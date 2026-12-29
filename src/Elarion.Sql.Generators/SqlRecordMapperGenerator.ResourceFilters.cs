@@ -66,20 +66,17 @@ public sealed partial class SqlRecordMapperGenerator {
                 static (ctx, ct) => ReadResourceFilter(ctx, ct))
             .Where(static declaration => declaration is not null);
 
-        // A share is read through the package that keeps the shares, and a filter over a type that is no [SqlRecord] is EF
-        // Core's: whether the project references the two.
-        var packages = context.CompilationProvider
-            .Select(static (compilation, _) => (
-                Shares: compilation.GetTypeByMetadataName(ResourceGrantSqlName) is not null,
-                EntityFramework: compilation.GetTypeByMetadataName(ElarionGeneratorConventions.GenerateDbSetsAttribute)
-                    is not null));
+        // A filter over a type that is no [SqlRecord] is EF Core's: whether the project references it.
+        var entityFramework = context.CompilationProvider
+            .Select(static (compilation, _) =>
+                compilation.GetTypeByMetadataName(ElarionGeneratorConventions.GenerateDbSetsAttribute) is not null);
 
         var filters = declarations
             .Combine(completed.Collect())
-            .Combine(packages)
+            .Combine(entityFramework)
             // Without EF Core nothing completes a filter over another type, so it is reported here.
-            .Where(static pair => pair.Left.Left!.IsSqlRecord || !pair.Right.EntityFramework)
-            .Select(static (pair, _) => ResolveResourceFilter(pair.Left.Left!, pair.Left.Right, pair.Right.Shares))
+            .Where(static pair => pair.Left.Left!.IsSqlRecord || !pair.Right)
+            .Select(static (pair, _) => ResolveResourceFilter(pair.Left.Left!, pair.Left.Right))
             .WithTrackingName("SqlResourceFilters");
         context.RegisterSourceOutput(filters, static (spc, output) => EmitResourceFilter(spc, output));
     }
@@ -202,7 +199,7 @@ public sealed partial class SqlRecordMapperGenerator {
     }
 
     private static ResourceFilterOutput ResolveResourceFilter(
-        ResourceFilterDeclaration filter, ImmutableArray<SqlRecordModel?> records, bool hasShares) {
+        ResourceFilterDeclaration filter, ImmutableArray<SqlRecordModel?> records) {
         var problems = filter.Problems.ToList();
         var record = records.FirstOrDefault(model => model?.TypeFqn == filter.RecordFqn);
         var recordName = filter.RecordFqn.Replace("global::", "");
@@ -235,10 +232,6 @@ public sealed partial class SqlRecordMapperGenerator {
         // Only of a declaration read whole: a rule that was refused above is not "no rule".
         if (filter is { Owner: null, Tenant: null, Shared: false, Allow.Count: 0, Require.Count: 0, Problems.Count: 0 })
             problems.Add("it declares no rule; set OwnerProperty, TenantProperty, Shared, Allow or Require");
-
-        if (filter.Shared && !hasShares)
-            problems.Add("Shared reads the shares of the package Elarion.Authorization.PostgreSql, which the project does not "
-                         + "reference");
 
         return new ResourceFilterOutput(filter, problems.Count == 0, id, owner, tenant,
             problems.Select(problem => DiagnosticInfo.Create(

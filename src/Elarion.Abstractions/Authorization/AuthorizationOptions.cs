@@ -189,10 +189,14 @@ public sealed class AuthorizationOptions : IPermissionGrants {
         return [.. roles];
     }
 
-    // The configured grants, unexpanded, for the registered grants that expand permission sets.
-    internal IReadOnlyCollection<string> RolesHoldingEverything => _rolesHoldingEverything;
+    /// <summary>The roles that hold every permission.</summary>
+    public IReadOnlyCollection<string> RolesHoldingEverything => [.. _rolesHoldingEverything];
 
-    internal IReadOnlyDictionary<string, HashSet<string>> RoleGrants => _roleGrants;
+    /// <summary>What each role is granted, as configured: a permission set by its id, not by its permissions.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyCollection<string>> RoleGrants =>
+        _roleGrants.ToDictionary(static grant => grant.Key, static IReadOnlyCollection<string> (grant) => [.. grant.Value],
+            StringComparer.Ordinal);
 
-    internal IReadOnlyCollection<string> AuthenticatedGrants => _authenticatedGrants;
+    /// <summary>What every signed-in person is granted, as configured.</summary>
+    public IReadOnlyCollection<string> AuthenticatedGrants => [.. _authenticatedGrants];
 }
