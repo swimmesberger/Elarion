@@ -2189,6 +2189,8 @@ the upgrade. The second step comes before every other: put each context on the s
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A command with an idempotency key sends one round trip less** (`Elarion.Sql.PostgreSql`). The claim of the key and the end of the
+  claim's own lock timeout go to PostgreSQL together. Nothing changes for an application.
 - **The validation attributes of a setting are enforced** (`Elarion.Settings`, `Elarion.Generators`, spec 0163) **[BREAKING]**. An
   attribute such as `[Range]` on a `[Setting]` property, or on a member of the record that is its value, had no effect. Every write
   through `ISettingsManager` is now refused a value that breaks one (`settings.invalid_value`). A value that is stored or deployed is read
