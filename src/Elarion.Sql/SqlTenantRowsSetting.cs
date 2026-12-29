@@ -21,10 +21,11 @@ public sealed class SqlTenantRowsSetting {
 
     private readonly Func<DbConnection, int> _serverProcess;
 
+    /// <summary>The setting on a database whose driver knows which server process answered a login.</summary>
     /// <param name="serverProcess">
     /// The id of the server process that answered the login of an open connection, which the driver keeps.
     /// </param>
-    internal SqlTenantRowsSetting(Func<DbConnection, int> serverProcess) {
+    public SqlTenantRowsSetting(Func<DbConnection, int> serverProcess) {
         _serverProcess = serverProcess;
     }
 
@@ -47,7 +48,7 @@ public sealed class SqlTenantRowsSetting {
     }
 
     /// <summary>What a connection is told that does not lead to one session of the server.</summary>
-    internal static InvalidOperationException NotOneSession() {
+    public static InvalidOperationException NotOneSession() {
         return new InvalidOperationException(
             "EnforceTenantRows() refuses this database connection, because a connection pooler or another proxy stands " +
             "between it and PostgreSQL. The tenant is a setting of the database session (" + Name + "). A pooler in " +
