@@ -6,6 +6,7 @@ using Elarion.Pipeline;
 using Elarion.Scheduling;
 using Elarion.Tests.Authorization;
 using Elarion.Tests.Operations;
+using Elarion.Tests.Timers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -106,6 +107,29 @@ public sealed class NodeTimerTests {
         var second = await runs.ReadAsync();
 
         second.Should().NotBe(first);
+    }
+
+    // The pages show this class, so it has to work as they show it (ADR-0324): the module registers it, a run fills it, and
+    // whoever reads it gets what the run loaded.
+    [Fact]
+    public async Task Spec0069_FR039_ASingleton_KeepsWhatItsTimerLoaded_WithAScopedServiceOfEachRun() {
+        var clock = new Clock();
+        var loads = new PriceListLoads();
+        await using var node = await StartAsync(clock, null, services => {
+            services.AddSingleton(loads);
+            services.AddScoped<IPriceLists, PriceListsOfARun>();
+            TimerTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
+        });
+        using var reader = node.Services.CreateScope();
+
+        await clock.NextWaitAsync();
+        reader.ServiceProvider.GetRequiredService<PriceListCache>().Current.Should().Be(new PriceList(1));
+        clock.Advance(TimeSpan.FromMinutes(5));
+        await clock.NextWaitAsync();
+
+        reader.ServiceProvider.GetRequiredService<PriceListCache>().Current.Should().Be(new PriceList(2));
+        loads.Services.Should().HaveCount(2).And.OnlyHaveUniqueItems("each run has a scope of its own")
+            .And.OnlyContain(static lists => lists.HasEnded, "the scope ends with the run");
     }
 
     // Spec 0088, scenario "The application sends a handler and it runs": a run sends through the handler sender of its
@@ -324,6 +348,24 @@ public sealed class NodeTimerTests {
         service.ExecuteTask!.IsCompletedSuccessfully.Should().BeTrue("a cancelled run at shutdown is no failure");
     }
 
+    // Every service a run loaded with, in order.
+    private sealed class PriceListLoads {
+        public ConcurrentQueue<PriceListsOfARun> Services { get; } = new();
+    }
+
+    private sealed class PriceListsOfARun(PriceListLoads loads) : IPriceLists, IDisposable {
+        public bool HasEnded { get; private set; }
+
+        public Task<PriceList> LoadAsync(CancellationToken ct) {
+            loads.Services.Enqueue(this);
+            return Task.FromResult(new PriceList(loads.Services.Count));
+        }
+
+        public void Dispose() {
+            HasEnded = true;
+        }
+    }
+
     private static NodeTimerDescriptor Timer(string name, string interval,
         Func<IServiceProvider, CancellationToken, ValueTask> run) {
         return new NodeTimerDescriptor {
@@ -350,7 +392,7 @@ public sealed class NodeTimerTests {
         configuration.Reload();
     }
 
-    private static ServiceProvider Provider(Clock clock, NodeTimerDescriptor timer,
+    private static ServiceProvider Provider(Clock clock, NodeTimerDescriptor? timer,
         Action<IServiceCollection>? configure = null, IConfiguration? configuration = null, Logs? logs = null) {
         var services = new ServiceCollection();
         services.AddLogging(builder => {
@@ -358,13 +400,13 @@ public sealed class NodeTimerTests {
         });
         services.AddSingleton(configuration ?? Configuration());
         services.AddSingleton<TimeProvider>(clock);
-        services.AddSingleton(timer);
+        if (timer is not null) services.AddSingleton(timer);
         configure?.Invoke(services);
         services.AddElarionNodeTimers();
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
     }
 
-    private static async Task<Node> StartAsync(Clock clock, NodeTimerDescriptor timer,
+    private static async Task<Node> StartAsync(Clock clock, NodeTimerDescriptor? timer,
         Action<IServiceCollection>? configure = null, IConfiguration? configuration = null, Logs? logs = null) {
         var provider = Provider(clock, timer, configure, configuration, logs);
         var service = provider.GetServices<IHostedService>().OfType<NodeTimerService>().Single();
@@ -374,6 +416,8 @@ public sealed class NodeTimerTests {
 
     // A node: its provider and its timer service, stopped and disposed together.
     private sealed class Node(ServiceProvider provider, NodeTimerService service) : IAsyncDisposable {
+        public IServiceProvider Services => provider;
+
         public async ValueTask DisposeAsync() {
             await service.StopAsync(CancellationToken.None);
             await provider.DisposeAsync();

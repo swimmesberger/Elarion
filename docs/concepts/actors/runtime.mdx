@@ -71,8 +71,8 @@ Two kinds of methods have no call the scope could belong to, and the build refus
 `IAsyncEnumerable<T>`, because it is read after the call has ended, and those of `IActorLifecycle`. Take `IServiceScopeFactory` in
 the constructor and create the scope where the service is used, as [`OnActivateAsync` does below](#begin-warm-from-a-row).
 
-`Microsoft.AspNetCore.Mvc` has an attribute with the same name, and either of them works on an actor's method. A file that imports both
-namespaces has to write one of them out.
+`[FromServices]` is in the namespace `Elarion.Abstractions.DependencyInjection`. `Microsoft.AspNetCore.Mvc` has an attribute with the same name,
+and either of them works on an actor's method. A file that imports both namespaces has to write one of them out.
 
 ## Execution model
 

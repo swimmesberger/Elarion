@@ -371,13 +371,17 @@ return Result.Success();
 ### Something each process keeps for itself
 
 ```csharp
-public sealed class PriceListCache(IPriceLists lists) {
+[Service(Scope = ServiceScope.Singleton)]             // one instance keeps the list for the whole process
+public sealed class PriceListCache {
     [NodeTimer("5m")]
-    public async Task RefreshAsync(CancellationToken ct) => Current = await lists.LoadAsync(ct);
+    public async Task RefreshAsync([FromServices] IPriceLists lists, CancellationToken ct) => Current = await lists.LoadAsync(ct);
 
     public PriceList? Current { get; private set; }
 }
 ```
+
+The cache is a singleton, and `IPriceLists` comes from the scope of each run: `[FromServices]` marks it
+([node timers](/docs/capabilities/schedules-and-timers#node-timers)).
 
 **Avoids:** a schedule, which would refresh the one node that happened to run it and leave the others stale.
 

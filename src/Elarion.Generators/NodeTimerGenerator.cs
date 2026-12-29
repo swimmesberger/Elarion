@@ -7,9 +7,9 @@ using Microsoft.CodeAnalysis.Text;
 namespace Elarion.Generators;
 
 /// <summary>
-/// Registers the methods with <c>[NodeTimer]</c> (spec 0069, FR-025 to FR-029): one <c>NodeTimerDescriptor</c> per method,
-/// with a direct call and no reflection, as content of the method's module, so a timer exists only while its module is
-/// switched on. A method the timer service could not call and a value it could not read are <c>ELJOB011</c>; a placeholder
+/// Registers the methods with <c>[NodeTimer]</c> (spec 0069, FR-025 to FR-029, FR-039, FR-040): one
+/// <c>NodeTimerDescriptor</c> per method, with a direct call that takes the method's services from the scope of the run and
+/// no reflection, as content of the method's module, so a timer exists only while its module is switched on. A method the timer service could not call and a value it could not read are <c>ELJOB011</c>; a placeholder
 /// is left to the host's start.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
@@ -37,11 +37,18 @@ public sealed class NodeTimerGenerator : IIncrementalGenerator {
         string MethodName,
         bool IsStatic,
         bool ReturnsTask,
-        bool TakesToken,
+        EquatableArray<TimerArgument> Arguments,
         string Interval,
         string? InitialDelay,
         string? Enabled,
         LocationInfo Location);
+
+    // What the call passes for a parameter: a service of the run's scope, or the run's token.
+    private sealed record TimerArgument(InjectedService? Service) {
+        public string Render() {
+            return Service is null ? "ct" : Service.Resolve("provider");
+        }
+    }
 
     // A discovered method: a registration model or the diagnostics that rejected it.
     private sealed record TimerResult(TimerInfo? Timer, EquatableArray<DiagnosticInfo> Diagnostics);
@@ -121,7 +128,8 @@ public sealed class NodeTimerGenerator : IIncrementalGenerator {
             method.Name,
             method.IsStatic,
             SymbolEqualityComparer.Default.Equals(method.ReturnType, task),
-            method.Parameters.Length == 1,
+            method.Parameters.Select(parameter =>
+                new TimerArgument(IsService(parameter, token) ? InjectedService.From(parameter) : null)).ToEquatableArray(),
             interval!,
             initialDelay,
             switchedOn,
@@ -150,19 +158,54 @@ public sealed class NodeTimerGenerator : IIncrementalGenerator {
             return $"it returns '{method.ReturnType.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)}'; "
                    + "a node timer returns Task or ValueTask";
 
-        if (method.Parameters.Length > 1
-            || (method.Parameters.Length == 1
-                && !SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, token)))
-            return "it takes "
-                   + string.Join(", ", method.Parameters.Select(static p =>
-                       $"'{p.Type.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)}'"))
-                   + "; a node timer takes nothing or a CancellationToken";
+        if (ParameterProblem(method, token) is { } parameters)
+            return parameters;
 
         if (!IsReachable(method))
             return "it or its type is private or protected; make both public or internal, so the generated registration "
                    + "can call it";
 
-        return null;
+        return method.IsStatic ? null : InstanceProblem(method.ContainingType);
+    }
+
+    // A parameter nobody could fill: a timer has no caller, so it gets the run's token once and what it marks as a service.
+    private static string? ParameterProblem(IMethodSymbol method, INamedTypeSymbol token) {
+        var refused = new List<string>();
+        var takesToken = false;
+        foreach (var parameter in method.Parameters) {
+            if (parameter.RefKind is RefKind.None or RefKind.In) {
+                if (IsService(parameter, token)) continue;
+
+                if (!takesToken && SymbolEqualityComparer.Default.Equals(parameter.Type, token)) {
+                    takesToken = true;
+                    continue;
+                }
+            }
+
+            refused.Add($"'{parameter.Type.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)}'");
+        }
+
+        return refused.Count == 0
+            ? null
+            : $"it takes {string.Join(", ", refused)}; a node timer takes one CancellationToken and services, each marked with "
+              + "[FromServices] or [FromKeyedServices]";
+    }
+
+    private static bool IsService(IParameterSymbol parameter, INamedTypeSymbol token) {
+        return InjectedService.IsMarked(parameter) && !SymbolEqualityComparer.Default.Equals(parameter.Type, token);
+    }
+
+    // The timer asks for the class. A singleton that is registered under its interfaces only is not what it would get: the
+    // timer would fill an instance of its own, and the readers of the interface would never see what it loaded (ADR-0324).
+    private static string? InstanceProblem(INamedTypeSymbol type) {
+        if (ServiceContractResolver.FindServiceAttribute(type) is not { } service
+            || ServiceContractResolver.ReadScope(service) != ServiceLifetimeKnowledge.SingletonScope
+            || ServiceContractResolver.RegistersSelf(type, service))
+            return null;
+
+        var contracts = ServiceContractResolver.ResolveContractFqns(type, service, SymbolDisplayFormat.CSharpErrorMessageFormat);
+        return $"its type is a singleton that is registered only as {string.Join(", ", contracts.Select(static c => $"'{c}'"))}, "
+               + "so the timer would run on another instance; add AsSelf = true to its [Service]";
     }
 
     private static bool IsReachable(IMethodSymbol method) {
@@ -249,7 +292,8 @@ public sealed class NodeTimerGenerator : IIncrementalGenerator {
             var ordered = pair.Value
                 .OrderBy(static timer => timer.Name, StringComparer.Ordinal)
                 .ThenBy(static timer => timer.ReturnsTask)
-                .ThenBy(static timer => timer.TakesToken)
+                .ThenBy(static timer => timer.Arguments.Count)
+                .ThenBy(static timer => Arguments(timer), StringComparer.Ordinal)
                 .ToList();
             spc.AddSource($"{className}.g.cs",
                 SourceText.From(Registration(module.Namespace, className, methodName, ordered), Encoding.UTF8));
@@ -287,7 +331,7 @@ public sealed class NodeTimerGenerator : IIncrementalGenerator {
 
         foreach (var timer in timers) {
             var receiver = timer.IsStatic ? timer.TypeFqn : $"provider.GetRequiredService<{timer.TypeFqn}>()";
-            var call = $"{receiver}.{timer.MethodName}({(timer.TakesToken ? "ct" : string.Empty)})";
+            var call = $"{receiver}.{timer.MethodName}({Arguments(timer)})";
             sb.AppendLine();
             sb.AppendLine($"        services.AddSingleton(new {Descriptor}");
             sb.AppendLine("        {");
@@ -305,5 +349,9 @@ public sealed class NodeTimerGenerator : IIncrementalGenerator {
         sb.AppendLine("    }");
         sb.AppendLine("}");
         return sb.ToString();
+    }
+
+    private static string Arguments(TimerInfo timer) {
+        return string.Join(", ", timer.Arguments.Select(static argument => argument.Render()));
     }
 }

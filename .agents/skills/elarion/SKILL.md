@@ -287,7 +287,7 @@ var reply = await device.Send(command, ct);                 // mailbox-serialize
   `[FromKeyedServices("role")] IRoleLease`. `ISqlSession`, a `DbContext`, `IDurableObjects`, `IQueue<T>`, `IJournal<T>`, `IJobs` and
   `IHandlerSender` are scoped, and one kept in a field would keep a pooled connection until the actor passivates. **A method takes
   them as parameters:** `Report(double value, [FromServices] IDurableObjects objects, CancellationToken ct)`, with `[FromServices]` of
-  `Elarion.Actors`. The facade leaves them out (`actor.Report(95.2, ct)`), and each call has a scope of its own. Stream methods and
+  `Elarion.Abstractions.DependencyInjection`. The facade leaves them out (`actor.Report(95.2, ct)`), and each call has a scope of its own. Stream methods and
   `IActorLifecycle` methods cannot (ELACT016): they take `IServiceScopeFactory` in the constructor and create the scope. The caller's
   transaction, user and tenant do not reach a turn: pass what it needs as an argument, put the tenant's id into the key and enter it
   with `using var entered = tenants.Scope(id);` (`[FromServices] ITenantContext tenants`), and call the actor after the commit when it
@@ -972,7 +972,9 @@ the Vite dev server and proxy the operations to the host.
   or `[Schedule(Every = "15m")]` beside `[Job]`, on a handler whose command has no required member. It enqueues the
   job once per cluster, missed times lead to one run, and `IJobContext.PlannedFor` is the time the run stands for.
   Work each process does for itself, such as refreshing what it holds in memory: `[NodeTimer("5m")]` on a method of a
-  class in a module, returning `Task` or `ValueTask`; it runs on every node and a crash loses the run. Do not write a
+  class in a module, returning `Task` or `ValueTask`; it runs on every node and a crash loses the run. The class that keeps what it
+  loads is a `[Service(Scope = ServiceScope.Singleton)]` (with `AsSelf = true` when it has an interface, ELJOB011), because any other instance ends
+  with the run, and it loads from a parameter: `RefreshAsync([FromServices] IPriceLists lists, CancellationToken ct)`, from the scope of the run. Do not write a
   schedule that polls a table for work: the code that writes the row enqueues the job. Under a store per tenant a
   schedule runs once in each tenant; work of the whole application adds `[AcrossTenants]` and hands work out with
   `ITenantJobs.EnqueueInEachAsync`. In tests: `host.Jobs.AdvanceAsync(TimeSpan)` with a `FakeTimeProvider`.

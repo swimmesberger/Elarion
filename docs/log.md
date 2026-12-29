@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+* **Creation**: the proposed [ADR-0324](decisions/0324-a-node-timer-takes-the-services-of-a-run-as-parameters.md): a node timer takes the services of a run as parameters, as an actor does for a call, and `[FromServices]` moves to `Elarion.Abstractions`. The example of the pages [Schedules and node timers](capabilities/schedules-and-timers.mdx) and [Work that runs later](concepts/background-work.mdx) lost what it loaded with each run; it is a singleton now and a test runs it. [Spec 0069](../specs/0069-schedules-and-node-timers.md) has FR-039 and FR-040
 * **Decision**: accepted [ADR-0323](decisions/0323-an-actor-takes-only-what-lives-as-long-as-it-does.md): an actor's constructor takes no scoped service, and a method takes it as a `[FromServices]` parameter from a scope of its call
 * **Update**: [ADR-0294](decisions/0294-the-innermost-tenant-scope-wins.md) covers a call in a tenant that writes for no tenant: it saved the caller's unsaved rows under none; [multi-tenancy](capabilities/multi-tenancy.mdx) and [jobs](capabilities/jobs.mdx) say what happens to them
 * **Update**: sending device commands was measured on a quiet machine: 5,000 take 2.8 s, not 1.3 s, since they are messages of the queue. [Devices](capabilities/devices.mdx), [ADR-0291](decisions/0291-a-queue-has-consumers-outside-the-application-and-device-commands-are-one.md), [spec 0142](../specs/0142-queue-consumers-outside-the-application.md) and [spec 0144](../specs/0144-client-commands.md) say so

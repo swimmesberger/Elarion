@@ -61,6 +61,8 @@ public ValueTask RefreshAsync(CancellationToken ct) { … }
   after each run ended.
 - Given a run that throws, then the error is logged and the next run comes five minutes later.
 - Given a host without a database, then the timer works.
+- Given a singleton whose timer loads a list from a scoped service, when two runs have ended, then every reader in the process gets the
+  list of the second run, and each run had a service of its own.
 
 ### The build catches the wrong choice (P1)
 
@@ -149,8 +151,12 @@ public ValueTask RefreshAsync(CancellationToken ct) { … }
 - **FR-027**: A run that throws MUST be logged and MUST NOT stop the timer.
 - **FR-028**: The interval, `InitialDelay` and `Enabled` MUST accept a configuration placeholder.
 - **FR-029**: The build MUST reject a method that does not return `Task` or `ValueTask`, takes anything but a
-  `CancellationToken`, or is generic, and an interval that cannot be read (`ELJOB011`).
+  `CancellationToken` and services (FR-039), or is generic, and an interval that cannot be read (`ELJOB011`).
 - **FR-030**: Each run of a timer MUST be recorded as a trace span, and failed runs as a metric, by the method's name.
+- **FR-039**: The method of a timer MUST be able to take services as parameters, marked with `[FromServices]` or `[FromKeyedServices]`. They
+  MUST come from the scope of the run.
+- **FR-040**: The build MUST reject a timer of a singleton that is registered only under its interfaces, because the timer would run on
+  another instance (`ELJOB011`).
 
 ### Composition
 

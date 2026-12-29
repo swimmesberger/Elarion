@@ -15,9 +15,6 @@ namespace Elarion.Generators;
 public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
     internal const string ActorAttributeMetadataName = "Elarion.Actors.ActorAttribute";
     private const string ReentrantAttributeDisplayName = "Elarion.Actors.ReentrantAttribute";
-    private const string FromServicesAttributeDisplayName = "Elarion.Actors.FromServicesAttribute";
-    // What a project with ASP.NET Core may write instead; as a plain parameter it would ask the caller for the service.
-    private const string MvcFromServicesAttributeDisplayName = "Microsoft.AspNetCore.Mvc.FromServicesAttribute";
     private const string ConsumeEventAttributeDisplayName = "Elarion.Abstractions.Messaging.ConsumeEventAttribute";
     private const string ActorContextMetadataName = "Elarion.Actors.IActorContext";
     private const string ActorContextGenericMetadataName = "Elarion.Actors.IActorContext`1";
@@ -425,7 +422,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
                     parameter.Name,
                     parameter.Type.ToDisplayString(NullableAwareFullyQualifiedFormat),
                     isCancellationToken,
-                    !isCancellationToken && IsService(parameter) ? InjectedService.From(parameter) : null));
+                    !isCancellationToken && InjectedService.IsMarked(parameter) ? InjectedService.From(parameter) : null));
             }
 
             if (invalid || cancellationTokenCount > 1) {
@@ -478,7 +475,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         bool RefuseServices(IMethodSymbol method, string reason) {
             var refused = false;
             foreach (var parameter in method.Parameters) {
-                if (!IsService(parameter)) continue;
+                if (!InjectedService.IsMarked(parameter)) continue;
 
                 refused = true;
                 diagnostics.Add(DiagnosticInfo.Create(ActorMethodWithoutScope, LocationInfo.From(parameter), method.Name, typeDisplay,
@@ -487,11 +484,6 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
 
             return refused;
         }
-    }
-
-    private static bool IsService(IParameterSymbol parameter) {
-        return InjectedService.IsKeyed(parameter) || parameter.GetAttributes().Any(static attribute =>
-            attribute.AttributeClass?.ToDisplayString() is FromServicesAttributeDisplayName or MvcFromServicesAttributeDisplayName);
     }
 
     // The provider an actor gets is its scope's own: what it resolves there lives as long as the actor.
