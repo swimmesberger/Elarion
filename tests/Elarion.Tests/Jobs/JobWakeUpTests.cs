@@ -261,8 +261,9 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
         var worker = node.Services.GetRequiredService<QueueWorker>();
         await worker.StartAsync(Ct);
         try {
-            // The application's own store and the two tenants'.
-            await Wait.UntilAsync(() => ((PostgreSqlHints)node.Services.GetRequiredService<INodeHints>()).Establishments >= 1 && worker.PollsByStore.Count == 3);
+            // The application's own store and the two tenants', each looked into at the start and when the node began to listen.
+            await Wait.UntilAsync(() => ((PostgreSqlHints)node.Services.GetRequiredService<INodeHints>()).Establishments >= 1
+                                        && worker.PollsByStore is { Count: 3 } polls && polls.Values.All(static count => count >= 2));
             await SettleAsync();
             var before = worker.PollsByStore;
             var tag = Tag();
