@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Caching;
@@ -105,7 +106,10 @@ public sealed class PostgreSqlSeveralNodesCachedAnswersTests(PostgreSqlMigration
     protected override int EventRounds => 1_000;
 
     private protected override CacheHost CreateNode(string connectionString, bool hasModule = true) {
-        return CreateNode(connectionString, static services => services.AddSeveralNodes(), hasModule);
+        return CreateNode(connectionString, static services => services
+            .AddSeveralNodes()
+            // Making the table's file longer is a lock wait too, for every writer, and a busy disk takes longer for it than the default.
+            .ConfigureElarionTransactions(static transactions => transactions.LockTimeout = TimeSpan.FromSeconds(30)), hasModule);
     }
 
     // The race, over the network: the queries of the other node overlap the commands all the time.
@@ -113,9 +117,12 @@ public sealed class PostgreSqlSeveralNodesCachedAnswersTests(PostgreSqlMigration
     public async Task Spec0150_SC002_In1000Rounds_NobodyWhoAsksAfterTheChangeArrived_GetsTheOldState() {
         const int notes = 4, rounds = 250;
         var random = new Random(150);
-        var delays = Enumerable.Range(0, 997).Select(_ => random.Next(0, 4)).ToArray();
+        var delays = Enumerable.Range(0, 997).Select(_ => random.NextDouble() * 2).ToArray();
         var reads = 0;
-        There.Probe.AfterRead = ct => Task.Delay(delays[Interlocked.Increment(ref reads) % delays.Length], ct);
+        // Up to twice as long as the last command took: on a busy server a query of a fixed length would be over before the commit.
+        var commandTook = TimeSpan.TicksPerMillisecond;
+        There.Probe.AfterRead = ct => Task.Delay(
+            TimeSpan.FromTicks((long)(delays[Interlocked.Increment(ref reads) % delays.Length] * Volatile.Read(ref commandTook))), ct);
         for (var note = 0; note < notes; note++) await Here.WriteAsync($"INSERT INTO cache_notes (id, name) VALUES ({$"n{note}"}, {"0"})");
         var overlapped = 0;
 
@@ -123,7 +130,9 @@ public sealed class PostgreSqlSeveralNodesCachedAnswersTests(PostgreSqlMigration
             var id = $"n{note}";
             for (var round = 1; round <= rounds; round++) {
                 var before = There.QueryAsync(id);
+                var started = Stopwatch.GetTimestamp();
                 await Here.SucceedAsync(new RenameCacheNote.Command(id, round.ToString()));
+                Volatile.Write(ref commandTook, Math.Min(Stopwatch.GetElapsedTime(started).Ticks, 50 * TimeSpan.TicksPerMillisecond));
                 if (!before.IsCompleted) Interlocked.Increment(ref overlapped);
                 // Whatever was committed before has arrived.
                 (await There.CatchUpAsync()).Should().BeTrue();
