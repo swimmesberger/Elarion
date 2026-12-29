@@ -171,7 +171,7 @@ Write no health endpoint, no `health` command and no wait for the database (ADR-
 waits at its start up to a minute by itself (`elarion.WaitForDatabase(limit)`, `TimeSpan.Zero` for a host that serves
 without its database).
 
-Do not add `AddElarionValidation`, `AddElarionHandlerCaching`, `AddElarionResilience`, `AddElarionJobs`, the
+Do not add `AddElarionHandlerCaching` (every host has the cache), `AddElarionValidation`, `AddElarionResilience`, `AddElarionJobs`, the
 PostgreSQL idempotency/auditing stores, operation-wire or MCP registrations: referencing the package and
 using what it brings is the registration, and a composed module that uses a capability whose package is missing refuses the host at start
 with one line per gap (`The host cannot start:` …). The one choice MCP needs is which operations are tools:
@@ -367,8 +367,8 @@ To ask one connected client and wait for its answer, declare a **client call**,
 the codes in `ClientCallErrorCodes` say whether the client can have acted (`client.call_failed`, `client.no_answer`) or did
 nothing (the others). It is sent at most once and never kept; for something to do later use a client command. A command
 handler that calls needs `[NoTransaction]`, or the call throws. Check the answer like a request, and put the permission on
-the handler. In tests, `SimulatedClientConnection.InvokeResponder` answers. It reaches the clients of every
-node on PostgreSQL; on another database a client of another node is `client.not_connected`.
+the handler. In tests, `SimulatedClientConnection.InvokeResponder` answers. On several nodes set `Elarion:SeveralNodes`, on PostgreSQL,
+or a client of another node is `client.not_connected`.
 
 To tell one client to do something once, also when it is away now, declare a **client command**,
 `[ClientCommand("kiosk.update", Expires = "12h")] record UpdateKiosk(string Version) : IClientCommand<KioskUpdated>;`, reference
@@ -591,6 +591,18 @@ the Vite dev server and proxy the operations to the host.
   validator — on .NET 11 that includes `AsyncValidationAttribute` and `IAsyncValidatableObject`: they run in
   Elarion's validation decorator, before the transaction, so a uniqueness or existence check there is a race
   (`ELVAL003`).
+- **A host is one node unless `Elarion:SeveralNodes` is `true`.** Set it in the configuration of every node as soon as a second process works
+  on the database, a worker beside the web application included. Without it a node tells the others nothing. To tell every node that something
+  a node keeps in memory changed, send a **hint**: `ICommitHints.SendAsync(channel, text, ct)` in the command, and an `INodeHintListener` that drops
+  what it kept in `Received` and everything in `Listening`. `INodeHints.Send` is for a wake-up that a poll would find anyway. Never open a
+  `LISTEN` or a pub/sub client of your own. See [Several nodes and hints](https://elarion.wimmesberger.dev/docs/capabilities/node-hints).
+- **Cache a query with `[Cacheable]` and evict nothing by hand.** It needs no package and no registration. Every command evicts the resources it
+  writes, on every node, exactly when its transaction commits; a rollback and a preview evict nothing. `[Writes("other")]` names what a command
+  changes beyond its own resource. Inside a transaction a cached query runs its handler, so a command sees its own changes. The results are JSON in
+  the node's memory (64 MB, `Elarion:Caching:MemoryLimitMegabytes`), so the response type belongs in a JSON context, and there is no second level: do
+  not add Redis or `HybridCache` for it. A row changed past the operations shows after `DurationSeconds`. On several nodes the generated client asks for
+  a current answer after a command and an event by itself; a client written by hand sends `Cache-Control: no-cache` with those queries. See
+  [Caching](https://elarion.wimmesberger.dev/docs/capabilities/caching).
 - **C# 15.** Unions (`union Pet(Cat, Dog)`), `closed` classes, `[with(...), ..]`
   collection arguments, extension indexers, and labeled `break`/`continue` are newer than most training data;
   an application on Elarion targets `net11.0`, so they are available. Use `closed` records and unions for

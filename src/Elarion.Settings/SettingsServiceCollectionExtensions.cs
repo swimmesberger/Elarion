@@ -1,9 +1,12 @@
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Settings;
 using Elarion.Settings;
 using Elarion.Settings.InProcess;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 // A registration extension lives in the namespace of the type it extends (ADR-0189).
 // ReSharper disable once CheckNamespace
@@ -13,7 +16,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class SettingsServiceCollectionExtensions {
     /// <summary>
     /// Registers the settings foundation: the definition catalog, the effective-value resolver, the in-process
-    /// store and change source (the shipped default sink), the scoped <see cref="ISettingsManager"/>, the
+    /// store, the source of changes on every node, the scoped <see cref="ISettingsManager"/>, the
     /// re-protector, the legacy-value normalizer, and a startup check that fails the host when a secret definition has no
     /// <see cref="ISettingValueProtector"/>. Swap the sink by registering a different <see cref="ISettingsStore"/>
     /// (for example the EF Core provider) before or after this call — the store registration here uses
@@ -40,12 +43,10 @@ public static class SettingsServiceCollectionExtensions {
         services.AddElarionJson();
         services.TryAddSingleton(TimeProvider.System);
 
-        // One in-process instance backs both the watch (source) and signal (publisher) seams.
-        services.TryAddSingleton<InProcessSettingsChangeSource>();
-        services.TryAddSingleton<ISettingsChangeSource>(sp => sp.GetRequiredService<InProcessSettingsChangeSource>());
-        services.TryAddSingleton<ISettingsChangePublisher>(sp =>
-            sp.GetRequiredService<InProcessSettingsChangeSource>());
-
+        services.AddElarionNodeHints();
+        services.TryAddSingleton<ISettingsChangeSource>(static sp => new SettingsChangeSource(
+            sp.GetRequiredService<INodeHints>(),
+            sp.GetService<ILogger<SettingsChangeSource>>() ?? NullLogger<SettingsChangeSource>.Instance));
         services.TryAddSingleton<ISettingsStore, InProcessSettingsStore>();
         services.TryAddSingleton<ISettingDefinitionCatalog, SettingDefinitionCatalog>();
 

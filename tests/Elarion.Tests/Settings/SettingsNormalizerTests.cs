@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using AwesomeAssertions;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Settings;
 using Elarion.Settings;
@@ -213,7 +214,7 @@ public sealed class SettingsNormalizerTests {
         using var provider = SettingsTestHost.Build(customize: services =>
             services.AddSingleton<ISettingsStore>(sp => new RacingStore(
                 new Elarion.Settings.InProcess.InProcessSettingsStore(
-                    sp.GetRequiredService<ISettingsChangePublisher>(), TimeProvider.System))));
+                    sp.GetRequiredService<INodeHints>(), TimeProvider.System))));
         var normalizer = SettingsTestHost.Scoped<ISettingNormalizer>(provider);
         await provider.GetRequiredService<ISettingsStore>()
             .SetAsync(SettingsScope.Global, "app:title", "legacy", null, cancellationToken: Ct);

@@ -12,6 +12,11 @@
     <ProjectReference Include="../Elarion.Abstractions/Elarion.Abstractions.csproj"/>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- A hint waits for a TransactionScope here as it does in a scope without a SQL session (ADR-0300). -->
+    <Compile Include="..\Shared\NodeHints\AmbientCommit.cs" LinkBase="NodeHints"/>
+  </ItemGroup>
+
   <!-- Bundle the row-mapper source generator's analyzer into this package (single home, like Elarion core's
        bundled generators), and run it on the records of this package's own stores. Shipping the generator inside the package that declares [SqlRecord] makes the
        reference self-sufficient: it runs in every assembly that has the package in its restore graph. ReferenceOutputAssembly=false

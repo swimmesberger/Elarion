@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Globalization;
 using Elarion.Abstractions.Connections;
+using Elarion.Abstractions.Coordination;
 using Elarion.Sql;
 using Elarion.Threading;
 using Microsoft.Extensions.Hosting;
@@ -27,10 +28,10 @@ namespace Elarion.Connections.PostgreSql;
 /// </remarks>
 internal sealed class PostgreSqlClientCallRelay(
     ISqlCatalogDatabase database,
-    ISqlHints hints,
+    INodeHints hints,
     IClientCallReceiver receiver,
     ILogger<PostgreSqlClientCallRelay> logger,
-    TimeProvider? timeProvider = null) : BackgroundService, IClientCallRelay, ISqlHintListener {
+    TimeProvider? timeProvider = null) : BackgroundService, IClientCallRelay, INodeHintListener {
     /// <summary>The channel of the hints.</summary>
     internal const string Channel = "elarion_client_calls";
 
@@ -67,6 +68,9 @@ internal sealed class PostgreSqlClientCallRelay(
     /// <inheritdoc />
     public async ValueTask<ClientCallAnswer> RelayAsync(ClientCallRequest request, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(request);
+        // On a host of one node nobody else can have the client.
+        if (!hints.ReachesOtherNodes) return new ClientCallAnswer { Outcome = ClientCallOutcome.NotConnected };
+
         // Text no connection has, which the database or the hint would refuse: an id can come from a request.
         var target = request.Target.ConnectionId ?? request.Target.PrincipalId!;
         if (target.Length > MaxTargetLength || target.Contains('\0', StringComparison.Ordinal))
@@ -120,6 +124,8 @@ internal sealed class PostgreSqlClientCallRelay(
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
+        if (!hints.ReachesOtherNodes) return;
+
         await using var listening = hints.Listen(Channel, this);
         using var timer = new PeriodicTimer(CleanUpInterval, _time);
         try {

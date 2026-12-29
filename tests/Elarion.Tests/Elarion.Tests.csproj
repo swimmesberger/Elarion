@@ -79,7 +79,6 @@
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.BulkOperations/Elarion.EntityFrameworkCore.BulkOperations.csproj"/>
     <ProjectReference Include="../../src/Elarion.ClientEvents/Elarion.ClientEvents.csproj"/>
     <ProjectReference Include="../../src/Elarion.ClientEvents.AspNetCore/Elarion.ClientEvents.AspNetCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.ClientEvents.PostgreSql/Elarion.ClientEvents.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Connections/Elarion.Connections.csproj"/>
     <ProjectReference Include="../../src/Elarion.Connections.AspNetCore/Elarion.Connections.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Testing.AspNetCore/Elarion.Testing.AspNetCore.csproj"/>
@@ -117,7 +116,6 @@
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all"/>
     <ProjectReference Include="../../src/Elarion.Settings/Elarion.Settings.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Settings.PostgreSql/Elarion.Settings.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Settings.DataProtection/Elarion.Settings.DataProtection.csproj"/>
     <ProjectReference Include="../../src/Elarion.DataProtection/Elarion.DataProtection.csproj"/>
     <ProjectReference Include="../../src/Elarion.Sql.Generators/Elarion.Sql.Generators.csproj"/>
@@ -153,8 +151,6 @@
     <ProjectReference Include="../../src/Elarion.Auditing/Elarion.Auditing.csproj"/>
     <ProjectReference Include="../../src/Elarion.FeatureFlags.OpenFeature/Elarion.FeatureFlags.OpenFeature.csproj"/>
     <ProjectReference Include="../../src/Elarion.FeatureFlags.FeatureManagement/Elarion.FeatureFlags.FeatureManagement.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Caching/Elarion.Caching.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Caching.PostgreSql/Elarion.Caching.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.RateLimiting/Elarion.RateLimiting.csproj"/>
     <ProjectReference Include="../../src/Elarion.Resilience/Elarion.Resilience.csproj"/>
     <ProjectReference Include="../../src/Elarion.Testing.PostgreSql/Elarion.Testing.PostgreSql.csproj"/>

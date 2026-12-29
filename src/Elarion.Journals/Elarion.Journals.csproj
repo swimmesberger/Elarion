@@ -23,6 +23,7 @@
     <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
     <Compile Include="..\Shared\WorkerStores\**\*.cs" LinkBase="WorkerStores"/>
     <Compile Include="..\Shared\SectionOptions\**\*.cs" LinkBase="SectionOptions"/>
+    <Compile Include="..\Shared\NodeHints\AmbientCommit.cs" LinkBase="NodeHints"/>
     <Compile Include="..\Shared\OwnFlow\**\*.cs" LinkBase="OwnFlow"/>
   </ItemGroup>
 

@@ -256,7 +256,7 @@ public static class PostgreSqlTenantStoreServiceCollectionExtensions {
         services.AddElarionTenantScoping();
         if (catalogConnectionString is null) {
             services.TryAddSingleton<NpgsqlDataSource>(static _ => throw MissingCatalog());
-            services.AddProviderOverDataSource(advisoryLockKey);
+            services.AddProviderOverDataSource(advisoryLockKey, false);
             return services.AddElarionTenantStores(static _ => throw MissingCatalog(), configure);
         }
 

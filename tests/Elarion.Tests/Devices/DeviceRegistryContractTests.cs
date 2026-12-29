@@ -667,6 +667,23 @@ public sealed class InMemoryDeviceRegistryTests : DeviceRegistryContractTests, I
     }
 }
 
+/// <summary>The registry's contract on PostgreSQL, on a host that is one node and writes the contacts seldom (ADR-0322).</summary>
+[Trait("Category", "Integration")]
+public sealed class OneNodeDeviceRegistryTests(PostgreSqlDevicesFixture fixture)
+    : DeviceRegistryContractTests, IClassFixture<PostgreSqlDevicesFixture>, IAsyncDisposable {
+    private StoreTestHost? _host;
+
+    protected override async Task<IServiceProvider> ServicesAsync() {
+        _host ??= await fixture.CreateHostAsync(StoreHost.Sql, static services =>
+            services.AddElarionNodeHints(static options => options.SeveralNodes = false));
+        return _host.Services;
+    }
+
+    public async ValueTask DisposeAsync() {
+        if (_host is not null) await _host.DisposeAsync();
+    }
+}
+
 /// <summary>The registry's contract on PostgreSQL.</summary>
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlDeviceRegistryTests(PostgreSqlDevicesFixture fixture)

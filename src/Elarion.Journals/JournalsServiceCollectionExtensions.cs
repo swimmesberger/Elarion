@@ -51,6 +51,7 @@ public static class JournalsServiceCollectionExtensions {
         services.AddElarionJson();
         services.AddElarionMessageContext();
         services.TryAddSingleton(TimeProvider.System);
+        services.AddElarionNodeHints();
         services.AddSingleton<JournalCatalog>();
         services.AddSingleton<JournalDatabase>();
         services.AddSingleton<JournalWakeUp>();

@@ -51,6 +51,7 @@ public static class QueuesServiceCollectionExtensions {
     private static void AddOnce(IServiceCollection services) {
         services.AddElarionJson();
         services.AddElarionMessageContext();
+        services.AddElarionNodeHints();
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<QueueCatalog>();
         services.AddSingleton<QueueDatabase>();

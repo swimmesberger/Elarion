@@ -67,7 +67,6 @@ public sealed class RegistrationByUseTests {
     // The streams each capability brings: its store's, and those of the layers it is built on.
     private static readonly Dictionary<ElarionCapability, string[]> Stores = new() {
         [ElarionCapability.Validation] = [],
-        [ElarionCapability.Caching] = [],
         [ElarionCapability.Resilience] = [],
         [ElarionCapability.Transactions] = [],
         [ElarionCapability.Rpc] = [],
@@ -155,8 +154,7 @@ public sealed class RegistrationByUseTests {
         ["The parts of the agents' own module and endpoints."] = [
             "AgentCaller", "AgentInterruptBroker", "AgentRuns", "AgentToolCatalog", "AgentToolInvoker", "AgentTurnHost"
         ],
-        ["What a store's own package swaps."] = ["InProcessSettingsChangeSource", "ISqlSettingsChangeNotifier"],
-        ["Generated code and endpoints read them, never a type of the application."] = ["ElarionOperationsMap", "OperationDispatcher", "IResiliencePolicyCatalog"]
+                ["Generated code and endpoints read them, never a type of the application."] = ["ElarionOperationsMap", "OperationDispatcher", "IResiliencePolicyCatalog"]
     };
 
     public static TheoryData<ElarionCapability> Capabilities => [.. Stores.Keys];

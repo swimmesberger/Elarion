@@ -11,8 +11,8 @@
        a single process built for cold-start speed (edge nodes, scale-to-zero, CLI-style lifetimes).
        The programming model stays the same as every Elarion app ([Operation] handlers registered by the
        generated module bootstrapper); these packages carry the whole data story:
-         Elarion.Migrations            — embedded V__ scripts applied before the host reports ready;
-         Elarion.Sql                   — [SqlRecord] generated mappers + injection-safe interpolation;
+         Elarion.Sql                   — embedded V__ scripts applied before the host reports ready, [SqlRecord] generated
+                                         mappers + injection-safe interpolation;
          Elarion.Sql.PostgreSql        — the single AddElarionPostgreSql picks the provider for both.
        Everything else is the stock slim builder. -->
   <ItemGroup>

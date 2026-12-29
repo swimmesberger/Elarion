@@ -294,6 +294,8 @@ retiring a device publishes neither.
 
 - **Never early, a little late.** Contacts are collected in memory and written about every 25 seconds, so they add no statement
   to a request. A device is marked between its limit and 90 seconds after it; its return shows within seconds.
+- **On a host of one node** `Device.LastSeenAt` is answered from memory and written every five minutes and when the node stops. After a crash it can be five
+  minutes too old, and a device that has not been heard since the start is marked up to seven minutes after its limit, as is every device while a second process is connected to the database. Read it with `IDevices`; the column `last_seen_at` of the table lags behind.
 - **An outage of your own alarms nobody.** After a start, and after a time without the database, a node waits the full
   `OfflineAfter` before it calls a device silent.
 - **Raising a limit** does not clear a mark. The next contact does.
@@ -471,8 +473,9 @@ link.Start(appliedConfiguration: hello.ConfigurationVersion);         // the dev
 ```
 
 From `Start` on, the target's `SendAsync` is called with what is open and then with each change, one call at a time. It works on
-whichever node the device is connected to: the row is the truth, a PostgreSQL notification wakes the link, and every 30 seconds each
-node compares its links with the rows in case a notification was lost.
+whichever node the device is connected to: the row is the truth, a [hint](/docs/capabilities/node-hints) wakes the link, and every 30
+seconds each node compares its links with the rows in case a hint was lost. The only node of a host does so every five minutes, because its own commits always wake
+the link. A host of several nodes sets `Elarion:SeveralNodes`; without it the other nodes notice at that interval.
 
 - **A device has one link.** When it opens another, the older one ends within 60 seconds, normally at once, through
   `ReplacedAsync`. Close the connection there.

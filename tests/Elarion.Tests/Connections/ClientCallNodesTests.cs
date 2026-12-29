@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using AwesomeAssertions;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Hosting;
@@ -333,8 +334,8 @@ public sealed class ClientCallNodesTests(ClientCallsFixture fixture) : IClassFix
     }
 
     /// <summary>The hints of a node that loses the first ones it sends.</summary>
-    private sealed class LossyHints : ISqlHints {
-        private ISqlHints? _inner;
+    private sealed class LossyHints : INodeHints {
+        private INodeHints? _inner;
         private int _losing;
 
         public int Losing {
@@ -343,23 +344,32 @@ public sealed class ClientCallNodesTests(ClientCallsFixture fixture) : IClassFix
         }
 
         public void Add(IServiceCollection services) {
-            var registered = services.Last(static service => service.ServiceType == typeof(ISqlHints));
-            services.AddSingleton<ISqlHints>(provider => {
-                _inner = (ISqlHints)(registered.ImplementationFactory?.Invoke(provider)
-                                     ?? ActivatorUtilities.CreateInstance(provider, registered.ImplementationType!));
+            var registered = services.Last(static service => service.ServiceType == typeof(INodeHints));
+            services.AddSingleton<INodeHints>(provider => {
+                _inner = (INodeHints)registered.ImplementationFactory!(provider);
                 return this;
             });
         }
 
-        public void Send(string channel, string name) {
+        public bool ReachesOtherNodes => true;
+
+        public void Send(string channel, string text) {
             if (Interlocked.Decrement(ref _losing) >= 0) return;
 
             Interlocked.Increment(ref _losing);
-            _inner!.Send(channel, name);
+            _inner!.Send(channel, text);
         }
 
-        public IAsyncDisposable Listen(string channel, ISqlHintListener listener) {
+        public Task SendAsync(string channel, string text, Task<bool>? commit = null) {
+            return _inner!.SendAsync(channel, text, commit);
+        }
+
+        public IAsyncDisposable Listen(string channel, INodeHintListener listener) {
             return _inner!.Listen(channel, listener);
+        }
+
+        public ValueTask<bool> CatchUpAsync(CancellationToken cancellationToken = default) {
+            return _inner!.CatchUpAsync(cancellationToken);
         }
     }
 
@@ -434,6 +444,7 @@ public sealed class TenantStoreClientCallTests(PostgreSqlMigrationsFixture fixtu
             return TenantHost.Create(services => {
                 services.AddLogging();
                 services.AddElarionPostgreSqlTenantStores(catalog);
+                services.AddSeveralNodes();
                 services.AddElarionPostgreSqlClientCalls();
                 ClientCallTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
             });

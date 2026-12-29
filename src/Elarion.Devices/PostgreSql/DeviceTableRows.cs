@@ -336,6 +336,21 @@ internal sealed partial record DeviceTenantRow {
     public required short State { get; init; }
 }
 
+/// <summary>A device that is silent for too long by what is written of it.</summary>
+[SqlRecord("elarion_devices")]
+internal sealed partial record SilentDeviceRow {
+    [SqlKey]
+    public required string DeviceId { get; init; }
+
+    public string? TenantId { get; init; }
+
+    public required string Kind { get; init; }
+
+    public required DateTimeOffset LastSeenAt { get; init; }
+
+    public DateTimeOffset? WatchedFrom { get; init; }
+}
+
 /// <summary>What counting a device's recent entries needs of them.</summary>
 [SqlRecord]
 internal sealed partial record DeviceHistoryMark {

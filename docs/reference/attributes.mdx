@@ -771,13 +771,13 @@ scope ([tenant isolation](/docs/capabilities/caching#tenant-isolation)).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `tags` | `params string[]` (ctor) → `Tags` | the operation's resources | Logical cache tags to invalidate after a successful handler result; without them the operation's resources (its name's prefix and `[Writes]`). |
+| `tags` | `params string[]` (ctor) → `Tags` | the operation's resources | Logical cache tags to evict when the command commits; without them the operation's resources (its name's prefix and `[Writes]`). |
 | `Scope` | `HandlerCacheScope` (init) | `Global` | `Global` evicts the globally shared entries **and** every user's `CurrentUser`-scoped entries for the tags (safe over-invalidation — the mutating caller is usually not the user whose cached read must be evicted); `CurrentUser` clears only the invoking user's entries. |
 
 <Callout type="warn">
-  **Runtime:** the cache itself was extracted out of Elarion core ([ADR-0017](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0017-dependency-light-core.md)). `[Cacheable]`/`[CacheInvalidate]`
-  now **require** the `Elarion.Caching` package: referencing it is enough, because `builder.AddElarion(…)` registers the
-  `HybridCache`-backed `IHandlerCache` when a composed handler caches. Without it the host refuses to start.
+  **Several nodes:** the results are in the memory of each node. A host with more than one process on its database,
+  a worker beside the web application included, sets `Elarion:SeveralNodes`; otherwise the other nodes answer an
+  evicted result until its duration has passed. See [Several nodes](/docs/capabilities/caching#several-nodes).
 </Callout>
 
 See [Caching](/docs/capabilities/caching).
@@ -1575,6 +1575,18 @@ public sealed record InvoiceChanged : IClientEvent { /* … */ }
 ```
 
 See [Client events](/docs/capabilities/events/client-events#per-tenant-topics).
+
+### `[PublishedOnEveryNode]`
+
+- **Package:** `Elarion.Abstractions` (ClientEvents) · **Applies to:** class (single, not inherited)
+- **Triggers:** says that every node publishes the events of this `IClientEvent` contract itself, each for its own subscribers, as with live values that each node reads from the same feed. An event stays on the node that published it, where it otherwise goes to all nodes of a host with `Elarion:SeveralNodes`. On one node it changes nothing. The options form is `PublishedOnEveryNode()`.
+
+```csharp
+[PublishedOnEveryNode]   // each node reads the feed
+public sealed record QuoteChanged : IClientEvent { /* … */ }
+```
+
+See [Live values on every node](/docs/capabilities/events/streams#live-values-on-every-node).
 
 ### `[SubscriptionObserver<TObserver>]`
 

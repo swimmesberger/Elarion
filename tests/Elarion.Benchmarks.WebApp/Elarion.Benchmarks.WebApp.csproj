@@ -41,7 +41,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Catalog/Migrations/**/*.sql"/>
+    <EmbeddedResource Include="Catalog/Migrations*/**/*.sql"/>
   </ItemGroup>
 
   <!-- A package consumer gets these from the packages' buildTransitive folders; from source they are imported. -->

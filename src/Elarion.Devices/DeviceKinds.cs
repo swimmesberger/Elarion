@@ -12,7 +12,7 @@ public sealed class DeviceKinds {
     /// <summary>The configuration section with one section per kind.</summary>
     public const string Section = "Elarion:Devices:Kinds";
 
-    private static readonly TimeSpan ShortestLimit = TimeSpan.FromMinutes(1);
+    internal static readonly TimeSpan ShortestLimit = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan LongestLimit = TimeSpan.FromDays(90);
 
     private readonly FrozenDictionary<string, DeviceKindDescriptor> _declared;

@@ -22,8 +22,18 @@ public sealed class QueuesOptions {
     /// <summary>How many calls of handlers run at once on this node, across all queues without places of their own.</summary>
     public int MaxConcurrency { get; set; } = 10;
 
-    /// <summary>How often an idle node looks for due messages nobody told it of.</summary>
+    /// <summary>
+    /// How often an idle node looks for due messages nobody told it of. A worker that is the only one, on a host that is not set
+    /// up for several nodes (<c>Elarion:SeveralNodes</c>), asks PostgreSQL only when a message comes due, and every 30 seconds
+    /// all the same (ADR-0322); the interval is then how late it may start one that was due later.
+    /// </summary>
     public TimeSpan PollingInterval { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// How long the only worker goes without a look while nothing is due and nobody tells it anything (ADR-0322). Not a setting:
+    /// it bounds what a lost wake-up costs, and only the tests need another value.
+    /// </summary>
+    internal TimeSpan LongestRest { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// Whether a message this node cannot start at once wakes the workers of the other nodes, on PostgreSQL. Without it they

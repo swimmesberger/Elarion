@@ -357,8 +357,8 @@ session; an extension of the list needs a decision record.
 _Avoid_: EF tier, host tier, EF Core support, EF integration
 
 **Scale tier**:
-The size Elarion's shipped defaults are built for: one to ten nodes, vertical first, on the one PostgreSQL the
-application already runs. Beyond it a seam is replaced; a default does not grow.
+The size Elarion is built for: one to ten nodes, vertical first, on the one PostgreSQL the application already runs. One
+node is the default, and what only several need is opt-in. Beyond it a seam is replaced; a default does not grow.
 _Avoid_: small scale, enterprise scale, supported scale
 
 ### Source generation
@@ -742,6 +742,11 @@ The row one running process renews to show that it lives; its messages go to oth
 no lease of its own: the worker and the attempt it was claimed with keep a worker that was given up from finishing it.
 _Avoid_: heartbeat, visibility timeout, job lease
 
+**Resting worker**:
+A worker of queues or journals that is alone on a host of one node. It asks the database when something is due, when a commit of its process tells it to,
+and twice a minute in any case, and leaves out what only finds other workers (ADR-0322). Its lease goes on.
+_Avoid_: idle worker (which has nothing to do, on any host), sleeping worker, single-node mode
+
 **Job across tenants**:
 A job of the whole application (`[AcrossTenants]` beside `[Job]`), which runs once and in no tenant. Every other job
 belongs to the tenant it was enqueued in (ADR-0224).
@@ -816,10 +821,20 @@ certainly did not arrive (ADR-0311).
 _Avoid_: idempotency key (which belongs to a command), deduplication id
 
 **Hint**:
-A message without a guarantee that one node sends the others through the database (`ISqlHints`; `NOTIFY` on PostgreSQL),
-so they look now and not at their next poll. It carries a name and no data, and one that is lost costs a polling
-interval and nothing else (ADR-0225).
+A short text without a guarantee by which a node tells every node of the host, itself included, that something changed (`INodeHints`, ADR-0300).
+It is sent after the commit when a poll would find the change anyway, and with the commit when nothing else would (`ICommitHints`). It says where to
+look and not what is there (only a client event travels whole), and a node knows when it may have missed one. It leaves the process only on a host with several nodes, there as a `NOTIFY` of PostgreSQL.
 _Avoid_: signal (a workflow's), notification, event, message
+
+**Eviction**:
+Taking the cached results of a tag out of the memory of every node, by a hint that goes with the commit of the command that made them old. A
+rollback evicts nothing (`[CacheInvalidate]`, ADR-0301).
+_Avoid_: purge, flush, cache clear
+
+**Current answer**:
+An answer that contains every change committed before the question, on whatever node. A request asks for it with `Cache-Control: no-cache`; work that
+is no request always gets it. It still comes from the cache when nothing changed (`ICacheFreshness`, ADR-0301).
+_Avoid_: fresh read, cache bypass, strong consistency
 
 **Durable object**:
 A class with a key per instance, typed methods, a small state and one alarm. Each call is a **turn**; one that may change
@@ -1002,7 +1017,8 @@ _Avoid_: device key (which signs a challenge), API token (an app password's), ac
 
 **Contact**:
 Any sign that a device is there: a request it signed in for, a message on its connection, a report, or an open connection
-whose endpoint demands an answer to its pings. The time of the last one is kept in its row (ADR-0270).
+whose endpoint demands an answer to its pings. The time of the last one is kept in its row (ADR-0270), on a host of one node
+minutes late, because the node answers it from memory (ADR-0322).
 _Avoid_: heartbeat (one way a device makes contact), ping
 
 **Presence**:

@@ -13,6 +13,7 @@ using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Sqlite;
 using Elarion.Testing.PostgreSql;
 using Elarion.Testing.Sql;
+using Elarion.Tests.Infrastructure;
 using Elarion.Tests.SqlTenancy;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -658,10 +659,10 @@ public abstract class OutsideConsumerScenarios {
 public sealed class OutsideConsumerWakeUpTests {
     [Fact]
     public async Task Spec0142_FR008_AMessageForAConsumerOutside_WakesNoWorker() {
-        var sent = new SentHints();
+        var sent = new LostHints();
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton<ISqlHints>(sent);
+        services.ReplaceNodeHints(sent);
         QueueFixture.Add(services);
         await using var provider = services.BuildServiceProvider();
         var hints = provider.GetRequiredService<QueueHints>();
@@ -669,18 +670,6 @@ public sealed class OutsideConsumerWakeUpTests {
         hints.Committed("", "tests.labels", null);
         hints.Committed("", "tests.expiring", null);
 
-        Assert.Equal([$"{QueueHints.Channel}:/tests.expiring"], sent.All);
-    }
-
-    private sealed class SentHints : ISqlHints {
-        public List<string> All { get; } = [];
-
-        public void Send(string channel, string name) {
-            All.Add(channel + ":" + name);
-        }
-
-        public IAsyncDisposable Listen(string channel, ISqlHintListener listener) {
-            throw new NotSupportedException();
-        }
+        Assert.Equal([$"{QueueHints.Channel}:/tests.expiring"], sent.Sent);
     }
 }

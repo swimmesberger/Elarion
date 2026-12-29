@@ -54,6 +54,7 @@ internal static class DeviceRegistration {
         services.TryAddScoped<DeviceOpenWorkReader>();
         AddDeclarations(services);
         services.TryAddSingleton<DeviceCommandLayer>();
+        services.AddElarionNodeHints();
         services.TryAddSingleton<DeviceLinkWakes>();
         services.TryAddSingleton<DeviceLinks>();
         services.TryAddSingleton<IDeviceLinks>(static provider => provider.GetRequiredService<DeviceLinks>());

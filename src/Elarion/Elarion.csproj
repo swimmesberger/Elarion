@@ -68,6 +68,7 @@
 
   <ItemGroup>
     <!-- Starts the component's own timers and loops without the creator's execution context (spec 0086, FR-042). -->
+    <Compile Include="..\Shared\NodeHints\**\*.cs" LinkBase="NodeHints"/>
     <Compile Include="..\Shared\OwnFlow\**\*.cs" LinkBase="OwnFlow"/>
     <Compile Include="..\Shared\PlainCommandHint\**\*.cs" LinkBase="PlainCommandHint"/>
     <Compile Include="..\Shared\WayIn\**\*.cs" LinkBase="WayIn"/>

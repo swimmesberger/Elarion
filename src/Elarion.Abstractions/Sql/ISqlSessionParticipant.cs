@@ -50,7 +50,8 @@ public interface ISqlSessionParticipant {
     /// <summary>
     /// What the participant holds that is not written yet, as a name for an error message (an EF Core context with unsaved
     /// changes answers its type's name), or <see langword="null"/> when it holds nothing. A run with one transaction per
-    /// item asks before the first one, because that item would commit it. The default holds nothing.
+    /// item asks before the first one, because that item would commit it. A cached query asks too, and then runs its
+    /// handler, whose reads may contain what is held (ADR-0301). The default holds nothing.
     /// </summary>
     string? PendingChanges => null;
 

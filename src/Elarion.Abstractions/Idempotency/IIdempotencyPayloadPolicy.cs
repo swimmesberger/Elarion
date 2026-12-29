@@ -5,7 +5,7 @@ namespace Elarion.Abstractions.Idempotency;
 /// <summary>
 /// The generated, per-handler idempotency policy: the compile-time <c>[Idempotent]</c> options plus
 /// AOT-safe serialization of the handler's <c>Result&lt;T&gt;</c> outcome for storage and replay. Mirrors
-/// <see cref="Elarion.Abstractions.Caching.IHandlerCachePayloadPolicy{TRequest, TResponse}"/>.
+/// <see cref="Elarion.Abstractions.Caching.IHandlerCachePolicy{TRequest, TResponse}"/>.
 /// </summary>
 /// <typeparam name="TRequest">The handler request type.</typeparam>
 /// <typeparam name="TResponse">The handler response type (a <c>Result&lt;T&gt;</c>).</typeparam>

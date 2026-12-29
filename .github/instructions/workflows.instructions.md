@@ -14,6 +14,12 @@ action first and pin it. Do not rely on remembered versions: stale action pins c
 warnings and avoidable breakage.
 Look a release up with `gh api repos/<owner>/<action>/releases/latest --jq .tag_name`.
 
+## Keep CI fast
+
+Every pull request waits for CI, and it already does too much rather than too little. Do not add a job, a step or a
+sample's tests to it, and do not propose one as a follow-up, unless the maintainer asked for it. A change that affects a
+sample runs that sample's tests by hand before the review instead.
+
 ## Publishing
 
 Trusted publishing uses OIDC. `<VersionPrefix>` in `Directory.Build.props` is the source of truth for the

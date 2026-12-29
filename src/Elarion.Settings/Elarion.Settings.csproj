@@ -1,16 +1,23 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Runtime-changeable settings for Elarion: declared setting definitions resolved through one layered resolver, a store in the host's SQL database (PostgreSQL, SQLite) or in memory with change notification (the sink side) and an AOT-clean typed accessor (the consuming side), supporting global and per-user scopes, secrets protected at rest, deployment-configuration pinning, and an IConfiguration source that projects the settings into options.</Description>
+    <Description>Runtime-changeable settings for Elarion: declared setting definitions resolved through one layered resolver, a store in the host's SQL database (PostgreSQL, SQLite) or in memory, whose changes reach the watchers of every node (the sink side) and an AOT-clean typed accessor (the consuming side), supporting global and per-user scopes, secrets protected at rest, deployment-configuration pinning, and an IConfiguration source that projects the settings into options.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <!-- A changed setting is a hint to every node, and its channel is the core's (ADR-0300). -->
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Listens to the other nodes from the first watch on (ADR-0300). -->
+    <Compile Include="..\Shared\NodeHints\LazyListening.cs" LinkBase="NodeHints"/>
   </ItemGroup>
 
   <ItemGroup>
