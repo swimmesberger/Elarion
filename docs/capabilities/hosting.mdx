@@ -149,10 +149,10 @@ See [Serialization](/docs/capabilities/serialization) for the canonical `IElario
 A package that only comes along with another one costs a host nothing. These are uses:
 
 - a declaration on a type of a composed module: `[Idempotent]`, `[Auditable]`, `[Cacheable]`, `[Job]`, `[Queue]`, `[Workflow]`,
-  `[ClientCommand]`, `[ConsumeEvent]` of an integration event and `[ConsumeJournal]`, on a method of an actor too, a declared
+  `[ClientCommand]`, `[WebhookReceiver]`, `[ConsumeEvent]` of an integration event and `[ConsumeJournal]`, on a method of an actor too, a declared
   setting, a resource filter with `Shared = true`;
 - a constructor parameter whose type is a contract of the package, such as `IJobs`, `IQueue<T>`, `IIntegrationEventBus`,
-  `ISettingsManager`, `IAppPasswords`, `IDevices` or `IClientCalls`: on a type of a composed module, on a
+  `ISettingsManager`, `IAppPasswords`, `IDevices`, `IMailer` or `IClientCalls`: on a type of a composed module, on a
   [kernel service](/docs/concepts/services#kernel-services), or on a class of the host's own project. A parameter that may be
   missing (`IJobs? jobs = null`) registers a referenced package and refuses no host without it.
 
@@ -161,8 +161,8 @@ names. The tables follow the build and not the configuration: a module that is s
 counts, so two nodes of one database have the same tables.
 
 What works on its own is registered with the reference: validation, MCP, OpenAPI, and the [key ring](/docs/capabilities/key-ring),
-which Data Protection uses without a type that says so. A package with a module of its own, such as `Elarion.Jobs`, `Elarion.Devices`
-or `Elarion.Agents`, is used by that module.
+which Data Protection uses without a type that says so. A package with a module of its own, such as `Elarion.Jobs`, `Elarion.Devices`,
+`Elarion.Mail` or `Elarion.Agents`, is used by that module.
 
 ### A use the build does not see
 

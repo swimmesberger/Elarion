@@ -47,6 +47,8 @@ internal static class ModuleDefaultsEmitter {
     public const string AddClientCallsMethod = "AddClientCalls";
     public const string AddOutsideConsumersMethod = "AddOutsideConsumers";
     public const string AddClientCommandsMethod = "AddClientCommands";
+    public const string AddWebhookEventsMethod = "AddWebhookEvents";
+    public const string AddWebhookReceiversMethod = "AddWebhookReceivers";
 
     /// <summary>The method that records what the module uses, which the host calls whether the module is on or off.</summary>
     public const string RecordUsesMethod = "RecordUses";
@@ -61,6 +63,7 @@ internal static class ModuleDefaultsEmitter {
     public const string RecordContractUsesMethod = "RecordContractUses";
     public const string RecordEventConsumerUsesMethod = "RecordEventConsumerUses";
     public const string RecordActorUsesMethod = "RecordActorUses";
+    public const string RecordWebhookReceiverUsesMethod = "RecordWebhookReceiverUses";
 
     public const string ServiceCollectionFqn =
         "global::Microsoft.Extensions.DependencyInjection.IServiceCollection";
@@ -93,7 +96,9 @@ internal static class ModuleDefaultsEmitter {
         AddDeviceKindsMethod,
         AddClientCallsMethod,
         AddOutsideConsumersMethod,
-        AddClientCommandsMethod
+        AddClientCommandsMethod,
+        AddWebhookEventsMethod,
+        AddWebhookReceiversMethod
     ];
 
     /// <summary>
@@ -110,7 +115,8 @@ internal static class ModuleDefaultsEmitter {
         RecordSettingUsesMethod,
         RecordContractUsesMethod,
         RecordEventConsumerUsesMethod,
-        RecordActorUsesMethod
+        RecordActorUsesMethod,
+        RecordWebhookReceiverUsesMethod
     ];
 
     public static string SiblingClassName(string moduleTypeName) {

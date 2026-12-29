@@ -66,7 +66,9 @@ public sealed class PackageGraphTests {
         ["Elarion.Validation"] = ["Microsoft.Extensions.Validation"],
         ["Elarion.WebDav"] = ["Npgsql"],
         ["Elarion.WebDav.AspNetCore"] = [AspNetCore, "Npgsql"],
-        ["Elarion.WebPush.AspNetCore"] = [AspNetCore]
+        ["Elarion.WebPush.AspNetCore"] = [AspNetCore],
+        ["Elarion.WebhookReceivers.AspNetCore"] = [AspNetCore, "Npgsql"],
+        ["Elarion.Webhooks"] = ["Npgsql"]
     };
 
     [Fact]

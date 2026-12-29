@@ -330,6 +330,16 @@ internal sealed class MessageEndings(StoreDialect sql, QueueTables tables, Queue
             $"NOT EXISTS (SELECT 1 FROM {tables.S} s WHERE s.queue = {queue} AND (s.paused_on_utc IS NOT NULL OR s.held_until > {now}))");
     }
 
+    /// <summary>That nobody holds the key of a message <c>m</c>; true for one without a key.</summary>
+    /// <remarks>
+    /// The subquery names nothing of <c>m</c>, so PostgreSQL reads the held keys once, into a hash, and passes the messages of a held
+    /// key in the order of the index. One that looks up the key of each message takes about three times as long for a long backlog.
+    /// </remarks>
+    public static SqlStatement KeyIsOpen(QueueTables tables, DateTimeOffset now) {
+        return new SqlStatement(
+            $"(m.key IS NULL OR (m.queue, m.key) NOT IN (SELECT h.queue, h.key FROM {tables.K} h WHERE h.held_until > {now}))");
+    }
+
     /// <summary>That a message <c>m</c> may still begin.</summary>
     public static SqlStatement MayBegin(DateTimeOffset now) {
         return new SqlStatement($"(m.expires_on_utc IS NULL OR m.expires_on_utc > {now})");
@@ -343,6 +353,17 @@ internal sealed class MessageEndings(StoreDialect sql, QueueTables tables, Queue
              INSERT INTO {tables.S} AS s (queue, held_until, hold_reason) VALUES ({queue}, {until}, {reason})
              ON CONFLICT (queue) DO UPDATE SET held_until = excluded.held_until, hold_reason = excluded.hold_reason
              WHERE s.held_until IS NULL OR s.held_until < excluded.held_until
+             """, ct);
+    }
+
+    /// <summary>Starts no message of the key until then; a longer hold stays.</summary>
+    public static Task HoldKeyAsync(ISqlStatementSession session, QueueTables tables, string queue, string key, DateTimeOffset until,
+        string? reason, CancellationToken ct) {
+        return session.ExecuteAsync(
+            $"""
+             INSERT INTO {tables.K} AS h (queue, key, held_until, hold_reason) VALUES ({queue}, {key}, {until}, {reason})
+             ON CONFLICT (queue, key) DO UPDATE SET held_until = excluded.held_until, hold_reason = excluded.hold_reason
+             WHERE h.held_until < excluded.held_until
              """, ct);
     }
 

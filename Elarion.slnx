@@ -51,6 +51,7 @@
     <Project Path="src/Elarion.Journals/Elarion.Journals.csproj"/>
     <Project Path="src/Elarion.Queues/Elarion.Queues.csproj"/>
     <Project Path="src/Elarion.ClientCommands/Elarion.ClientCommands.csproj"/>
+    <Project Path="src/Elarion.Mail/Elarion.Mail.csproj"/>
     <Project Path="src/Elarion.Workflows/Elarion.Workflows.csproj"/>
     <Project Path="src/Elarion.DurableObjects/Elarion.DurableObjects.csproj"/>
     <Project Path="src/Elarion.RateLimiting/Elarion.RateLimiting.csproj"/>
@@ -90,6 +91,8 @@
     <Project Path="src/Elarion.Typst/Elarion.Typst.csproj"/>
     <Project Path="src/Elarion.WebDav/Elarion.WebDav.csproj"/>
     <Project Path="src/Elarion.WebDav.AspNetCore/Elarion.WebDav.AspNetCore.csproj"/>
+    <Project Path="src/Elarion.WebhookReceivers.AspNetCore/Elarion.WebhookReceivers.AspNetCore.csproj"/>
+    <Project Path="src/Elarion.Webhooks/Elarion.Webhooks.csproj"/>
     <Project Path="src/Elarion.WebPush/Elarion.WebPush.csproj"/>
     <Project Path="src/Elarion.WebPush.AspNetCore/Elarion.WebPush.AspNetCore.csproj"/>
     <Project Path="src/Elarion/Elarion.csproj"/>

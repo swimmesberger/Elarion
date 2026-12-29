@@ -124,7 +124,7 @@ interface in front of either.
 
 **Why:** the rule for *what to hide behind an abstraction* is whether you depend on a dependency's
 **intent** or its **specifics**. Email is intent-only — you say "send this", and SMTP vs SES is
-interchangeable — so it belongs behind a port (`IEmailSender`). The database is the opposite: a unique
+interchangeable — so it belongs behind a port ([`IMailer`](/docs/capabilities/mail)). The database is the opposite: a unique
 constraint *is* a business rule, an index exists for a specific query, and the SQL you write is
 provider-specific. You depend on its **specifics**, so wrapping it (a repository, or an `IAppDbContext`
 interface) only hides the model you are actually programming against — and forces a leaky escape hatch

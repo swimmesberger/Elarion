@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Mail for Elarion (spec 0158, ADR-0311): a module enqueues a mail with IMailer in its own transaction, and the package sends it through Resend or through a relay that speaks Resend's request shape, once, with the same key and the same bytes in every attempt, follows the receipt by asking or by the webhooks of Resend, and says what became of it. A mail nobody can know about is Uncertain and is not sent again. A record beside a message of Elarion.Queues, on the PostgreSQL or SQLite database the application already runs, with a migration stream of its own; Development captures the mails, and a transport of the application's own, for example over SMTP, is one interface.</Description>
+    <PackageTags>elarion;mail;email;resend;queue;transactional;postgresql;sqlite;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+    <!-- A mail is sent by a message of the queue, which tries it again and holds an account that is away (ADR-0311, ADR-0314). -->
+    <ProjectReference Include="..\Elarion.Queues\Elarion.Queues.csproj"/>
+    <!-- The records are written on the SQL session (ADR-0145), with generated [SqlRecord] mappers, and their tables are a stream of the
+         host's migration plan (ADR-0143). -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Http"/>
+  </ItemGroup>
+
+  <!-- The row mappers are generated into this assembly; nothing of the generator ships with the package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <!-- The package declares the Mail module (its operations, FR-048), so the Elarion generator runs on it, as on any module assembly. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+  <Import Project="..\Elarion\buildTransitive\Elarion.targets"/>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+    <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
+    <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
+    <Compile Include="..\Shared\CommitNotice\**\*.cs" LinkBase="CommitNotice"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

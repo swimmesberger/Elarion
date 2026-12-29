@@ -420,6 +420,9 @@ public static class ElarionHostRequirements {
             ElarionCapability.Devices => "commands to devices",
             ElarionCapability.Settings => "classes that declare settings",
             ElarionCapability.ResourceGrants => "resource filters with shares",
+            ElarionCapability.Mail => "types that send mails",
+            ElarionCapability.Webhooks => "types that send webhooks",
+            ElarionCapability.WebhookReceivers => "receivers of webhooks",
             _ => $"handlers that use {capability}"
         };
     }

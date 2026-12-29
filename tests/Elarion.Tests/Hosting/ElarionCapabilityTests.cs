@@ -39,7 +39,10 @@ public sealed class ElarionCapabilityTests {
                 [ElarionCapability.AppPasswords] = 22,
                 [ElarionCapability.ResourceGrants] = 23,
                 [ElarionCapability.Devices] = 24,
-                [ElarionCapability.DeviceUpdates] = 25
+                [ElarionCapability.DeviceUpdates] = 25,
+                [ElarionCapability.Mail] = 26,
+                [ElarionCapability.Webhooks] = 27,
+                [ElarionCapability.WebhookReceivers] = 28
             });
     }
 }

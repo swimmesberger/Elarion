@@ -60,6 +60,20 @@ public sealed class ProtectedColumnStartTests : IDisposable {
         await host.StopAsync(Ct);
     }
 
+    // A confidential mail is a protected column of the mail package, which no module of the application injects a protector for.
+    [Fact]
+    public void AModuleThatSendsMails_GetsTheProtector_ForItsConfidentialOnes() {
+        var builder = Builder(Environments.Development);
+        Compose(builder, elarion => {
+            elarion.Services.AddSingleton(new ElarionCapabilityUse {
+                Capability = ElarionCapability.Mail, Module = "Accounts", Handler = "RequestPasswordReset"
+            });
+            DataProtectionPackageDefaults.Register(elarion);
+        });
+
+        builder.Services.Should().ContainSingle(descriptor => descriptor.ServiceType == typeof(IColumnProtector));
+    }
+
     [Fact]
     public void ThePackage_RegistersNothing_WhenNoComposedModuleProtectsColumns() {
         var builder = Builder(Environments.Production);

@@ -11,8 +11,10 @@ using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Journals;
+using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Webhooks;
 using Elarion.Abstractions.Workflows;
 using Elarion.Agents;
 using Elarion.Agents.Operations;
@@ -24,8 +26,10 @@ using Elarion.Devices.Updates;
 using Elarion.Devices.Updates.Operations;
 using Elarion.Hosting;
 using Elarion.Jobs.Operations;
+using Elarion.Mail.Operations;
 using Elarion.Migrations;
 using Elarion.Settings;
+using Elarion.Webhooks.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Xunit;
@@ -92,7 +96,11 @@ public sealed class RegistrationByUseTests {
         ],
         [ElarionCapability.DeviceUpdates] = [
             "Elarion.Devices.Updates", "Elarion.Devices", "Elarion.Devices.Work", "Elarion.ClientCommands", "Elarion.Queues", "Elarion.Connections"
-        ]
+        ],
+        [ElarionCapability.Mail] = ["Elarion.Queues", "Elarion.Mail"],
+        [ElarionCapability.Webhooks] = ["Elarion.Queues", "Elarion.Webhooks"],
+        // A webhook is taken once: its id is a key of the idempotency store.
+        [ElarionCapability.WebhookReceivers] = ["Elarion.Queues", "Elarion.Idempotency"]
     };
 
     // The contracts of a store, each with the capabilities that stay away from it.
@@ -112,7 +120,9 @@ public sealed class RegistrationByUseTests {
         [typeof(IResourceGrantStore)] = ElarionCapability.ResourceGrants,
         [typeof(IDevices)] = ElarionCapability.Devices,
         [typeof(IDeviceReleases)] = ElarionCapability.DeviceUpdates,
-        [typeof(IAgentSessionStore)] = ElarionCapability.Agents
+        [typeof(IAgentSessionStore)] = ElarionCapability.Agents,
+        [typeof(IMailer)] = ElarionCapability.Mail,
+        [typeof(IWebhookPublisher)] = ElarionCapability.Webhooks
     };
 
     // A service of a battery beside its store, which a host may bring on its own.
@@ -130,13 +140,16 @@ public sealed class RegistrationByUseTests {
     private static readonly Dictionary<string, string[]> WithoutACapability = new() {
         ["The application implements or registers them, and the battery reads them all."] = [
             "IQueueHandlerSource", "QueueHandlerDescriptor", "IJobDescriptorSource", "IJournalConsumerSource", "JournalDescriptor", "IJobEndObserver",
-            "IClientConnectionObserver", "IAgentApprovalPolicy", "IVariableSource", "ElarionCapabilityUse"
+            "IClientConnectionObserver", "IAgentApprovalPolicy", "IVariableSource", "ElarionCapabilityUse",
+            "IMailAccounts", "IWebhookSources", "WebhookReceiverDescriptor"
         ],
-        ["A test drives the battery with them, on a host that has it."] = ["IQueueTestSupport", "IJournalTestSupport", "IJobTestSupport", "IEventTestSupport"],
+        ["A test drives the battery with them, on a host that has it."] = [
+            "IQueueTestSupport", "IJournalTestSupport", "IJobTestSupport", "IEventTestSupport", "IMailTestSupport", "IWebhookTestSupport", "IWebhookReceivers"
+        ],
         ["Part of an audited handler, which is a use already."] = ["IAuditScope", "AuditScope"],
         ["Options the host sets."] = [
             "IdempotencyPurgeOptions", "AuditRetentionOptions", "ClientCommandsOptions", "AgentsOptions", "CopilotAgentOptions",
-            "ElarionConnectionsOptions", "SettingsOptions", "DeviceOptions", "DeviceUpdateOptions"
+            "ElarionConnectionsOptions", "SettingsOptions", "DeviceOptions", "DeviceUpdateOptions", "WebhooksOptions", "WebhookReceiversOptions"
         ],
         ["The connections of the host's transports, which register them: a store is needed for calls only."] = [
             "IClientConnectionRegistry", "ClientConnectionEventBridge", "IClientCallReceiver", "IClientCallRelay"
@@ -305,6 +318,8 @@ public sealed class RegistrationByUseTests {
         UsesOf(DevicesModuleElarionModuleServices.RecordUses).Should().BeEquivalentTo([ElarionCapability.Devices]);
         UsesOf(DeviceUpdatesModuleElarionModuleServices.RecordUses).Should().BeEquivalentTo([ElarionCapability.DeviceUpdates]);
         UsesOf(AgentsModuleElarionModuleServices.RecordUses).Should().BeEquivalentTo([ElarionCapability.Agents]);
+        UsesOf(MailModuleElarionModuleServices.RecordUses).Should().BeEquivalentTo([ElarionCapability.Mail, ElarionCapability.Queues]);
+        UsesOf(WebhooksModuleElarionModuleServices.RecordUses).Should().BeEquivalentTo([ElarionCapability.Webhooks, ElarionCapability.Queues]);
 
         static IEnumerable<ElarionCapability> UsesOf(Action<IServiceCollection, bool> record) {
             var on = Recorded(record, false);

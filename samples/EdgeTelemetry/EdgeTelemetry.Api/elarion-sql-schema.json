@@ -113,6 +113,11 @@
           "kind": "code",
           "version": "2",
           "name": "QueueExpiryMigration"
+        },
+        {
+          "kind": "code",
+          "version": "4",
+          "name": "QueueKeysMigration"
         }
       ]
     },
@@ -1526,6 +1531,47 @@
           "name": "pk_elarion_journals",
           "columns": [
             "name"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_queue_keys",
+      "stream": "Elarion.Queues",
+      "columns": [
+        {
+          "name": "queue",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "key",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "held_until",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "hold_reason",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "queue",
+        "key"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_queue_keys",
+          "columns": [
+            "queue",
+            "key"
           ],
           "primary": true
         }

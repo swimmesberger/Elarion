@@ -60,7 +60,7 @@ public sealed class DeviceRegistrationTests {
             (typeof(DevicesTableMigration), "3"), (typeof(DeviceStatusTablesMigration), "4"),
             (typeof(DeviceLinkNumberMigration), "5"), (typeof(DeviceConfigurationTableMigration), "1"),
             (typeof(ClientCommandTableMigration), "1"), (typeof(QueueTablesMigration), "1"), (typeof(QueueExpiryMigration), "2"),
-            (typeof(ClientCallTableMigration), "1"));
+            (typeof(QueueKeysMigration), "4"), (typeof(ClientCallTableMigration), "1"));
         services.Should().ContainSingle(static descriptor => descriptor.ImplementationType == typeof(DeviceKeyProtectionStart));
         services.Should().ContainSingle(static descriptor => descriptor.ServiceType == typeof(QueueHandlerDescriptor));
     }

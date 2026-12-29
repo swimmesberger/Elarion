@@ -42,6 +42,7 @@ public static class QueuesServiceCollectionExtensions {
             StoreDatabase.AddStream(services, QueuesCatalogMigrations.Stream);
             services.AddCodeMigration<QueueCatalogTablesMigration>();
             services.AddCodeMigration<QueueCatalogExpiryMigration>();
+            services.AddCodeMigration<QueueCatalogKeysMigration>();
         }
 
         return services;
@@ -65,6 +66,7 @@ public static class QueuesServiceCollectionExtensions {
         StoreDatabase.AddStream(services, QueuesMigrations.Stream);
         services.AddCodeMigration<QueueTablesMigration>();
         services.AddCodeMigration<QueueExpiryMigration>();
+        services.AddCodeMigration<QueueKeysMigration>();
         services.AddSingleton<QueueWorker>();
         services.AddSingleton<IHostedService>(static sp => sp.GetRequiredService<QueueWorker>());
     }

@@ -19,9 +19,10 @@ is one authentication provider among many: authorization depends on none of thes
 
 - it registers `AddIdentity<TUser, TRole>()` with the default token providers,
 - maps [`ICurrentUser`](/docs/capabilities/current-user) to the Identity claim types (`NameIdentifier`/`Email`/`Role`, overridable),
-- registers the transport-neutral authorizer via `AddElarionAuthorization`, so handler `[Require*]` attributes are enforced, and
+- registers the transport-neutral authorizer via `AddElarionAuthorization`, so handler `[Require*]` attributes are enforced,
 - ends the connections and streams of a person who was locked out, deleted, lost a role or changed the password
-  ([open connections end with the sign-in](/docs/capabilities/open-sign-ins#aspnet-core-identity)).
+  ([open connections end with the sign-in](/docs/capabilities/open-sign-ins#aspnet-core-identity)), and
+- sends Identity's own mails through [`IMailer`](#the-mails-of-identity) in a host with `Elarion.Mail`.
 
 Cookie/authentication policy (`ConfigureApplicationCookie`, login endpoints, `UseAuthentication`, `UseElarion`) stays the
 host's job: Elarion wires Identity and authorization, not your sign-in UX.
@@ -175,13 +176,14 @@ builder.Services.AddIdentityCore<ApplicationUser>()
     .AddDefaultTokenProviders()
     .AddElarionPostgreSqlStores<ApplicationUser, ApplicationRole, Guid>();
 
-// What AddElarionIdentity adds: Identity's claim types for ICurrentUser, the authorizer, and the end of what is open.
+// What AddElarionIdentity adds: Identity's claim types for ICurrentUser, the authorizer, the end of what is open, and the mails.
 builder.Services.AddElarionClaimsCurrentUser(currentUser => {
     currentUser.UserIdClaimType = ClaimTypes.NameIdentifier;
     currentUser.EmailClaimType = ClaimTypes.Email;
 });
 builder.Services.AddElarionAuthorization();
 builder.Services.AddElarionIdentitySignInCheck<ApplicationUser, ApplicationRole>();
+builder.Services.AddElarionIdentityMails();
 ```
 
 Elarion's CI publishes a host with these stores and runs a sign-up, the sign-in with its cookie, the lockout, roles, claims,
@@ -261,6 +263,31 @@ override — there are no per-table name parameters — and the snake_case index
 table name. The underlying primitive,
 `modelBuilder.ApplyElarionIdentity<TUser, TRole, TKey>(schema, tablePrefix, snakeCase)`
 (also in `Elarion.EntityFrameworkCore.Identity`), is public for advanced hosts that prefer to call it directly.
+
+## The mails of Identity
+
+Identity writes three mails: a link that confirms an address, a link and a code that reset a password. In a host with
+[`Elarion.Mail`](/docs/capabilities/mail), `AddElarionIdentity` sends them through `IMailer`, so there is no `IEmailSender` to
+write:
+
+- **They are [confidential](/docs/capabilities/mail#confidential-mails)**: the link is encrypted at rest, no operation answers it, and it is
+  deleted once the mail was sent. The host needs `Elarion.DataProtection` for that.
+- **They wait only as long as their link works**: one day, or what `DataProtectionTokenProviderOptions.TokenLifespan` says.
+- **They work with Identity's own endpoints**, `MapIdentityApi`, and its pages. The words are Identity's. To write your own, register an
+  `IEmailSender<TUser>`, which can use `IMailer` itself.
+
+```csharp
+builder.Services
+    .AddElarionIdentity<ApplicationUser, ApplicationRole>()
+    .AddApiEndpoints()                                        // Identity's own endpoints
+    .AddElarionPostgreSqlStores<ApplicationUser, ApplicationRole, Guid>();
+// …
+app.MapGroup("/account").MapIdentityApi<ApplicationUser>();   // the browser signs in with /account/login?useCookies=true
+```
+
+A host that sets up Identity itself calls `services.AddElarionIdentityMails()`. Call either before `builder.AddElarion(…)`, which registers
+the mailer for what sends mails. An `IEmailSender` you registered stays. Without
+`Elarion.Mail` no mail is sent, as with Identity alone, and the log says so.
 
 ## What stays in your app
 

@@ -1,0 +1,243 @@
+---
+title: Receiving webhooks
+description: "Take the calls of a payment service, a shop or a mail service: one record and one handler, with the signature checked, each webhook taken once, and the work done from a queue."
+icon: Inbox
+---
+
+Another company's service calls your application when something happened there: a payment went through, a parcel was delivered.
+Anybody can call that URL, the service calls twice when it is in doubt, and it hangs up when you take too long. With
+`Elarion.WebhookReceivers.AspNetCore` a module declares what it receives and writes the work as a handler. The package does the rest.
+
+```csharp
+[WebhookReceiver("payments")]                               // POST /webhooks/payments
+public sealed record PaymentWebhook : ReceivedWebhook;      // Id, Type, SentAt, ReceivedAt, Account, Body
+
+public sealed class BookPayment(ISqlSession db) : IHandler<PaymentWebhook> {
+    public async ValueTask<Result> HandleAsync(PaymentWebhook webhook, CancellationToken ct) {
+        if (webhook.Type != "payment.succeeded") return Result.Success();
+
+        var payment = JsonSerializer.Deserialize(webhook.Body, PaymentJson.Default.PaymentSucceeded)!.Data;
+        // The payment's own id is the key: booking it twice changes nothing.
+        await db.ExecuteAsync(
+            $"INSERT INTO payments (id, invoice_id, amount) VALUES ({payment.Id}, {payment.InvoiceId}, {payment.Amount}) ON CONFLICT (id) DO NOTHING", ct);
+        return Result.Success();
+    }
+}
+```
+
+```json
+{ "Elarion": { "WebhookReceivers": { "payments": { "Secrets": [ "whsec_…" ] } } } }
+```
+
+Give the sender the URL `https://your.host/webhooks/payments`. For each call the package
+
+1. checks the signature over the bytes as they arrived, and that they were sent just now;
+2. stores the webhook with the memory of its id, in one transaction;
+3. answers `200`. No work was done yet, so a slow handler never makes the sender hang up.
+
+Then `BookPayment` runs from a [queue](/docs/capabilities/queues), like the handler of any message: in a transaction, and again when it fails. The
+sender does not have to call again for that.
+
+## Setting it up
+
+```bash
+dotnet add package Elarion.WebhookReceivers.AspNetCore
+```
+
+A host that names PostgreSQL in `builder.AddElarion(…)` needs no line of code: a module with a receiver registers the package, and
+`app.MapElarion()` maps the URLs of the receivers. One that registers
+its database itself calls `services.AddElarionWebhookReceivers(configuration)` too. At least one node has to run
+[the worker of the queues](/docs/reference/configuration#queues).
+
+A secret does not belong into a file of the repository. Set it as an environment variable, `Elarion__WebhookReceivers__payments__Secrets`, or
+wherever the host has its other secrets.
+
+The URLs ask for no sign-in, also in a host whose other endpoints all do: the signature says who calls. A proxy in front of the host that signs
+people in has to let `/webhooks` through.
+
+A package can bring a receiver too. `Elarion.Mail` has one for [the webhooks of Resend](/docs/capabilities/mail#resend-tells-you), named `resend`,
+when the host asks for it.
+
+The host does not start when a receiver has no secret or no handler, or when the package is missing. A secret of Standard Webhooks has at least 24
+bytes, so a word like `changeme` is refused too. A URL that takes everything, or loses what it
+takes, would otherwise go unnoticed.
+
+<Callout>
+  Receivers need PostgreSQL. A host on SQLite with one does not start, and says why.
+</Callout>
+
+## The receiver
+
+- **The name** is a part of the URL: lower-case letters, digits and `-`. It is also the name of the queue, `webhooks.payments`. When you rename a
+  receiver, put the former name into `Aliases`. Then the old URL still works, what waits is not lost, and what was taken under the former name is not
+  taken again.
+- **`Body`** is the text as it came. Read it in the handler. The package reads no more than the `type` of Standard Webhooks, so a body you cannot
+  read fails in your handler, where you see it, and not at the door.
+- **Not every type concerns you.** Return `Result.Success()` for the others, or tell the sender not to send them.
+- **What a queue offers holds here**: `[ConsumeQueue]` for attempts and limits, `[NoTransaction]` for a handler that calls another service, and
+  `DeadMessage<PaymentWebhook>` for one that failed for good. See [Queues](/docs/capabilities/queues).
+- **The order is not the sender's.** Two webhooks can arrive or be handled in the other order. Compare a time in the body, or ask the sender's API
+  for the present state.
+
+### Once, and what that means
+
+The sender repeats a webhook until it gets an answer. The package remembers its id for 30 days, and a repetition is answered `200` and not handled
+again, also when both calls arrive at the same moment at two nodes.
+
+Two cases remain that only your handler can cover, so **let it work under a key of the business**, such as the id of the payment above:
+
+- some senders give the same event a new id when a person sends it again;
+- a handler that calls another service and stops before it is done runs again.
+
+<Callout type="warn">
+  A webhook whose handler failed for good is not repaired by the button "send again" at the sender: that id was taken, so the answer is `200` and
+  nothing happens. Fix the cause and [send the dead message again](/docs/capabilities/operating-jobs) in your application. It has the whole body.
+</Callout>
+
+### What the sender is told
+
+| Answer | When |
+| --- | --- |
+| `200` | It is stored, or it was before. |
+| `401` | The signature, a header, the time or the account is wrong. |
+| `404` | There is no such receiver, or its module is [switched off](/docs/concepts/modules#switching-a-module-off). |
+| `413` | The body is larger than 1 MB, or your own limit. |
+| `503` | It could not be stored. The sender comes again. |
+
+A `401` never says which of the four it was, for that would help somebody who tries. The log of the host says it:
+`Refused a call of the webhook receiver 'payments': Time.` It never has the body, the signature or the secret.
+
+## A new secret
+
+Put both into the list, the old and the new one, before you change it at the sender. Either is taken. Remove the old one afterwards. The secrets are
+read at each call, so a changed file needs no restart; a changed environment variable does.
+
+## A sender with a format of its own
+
+Without more, a webhook is checked after [Standard Webhooks](https://www.standardwebhooks.com), which many services use: the headers `webhook-id`,
+`webhook-timestamp` and `webhook-signature`, or the same three with `svix-`, and a secret that starts with `whsec_`. For any other sender write a
+scheme and name it:
+
+```csharp
+[WebhookReceiver("cards", Scheme = typeof(StripeScheme))]
+public sealed record CardWebhook : ReceivedWebhook;
+```
+
+A scheme checks one signature and answers what it proves: the id, the type and the time. Everything else stays with the package, and it cannot be
+forgotten in a scheme: the age, the memory, the limits and the answers. A scheme that throws refuses the call.
+
+### Stripe
+
+`Stripe-Signature: t=…,v1=…` signs the time and the body. The id and the type are in the body.
+
+```csharp
+public sealed class StripeScheme : IWebhookScheme {
+    public VerifiedWebhook? Verify(WebhookRequest request, IReadOnlyList<string> secrets) {
+        var parts = (request.Header("Stripe-Signature") ?? "").Split(',').Select(part => part.Trim().Split('=', 2)).Where(part => part.Length == 2).ToArray();
+        var time = parts.FirstOrDefault(part => part[0] == "t")?[1];
+        if (!long.TryParse(time, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)) return null;
+
+        byte[] signed = [.. Encoding.UTF8.GetBytes(time + "."), .. request.Body.Span];
+        foreach (var secret in secrets) {
+            // Stripe uses the secret as it is written, with its whsec_.
+            var expected = WebhookSignature.Of(Encoding.UTF8.GetBytes(secret), signed);
+            if (!parts.Any(part => part[0] == "v1" && expected.MatchesHex(part[1]))) continue;
+
+            using var body = JsonDocument.Parse(request.Body);
+            return new VerifiedWebhook(body.RootElement.GetProperty("id").GetString()!, body.RootElement.GetProperty("type").GetString()!,
+                DateTimeOffset.FromUnixTimeSeconds(seconds));
+        }
+
+        return null;
+    }
+}
+```
+
+Compare with `WebhookSignature`, never with `==`: it takes the same time whatever is wrong, and text that is no signature does not throw. Make one
+with `Of` for each secret, outside the loop over the signatures. A header can bring hundreds of them, and the body is then hashed once and not for each.
+
+### GitHub
+
+`X-Hub-Signature-256` signs the body alone. Neither the id in `X-GitHub-Delivery` nor a time is signed, so somebody who recorded a webhook could send
+it again under another id. The scheme therefore makes the id from what is signed, and answers no time:
+
+```csharp
+public sealed class GitHubScheme : IWebhookScheme {
+    private const string Prefix = "sha256=";
+
+    // What the headers alone refuse is refused before the body is read.
+    public WebhookRefusal? CheckHeaders(WebhookRequest request) =>
+        request.Header("X-Hub-Signature-256")?.StartsWith(Prefix, StringComparison.Ordinal) == true ? null : WebhookRefusal.Headers;
+
+    public VerifiedWebhook? Verify(WebhookRequest request, IReadOnlyList<string> secrets) {
+        var signature = request.Header("X-Hub-Signature-256")![Prefix.Length..];
+        foreach (var secret in secrets)
+            if (WebhookSignature.Of(Encoding.UTF8.GetBytes(secret), request.Body.Span).MatchesHex(signature))
+                return new VerifiedWebhook(Convert.ToHexStringLower(SHA256.HashData(request.Body.Span)), request.Header("X-GitHub-Event") ?? "", SentAt: null);
+        return null;
+    }
+}
+```
+
+<Callout type="warn">
+  Know what such a signature leaves open. The package remembers an id without a signed time for **a year** instead of 30 days, and that memory is all
+  that stops a recorded webhook; one that is older is taken again. Two webhooks with the very same bytes count as one. And the type is from a header
+  that nobody signed, so decide by the body where it matters.
+</Callout>
+
+## Several accounts at one sender
+
+With two accounts at the payment service, each has its own secret and its own URL: `/webhooks/payments/berlin` and `/webhooks/payments/vienna`.
+Register who knows them:
+
+```csharp
+public sealed class PaymentAccounts(ISqlSession db) : IWebhookSources {
+    public async ValueTask<WebhookSource?> FindAsync(string receiver, string? account, CancellationToken ct) {
+        if (receiver != "payments" || account is null) return null;                                  // null refuses the call
+        var row = await db.QueryFirstOrDefaultAsync<PaymentAccount>($"{PaymentAccount.Select} WHERE code = {account}", ct);
+        return row is null ? null : new WebhookSource([row.WebhookSecret]);
+    }
+}
+```
+
+```csharp
+services.AddScoped<IWebhookSources, PaymentAccounts>();
+```
+
+The handler reads `webhook.Account`. Store the secret as a [protected column](/docs/capabilities/protected-columns). Compare the account exactly, with
+upper and lower case: the memory of the ids is kept for each spelling.
+
+The sources of the application replace the setting for every receiver, and they are asked at each call, so the host does not check at its start whether
+there is a secret. A call for an account that is not there is checked and refused like one with a wrong signature, so no answer tells which accounts
+exist.
+
+## In tests
+
+A test sends a webhook with one call. It is signed with the secret of the host and goes through the same check as a real one:
+
+```csharp
+await host.SendWebhookAsync<PaymentWebhook>("""{"type":"payment.succeeded","data":{"id":"pay_1","invoiceId":"…","amount":120}}""");
+await host.Queues.RunDueAsync();                       // the handler runs
+```
+
+`host` is an [`ElarionWebTestFixture`](/docs/capabilities/testing#a-webhook-from-outside). A host behind a `WebApplicationFactory` has the same as
+`client.SendWebhookAsync<PaymentWebhook>(factory.Services, …)`. A receiver with a scheme of its own gets a request the test signs itself.
+
+## One instance for several tenants
+
+Most applications have no tenants in them, and nothing here asks for one. Where one instance serves several, each tenant has an account at the sender,
+and the sources answer whose it is: `new WebhookSource([secret]) { TenantId = row.TenantId }`. The webhook is stored and handled in that tenant. The
+sources are asked before a tenant is known, so read the accounts from a table that is not filtered by one. With a [store per tenant](/docs/capabilities/tenant-stores) keep the accounts in the catalog; the
+webhook is in the store of its tenant, and a host whose secrets come from the configuration does not start, since they name none.
+
+## Settings
+
+| Key under `Elarion:WebhookReceivers` | Default | Meaning |
+| --- | --- | --- |
+| `{name}:Secrets` | none | The secrets of the receiver `{name}`, a list or one text. |
+| `Path` | `/webhooks` | What the URLs start with. |
+| `MaxBodyBytes` | `1048576` | How large a body may be. |
+
+`Path` and `MaxBodyBytes` are read when the host starts. The reasons are in
+[ADR-0313](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0313-a-received-webhook-is-verified-kept-once-and-handled-from-a-queue.md).
+To send webhooks to others, see [Webhooks](/docs/capabilities/webhooks).

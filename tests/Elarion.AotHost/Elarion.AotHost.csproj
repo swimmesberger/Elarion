@@ -37,8 +37,11 @@
     <ProjectReference Include="../../src/Elarion.Sql.PostgreSql/Elarion.Sql.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.ProxyIdentity/Elarion.AspNetCore.ProxyIdentity.csproj"/>
     <ProjectReference Include="../../src/Elarion.Journals/Elarion.Journals.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Mail/Elarion.Mail.csproj"/>
     <ProjectReference Include="../../src/Elarion.Messaging.Journals/Elarion.Messaging.Journals.csproj"/>
     <ProjectReference Include="../../src/Elarion.Queues/Elarion.Queues.csproj"/>
+    <ProjectReference Include="../../src/Elarion.WebhookReceivers.AspNetCore/Elarion.WebhookReceivers.AspNetCore.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Webhooks/Elarion.Webhooks.csproj"/>
   </ItemGroup>
 
   <!-- What they run on. -->

@@ -39,8 +39,8 @@ public sealed record ElarionCapabilityUse {
   is on, so `false` is right for it (FR-007).
 - A refusal says "The host: …" where the module is `ElarionCapabilityUse.Host`.
 - New values of `ElarionCapability`, each taken when it is built, from 18 on (17 is client commands): agents, client calls, publishing of
-  integration events, settings, app passwords, resource grants, devices, device updates. Mail and webhooks take theirs in their own
-  change (ADR-0311 to ADR-0313).
+  integration events, settings, app passwords, resource grants, devices, device updates. Mail, webhooks and their receivers have 26 to
+  28 (ADR-0311 to ADR-0313).
 - The attribute goes on these. The test of FR-014 finds what is missing here:
 
 | Capability | Contracts |
@@ -121,6 +121,12 @@ whose module is off.
 [merge 6 of plan 0154](0154-fewer-packages-with-closed-internals.plan.md) put its store beside the protected columns: a host that references the package for
 those keeps the place it chose for its key ring. A migration plan without any step is valid now: a host whose last store goes would not start
 otherwise (FR-008).
+
+Mail and webhooks (ADR-0311 to ADR-0313) landed first and follow the same rule. Their modules use them, a type that injects `IMailer` or
+`IWebhookPublisher` does, a `[WebhookReceiver]` does, and so do the mails of ASP.NET Core Identity, as an optional use that
+`AddElarionIdentityMails` records. One default depends on the order by name: `Elarion.Mail` asks for a receiver only when its settings say that
+Resend tells what became of a mail, and `Elarion.WebhookReceivers.AspNetCore` comes after it. Their methods keep the `configuration` parameter,
+because that decision is made while the services are registered; the defaults pass it also when the host called the method before.
 
 The channel for hints between nodes (ADR-0300, plan 0150, slice 1) goes first where both touch the same default. Client events need
 nothing here: they have no store, and their PostgreSQL package goes with it.

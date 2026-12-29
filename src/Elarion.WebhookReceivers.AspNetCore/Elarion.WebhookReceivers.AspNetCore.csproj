@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Incoming webhooks for Elarion on ASP.NET Core (spec 0160, ADR-0313): a module declares a receiver and a handler, and one endpoint checks the signature over the raw body, takes each webhook once, stores it and answers before any work begins. The handler works from a queue of Elarion.Queues. Standard Webhooks without a line of code, any other sender with a class of the application. On the PostgreSQL database the application already runs, without a table of its own.</Description>
+    <PackageTags>elarion;webhooks;standard-webhooks;signature;idempotency;queue;aspnetcore;postgresql;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+    <!-- MapElarion maps the receivers through the host package's endpoint contributor (ADR-0152). -->
+    <ProjectReference Include="..\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
+    <!-- A webhook is a message of the queue its handler works from, and its id is remembered in the idempotency store (ADR-0313). -->
+    <ProjectReference Include="..\Elarion.Queues\Elarion.Queues.csproj"/>
+    <ProjectReference Include="..\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The signature that Elarion.Webhooks makes. -->
+    <Compile Include="..\Shared\WebhookSignatures\**\*.cs" LinkBase="WebhookSignatures"/>
+    <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

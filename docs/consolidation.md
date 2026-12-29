@@ -266,7 +266,7 @@ The outbox, which stood in this table when the page was written, is gone. `Elari
 
 Merged as it is, idempotency would give every application a table and a purge worker it did not ask for. So the gate comes first: **a store registers when the application uses it.** The
 idempotency capability exists and its default does not read it. The delivery of events needs a new one, recorded for a
-type that publishes or consumes integration events, the way `ProtectedColumnUseGenerator` records a type that injects
+type that publishes or consumes integration events, the way `ContractUseGenerator` records a type that injects
 `IColumnProtector`. With the gate, a host without a bus is also refused at start with a sentence that names the
 handler.
 

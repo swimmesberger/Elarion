@@ -132,7 +132,26 @@ public enum ElarionCapability {
     Devices = 24,
 
     /// <summary>A type works with releases of device software (<c>IDeviceReleases</c>): their store (<c>Elarion.Devices.Updates</c>).</summary>
-    DeviceUpdates = 25
+    DeviceUpdates = 25,
+
+    /// <summary>
+    /// A type sends mails (<c>IMailer</c>, spec 0158), or the module <c>Mail</c> is composed: the mailer and its store, which
+    /// <c>Elarion.Mail</c> registers on a SQL database.
+    /// </summary>
+    Mail = 26,
+
+    /// <summary>
+    /// A type sends events to the servers of customers (<c>IWebhookPublisher</c>, spec 0159), or the module <c>Webhooks</c> is
+    /// composed: the publisher and its store, which <c>Elarion.Webhooks</c> registers on PostgreSQL.
+    /// </summary>
+    Webhooks = 27,
+
+    /// <summary>
+    /// A record is a receiver of webhooks (<c>[WebhookReceiver]</c>, spec 0160): <c>IWebhookReceivers</c>, which
+    /// <c>Elarion.WebhookReceivers.AspNetCore</c> registers on PostgreSQL. The use names the record in
+    /// <see cref="ElarionCapabilityUse.Handler"/>.
+    /// </summary>
+    WebhookReceivers = 28
 }
 
 /// <summary>

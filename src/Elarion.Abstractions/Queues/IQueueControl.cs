@@ -28,6 +28,32 @@ public interface IQueueControl {
     /// </summary>
     ValueTask HoldAsync(string queue, DateTimeOffset until, string? reason = null, CancellationToken ct = default);
 
+    /// <summary>
+    /// Starts no message of one key of the queue until <paramref name="until"/>, on any node, because the system that key stands for
+    /// is away; all others go on (ADR-0314). A longer hold stays. It is written on the scope's SQL session, so a handler holds its
+    /// key in the transaction that stores what it learned.
+    /// </summary>
+    /// <remarks>
+    /// It is not a failure: the messages that wait use up no attempt, and expire when their time is over. For a queue declared with
+    /// <see cref="QueueAttribute"/>, <paramref name="key"/> is the value of its key member, in the tenant of the scope; for the
+    /// messages of a layer it is the key they are stored with (<see cref="StoredMessage.Key"/>).
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// // [Queue("orders.export", Key = nameof(CustomerId))]
+    /// await control.HoldKeyAsync("orders.export", message.CustomerId, time.GetUtcNow().AddMinutes(5), "Their API is down.", ct);
+    /// return AppError.Internal("The customer's API did not answer.");
+    /// </code>
+    /// </example>
+    /// <exception cref="InvalidOperationException">The messages of the queue have no key.</exception>
+    ValueTask HoldKeyAsync(string queue, MessageKey key, DateTimeOffset until, string? reason = null, CancellationToken ct = default);
+
+    /// <summary>Ends the hold of a key, and answers whether it had one.</summary>
+    ValueTask<bool> ResumeKeyAsync(string queue, MessageKey key, CancellationToken ct = default);
+
+    /// <summary>Those of <paramref name="keys"/> that are held now.</summary>
+    ValueTask<IReadOnlyList<HeldKey>> FindHeldKeysAsync(string queue, IReadOnlyCollection<MessageKey> keys, CancellationToken ct = default);
+
     /// <summary>The dead messages of the queue, the oldest first, after <paramref name="after"/> when it is given.</summary>
     ValueTask<IReadOnlyList<DeadMessageInfo>> ListDeadAsync(string queue, int count = 100, Guid? after = null, CancellationToken ct = default);
 
@@ -72,7 +98,16 @@ public sealed record QueueInfo {
 
     /// <summary>What the hold said.</summary>
     public string? HoldReason { get; init; }
+
+    /// <summary>How many of its keys are held (<see cref="IQueueControl.HoldKeyAsync"/>).</summary>
+    public required long HeldKeys { get; init; }
 }
+
+/// <summary>A key whose messages wait until a time.</summary>
+/// <param name="Key">The key, as it was asked for.</param>
+/// <param name="Until">When the hold ends.</param>
+/// <param name="Reason">What the hold said.</param>
+public sealed record HeldKey(MessageKey Key, DateTimeOffset Until, string? Reason);
 
 /// <summary>A dead message, as an operator reads it.</summary>
 public sealed record DeadMessageInfo {

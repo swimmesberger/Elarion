@@ -9,6 +9,7 @@ using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.DurableObjects;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Journals;
+using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Workflows;
@@ -17,12 +18,14 @@ using Elarion.Abstractions.Protection;
 using Elarion.Abstractions.Resilience;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Abstractions.Validation;
+using Elarion.Abstractions.Webhooks;
 using Elarion.Authorization;
 using Elarion.Diagnostics;
 using Elarion.Identity;
 using Elarion.Idempotency;
 using Elarion.Pipeline;
 using Elarion.Scheduling;
+using Elarion.Webhooks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -248,6 +251,15 @@ public static class ElarionComposition {
                 + "AddElarionInMemoryDevices()"),
             ElarionCapability.DeviceUpdates => ("Elarion.Devices.Updates.IDeviceReleases",
                 "reference Elarion.Devices.Updates, and run the host on PostgreSQL (UsePostgreSql)"),
+            // Elarion.Mail registers IMailer on a SQL database (spec 0158, FR-056).
+            ElarionCapability.Mail => (Name<IMailer>(),
+                "reference Elarion.Mail, and run the host on PostgreSQL or SQLite (UsePostgreSql, UseSqlite)"),
+            // Elarion.Webhooks registers IWebhookPublisher on PostgreSQL only (spec 0159, FR-038).
+            ElarionCapability.Webhooks => (Name<IWebhookPublisher>(),
+                "reference Elarion.Webhooks, and run the host on PostgreSQL (UsePostgreSql); it does not run on SQLite"),
+            // Elarion.WebhookReceivers.AspNetCore registers IWebhookReceivers on PostgreSQL only (spec 0160, FR-020).
+            ElarionCapability.WebhookReceivers => (Name<IWebhookReceivers>(),
+                "reference Elarion.WebhookReceivers.AspNetCore, and run the host on PostgreSQL (UsePostgreSql); it does not run on SQLite"),
             _ => null
         };
 
@@ -276,6 +288,9 @@ public static class ElarionComposition {
             ElarionCapability.ClientCommands => "is a client command",
             ElarionCapability.Settings => "declares settings",
             ElarionCapability.ResourceGrants => "reads shares ([ResourceFilter(Shared = true)])",
+            ElarionCapability.Mail => "sends mails",
+            ElarionCapability.Webhooks => "sends webhooks",
+            ElarionCapability.WebhookReceivers => "receives webhooks",
             _ => "uses " + capability
         };
     }
