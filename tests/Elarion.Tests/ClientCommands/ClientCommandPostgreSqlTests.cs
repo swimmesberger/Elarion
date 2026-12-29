@@ -568,6 +568,42 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
             await call.Should().ThrowAsync<InvalidOperationException>().WithMessage("*in the store of a tenant*");
     }
 
+    // Without statistics PostgreSQL expects one row of any equality, so an index that begins with the queue costs what the primary
+    // key does, and it may read every command there is for the one it needs.
+    [Fact]
+    public async Task EachStep_ReadsOnlyTheCommandItIsAbout_WhileTheTableHasNoStatistics() {
+        const string table = "elarion_client_commands";
+        await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
+        await using var caller = new CommandCaller(host.Services);
+        var command = await caller.SendAsync(new UpdateKiosk("4.2"));
+        await ExecuteAsync(host,
+            """
+            ALTER TABLE elarion_client_commands SET (autovacuum_enabled = false);
+            INSERT INTO elarion_client_commands (id, queue, principal_id, name, arguments, state, runs_for, created_at, expires_at)
+            SELECT gen_random_uuid(), queue, 'other-' || n, name, arguments, state, runs_for, created_at, expires_at
+            FROM elarion_client_commands, generate_series(1, 1000) n;
+            """);
+        await using var scope = host.CreateScope();
+        await using var unitOfWork = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+        var (commands, inbox) = (scope.Get<IClientCommands>(), scope.Get<IClientCommandInbox>());
+
+        var read = new Dictionary<string, long> {
+            ["find"] = await RowsRead.OfAsync(scope.Session, table, async () => (await commands.FindAsync(command, Ct)).Should().NotBeNull()),
+            ["take"] = await RowsRead.OfAsync(scope.Session, table, async () =>
+                (await inbox.TakeAsync(caller.Principal, Ct))!.Id.Should().Be(command)),
+            ["run"] = await RowsRead.OfAsync(scope.Session, table, () => ReportAsync(ClientCommandState.Running)),
+            ["end"] = await RowsRead.OfAsync(scope.Session, table, () => ReportAsync(ClientCommandState.Succeeded))
+        };
+
+        await RowsRead.AssertNoStatisticsAsync(scope.Session, table);
+        read.Should().OnlyContain(static step => step.Value > 0 && step.Value < 20);
+
+        async Task ReportAsync(ClientCommandState state) {
+            (await inbox.ReportAsync(caller.Principal, new ClientCommandReport { Id = command, State = state }, Ct))
+                .Value!.State.Should().Be(state);
+        }
+    }
+
     private static async Task<Guid> SendAsync(StoreScope scope, CommandCaller to) {
         return (await scope.Get<IClientCommands>().SendAsync(to.Principal, new UpdateKiosk("4.2"), cancellationToken: Ct)).Value;
     }
