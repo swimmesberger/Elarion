@@ -24,6 +24,9 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
 
     private const string EfHistoryTable = "__EFMigrationsHistory";
 
+    // A host that keeps winning is no start or poll that meets the reset once; the test shall see it.
+    private const int EmptyAttempts = 5;
+
     public string Provider => "postgresql";
 
     public async Task<SchemaSnapshot> DescribeAsync(SchemaDescribeOptions options, CancellationToken cancellationToken) {
@@ -267,11 +270,19 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
 
         // One statement: TRUNCATE checks the foreign keys among the tables it lists, so their order does not matter. No
         // CASCADE: a kept table that references an emptied one fails the reset loudly instead of losing its rows.
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        await using (var command = new NpgsqlCommand(
-                         $"TRUNCATE TABLE {string.Join(", ", tables)} RESTART IDENTITY", connection, transaction))
-            await command.ExecuteNonQueryAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+        var truncate = $"TRUNCATE TABLE {string.Join(", ", tables)} RESTART IDENTITY";
+        for (var attempt = 1;; attempt++)
+            try {
+                await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+                await using (var command = new NpgsqlCommand(truncate, connection, transaction))
+                    await command.ExecuteNonQueryAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return;
+            }
+            catch (PostgresException ex) when (attempt < EmptyAttempts && ex.SqlState == PostgresErrorCodes.DeadlockDetected) {
+                // It locks the tables one after the other, and a host that works on them (its start, its worker) may hold a later
+                // one and want an earlier one. The database took everything back and let the host go on, so begin again.
+            }
     }
 
     // Without a command timeout: CREATE DATABASE and DROP DATABASE can wait for a checkpoint of a busy server, and a drop
