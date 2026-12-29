@@ -745,6 +745,11 @@ A [command to a device](/docs/capabilities/devices#commands) is declared with [`
 - **Package:** `Elarion.Actors` · **Applies to:** class (alongside `[Actor]`)
 - **Triggers:** opts the actor into Orleans-style turn-based interleaving: while one message awaits, the mailbox may start another, but turns never run in parallel (an exclusive scheduler serializes every continuation). State observed across an `await` may have been changed by an interleaved message; `ConfigureAwait(false)` in the actor's own code escapes the scheduler and forfeits the guarantee (flagged by `ELACT006`; libraries the actor calls may use it internally without harm).
 
+### `[FromServices]`
+
+- **Package:** `Elarion.Actors` · **Applies to:** parameter of a public method of an `[Actor]` class
+- **Triggers:** the parameter is a service. The generated facade leaves it out, and each call gets it from [a DI scope of its own](/docs/concepts/actors/runtime#services-in-a-method) that ends before the caller has the answer. With the default `null` it is optional. `[FromKeyedServices]` does the same for a service with a key. Not on a method that returns `IAsyncEnumerable<T>` or a method of `IActorLifecycle` (`ELACT016`).
+
 See [Actors](/docs/concepts/actors).
 
 ## Caching

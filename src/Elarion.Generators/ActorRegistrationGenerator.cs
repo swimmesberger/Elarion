@@ -15,6 +15,9 @@ namespace Elarion.Generators;
 public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
     internal const string ActorAttributeMetadataName = "Elarion.Actors.ActorAttribute";
     private const string ReentrantAttributeDisplayName = "Elarion.Actors.ReentrantAttribute";
+    private const string FromServicesAttributeDisplayName = "Elarion.Actors.FromServicesAttribute";
+    // What a project with ASP.NET Core may write instead; as a plain parameter it would ask the caller for the service.
+    private const string MvcFromServicesAttributeDisplayName = "Microsoft.AspNetCore.Mvc.FromServicesAttribute";
     private const string ConsumeEventAttributeDisplayName = "Elarion.Abstractions.Messaging.ConsumeEventAttribute";
     private const string ActorContextMetadataName = "Elarion.Actors.IActorContext";
     private const string ActorContextGenericMetadataName = "Elarion.Actors.IActorContext`1";
@@ -108,6 +111,26 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Error,
         true);
 
+    private static readonly DiagnosticDescriptor ActorKeepsScopedService = new(
+        "ELACT015",
+        "An actor cannot keep a scoped service",
+        "Actor '{0}' takes '{1}' in its constructor, which belongs to a scope. An actor has one scope for as long as it lives, so it "
+        + "would keep the service between its calls, and with it the database connection the service works on. Take it as a "
+        + "[FromServices] parameter of the method that uses it, which gives each call a scope of its own, or take IServiceScopeFactory "
+        + "and create the scope yourself. Register a service of your own that keeps nothing as a singleton.",
+        "Elarion.Generators",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor ActorMethodWithoutScope = new(
+        "ELACT016",
+        "An actor method cannot take a service",
+        "Method '{0}' of actor '{1}' cannot take the service '{2}' as a parameter: {3}. Take IServiceScopeFactory in the "
+        + "constructor and create the scope where the service is used.",
+        "Elarion.Generators",
+        DiagnosticSeverity.Error,
+        true);
+
     private enum ReturnShape {
         TaskVoid,
         TaskOfResult,
@@ -116,17 +139,25 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         AsyncEnumerable
     }
 
-    // A service the activation's scope resolves, or the actor's context when the type is null.
-    private sealed record CtorParameterInfo(string? ServiceTypeFqn);
+    // A service the activation's scope resolves, or the actor's context when it is null.
+    private sealed record CtorParameterInfo(InjectedService? Service);
 
-    private sealed record MethodParameterInfo(string Name, string TypeFqn, bool IsCancellationToken);
+    // A service without a key that the constructor takes; IsScoped when the framework's own registration says so. What the
+    // application's [Service] classes say is known only where all of them are.
+    private sealed record TakenService(string ActorDisplay, string TypeDisplay, string TypeFqn, bool IsScoped, LocationInfo Location);
+
+    // Service is what the scope of the call resolves for the parameter; the facade leaves such a parameter out.
+    private sealed record MethodParameterInfo(string Name, string TypeFqn, bool IsCancellationToken, InjectedService? Service);
 
     private sealed record ActorMethodInfo(
         string Name,
         ReturnShape Return,
         string ResultTypeFqn,
         EquatableArray<MethodParameterInfo> Parameters,
-        string WorkItemClassName);
+        string WorkItemClassName) {
+        /// <summary>The parameters a caller passes, the token included. Computed, because a stored list would be part of the equality.</summary>
+        public List<MethodParameterInfo> Visible => [.. Parameters.Where(static parameter => parameter.Service is null)];
+    }
 
     private sealed record ActorInfo(
         string ActorTypeFqn,
@@ -145,7 +176,10 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         string HintName);
 
     /// <summary>A discovered actor: either an emission model or the diagnostics that rejected it.</summary>
-    private sealed record ActorResult(ActorInfo? Actor, EquatableArray<DiagnosticInfo> Diagnostics);
+    private sealed record ActorResult(
+        ActorInfo? Actor,
+        EquatableArray<DiagnosticInfo> Diagnostics,
+        EquatableArray<TakenService> Services = default);
 
     private static class TrackingNames {
         public const string Actors = "Actors";
@@ -167,15 +201,22 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         var modules = ModuleProviders.CollectModules(context);
         var trigger = ModuleProviders.GenerationEnabled(context);
 
-        var combined = results.Combine(modules).Combine(trigger).WithTrackingName(TrackingNames.Combined);
+        var combined = results.Combine(modules).Combine(ServiceScopeFacts.Collect(context)).Combine(trigger)
+            .WithTrackingName(TrackingNames.Combined);
 
         context.RegisterSourceOutput(combined, static (spc, source) => {
-            var ((results, modules), hasTrigger) = source;
+            var (((results, modules), scopeFacts), hasTrigger) = source;
             if (!hasTrigger) return;
 
-            foreach (var result in results)
-            foreach (var diagnostic in result.Diagnostics)
-                spc.ReportDiagnostic(diagnostic.ToDiagnostic());
+            var scopes = ServiceScopeFacts.Map(scopeFacts);
+            foreach (var result in results) {
+                foreach (var diagnostic in result.Diagnostics)
+                    spc.ReportDiagnostic(diagnostic.ToDiagnostic());
+                foreach (var service in result.Services)
+                    if (service.IsScoped || ServiceLifetimeKnowledge.IsDeclaredShorter(service.TypeFqn, scopes))
+                        spc.ReportDiagnostic(DiagnosticInfo.Create(
+                            ActorKeepsScopedService, service.Location, service.ActorDisplay, service.TypeDisplay).ToDiagnostic());
+            }
 
             var actors = new List<ActorInfo>();
             foreach (var result in results)
@@ -264,6 +305,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         ITypeSymbol? contextKeyType = null;
         var ambiguousKey = false;
         var ctorParameters = new List<CtorParameterInfo>();
+        var services = new List<TakenService>();
         foreach (var parameter in constructors[0].Parameters)
             if (parameter.Type is INamedTypeSymbol named && contextGenericSymbol is not null &&
                 SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, contextGenericSymbol)) {
@@ -280,7 +322,16 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
                 ctorParameters.Add(new CtorParameterInfo(null));
             }
             else {
-                ctorParameters.Add(new CtorParameterInfo(parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
+                ctorParameters.Add(new CtorParameterInfo(InjectedService.From(parameter)));
+                // The lifetime behind a key is not visible here. A role lease, which has one, is a singleton.
+                if (!InjectedService.IsKeyed(parameter)) {
+                    var service = parameter.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+                    services.Add(new TakenService(typeDisplay,
+                        service.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                        service.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                        IsScoped(service),
+                        LocationInfo.From(parameter)));
+                }
             }
 
         if (ambiguousKey ||
@@ -311,7 +362,11 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
                 method.IsImplicitlyDeclared)
                 continue;
 
-            if (method.Name is "OnActivateAsync" or "OnDeactivateAsync") continue;
+            if (method.Name is "OnActivateAsync" or "OnDeactivateAsync") {
+                // IActorLifecycle has defaults, so a hook with another parameter compiles and would never run.
+                RefuseServices(method, "the runtime calls it through IActorLifecycle, which has no such parameter");
+                continue;
+            }
 
             if (method.DeclaredAccessibility != Accessibility.Public) continue;
 
@@ -348,6 +403,10 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
                 continue;
             }
 
+            if (shape == ReturnShape.AsyncEnumerable &&
+                RefuseServices(method, "the call ends before the stream is read, and the service's scope would end with it"))
+                continue;
+
             var parameters = new List<MethodParameterInfo>();
             var invalid = method.IsGenericMethod;
             var cancellationTokenCount = 0;
@@ -365,7 +424,8 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
                 parameters.Add(new MethodParameterInfo(
                     parameter.Name,
                     parameter.Type.ToDisplayString(NullableAwareFullyQualifiedFormat),
-                    isCancellationToken));
+                    isCancellationToken,
+                    !isCancellationToken && IsService(parameter) ? InjectedService.From(parameter) : null));
             }
 
             if (invalid || cancellationTokenCount > 1) {
@@ -413,7 +473,32 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             methods.ToEquatableArray(),
             GetHintName(type));
 
-        return new ActorResult(actor, diagnostics.ToEquatableArray());
+        return new ActorResult(actor, diagnostics.ToEquatableArray(), services.ToEquatableArray());
+
+        bool RefuseServices(IMethodSymbol method, string reason) {
+            var refused = false;
+            foreach (var parameter in method.Parameters) {
+                if (!IsService(parameter)) continue;
+
+                refused = true;
+                diagnostics.Add(DiagnosticInfo.Create(ActorMethodWithoutScope, LocationInfo.From(parameter), method.Name, typeDisplay,
+                    parameter.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), reason));
+            }
+
+            return refused;
+        }
+    }
+
+    private static bool IsService(IParameterSymbol parameter) {
+        return InjectedService.IsKeyed(parameter) || parameter.GetAttributes().Any(static attribute =>
+            attribute.AttributeClass?.ToDisplayString() is FromServicesAttributeDisplayName or MvcFromServicesAttributeDisplayName);
+    }
+
+    // The provider an actor gets is its scope's own: what it resolves there lives as long as the actor.
+    private static bool IsScoped(ITypeSymbol service) {
+        return service.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) == "global::System.IServiceProvider"
+               || ServiceLifetimeKnowledge.Classify(service, SymbolDisplayFormat.FullyQualifiedFormat, new Dictionary<string, int>())
+               == ServiceLifetimeKnowledge.Classification.ScopedOrTransient;
     }
 
     private static string DeriveActorName(string typeName) {
@@ -537,7 +622,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
 
     private static void AppendFacadeMethod(StringBuilder sb, ActorInfo actor, ActorMethodInfo method) {
         var tokenName = FacadeTokenName(method);
-        var arguments = string.Join(", ", method.Parameters
+        var arguments = string.Join(", ", method.Visible
             .Where(static p => !p.IsCancellationToken)
             .Select(static p => p.Name));
 
@@ -569,7 +654,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             ReturnShape.AsyncEnumerable => $"{AsyncEnumerableFqn}<{method.ResultTypeFqn}>",
             _ => method.ResultTypeFqn
         };
-        var dataParameters = method.Parameters.Where(static p => !p.IsCancellationToken).ToList();
+        var dataParameters = method.Visible.Where(static p => !p.IsCancellationToken).ToList();
 
         var poolFqn = $"global::Elarion.Actors.Runtime.ActorWorkItemPool<{method.WorkItemClassName}>";
         sb.AppendLine(
@@ -607,7 +692,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         sb.AppendLine($"        public override string MethodName => \"{method.Name}\";");
         sb.AppendLine();
         var invokeArguments = string.Join(", ", method.Parameters
-            .Select(static p => p.IsCancellationToken ? "cancellationToken" : $"_{p.Name}"));
+            .Select(static p => p.IsCancellationToken ? "cancellationToken" : p.Service?.Resolve("scope.ServiceProvider") ?? $"_{p.Name}"));
         if (method.Return is ReturnShape.AsyncEnumerable) {
             // The attach turn is synchronous: the method subscribes and returns; the enumeration runs
             // off the mailbox. The turn token is deliberately not passed (ELACT012 forbids the
@@ -624,6 +709,9 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         sb.AppendLine(
             $"        protected override async global::System.Threading.Tasks.ValueTask<{resultFqn}> InvokeAsync({actor.ActorTypeFqn} actor, {CancellationTokenFqn} cancellationToken)");
         sb.AppendLine("        {");
+        // The scope ends before RunAsync answers the caller, so its connection is back in the pool by then (ADR-0323).
+        if (method.Parameters.Any(static p => p.Service is not null)) sb.AppendLine("            await using var scope = CreateScope();");
+
         if (method.Return is ReturnShape.TaskVoid or ReturnShape.ValueTaskVoid) {
             sb.AppendLine($"            await actor.{method.Name}({invokeArguments}).ConfigureAwait(false);");
             sb.AppendLine($"            return {UnitFqn}.Value;");
@@ -681,7 +769,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             : $"global::{actor.FacadeImplName}";
 
         var activatorArguments = string.Join(", ", actor.CtorParameters.Select(static parameter =>
-            parameter.ServiceTypeFqn is { } service ? $"serviceProvider.GetRequiredService<{service}>()" : "context"));
+            parameter.Service?.Resolve("serviceProvider") ?? "context"));
 
         sb.AppendLine();
         sb.AppendLine(
@@ -732,7 +820,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
 
         // The facade always exposes a trailing token (it controls queue wait + call timeout) even
         // when the actor method has none; dodge collisions with data parameter names.
-        return method.Parameters.Any(static p => p.Name == "cancellationToken")
+        return method.Visible.Any(static p => p.Name == "cancellationToken")
             ? "elarionCancellationToken"
             : "cancellationToken";
     }
@@ -740,12 +828,13 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
     private static string FacadeParameterList(ActorMethodInfo method) {
         var parts = new List<string>();
         var hasToken = false;
-        for (var i = 0; i < method.Parameters.Count; i++) {
-            var parameter = method.Parameters[i];
+        var visible = method.Visible;
+        for (var i = 0; i < visible.Count; i++) {
+            var parameter = visible[i];
             if (parameter.IsCancellationToken) {
                 hasToken = true;
                 // `= default` is only legal on a trailing parameter; a mid-list token stays required.
-                var suffix = i == method.Parameters.Count - 1 ? " = default" : string.Empty;
+                var suffix = i == visible.Count - 1 ? " = default" : string.Empty;
                 parts.Add($"{CancellationTokenFqn} {parameter.Name}{suffix}");
             }
             else {

@@ -152,7 +152,7 @@ public sealed class PickUpOrder(IDurableObjects objects) : IHandler<PickUpOrder.
   `[ReadsOnly]` method included: the object is locked by the call that waits for the answer, and that call's changes
   are not saved yet. Pass what the inner object needs as an argument, or let the outer object do the work itself.
 - **Calling back through another scope:** the chain of running calls belongs to the scope, so a call that comes back
-  through a scope of its own (a scope the method creates, or an actor it asks, whose turn runs in the actor's scope) is
+  through a scope of its own (a scope the method creates, or an actor it asks, whose turn has a scope of its own) is
   not recognized. It waits for the object, which waits for it, and answers `concurrency.locked` after the lock timeout,
   as for a busy object. Neither form can succeed; an object that has to act again sets its alarm or enqueues a
   [job](/docs/capabilities/jobs): both run after the call has committed.

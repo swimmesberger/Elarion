@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Elarion.Actors.Diagnostics;
 using Elarion.Actors.Runtime;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Actors;
 
@@ -105,6 +106,15 @@ public abstract class ActorWorkItem<TActor, TResult> : ActorWorkItem<TActor> whe
     /// </summary>
     protected IDisposable? RetainActivation() {
         return _activation?.Retain();
+    }
+
+    /// <summary>
+    /// Creates the DI scope of this call, from which a generated work item takes the <see cref="FromServicesAttribute"/>
+    /// parameters of its method (ADR-0323). The work item disposes it inside <see cref="InvokeAsync"/>, so it ends before the
+    /// caller has the answer. Only a running turn has one.
+    /// </summary>
+    protected AsyncServiceScope CreateScope() {
+        return (_activation ?? throw new InvalidOperationException("Only a running turn creates a scope for its call.")).CreateScope();
     }
 
     internal override void Initialize(

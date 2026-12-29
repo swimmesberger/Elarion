@@ -26,6 +26,13 @@ Each is green alone and carries its pages, its changelog entry and its tests. 1 
 FR-014, the token `IRoleLease.HoldEnded`, came after the slices, from the review of the design. It is in `PostgreSqlRoleLease`, with its
 tests in `PostgreSqlRoleLeaseIntegrationTests`.
 
+FR-009 and FR-015, the durable blocks from an actor, came last (ADR-0323). `ServiceLifetimeKnowledge` is the one table of lifetimes, for the
+singleton handler and for the actor, and `ServiceLifetimeKnowledgeTests` compares it with what the packages register.
+`InjectedService` writes how a constructor parameter is resolved, for actors and durable objects. The runtime tests are in
+`ActorBlocksTests`, with the actor in `tests/Elarion.Tests.Fixtures/Actors`, so the code under test is the generated one.
+A service parameter of a method needs one member of the runtime, `ActorWorkItem.CreateScope`, which asks the cell for a scope beside
+the activation's own; the rest is generated code. `ActorServiceParameterTests` has the scope of a call.
+
 Slice 2 comes before 4 because the sample is the last user of the home and the proxy. Slice 4 comes before 5 because the shards are
 the last user of the partitions.
 

@@ -73,11 +73,10 @@ public sealed class DurableObjectRegistrationGenerator : IIncrementalGenerator {
     private enum ArgumentKind {
         Context,
         Services,
-        Required,
-        Optional
+        Service
     }
 
-    private sealed record ConstructorArgument(ArgumentKind Kind, string TypeFqn);
+    private sealed record ConstructorArgument(ArgumentKind Kind, InjectedService? Service = null);
 
     private sealed record ParameterInfo(string Name, string TypeFqn, bool IsCancellationToken, string? Default);
 
@@ -246,19 +245,13 @@ public sealed class DurableObjectRegistrationGenerator : IIncrementalGenerator {
                 contexts++;
                 key = named.TypeArguments[0];
                 state = named.TypeArguments[1];
-                arguments.Add(new ConstructorArgument(ArgumentKind.Context, string.Empty));
+                arguments.Add(new ConstructorArgument(ArgumentKind.Context));
             } else if (parameter.RefKind != RefKind.None) {
                 return $"its constructor takes '{parameter.Name}' by reference; it takes the services the object needs";
             } else if (parameter.Type.ToDisplayString() == "System.IServiceProvider") {
-                arguments.Add(new ConstructorArgument(ArgumentKind.Services, string.Empty));
+                arguments.Add(new ConstructorArgument(ArgumentKind.Services));
             } else {
-                // A service with the default null is optional, as the container treats it; any other is required.
-                var kind = parameter is { HasExplicitDefaultValue: true, ExplicitDefaultValue: null, Type.IsReferenceType: true }
-                    ? ArgumentKind.Optional
-                    : ArgumentKind.Required;
-                arguments.Add(new ConstructorArgument(kind,
-                    parameter.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated)
-                        .ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
+                arguments.Add(new ConstructorArgument(ArgumentKind.Service, InjectedService.From(parameter)));
             }
         }
 
@@ -649,12 +642,10 @@ public sealed class DurableObjectRegistrationGenerator : IIncrementalGenerator {
     }
 
     private static string Argument(ConstructorArgument argument) {
-        const string provider = "global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions";
         return argument.Kind switch {
             ArgumentKind.Context => "context",
             ArgumentKind.Services => "services",
-            ArgumentKind.Optional => $"({argument.TypeFqn}?)services.GetService(typeof({argument.TypeFqn}))",
-            _ => $"{provider}.GetRequiredService<{argument.TypeFqn}>(services)"
+            _ => argument.Service!.Resolve("services")
         };
     }
 

@@ -47,6 +47,12 @@ the upgrade. The second step comes before every other: put each context on the s
   it. Link it with the stopping token of each cycle, so a call that hangs does not keep the one connection to a vendor open past the
   role. See [Gate every cycle](https://elarion.wimmesberger.dev/docs/capabilities/coordination#gate-every-cycle). An `IRoleLease` of your
   own, such as a fake in a test, has to add the member.
+- **An actor's method takes services as parameters** (`Elarion.Actors`, `Elarion.Generators`, spec 0157, ADR-0323).
+  `Report(double temperature, [FromServices] IDurableObjects objects, CancellationToken ct)` is `Report(double temperature, CancellationToken ct)`
+  in the facade. Each call gets the services from a DI scope of its own, which ends before the caller has the answer;
+  `[FromKeyedServices]` asks by a key. A stream method and the methods of `IActorLifecycle` cannot take one (`ELACT016`). The attribute
+  has the name of the one in `Microsoft.AspNetCore.Mvc`, so a file that imports both namespaces writes one of them out. See
+  [Services in a method](https://elarion.wimmesberger.dev/docs/concepts/actors/runtime#services-in-a-method).
 - **Mail** (new package `Elarion.Mail`, spec 0158, ADR-0311). `IMailer.EnqueueAsync(new OutgoingMail { … })` stores a mail in the caller's
   transaction, and the package sends it once: over Resend, over a relay that takes Resend's request shape, or through an `IMailTransport`
   of the host's own. It tries again while the service is away, lets all mails of an account wait when its key is refused, and follows
@@ -2249,6 +2255,15 @@ the upgrade. The second step comes before every other: put each context on the s
   The option asks for an empty database. On one where the plan had run, nothing ran again: `db dump` wrote a script of what was there,
   and `db snapshot` recorded tables without their stream. Both now end with exit code 1. A pipeline that passes the same database each
   time creates it anew, or leaves the option out where the role may create a database.
+- **BREAKING: an actor takes no scoped service in its constructor** (`Elarion.Generators`, spec 0157, ADR-0323). `ISqlSession`, a
+  `DbContext`, `IDurableObjects`, `IQueue<T>`, `IJobs`, `IHandlerSender`, `IServiceProvider` and every other service the build knows to be scoped or
+  transient are the error `ELACT015` there. Such a service stayed with the actor until it passivated, and its database session kept a
+  pooled connection for that long, so as many active actors as the pool has connections stopped the application. Move the parameter to
+  the methods that use the service and mark it with `[FromServices]` (see Added). A `[Service]` of your own without state becomes
+  `[Service(Scope = ServiceScope.Singleton)]`.
+- **A singleton handler that takes a scoped service of a package is told so** (`Elarion.Generators`). The build knows the lifetime of
+  every public service the packages register per scope, so `IJobs` or `IQueue<T>` in a `[HandlerScope(ServiceScope.Singleton)]` handler is
+  `ELSG011` (it is scoped) and no longer `ELSG012` (its lifetime is unknown). Both are errors.
 - **An actor consumes no event and no journal** (`Elarion.Actors`, `Elarion.Abstractions`, `Elarion.Messaging.Journals`,
   `Elarion.Journals`, spec 0157, ADR-0309) **[BREAKING]**. A delivery reaches one node, and each node has an actor of its own for a
   key, so the event changed the memory of whichever node ran it. `[ConsumeEvent]` in an `[Actor]` fails the build with `ELACT014`,
@@ -3643,6 +3658,9 @@ the upgrade. The second step comes before every other: put each context on the s
   (`Elarion.Sql`, `Elarion.Migrations.EntityFrameworkCore`, spec 0152). An entity that refers to a user maps the key and perhaps a
   name of the accounts' table, with `ExcludeFromMigrations()`, and the command failed with a line for every other column. A mapped column
   that is missing or has another type is reported as before. `SchemaTable.MappedInPart` says it in the description of a model.
+- **An actor and a durable object get a service by its key** (`Elarion.Generators`, ADR-0323). `[FromKeyedServices("printer")] IRoleLease` in
+  the constructor compiled, but the generated code asked for the service without its key and the first call threw. A constructor
+  parameter with the default `null` is now optional: it is `null` when the service is not registered, where the first call threw before.
 - **A host on SQLite stops after the grace of its workers** (`Elarion.Queues`, `Elarion.Journals`, spec 0068). While a handler of a queue
   held the database file in its transaction, the worker of the journals waited for that file in its stop, and only then the handler was
   cancelled: 30 to 60 seconds after the host began to stop, or never when a call of a journal waited for the file as well. Now both workers
