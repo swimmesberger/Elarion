@@ -64,6 +64,12 @@ export const rpcParamsSchemas = {
   "invoices.recordPayment": z.object({
     invoiceId: z.string().uuid(),
   }),
+  "invoices.search": z.object({
+    search: z.string().max(100).nullish().optional(),
+    page: z.number().int().optional(),
+    size: z.number().int().optional(),
+    sort: z.string().nullish().optional(),
+  }),
   "invoices.sendStatus": z.object({
     invoiceId: z.string().uuid(),
   }),
@@ -545,6 +551,20 @@ export const rpcResultSchemas = {
   }),
   "invoices.recordPayment": z.object({
     status: z.string(),
+  }),
+  "invoices.search": z.object({
+    items: z.array(z.object({
+      id: z.string(),
+      number: z.string(),
+      status: z.string(),
+      position: z.number(),
+    })),
+    page: z.number(),
+    size: z.number(),
+    total: z.number(),
+    hasNext: z.boolean(),
+    hasPrevious: z.boolean(),
+    similar: z.boolean(),
   }),
   "invoices.sendStatus": z.object({
     mail: z.custom<"Waiting" | "Accepted" | "Sent" | "Delivered" | "Bounced" | "Failed" | "Expired" | "Uncertain" | "Cancelled" | "Captured">((value) => typeof value === 'string').nullish().optional(),
@@ -1601,6 +1621,12 @@ export const rpcErrorDataSchemas = {
       invoiceId: z.string(),
     }),
   },
+  "invoices.search": {
+    "validation": z.object({
+      errors: z.array(z.string()),
+      fieldErrors: z.record(z.string(), z.array(z.string())).nullish().optional(),
+    }),
+  },
   "invoices.sendStatus": {
     "invoices.not_found": z.object({
       invoiceId: z.string(),
@@ -1773,6 +1799,11 @@ export const rpcLimits = {
       maximum: 2100,
     },
   },
+  "invoices.search": {
+    search: {
+      maxLength: 100,
+    },
+  },
   "receipts.upload": {
     fileName: {
       minLength: 1,
@@ -1896,6 +1927,13 @@ export const rpcSortKeys = {
       default: false,
     },
   ],
+  "invoices.search": [
+    {
+      key: "relevance",
+      direction: "ascending",
+      default: true,
+    },
+  ],
   "timeTracking.listEntries": [
     {
       key: "day",
@@ -1923,5 +1961,6 @@ export type RpcSortKeys = typeof rpcSortKeys
  */
 export const rpcMaxSortLevels = {
   "clients.search": 3,
+  "invoices.search": 3,
   "timeTracking.listEntries": 3,
 } as const

@@ -227,7 +227,7 @@ The page and the sample:
 - Sparse and bit vectors as mapped columns, and `ReadOnlyMemory<float>` or `List<float>` as the property.
 - Search in files and blobs, splitting long documents, counting hits by category.
 - Search on Entity Framework Core and on SQLite.
-- A finished search dialog for the shell in the UI packages. The payload of a search provider changes with spec 0164 (FR-028).
+- A finished search dialog for the shell in the UI packages. The payload of a search provider is that of spec 0164 (FR-028).
 
 ## Decisions
 

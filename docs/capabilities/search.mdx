@@ -205,6 +205,37 @@ contributes a provider to the shell's extension point
 does not ask a module whose permission the person lacks. The shell asks the providers side by side and shows the hits of each in a
 group, so a module that fails leaves the others standing.
 
+The provider calls the module's own operation with the client that is generated for the module:
+
+```ts title="Clients/web/src/search.ts"
+import { isId, isTraceId } from "@swimmesberger/elarion-ui-headless"
+import type { SearchContext, SearchResult } from "@swimmesberger/elarion-ui-headless/react"
+import { createClientsClient } from "./generated/module-client.js"
+import { Modules } from "./generated/vocabulary.js"
+
+export async function searchClients(text: string, { signal, transport }: SearchContext): Promise<readonly SearchResult[]> {
+  // An id and a trace belong to other providers, and the operation refuses a longer text.
+  if (isId(text) || isTraceId(text) || text.length > 100) return []
+  const found = await createClientsClient(transport).call("clients.search", { search: text, size: 5 }, { signal })
+  if (found.similar) return []                                   // the field cannot say so; the clients page can
+  return found.items.map(({ id, name, number }) => ({
+    id, title: name, description: number, to: "~/$clientId", module: Modules.Clients, params: { clientId: id },
+  }))
+}
+```
+
+```ts title="Clients/web/src/index.ts"
+contribute(shellSearchProviders, [{
+  id: "clients.search", label: "clients.nav.clients", search: searchClients, order: 10,
+  when: { permission: Permissions.clients.list },                // the permission of the operation
+}])
+```
+
+`params` fill the segments of a path only. A hit whose page takes a query writes it into the address:
+`` to: `~/?${new URLSearchParams({ number })}` ``. In the shell, `useShellSearch(text)` asks the providers once typing pauses, and answers a
+group for each that found something or failed. The [Billing sample](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing)
+finds clients and invoices in one field.
+
 Do not build one view over several modules for it. A [read surface](/docs/concepts/modules#reading-across-modules) carries no permission
 rule, so such a view is right only for records that everybody who may search may see.
 
@@ -403,6 +434,22 @@ Beyond the scale Elarion is made for, take a search engine beside PostgreSQL and
 [integration events](/docs/capabilities/events). Then the permission rule has to go with the data.
 
 SQLite is refused by name: it has neither the function nor these comparisons.
+
+## Where the method comes from
+
+The parts are common practice, and each is documented elsewhere. What Elarion adds is one call around them, with your statement and its
+permission rule inside.
+
+| Part | Read about it | How Elarion does it |
+| --- | --- | --- |
+| A stored text that PostgreSQL computes itself | [Generated columns](https://www.postgresql.org/docs/current/ddl-generated-columns.html), PostgreSQL | The same. Such a column takes immutable functions only. |
+| One immutable function that takes the accents away | [The unaccent extension](https://neon.com/docs/extensions/unaccent), Neon, which wraps `unaccent` for a generated column | The function writes its rules out and needs no extension. A wrapper only promises that `unaccent` never changes. |
+| `ae`, `oe` and `ue` as another way to write `ä`, `ö` and `ü` | [The German stemmer](https://snowballstem.org/algorithms/german/stemmer.html), Snowball, and [`GermanNormalizationFilter`](https://lucene.apache.org/core/10_0_0/analysis/common/org/apache/lucene/analysis/de/GermanNormalizationFilter.html), Lucene | The stored text keeps its `e`. The typed word matches with and without one. |
+| An index for parts of words and regular expressions | [`pg_trgm`](https://www.postgresql.org/docs/current/pgtrgm.html), PostgreSQL, and [trigram indexes at GitLab](https://about.gitlab.com/blog/fast-search-using-postgresql-trigram/) | The same, and optional. |
+
+Two rules are Elarion's own: the order by the place of the first typed word, and that one or two characters count at the start of a word
+only. [ADR-0319](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0319-search-over-records-is-one-call-over-a-folded-text-column.md)
+has the alternatives that were compared.
 
 ## Vectors in records
 
