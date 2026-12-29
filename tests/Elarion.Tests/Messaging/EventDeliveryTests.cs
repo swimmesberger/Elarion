@@ -8,6 +8,7 @@ using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
+using Elarion.Journals;
 using Elarion.Messaging;
 using Elarion.Messaging.Journals;
 using Elarion.Pipeline;
@@ -187,18 +188,23 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     [InlineData(nameof(ShipOrder))]
     [InlineData(nameof(OrderMails))]
     public async Task Spec0127_FR004_AConsumerWithoutATransaction_RunsAgain_WhenItsEndWasNotWritten(string consumer) {
-        await using var node = await fixture.StartAsync(services: static services => services.Configure<QueuesOptions>(static options =>
-            options.LeaseDuration = TimeSpan.FromSeconds(5)));
+        await using var node = await fixture.StartAsync(services: ShortLeases);
         node.Script.Behavior = call => {
             if (call.Consumer == consumer) node.Crash();
             return Task.FromResult(Result.Success());
         };
         await node.PublishAsync(new OrderPlaced("a", 1));
         await node.WaitAsync(() => Task.FromResult(node.Script.CallsOf(consumer, "a").Count == 1));
-        await using var peer = await fixture.JoinAsync(node);
+        await using var peer = await fixture.JoinAsync(node, services: ShortLeases);
         await peer.DoneAsync();
         Assert.Single(node.Script.CallsOf(consumer, "a"));
         Assert.Single(peer.Script.CallsOf(consumer, "a"));
+    }
+
+    // For a test that waits until the lease of a node is over: the queue's is 30 seconds by default.
+    private static void ShortLeases(IServiceCollection services) {
+        services.Configure<QueuesOptions>(static options => options.LeaseDuration = TimeSpan.FromSeconds(5));
+        services.Configure<JournalsOptions>(static options => options.LeaseDuration = TimeSpan.FromSeconds(5));
     }
 
     [Fact]
@@ -318,6 +324,8 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
         await old.DoneAsync();
         await old.PublishAsync(new OrderPaid("waits"));
         await old.WaitAsync(() => Task.FromResult(old.Script.CallsOf("waits").Count > 0));
+        // Before the journals' worker, which would wait 30 seconds for the SQLite file that the running handler holds.
+        await old.Queues.StopAsync(CancellationToken.None);
         await old.StopAsync();
         await old.PublishAsync(new OrderPaid("unread"));
 
