@@ -76,14 +76,7 @@ public sealed partial class HandlerRegistrationGenerator : IIncrementalGenerator
         // In-compilation [Service(Scope = …)] lifetime facts, consumed by the singleton-handler dependency
         // verification (ELSG011/ELSG012): each [Service] class contributes its contract FQNs and its own FQN
         // with the declared scope. Collected via the attribute syntax provider so it stays incremental.
-        var serviceScopeFacts = context.SyntaxProvider
-            .ForAttributeWithMetadataName(
-                ServiceContractResolver.ServiceAttributeMetadataName,
-                static (node, _) => node is ClassDeclarationSyntax,
-                static (ctx, _) => GetServiceScopeFacts(ctx))
-            .Collect()
-            .Select(static (groups, _) => FlattenServiceScopeFacts(groups))
-            .WithTrackingName("ServiceScopeFacts");
+        var serviceScopeFacts = ServiceScopeFacts.Collect(context);
 
         var handlerCandidates = context.SyntaxProvider
             .CreateSyntaxProvider(

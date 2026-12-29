@@ -108,6 +108,17 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Error,
         true);
 
+    private static readonly DiagnosticDescriptor ActorKeepsScopedService = new(
+        "ELACT015",
+        "An actor cannot keep a scoped service",
+        "Actor '{0}' takes '{1}' in its constructor, which belongs to a scope. An actor has one scope for as long as it lives, so it "
+        + "would keep the service between its calls, and with it the database connection the service works on. Take "
+        + "IServiceScopeFactory and get the service from a scope the method creates and disposes, or register a service of your own "
+        + "that keeps nothing as a singleton.",
+        "Elarion.Generators",
+        DiagnosticSeverity.Error,
+        true);
+
     private enum ReturnShape {
         TaskVoid,
         TaskOfResult,
@@ -116,8 +127,12 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         AsyncEnumerable
     }
 
-    // A service the activation's scope resolves, or the actor's context when the type is null.
-    private sealed record CtorParameterInfo(string? ServiceTypeFqn);
+    // A service the activation's scope resolves, or the actor's context when it is null.
+    private sealed record CtorParameterInfo(InjectedService? Service);
+
+    // A service without a key that the constructor takes; IsScoped when the framework's own registration says so. What the
+    // application's [Service] classes say is known only where all of them are.
+    private sealed record TakenService(string ActorDisplay, string TypeDisplay, string TypeFqn, bool IsScoped, LocationInfo Location);
 
     private sealed record MethodParameterInfo(string Name, string TypeFqn, bool IsCancellationToken);
 
@@ -145,7 +160,10 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         string HintName);
 
     /// <summary>A discovered actor: either an emission model or the diagnostics that rejected it.</summary>
-    private sealed record ActorResult(ActorInfo? Actor, EquatableArray<DiagnosticInfo> Diagnostics);
+    private sealed record ActorResult(
+        ActorInfo? Actor,
+        EquatableArray<DiagnosticInfo> Diagnostics,
+        EquatableArray<TakenService> Services = default);
 
     private static class TrackingNames {
         public const string Actors = "Actors";
@@ -167,15 +185,22 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         var modules = ModuleProviders.CollectModules(context);
         var trigger = ModuleProviders.GenerationEnabled(context);
 
-        var combined = results.Combine(modules).Combine(trigger).WithTrackingName(TrackingNames.Combined);
+        var combined = results.Combine(modules).Combine(ServiceScopeFacts.Collect(context)).Combine(trigger)
+            .WithTrackingName(TrackingNames.Combined);
 
         context.RegisterSourceOutput(combined, static (spc, source) => {
-            var ((results, modules), hasTrigger) = source;
+            var (((results, modules), scopeFacts), hasTrigger) = source;
             if (!hasTrigger) return;
 
-            foreach (var result in results)
-            foreach (var diagnostic in result.Diagnostics)
-                spc.ReportDiagnostic(diagnostic.ToDiagnostic());
+            var scopes = ServiceScopeFacts.Map(scopeFacts);
+            foreach (var result in results) {
+                foreach (var diagnostic in result.Diagnostics)
+                    spc.ReportDiagnostic(diagnostic.ToDiagnostic());
+                foreach (var service in result.Services)
+                    if (service.IsScoped || ServiceLifetimeKnowledge.IsDeclaredShorter(service.TypeFqn, scopes))
+                        spc.ReportDiagnostic(DiagnosticInfo.Create(
+                            ActorKeepsScopedService, service.Location, service.ActorDisplay, service.TypeDisplay).ToDiagnostic());
+            }
 
             var actors = new List<ActorInfo>();
             foreach (var result in results)
@@ -264,6 +289,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         ITypeSymbol? contextKeyType = null;
         var ambiguousKey = false;
         var ctorParameters = new List<CtorParameterInfo>();
+        var services = new List<TakenService>();
         foreach (var parameter in constructors[0].Parameters)
             if (parameter.Type is INamedTypeSymbol named && contextGenericSymbol is not null &&
                 SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, contextGenericSymbol)) {
@@ -280,7 +306,16 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
                 ctorParameters.Add(new CtorParameterInfo(null));
             }
             else {
-                ctorParameters.Add(new CtorParameterInfo(parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
+                ctorParameters.Add(new CtorParameterInfo(InjectedService.From(parameter)));
+                // The lifetime behind a key is not visible here. A role lease, which has one, is a singleton.
+                if (!InjectedService.IsKeyed(parameter)) {
+                    var service = parameter.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+                    services.Add(new TakenService(typeDisplay,
+                        service.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                        service.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                        IsScoped(service),
+                        LocationInfo.From(parameter)));
+                }
             }
 
         if (ambiguousKey ||
@@ -413,7 +448,14 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             methods.ToEquatableArray(),
             GetHintName(type));
 
-        return new ActorResult(actor, diagnostics.ToEquatableArray());
+        return new ActorResult(actor, diagnostics.ToEquatableArray(), services.ToEquatableArray());
+    }
+
+    // The provider an actor gets is its scope's own: what it resolves there lives as long as the actor.
+    private static bool IsScoped(ITypeSymbol service) {
+        return service.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) == "global::System.IServiceProvider"
+               || ServiceLifetimeKnowledge.Classify(service, SymbolDisplayFormat.FullyQualifiedFormat, new Dictionary<string, int>())
+               == ServiceLifetimeKnowledge.Classification.ScopedOrTransient;
     }
 
     private static string DeriveActorName(string typeName) {
@@ -681,7 +723,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             : $"global::{actor.FacadeImplName}";
 
         var activatorArguments = string.Join(", ", actor.CtorParameters.Select(static parameter =>
-            parameter.ServiceTypeFqn is { } service ? $"serviceProvider.GetRequiredService<{service}>()" : "context"));
+            parameter.Service?.Resolve("serviceProvider") ?? "context"));
 
         sb.AppendLine();
         sb.AppendLine(

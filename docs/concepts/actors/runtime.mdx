@@ -28,7 +28,12 @@ The rules are mechanical:
 - Results pass through untouched and exceptions rethrow unwrapped with the actor-side stack trace.
 
 Use `Get<TFacade>(key)` for `string`, `Guid`, `long`, and `int` keys, or
-`GetByKey<TFacade,TKey>(key)` for another `notnull` key. Each activation owns a DI scope.
+`GetByKey<TFacade,TKey>(key)` for another `notnull` key.
+
+The constructor takes singletons, `IServiceScopeFactory` for everything else, and services by their key with
+`[FromKeyedServices]`. A parameter with the default `null` is optional. What the constructor takes lives as long as the activation, so
+a service the build knows to be scoped or transient fails it (`ELACT015`); a method gets it from
+[a scope of its own](#use-the-durable-blocks).
 
 ## Execution model
 
@@ -48,12 +53,9 @@ Turns still never execute concurrently, but state can change across an `await`. 
 `ConfigureAwait(false)` in actor code that touches actor state; `ELACT006` flags it. Prefer events or
 short, acyclic actor calls over relying on reentrancy to hide call cycles.
 
-Interleaved turns run in the activation's one DI scope, and a scope serves one flow at a time. They therefore share
-what that scope keeps for the flow it serves: the unit of work, the [after-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit),
-the depth of nested domain-event publishes, and the chain of running [durable object](/docs/capabilities/durable-objects)
-calls. A second turn that calls a durable object the first turn is still inside is refused at once, as a call back to
-a running object is, instead of waiting for it. A turn that needs work of its own (a transaction, after-commit work, a
-durable object call) creates a scope for it with `IServiceScopeFactory` and sends its handlers there.
+A scope serves one flow at a time, so interleaved turns must not share one. Create it in the method and keep it out of the
+fields. Each turn then has its own unit of work, its own [after-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit)
+and its own [durable object](/docs/capabilities/durable-objects) calls.
 
 ## Mailbox, cancellation, and lifecycle
 
@@ -103,13 +105,65 @@ public sealed class MachineGaugeActor(IActorContext<Guid> context, IServiceScope
 }
 ```
 
-Load and save use a scope of their own, because the actor's scope lives as long as the actor and a connection should not. Many
+Load and save each use [a scope of their own](#use-the-durable-blocks). Many
 actors that write often share one [`WriteBehindBuffer`](/docs/capabilities/data-rate-shaping), which writes their rows in one
 statement. On several nodes each node has an actor for the key, so either every node may write the row, and the last one
 wins, or one node does: the holder of a [role lease](/docs/capabilities/coordination).
 
 When a call must not return before its state is stored, or the state must commit with the caller's data, it is no longer an
 actor but a [durable object](/docs/capabilities/durable-objects).
+
+## Use the durable blocks
+
+What has to last goes into a [durable object](/docs/capabilities/durable-objects), a [queue](/docs/capabilities/queues), a
+[journal](/docs/capabilities/events/backends#events-in-order), a [job](/docs/capabilities/jobs) or a row. Their services are scoped, because
+they write through the database session of a scope. The method creates that scope, uses it and ends it:
+
+```csharp
+[Actor]
+public sealed class PressActor(IActorContext<string> context, IServiceScopeFactory scopes)
+{
+    private double _last;
+
+    public async Task<Result> Report(double temperature, CancellationToken ct)
+    {
+        var overheats = temperature > 90 && _last <= 90;
+        _last = temperature;
+        if (!overheats) return Result.Success();              // most readings end here, in memory
+
+        await using var scope = scopes.CreateAsyncScope();
+        var objects = scope.ServiceProvider.GetRequiredService<IDurableObjects>();
+        return await objects.Get<IMaintenancePlan>(context.Key).OverheatedAsync(temperature, ct);
+    }
+}
+```
+
+`IQueue<T>`, `IJournal<T>`, `IJobs` and `IHandlerSender` are resolved from the scope in the same way.
+
+The session keeps its connection until its scope ends. For a service of the constructor that would be when the actor passivates,
+five minutes after its last call by default, so every idle actor would keep one connection of the pool. The build therefore
+refuses a scoped service there (`ELACT015`). It knows the framework's services, EF Core contexts and the `[Service]` classes of the
+assembly. It cannot see that you registered a service by hand as scoped. `ISqlDatabase` holds no connection, so an actor may take it;
+in an application with a [database per tenant](/docs/capabilities/tenant-stores), resolve it from the method's scope as well.
+
+A [role lease](/docs/capabilities/coordination) is a singleton with the role as its key, so the constructor takes it:
+`[FromKeyedServices("press-line")] IRoleLease line`.
+
+A turn is a piece of work of its own, whoever called it:
+
+- **The caller's transaction stays with the caller.** What a turn writes commits on its own, and a command that calls an actor and
+  then rolls back undoes neither the turn's writes nor the actor's fields. Call the actor
+  [after the commit](/docs/concepts/persistence-and-transactions#work-after-the-commit) when it must hear only of what happened. To write in the caller's
+  transaction, call the durable block from the command itself.
+- **Two calls to durable blocks are two transactions.** Send a handler through `IHandlerSender` when they have to commit together.
+- **The caller's user is not there.** Pass what the turn has to know as an argument.
+- **The caller's tenant is not there either,** in an application with many tenants in one instance. Put its id into the key, so that two
+  tenants never share an actor, and enter it before the first call that touches the database:
+
+```csharp
+await using var scope = scopes.CreateAsyncScope();
+using var entered = scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(context.Key.TenantId);
+```
 
 ## Events
 

@@ -120,6 +120,26 @@ public sealed class DurableObjectGeneratorTests {
     }
 
     [Fact]
+    public void ADR0323_TheConstructor_GetsAServiceByItsKey_AndAnOptionalOneOnlyWhenItIsThere() {
+        var source = File(Run(Preamble +
+                              """
+                                  [DurableObject("devices.counter")]
+                                  public sealed class Counter(
+                                      IDurableObjectContext<int, Pending> self,
+                                      [Microsoft.Extensions.DependencyInjection.FromKeyedServices("line")] IClock line,
+                                      IClock? spare = null) {
+                                      public ValueTask<Result> TickAsync(CancellationToken ct) => new(Result.Success());
+                                  }
+                              }
+                              """), "Sample_Devices_Counter.DurableObject.g.cs");
+
+        source.Should().Contain(
+            "new global::Sample.Devices.Counter(context, "
+            + "global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Sample.Devices.IClock>(services, \"line\"), "
+            + "global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetService<global::Sample.Devices.IClock>(services))");
+    }
+
+    [Fact]
     public void Spec0074_FR028_TheDescriptor_IsRegisteredWithItsModule_WithTheUseOfTheCapability() {
         var result = Run(Preamble + Pairing);
 

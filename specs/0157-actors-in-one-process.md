@@ -26,6 +26,10 @@ removed, without a stub.
 - **Given** a host without a database, or one on SQLite, **when** it has actors, **then** it starts and they work.
 - **Given** an actor that wants to begin warm, **when** it is activated, **then** it reads what the application stored before its
   first call.
+- **Given** an actor whose method sends a message or calls a durable object, **when** more actors are active than the pool has
+  connections, **then** each of them works, because none keeps a connection between its calls.
+- **Given** an actor that takes a scoped service in its constructor, **when** the application is built, **then** the build fails and
+  says how a method gets the service.
 
 ### A page follows live values from any node (P1)
 
@@ -90,6 +94,9 @@ removed, without a stub.
 - **FR-007**: `ELACT008`, `ELACT009`, `ELACT010` and `ELACT013` MUST be gone and MUST NOT be used for something else. `ELACT012` MUST
   refuse a stream method with a `CancellationToken` and nothing else.
 - **FR-008**: `Elarion.Actors` MUST NOT need a database, a role lease or a package that has one.
+- **FR-009**: An actor MUST be able to use the durable blocks from its methods, and an idle actor MUST NOT hold a database connection.
+  The build MUST refuse a service in the constructor that it knows to live shorter than the actor, with `ELACT015`, and the message
+  MUST name what to do instead. A service that is registered with a key, such as a role lease, MUST be resolved by it.
 
 ### Roles
 

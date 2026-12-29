@@ -2087,6 +2087,16 @@ the upgrade. The second step comes before every other: put each context on the s
   The option asks for an empty database. On one where the plan had run, nothing ran again: `db dump` wrote a script of what was there,
   and `db snapshot` recorded tables without their stream. Both now end with exit code 1. A pipeline that passes the same database each
   time creates it anew, or leaves the option out where the role may create a database.
+- **BREAKING: an actor takes no scoped service in its constructor** (`Elarion.Generators`, spec 0157, ADR-0323). `ISqlSession`, a
+  `DbContext`, `IDurableObjects`, `IQueue<T>`, `IJobs`, `IHandlerSender`, `IServiceProvider` and every other service the build knows to be scoped or
+  transient are the error `ELACT015` there. Such a service stayed with the actor until it passivated, and its database session kept a
+  pooled connection for that long, so as many active actors as the pool has connections stopped the application. Take
+  `IServiceScopeFactory` instead, write `await using var scope = scopes.CreateAsyncScope();` in the method, and resolve the service from
+  `scope.ServiceProvider`. A `[Service]` of your own without state becomes `[Service(Scope = ServiceScope.Singleton)]`. See
+  [Use the durable blocks](https://elarion.wimmesberger.dev/docs/concepts/actors/runtime#use-the-durable-blocks).
+- **A singleton handler that takes a scoped service of a package is told so** (`Elarion.Generators`). The build knows the lifetime of
+  every public service the packages register per scope, so `IJobs` or `IQueue<T>` in a `[HandlerScope(ServiceScope.Singleton)]` handler is
+  `ELSG011` (it is scoped) and no longer `ELSG012` (its lifetime is unknown). Both are errors.
 - **An actor consumes no event and no journal** (`Elarion.Actors`, `Elarion.Abstractions`, `Elarion.Messaging.Journals`,
   `Elarion.Journals`, spec 0157, ADR-0309) **[BREAKING]**. A delivery reaches one node, and each node has an actor of its own for a
   key, so the event changed the memory of whichever node ran it. `[ConsumeEvent]` in an `[Actor]` fails the build with `ELACT014`,
@@ -3476,6 +3486,9 @@ the upgrade. The second step comes before every other: put each context on the s
   (`Elarion.Migrations`, `Elarion.Migrations.EntityFrameworkCore`, spec 0152). An entity that refers to a user maps the key and perhaps a
   name of the accounts' table, with `ExcludeFromMigrations()`, and the command failed with a line for every other column. A mapped column
   that is missing or has another type is reported as before. `SchemaTable.MappedInPart` says it in the description of a model.
+- **An actor and a durable object get a service by its key** (`Elarion.Generators`, ADR-0323). `[FromKeyedServices("printer")] IRoleLease` in
+  the constructor compiled, but the generated code asked for the service without its key and the first call threw. A constructor
+  parameter with the default `null` is now optional: it is `null` when the service is not registered, where the first call threw before.
 - **An actor declared as a record** (`Elarion.Generators`, spec 0157): `[Actor]` on a `record` got no facade, no registration and no
   diagnostic. It is an actor like any other class now, and `[ConsumeEvent]` in it fails the build too (`ELACT014`).
 - **Work the system scope does for a tenant stays in that tenant** (`Elarion.Jobs`, `Elarion.Workflows`, `Elarion.Queues`,

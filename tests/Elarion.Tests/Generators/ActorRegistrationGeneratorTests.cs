@@ -205,7 +205,96 @@ public sealed class ActorRegistrationGeneratorTests {
         generated.Should().NotContain("IActorFacade<global::Sample.Orders");
         generated.Should().Contain(
             "new global::Elarion.Actors.ActorRegistration<global::Sample.Orders.WalletActor, global::Elarion.Actors.ActorSingletonKey, global::Sample.Orders.IWallet>");
-        generated.Should().Contain("serviceProvider.GetRequiredService<global::Sample.Orders.IClock>()");
+        generated.Should().Contain(Provider + "GetRequiredService<global::Sample.Orders.IClock>(serviceProvider)");
+    }
+
+    // ADR-0323: the generated code asks the container as the container would fill the constructor itself.
+    [Theory]
+    [InlineData("[FromKeyedServices(\"printer\")] IClock clock", Keyed + "GetRequiredKeyedService<global::Sample.Orders.IClock>(serviceProvider, \"printer\")")]
+    [InlineData("[FromKeyedServices(\"a\\\"b\")] IClock clock", Keyed + "GetRequiredKeyedService<global::Sample.Orders.IClock>(serviceProvider, \"a\\\"b\")")]
+    [InlineData("[FromKeyedServices(7)] IClock clock", Keyed + "GetRequiredKeyedService<global::Sample.Orders.IClock>(serviceProvider, (int)(7))")]
+    [InlineData("[FromKeyedServices(-7L)] IClock clock", Keyed + "GetRequiredKeyedService<global::Sample.Orders.IClock>(serviceProvider, (long)(-7))")]
+    [InlineData("[FromKeyedServices(Shift.Night)] IClock clock", Keyed + "GetRequiredKeyedService<global::Sample.Orders.IClock>(serviceProvider, (global::Sample.Orders.Shift)(1))")]
+    [InlineData("[FromKeyedServices(typeof(Shift))] IClock clock", Keyed + "GetRequiredKeyedService<global::Sample.Orders.IClock>(serviceProvider, typeof(global::Sample.Orders.Shift))")]
+    [InlineData("[FromKeyedServices(\"printer\")] IClock? clock = null", Keyed + "GetKeyedService<global::Sample.Orders.IClock>(serviceProvider, \"printer\")")]
+    [InlineData("[FromKeyedServices(null)] IClock clock", Provider + "GetRequiredService<global::Sample.Orders.IClock>(serviceProvider)")]
+    [InlineData("IClock? clock", Provider + "GetRequiredService<global::Sample.Orders.IClock>(serviceProvider)")]
+    [InlineData("IClock? clock = null", Provider + "GetService<global::Sample.Orders.IClock>(serviceProvider)")]
+    public void Spec0157_FR009_AnActor_GetsTheServiceItsConstructorNames(string parameter, string expected) {
+        var result = Generate(ActorWith(parameter));
+
+        AllGenerated(result).Should().Contain($"new global::Sample.Orders.PrinterActor({expected})");
+    }
+
+    [Theory]
+    [InlineData("Elarion.Abstractions.Queues.IQueue<Job> service", "IQueue<Job>")]
+    [InlineData("Elarion.Abstractions.Journals.IJournalReader<Job> service", "IJournalReader<Job>")]
+    [InlineData("Elarion.Abstractions.Jobs.IJobs? service = null", "IJobs")]
+    [InlineData("Elarion.Abstractions.DurableObjects.IDurableObjects service", "IDurableObjects")]
+    [InlineData("Elarion.Abstractions.IHandlerSender service", "IHandlerSender")]
+    [InlineData("Elarion.Sql.ISqlSession service", "ISqlSession")]
+    [InlineData("ShopDbContext service", "ShopDbContext")]
+    [InlineData("IServiceProvider service", "IServiceProvider")]
+    [InlineData("IPrices service", "IPrices")]
+    [InlineData("Prices service", "Prices")]
+    [InlineData("IStamps service", "IStamps")]
+    public void Spec0157_FR009_AnActorThatWouldKeepAScopedService_FailsTheBuild(string parameter, string service) {
+        var diagnostic = Generate(ActorWith(parameter), allowedDiagnosticIds: ["ELACT015"]).Diagnostics
+            .Should().ContainSingle().Which;
+
+        diagnostic.Id.Should().Be("ELACT015");
+        diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
+        diagnostic.GetMessage().Should().StartWith($"Actor 'Sample.Orders.PrinterActor' takes '{service}' in its constructor")
+            .And.Contain("IServiceScopeFactory");
+        diagnostic.Location.GetLineSpan().StartLinePosition.Line.Should().BePositive("it points at the parameter");
+    }
+
+    [Theory]
+    [InlineData("IServiceScopeFactory service")]
+    [InlineData("TimeProvider service")]
+    [InlineData("Elarion.Sql.ISqlDatabase service")]
+    [InlineData("Elarion.Abstractions.ClientEvents.IClientEventPublisher service")]
+    [InlineData("Microsoft.Extensions.Logging.ILogger<Job> service")]
+    [InlineData("IClock service")]
+    [InlineData("ITariffs service")]
+    [InlineData("[FromKeyedServices(\"printer\")] Elarion.Abstractions.Coordination.IRoleLease service")]
+    public void Spec0157_FR009_AnActor_TakesWhatLivesAsLong_AndWhatTheBuildDoesNotKnow(string parameter) {
+        Generate(ActorWith(parameter)).Diagnostics.Should().BeEmpty();
+    }
+
+    private const string Provider = "global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.";
+    private const string Keyed = "global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.";
+
+    private static string ActorWith(string parameter) {
+        return $$"""
+                 #nullable enable
+                 using System;
+                 using System.Threading.Tasks;
+                 using Elarion.Abstractions;
+                 using Microsoft.Extensions.DependencyInjection;
+
+                 namespace Sample.Orders {
+                     [Elarion.Abstractions.Modules.AppModule("Sample")]
+                     public static class OrdersModule { }
+
+                     public interface IClock { }
+                     public enum Shift { Day, Night }
+                     public sealed record Job(int Number);
+                     public sealed class ShopDbContext : Microsoft.EntityFrameworkCore.DbContext { }
+
+                     public interface IPrices { }
+                     [Service] public sealed class Prices : IPrices { }
+                     public interface IStamps { }
+                     [Service(Scope = ServiceScope.Transient)] public sealed class Stamps : IStamps { }
+                     public interface ITariffs { }
+                     [Service(Scope = ServiceScope.Singleton)] public sealed class Tariffs : ITariffs { }
+
+                     [Elarion.Actors.Actor]
+                     public sealed class PrinterActor({{parameter}}) {
+                         public Task Print() => Task.CompletedTask;
+                     }
+                 }
+                 """;
     }
 
     [Fact]
@@ -375,6 +464,7 @@ public sealed class ActorRegistrationGeneratorTests {
             new ActorRegistrationGenerator(),
             source,
             "Actors",
+            "ServiceScopeFacts",
             "ActorsCombined");
     }
 
