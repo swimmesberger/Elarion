@@ -45,9 +45,7 @@ export interface RpcMethods {
     }
   }
   "clients.list": {
-    params: {
-    search?: string | null | undefined
-  }
+    params: unknown
     result: {
     clients: {
       id: string
@@ -59,6 +57,38 @@ export interface RpcMethods {
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "clients.search": {
+    params: {
+    search?: string | null | undefined
+    page?: number
+    size?: number
+    sort?: string | null | undefined
+  }
+    result: {
+    items: {
+      id: string
+      number: string
+      name: string
+      email: string
+      position: number
+    }[]
+    page: number
+    size: number
+    total: number
+    hasNext: boolean
+    hasPrevious: boolean
+    similar: boolean
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "paging.sort_key_unknown": { kind: "validation"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "validation": { kind: "validation"; data: {
+        errors: string[]
+        fieldErrors?: unknown
+      } }
     }
   }
   "clients.setTier": {
@@ -312,7 +342,7 @@ export interface RpcMethods {
       enqueuedAt: string
       startedAt?: string | null | undefined
       error?: {
-        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
         message: string
         code: string
         data?: unknown
@@ -346,7 +376,7 @@ export interface RpcMethods {
       enqueuedAt: string
       startedAt?: string | null | undefined
       error?: {
-        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
         message: string
         code: string
         data?: unknown
@@ -438,7 +468,7 @@ export interface RpcMethods {
       endedAt?: string | null | undefined
       plannedFor?: string | null | undefined
       lastError?: {
-        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
         message: string
         code: string
         data?: unknown
@@ -499,7 +529,7 @@ export interface RpcMethods {
       endedAt?: string | null | undefined
       plannedFor?: string | null | undefined
       lastError?: {
-        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
         message: string
         code: string
         data?: unknown
@@ -992,7 +1022,7 @@ export interface RpcMethods {
     dueAt?: string | null | undefined
     input: unknown
     error?: {
-      kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+      kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
       message: string
       code: string
       data?: unknown
@@ -1010,7 +1040,7 @@ export interface RpcMethods {
       until?: string | null | undefined
       answer?: unknown
       error?: {
-        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
         message: string
         code: string
         data?: unknown

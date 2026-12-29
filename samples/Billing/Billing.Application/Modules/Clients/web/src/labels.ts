@@ -5,6 +5,9 @@ export const labels = {
   "clients.field.client": "Client",
   "clients.field.client.placeholder": "Select a client…",
   "clients.field.client.empty": "No clients yet.",
+  "clients.search": "Search clients",
+  "clients.search.none": "Nothing found for “{search}”.",
+  "clients.search.similar": "Nothing found for “{search}”. Similar clients:",
   "clients.detail.title": "Client {number}",
 } as const satisfies Readonly<Record<string, string>>
 

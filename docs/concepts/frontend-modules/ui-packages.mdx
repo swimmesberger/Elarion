@@ -272,12 +272,13 @@ page checks it.
 
 `ComboboxField` picks one record among many. Over a list method it sends the typed text in the params member that
 `search` names once typing pauses, and shows the rows as options. When more match than the first page holds, it says
-so, and a failed search shows the error by its kind with a retry. With `options` instead of a list it filters them
+so, and a failed search shows the error by its kind with a retry. Over a [search](/docs/capabilities/search) it says when the options
+only resemble the text (`list.page.similar`). With `options` instead of a list it filters them
 locally, ignoring case and accents. `selected` gives the label of an initial value that is not among the loaded
 options; an optional member gets a clear button.
 
 ```tsx
-const clients = useList(api, "clients.list", { paging: "none", rows: (result) => result.clients })
+const clients = useList(api, "clients.search")
 
 <ComboboxField name="clientId" label="Client" list={clients} search="search"
   option={(client) => ({ value: client.id, label: client.name })} />

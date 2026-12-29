@@ -12,8 +12,12 @@ export const rpcParamsSchemas = {
   "clients.get": z.object({
     id: z.string().uuid(),
   }),
-  "clients.list": z.object({
-    search: z.string().nullish().optional(),
+  "clients.list": z.unknown(),
+  "clients.search": z.object({
+    search: z.string().max(100).nullish().optional(),
+    page: z.number().int().optional(),
+    size: z.number().int().optional(),
+    sort: z.string().nullish().optional(),
   }),
   "clients.setTier": z.object({
     clientId: z.string().uuid(),
@@ -228,6 +232,21 @@ export const rpcResultSchemas = {
       email: z.string(),
     })),
   }),
+  "clients.search": z.object({
+    items: z.array(z.object({
+      id: z.string().uuid(),
+      number: z.string(),
+      name: z.string(),
+      email: z.string(),
+      position: z.number().int(),
+    })),
+    page: z.number().int(),
+    size: z.number().int(),
+    total: z.number().int(),
+    hasNext: z.boolean(),
+    hasPrevious: z.boolean(),
+    similar: z.boolean(),
+  }),
   "clients.setTier": z.object({
     clientId: z.string().uuid(),
     tier: z.number().int(),
@@ -307,7 +326,7 @@ export const rpcResultSchemas = {
       enqueuedAt: z.string(),
       startedAt: z.string().nullish().optional(),
       error: z.object({
-        kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired"]),
+        kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired", "RateLimited"]),
         message: z.string(),
         code: z.string(),
         data: z.unknown().optional(),
@@ -325,7 +344,7 @@ export const rpcResultSchemas = {
       enqueuedAt: z.string(),
       startedAt: z.string().nullish().optional(),
       error: z.object({
-        kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired"]),
+        kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired", "RateLimited"]),
         message: z.string(),
         code: z.string(),
         data: z.unknown().optional(),
@@ -367,7 +386,7 @@ export const rpcResultSchemas = {
       endedAt: z.string().nullish().optional(),
       plannedFor: z.string().nullish().optional(),
       lastError: z.object({
-        kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired"]),
+        kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired", "RateLimited"]),
         message: z.string(),
         code: z.string(),
         data: z.unknown().optional(),
@@ -406,7 +425,7 @@ export const rpcResultSchemas = {
       endedAt: z.string().nullish().optional(),
       plannedFor: z.string().nullish().optional(),
       lastError: z.object({
-        kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired"]),
+        kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired", "RateLimited"]),
         message: z.string(),
         code: z.string(),
         data: z.unknown().optional(),
@@ -619,7 +638,7 @@ export const rpcResultSchemas = {
     dueAt: z.string().nullish().optional(),
     input: z.unknown(),
     error: z.object({
-      kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired"]),
+      kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired", "RateLimited"]),
       message: z.string(),
       code: z.string(),
       data: z.unknown().optional(),
@@ -637,7 +656,7 @@ export const rpcResultSchemas = {
       until: z.string().nullish().optional(),
       answer: z.unknown().optional(),
       error: z.object({
-        kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired"]),
+        kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired", "RateLimited"]),
         message: z.string(),
         code: z.string(),
         data: z.unknown().optional(),
@@ -693,6 +712,12 @@ export const rpcErrorDataSchemas = {
   "clients.get": {
     "clients.not_found": z.object({
       clientId: z.string().uuid(),
+    }),
+  },
+  "clients.search": {
+    "validation": z.object({
+      errors: z.array(z.string()),
+      fieldErrors: z.unknown().optional(),
     }),
   },
   "clients.setTier": {
@@ -841,6 +866,11 @@ export const rpcLimits = {
       maxLength: 320,
     },
   },
+  "clients.search": {
+    search: {
+      maxLength: 100,
+    },
+  },
   "invoices.create": {
     amountCents: {
       minimum: 1,
@@ -962,6 +992,23 @@ export function rpcLimitsOf<M extends keyof RpcMethods & string>(
  * Several keys combine comma-separated, left to right (`+city,-name`), up to the sort map's level cap.
  */
 export const rpcSortKeys = {
+  "clients.search": [
+    {
+      key: "relevance",
+      direction: "ascending",
+      default: true,
+    },
+    {
+      key: "number",
+      direction: "ascending",
+      default: false,
+    },
+    {
+      key: "name",
+      direction: "ascending",
+      default: false,
+    },
+  ],
   "timeTracking.listEntries": [
     {
       key: "day",
@@ -988,5 +1035,6 @@ export type RpcSortKeys = typeof rpcSortKeys
  * keys is refused, so a sort picker stops offering keys at this count.
  */
 export const rpcMaxSortLevels = {
+  "clients.search": 3,
   "timeTracking.listEntries": 3,
 } as const

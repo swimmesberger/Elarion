@@ -16,6 +16,9 @@ minor releases may include breaking changes.
   `elarion_search_text` that a migration of yours uses for the column. It needs no extension. With `pg_trgm` a larger table gets an index, and
   `SqlSearchOptions.SimilarWords` answers records that resemble a mistyped word and says so in `Similar`. PostgreSQL only. The new page also has
   a recipe for search in texts, by words and by meaning. See [Search](https://elarion.wimmesberger.dev/docs/capabilities/search).
+- **A search field's hits in the browser** (`@swimmesberger/elarion-ui-headless`, `@swimmesberger/elarion-ui`, spec 0166).
+  `matchedParts(text, typed)` answers which parts of a text a search matched, as text and never as markup. `list.page.similar` tells whether
+  a page holds similar hits only, and `ComboboxField` says so above its options. A `PageView` you build yourself needs the member `similar`.
 - **Vector columns in SQL records** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, spec 0166, ADR-0319). `[SqlColumn(TypeName = "vector")]` or
   `"halfvec"` on a `float[]` property maps a column of pgvector in every generated statement, the copy included, and a record from the schema
   gets the property by itself. No package and no setting is needed; a data source you build yourself calls `EnableVectors()`. Another property

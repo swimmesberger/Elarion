@@ -37,6 +37,7 @@ export {
   type PagingMode,
   type SortTerm,
 } from "./list.js"
+export {matchedParts, type TextPart} from "./search-text.js"
 export {
   createCommand,
   type Command,

@@ -154,6 +154,15 @@ describe("paging", () => {
     expect(page.pageCount).toBe(3)
   })
 
+  // Spec 0166, FR-019.
+  it("tells whether a searched page holds similar hits", () => {
+    const state = initialListState(offset)
+    expect(readPage(offset, state, {items: [{id: "a"}], total: 1, similar: true}).similar).toBe(true)
+    expect(readPage(offset, state, {items: [{id: "a"}], total: 1, similar: false}).similar).toBe(false)
+    expect(readPage(offset, state, {items: [], total: 0}).similar).toBe(false)
+    expect(readPage(offset, state, undefined).similar).toBe(false)
+  })
+
   it("goes forward and back by page number", () => {
     const state = initialListState(offset)
     const page = readPage(offset, state, {items: [], total: 41, hasNext: true, hasPrevious: false})
