@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-29
+
+* **Update**: sending device commands was measured on a quiet machine: 5,000 take 2.8 s, not 1.3 s, since they are messages of the queue. [Devices](capabilities/devices.mdx), [ADR-0291](decisions/0291-a-queue-has-consumers-outside-the-application-and-device-commands-are-one.md), [spec 0142](../specs/0142-queue-consumers-outside-the-application.md) and [spec 0144](../specs/0144-client-commands.md) say so
+
 ## 2026-12-28
 
 * **Update**: device commands are kept by the block of client commands, the second step of [spec 0144](../specs/0144-client-commands.md): [devices](capabilities/devices.mdx) declare them with `[ClientCommand]`, and the glossary, [spec 0121](../specs/0121-device-protocol.md) and [spec 0142](../specs/0142-queue-consumers-outside-the-application.md) have the names of today
