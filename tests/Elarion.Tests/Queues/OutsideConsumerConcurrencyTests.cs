@@ -280,6 +280,44 @@ public sealed class OutsideConsumerConcurrencyTests(QueueFixture fixture) : ICla
 
         Assert.Equal(5_000, await test.CountAsync("waiting"));
     }
+
+    // Without statistics PostgreSQL expects one row of any equality, so the index of the running messages costs what the primary
+    // key does, and it has no column for a consumer outside: each of these read every message that ran.
+    [Fact]
+    public async Task EachReport_ReadsOnlyTheMessageItIsAbout_WhileTheTableHasNoStatistics() {
+        const string table = "elarion_queue_messages";
+        const string me = "printer";
+        await using var host = await fixture.StartAsync(start: false);
+        string[] reports = ["extend", "complete", "retry", "postpone", "die"];
+        foreach (var report in reports) await host.SendAsync(new LabelMessage(report, 1));
+        await using var scope = host.Host.CreateScope();
+        await scope.Session.ExecuteAsync(SqlStatement.Verbatim(
+            """
+            ALTER TABLE elarion_queue_messages SET (autovacuum_enabled = false);
+            INSERT INTO elarion_queue_messages (id, name, queue, body, state, due_on_utc, attempt, losses, enqueued_on_utc, key,
+                order_continues, one_waiting, started_on_utc, taken_by, taken_until)
+            SELECT gen_random_uuid(), name, queue, body, 'running', due_on_utc, 1, 0, enqueued_on_utc, 'other-' || n,
+                order_continues, one_waiting, now(), 'other-' || n, now() + interval '1 hour'
+            FROM (SELECT * FROM elarion_queue_messages LIMIT 1) m, generate_series(1, 1000) n;
+            """), Ct);
+        await using var unit = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+        var labels = scope.Get<IOutsideConsumer<LabelMessage>>();
+
+        var read = new Dictionary<string, long>();
+        foreach (var report in reports) {
+            var id = Assert.Single(await labels.TakeAsync(me, new TakeOptions { Key = report }, Ct)).Id;
+            read[report] = await RowsRead.OfAsync(scope.Session, table, async () => Assert.True((report switch {
+                "extend" => await labels.ExtendAsync(id, me, TimeSpan.FromMinutes(1), Ct),
+                "complete" => await labels.CompleteAsync(id, me, Ct),
+                "retry" => await labels.FailAsync(id, me, AppError.Internal("busy"), Ct),
+                "postpone" => await labels.FailAsync(id, me, AppError.RetryAfter(TimeSpan.FromMinutes(1), "warm"), Ct),
+                _ => await labels.FailAsync(id, me, AppError.BusinessRule("no such label"), Ct)
+            }).IsSuccess));
+        }
+
+        await RowsRead.AssertNoStatisticsAsync(scope.Session, table);
+        Assert.All(read, static report => Assert.InRange(report.Value, 1, 20));
+    }
 }
 
 /// <summary>What a host says when its consumers do not fit, and that every call of the registration counts.</summary>
