@@ -2078,6 +2078,8 @@ minor releases may include breaking changes.
     no successor: two applications in schemas of their own do not hear each other, and `Elarion:Hints:Scope` separates others.
   - **Instead of an `IClientEventBroadcaster` of your own** register an [`INodeHints`](https://elarion.wimmesberger.dev/docs/capabilities/node-hints#replace-the-channel), which carries everything
     the nodes tell each other. `IClientEventLocalDelivery` is gone too.
+  - **Put `[PublishedOnEveryNode]` on a contract that each node publishes for its own subscribers,** such as live values every node reads from the same feed. Its events
+    stay on their node; without it each would reach every browser once per node.
 
   Nodes of the old and the new version hear each other's events during a deployment. See [Client events](https://elarion.wimmesberger.dev/docs/capabilities/events/client-events#several-nodes).
 - **A changed setting reaches every node without a package of its own** (`Elarion.Settings`, `Elarion.Settings.Sql`, ADR-0300, spec 0150) **[BREAKING]**. With

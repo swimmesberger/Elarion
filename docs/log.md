@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+* **Update**: a client event that every node publishes itself stays on its node with `[PublishedOnEveryNode]`: [Ordered streams](capabilities/events/streams.mdx) and [Client events](capabilities/events/client-events.mdx) say so, and [ADR-0309](decisions/0309-an-actor-is-live-memory-of-one-process.md) no longer names the package that is gone
 * **Update**: [ADR-0300](decisions/0300-the-nodes-of-a-host-share-one-channel.md) says what a node does with a hint that is not out in time: it tells its own listeners. Found by the review of the finished build
 * **Update**: [receiving webhooks](capabilities/receiving-webhooks.mdx) after a review of the endpoint: a scheme makes the expected signature once per secret, a rename keeps the memory of the ids, and a secret needs 24 bytes. [Spec 0160](../specs/0160-incoming-webhooks.md) has the three rules
 * **Update**: [mail](capabilities/mail.mdx) takes the webhooks of Resend: how to set them up, the event MailComplained, and what a poll cannot see. The plans of [spec 0158](../specs/0158-mail.md) and [spec 0160](../specs/0160-incoming-webhooks.md) say what is stored of a webhook and in which order the handler looks

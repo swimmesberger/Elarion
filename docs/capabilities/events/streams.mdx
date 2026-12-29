@@ -179,10 +179,10 @@ question: **can each node read the source?**
 numbers and everything a value is compared with (the opening price of the day, say) come from the source. A node that counted
 for itself, or took the first value it saw as the opening price, would show something else than its neighbour.
 
-Every node publishes for its own subscribers, so these client events must not travel. With
-[`Elarion:SeveralNodes`](/docs/capabilities/node-hints) **every** topic of the application goes to all nodes, and a topic cannot opt out: each
-value would reach every browser once per node. An application that sets it, which one with a database on several nodes does, gives such values out as a
-[`StreamHub` behind `MapElarionStream`](#the-sse-endpoint-mapelarionstream), which stays in the process.
+Every node publishes for its own subscribers, so these client events must not travel: with
+[`Elarion:SeveralNodes`](/docs/capabilities/node-hints) an event goes to all nodes, and each value would reach every browser once
+per node. `[PublishedOnEveryNode]` on the contract keeps the events of its topic on the node that published them. A
+[`StreamHub` behind `MapElarionStream`](#the-sse-endpoint-mapelarionstream) stays in the process anyway.
 
 ### One node reads the source
 

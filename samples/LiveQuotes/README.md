@@ -78,10 +78,10 @@ database, no elected node and no routing rule.
 That works because the vendor gives every subscriber the same. The question to ask of your own source is: **can each node
 read it?**
 
-- **Yes** (a multicast feed, a broker's fan-out, a table): this sample. The client events stay in the process, because every
-  node publishes for its own subscribers, so do not set `Elarion:SeveralNodes` here. With it every topic of an application goes to
-  all nodes, and each value would reach every browser once per node. An application that needs the setting for something else keeps the
-  stream of this sample (`/quotes/{symbol}/stream`), which does not go through it, and drops the client event.
+- **Yes** (a multicast feed, a broker's fan-out, a table): this sample. Every node publishes the client events for
+  its own subscribers, and `[PublishedOnEveryNode]` on `QuoteChanged` says so: they stay on their node also when an application
+  sets `Elarion:SeveralNodes` for something else. Without the attribute they would then go to all nodes, and each value would
+  reach every browser once per node.
 - **No, it allows one reader** (a licence for one connection, a serial line, one account): elect the reader with a role lease
   and let the values cross the database.
   [Live values on every node](https://elarion.wimmesberger.dev/docs/capabilities/events/streams#live-values-on-every-node)

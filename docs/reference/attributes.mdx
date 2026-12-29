@@ -1601,6 +1601,18 @@ public sealed record InvoiceChanged : IClientEvent { /* … */ }
 
 See [Client events](/docs/capabilities/events/client-events#per-tenant-topics).
 
+### `[PublishedOnEveryNode]`
+
+- **Package:** `Elarion.Abstractions` (ClientEvents) · **Applies to:** class (single, not inherited)
+- **Triggers:** says that every node publishes the events of this `IClientEvent` contract itself, each for its own subscribers, as with live values that each node reads from the same feed. An event stays on the node that published it, where it otherwise goes to all nodes of a host with `Elarion:SeveralNodes`. On one node it changes nothing. The options form is `PublishedOnEveryNode()`.
+
+```csharp
+[PublishedOnEveryNode]   // each node reads the feed
+public sealed record QuoteChanged : IClientEvent { /* … */ }
+```
+
+See [Live values on every node](/docs/capabilities/events/streams#live-values-on-every-node).
+
 ### `[SubscriptionObserver<TObserver>]`
 
 - **Package:** `Elarion.Abstractions` (ClientEvents) · **Applies to:** class (single, not inherited)

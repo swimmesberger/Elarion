@@ -384,8 +384,9 @@ the TypeScript client stay as they are.
 - **A page that queries again gets the new state.** A node hears an event after the
   [evictions](/docs/capabilities/caching#several-nodes) of every command that committed before the event was published, so
   the query the event leads to is not answered from an old cached result.
-- **Every topic goes to every node.** Values that each node reads and publishes for its own browsers must not travel:
-  [live values on every node](/docs/capabilities/events/streams#live-values-on-every-node) says what to do with those.
+- **Values that each node reads itself stay on their node** with `[PublishedOnEveryNode]` on the contract, such as the
+  prices of a feed that every node listens to. Without it each value would reach every browser once per node. See
+  [live values on every node](/docs/capabilities/events/streams#live-values-on-every-node).
 - **A gap ends with a new query.** When a node did not hear the others for a while, it sends `elarion.connected` to every
   browser it holds: `$client.onConnected` fires and the page queries again.
 - **An event is at most about 8,000 bytes** as JSON. Ids and refs never get close. A larger one is logged as an error and

@@ -26,6 +26,7 @@ public abstract partial class ClientEventsBetweenNodesTests : IAsyncLifetime {
     private protected const string InvoiceTopic = "test.invoiceChanged";
     private const string TenantTopic = "test.tenantInvoiceChanged";
     private const string NoisyTopic = "test.noisyChanged";
+    private const string PriceTopic = "test.priceChanged";
 
     private readonly List<IAsyncDisposable> _owned = [];
 
@@ -120,6 +121,25 @@ public abstract partial class ClientEventsBetweenNodesTests : IAsyncLifetime {
         Here.Logs.Has(LogLevel.Error, NoisyTopic).Should().BeTrue();
     }
 
+    // Each node reads the same feed and publishes for its own subscribers.
+    [Fact]
+    public async Task ATopicPublishedOnEveryNode_ReachesASubscriberOnce_AndStaysOnItsNode() {
+        using var there = await There.SubscribeAsync((PriceTopic, ClientEventScope.Global), (InvoiceTopic, ClientEventScope.Global));
+        using var here = await Here.SubscribeAsync((PriceTopic, ClientEventScope.Global), (InvoiceTopic, ClientEventScope.Global));
+
+        await Here.Publisher.PublishAsync(new PriceChanged { Node = "here" }, ClientEventScope.Global, Ct);
+        await There.Publisher.PublishAsync(new PriceChanged { Node = "there" }, ClientEventScope.Global, Ct);
+        // An event that goes to all nodes, behind them: whatever was sent before it has arrived with it.
+        await Here.PublishAsync(ClientEventScope.Global);
+
+        var arrivedHere = await here.TakeAsync(2);
+        var arrivedThere = await there.TakeAsync(2);
+        arrivedHere[0].Payload.Should().Be("""{"node":"here"}""");
+        arrivedThere[0].Payload.Should().Be("""{"node":"there"}""");
+        arrivedHere[1].Topic.Should().Be(InvoiceTopic);
+        arrivedThere[1].Topic.Should().Be(InvoiceTopic);
+    }
+
     [Fact]
     public async Task ANodeWithoutSubscribers_DoesNotListen_ForTheEvents() {
         using var there = await There.SubscribeAsync((InvoiceTopic, ClientEventScope.Global));
@@ -144,6 +164,7 @@ public abstract partial class ClientEventsBetweenNodesTests : IAsyncLifetime {
         services.AddElarionClientEvents(static events => events
             .AddTopic<InvoiceChanged>(InvoiceTopic)
             .AddTopic<NoisyChanged>(NoisyTopic)
+            .AddTopic<PriceChanged>(PriceTopic, static topic => topic.PublishedOnEveryNode())
             .AddTopic<TenantInvoiceChanged>(TenantTopic, static topic => topic.PerTenant()));
     }
 
@@ -155,6 +176,10 @@ public abstract partial class ClientEventsBetweenNodesTests : IAsyncLifetime {
         public required string Blob { get; init; }
     }
 
+    internal sealed record PriceChanged : IClientEvent {
+        public required string Node { get; init; }
+    }
+
     internal sealed record TenantInvoiceChanged : IClientEvent {
         public required Guid InvoiceId { get; init; }
     }
@@ -162,6 +187,7 @@ public abstract partial class ClientEventsBetweenNodesTests : IAsyncLifetime {
     [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
     [JsonSerializable(typeof(InvoiceChanged))]
     [JsonSerializable(typeof(NoisyChanged))]
+    [JsonSerializable(typeof(PriceChanged))]
     [JsonSerializable(typeof(TenantInvoiceChanged))]
     private sealed partial class NodeEventsContext : JsonSerializerContext;
 
